@@ -1154,7 +1154,10 @@ async function send<T>(
       : undefined;
     const search = req.purpose === 'web-search';
     const turnTime = interactiveChat(req) ? new TurnTime(undefined, !!native) : undefined;
-    if (turnTime && req.live) req.live.onTool = () => turnTime.activity('tool');
+    if (turnTime && req.live) {
+      req.live.onTool = () => turnTime.activity('tool');
+      req.live.pauseIdle = () => turnTime.pauseIdle();
+    }
     const own =
       req.agent.cli === 'grok' || req.preview
         ? []

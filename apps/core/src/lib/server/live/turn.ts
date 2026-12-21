@@ -123,6 +123,7 @@ export interface LiveTurn {
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
+  pauseIdle?: () => () => void;
   decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   canStartChats?: boolean;
@@ -350,11 +351,22 @@ export function turnOf(token: string): LiveTurn | null {
   return turn && !turn.closed ? turn : null;
 }
 
+/** Leave time for an approval and its bounded action, then restart the silence limit. */
+export async function withPausedIdle<T>(turn: LiveTurn, work: () => Promise<T>): Promise<T> {
+  const resume = turn.pauseIdle?.();
+  try {
+    return await work();
+  } finally {
+    resume?.();
+  }
+}
+
 /** Ends a turn: its token answers nothing from now on. */
 export function closeTurn(turn: LiveTurn): void {
   turn.closed = true;
   delete turn.diagnostics;
   delete turn.onTool;
+  delete turn.pauseIdle;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
 }

@@ -11,6 +11,7 @@ export class TurnTime {
   private idle = 0;
   private readonly now: () => number;
 
+  private pauses = 0;
   private commands = new Set<string>();
   private readonly native: boolean;
   constructor(now = () => performance.now(), native = false) {
@@ -23,7 +24,7 @@ export class TurnTime {
       if (this.finished) return;
       // A live provider can be silent throughout a long foreground build.
       // Resume the ordinary silence limit after the last command ends.
-      if (this.commands.size) this.activity('tool');
+      if (this.commands.size || this.pauses) this.activity('tool');
       const remaining =
         (this.last ? this.last.at + CHAT_IDLE_MS : this.startedAt + startupMs) - this.now();
       if (remaining > 0) {
@@ -35,6 +36,17 @@ export class TurnTime {
       expire();
     };
     this.timer = setTimeout(check, startupMs);
+  }
+  // Parallel tool calls can each be waiting on a card or a bounded local action.
+  pauseIdle() {
+    this.pauses++;
+    let resumed = false;
+    return () => {
+      if (resumed) return;
+      resumed = true;
+      this.pauses--;
+      this.activity('tool');
+    };
   }
   stop() {
     if (this.finished) return;
