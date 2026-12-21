@@ -119,7 +119,28 @@
       <WorkStart offer={view.project} {busy} {post} cancel={() => (starting = '')} />
     {/key}
   {:else}
+    {@const offer = view.project}
     <div class="mx-auto mb-1 w-full max-w-[44rem]">
+      {#if offer.resume && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={busy || answering}
+          title="Resume Auto with edits and commands for eight hours"
+          onclick={() =>
+            void post({
+              start: offer.path,
+              checkout: 'resume',
+              resumeBranch: offer.resume,
+              mode: offer.mode,
+              commands: true,
+              downloads: !!offer.downloads,
+              fileSaving: 'auto'
+            })}
+        >
+          Resume Auto · {offer.resume}
+        </Button>
+      {/if}
       <Button
         variant="quiet"
         size="sm"
@@ -127,10 +148,21 @@
         onclick={() => (starting = chat)}
       >
         <Icon name="folder" size={14} />
-        {view.project.isolated && view.project.resume ? 'Resume worktree' : 'Start work session'} · {view.project.shown
-          .split('/')
-          .at(-1)}
+        {offer.resume &&
+        offer.isolated &&
+        offer.mode === 'auto' &&
+        !offer.purpose &&
+        !offer.requestId
+          ? 'Options'
+          : view.project.isolated && view.project.resume
+            ? 'Resume worktree'
+            : 'Start work session'} · {view.project.shown.split('/').at(-1)}
       </Button>
+      {#if offer.mode === 'auto' && !offer.resume && offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
+        <span class="text-caption text-content-secondary">
+          Auto starts from origin/main {offer.tips.main}. Local main is {offer.tips.local}.
+        </span>
+      {/if}
     </div>
   {/if}
 {/if}

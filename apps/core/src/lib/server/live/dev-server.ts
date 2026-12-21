@@ -788,8 +788,19 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       (await previewAllowed(turn, 'dev-server'))
         ? await privateAccess(session, env)
         : undefined;
-    const remember: { selected?: 'session' | 'always'; sessionDefault?: boolean } | undefined =
-      trust ? { sessionDefault: env?.launch.access === 'session' } : undefined;
+    if (trust?.revisionOnly)
+      fields['Review required'] =
+        'The checkout changed. Approval applies only to ' +
+        trust.head.slice(0, 12) +
+        ' with these settings and this account.';
+    const remember:
+      | { selected?: 'session' | 'always'; sessionDefault?: boolean; revisionOnly?: boolean }
+      | undefined = trust
+      ? {
+          revisionOnly: trust.revisionOnly,
+          sessionDefault: !trust.revisionOnly && env?.launch.access === 'session'
+        }
+      : undefined;
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const first = services[0];
     const setup: { save?: boolean } | undefined = env?.draft ? {} : undefined;
@@ -893,7 +904,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       if (intent) delete intent.draft;
       if (!(await allowed())) return said('Session or preview settings changed.');
     }
-    if (env && trust && remember?.selected === 'always') {
+    if (env && trust && !trust.revisionOnly && remember?.selected === 'always') {
       const updated = await allowAlways(session, env);
       if (!updated)
         return said(

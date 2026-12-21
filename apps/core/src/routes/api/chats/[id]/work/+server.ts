@@ -49,7 +49,8 @@ import {
  * answer in the chat read (`/api/chats/<id>`), never from here.
  */
 async function viewOf(chat: string, ending = false) {
-  const session = await effectiveSession(chat);
+  const session: import('#lib/server/live/session.ts').Session | null =
+    await effectiveSession(chat);
   const home = readHome();
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
@@ -67,21 +68,25 @@ async function viewOf(chat: string, ending = false) {
   const suggested = repo?.ok && repo.kind === 'code' ? repo.path : null;
   const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
   const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
-  const option = (path: string) => ({
-    mode: choice?.mode,
-    purpose: purposeOf(chat, path),
-    previews: macCommandsAvailable(),
-    downloads: installsOn(access),
-    path,
-    requestId: workRequest(chat, 'start', path),
-    shown: shown(path, home),
-    isolated,
-    base:
-      access?.liveReads && access.liveWrites && !access.privateMode
-        ? preferredBase(path, access)
-        : 'head',
-    resume: saved?.source === path && linked(saved) ? saved.branch : null
-  });
+  const option = (path: string) => {
+    const tips: { local?: string; main?: string } = {};
+    return {
+      tips,
+      mode: choice?.mode,
+      purpose: purposeOf(chat, path),
+      previews: macCommandsAvailable(),
+      downloads: installsOn(access),
+      path,
+      requestId: workRequest(chat, 'start', path),
+      shown: shown(path, home),
+      isolated,
+      base:
+        access?.liveReads && access.liveWrites && !access.privateMode
+          ? preferredBase(path, access, tips)
+          : 'head',
+      resume: saved?.source === path && linked(saved) ? saved.branch : null
+    };
+  };
   // An offer arrives while the provider is still answering. Auto can only start
   // after that answer finishes. Publish the card if the handoff actually waits
   // for the user, or leave it available after an interrupted handoff.
@@ -101,6 +106,20 @@ async function viewOf(chat: string, ending = false) {
     session: session && {
       requestId: workRequest(chat, 'commands', session.id),
       id: session.id,
+      base: session.worktree?.initial
+        ? (session.worktree.base === 'main'
+            ? 'origin/main'
+            : session.worktree.base === 'local'
+              ? 'main'
+              : 'Commit') +
+          ' · ' +
+          session.worktree.initial.slice(0, 10)
+        : undefined,
+      native: session.preset?.native
+        ? 'Native tools'
+        : session.preset?.mode === 'auto' && session.preset.native !== false
+          ? 'Auto · pending review'
+          : 'Managed tools',
       connectors: session.connectors !== false,
       commandsFine: session.commandsFine === true,
       fileSaving: session.fileSaving ?? 'default',
@@ -282,7 +301,8 @@ async function change(
       return { ok: false, message: 'Choose a new worktree for this request.' };
     if (purpose && body.commands !== true)
       return { ok: false, message: 'Allow checks and commands to continue with this request.' };
-    const r = await beginWork(chat, body.start, mode);
+    if (body.resumeBranch !== undefined && typeof body.resumeBranch !== 'string') error(400);
+    const r = await beginWork(chat, body.start, mode, body.resumeBranch);
     if (!r.ok) return r;
     clearOffers(chat);
     const mem = await memory();

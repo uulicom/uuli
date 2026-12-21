@@ -125,7 +125,11 @@ for (const cli of ['codex', 'claude'] as const)
       assert.equal(grant.githubDirectory, undefined);
       const { githubKey } = await import('../src/lib/server/live/github-profile.ts');
       await mem.setSetting(githubKey(folder), 'other');
-      assert.equal(await review(), undefined);
+      const offline = await review();
+      assert.ok(
+        offline && offline.current() && offline.githubUnavailable && offline.githubDirectory
+      );
+      assert.deepEqual((await import('node:fs')).readdirSync(offline.githubDirectory), []);
       await mem.setSetting(githubKey(folder), 'meadow');
       const scoped = await review();
       assert.ok(scoped?.githubDirectory);
@@ -245,7 +249,7 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   mkdirSync(common, { recursive: true });
   const project = '~/Studio';
   await saveDefaults(folder, { project, isolated: true });
-  const create = async (name: string) => {
+  const create = async (name: string, connectors = true) => {
     const chat = (await createChat({ folder })).id;
     const checkout = join(home, 'Uuli Worktrees', name),
       branch = 'uuli/' + name;
@@ -256,13 +260,20 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
     writeFileSync(join(reg, 'HEAD'), 'ref: refs/heads/' + branch);
     writeFileSync(join(reg, 'commondir'), '../..');
     writeFileSync(join(reg, 'gitdir'), join(checkout, '.git'));
-    const s = startSession(chat, checkout, { folders: [] }, Date.now(), {
-      folder: checkout,
-      source,
-      common,
-      branch,
-      initial: 'a'.repeat(40)
-    });
+    const s = startSession(
+      chat,
+      checkout,
+      { folders: [] },
+      Date.now(),
+      {
+        folder: checkout,
+        source,
+        common,
+        branch,
+        initial: 'a'.repeat(40)
+      },
+      connectors
+    );
     assert.ok(s.ok);
     assert.ok(setPreset(chat, s.session.id, profile, 'auto'));
     const review = async (selected: typeof agent | typeof codex = agent) => {
@@ -343,6 +354,12 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   await saveDefaults(folder, { ...saved, choice: { profile: other, mode: 'auto' } });
   assert.equal((await folderDefaults(folder)).developer?.identity, saved.developer?.identity);
   assert.ok(grant.current());
+  await saveDefaults(folder, { ...saved, connectors: false });
+  const isolated = await create('local-only', false);
+  const local = await isolated.review();
+  assert.ok(local && local.current());
+  assert.equal(local.addConnection('tool', sessionOnly, 'pin'), false);
+  await saveDefaults(folder, saved);
   revision = 'b'.repeat(40);
   const untrusted = await create('third');
   const pending = untrusted.review();

@@ -635,6 +635,14 @@
         <dl class="text-caption mb-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
           <dt class="text-content-muted">{session.isolated ? 'Worktree' : 'Folder'}</dt>
           <dd class="copyable break-all">{session.folder}</dd>
+          {#if session.base}<dt class="text-content-muted">Started from</dt>
+            <dd class="font-mono">{session.base}</dd>{/if}
+          {#if session.native}<dt class="text-content-muted">Access</dt>
+            <dd>
+              {session.native} · Connected tools {session.connectors === false
+                ? 'off'
+                : 'follow profile'}
+            </dd>{/if}
           {#if session.branch}
             <dt class="text-content-muted">Branch</dt>
             <dd class="copyable font-mono break-all">{session.branch}</dd>

@@ -24,7 +24,11 @@ type Action =
       internet?: boolean;
       startKey?: string;
       reusable?: 'session' | 'always';
-      remember?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
+      remember?: {
+        selected?: 'session' | 'always';
+        sessionDefault?: boolean;
+        revisionOnly?: boolean;
+      };
       configuration?: string;
       explicitReview?: boolean;
       app?: string;

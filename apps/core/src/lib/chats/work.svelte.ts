@@ -64,6 +64,8 @@ export interface WorkSet {
 }
 
 export interface WorkSession {
+  base?: string;
+  native?: string;
   id: string;
   isolated: boolean;
   cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
@@ -89,6 +91,7 @@ export interface WorkSession {
 }
 
 export type WorkOffer = {
+  tips?: { local?: string; main?: string };
   previews?: boolean;
   purpose?: import('./checkout.ts').PreviewPurpose;
   mode?: import('./models.ts').ChatMode;
