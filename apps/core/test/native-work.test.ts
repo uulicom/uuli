@@ -384,7 +384,12 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   assert.equal(local.addConnection('tool', sessionOnly, 'pin'), false);
   await saveDefaults(folder, saved);
   revision = 'b'.repeat(40);
+  const rebased = await create('rebased');
+  assert.ok((await rebased.review())?.current());
   const untrusted = await create('third');
+  await mem.setSetting('linked-pulls:' + untrusted.chat, {
+    pull: { kind: 'checkout', repo: 'demo/source', number: 1, sha: revision }
+  });
   const pending = untrusted.review();
   for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
   const ask = permitAsks()[0];
@@ -417,6 +422,102 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   await assert.rejects(() => saveDefaults(folder, saved));
   await saveDefaults(folder, legacy, undefined, { connections: [] });
   assert.equal((await developerFolder(second.chat, other, source))?.saved?.scope, 'folder');
+});
+
+test('Direct checkout requires approval, follows the same project in children, and stops on revocation', async () => {
+  const { createFolder, moveFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { developerFolder, saveDefaults, folderView } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const { prepareAutoProject, folderOffer, developerChoice } =
+    await import('../src/lib/server/live/mode.ts');
+  const home = realpathSync(process.env.UULI_SCAN_HOME!);
+  const agent = { cli: 'claude' as const, profileDir: join(home, '.claude') };
+  const profile = idOf(agent);
+  const root = join(home, 'Projects');
+  const project = '~/Projects';
+  mkdirSync(join(root, 'demo', '.git'), { recursive: true });
+  const folder = (await createFolder('Projects'))!.id;
+  const child = (await createFolder('Mobile', folder))!.id;
+  const leaf = (await createFolder('Tests', child))!.id;
+  const direct = { project, choice: { profile, mode: 'auto' }, isolated: false, connectors: false };
+  const signal = AbortSignal.timeout(10000);
+  const approve = { connections: ['c'.repeat(64)] };
+  const start = (chat: string) => prepareAutoProject(chat, 'Build the app', agent, project, signal);
+  await saveDefaults(folder, direct);
+  const old = (await createChat({ folder })).id;
+  assert.equal(await start(old), undefined);
+  await assert.rejects(() =>
+    saveDefaults(folder, { ...direct, isolated: true }, undefined, approve)
+  );
+  const saved = await saveDefaults(folder, direct, undefined, approve);
+  assert.ok(saved.developer);
+  assert.equal((await folderView(leaf)).inherited?.project, project);
+  const chat = (await createChat({ folder: leaf })).id;
+  const grant = await developerFolder(chat, profile, root);
+  assert.equal(grant?.saved?.identity, saved.developer.identity);
+  assert.deepEqual(grant?.saved?.connections, []);
+  assert.deepEqual(await mem.getSetting('chat-model:' + chat), {
+    ...direct.choice,
+    autoProject: project
+  });
+  const session = await start(chat);
+  assert.ok(session?.directDeveloper);
+  assert.equal(session.worktree, undefined);
+  assert.equal(session.folder, root);
+  assert.equal(session.connectors, false);
+  const review = () =>
+    offerNativeWork(
+      {
+        chat,
+        agent,
+        mode: 'auto',
+        signal,
+        write: { chat, session: sessionOf(chat), macCommand: {} }
+      } as LiveTurn,
+      signal,
+      () => {}
+    );
+  const native = await review();
+  assert.ok(native && native.current());
+  assert.ok(native.threadScope);
+  assert.equal(permitAsks().length, 0);
+  assert.ok(Date.parse(sessionOf(chat)!.ends) > Date.parse(session.ends));
+  await saveDefaults(folder, { ...saved, connectors: true });
+  assert.ok(native.current());
+  await saveDefaults(child, { inheritDeveloper: false });
+  assert.equal(native.current(), false);
+  assert.equal(sessionOf(chat), null);
+  assert.equal(await start(chat), undefined);
+  assert.equal((await folderView(leaf)).inherited, undefined);
+  await saveDefaults(child, { project: '~/Projects/demo' });
+  assert.equal(await start(chat), undefined);
+  await saveDefaults(child, { choice: { profile, mode: 'ask' } });
+  assert.equal(await start(chat), undefined);
+  await saveDefaults(child, {});
+  assert.ok(await start(chat));
+  assert.ok(await moveFolder(child, null));
+  assert.equal(sessionOf(chat), null);
+  assert.equal(await start(chat), undefined);
+  assert.ok(await moveFolder(child, folder));
+  assert.ok(await start(chat));
+  assert.equal(await moveChats([chat], null), 1);
+  assert.equal(sessionOf(chat), null);
+  const fresh = (await createChat({ folder: leaf })).id;
+  await mem.setSetting('chat-model:' + fresh, { profile });
+  assert.equal((await folderOffer(fresh, profile))?.isolated, false);
+  assert.equal((await developerChoice(fresh, { profile }))?.choice.autoProject, project);
+  mkdirSync(join(root, '.git'));
+  const git = (await createChat({ folder })).id;
+  assert.ok((await start(git))?.directDeveloper);
+  renameSync(root, root + '-old');
+  mkdirSync(root);
+  assert.equal(sessionOf(git), null);
+  assert.equal((await developerFolder(git, profile, root))?.saved, undefined);
+  assert.equal(await start(git), undefined);
+  await saveDefaults(folder, direct, undefined, approve);
+  assert.ok(await start(git));
+  await saveDefaults(folder, direct);
+  assert.equal(sessionOf(git), null);
 });
 
 test('page complete filtered CLI output only within the original turn and binding', async () => {

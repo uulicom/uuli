@@ -18,7 +18,13 @@ export type ChatChoice = {
   mode?: ChatMode;
   autoProject?: string;
 };
-export type ModeScope = { session?: string; folder?: string; project?: string; downloads: boolean };
+export type ModeScope = {
+  direct?: boolean;
+  session?: string;
+  folder?: string;
+  project?: string;
+  downloads: boolean;
+};
 export type CheckoutSetup = {
   links: string[];
   command?: string;
@@ -30,6 +36,7 @@ export type FolderDefaults = {
   checkoutSetup?: CheckoutSetup;
   // Grants without a scope are legacy approvals for one profile only.
   developer?: { scope?: 'folder'; identity: string; connections: string[] };
+  inheritDeveloper?: false;
   development?: import('./development.ts').SavedSetup;
   choice?: ChatChoice;
   project?: string;
@@ -55,7 +62,13 @@ export interface ChatProfile {
   saved: ModelChoice;
 }
 export interface ChatModels {
-  offer?: { identity: string; profile: string; project: string; connectors?: boolean };
+  offer?: {
+    identity: string;
+    isolated: boolean;
+    profile: string;
+    project: string;
+    connectors?: boolean;
+  };
   profiles: ChatProfile[];
   primary: string;
   choice: ChatChoice | null;

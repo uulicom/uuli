@@ -11,7 +11,13 @@ import { logApproval } from '../approval-history.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { executablePin, projectToolPin } from '../live/cli-trust.ts';
 import { macCommandsAvailable } from '../live/mac-command.ts';
-import { addNativeConnection, sessionOf, setNativeWork, type Session } from '../live/session.ts';
+import {
+  addNativeConnection,
+  renewSession,
+  sessionOf,
+  setNativeWork,
+  type Session
+} from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
@@ -169,10 +175,20 @@ export async function offerNativeWork(
   }
   // checkoutPull verifies the exact same-repository revision before changing a native tree.
   let grant = session.preset?.native;
-  const readTarget = () =>
-    session.worktree ? developerFolder(chat, profile, session.worktree.source) : undefined;
+  const source = session.worktree?.source ?? folder;
+  const readTarget = async () => {
+    if (!session.worktree && !session.directDeveloper) return;
+    const target = await developerFolder(chat, profile, source);
+    if (!target || target.direct !== !!session.directDeveloper) return;
+    if (session.directDeveloper && target.saved?.identity !== session.directDeveloper.identity)
+      return;
+    return target;
+  };
   const target = await readTarget();
-  if (grant?.developer && target?.saved?.identity !== grant.developer) {
+  if (
+    (session.directDeveloper && !target) ||
+    (grant?.developer && target?.saved?.identity !== grant.developer)
+  ) {
     notice('Developer Mode access changed. Check this project in Folder settings.');
     return;
   }
@@ -184,10 +200,15 @@ export async function offerNativeWork(
       : undefined;
   if (!grant) {
     const list = overrides ? connections(session, overrides) : [];
-    const revision = target
-      ? await (await import('../live/preview-access.ts')).trustedRevision(session)
-      : undefined;
-    const option: { selected?: boolean } | undefined = target && revision ? {} : undefined;
+    const revision = target?.direct
+      ? root
+      : target
+        ? await (
+            await import('../live/preview-access.ts')
+          ).trustedRevision(session, target.saved?.scope === 'folder')
+        : undefined;
+    const option: { selected?: boolean } | undefined =
+      target && !target.direct && target.path.length === 1 && revision ? {} : undefined;
     if (target?.saved && revision) {
       // New accounts get their own review on first use. Keep the approved checkout usable.
       const approved = new Set(target.saved.connections);
@@ -195,6 +216,7 @@ export async function offerNativeWork(
         root,
         generation: randomUUID(),
         connections: list.map((i) => i.key).filter((key) => approved.has(key)),
+        folders: target.path,
         developer: target.saved.identity
       };
       if (
@@ -275,7 +297,7 @@ export async function offerNativeWork(
               root,
               generation: randomUUID(),
               connections: list.map((i) => i.key),
-              ...(remember ? { developer: remember.identity } : {})
+              ...(remember ? { developer: remember.identity, folders: remember.path } : {})
             }
           : false;
         if (!setNativeWork(session, choice)) return;
@@ -298,11 +320,11 @@ export async function offerNativeWork(
       active.developer === grant.developer &&
       (!grant.developer ||
         (!!target &&
-          !!session.worktree &&
           developerIdentity(
             target.id,
-            session.worktree.source,
-            grant.developer === target.identity ? undefined : profile
+            source,
+            grant.developer === target.identity ? undefined : profile,
+            target.direct
           ) === grant.developer)) &&
       active.generation === grant.generation &&
       active.root === root &&
@@ -311,6 +333,7 @@ export async function offerNativeWork(
     );
   };
   if (!current()) return;
+  if (grant.developer) renewSession(chat, id, session.ends);
   const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
   let githubDirectory: string | undefined;
   let githubUnavailable = false;
@@ -339,7 +362,7 @@ export async function offerNativeWork(
       githubDirectory = selected.dir;
       if (githubUnavailable)
         notice(
-          'Could not verify the selected GitHub login. Local tools are available. Check CLI access in Folder settings before using GitHub.'
+          'Could not verify the selected GitHub login. Local work can continue. In Folder Settings under CLI access, choose Use active login or select another verified account.'
         );
     }
   } catch {
@@ -355,7 +378,9 @@ export async function offerNativeWork(
       )
         .previewHead(session.worktree)
         .catch(() => undefined)
-    : undefined;
+    : session.directDeveloper
+      ? root
+      : undefined;
   if (!current()) return;
   const threadScope =
     !githubDirectory &&
@@ -374,7 +399,6 @@ export async function offerNativeWork(
               grant.developer,
               profile,
               session.connectors,
-              session.ends,
               session.preset?.downloads
             ])
           )
