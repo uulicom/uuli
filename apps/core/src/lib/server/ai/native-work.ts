@@ -19,6 +19,7 @@ import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
+  trusted?: boolean;
   folder: string;
   provider: 'codex' | 'claude';
   current: () => boolean;
@@ -375,6 +376,7 @@ export async function offerNativeWork(
   if (!session.preset?.native)
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
+    trusted: !!grant.developer,
     folder,
     provider,
     current,

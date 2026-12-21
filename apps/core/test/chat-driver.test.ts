@@ -2749,6 +2749,68 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   assert.equal(await connectedTurn(call, agent), false);
 });
 
+test('trusted Codex keeps profile policy, local servers and the exact checkout', async () => {
+  for (const allowed of [true, false]) {
+    const w = wire();
+    const events: unknown[] = [];
+    const result = codexApp({
+      ...base,
+      providerTools: true,
+      native: {
+        trusted: true,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(e)
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: { mcp_servers: { project: { command: 'fixture', env: { KEY: 'never echo' } } } }
+      }
+    });
+    w.receive({
+      id: 2,
+      result: {
+        thread: { id: 'thread', ephemeral: false },
+        cwd: allowed ? base.cwd : '/elsewhere',
+        sandbox: { type: 'workspaceWrite', networkAccess: true, writableRoots: ['/tmp'] },
+        approvalPolicy: 'untrusted',
+        approvalsReviewer: 'user'
+      }
+    });
+    if (allowed) {
+      w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+      w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      w.done();
+    }
+    assert.equal(await result, allowed);
+    const params = w.writes.find((r) => r.method === 'thread/start')?.params as Record<
+      string,
+      unknown
+    >;
+    assert.equal(params.ephemeral, false);
+    for (const key of ['sandbox', 'approvalPolicy', 'approvalsReviewer', 'config'])
+      assert.ok(!(key in params));
+    assert.equal(
+      w.writes.some((r) => r.method === 'turn/start'),
+      allowed
+    );
+    assert.doesNotMatch(JSON.stringify([events, w.writes]), /never echo/);
+  }
+});
+
 test('native Codex requires the reviewed workspace and reports reviews without command output', async () => {
   for (const variant of ['ok', 'wrong-folder', 'wide-access', 'no-review'] as const) {
     const w = wire();

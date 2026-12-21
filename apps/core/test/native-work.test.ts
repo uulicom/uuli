@@ -326,6 +326,7 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const second = await create('two');
   const automatic = await second.review();
   assert.ok(automatic && automatic.current());
+  assert.equal(automatic.trusted, true);
   assert.ok(automatic.threadScope);
   assert.equal((await second.review())?.threadScope, automatic.threadScope);
   assert.equal(permitAsks().length, 0);

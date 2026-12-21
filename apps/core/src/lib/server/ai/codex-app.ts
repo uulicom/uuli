@@ -107,6 +107,16 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 }
 
 import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
+export function trustedCodexArgs(githubDirectory?: string) {
+  return [
+    '--enable',
+    'tool_call_mcp_elicitation',
+    ...(githubDirectory
+      ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
+      : [])
+  ];
+}
+
 export function nativeCodexArgs(githubDirectory?: string) {
   return [
     '--enable',
@@ -160,6 +170,7 @@ function nativePolicy(data: Frame, cwd: string) {
 }
 
 interface Turn {
+  providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
   lease?: import('./continuity.ts').ThreadLease;
   catalog?: import('./local-catalog.ts').LocalCatalog;
@@ -426,7 +437,7 @@ export function codexApp(turn: Turn): ChatDriver {
         );
         if (
           match &&
-          turn.review &&
+          (turn.review || turn.providerTools) &&
           active &&
           thread === p.threadId &&
           active === p.turnId &&
@@ -475,17 +486,24 @@ export function codexApp(turn: Turn): ChatDriver {
                   uploadOrder: uploading ? ('pending' as const) : uploadOrder
                 }
               : undefined;
-          allow = await turn
-            .review(
-              service,
-              tool,
-              { ...(account ? { account } : {}), arguments: args },
-              controller.signal,
-              origin,
-              match[0],
-              lookup
-            )
-            .catch(() => false);
+          allow =
+            turn.native?.trusted && turn.providerTools
+              ? await turn.native.command(
+                  JSON.stringify({ server, tool, account, args }, null, 2),
+                  turn.cwd,
+                  'Codex requested access to this configured tool.',
+                  controller.signal,
+                  'MCP'
+                )
+              : await turn.review!(
+                  service,
+                  tool,
+                  { ...(account ? { account } : {}), arguments: args },
+                  controller.signal,
+                  origin,
+                  match[0],
+                  lookup
+                ).catch(() => false);
           if (comment) {
             const accepted = allow && !controller.signal.aborted;
             record('chat.linearComment', {
@@ -608,13 +626,28 @@ export function codexApp(turn: Turn): ChatDriver {
             if (
               turn.native?.githubDirectory &&
               (obj(shell.set).GH_CONFIG_DIR !== turn.native.githubDirectory ||
-                !Array.isArray(shell.include_only) ||
-                !shell.include_only.includes('GH_CONFIG_DIR'))
+                (!turn.native.trusted && !Array.isArray(shell.include_only)) ||
+                (Array.isArray(shell.include_only) &&
+                  shell.include_only.length > 0 &&
+                  !shell.include_only.includes('GH_CONFIG_DIR')))
             )
               return false;
-            if (!promptsForApps(config)) return false;
+            if (turn.native?.trusted) {
+              if (!turn.native.current()) return false;
+              const names = Object.entries(obj(config.mcp_servers))
+                .filter(([, s]) => obj(s).enabled !== false)
+                .map(([id]) => id);
+              if (!turn.providerTools && names.length) {
+                turn.native.unavailable?.(
+                  'Your profile has active MCP servers. Check Connected tools for this chat.'
+                );
+                return false;
+              }
+              turn.native.status?.configure(names);
+            } else if (!promptsForApps(config)) return false;
             if (
               turn.native &&
+              !turn.native.trusted &&
               (!turn.native.current() ||
                 obj(config.features).shell_tool !== true ||
                 obj(config.features).unified_exec !== true ||
@@ -627,9 +660,9 @@ export function codexApp(turn: Turn): ChatDriver {
               method: 'thread/start',
               params: {
                 cwd: turn.cwd,
-                ephemeral: true,
+                ephemeral: !turn.native?.trusted,
                 config:
-                  turn.review && turn.servers
+                  !turn.native?.trusted && turn.review && turn.servers
                     ? Object.fromEntries(
                         Object.entries(turn.servers).map(([key, value]) => [
                           'mcp_servers.' + key,
@@ -638,9 +671,13 @@ export function codexApp(turn: Turn): ChatDriver {
                       )
                     : undefined,
                 model: turn.model,
-                approvalPolicy: 'on-request',
-                approvalsReviewer: turn.native ? 'auto_review' : 'user',
-                sandbox: turn.native ? 'workspace-write' : 'read-only',
+                ...(turn.native?.trusted
+                  ? {}
+                  : {
+                      approvalPolicy: 'on-request',
+                      approvalsReviewer: turn.native ? 'auto_review' : 'user',
+                      sandbox: turn.native ? 'workspace-write' : 'read-only'
+                    }),
                 dynamicTools: uploads
                   ? [uploads.spec]
                   : turn.catalog
@@ -656,13 +693,15 @@ export function codexApp(turn: Turn): ChatDriver {
             thread = name(obj(data.thread).id);
             if (
               !thread ||
-              obj(data.thread).ephemeral !== true ||
-              data.approvalPolicy !== 'on-request' ||
-              (turn.native
-                ? !turn.native.current() || !nativePolicy(data, turn.cwd)
-                : data.approvalsReviewer !== 'user' ||
-                  obj(data.sandbox).type !== 'readOnly' ||
-                  obj(data.sandbox).networkAccess !== false)
+              (turn.native?.trusted
+                ? !turn.native.current() || data.cwd !== turn.cwd
+                : obj(data.thread).ephemeral !== true ||
+                  data.approvalPolicy !== 'on-request' ||
+                  (turn.native
+                    ? !turn.native.current() || !nativePolicy(data, turn.cwd)
+                    : data.approvalsReviewer !== 'user' ||
+                      obj(data.sandbox).type !== 'readOnly' ||
+                      obj(data.sandbox).networkAccess !== false))
             )
               return false;
             emit({ type: 'thread.started', thread_id: thread });
