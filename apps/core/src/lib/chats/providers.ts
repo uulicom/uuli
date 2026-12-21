@@ -19,6 +19,18 @@ export interface ProviderCapabilities {
 const largeClaude = (model: string) =>
   /\[1m\]$|^claude-(?:opus|sonnet|fable|haiku)-5(?:-|$)/i.test(model);
 
+const local = {
+  transport: 'local-http',
+  isLocal: true,
+  supportsNativeWork: false,
+  supportsThreadResume: false,
+  supportsStructuredOutput: true,
+  contextWindow: () => 32_768,
+  images: () => 20,
+  imageBytes: 10 * 1024 * 1024,
+  patch: 32
+} as const;
+
 export const providers = {
   claude: {
     transport: 'claude-sdk',
@@ -64,17 +76,8 @@ export const providers = {
     imageBytes: 10 * 1024 * 1024,
     patch: 32
   },
-  ollama: {
-    transport: 'local-http',
-    isLocal: true,
-    supportsNativeWork: false,
-    supportsThreadResume: false,
-    supportsStructuredOutput: true,
-    contextWindow: () => 32_768,
-    images: () => 20,
-    imageBytes: 10 * 1024 * 1024,
-    patch: 32
-  }
+  ollama: local,
+  lmstudio: local
 } as const satisfies Record<AgentCli, ProviderCapabilities>;
 
 export const isProvider = (value: unknown): value is AgentCli =>

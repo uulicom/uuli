@@ -453,7 +453,7 @@
             {/if}
             <span class="identity">
               <span class="emblem" aria-hidden="true">
-                {#if agent.cli === 'grok'}G{:else if agent.cli === 'agy'}A{:else if agent.cli === 'ollama'}O{:else}<span
+                {#if agent.cli === 'grok'}G{:else if agent.cli === 'agy'}A{:else if agent.cli === 'ollama'}O{:else if agent.cli === 'lmstudio'}L{:else}<span
                     class="glyph"
                     style:--symbol={'url(/' + agent.cli + '-mark.svg)'}
                   ></span>{/if}
@@ -467,9 +467,10 @@
                     codex: 'OpenAI',
                     grok: 'xAI',
                     agy: 'Google',
+                    lmstudio: 'Local on this Mac',
                     ollama: 'Local on this Mac'
                   }[agent.cli]
-                : agent.cli === 'ollama'
+                : agent.cli === 'ollama' || agent.cli === 'lmstudio'
                   ? 'Local · 127.0.0.1'
                   : dir}
             </span>

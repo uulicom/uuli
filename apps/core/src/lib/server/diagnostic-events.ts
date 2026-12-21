@@ -114,7 +114,7 @@ export const events = {
     step,
     ms: count.optional(),
     failed: z.boolean().optional(),
-    by: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'local']).optional(),
+    by: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio', 'local']).optional(),
     items: count.optional(),
     scanned: count.optional(),
     chars: count.optional(),

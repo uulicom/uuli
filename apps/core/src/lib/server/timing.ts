@@ -172,6 +172,7 @@ function write(line: Record<string, unknown>, always = false, error?: unknown): 
         by === 'grok' ||
         by === 'agy' ||
         by === 'ollama' ||
+        by === 'lmstudio' ||
         by === 'local'
           ? by
           : undefined

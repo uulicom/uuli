@@ -3,6 +3,7 @@ import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { chatTarget } from '#lib/server/chat-models.ts';
 import { providerHealth, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
+import { lmStudioReady } from '#lib/server/ai/lmstudio.ts';
 import { ollamaReady } from '#lib/server/ai/ollama.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { homedir } from 'node:os';
@@ -189,6 +190,7 @@ function client(cli: unknown, dir: unknown): Client {
       cli !== 'codex' &&
       cli !== 'agy' &&
       cli !== 'ollama' &&
+      cli !== 'lmstudio' &&
       !(cli === 'grok' && os === 'darwin')) ||
     (dir !== undefined && typeof dir !== 'string')
   )
@@ -294,7 +296,14 @@ async function interactiveClient(cli: unknown, dir: unknown) {
   const home = readHome();
   if (!home || (!standIn && (home !== homedir() || isSandboxed())))
     error(403, 'Sign in on your Mac.');
-  if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok' && cli !== 'agy' && cli !== 'ollama')
+  if (
+    cli !== 'claude' &&
+    cli !== 'codex' &&
+    cli !== 'grok' &&
+    cli !== 'agy' &&
+    cli !== 'ollama' &&
+    cli !== 'lmstudio'
+  )
     error(400, 'Unknown AI app.');
   const standard = defaultProfileDir(home, cli);
   if (typeof dir !== 'string' || !dir) error(400, 'Choose a profile.');
@@ -520,6 +529,7 @@ export async function GET({ url }) {
   const requestedCli = url.searchParams.get('cli');
   if (
     requestedCli !== 'ollama' &&
+    requestedCli !== 'lmstudio' &&
     (await (await memory()).getSetting<AccessChoice>('access'))?.privateMode
   )
     return json(
@@ -531,11 +541,11 @@ export async function GET({ url }) {
       { status: 403 }
     );
   const agent = client(requestedCli, url.searchParams.get('profile') || undefined);
-  if (agent.cli === 'ollama') {
+  if (agent.cli === 'ollama' || agent.cli === 'lmstudio') {
     const dev = desktopDev();
     if (dev && !(await (await memory()).getSetting<boolean>(devPick(agent))))
       return json({ connected: false, keyInFile: false });
-    const status = await ollamaReady();
+    const status = agent.cli === 'lmstudio' ? await lmStudioReady() : await ollamaReady();
     return json({
       connected: status.ok,
       keyInFile: false,
@@ -578,6 +588,7 @@ export async function POST({ request, url }) {
   const asked = (await request.json()) as Record<string, unknown> | null;
   if (
     asked?.cli !== 'ollama' &&
+    asked?.cli !== 'lmstudio' &&
     (await (await memory()).getSetting<AccessChoice>('access'))?.privateMode
   )
     return json(
@@ -630,20 +641,21 @@ export async function POST({ request, url }) {
   const agent = interactive
     ? await interactiveClient(asked?.cli, asked?.profileDir)
     : client(asked?.cli, asked?.profileDir);
-  if (agent.cli === 'ollama') {
-    const status = await ollamaReady();
+  if (agent.cli === 'ollama' || agent.cli === 'lmstudio') {
+    const status = agent.cli === 'lmstudio' ? await lmStudioReady() : await ollamaReady();
     if (!status.ok) return json({ ok: false, message: status.message });
     if (desktopDev()) {
       await (await memory()).setSetting(devPick(agent), true);
       return json({
         ok: true,
-        message: 'Ollama is ready for Uuli Dev (runs locally on this Mac).'
+        message: (agent.cli === 'lmstudio' ? 'LM Studio' : 'Ollama') + ' is ready for Uuli Dev.'
       });
     }
     await provision(agent);
     return json({
       ok: true,
-      message: 'Ollama is connected locally on this Mac. Nothing leaves your device.'
+      message:
+        (agent.cli === 'lmstudio' ? 'LM Studio' : 'Ollama') + ' is connected locally on this Mac.'
     });
   }
   const env = agentEnv(agent, await pathList());
@@ -751,6 +763,7 @@ export async function POST({ request, url }) {
     codex: 'Codex',
     grok: 'Grok Build',
     agy: 'Antigravity',
+    lmstudio: 'LM Studio',
     ollama: 'Ollama'
   }[agent.cli];
   return json({

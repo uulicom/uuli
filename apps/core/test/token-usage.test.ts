@@ -126,10 +126,15 @@ test('whole ledger, provider filters, top five, partial counts, boundaries and n
   );
   assert.deepEqual(
     report.views.map((r) => r.totals.tokens),
-    [380, 300, 80, 0, 0, 0]
+    [380, 300, 80, 0, 0, 0, 0]
   );
   assert.equal(JSON.stringify(report).includes('private-path'), false);
   assert.equal((await tokenReport('7d', now)).views[0].totals.tokens, 1280);
+  await write('chat', 'lmstudio', hour, 12, 8, 4);
+  const local = await tokenReport('24h', now);
+  assert.equal(local.views[0].totals.tokens, 392);
+  assert.equal(local.views.find((v) => v.name === 'LM Studio')?.totals.tokens, 12);
+  assert.equal(local.views.find((v) => v.name === 'Ollama')?.totals.tokens, 0);
   const response = await GET({
     url: new URL('http://localhost/api/usage?period=30d')
   } as Parameters<typeof GET>[0]);

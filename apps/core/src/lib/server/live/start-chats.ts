@@ -200,6 +200,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
           codex: 'Codex',
           grok: 'Grok',
           agy: 'Antigravity',
+          lmstudio: 'LM Studio',
           ollama: 'Ollama'
         } as Record<string, string>
       )[turn.agent.cli] ?? turn.agent.cli,

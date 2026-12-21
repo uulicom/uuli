@@ -4,9 +4,41 @@ type Tool = { name: string; description?: string; inputSchema: Record<string, un
 type Block = { type: string; text?: string; mimeType?: string; data?: string };
 type Reply = { tools?: Tool[]; isError?: boolean; content?: Block[] };
 
+// The compact view narrows the same authenticated tools and never grants permission.
+const codingActions = ['inspect', 'lookup_cli', 'run_cli'];
+const codingDescriptions: Record<string, string> = {
+  list_folder: 'List a folder.',
+  read_file: 'Read a project file.',
+  search_files: 'Find files or search their text.',
+  write_file: 'Create a file.',
+  edit_file: 'Replace exact text in a file.',
+  run_command: 'Run a foreground shell command in this checkout. Never push or start a server.',
+  dev_server: 'Check status or manage a loopback preview. Only open the browser when asked.',
+  folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
+};
+function codingTool(tool: Tool): Tool[] {
+  if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
+  const inputSchema = JSON.parse(
+    JSON.stringify(tool.inputSchema, (key, value) =>
+      key === 'description' || key === '$schema' ? undefined : value
+    )
+  );
+  if (tool.name === 'folder_settings') {
+    const { action, cli, args, outputPage, changedPaths } = inputSchema.properties;
+    inputSchema.properties = {
+      action: { ...action, enum: codingActions },
+      cli,
+      args,
+      outputPage,
+      changedPaths
+    };
+  }
+  return [{ name: tool.name, description: codingDescriptions[tool.name], inputSchema }];
+}
+
 // Describe only the current turn's tools. Dispatch through the same authenticated MCP endpoint
 // so loading a schema never grants access or bypasses validation, review, or the activity log.
-export async function localCatalog(turn: LiveTurn) {
+export async function localCatalog(turn: LiveTurn, coding = false) {
   const { handleLocalMcp } = await import('../live/server.ts');
   let id = 0;
   async function rpc(method: string, params: object, signal?: AbortSignal): Promise<Reply> {
@@ -29,7 +61,8 @@ export async function localCatalog(turn: LiveTurn) {
     if (!body.result) throw Error('Local tool unavailable');
     return body.result;
   }
-  const { tools } = await rpc('tools/list', {});
+  const listed = await rpc('tools/list', {});
+  const tools = coding ? listed.tools?.flatMap(codingTool) : listed.tools;
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
   const ready = new Set(['search_memory', 'read_file', 'write_file']);
@@ -52,7 +85,14 @@ export async function localCatalog(turn: LiveTurn) {
       }))
     },
     async call(tool: string, args: unknown, signal: AbortSignal): Promise<Reply> {
-      if (allowed.has(tool) && !signal.aborted) {
+      const action =
+        tool === 'folder_settings' && coding ? (args as { action?: unknown })?.action : 'inspect';
+      if (
+        allowed.has(tool) &&
+        typeof action === 'string' &&
+        codingActions.includes(action) &&
+        !signal.aborted
+      ) {
         const result = await rpc('tools/call', { name: tool, arguments: args }, signal).catch(
           () => null
         );

@@ -254,7 +254,13 @@ function claudePluginServers(agent: AgentChoice, login: Table): Table {
 
 /** Interactive chats only. Never start configured programs or copy headers and credential helpers. */
 export function chatServers(agent: AgentChoice) {
-  if (agent.cli === 'grok' || agent.cli === 'agy' || agent.cli === 'ollama') return {};
+  if (
+    agent.cli === 'grok' ||
+    agent.cli === 'agy' ||
+    agent.cli === 'ollama' ||
+    agent.cli === 'lmstudio'
+  )
+    return {};
   const sdk = agent.cli === 'claude';
   const system = sdk ? {} : codexLayer(CODEX_SYSTEM_CONFIG.system);
   const managed = sdk ? {} : codexLayer(CODEX_SYSTEM_CONFIG.managed);
@@ -377,7 +383,7 @@ function agyServers(): Record<string, unknown> {
 
 /** The MCP servers that login's config names, `uuli` and disabled ones included, for Settings. */
 export function toolServers(agent: AgentChoice): string[] {
-  if (agent.cli === 'grok' || agent.cli === 'ollama') return [];
+  if (agent.cli === 'grok' || agent.cli === 'ollama' || agent.cli === 'lmstudio') return [];
   if (agent.cli === 'agy') return Object.keys(agyServers()).sort();
   return Object.keys(agent.cli === 'claude' ? claudeServers(agent) : codexServers(agent)).sort();
 }
@@ -573,7 +579,13 @@ interface OwnSetupProbe {
 const ownSetupProbes = new Map<string, OwnSetupProbe>();
 
 async function readOwnSetupFlags(agent: AgentChoice): Promise<OwnSetupAnswer> {
-  if (agent.cli === 'grok' || agent.cli === 'agy' || agent.cli === 'ollama') return null;
+  if (
+    agent.cli === 'grok' ||
+    agent.cli === 'agy' ||
+    agent.cli === 'ollama' ||
+    agent.cli === 'lmstudio'
+  )
+    return null;
   try {
     const out = await runCli({
       cli: agent.cli,
