@@ -444,7 +444,7 @@ export async function connectCli(
       );
   } else if (options.action !== 'connect_cli') {
     return actionResult(
-      'No saved connection matched this tool and project. Nothing ran. Use connect_cli with setupSteps only if the user requested setup.',
+      'No saved connection matched this tool and project. Nothing ran. For requested work use this CLI’s installed login unless an override was requested. Use connect_cli with setupSteps only if the user requested setup.',
       'read'
     );
   }
