@@ -1749,11 +1749,17 @@ function providerIssue(
   const errors = [out.stderr];
   if (!events.length && !result && out.code !== 0) errors.push(out.stdout);
   for (const event of events.length ? events : result ? [result] : []) {
+    const nested =
+      event.result && typeof event.result === 'object'
+        ? (event.result as { status?: unknown; error?: unknown; response?: unknown })
+        : undefined;
     if (
       event.type !== 'error' &&
       event.type !== 'turn.failed' &&
       event.is_error !== true &&
-      !event.error
+      !event.error &&
+      !nested?.error &&
+      nested?.status !== 'ERROR'
     )
       continue;
     const detail = event.error as { type?: unknown; code?: unknown; message?: unknown } | undefined;
@@ -1763,7 +1769,9 @@ function providerIssue(
       detail?.code,
       detail?.message,
       event.message,
-      event.result
+      event.result,
+      nested?.error,
+      nested?.response
     ])
       if (typeof field === 'string') errors.push(field);
   }

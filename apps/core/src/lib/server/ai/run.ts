@@ -191,7 +191,8 @@ async function execute(run: CliRun): Promise<CliOut> {
       (run.cli !== 'agy' && !run.driver) ||
       run.native.provider !== run.cli ||
       run.ownSetup ||
-      run.args[0] !== (run.cli === 'codex' ? 'app-server' : '-p') ||
+      run.args[0] !==
+        (run.cli === 'codex' ? 'app-server' : run.cli === 'agy' ? '--input-format' : '-p') ||
       !run.native.current())
   )
     throw Error('Native work session ended.');

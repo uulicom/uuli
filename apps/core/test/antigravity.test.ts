@@ -28,6 +28,7 @@ const {
   agyStreamAdapter,
   agyToolsUsed,
   parseAgyModels,
+  resolveAgyModel,
   useAgyModelLister
 } = await import('../src/lib/server/ai/antigravity.ts');
 const { openTurn } = await import('../src/lib/server/live/turn.ts');
@@ -54,45 +55,78 @@ describe('Antigravity detection and model discovery', () => {
     assert.equal(agyAccount('Not signed in.\n', false), null);
   });
 
-  test('parses agy models output including spinner fragments', () => {
+  test('groups agy models reasoning variants into clean base models with efforts', () => {
     const raw = [
       '\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high            Gemini Neon (High)',
       'gemini-4-neon-xhigh           Gemini Neon (XHigh)',
-      'gemini-pro-orchestrator-neon  Orchestrator (Neon)'
+      'gemini-4-neon-medium          Gemini Neon (Medium)',
+      'gemini-4-neon-low             Gemini Neon (Low)',
+      'gemini-4-carbon-medium        Gemini Carbon (Medium)',
+      'gemini-4-carbon-high          Gemini Carbon (High)',
+      'gemini-4-carbon-low           Gemini Carbon (Low)',
+      'gemini-pro-orchestrator-neon  Orchestrator (Neon)',
+      'claude-opus-5-5-low           Claude Opus 5.5 (Low)',
+      'claude-opus-5-5-medium        Claude Opus 5.5 (Medium)',
+      'claude-opus-5-5-high          Claude Opus 5.5 (High)'
     ].join('\n');
     const parsed = parseAgyModels(raw);
-    assert.equal(parsed.length, 3);
-    assert.deepEqual(parsed[0], {
-      id: 'gemini-4-neon-high',
-      label: 'Gemini Neon (High)',
-      efforts: [],
-      defaultEffort: ''
-    });
-    assert.deepEqual(parsed[2], {
-      id: 'gemini-pro-orchestrator-neon',
-      label: 'Orchestrator (Neon)',
-      efforts: ['low', 'medium', 'high', 'xhigh'],
-      defaultEffort: ''
-    });
+    assert.deepEqual(parsed, [
+      {
+        id: 'gemini-4-neon',
+        label: 'Gemini Neon',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'high'
+      },
+      {
+        id: 'gemini-4-carbon',
+        label: 'Gemini Carbon',
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium'
+      },
+      {
+        id: 'gemini-pro-orchestrator-neon',
+        label: 'Orchestrator (Neon)',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: ''
+      },
+      {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium'
+      }
+    ]);
   });
 
-  test('provider driver discovers dynamic models and reads settings.json defaults', async () => {
-    useAgyModelLister(
-      async () =>
-        'gemini-4-neon-high   Gemini Neon (High)\ngemini-4-hydrogen-medium   Gemini Hydrogen (Medium)\n'
+  test('provider driver normalizes suffixed settings.json model into base model plus reasoning effort', async () => {
+    useAgyModelLister(async () =>
+      [
+        'gemini-4-neon-high          Gemini Neon (High)',
+        'gemini-4-neon-xhigh         Gemini Neon (XHigh)',
+        'gemini-4-neon-low           Gemini Neon (Low)',
+        'gemini-4-hydrogen-medium    Gemini Hydrogen (Medium)',
+        'gemini-pro-orchestrator     Orchestrator (Carbon)'
+      ].join('\n')
     );
     const out = await providerDrivers.agy.discoverModels({ profileDir: agyProfile });
-    assert.equal(out.inherited.model, 'gemini-4-neon-high');
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
     assert.deepEqual(
       out.models.map((m) => m.id),
-      ['gemini-4-neon-high', 'gemini-4-hydrogen-medium']
+      ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator']
     );
+    assert.deepEqual(resolveAgyModel('gemini-4-neon', 'xhigh'), { model: 'gemini-4-neon-xhigh' });
+    assert.deepEqual(resolveAgyModel('gemini-4-neon', ''), { model: 'gemini-4-neon-high' });
+    assert.deepEqual(resolveAgyModel('gemini-pro-orchestrator', 'high'), {
+      model: 'gemini-pro-orchestrator',
+      effort: 'high'
+    });
   });
 
-  test('falls back to default model list when lister fails', async () => {
+  test('falls back to grouped default model list when lister fails', async () => {
     useAgyModelLister(async () => null);
     const out = await providerDrivers.agy.discoverModels({ profileDir: agyProfile });
     assert.equal(out.models.length, AGY_FALLBACK_MODELS.length);
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
   });
 });
 
@@ -108,10 +142,16 @@ describe('Antigravity stream parsing and tool accounting', () => {
       step_update: {
         step_index: 1,
         state: 'ACTIVE',
-        step_type: 'mcp_tool',
-        mcp_server_name: 'uuli-local',
-        mcp_tool_name: 'search_memory',
-        tool_input: { query: 'plans' }
+        step_type: 'tool',
+        tool_name: 'call_mcp_tool',
+        tool_info: {
+          name: 'call_mcp_tool',
+          parameters: {
+            ServerName: 'uuli-local',
+            ToolName: 'search_memory',
+            Arguments: { query: 'plans' }
+          }
+        }
       }
     }),
     JSON.stringify({
@@ -119,10 +159,17 @@ describe('Antigravity stream parsing and tool accounting', () => {
       step_update: {
         step_index: 1,
         state: 'DONE',
-        step_type: 'mcp_tool',
-        mcp_server_name: 'uuli-local',
-        mcp_tool_name: 'search_memory',
-        tool_output: 'Found 2 lines'
+        step_type: 'tool',
+        tool_name: 'call_mcp_tool',
+        tool_info: {
+          name: 'call_mcp_tool',
+          parameters: {
+            ServerName: 'uuli-local',
+            ToolName: 'search_memory',
+            Arguments: { query: 'plans' }
+          },
+          output: 'Found 2 lines'
+        }
       }
     }),
     JSON.stringify({
@@ -189,8 +236,13 @@ describe('Antigravity stream parsing and tool accounting', () => {
     });
     for (const line of sampleStream.split('\n')) adapt(line);
     assert.equal(convId, '11111111-2222-4333-8444-555555555555');
-    assert.ok(events.some((e) => e.type === 'assistant'));
-    assert.ok(events.some((e) => e.type === 'user'));
+    const toolUse = events.find((e) => e.type === 'assistant') as
+      { message: { content: { name: string; input: Record<string, unknown> }[] } } | undefined;
+    assert.equal(toolUse?.message.content[0].name, 'mcp__uuli-local__search_memory');
+    assert.deepEqual(toolUse?.message.content[0].input, { query: 'plans' });
+    const toolResult = events.find((e) => e.type === 'user') as
+      { message: { content: { content: string }[] } } | undefined;
+    assert.equal(toolResult?.message.content[0].content, 'Found 2 lines');
     assert.ok(events.some((e) => e.type === 'result'));
   });
 });
@@ -245,7 +297,8 @@ describe('callAi integration with Antigravity', () => {
       agent: AGY_AGENT,
       system: sealed.system,
       prompt: sealed.prompt,
-      model: 'gemini-4-neon-high',
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
       schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
       ms: 5000
     });
@@ -254,11 +307,22 @@ describe('callAi integration with Antigravity', () => {
     assert.deepEqual(res.value, { answer: 'Ready' });
     assert.equal(res.tokens, 120);
     assert.ok(seen);
-    assert.equal((seen as CliRun).cli, 'agy');
-    assert.ok((seen as CliRun).args.includes('--sandbox'));
-    assert.ok((seen as CliRun).args.includes('--no-server'));
-    assert.ok((seen as CliRun).args.includes('--disable-slash-commands'));
-    assert.ok((seen as CliRun).args.includes('--model'));
+    const ran = seen as CliRun;
+    assert.equal(ran.cli, 'agy');
+    assert.ok(!ran.args.includes('-p'), 'must not pass -p (it consumes the next flag as prompt)');
+    assert.equal(ran.args[0], '--input-format');
+    assert.equal(ran.args[1], 'stream-json');
+    assert.ok(ran.args.includes('--output-format'));
+    assert.ok(ran.args.includes('--sandbox'));
+    assert.ok(ran.args.includes('--no-server'));
+    assert.ok(ran.args.includes('--disable-slash-commands'));
+    const modelIdx = ran.args.indexOf('--model');
+    assert.equal(ran.args[modelIdx + 1], 'gemini-4-neon-xhigh');
+    assert.ok(!ran.args.includes('--effort'), 'suffixed variant already encodes effort');
+    const stdinMsg = JSON.parse(ran.input.trim());
+    assert.equal(stdinMsg.event, 'user');
+    assert.match(stdinMsg.message.content, /You are Uuli\./);
+    assert.match(stdinMsg.message.content, /Say ready\./);
     assert.equal(settingsMode, 0o600);
     assert.match(schemaContents, /"answer"/);
     assert.equal(readFileSync(join(agyProfile, 'settings.json'), 'utf8'), initialSettings);
@@ -285,9 +349,13 @@ describe('callAi integration with Antigravity', () => {
           step_update: {
             step_index: 1,
             state: 'DONE',
-            step_type: 'mcp_tool',
-            mcp_server_name: 'uuli-local',
-            mcp_tool_name: 'list_items'
+            step_type: 'tool',
+            tool_name: 'call_mcp_tool',
+            tool_info: {
+              name: 'call_mcp_tool',
+              parameters: { ServerName: 'uuli-local', ToolName: 'list_items', Arguments: {} },
+              output: '1 task'
+            }
           }
         }),
         JSON.stringify({
@@ -360,8 +428,11 @@ describe('callAi integration with Antigravity', () => {
 
     useCliRunner(async () => ({
       code: 1,
-      stdout: '',
-      stderr: 'RESOURCE_EXHAUSTED: quota exceeded',
+      stdout: JSON.stringify({
+        event: 'result',
+        result: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' }
+      }),
+      stderr: '',
       timedOut: false
     }));
     const gate2 = await openGate('panel');

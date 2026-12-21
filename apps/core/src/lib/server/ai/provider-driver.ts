@@ -7,7 +7,7 @@ import { defaultEfforts, type ModelOption, type ModelChoice } from '../../chats/
 import { providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { ownProfileDir } from '../agent-env.ts';
 import { readHome, NO_HOME } from '../homes.ts';
-import { listAgyModels } from './antigravity.ts';
+import { listAgyModels, normalizeAgyChoice } from './antigravity.ts';
 import { discoverOllamaOptions } from './ollama.ts';
 
 export interface ProviderDriver extends ProviderCapabilities {
@@ -154,13 +154,14 @@ export const providerDrivers = {
       const dir = profile.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, 'agy');
       const owned = ownProfileDir(dir);
       const config = owned ? await read(dir, 'settings.json') : {};
-      const model = modelName(profile.model) || modelName(config.model);
-      const configured = level(config.effort ?? config.reasoningEffort);
+      const rawModel = modelName(profile.model) || modelName(config.model);
+      const rawEffort = level(config.effort ?? config.reasoningEffort);
       const listed = await listAgyModels();
       const models: ModelOption[] = listed.map((m) => ({
         ...m,
         efforts: [...m.efforts]
       }));
+      const { model, effort: configured } = normalizeAgyChoice(rawModel, rawEffort, models);
       if (model && !models.some((m) => m.id === model) && models.length < 100) {
         models.push({
           id: model,
