@@ -8,6 +8,7 @@
   let expanded = $state(false);
   let busy = $state('');
   let region = $state<HTMLElement>();
+  const canOpen = import.meta.env.DEV;
   const uid = $props.id();
   async function act(s: Preview, action: 'stopPreview' | 'openPreview') {
     busy = s.token;
@@ -91,6 +92,7 @@
               {/if}
             </div>
             {#each servers as s (s.token)}
+              {@const openable = canOpen && s.ready}
               {@const label = serviceLabel(s)}
               <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
                 <span
@@ -100,18 +102,20 @@
                 ></span>
                 <button
                   type="button"
-                  class="min-w-0 text-start text-small {s.ready
+                  class="min-w-0 text-start text-small {openable
                     ? 'text-accent-label'
                     : 'text-content-secondary'}"
-                  disabled={!s.ready || !!busy}
+                  disabled={!openable || !!busy}
                   onclick={() => act(s, 'openPreview')}
-                  title={s.ready
-                    ? s.browser && s.browser !== 'Default'
-                      ? 'Open in ' + s.browser
-                      : 'Open in default browser'
-                    : s.httpStatus
-                      ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
-                      : 'Waiting for the server'}
+                  title={!canOpen && s.ready
+                    ? undefined
+                    : s.ready
+                      ? s.browser && s.browser !== 'Default'
+                        ? 'Open in ' + s.browser
+                        : 'Open in default browser'
+                      : s.httpStatus
+                        ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
+                        : 'Waiting for the server'}
                 >
                   {#if label || s.trusted}
                     <span class="flex items-center gap-1 text-caption text-content-secondary">
@@ -119,11 +123,11 @@
                       {#if s.trusted}<span class="shrink-0">{label ? '· ' : ''}Mac user</span>{/if}
                     </span>
                   {/if}
-                  <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">
+                  <span class="flex items-center gap-1.5 {openable ? 'hover:underline' : ''}">
                     <span class="truncate">127.0.0.1:{s.port}</span>
-                    {#if s.ready}
+                    {#if openable}
                       <Icon name="external" size={13} />
-                    {:else}
+                    {:else if !s.ready}
                       <span class="shrink-0 text-caption text-content-muted">
                         {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
                       </span>
@@ -151,14 +155,18 @@
                       {sites.length} more {sites.length === 1 ? 'address' : 'addresses'}
                     </summary>
                     {#each sites as port (port.token)}
-                      <button
-                        type="button"
-                        class="block text-accent-label py-1 hover:underline"
-                        disabled={!!busy}
-                        onclick={() => act(port, 'openPreview')}
-                      >
-                        127.0.0.1:{port.port}
-                      </button>
+                      {#if canOpen}
+                        <button
+                          type="button"
+                          class="block text-accent-label py-1 hover:underline"
+                          disabled={!!busy}
+                          onclick={() => act(port, 'openPreview')}
+                        >
+                          127.0.0.1:{port.port}
+                        </button>
+                      {:else}
+                        <span class="block py-1">127.0.0.1:{port.port}</span>
+                      {/if}
                     {/each}
                   </details>
                 {/if}

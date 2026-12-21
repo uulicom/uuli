@@ -147,15 +147,16 @@ export async function POST({ params, request }) {
   const line = chat.messages.at(-1)?.id;
   const body = (await request.json()) as Record<string, unknown>;
   if (
-    import.meta.env?.DEV &&
     typeof body.pull === 'number' &&
     typeof body.sha === 'string' &&
     typeof body.state === 'string'
   ) {
+    if (!macCommandsAvailable()) return json({ ok: false });
     const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
   }
-  if (import.meta.env?.DEV && body.openPreview === true) {
+  if (body.openPreview === true) {
+    if (!import.meta.env?.DEV) return json({ ok: false });
     const session = await effectiveSession(params.id);
     if (
       session?.worktree &&

@@ -17,7 +17,8 @@ const EMPTY_KEPT = '10 minutes';
  * only in the chat itself.
  */
 export async function GET(event?: { url: URL }) {
-  if (import.meta.env?.DEV && event?.url.searchParams.has('pulls')) {
+  // Both readers return empty collections outside the Mac app. Keep the response shape stable.
+  if (event?.url.searchParams.has('pulls')) {
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
     if (event.url.searchParams.has('resources')) {
       const { resources } = await import('#lib/server/live/resources.ts');
