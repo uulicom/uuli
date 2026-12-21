@@ -38,3 +38,30 @@ test(
     assert.equal(result.timedOut, true);
   }
 );
+
+test(
+  'a command without a deadline streams until Stop',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const stop = new AbortController();
+    const output: string[] = [];
+    const run = await runGrouped(
+      process.execPath,
+      ['-e', "console.log('building');setInterval(()=>{},5000)"],
+      {
+        cwd: process.cwd(),
+        env: {},
+        ms: null,
+        signal: stop.signal,
+        onOutput: (text) => {
+          output.push(text);
+          stop.abort();
+        }
+      }
+    );
+    assert.equal(run.timedOut, false);
+    assert.ok(run.signal);
+    assert.equal(run.out, 'building\n');
+    assert.equal(output.join(''), run.out);
+  }
+);

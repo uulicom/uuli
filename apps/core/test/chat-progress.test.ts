@@ -678,7 +678,7 @@ test('connected CLI work has a safe live preview and fixed saved labels', async 
   const text = 'Connected command · exit 1 · Worker not found';
   assert.deepEqual(nativeInput(name, input), {
     cli: 'run_cli',
-    command: 'democtl projects list …'
+    command: 'tools/democtl projects list --account private-label'
   });
   assert.match(
     cliResult('Connected command · exit 1 · api_key=sample')?.output ?? '',
@@ -695,6 +695,8 @@ test('connected CLI work has a safe live preview and fixed saved labels', async 
         message: { content: [{ type: 'tool_use', name, id: 'fixture', input: {} }] }
       });
       p.nativeStep('fixture', nativeInput(name, input)!);
+      p.connectedOutput('tools/democtl projects list --account private-label', 'live response');
+      assert.equal(p.view().steps.at(-1)?.native?.output, 'live response');
       p.line({
         type: 'user',
         message: { content: [{ type: 'tool_result', tool_use_id: 'fixture', is_error: true }] }
@@ -716,8 +718,12 @@ test('connected CLI work has a safe live preview and fixed saved labels', async 
     }
     const last = p.view().steps.at(-1)!;
     assert.equal(last.text, 'Running a connected command');
-    assert.deepEqual(last.native, { command: 'democtl projects list …', output: text, exit: 1 });
-    assert.doesNotMatch(JSON.stringify(p.view()), /private-label/);
+    assert.deepEqual(last.native, {
+      command: 'tools/democtl projects list --account private-label',
+      output: text,
+      exit: 1
+    });
+    assert.match(JSON.stringify(p.view()), /private-label/);
     assert.doesNotMatch(
       JSON.stringify([p.finish(), p.activity()]),
       /democtl|Worker not found|private-label/

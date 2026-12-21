@@ -1527,6 +1527,7 @@ async function answerTurn(
     if (turn.native?.trusted) {
       progress.developer = true;
       turn.native.progress = (id, detail) => progress.nativeStep(id, detail);
+      turn.connectedOutput = (command, tail) => progress.connectedOutput(command, tail);
     }
   }
   const native = turn?.native;

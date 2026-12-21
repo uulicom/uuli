@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CLI_SETUP_RULE } from './cli-rule.ts';
-import { addSessionCli, sessionOf } from './session.ts';
+import { cliInput } from '../ai/native-progress.ts';
+import { addSessionCli, sessionOf, sessionDeadline } from './session.ts';
 import { idOf } from '../chat-models.ts';
 import { binding, checkoutIdentity, type NativeWork } from '../ai/native-work.ts';
 
@@ -207,6 +208,13 @@ async function verify(
 const pages = new WeakMap<LiveTurn, Map<string, { key: string; rest: string }>>();
 // Only keep fully screened output, within one turn and one pinned account.
 export function cliPage(turn: LiveTurn, key: string, output: string) {
+  // For oversized builds, put the actual exit context in the first response.
+  const notice = '(showing the end of long output)\n';
+  if (output.startsWith(notice) && output.length > 8000) {
+    let start = output.length - 8000 + notice.length;
+    if (/[\uDC00-\uDFFF]/.test(output.charAt(start))) start++;
+    return { text: notice + output.slice(start), hint: '' };
+  }
   let end = 8000;
   if (/[\uD800-\uDBFF]/.test(output.charAt(end - 1))) end--;
   const text = output.slice(0, end);
@@ -219,7 +227,7 @@ export function cliPage(turn: LiveTurn, key: string, output: string) {
   return {
     text,
     hint:
-      'Read more with run_cli, same cli and outputPage ' +
+      'Read more with run_cli, same cli and connections, outputPage ' +
       id +
       ' only. Omit args. Do not repeat the command.'
   };
@@ -245,7 +253,7 @@ const checks = new WeakMap<LiveTurn, Map<string, string>>();
 type CliAccess = Pick<
   NativeWork,
   'folder' | 'trusted' | 'current' | 'connection' | 'addConnection' | 'developerFolder'
-> & { recheck?: () => Promise<boolean> };
+> & { boxedDeveloper?: boolean; recheck?: () => Promise<boolean> };
 async function boxedAccess(turn: LiveTurn, chat: string): Promise<CliAccess | undefined> {
   const s = turn.write?.session;
   if (
@@ -282,6 +290,7 @@ async function boxedAccess(turn: LiveTurn, chat: string): Promise<CliAccess | un
   return {
     folder: s.folder,
     trusted: false,
+    boxedDeveloper: true,
     recheck: async () => {
       const latest = await developerFolder(chat, profile, project);
       return (
@@ -312,6 +321,7 @@ export async function connectCli(
     action: 'lookup_cli' | 'connect_cli' | 'verify_cli' | 'run_cli';
     args?: string[];
     outputPage?: string;
+    connections?: string[];
     steps?: string[];
     identity?: string;
     optional?: string[];
@@ -459,8 +469,8 @@ export async function connectCli(
               ? 'Allow this saved CLI in Developer Mode?'
               : 'Allow this saved CLI for this session?',
             detail: developer
-              ? 'Folder access allows any command with this account in current and future Auto chats in this folder. Commands can change or delete resources and spend money.'
-              : 'Any command using this tool can use the selected account until this session ends. It can change or delete remote resources and spend money.'
+              ? 'Folder access allows any command with this account in current and future Auto chats in this folder. Commands can write to this checkout, change or delete resources and spend money.'
+              : 'Any command using this tool can use the selected account until this session ends. In Developer Mode it can write to this checkout. It can change or delete remote resources and spend money.'
           },
           {
             Account: existing.label,
@@ -505,7 +515,74 @@ export async function connectCli(
         args.some((arg) => /[\p{C}]/u.test(arg.replace(/[\n\r\t]/g, '')))
       )
         return refuse('CLI arguments are too long or contain control characters. Nothing ran.');
+      // A grant is tied to one executable. Combining accounts also needs permission
+      // to give this executable the other credentials for this invocation only.
+      const developer = !!(access.trusted || access.boxedDeveloper);
+      const extras = options.connections ?? [];
+      if (
+        extras.length &&
+        (!developer || !folder || existing.chat || existing.folder !== folder.id)
+      )
+        return refuse(
+          'Multiple connections require approved accounts from the same Developer Mode folder.'
+        );
+      const project = session.worktree?.source ?? session.folder;
+      const selectedExtras = () => {
+        const accounts = [];
+        const used = new Set([existing.id]);
+        const keys = new Set(existing.variables);
+        for (const ref of extras) {
+          if (!cliReference(ref)) return;
+          const files = [...overrides.keys()].filter((f) =>
+            ref.includes('/') ? f === join(project, ref) : basename(f) === ref
+          );
+          if (files.length !== 1) return;
+          const [path] = files;
+          const rows = overrides.get(path)!;
+          const row = rows[0];
+          if (
+            rows.length !== 1 ||
+            !row?.keychain ||
+            !row.variables?.length ||
+            row.chat ||
+            row.folder !== folder.id ||
+            used.has(row.id) ||
+            row.variables.some((v) => keys.has(v))
+          )
+            return;
+          const cli = path.startsWith(project + '/')
+            ? candidate(path, project)
+            : installed(ref, session.folder);
+          if (
+            !cli ||
+            cli.file !== path ||
+            ((cli.root || row.projectToolPin) && row.projectToolPin !== cli.pin) ||
+            !access.connection(path, row, cli.pin)
+          )
+            return;
+          used.add(row.id);
+          for (const variable of row.variables) keys.add(variable);
+          accounts.push({ row, file: path, pin: cli.pin });
+        }
+        return accounts;
+      };
+      const others = selectedExtras();
+      if (!others)
+        return refuse(
+          'Check each additional CLI with lookup_cli. Use distinct approved folder accounts with unique variable names. Nothing ran.'
+        );
       const matches = async () => {
+        for (const extra of others) {
+          const selected = await cliSelection(chat, extra.file);
+          if (
+            selected?.stamp !== initial.stamp ||
+            selected.row?.id !== extra.row.id ||
+            binding(extra.file, selected.row, extra.pin) !==
+              binding(extra.file, extra.row, extra.pin)
+          )
+            return false;
+        }
+        if (!selectedExtras()) return false;
         const now = await cliSelection(chat, file);
         const current = await resolve();
         return (
@@ -519,7 +596,10 @@ export async function connectCli(
         );
       };
       const gate = await openGate('live:folder_settings');
-      const key = binding(file, existing, pin);
+      const key = JSON.stringify([
+        binding(file, existing, pin),
+        ...others.map((c) => binding(c.file, c.row, c.pin))
+      ]);
       if (options.outputPage) {
         const page =
           gate.fullText && (await matches()) && nextCliPage(turn, key, options.outputPage);
@@ -544,15 +624,49 @@ export async function connectCli(
         };
       }
       const { logApproval } = await import('../approval-history.ts');
-      if (
-        !gate.fullText ||
-        !(await allowAccount()) ||
-        !(await matches()) ||
-        !(await logApproval(chat, 'native-cli', 'allowed', 'session', turn.agent))
-      )
+      if (!gate.fullText || !(await allowAccount()) || !(await matches()))
         return refuse(
           'The saved CLI was not approved or access changed. Nothing ran. Do not retry or switch accounts. Continue unrelated local work.'
         );
+      if (others.length) {
+        const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+        try {
+          const approved = await askLocal(
+            call,
+            {
+              nativeCli: true,
+              title: 'Share these accounts for one command?',
+              detail:
+                'The executable and its child processes can use all listed credentials together. They can change resources and spend money.'
+            },
+            {
+              Executable: file,
+              Arguments: argsText,
+              Account: existing.label,
+              'Additional accounts': others
+                .map((c) => c.row.label + ' (' + c.file + ') ' + c.row.variables!.join(', '))
+                .join('\n'),
+              Checkout: session.shown
+            },
+            signal
+          );
+          if (!approved || !(await matches()))
+            return refuse('Additional access was declined or changed. Nothing ran.');
+        } finally {
+          closePermitCall(call);
+        }
+      }
+      if (
+        !(await logApproval(
+          chat,
+          'native-cli',
+          'allowed',
+          others.length ? 'once' : 'session',
+          turn.agent
+        ))
+      )
+        return refuse('The approval could not be recorded. Nothing ran.');
+      const command = cliInput({ action: 'run_cli', cli: name, args })?.command;
       const result = await recorded(
         {
           gate,
@@ -567,15 +681,28 @@ export async function connectCli(
           const run = await runBoxed({
             folder: file.includes('/node_modules/.bin/') ? dirname(dirname(file)) : dirname(file),
             argv: [file, ...args],
-            ms: 600000,
-            signal,
+            signal: AbortSignal.any([signal, sessionDeadline(session)]),
             connected: {
               checkout: access.folder,
+              developer,
+              output:
+                command && turn.connectedOutput
+                  ? (tail) => {
+                      if (!signal.aborted && access.current())
+                        turn.connectedOutput?.(command, tail);
+                    }
+                  : undefined,
               variables: async () => {
                 if (!(await matches())) return null;
                 const env = await readCliVariables(existing);
-                if (!env || !(await matches())) return null;
-                return env;
+                if (!env) return null;
+                for (const { row } of others) {
+                  const variables = await readCliVariables(row);
+                  if (!variables || Object.keys(variables).some((k) => Object.hasOwn(env, k)))
+                    return null;
+                  Object.assign(env, variables);
+                }
+                return (await matches()) ? env : null;
               }
             }
           });
@@ -604,10 +731,7 @@ export async function connectCli(
             result.out.status,
             sessionNote,
             page.hint,
-            result.out.ok ? '' : 'Check for partial effects before any retry.',
-            result.out.output === '(long output withheld)'
-              ? 'Output too long. For read-only queries request a smaller page or a shorter time range.'
-              : ''
+            result.out.ok ? '' : 'Check for partial effects before any retry.'
           ]
             .filter(Boolean)
             .join(' '),

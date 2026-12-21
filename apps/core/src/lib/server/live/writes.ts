@@ -16,7 +16,7 @@ import { memory } from '@uuli/memory';
 import { tainted } from './taint.ts';
 import { fileSaving } from './file-saving.ts';
 import type { AccessChoice, BecauseSaid, ConsentVerdict } from '@uuli/contract';
-import { boxMissing, identityQuery, runBoxed, RUN_MS, RUN_MS_MAX, type Net } from './box.ts';
+import { boxMissing, identityQuery, runBoxed, type Net } from './box.ts';
 import {
   addItem,
   applied,
@@ -67,7 +67,7 @@ import { cloudOnly } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
-import { deferGrant, offer, sessionOf, recheckSession } from './session.ts';
+import { deferGrant, offer, sessionOf, sessionDeadline, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
 import { withPausedIdle, TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
 import {
@@ -1232,7 +1232,7 @@ async function boxed(
     label: string;
     argv: string[];
     cwd: string;
-    ms: number;
+    ms: number | null;
     /** A package download the user allowed (`fetches.ts`). */
     net?: Net;
     macReason?: string;
@@ -1288,7 +1288,7 @@ async function boxed(
         argv: c.argv,
         cwd: c.cwd,
         ms: c.ms,
-        signal: turn.signal,
+        signal: AbortSignal.any([turn.signal, sessionDeadline(session)]),
         ...(c.net ? { net: c.net } : {})
       });
   const changed = (await changedSince(snap.id)) ?? [];
@@ -1392,7 +1392,7 @@ export async function runCheck(turn: LiveTurn, name: string): Promise<LiveRead> 
     label: name,
     argv: now.argv,
     cwd: s.folder,
-    ms: RUN_MS
+    ms: null
   });
 }
 
@@ -1422,7 +1422,7 @@ export async function runCommand(
       );
     dir = c.path;
   }
-  const ms = Math.min(Math.max(1, seconds ?? RUN_MS / 1000) * 1000, RUN_MS_MAX);
+  const ms = seconds === undefined ? null : Math.max(1, seconds) * 1000;
   if (macReason !== undefined)
     return boxed(turn, w, s, {
       kind: 'command',

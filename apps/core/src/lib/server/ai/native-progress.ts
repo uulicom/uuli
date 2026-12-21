@@ -28,28 +28,21 @@ export function outputTail(raw: unknown) {
   if (text) return text.trimEnd().split('\n').slice(-24).join('\n').slice(-2400);
 }
 
-// Only the tool name and command verbs go into the live preview. Never
-// forward arbitrary arguments, account labels, setup steps or token fields.
+// Only command arguments go to the live view. Keep setup and account details private.
 export function cliInput(value: unknown): NativeDetail | undefined {
   const input = value as { action?: unknown; cli?: unknown; args?: unknown };
   const cli = input?.action;
   if (cli !== 'run_cli' && cli !== 'lookup_cli' && cli !== 'verify_cli' && cli !== 'connect_cli')
     return;
-  const file = typeof input.cli === 'string' ? input.cli.split('/').at(-1) : undefined;
+  if (typeof input.cli !== 'string') return { cli };
+  const file = input.cli.split('/').at(-1);
   if (!file || !/^[a-zA-Z][\w.-]{0,63}$/.test(file)) return { cli };
-  const parts = [file];
+  const parts = [input.cli];
   if (cli === 'run_cli' && Array.isArray(input.args)) {
-    for (const word of input.args.slice(0, 2)) {
-      if (
-        typeof word !== 'string' ||
-        !/^(?:list|ls|status|show|auth|login|whoami|version|--version|--help|get|deploy|build|test|check|preview|workers|projects|accounts|config)$/.test(
-          word
-        )
-      )
-        break;
-      parts.push(word);
+    for (const word of input.args) {
+      if (typeof word !== 'string') return { cli };
+      parts.push(/^[a-zA-Z0-9_@%+=:,./-]+$/.test(word) ? word : JSON.stringify(word));
     }
-    if (input.args.length > parts.length - 1) parts.push('…');
   }
   return { cli, command: displayValue(parts.join(' ')) };
 }
@@ -61,11 +54,20 @@ export function cliResult(text: unknown): NativeDetail | undefined {
   return { exit: Number(status[1]), output: outputTail(text) };
 }
 
+export function shellTool(name: string) {
+  return ['Bash', 'bash', 'shell', 'run_command', 'execute'].includes(name);
+}
+
 export function nativeInput(tool: string, value: unknown): NativeDetail | undefined {
-  const input = value as { command?: unknown; file_path?: unknown; path?: unknown };
+  const input = value as {
+    CommandLine?: unknown;
+    command?: unknown;
+    file_path?: unknown;
+    path?: unknown;
+  };
   if (!input || typeof input !== 'object') return;
   if (tool === 'mcp__uuli-local__folder_settings') return cliInput(value);
-  if (tool === 'Bash') return { command: displayValue(input.command) };
+  if (shellTool(tool)) return { command: displayValue(input.command ?? input.CommandLine) };
   if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep'].includes(tool)) {
     const file = displayValue(input.file_path ?? input.path);
     if (file) return { paths: [file] };

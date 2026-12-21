@@ -283,6 +283,48 @@ console.log(require('../credential_io.js'));
       assert.equal(check.code, 0, check.why);
     }
   });
+  test('Developer connections write build artifacts only inside the checkout and mask the tail', async () => {
+    const checkout = join(login, 'Code', 'connected-build');
+    mkdirSync(checkout, { recursive: true });
+    const tool = join(repo, 'build-fixture');
+    const token = 'blue-fountain-example';
+    const paths = ['.git', '.husky', '.vscode'];
+    for (const name of paths) mkdirSync(join(checkout, name), { recursive: true });
+    writeFileSync(
+      tool,
+      [
+        '#!/usr/bin/env node',
+        "const fs=require('node:fs');",
+        "for (const file of ['.git/config','.husky/pre-commit','.vscode/tasks.json','.env','package.json',__filename+'.changed']) { try{fs.writeFileSync(file,'oops');process.exit(5)}catch{} }",
+        "fs.mkdirSync('.wrangler/tmp',{recursive:true});",
+        "fs.writeFileSync('.wrangler/tmp/test','ok');",
+        "console.log('x'.repeat(310000));",
+        "console.log('built '+process.env.FIXTURE_TOKEN);"
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+    const output: string[] = [];
+    const run = (developer: boolean) =>
+      runBoxed({
+        folder: repo,
+        argv: [tool],
+        connected: {
+          checkout,
+          developer,
+          output: (text) => output.push(text),
+          variables: async () => ({ FIXTURE_TOKEN: token })
+        }
+      });
+    assert.notEqual((await run(false)).code, 0);
+    assert.ok(!existsSync(join(checkout, '.wrangler/tmp/test')));
+    const built = await run(true);
+    assert.equal(built.code, 0, built.out.slice(-340));
+    assert.equal(readFileSync(join(checkout, '.wrangler/tmp/test'), 'utf8'), 'ok');
+    assert.match(built.out, /^\(showing the end of long output\)/);
+    assert.match(built.out, /built \[private\]\s*$/);
+    assert.match(output.at(-1)!, /built \[private\]/);
+    assert.ok(!output.join('').includes(token));
+  });
   test('a connected tool receives its variables but only masked output leaves the runner', async () => {
     const tool = join(repo, 'echo-fixture');
     const account = 'gentle-meadow-12345678';
