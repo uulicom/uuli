@@ -118,6 +118,8 @@ export interface ChangeSet {
   folder?: string;
   sessionId?: string;
   items: Item[];
+  /** The exact proposal at which the provider paused for tests. */
+  checkAfterApply?: string;
   /** The hash of the page's one-time Apply code, once the page asked for one. */
   code?: string;
 }
@@ -327,6 +329,7 @@ export function wait(
     root: string;
     base: string | null;
     baseText: string | null;
+    checkAfterApply?: boolean;
     allowSessionSaving?: boolean;
     dirty?: boolean;
     text: string | null;
@@ -348,7 +351,34 @@ export function wait(
     if (c.dirty) item.dirty = true;
     saveSet(set);
   }
+  if (c.checkAfterApply || set.checkAfterApply) {
+    set.checkAfterApply = c.checkAfterApply ? hash(JSON.stringify(set.items)) : undefined;
+    saveSet(set);
+  }
   return item;
+}
+
+// A partial Apply, a later command or a changed proposal invalidates the pause.
+// Return only the count so a card showing part of a batch cannot offer to resume it.
+export function checksWaiting(set: ChangeSet) {
+  if (
+    !set.message ||
+    !set.checkAfterApply ||
+    set.checkAfterApply !== hash(JSON.stringify(set.items))
+  )
+    return 0;
+  if (
+    set.items.some(
+      (i) =>
+        i.state !== 'applied' &&
+        (i.state !== 'waiting' ||
+          i.folder ||
+          i.binary ||
+          !['edit', 'create', 'write'].includes(i.kind))
+    )
+  )
+    return 0;
+  return set.items.filter((i) => i.state === 'waiting').length;
 }
 
 function waitText(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
@@ -1112,6 +1142,7 @@ export function setView(set: ChangeSet) {
     ...(expired ? { expired: true } : {}),
     id: set.id,
     message: set.message,
+    checksWaiting: checksWaiting(set) || undefined,
     sessionId: set.sessionId,
     at: set.at,
     mode: set.mode,

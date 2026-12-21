@@ -50,6 +50,7 @@ export interface WorkItem {
 }
 
 export interface WorkSet {
+  checksWaiting?: number;
   sessionId?: string;
   partial?: boolean;
   id: string;
