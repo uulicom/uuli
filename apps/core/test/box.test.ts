@@ -247,6 +247,8 @@ const { ORCHARD_LOGIN: login, ORCHARD_BEARER: bearer } = process.env;
 if (login !== ${JSON.stringify(account)} || bearer !== ${JSON.stringify(value)}) process.exit(8);
 if (process.argv[2] === 'long') {
   console.log(bearer + 'x'.repeat(13000));
+} else if(process.argv[2]==='partial') {
+  console.log(bearer + 'x'.repeat(300000));
 } else if (process.argv[2] === 'fail') {
   console.error("Error: EPERM: open credential_" + bearer + ".js");
   console.error(login);
@@ -283,7 +285,9 @@ if (process.argv[2] === 'long') {
     assert.equal(failure.code, 1);
     assert.match(failure.cliStatus ?? '', /file permission error/);
     const long = await run('long');
-    assert.equal(long.out, '(long output withheld)');
+    assert.equal(long.out.trimEnd(), '[private]' + 'x'.repeat(13000));
+    const partial = await run('partial');
+    assert.equal(partial.out, '(long output withheld)');
     for (const secret of [account, value])
       assert.ok(!JSON.stringify([success, failure, long]).includes(secret));
     assert.equal(process.env.ORCHARD_BEARER, inherited);

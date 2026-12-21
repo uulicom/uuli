@@ -765,7 +765,9 @@ export async function runBoxed(opts: {
       out: preview
         ? ''
         : opts.connected
-          ? connectedOutput(r, connectedValues)
+          ? r.printed === r.out.length && r.printed <= HOLD_BYTES
+            ? filteredOutput(r.out, connectedValues, true)
+            : '(long output withheld)'
           : tailOf(r.out + note),
       printed: r.printed
     };

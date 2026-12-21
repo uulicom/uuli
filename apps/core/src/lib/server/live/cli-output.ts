@@ -50,14 +50,22 @@ export function sensitiveCliArgs(args: string[]) {
 }
 
 // Never return a partial secret or a token-shaped field from a connected command.
-export function filteredOutput(raw: string, values: string[]) {
+export function filteredOutput(raw: string, values: string[], complete = false) {
   const hidden = '[private]';
-  if (!values.some(Boolean) || raw.length > 12000 || raw.includes('-----BEGIN')) return hidden;
+  if (
+    !values.some(Boolean) ||
+    raw.length > (complete ? 256 * 1024 : 12000) ||
+    raw.includes('-----BEGIN')
+  )
+    return hidden;
   const { mask, contains } = credentialOutput(values);
   const unsafe = (text: string) => /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text);
   try {
     const parsed = JSON.parse(raw, (key, value) => {
-      if (privateField.test(key) || contains(key) || unsafe(key)) return undefined;
+      const metadata =
+        (typeof value === 'number' && /^(?:input_?|output_?)?token_?count$/i.test(key)) ||
+        (typeof value === 'boolean' && /^(?:password_?reset|token_?auth)_?enabled$/i.test(key));
+      if ((!metadata && privateField.test(key)) || contains(key) || unsafe(key)) return undefined;
       if (typeof value !== 'string') return value;
       const clean = mask(value);
       return unsafe(clean) && !resourceSlug(key, clean) ? hidden : clean;

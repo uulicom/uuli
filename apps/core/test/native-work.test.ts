@@ -419,6 +419,37 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   assert.equal((await developerFolder(second.chat, other, source))?.saved?.scope, 'folder');
 });
 
+test('page complete filtered CLI output only within the original turn and binding', async () => {
+  const { cliPage, nextCliPage } = await import('../src/lib/server/live/cli-setup.ts');
+  const controller = new AbortController();
+  const turn = { signal: controller.signal } as Parameters<typeof cliPage>[0];
+  const secret = 'example-saved-value';
+  const raw = JSON.stringify({
+    tokenCount: 32,
+    apiKey: 'other',
+    rows: Array(1500).fill('blue sky'),
+    message: secret
+  });
+  const clean = filteredOutput(raw, [secret], true);
+  assert.ok(clean.length > 12000);
+  assert.equal(JSON.parse(clean).tokenCount, 32);
+  assert.ok(!clean.includes(secret) && !clean.includes('other'));
+  let page = cliPage(turn, 'a', clean);
+  let all = page.text;
+  while (page.hint) {
+    const id = page.hint.split('outputPage ')[1].split(' ')[0];
+    assert.equal(nextCliPage(turn, 'b', id), undefined);
+    assert.equal(nextCliPage({ ...turn }, 'a', id), undefined);
+    page = nextCliPage(turn, 'a', id)!;
+    assert.equal(nextCliPage(turn, 'a', id), undefined);
+    all += page.text;
+  }
+  assert.equal(all, clean);
+  const id = cliPage(turn, 'a', clean).hint.split('outputPage ')[1].split(' ')[0];
+  controller.abort();
+  assert.equal(nextCliPage(turn, 'a', id), undefined);
+});
+
 test('Codex reviews exact file, network and permission scopes and grants only this turn', async () => {
   const { codexReview } = await import('../src/lib/server/ai/provider-review.ts');
   const shown: string[] = [];
