@@ -6,6 +6,7 @@
   import Button from '#lib/ui/Button.svelte';
   import ActionCard from './ActionCard.svelte';
   import {
+    canContinuePermission,
     offeredPermissions,
     permissionLabels,
     permissionChoices,
@@ -16,17 +17,19 @@
   import { readAgain } from './store.svelte.ts';
 
   let {
+    idle,
     requested,
     chat,
     line,
     answered
-  }: { requested: Permission[]; chat: string; line: string; answered: string[] } = $props();
+  }: { idle: boolean; requested: Permission[]; chat: string; line: string; answered: string[] } =
+    $props();
   let current = $state<PermissionState>({});
   let busy = $state(false);
   let error = $state('');
   const visible = $derived(offeredPermissions(requested, current, answered));
 
-  async function refresh(id?: Permission, allow = false) {
+  async function refresh(id?: Permission, allow = false, proceed = false) {
     if (busy) return;
     busy = true;
     const target = chat;
@@ -36,7 +39,8 @@
           chat: target,
           line,
           id,
-          allow
+          allow,
+          continue: proceed
         });
         if (!result.recorded)
           toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
@@ -81,14 +85,23 @@
           Check “Allow changes” under Settings → AI connections → Profile access. Then ask your AI
           app to save the thought again.
         {:else}
-          Applies across chats. Send a follow-up to continue.
+          Applies across chats.
         {/if}
       </p>
       <div class="action-footer">
-        <Button size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
-          {#if id === 'learnChats'}<Icon name="rocket" size={16} />{/if}
-          {permissionChoices[id][0]}
-        </Button>
+        {#if idle && canContinuePermission(id)}
+          <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
+            Allow &amp; continue
+          </Button>
+          <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
+            Allow only
+          </Button>
+        {:else}
+          <Button size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
+            {#if id === 'learnChats'}<Icon name="rocket" size={16} />{/if}
+            {permissionChoices[id][0]}
+          </Button>
+        {/if}
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, false)}>
           Not now
         </Button>

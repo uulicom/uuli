@@ -1703,6 +1703,7 @@
                     )}
                     {#if l === lastLine && requested.length}
                       {#key l.id}<PermissionCard
+                          idle={!thinking && !l.failed}
                           {requested}
                           chat={id}
                           line={l.id}
@@ -1866,11 +1867,20 @@
                   {/if}
                   <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
                   {#if readAsksIn(l.trail).length}
-                    <ReadAskCard asks={readAsksIn(l.trail)} chat={id} answer={l.id} />
+                    <ReadAskCard
+                      latest={l === lastLine && !thinking && !l.failed}
+                      asks={readAsksIn(l.trail)}
+                      chat={id}
+                      answer={l.id}
+                    />
                   {/if}
                   <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
                   {#each installs.for(id, l.id) as item (item.id)}
-                    <InstallCard {item} chat={id} />
+                    <InstallCard
+                      latest={l === lastLine && !thinking && !l.failed}
+                      {item}
+                      chat={id}
+                    />
                   {/each}
                   {#if held}
                     <p class="text-content-muted text-caption">

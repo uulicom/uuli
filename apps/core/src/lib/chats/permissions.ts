@@ -124,3 +124,7 @@ export function offeredPermissions(
     (id) => !answered.includes(id) && (needs[id] ?? []).every((parent) => state[parent] === true)
   );
 }
+
+export function canContinuePermission(id: Permission) {
+  return !['writingStudy', 'learnChats', 'aiSaves'].includes(id);
+}
