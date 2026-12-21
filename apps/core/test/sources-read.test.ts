@@ -635,8 +635,12 @@ describe('the scan as a source', () => {
       apps: scanner('apps', () => [A, B, passwordsApp])
     });
     assert.deepEqual(scanned.withheld, []);
-    await projectItems({ now: NOW });
-    assert.deepEqual(await itemNodes(), [A, B, passwordsApp].map((a) => itemId(a)).sort());
+    const { visible } = await projectItems({ now: NOW });
+    assert.deepEqual(
+      visible.map((item) => item.label).sort(),
+      [A.label, B.label, passwordsApp.label].sort()
+    );
+    assert.equal((await itemNodes()).length, 3);
     assert.deepEqual([...(await heldBack(scanned))], []);
   });
 
