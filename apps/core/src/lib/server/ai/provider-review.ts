@@ -1,9 +1,33 @@
+import { sensitiveInput } from '../direct-input.ts';
 import type { NativeWork } from './native-work.ts';
 
 type Fields = Record<string, unknown>;
 const object = (x: unknown): x is Fields => !!x && typeof x === 'object' && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === 'string' && !!x.trim();
 const only = (o: Fields, keys: string[]) => Object.keys(o).every((key) => keys.includes(key));
+
+// Report field names only. Unknown values may contain account data, and an
+// unfamiliar restriction cannot safely be dropped from an access grant.
+function unfamiliar(input: unknown) {
+  if (!object(input)) return [];
+  const names: string[] = [];
+  const inspect = (record: unknown, known: string[], path = '') => {
+    if (!object(record)) return;
+    for (const key of Object.keys(record)) {
+      if (names.length >= 5 || known.includes(key)) continue;
+      names.push(
+        path +
+          (/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key) && !sensitiveInput(key)
+            ? key
+            : '[unknown field]')
+      );
+    }
+  };
+  inspect(input, ['fileSystem', 'network']);
+  inspect(input.network, ['enabled'], 'network.');
+  inspect(input.fileSystem, ['read', 'write', 'entries', 'globScanMaxDepth'], 'fileSystem.');
+  return names;
+}
 
 // A permission profile can outlive the command that requested it. Only return the
 // reviewed, recognized capabilities, and never extend them beyond this turn.
@@ -49,11 +73,26 @@ export async function codexReview(
     !signal.aborted &&
     work.current();
   const unsupported = () => {
+    const names = unfamiliar(p.permissions ?? p.additionalPermissions);
     work.unavailable?.(
-      'Uuli could not verify the scope of this Codex request. No access was granted.'
+      names.length
+        ? 'Codex requested unsupported permission fields (' +
+            names.join(', ') +
+            '). No access was granted. Ask for file or network access separately.'
+        : 'Uuli could not verify the scope of this Codex request. No access was granted.'
     );
     return { decision: 'decline' };
   };
+  // Codex app-server labels the on-device checkout "local". It still
+  // needs the same action review as earlier requests without this field.
+  if (p.environmentId != null && p.environmentId !== 'local') {
+    work.unavailable?.(
+      'Codex specified an environmentId. Uuli cannot verify this environment against the local checkout. No access was granted.'
+    );
+    return method === 'item/permissions/requestApproval'
+      ? { permissions: {}, scope: 'turn' }
+      : { decision: 'decline' };
+  }
   if (method === 'item/permissions/requestApproval') {
     const grant = permissions(p.permissions);
     if (!grant) unsupported();
@@ -90,6 +129,11 @@ export async function codexReview(
       ? JSON.stringify({ command: p.command, network: net, additionalPermissions: extra }, null, 2)
       : String(p.command);
   return {
-    decision: (await ask(net ? 'network access' : 'command', description)) ? 'accept' : 'decline'
+    decision: (await ask(
+      net ? 'network access' : extra ? 'command with additional permissions' : 'command',
+      description
+    ))
+      ? 'accept'
+      : 'decline'
   };
 }

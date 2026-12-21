@@ -297,7 +297,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
             const shell =
               name === 'Bash' &&
               typeof input.command === 'string' &&
-              !input.run_in_background &&
+              (input.run_in_background == null || typeof input.run_in_background === 'boolean') &&
               Object.keys(input).every((k) =>
                 ['command', 'description', 'timeout', 'run_in_background'].includes(k)
               );
@@ -306,7 +306,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
               turn.cwd,
               'Claude Code needs your review.',
               options.signal,
-              shell ? 'command' : name
+              shell ? (input.run_in_background ? 'background command' : 'command') : name
             );
             return ok
               ? { behavior: 'allow', updatedInput: input }

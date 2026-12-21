@@ -14,7 +14,8 @@ import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 
 if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp';
-useThrowawayHome('native', { scan: true });
+// Spaces keep the random fixture path out of credential screening for one-off access.
+useThrowawayHome('native n', { scan: true });
 process.env.UULI_APP = '1';
 process.env.VITE_UULI_DESKTOP_DEV = 'daily';
 const mac = await import('../src/lib/server/live/mac-command.ts');
@@ -56,10 +57,10 @@ for (const cli of ['codex', 'claude'] as const)
       const { createFolder } = await import('../src/lib/server/chat-folders.ts');
       const folder = (await createFolder('Native ' + cli))!.id;
       const chat = (await createChat({ folder })).id;
-      const dir = join(process.env.UULI_SCAN_HOME!, 'tools-' + cli);
+      const dir = join(process.env.UULI_SCAN_HOME!, 'tools ' + cli);
       mkdirSync(join(dir, '.git'), { recursive: true });
       const start = () => {
-        const s = startSession(chat, '~/tools-' + cli, { folders: [] });
+        const s = startSession(chat, '~/tools ' + cli, { folders: [] });
         assert.ok(s.ok);
         return s.session.id;
       };
@@ -108,8 +109,35 @@ for (const cli of ['codex', 'claude'] as const)
         approval.fields.find((f) => f.name === 'Command')?.value,
         'npm run build\nnpm test\t-- --help'
       );
+      assert.ok(approval.until > Date.now() + 40 * 60_000);
+      assert.equal(approval.local.repeat, undefined);
+      assert.ok(!answerPermit(approval.id, approval.code, true, undefined, undefined, 'prefix'));
       assert.ok(answerPermit(approval.id, approval.code, true));
       assert.equal(await pending, true);
+      async function decide(command: string, selection?: 'session' | 'prefix', action?: string) {
+        const request = grant!.command(command, dir, 'Test', signal, action);
+        for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+        const card = permitAsks()[0];
+        assert.ok(card?.local?.nativeCommand);
+        if (selection === 'prefix') assert.equal(card.local.repeat?.prefix, 'git status');
+        assert.ok(answerPermit(card.id, card.code, !!selection, undefined, undefined, selection));
+        assert.equal(await request, !!selection);
+      }
+      await decide('npm test', 'session');
+      assert.equal(await grant.command('npm test', dir, 'Again', signal), true);
+      await decide('npm test -- --help');
+      await decide('npm test', undefined, 'background command');
+      await decide('git status -sb', 'prefix');
+      const newTurn = await review();
+      assert.equal(await newTurn?.command('git status --short', dir, 'Again', signal), true);
+      await decide('git status && npm test');
+      await decide('git status --help');
+      await decide('git status --short', undefined, 'network access');
+      const repeated = await mem.db.query(
+        "select scope from approval_history where chat_id=$1 and category='native-command' and scope='session'",
+        [chat]
+      );
+      assert.equal(repeated.rows.length, 4);
       assert.equal(await grant.command('git status\u202e', folder, 'Review', signal), false);
       assert.match(notices.pop()!, /hidden characters/);
       await grant.review('allowed');
@@ -150,6 +178,12 @@ for (const cli of ['codex', 'claude'] as const)
       assert.ok(setPreset(chat, id, idOf(agent), 'auto'));
       const renewed = await respond(true);
       assert.ok(renewed && renewed.current());
+      const fresh = renewed.command('npm test', dir, 'Again', signal);
+      for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+      const asked = permitAsks()[0];
+      assert.ok(asked?.local?.nativeCommand);
+      assert.ok(answerPermit(asked.id, asked.code, false));
+      assert.equal(await fresh, false);
       renameSync(dir, dir + '-previous');
       mkdirSync(dir);
       assert.equal(renewed.current(), false);
@@ -555,9 +589,11 @@ test('page complete filtered CLI output only within the original turn and bindin
 test('Codex reviews exact file, network and permission scopes and grants only this turn', async () => {
   const { codexReview } = await import('../src/lib/server/ai/provider-review.ts');
   const shown: string[] = [];
+  const warnings: string[] = [];
   let live = true;
   const work = {
     folder: '/fixture',
+    unavailable: (message: string) => warnings.push(message),
     current: () => live,
     command: async (request: string) => {
       shown.push(request);
@@ -565,6 +601,21 @@ test('Codex reviews exact file, network and permission scopes and grants only th
     }
   } as unknown as import('../src/lib/server/ai/native-work.ts').NativeWork;
   const signal = new AbortController().signal;
+  const methodName = 'item/commandExecution/requestApproval';
+  const git = {
+    kind: 'command',
+    command: 'git add fixture/package.json',
+    cwd: work.folder,
+    availableDecisions: ['accept', 'decline'],
+    environmentId: 'local'
+  };
+  assert.deepEqual(await codexReview(methodName, git, work, signal), { decision: 'accept' });
+  assert.deepEqual(shown.splice(0), [git.command]);
+  for (const environmentId of ['remote', 'local-dev', '']) {
+    assert.deepEqual(await codexReview(methodName, { ...git, environmentId }, work, signal), {
+      decision: 'decline'
+    });
+  }
   const network = { host: 'registry.example', protocol: 'https' };
   assert.deepEqual(
     await codexReview(
@@ -597,9 +648,51 @@ test('Codex reviews exact file, network and permission scopes and grants only th
     await codexReview(method, { permissions: { ...permissions, unknown: true } }, work, signal),
     no
   );
+  assert.match(warnings.at(-1)!, /unknown/);
+  assert.deepEqual(
+    await codexReview(
+      method,
+      { permissions: { fileSystem: { extraPolicy: 'private value' } } },
+      work,
+      signal
+    ),
+    no
+  );
+  assert.match(warnings.at(-1)!, /fileSystem.extraPolicy/);
+  assert.deepEqual(
+    await codexReview(method, { permissions, environmentId: 'private value' }, work, signal),
+    no
+  );
+  assert.match(warnings.at(-1)!, /environmentId/);
+  assert.ok(!warnings.join('').includes('private value'));
   live = false;
   assert.deepEqual(await codexReview(method, { permissions }, work, signal), no);
   assert.equal(shown.length, 3);
+});
+
+test('session prefixes match only literal, known argv forms', async () => {
+  const { commandPrefix, nativeApproval } = await import('#lib/server/ai/native-approval.ts');
+  for (const command of [
+    'git status; npm test',
+    'git status $(pwd)',
+    'git diff --ext-diff',
+    'git status\nnpm test',
+    'git status > result',
+    'git status --help',
+    'git log --format=%s',
+    'cargo check --config=other',
+    'git statusx'
+  ]) {
+    assert.equal(commandPrefix(command), undefined);
+  }
+  assert.equal(commandPrefix('git diff --stat --cached'), 'git diff');
+  assert.equal(commandPrefix('cargo check --workspace'), 'cargo check');
+  assert.equal(nativeApproval(['chat'], 'git status && pwd'), undefined);
+  const grant = nativeApproval(['one'], 'git status')!;
+  grant.choice.selected = 'prefix';
+  grant.remember();
+  assert.ok(nativeApproval(['one'], 'git status --short')!.allowed);
+  assert.ok(!nativeApproval(['two'], 'git status --short')!.allowed);
 });
 
 test('durable provider sessions survive other chats but never cross a changed grant, checkpoint or profile', async () => {

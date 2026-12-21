@@ -542,8 +542,7 @@ export function codexApp(turn: Turn): ChatDriver {
           active &&
           p.threadId === thread &&
           p.turnId === active &&
-          item &&
-          p.environmentId == null
+          item
         ) {
           result = await codexReview(method, p, turn.native, controller.signal, patches.get(item));
         } else if (turn.native)
