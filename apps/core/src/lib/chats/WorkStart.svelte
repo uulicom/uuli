@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { send } from '../api.ts';
   import { compatibleCheckout } from './checkout.ts';
   import { faster } from './models.ts';
   import { untrack } from 'svelte';
@@ -33,6 +34,27 @@
   let commands = $state(untrack(() => offer.mode === 'approve' || offer.mode === 'auto'));
   let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
   let details = $state(false);
+  let branches = $state<{ ref: string; sha: string }[]>([]);
+  let selected = $state('');
+  let loading = $state(false);
+  async function pick(value: string) {
+    checkout = value;
+    if (value !== 'branch') return;
+    selected = '';
+    loading = true;
+    try {
+      const result = await send<{ branches: typeof branches }>(
+        `/api/chats/${encodeURIComponent(offer.chat)}/work`,
+        'POST',
+        { branches: offer.path }
+      );
+      branches = result.branches;
+    } catch {
+      branches = [];
+    } finally {
+      loading = false;
+    }
+  }
   const choices = $derived(
     [
       ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
@@ -41,6 +63,7 @@
       ...(offer.base === 'local' || offer.tips?.local
         ? [{ value: 'local', label: 'New worktree from main' }]
         : []),
+      { value: 'branch', label: 'New worktree from another branch' },
       { value: 'current', label: 'Work in this folder' }
     ].filter((option) => compatibleCheckout(offer.purpose, option.value))
   );
@@ -70,9 +93,28 @@
         size={compact ? 'sm' : 'md'}
         value={checkout}
         disabled={busy}
-        onchange={(v) => (checkout = v)}
+        onchange={(v) => void pick(v)}
         options={choices}
       />
+    {/if}
+    {#if checkout === 'branch'}
+      {#if !branches.length}<p class="text-caption text-content-secondary">
+          {loading ? 'Reading local branches…' : 'No readable branches. Choose another checkout.'}
+        </p>
+      {:else}<Dropdown
+          label="Starting branch"
+          value={selected}
+          disabled={busy || loading}
+          onchange={(v) => (selected = v)}
+          options={[
+            { value: '', label: 'Choose a branch…' },
+            ...branches.map(({ ref, sha }) => ({
+              value: ref + '@' + sha,
+              label: ref.replace(/^refs\/(heads|remotes)\//, '') + ' · ' + sha.slice(0, 10)
+            }))
+          ]}
+        />
+      {/if}
     {/if}
     {#if offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
       <p class="text-caption text-content-secondary">
@@ -139,13 +181,14 @@
     <Button
       variant="primary"
       size="sm"
-      disabled={busy || (!!offer.purpose && !commands)}
+      disabled={busy || (!!offer.purpose && !commands) || (checkout === 'branch' && !selected)}
       onclick={() =>
         void post({
           start: offer.path,
           requestId: offer.requestId,
           checkout,
-          resumeBranch: checkout === 'resume' ? offer.resume : undefined,
+          resumeBranch:
+            checkout === 'resume' ? offer.resume : checkout === 'branch' ? selected : undefined,
           commands,
           mode: offer.mode,
           downloads: commands && downloads,

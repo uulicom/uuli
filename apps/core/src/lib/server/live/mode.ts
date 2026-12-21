@@ -146,7 +146,8 @@ export async function startAuto(
   agent: AgentChoice,
   approved: string | undefined,
   signal: AbortSignal,
-  beforeOffer = false
+  beforeOffer = false,
+  setup = true
 ) {
   const intended = () => (beforeOffer ? !offersOf(chat).length : offersOf(chat).includes(path));
   if (!approved || signal.aborted || !intended()) return;
@@ -178,7 +179,7 @@ export async function startAuto(
         identity: target.saved.identity,
         path: target.path
       })
-    : await beginWork(chat, path, preferredBase(path, access));
+    : await beginWork(chat, path, preferredBase(path, access), undefined, setup);
   if (!r.ok) return;
   clearOffers(chat);
   await logApproval(chat, 'work-session', 'allowed', 'session', agent);
@@ -232,5 +233,13 @@ export async function prepareAutoProject(
     !(await developerFolder(chat, idOf(agent), root.path))?.saved
   )
     return;
-  return startAuto(chat, root.path, agent, approved, signal, true);
+  return startAuto(
+    chat,
+    root.path,
+    agent,
+    approved,
+    signal,
+    true,
+    !(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr)
+  );
 }

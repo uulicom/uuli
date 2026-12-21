@@ -2,6 +2,10 @@
 
 Decision (2026-12-18, @joshxpierce). In installed Uuli for Mac and daily Dev, the second Folder Settings tab pairs an isolated project with named launch configurations. The first configuration is the default. Existing single-server settings still work. Each configuration has an optional dependency install, one or more foreground services, a browser and an optional browser port. The setup applies to matching chats in that exact folder when a preview is requested. Changing those settings ends the associated managed preview. General chat defaults still apply when creating or moving chats.
 
+A service may specify a readiness path, accepted HTTP statuses and a launch URL on its own loopback port. This lets sign-in pages answer with 303 or 401. Probe with HEAD, without credentials or redirects, and check ownership again before opening. Keep sign-in keys and query parameters out of saved settings. The default probe accepts 2xx at the root.
+
+Developer Mode previews keep their checkout busy for cleanup. They leave new signed-in tabs available. Uuli’s sign-in check and the page restriction for ordinary sandboxed commands and managed sessions still apply.
+
 For a monorepo, leave the local port blank to let a root script assign its own ports. Uuli checks its process group for HTTP listeners on 127.0.0.1. Stopping any of those ports stops that whole command. Separate services can be stopped independently and receive only their own selected variables. A fixed port sets PORT for that service. A browser port selects the site to open without setting PORT. If a required port is taken, leave the existing process alone. Changing ports automatically can break URLs between apps.
 
 Find scripts reads the original project’s root package.json on demand and suggests supported script names. It runs no code and selects no defaults. A worktree can contain a different script under the same name. Review the branch before granting access to private variables.

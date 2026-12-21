@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "shell": "node scripts/shell.ts",
+    "dev:build": "node scripts/install-dev.mjs --build-only",
     "dev:install": "node scripts/install-dev.mjs",
     "dev:open": "open \"$HOME/Applications/Uuli Dev.app\"",
     "dev:fresh": "open -n \"$HOME/Applications/Uuli Dev.app\" --args --fresh",

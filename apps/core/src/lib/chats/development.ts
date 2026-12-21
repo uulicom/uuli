@@ -28,6 +28,9 @@ export type PreviewService = Pick<Development, 'files' | 'credentials' | 'comman
   name: string;
   port?: number;
   internet?: boolean;
+  readinessPath?: string;
+  acceptedStatuses?: number[];
+  launchUrl?: string;
 };
 export type PreviewAccess = 'ask' | 'session' | 'always';
 export type Launch = Pick<Development, 'install' | 'browser'> & {
@@ -43,7 +46,17 @@ export function launchScope(l: Launch) {
     l.name,
     l.install,
     l.trusted === true,
-    l.services.map((s) => [s.name, s.command, s.port, s.files, s.credentials, s.internet === true])
+    l.services.map((s) => [
+      s.name,
+      s.command,
+      s.port,
+      s.files,
+      s.credentials,
+      s.internet === true,
+      s.readinessPath,
+      s.acceptedStatuses,
+      s.launchUrl
+    ])
   ]);
 }
 export type Setup = { launches: Launch[] };
@@ -69,6 +82,47 @@ function named(items: { name: string }[]) {
     new Set(items.map((i) => i.name.toLowerCase())).size === items.length
   );
 }
+// Keep probes and browser launches on this service. Never store sign-in queries.
+export function previewPath(value: string) {
+  return (
+    typeof value === 'string' &&
+    value.length <= 512 &&
+    /^\/[A-Za-z0-9_./~-]*$/.test(value) &&
+    !value.includes('//') &&
+    !value.split('/').some((part) => part === '.' || part === '..')
+  );
+}
+
+export function localPreviewUrl(port: number, value: string = '/') {
+  if (!validPort(port) || !port || typeof value !== 'string') return;
+  const base = 'http://127.0.0.1:' + port;
+  const path = value.startsWith(base + '/') ? value.slice(base.length) : value;
+  if (previewPath(path)) return base + path;
+}
+
+export function readinessProblem(
+  service: Pick<PreviewService, 'port' | 'readinessPath' | 'acceptedStatuses' | 'launchUrl'>
+) {
+  if (service.readinessPath !== undefined && !previewPath(service.readinessPath))
+    return 'Use a readiness path like /health without query parameters.';
+  const status = service.acceptedStatuses;
+  if (
+    status !== undefined &&
+    (!Array.isArray(status) ||
+      !status.length ||
+      status.length > 16 ||
+      new Set(status).size !== status.length ||
+      status.some((n) => !Number.isInteger(n) || n < 200 || n > 499))
+  )
+    return 'Enter up to 16 different HTTP statuses from 200 to 499, separated by commas.';
+  if (
+    service.launchUrl !== undefined &&
+    !(service.port
+      ? localPreviewUrl(service.port, service.launchUrl)
+      : previewPath(service.launchUrl))
+  )
+    return 'Use a path like /app or a URL on this service’s 127.0.0.1 port, without query parameters.';
+}
 export function setupProblem(setup: Setup) {
   if (!named(setup.launches))
     return 'Give each configuration a unique name of up to 48 characters.';
@@ -82,6 +136,8 @@ export function setupProblem(setup: Setup) {
         return (
           'Use different ports from 1024 to 65535 in ' + launch.name + ', or leave them blank.'
         );
+      const problem = readinessProblem(service);
+      if (problem) return service.name + ' · ' + problem;
       if (service.port) ports.add(service.port);
       if (!previewCommand(service.command, service.port ?? 0))
         return (

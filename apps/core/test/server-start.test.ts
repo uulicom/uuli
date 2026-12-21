@@ -220,3 +220,23 @@ test('a request to this Mac without the window key is refused, the page with a s
   assert.equal(page.status, 401);
   assert.ok(page.body.includes('sign-in link'), page.body);
 });
+
+test('a trusted developer preview leaves new authenticated pages available during its run', async () => {
+  const { boxRunning } = await import('#lib/server/live/guard.ts');
+  const preview = boxRunning('/tmp/demo', true);
+  const host = '127.0.0.1:4600';
+  const page = { path: '/chats', accept: 'text/html', cookie: ownKey() };
+  try {
+    assert.equal((await send(host, page)).status, 200);
+    assert.equal((await send(host, { ...page, cookie: undefined })).status, 401);
+    const command = boxRunning();
+    try {
+      assert.equal((await send(host, page)).status, 403);
+    } finally {
+      command();
+    }
+    assert.equal((await send(host, page)).status, 200);
+  } finally {
+    preview();
+  }
+});

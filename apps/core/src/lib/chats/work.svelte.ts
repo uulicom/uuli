@@ -92,6 +92,7 @@ export interface WorkSession {
 }
 
 export type WorkOffer = {
+  chat: string;
   tips?: { local?: string; main?: string };
   previews?: boolean;
   purpose?: import('./checkout.ts').PreviewPurpose;

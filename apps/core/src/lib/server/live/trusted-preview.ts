@@ -33,7 +33,7 @@ export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0]) {
   env.HOST = '127.0.0.1';
   env.BROWSER = 'none';
   const evidence = p.evidence ?? previewEvidence();
-  const ended = boxRunning(opts.folder);
+  const ended = boxRunning(opts.folder, p.developer);
   try {
     const r = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', opts.argv[4]], {
       cwd: opts.folder,

@@ -129,8 +129,12 @@
     <p id="worktree-help" class="text-caption text-content-secondary">
       {#if active}
         Saved preview servers require an isolated worktree for each new chat.
+      {:else if developer && !isolated}
+        Direct checkout shares files across chats. Saved previews require an isolated worktree.
+        Review Developer Mode again when switching checkout.
       {:else if developer}
-        Each new chat works on its own Git branch. Turning this off also turns off Developer Mode.
+        Each new chat works on its own Git branch. Switch to direct checkout in General and review
+        Developer Mode again to share files.
       {:else if isolated === undefined}
         Choose a work session default in General.
       {:else if isolated}
@@ -515,6 +519,50 @@
         <p class="text-caption">
           All services in {config.name} start together. Leave the port blank to discover it.
         </p>
+        <details class="text-caption">
+          <summary class="cursor-pointer font-medium text-content-primary">
+            Readiness and browser address
+          </summary>
+          <div class="grid gap-3 pt-3">
+            <label class="grid gap-1">
+              Readiness path
+              <input
+                class={field}
+                placeholder="/"
+                maxlength="512"
+                autocomplete="off"
+                bind:value={() => d.readinessPath ?? '', (v) => (d.readinessPath = v || undefined)}
+              />
+            </label>
+            <label class="grid gap-1">
+              Accepted HTTP statuses
+              <input
+                class={field}
+                placeholder="Any 2xx response"
+                autocomplete="off"
+                value={d.acceptedStatuses?.join(', ') ?? ''}
+                onchange={(e) => {
+                  const v = e.currentTarget.value.trim();
+                  d.acceptedStatuses = v ? v.split(',').map(Number) : undefined;
+                }}
+              />
+            </label>
+            <label class="grid gap-1">
+              Launch URL or path
+              <input
+                class={field}
+                placeholder="/"
+                maxlength="550"
+                autocomplete="off"
+                bind:value={() => d.launchUrl ?? '', (v) => (d.launchUrl = v || undefined)}
+              />
+            </label>
+            <p>
+              Uuli checks the path with HEAD and skips redirects. For apps with sign-in, try 200,
+              303, 401. Open a path on this service without a query or sign-in key.
+            </p>
+          </div>
+        </details>
         {#if !config.trusted}
           <div class="border-border-subtle flex items-center justify-between gap-4 border-t pt-3">
             <div class="grid gap-1">
