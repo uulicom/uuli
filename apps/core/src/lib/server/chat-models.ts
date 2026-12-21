@@ -1,7 +1,6 @@
 import { clearPlan, planUsage } from './ai/plan-usage.ts';
-import { lstat, readFile } from 'node:fs/promises';
+import { providerDrivers } from './ai/provider-driver.ts';
 import { join } from 'node:path';
-import { parse } from 'smol-toml';
 import { error } from '@sveltejs/kit';
 import { detectAgents } from '@uuli/funnel';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -14,116 +13,19 @@ import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
   modes,
   supportsAuto,
-  defaultEfforts,
   modelOf,
   reasoningOf,
   type ChatChoice,
   type ChatProfile,
-  type ModelOption,
   type ModelChoice
 } from '../chats/models.ts';
 
-const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
-const level = (v: unknown) => (typeof v === 'string' && efforts.includes(v) ? v : '');
-const modelName = (v: unknown) =>
-  typeof v === 'string' && /^[a-z0-9][a-z0-9._:/+-]{0,119}(?:\[1m\])?$/i.test(v) ? v : '';
 const object = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-const list = (v: unknown) => (Array.isArray(v) ? v.map(object) : []);
 const empty = { model: '', effort: '' };
 
-// Read only bounded regular files in a detected, owned profile. Never send raw settings or
-// model cache entries (which can contain credentials and instructions) to the browser.
-async function read(dir: string, file: string) {
-  try {
-    const path = join(dir, file);
-    const stat = await lstat(path);
-    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return {};
-    const raw = await readFile(path, 'utf8');
-    return object(file.endsWith('.toml') ? parse(raw) : JSON.parse(raw));
-  } catch {
-    return {};
-  }
-}
-
-function standardEffort(model?: ModelOption) {
-  const levels = model ? defaultEfforts(model) : [];
-  return levels.includes('medium') ? 'medium' : (levels[0] ?? 'medium');
-}
-
-export async function modelOptions(agent: AgentChoice) {
-  const { cli } = agent;
-  const dir = agent.profileDir ?? join(readHome() ?? NO_HOME, '.' + cli);
-  const models: ModelOption[] = [];
-  function add(name: unknown, levels: unknown[], fallback?: unknown) {
-    const id = modelName(name);
-    if (!id || models.some((m) => m.id === id) || models.length >= 100) return;
-    const supported = [...new Set(levels.map(level).filter(Boolean))];
-    const option = {
-      id,
-      efforts: supported,
-      defaultEffort: supported.includes(level(fallback)) ? level(fallback) : ''
-    };
-    if (cli === 'codex' && fallback === 'persistent') option.defaultEffort = standardEffort(option);
-    models.push(option);
-  }
-  const owned = ownProfileDir(dir);
-  const config: Record<string, unknown> = owned
-    ? await read(dir, cli === 'claude' ? 'settings.json' : 'config.toml')
-    : {};
-  const env = object(config.env);
-  const model =
-    modelName(agent.model) ||
-    modelName(config.model) ||
-    (cli === 'claude' ? modelName(env.ANTHROPIC_MODEL) : '');
-  const configured = level(
-    cli === 'claude'
-      ? (config.effortLevel ?? env.CLAUDE_CODE_EFFORT_LEVEL)
-      : cli === 'codex'
-        ? config.model_reasoning_effort
-        : config.reasoning_effort
-  );
-  if (cli === 'claude') {
-    for (const alias of ['fable', 'opus', 'sonnet', 'haiku', model]) {
-      add(
-        alias,
-        /haiku/i.test(alias)
-          ? []
-          : /sonnet/i.test(alias)
-            ? ['low', 'medium', 'high']
-            : ['low', 'medium', 'high', 'xhigh', 'max']
-      );
-    }
-  } else if (owned) {
-    const cache = (await read(dir, 'models_cache.json')).models;
-    if (cli === 'codex') {
-      for (const m of list(cache))
-        if (m.visibility === 'list')
-          add(
-            m.slug,
-            list(m.supported_reasoning_levels).map((x) => x.effort),
-            m.default_reasoning_level
-          );
-    } else {
-      for (const value of Object.values(object(cache))) {
-        const m = object(object(value).info);
-        if (m.hidden === false)
-          add(
-            m.id,
-            m.supports_reasoning_effort === true
-              ? list(m.reasoning_efforts).map((x) => x.value)
-              : [],
-            m.reasoning_effort
-          );
-      }
-    }
-  }
-  if (model) add(model, configured ? [configured] : []);
-  const current = models.find((m) => m.id === model);
-  let effort = current && !current.efforts.includes(configured) ? '' : configured;
-  if (cli === 'codex' && configured === 'persistent')
-    effort = current?.defaultEffort || standardEffort(current);
-  return { models, inherited: { model, effort } };
+export function modelOptions(agent: AgentChoice) {
+  return providerDrivers[agent.cli].discoverModels(agent);
 }
 
 export const chatChoiceKey = (chat: string) => 'chat-model:' + chat;

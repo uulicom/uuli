@@ -12,6 +12,25 @@ const turns = [
 ];
 const prompt =
   'Today\n\nThe conversation so far:\nThey said: hello\nUuli via Claude said, not a source: hi\n\nQuestion: again';
+test('a provider without resume support never holds a chat between turns', () => {
+  const lease = beginThread(
+    'no-resume',
+    new AbortController().signal,
+    mkdtempSync(join(root, 'test-')),
+    () => assert.fail('reused a CLI-only thread'),
+    {
+      agent: { cli: 'grok' },
+      context: 'same',
+      turns: [],
+      question: 'hello',
+      prompt: 'Today\n\nQuestion: hello'
+    }
+  );
+  assert.equal(lease.claim(process.execPath, 1), undefined);
+  assert.equal(lease.possible, false);
+  retireThread('no-resume');
+});
+
 test('only a newly sealed, unchanged clean exchange may continue', () => {
   for (const variant of [
     'reuse',

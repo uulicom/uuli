@@ -1,3 +1,4 @@
+import { isProvider, providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { reconnectService, stillConfigured } from '../agent-tools.ts';
 import { serviceName, type LoginTarget } from './connector-login.ts';
 import { chatAccess, sameProfile } from '../chat-context.ts';
@@ -17,7 +18,7 @@ import {
   type PermitCall
 } from './permits.ts';
 
-export type Driver = 'codex-app' | 'claude-sdk';
+export type Driver = Exclude<ProviderCapabilities['transport'], 'cli'>;
 export interface Preview {
   driver: Driver;
   profile: string;
@@ -38,10 +39,12 @@ export function chatToolsAvailable(env = process.env, os = process.platform) {
 
 // Transport selection is independent of tool grants and the desktop connection settings.
 export function inlineDriver(agent: AgentChoice): Preview | null {
-  if (agent.cli !== 'codex' && agent.cli !== 'claude') return null;
+  if (!isProvider(agent.cli)) return null;
+  const driver = providers[agent.cli].transport;
+  if (driver === 'cli') return null;
   if (agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN) return null;
   return {
-    driver: agent.cli === 'codex' ? 'codex-app' : 'claude-sdk',
+    driver,
     profile: agent.profileDir ?? '',
     connectors: false
   };

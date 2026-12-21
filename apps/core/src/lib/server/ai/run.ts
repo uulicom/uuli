@@ -1,6 +1,7 @@
-// The one place Uuli starts the user's AI app (`claude` or `codex`). Every call to it, and every
+// The one place Uuli starts the user's AI app. Every call to it, and every
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
+import { isCloudProvider } from '../gate/provider.ts';
 import type { ChatDriver, DriverHost } from './chat-driver.ts';
 import { CHAT_IDLE_MS, type TurnTime } from './turn-time.ts';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
@@ -98,6 +99,8 @@ export function watchCliRuns(watch: ((run: WatchedRun) => void) | null): void {
  * (no login shell either), so a test never spends the user's login.
  */
 export async function runCli(run: CliRun): Promise<CliOut> {
+  if (!isCloudProvider(run.cli) || run.agent.cli !== run.cli)
+    throw new Error('Invalid CLI provider');
   return span(async () => {
     const provider = run.cli;
     const operation = run.prewarm

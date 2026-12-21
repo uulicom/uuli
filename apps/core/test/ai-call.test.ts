@@ -127,6 +127,50 @@ beforeEach(async () => {
   await setAccess({});
 });
 
+test('unregistered providers never fall through to a real CLI or a ledger destination', async () => {
+  const fake = install(() => ({ text: 'unexpected' }));
+  for (const cli of ['local', 'constructor', '__proto__']) {
+    const agent = { cli, model: 'local' } as AgentChoice;
+    const result = await callAi({ ...(await ask('sort')), agent });
+    assert.deepEqual(result, { ok: false, why: 'failed', ledgerId: null });
+  }
+  assert.equal(fake.runs.length, 0);
+  assert.deepEqual(await rows(), []);
+});
+
+test('a malformed CLI or a mismatched profile cannot reach the process runner', async () => {
+  const { runCli } = await import('../src/lib/server/ai/run.ts');
+  const fake = install(() => ({ text: 'unexpected' }));
+  for (const cli of ['local', 'codex'] as const) {
+    await assert.rejects(
+      runCli({
+        cli: cli as AgentChoice['cli'],
+        agent: { cli: 'claude' },
+        args: ['--version'],
+        cwd: root,
+        input: '',
+        ms: 100
+      }),
+      /Invalid CLI provider/
+    );
+  }
+  assert.equal(fake.runs.length, 0);
+});
+
+test('every registered cloud provider stays blocked in Private Mode, even with a local-looking model', async () => {
+  const fake = install(() => ({ text: 'unexpected' }));
+  const { cloudProviders } = await import('../src/lib/server/gate/provider.ts');
+  assert.deepEqual(cloudProviders, ['claude', 'codex', 'grok']);
+  const request = await ask('sort');
+  await setAccess({ privateMode: true });
+  for (const cli of cloudProviders) {
+    const result = await callAi({ ...request, agent: { ...login(cli), model: 'local' } });
+    assert.deepEqual(result, { ok: false, why: 'failed', ledgerId: null });
+  }
+  assert.equal(fake.runs.length, 0);
+  assert.deepEqual(await rows(), []);
+});
+
 test('a row is written before anything leaves, and nothing leaves without one', async () => {
   let seen: Row[] = [];
   install(async () => {
