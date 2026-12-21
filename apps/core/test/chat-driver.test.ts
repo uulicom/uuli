@@ -3038,9 +3038,24 @@ test('only sandboxed Codex requests the Keychain exception with connected tools 
   );
 });
 
-test('trusted Codex sets Auto over profile defaults and keeps local servers and the exact checkout', async () => {
-  for (const scenario of ['ok', 'wrong-folder', 'wrong-sandbox', 'wrong-policy', 'manual']) {
-    const allowed = scenario === 'ok';
+test('trusted Codex sets the selected mode over profile defaults and keeps local servers and the exact checkout', async () => {
+  for (const scenario of [
+    'ok',
+    'wrong-folder',
+    'wrong-sandbox',
+    'wrong-policy',
+    'manual',
+    'ask',
+    'plan',
+    'plan-auto'
+  ] as const) {
+    const reviewMode =
+      scenario === 'plan-auto'
+        ? 'plan'
+        : scenario === 'plan' || scenario === 'ask'
+          ? scenario
+          : undefined;
+    const allowed = scenario === 'ok' || scenario === 'plan' || scenario === 'ask';
     const w = wire();
     const events: unknown[] = [];
     const result = codexApp({
@@ -3048,6 +3063,7 @@ test('trusted Codex sets Auto over profile defaults and keeps local servers and 
       providerTools: true,
       native: {
         trusted: true,
+        reviewMode,
         provider: 'codex',
         folder: base.cwd,
         current: () => true,
@@ -3079,6 +3095,9 @@ test('trusted Codex sets Auto over profile defaults and keeps local servers and 
       result: {
         thread: { id: 'thread', ephemeral: false },
         ...autoResponse,
+        ...(reviewMode && scenario !== 'plan-auto'
+          ? { approvalsReviewer: 'user', sandbox: { type: 'readOnly', networkAccess: false } }
+          : {}),
         cwd: scenario === 'wrong-folder' ? '/elsewhere' : base.cwd,
         ...(scenario === 'wrong-sandbox' ? { sandbox: { type: 'dangerFullAccess' } } : {}),
         ...(scenario === 'wrong-policy' ? { approvalPolicy: 'never' } : {}),
@@ -3096,7 +3115,11 @@ test('trusted Codex sets Auto over profile defaults and keeps local servers and 
       unknown
     >;
     assert.equal(params.ephemeral, false);
-    assertCodexAuto(params);
+    if (reviewMode) {
+      assert.equal(params.approvalsReviewer, 'user');
+      assert.equal(params.sandbox, 'read-only');
+      assert.equal(params.approvalPolicy, 'on-request');
+    } else assertCodexAuto(params);
     assert.equal(
       w.writes.some((r) => r.method === 'turn/start'),
       allowed
@@ -3217,11 +3240,12 @@ test('native Codex requires the reviewed workspace and reports reviews without c
   }
 });
 
-test('trusted Claude keeps Auto and local settings on start and resume', async () => {
+test('trusted Claude keeps the selected mode and local settings on start and resume', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const id = '12345678-1234-4234-8234-123456789012';
   const cwd = process.env.HOME!;
-  for (const scenario of ['start', 'resume', 'manual']) {
+  for (const scenario of ['start', 'resume', 'manual', 'ask', 'plan'] as const) {
+    const mode = scenario === 'ask' ? 'default' : scenario === 'plan' ? 'plan' : 'auto';
     const resume = scenario !== 'start';
     let unavailable = '';
     let accepted = '',
@@ -3238,7 +3262,7 @@ test('trusted Claude keeps Auto and local settings on start and resume', async (
             subtype: 'init',
             session_id: id,
             cwd,
-            permissionMode: scenario === 'manual' ? 'default' : 'auto',
+            permissionMode: scenario === 'manual' ? 'default' : mode,
             mcp_servers: []
           });
           push({
@@ -3262,6 +3286,7 @@ test('trusted Claude keeps Auto and local settings on start and resume', async (
       input: input('full conversation'),
       resumeInput: input('follow-up'),
       native: {
+        reviewMode: scenario === 'plan' || scenario === 'ask' ? scenario : undefined,
         trusted: true,
         provider: 'claude',
         folder: cwd,
@@ -3296,11 +3321,11 @@ test('trusted Claude keeps Auto and local settings on start and resume', async (
     stdout.end();
     child.emit('exit', 0);
     assert.ok(
-      args.includes('--permission-mode=auto') ||
-        args[args.indexOf('--permission-mode') + 1] === 'auto'
+      args.includes('--permission-mode=' + mode) ||
+        args[args.indexOf('--permission-mode') + 1] === mode
     );
     assert.equal(ok, scenario !== 'manual');
-    assert.equal(unavailable.includes('Auto'), !ok);
+    assert.equal(unavailable.includes('selected mode'), !ok);
     if (!ok) continue;
     assert.equal(accepted, id);
     assert.equal(sent, resume ? 'follow-up' : 'full conversation');

@@ -72,9 +72,9 @@ async function call(token: string, name: string, args: Record<string, unknown>) 
 }
 
 /** A turn for one message of the user's, as a chat opens it. */
-function turnFor(said: string) {
+function turnFor(said: string, agent: import('@uuli/contract').AgentChoice = ACCESS.agent) {
   const turn = openTurn({
-    agent: ACCESS.agent,
+    agent,
     access: ACCESS,
     firstLine: 1,
     now: new Date(),
@@ -657,5 +657,28 @@ test('a progress tool belongs to its live turn and returns no chat text', async 
     assert.doesNotMatch(result.text, /One section/);
   } finally {
     closeTurn(turn);
+  }
+});
+
+test('headless providers can ask for a decision through the current turn only', async () => {
+  for (const cli of ['agy', 'grok'] as const) {
+    const turn = turnFor('Choose a build target', { cli });
+    try {
+      const tools = async () => JSON.stringify(await (await rpc(turn.token, 'tools/list')).json());
+      assert.doesNotMatch(await tools(), /ask_question/);
+      turn.ask = async (questions) =>
+        questions[0].question === 'Which target?' ? [['Mobile']] : null;
+      assert.match(await tools(), /ask_question/);
+      const result = await call(turn.token, 'ask_question', {
+        question: 'Which target?',
+        options: ['Mac', 'Mobile']
+      });
+      assert.equal(result.error, false);
+      assert.match(result.text, /Mobile/);
+      const denied = await call(turn.token, 'ask_question', { question: 'Another target?' });
+      assert.equal(denied.error, true);
+    } finally {
+      closeTurn(turn);
+    }
   }
 });

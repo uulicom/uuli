@@ -78,6 +78,16 @@ const claimLine = (c: Claim): OutboundLine => ({
   ...(c.wordsBy === 'you' ? { mine: true as const } : {})
 });
 
+/** Count removals as well as additions without loading note text into the prompt. */
+export async function noteRevision() {
+  const { rows } = await (
+    await memory()
+  ).db.query<{ latest: string; total: string }>(
+    "select coalesce(max(seq),0)::text as latest, count(*)::text as total from claims where source='you' and slot is null and status='standing'"
+  );
+  return rows[0].latest + '/' + rows[0].total;
+}
+
 /**
  * The claims that stand now (or sit open), in the order they were said, through the gate. A
  * contested claim is one side of an open slot.

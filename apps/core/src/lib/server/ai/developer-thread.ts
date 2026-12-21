@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
+import { noteRevision } from '../truth/now.ts';
 
 export type DeveloperThread = {
   resume?: string;
@@ -7,7 +8,16 @@ export type DeveloperThread = {
   accept: (id: string) => void;
   finish: () => Promise<void>;
 };
-type Link = { scope: string; answer: string; id: string };
+type Link = {
+  scope: string;
+  answer: string;
+  id: string;
+  rules?: string;
+  connections?: string;
+  mode?: string;
+  notes?: string;
+};
+const digest = (s: unknown) => createHash('sha256').update(JSON.stringify(s)).digest('hex');
 export const threadKey = (chat: string) => 'developer-thread:' + chat;
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
@@ -21,11 +31,22 @@ export async function developerThread(
   prompt: string,
   history: string,
   current: () => boolean,
-  reused: () => void
+  reused: () => void,
+  state?: { rules?: string | null; connections?: string[]; mode: string }
 ): Promise<DeveloperThread> {
-  const scope = createHash('sha256').update(JSON.stringify(scopeParts)).digest('hex');
-  const key = threadKey(chat);
+  const scope = digest(scopeParts);
   const db = await memory();
+  // The latest note version signals a change, never the note text.
+  const notes = state ? await noteRevision() : undefined;
+  const meta = state
+    ? {
+        notes,
+        rules: digest(state.rules ?? ''),
+        connections: digest(state.connections ?? []),
+        mode: state.mode
+      }
+    : {};
+  const key = threadKey(chat);
   const prior = await db.getSetting<Link>(key);
   const resume =
     prior?.scope === scope && prior.answer === through && uuid.test(prior.id) && current()
@@ -34,16 +55,35 @@ export async function developerThread(
   let accepted: string | undefined;
   const block = '\n\n' + history + '\n\n';
   const at = history ? prompt.indexOf(block) : -1;
+  const updates =
+    resume && state
+      ? [
+          prior?.notes !== meta.notes
+            ? 'Saved memory changed. Look up relevant details only if needed.'
+            : '',
+          prior?.rules !== meta.rules
+            ? 'User guidance changed. Apply the latest instructions.'
+            : '',
+          prior?.connections !== meta.connections
+            ? 'CLI connections changed. Check folder_settings for current access.'
+            : '',
+          prior?.mode !== meta.mode ? 'Composer mode changed. Follow the current permissions.' : ''
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : '';
+  const message =
+    at === -1 ? prompt : prompt.slice(0, at) + '\n\n' + prompt.slice(at + block.length);
   return {
     resume,
-    prompt: at === -1 ? prompt : prompt.slice(0, at) + '\n\n' + prompt.slice(at + block.length),
+    prompt: updates ? updates + '\n\n' + message : message,
     accept(id) {
       if (!current() || !uuid.test(id)) return;
+      if (accepted !== id && resume && id === resume) reused();
       accepted = id;
-      if (resume && id === resume) reused();
     },
     async finish() {
-      if (accepted && current()) await db.setSetting(key, { scope, answer, id: accepted });
+      if (accepted && current()) await db.setSetting(key, { scope, answer, id: accepted, ...meta });
     }
   };
 }

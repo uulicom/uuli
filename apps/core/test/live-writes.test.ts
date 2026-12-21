@@ -1601,7 +1601,7 @@ describe('a work session', () => {
     }
   });
 
-  test('a chat with write access uses the idle clock with and without a work session', async (t) => {
+  test('a chat with write access tracks tool activity without an interactive deadline with and without a work session', async (t) => {
     const { fakeCli } = await import('./fake-cli.ts');
     const { useCliRunner } = await import('#lib/server/ai/run.ts');
     const { answerQuestion } = await import('#lib/server/ask.ts');
@@ -1614,7 +1614,12 @@ describe('a work session', () => {
       stopSession(CHAT);
       await mem.setSetting('access', ACCESS);
     });
-    const observed: { write: boolean; session: boolean; ms: number; activity?: string }[] = [];
+    const observed: {
+      write: boolean;
+      session: boolean;
+      interactive: boolean;
+      activity?: string;
+    }[] = [];
     const fake = fakeCli(async (run) => {
       const token = run.env?.[LIVE_TOKEN_ENV];
       const live = token && turnOf(token);
@@ -1622,7 +1627,7 @@ describe('a work session', () => {
       observed.push({
         write: !!(live && live.write),
         session: !!(live && live.write?.session),
-        ms: run.ms,
+        interactive: !!run.turnTime,
         activity: run.turnTime?.metrics().lastActivity
       });
       return { text: 'The file is ready.' };
@@ -1631,7 +1636,12 @@ describe('a work session', () => {
     for (const session of [false, true]) {
       if (session) assert.ok(startSession(CHAT, '~/Code/saltmarsh', ACCESS).ok);
       const result = await answerQuestion({ chat: CHAT, question: 'Read my heron notes.' });
-      assert.deepEqual(observed.at(-1), { write: true, session, ms: 150_000, activity: 'tool' });
+      assert.deepEqual(observed.at(-1), {
+        write: true,
+        session,
+        interactive: true,
+        activity: 'tool'
+      });
       assert.equal(result.answer, 'The file is ready.');
     }
     assert.equal(observed.length, 2);

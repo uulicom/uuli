@@ -261,6 +261,7 @@ export const LIVE_TOOLS = {
   folder_settings: { label: 'Your chat requested folder settings', does: 'change' },
   start_chats: { label: 'Your chat requested separate chats', does: 'change' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },
+  ask_question: { label: 'Your chat asked for a decision', does: 'keep' },
   share_update: { label: 'Your chat shared a progress update', does: 'keep' },
   scam_steps: { label: 'Your chat offered the steps after a scam', does: 'keep' },
   // What the user told Uuli (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md):

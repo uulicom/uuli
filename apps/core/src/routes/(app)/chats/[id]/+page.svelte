@@ -2140,7 +2140,9 @@
                 ? 'Waiting for your answer'
                 : awaitingApproval
                   ? 'Waiting for approval'
-                  : 'Working'} · {took(elapsed)}
+                  : quiet >= 60000 && currentAI
+                    ? 'Still waiting on ' + AI_NAME[currentAI] + '…'
+                    : 'Working'} · {took(elapsed)}
               {#if !awaitingApproval && quiet >= 60000}
                 · Last activity {took(quiet)} ago
               {/if}

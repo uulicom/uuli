@@ -1,7 +1,7 @@
 # ai
 
 - `../../chats/providers.ts` lists the chat transport, supported features and attachment budgets for each provider. `provider-driver.ts` adds discovery from bounded profile files, `agy models` and local Ollama tags. `../gate/provider.ts` separates cloud providers (`isCloudProvider`) from verified on-device providers (`isLocalProvider`).
-- `antigravity.ts` runs Google Antigravity (`agy --input-format stream-json --output-format stream-json`) with isolated session settings, private `.agents/mcp_config.json` for turn tools, and native Auto work with `--conversation` resume. Only native Auto passes `--dangerously-skip-permissions`. Sandboxed chats use `plan` with scoped approval for Uuli’s own MCP server, which applies the composer permissions.
+- `antigravity.ts` runs Google Antigravity (`agy --input-format stream-json --output-format stream-json`) with isolated session settings, private `.agents/mcp_config.json` for turn tools, and native Developer Mode work with `--conversation` resume. Only native Auto passes `--dangerously-skip-permissions`. Sandboxed chats and native Plan and Ask me chats use `plan` with scoped approval for Uuli’s own MCP server, which applies the composer permissions.
 - `local-http.ts` enforces loopback-only HTTP addresses (`127.0.0.1`, `localhost`, `[::1]`) for on-device inference transports. `ollama.ts` talks strictly to `http://127.0.0.1:11434`, filters out embedding-only models, sets explicit `options.num_ctx` from model metadata and bridges Ollama `tool_calls` into `local-catalog.ts`.
 
 - `continuity.ts` matches short-lived Dev threads to newly sealed plain exchanges. A changed minute on the same local day and in the same zone travels with the next question. Other context changes invalidate the match. Plain public Codex updates keep the thread eligible. Tool-bearing turns retire it. `turn-metrics.ts` records reuse and fixed reason codes without message text.
@@ -10,14 +10,14 @@
 
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
-- `native-work.ts` binds the Mac Auto session to a provider, checkout and reviewed CLI overrides. See `docs/decisions/2026-12-19_native-work-sessions.md` and `docs/decisions/2026-12-19_developer-mode.md`.
-- `questions.ts` handles Claude and Codex questions. See `docs/decisions/2026-12-18_chat-questions.md`.
+- `native-work.ts` binds the Mac work session to a provider, checkout and reviewed CLI overrides. See `docs/decisions/2026-12-19_native-work-sessions.md` and `docs/decisions/2026-12-19_developer-mode.md`.
+- `questions.ts` handles Claude and Codex questions. Antigravity and Grok use the same cards through the live ask_question tool. See `docs/decisions/2026-12-18_chat-questions.md`.
 - `steering.ts` keeps a work session’s live follow-up input on the active request. See `docs/decisions/2026-12-17_work-follow-ups.md`.
 - `connector-login.ts` identifies sign-in failures for configured services. `agent-tools.ts` runs provider sign-in after approval. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
 - `chat-driver.ts` requires Codex App Server or Claude Agent SDK for inline chats even with connectors off and checks each external request. `offerChatSetup` uses the chat’s pending cards for profile settings. `ask.ts` continues an untouched turn with its original inputs. `codex-app.ts` and `claude-sdk.ts` adapt a turn to the events of `call.ts`. `run.ts` owns process launch and the optional Codex signing check. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
 - `connector-writes.ts` checks for earlier requests in the chat before an approved connector write. `codex-app.ts` can check Linear for a missing result. See `docs/decisions/2026-12-16_connector-write-retries.md`.
 - `linear-upload.ts` handles the approved transfer in Codex and Claude chats of a checked chat attachment to Linear (`docs/decisions/2026-12-16_linear-chat-uploads.md`).
-- `turn-time.ts` tracks startup and idle time for foreground chats (`docs/decisions/2026-12-15_chat-progress-and-stop.md`).
+- `turn-time.ts` measures activity without expiring foreground chats (`docs/decisions/2026-12-15_chat-progress-and-stop.md`).
 - `call.ts` `callAi(req)` is the one way Uuli asks the user's AI app (the reveal, chats, the panel, the pill, Make, the Mirror, Change, the sorter, the list read, Get it ready, the voice guide, the developer judge).
   - `AiRequest` carries its system text and prompt as `SealedText` from one gate (`openGate(exit)` then `seal`), never a plain string. Texts sealed by different gates throw.
   - Its purpose is the gate's exit; its row counts what the gate held (`withheld()`), plus `heldBefore`. It also names the agent, schema, model, time limit, tools, and `pieces` (lines drawn from memory).

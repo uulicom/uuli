@@ -128,11 +128,14 @@ async function detachLocalServer(stream: Query) {
 }
 
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
-export function claudeProfileOptions(trusted: boolean, providerTools: boolean): Partial<Options> {
-  // Native work always comes from Auto. Folder trust controls profile loading.
+export function claudeProfileOptions(
+  trusted: boolean,
+  providerTools: boolean,
+  reviewMode?: 'plan' | 'ask'
+): Partial<Options> {
   return {
-    permissionMode: 'auto',
-    askWhenAutoModeCannotCheck: true,
+    permissionMode: reviewMode === 'ask' ? 'default' : (reviewMode ?? 'auto'),
+    ...(!reviewMode ? { askWhenAutoModeCannotCheck: true } : {}),
     persistSession: trusted,
     settingSources: trusted ? ['user', 'project', 'local'] : ['user'],
     strictMcpConfig: !trusted || !providerTools,
@@ -240,7 +243,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
         pathToClaudeCodeExecutable: executable,
         env,
         ...(turn.native
-          ? claudeProfileOptions(!!turn.native.trusted, !!turn.providerTools)
+          ? claudeProfileOptions(
+              !!turn.native.trusted,
+              !!turn.providerTools,
+              turn.native.reviewMode
+            )
           : {
               persistSession: false,
               settingSources: [],
@@ -485,9 +492,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
             lease?.block('tool');
           if (turn.native && event.type === 'system' && event.subtype === 'init') {
             if (event.cwd !== turn.cwd || !turn.native.current()) return false;
-            if (event.permissionMode !== 'auto') {
+            if (
+              event.permissionMode !==
+              (turn.native.reviewMode === 'ask' ? 'default' : (turn.native.reviewMode ?? 'auto'))
+            ) {
               turn.native.unavailable?.(
-                'Claude did not start in Auto. Check your profile or choose Ask me.'
+                'Claude did not start in the selected mode. Check your profile.'
               );
               return false;
             }

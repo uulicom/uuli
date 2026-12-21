@@ -1,41 +1,22 @@
-// A foreground chat can be quiet between tool calls. Limit silence after the
-// provider accepts the turn. Logs, pings and retry notices never renew it.
-export const CHAT_IDLE_MS = 15 * 60_000;
+// Interactive chat ends on completion, disconnect, revocation or Stop.
+// Measure silence without imposing a deadline on the provider.
 type Activity = 'accepted' | 'tool' | 'output';
 export class TurnTime {
   private last?: { at: number; kind: Activity };
   private startedAt = 0;
-  private timer?: ReturnType<typeof setTimeout>;
   private finished = false;
-  private timedOut = false;
   private idle = 0;
   private readonly now: () => number;
-
   private pauses = 0;
   private commands = new Set<string>();
-  private readonly native: boolean;
-  constructor(now = () => performance.now(), native = false) {
-    this.native = native;
+  constructor(now = () => performance.now()) {
     this.now = now;
   }
-  start(startupMs: number, expire: () => void) {
+  start() {
     this.startedAt = this.now();
-    const check = () => {
-      if (this.finished) return;
-      // A live provider can be silent throughout a long foreground build.
-      // Resume the ordinary silence limit after the last command ends.
-      if (this.commands.size || this.pauses) this.activity('tool');
-      const remaining =
-        (this.last ? this.last.at + CHAT_IDLE_MS : this.startedAt + startupMs) - this.now();
-      if (remaining > 0) {
-        this.timer = setTimeout(check, Math.ceil(remaining));
-        return;
-      }
-      this.timedOut = true;
-      this.stop();
-      expire();
-    };
-    this.timer = setTimeout(check, startupMs);
+  }
+  get busy() {
+    return !this.finished && (this.pauses > 0 || this.commands.size > 0);
   }
   // Parallel tool calls can each be waiting on a card or a bounded local action.
   pauseIdle() {
@@ -51,38 +32,44 @@ export class TurnTime {
   stop() {
     if (this.finished) return;
     this.finished = true;
-    clearTimeout(this.timer);
-    this.idle = Math.max(0, Math.round(this.now() - (this.last?.at ?? this.startedAt)));
+    this.idle =
+      this.pauses || this.commands.size
+        ? 0
+        : Math.max(0, Math.round(this.now() - (this.last?.at ?? this.startedAt)));
   }
   activity(kind: Activity) {
     if (!this.finished && (kind !== 'accepted' || !this.last)) this.last = { at: this.now(), kind };
   }
   event(e: Record<string, unknown>) {
-    if (this.native) {
-      const item = e.item as { type?: string; id?: string } | undefined;
-      if (item?.type === 'command_execution' && item.id) {
-        if (e.type === 'item.started') this.commands.add(item.id);
-        if (e.type === 'item.completed') this.commands.delete(item.id);
-      }
-      const blocks = (e.message as { content?: unknown })?.content;
-      if (Array.isArray(blocks))
-        for (const block of blocks) {
-          if (
-            e.type === 'assistant' &&
-            block?.type === 'tool_use' &&
-            block.name === 'Bash' &&
-            block.id
-          )
-            this.commands.add(block.id);
-          if (
-            e.type === 'user' &&
-            block?.type === 'tool_result' &&
-            this.commands.delete(block.tool_use_id)
-          )
-            this.activity('tool');
-        }
-      if (e.type === 'turn.completed' || e.type === 'result') this.commands.clear();
+    if (this.finished) return;
+    const item = e.item as { type?: string; id?: string } | undefined;
+    if (
+      item?.type &&
+      [
+        'command_execution',
+        'mcp_tool_call',
+        'web_search',
+        'file_change',
+        'dynamic_tool_call'
+      ].includes(item.type) &&
+      item.id
+    ) {
+      if (e.type === 'item.started') this.commands.add(item.id);
+      if (e.type === 'item.completed') this.commands.delete(item.id);
     }
+    const blocks = (e.message as { content?: unknown })?.content;
+    if (Array.isArray(blocks))
+      for (const block of blocks) {
+        if (e.type === 'assistant' && block?.type === 'tool_use' && block.id)
+          this.commands.add(block.id);
+        if (
+          e.type === 'user' &&
+          block?.type === 'tool_result' &&
+          this.commands.delete(block.tool_use_id)
+        )
+          this.activity('tool');
+      }
+    if (e.type === 'turn.completed' || e.type === 'result') this.commands.clear();
     const part = e.event as
       | { type?: string; delta?: { text?: unknown; thinking?: unknown; partial_json?: unknown } }
       | undefined;
@@ -113,8 +100,7 @@ export class TurnTime {
   metrics() {
     return {
       idleMs: this.idle,
-      lastActivity: this.last?.kind ?? ('none' as const),
-      ...(this.timedOut ? { deadline: this.last ? ('idle' as const) : ('startup' as const) } : {})
+      lastActivity: this.last?.kind ?? ('none' as const)
     };
   }
 }

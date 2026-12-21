@@ -406,50 +406,65 @@ describe('Antigravity stream parsing and tool accounting', () => {
     );
   });
 
-  test('passes private --add-dir MCP config in native Auto mode without writing to the worktree', async () => {
-    const callDir = join(root, 'agy-native-call');
-    mkdirSync(callDir, { recursive: true });
-    let captured: CliRun | null = null;
-    await agyTurn(
-      {
-        agent: AGY_AGENT,
-        cwd: callDir,
-        system: 'Sys',
-        prompt: 'Check workers',
-        mode: 'auto',
-        pictures: [],
-        search: false,
-        live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'secret-tok' },
-        native: {
-          trusted: true,
-          folder: join(root, 'fake-worktree'),
-          provider: 'agy',
-          current: () => true,
-          connection: () => true,
-          addConnection: () => true,
-          review: async () => {},
-          command: async () => true
-        },
-        schema: null,
-        model: 'gemini-4-neon',
-        effort: 'high',
-        ms: 5000
-      },
-      async (r) => {
-        captured = r;
-        return { code: 0, stdout: '', stderr: '', timedOut: false };
+  for (const mode of ['auto', 'plan', 'ask'] as const)
+    test(
+      'applies native permissions for ' + mode + ' without writing to the worktree',
+      async () => {
+        const callDir = join(root, 'agy-native-call-' + mode);
+        mkdirSync(callDir, { recursive: true });
+        let captured: CliRun | null = null;
+        await agyTurn(
+          {
+            agent: AGY_AGENT,
+            cwd: callDir,
+            system: 'Sys',
+            prompt: 'Check workers',
+            mode,
+            pictures: [],
+            search: false,
+            live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'secret-tok' },
+            native: {
+              trusted: true,
+              reviewMode: mode === 'auto' ? undefined : mode,
+              folder: join(root, 'fake-worktree'),
+              provider: 'agy',
+              current: () => true,
+              connection: () => true,
+              addConnection: () => true,
+              review: async () => {},
+              command: async () => true
+            },
+            schema: null,
+            model: 'gemini-4-neon',
+            effort: 'high',
+            ms: 5000
+          },
+          async (r) => {
+            captured = r;
+            return { code: 0, stdout: '', stderr: '', timedOut: false };
+          }
+        );
+        assert.ok(captured);
+        const ran = captured as CliRun;
+        assert.equal(ran.args[ran.args.indexOf('--mode') + 1], mode === 'auto' ? 'auto' : 'plan');
+        assert.equal(ran.args.includes('--dangerously-skip-permissions'), mode === 'auto');
+        if (mode !== 'auto') {
+          const settings = JSON.parse(readFileSync(join(callDir, 'agy-settings.json'), 'utf8'));
+          assert.deepEqual(settings.permissions.allow, ['mcp(uuli-local/*)']);
+          assert.deepEqual(settings.permissions.deny, [
+            'command(*)',
+            'write_file(*)',
+            'read_url(*)',
+            'execute_url(*)'
+          ]);
+        }
+        const addIdx = ran.args.indexOf('--add-dir');
+        assert.ok(addIdx >= 0);
+        assert.equal(ran.args[addIdx + 1], callDir);
+        assert.ok(existsSync(join(callDir, '.agents', 'mcp_config.json')));
+        assert.ok(!ran.args.includes('--sandbox'));
       }
     );
-    assert.ok(captured);
-    const ran = captured as CliRun;
-    assert.equal(ran.args[ran.args.indexOf('--mode') + 1], 'auto');
-    assert.ok(ran.args.includes('--dangerously-skip-permissions'));
-    const addIdx = ran.args.indexOf('--add-dir');
-    assert.ok(addIdx >= 0);
-    assert.equal(ran.args[addIdx + 1], callDir);
-    assert.ok(existsSync(join(callDir, '.agents', 'mcp_config.json')));
-    assert.ok(!ran.args.includes('--sandbox'));
-  });
 });
 
 describe('callAi integration with Antigravity', () => {
@@ -654,4 +669,42 @@ describe('callAi integration with Antigravity', () => {
     assert.equal(limit.ok, false);
     if (!limit.ok) assert.equal(limit.why, 'limit');
   });
+});
+
+test('streaming input drains every accepted follow-up before closing stdin', async () => {
+  const { PassThrough } = await import('node:stream');
+  const { agyInput } = await import('../src/lib/server/ai/antigravity.ts');
+  const stdin = new PassThrough();
+  let send: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const feed = agyInput((fn) => (send = fn))(stdin);
+  assert.ok(send);
+  assert.equal(await send('Use the second option'), 'sent');
+  assert.deepEqual(JSON.parse(stdin.read().toString()), {
+    event: 'user',
+    message: { content: 'Use the second option' }
+  });
+  feed.line(JSON.stringify({ event: 'result' }));
+  assert.ok(stdin.writable);
+  feed.line(JSON.stringify({ event: 'result' }));
+  assert.equal(stdin.writable, false);
+  assert.equal(send, undefined);
+});
+
+test('queued follow-ups count all work and return the final response', () => {
+  const result = (response: string, tokens: number) =>
+    JSON.stringify({
+      event: 'result',
+      result: {
+        status: 'SUCCESS',
+        response,
+        usage: { output_tokens: tokens },
+        num_turns: 1,
+        duration_seconds: 2
+      }
+    });
+  const meta = agyResultMeta([result('first', 2), result('second', 3)].join('\n'));
+  assert.equal(meta.response, 'second');
+  assert.equal(meta.usage?.output_tokens, 5);
+  assert.equal(meta.numTurns, 2);
+  assert.equal(meta.durationMs, 4000);
 });

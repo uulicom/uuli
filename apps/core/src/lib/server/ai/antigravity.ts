@@ -343,6 +343,7 @@ export interface AgyTurn {
   pictures: { path: string }[];
   search: boolean;
   live?: LiveServer;
+  bindInput?: import('./steering.ts').BindInput;
   mode?: ChatMode;
   native?: NativeWork;
   schema: string | null;
@@ -365,23 +366,27 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
   const settingsPath = join(cwd, 'agy-settings.json');
   // Only a verified native Auto session may bypass provider prompts. In
   // print mode agy otherwise refuses even Uuli's own guarded MCP calls.
-  if (native && (!live || t.mode !== 'auto')) {
-    throw new Error('Native Antigravity work requires Auto mode.');
+  if (
+    native &&
+    (!live || t.mode !== (native.reviewMode ?? 'auto') || (native.reviewMode && !native.trusted))
+  ) {
+    throw new Error('Antigravity permissions changed.');
   }
-  const sessionSettings = native
-    ? { agentMode: 'auto' }
-    : {
-        agentMode: 'plan',
-        permissions: {
-          allow: live ? ['mcp(' + LIVE_SERVER + '/*)'] : [],
-          deny: [
-            'command(*)',
-            'write_file(*)',
-            ...(t.search ? [] : ['read_url(*)']),
-            'execute_url(*)'
-          ]
-        }
-      };
+  const sessionSettings =
+    native && !native.reviewMode
+      ? { agentMode: 'auto' }
+      : {
+          agentMode: 'plan',
+          permissions: {
+            allow: live ? ['mcp(' + LIVE_SERVER + '/*)'] : [],
+            deny: [
+              'command(*)',
+              'write_file(*)',
+              ...(t.search ? [] : ['read_url(*)']),
+              'execute_url(*)'
+            ]
+          }
+        };
   writeFileSync(settingsPath, JSON.stringify(sessionSettings), { flag: 'wx', mode: 0o600 });
 
   if (live) {
@@ -428,7 +433,8 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     settingsPath
   ];
   if (native) {
-    args.push('--mode', 'auto', '--dangerously-skip-permissions');
+    if (native.reviewMode) args.push('--mode', 'plan');
+    else args.push('--mode', 'auto', '--dangerously-skip-permissions');
     if (live) args.push('--add-dir', cwd);
     if (native.thread?.resume) args.push('--conversation', native.thread.resume);
   } else {
@@ -443,7 +449,7 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     ? `\n\nAttached images:\n${stagedPictures.map((p) => `- ${p}`).join('\n')}`
     : '';
   const body = native?.thread?.resume
-    ? `${native.thread.prompt}${pictureNote}`
+    ? `${t.system}\n\n${native.thread.prompt}${pictureNote}`
     : `${t.system}\n\n${t.prompt}${pictureNote}`;
   const input = `${JSON.stringify({ event: 'user', message: { content: body } })}\n`;
 
@@ -454,11 +460,50 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     cwd,
     args,
     input,
+    ...(t.bindInput && live ? { streamInput: agyInput(t.bindInput, signal) } : {}),
     ms: t.ms,
     signal,
     turnTime: t.turnTime,
     onLine: t.onLine
   });
+}
+
+// Stream-json processes each user frame in order. A result settles one
+// frame, so keep stdin open until all accepted follow-ups have a result.
+export function agyInput(
+  bind: import('./steering.ts').BindInput,
+  signal?: AbortSignal
+): NonNullable<CliRun['streamInput']> {
+  return (stdin) => {
+    let pending = 1;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      bind();
+      signal?.removeEventListener('abort', close);
+      if (!stdin.destroyed) stdin.end();
+    };
+    stdin.once('error', close);
+    signal?.addEventListener('abort', close, { once: true });
+    bind(async (text, files) => {
+      if (closed || signal?.aborted || !stdin.writable || files?.some((f) => f.picture))
+        return 'queue';
+      pending++;
+      return new Promise((resolve) => {
+        stdin.write(JSON.stringify({ event: 'user', message: { content: text } }) + '\n', (e) =>
+          resolve(e ? 'unknown' : 'sent')
+        );
+      });
+    });
+    return {
+      line(text) {
+        const raw = parseObject(text);
+        if (raw?.event === 'result' && --pending === 0) close();
+      },
+      close
+    };
+  };
 }
 
 function asObj(v: unknown): Record<string, unknown> {
@@ -533,6 +578,7 @@ export function agyStreamAdapter(
 ): (rawLine: string) => void {
   const activeTools = new Set<string>();
   let sawStart = false;
+  let completed = 0;
   let activeModel = opts.model ?? '';
   let latestContextUsed: number | null = null;
   const emitContext = (used: number | null) => {
@@ -602,7 +648,7 @@ export function agyStreamAdapter(
         });
       }
       if (!NON_TOOL_STEPS.has(stepType)) {
-        const id = `agy-step-${stepIndex}`;
+        const id = 'agy-step-' + (completed ? completed + '-' : '') + stepIndex;
         const { name, input, output } = agyToolDetails(step);
         if (!activeTools.has(id)) {
           activeTools.add(id);
@@ -644,6 +690,9 @@ export function agyStreamAdapter(
       if (convId) opts.onConversationId?.(convId);
       const status = str(res.status).toUpperCase();
       emitContext(latestContextUsed ?? agyUsedTokens(res.usage));
+      completed++;
+      activeTools.clear();
+      latestContextUsed = null;
       onNormalized({
         type: 'result',
         is_error: status === 'ERROR' || status === 'FAILED',
@@ -675,6 +724,9 @@ export function agyResultMeta(stdout: string): {
   let conversationId: string | null = null;
   let deltas = '';
   let finalResult: Record<string, unknown> | null = null;
+  const usage: Record<string, number> = {};
+  let turns: number | undefined, seconds: number | undefined;
+  let lastText = '';
   for (const e of events) {
     if (e.event === 'init') {
       const id = str(e.conversation_id) || str(asObj(e.init).conversation_id);
@@ -687,6 +739,14 @@ export function agyResultMeta(stdout: string): {
       if (piece) deltas += piece;
     } else if (e.event === 'result') {
       finalResult = asObj(e.result);
+      lastText = deltas;
+      deltas = '';
+      for (const [key, n] of Object.entries(asObj(finalResult.usage)))
+        if (key.endsWith('_tokens') && typeof n === 'number' && n >= 0)
+          usage[key] = (usage[key] ?? 0) + n;
+      if (typeof finalResult.num_turns === 'number') turns = (turns ?? 0) + finalResult.num_turns;
+      if (typeof finalResult.duration_seconds === 'number')
+        seconds = (seconds ?? 0) + finalResult.duration_seconds;
       const id = str(finalResult.conversation_id);
       if (id) conversationId = id;
     }
@@ -703,21 +763,14 @@ export function agyResultMeta(stdout: string): {
       hasResult: false
     };
   }
-  const usage =
-    finalResult.usage && typeof finalResult.usage === 'object'
-      ? (finalResult.usage as Record<string, unknown>)
-      : undefined;
   return {
     conversationId,
     status: str(finalResult.status).toUpperCase(),
-    response: str(finalResult.response) || deltas,
+    response: str(finalResult.response) || lastText,
     structuredOutput: finalResult.structured_output,
-    usage,
-    numTurns: typeof finalResult.num_turns === 'number' ? finalResult.num_turns : undefined,
-    durationMs:
-      typeof finalResult.duration_seconds === 'number'
-        ? Math.round(finalResult.duration_seconds * 1000)
-        : undefined,
+    usage: Object.keys(usage).length ? usage : undefined,
+    numTurns: turns,
+    durationMs: seconds !== undefined ? Math.round(seconds * 1000) : undefined,
     hasResult: true
   };
 }
