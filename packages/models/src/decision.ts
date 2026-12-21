@@ -10,7 +10,7 @@ function decisionDir() {
     ? join(assetsDir(), 'uuli', 'decima')
     : join(import.meta.dirname, '../dev-assets/decima');
 }
-function launch() {
+function start() {
   const dir = decisionDir();
   if (!existsSync(join(dir, 'pairs.bin'))) return;
   // ONNX can retain native allocations after a thread exits. Give this optional
@@ -23,7 +23,7 @@ function launch() {
   });
 }
 
-function start(worker: ChildProcess, onStop: () => void) {
+function manageWorker(worker: ChildProcess, onStop: () => void) {
   let stopped = false;
   let retire = false;
   const waiting = new Map<number, (score: number | null) => void>();
@@ -82,15 +82,15 @@ function start(worker: ChildProcess, onStop: () => void) {
   };
 }
 
-export function decisionService(spawn: typeof launch) {
-  let active: ReturnType<typeof start> | undefined;
+export function decisionService(spawn: typeof start) {
+  let active: ReturnType<typeof manageWorker> | undefined;
   let pressured = false;
   function prepare() {
     if (pressured) return;
     if (!active) {
       const worker = spawn();
       if (!worker) return;
-      active = start(worker, () => {
+      active = manageWorker(worker, () => {
         active = undefined;
       });
     }
@@ -109,7 +109,7 @@ export function decisionService(spawn: typeof launch) {
   };
 }
 
-const service = decisionService(launch);
+const service = decisionService(start);
 export const prepareDecision = service.prepare;
 export const decideLaunch = service.decide;
 
