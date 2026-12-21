@@ -13,6 +13,35 @@ const dev = await import('../src/lib/server/live/dev-server.ts');
 mock.module('../src/lib/server/live/dev-server.ts', {
   exports: { ...dev, previewRows: () => [server] }
 });
+const session = { id: server.session, worktree: '/garden', commandsFine: true };
+const mode = await import('../src/lib/server/live/mode.ts');
+mock.module('../src/lib/server/live/mode.ts', {
+  exports: { ...mode, effectiveSession: async () => ({ ...session }) }
+});
+const opened: string[] = [];
+let revoke = false;
+const browser = await import('../src/lib/server/live/preview-browser.ts');
+const openPreview: typeof browser.openPreview = (id, port, token, name, _, allowed) =>
+  browser.openPreview(
+    id,
+    port,
+    token,
+    name,
+    {
+      previewToken: () => server.token,
+      readyUrl: async () => {
+        if (revoke) session.commandsFine = false;
+        return 'http://127.0.0.1:4321/';
+      },
+      openItem: async (url) => {
+        opened.push(url);
+        return true;
+      },
+      openApp: async () => false
+    },
+    allowed
+  );
+mock.module('../src/lib/server/live/preview-browser.ts', { exports: { ...browser, openPreview } });
 const { GET } = await import('../src/routes/api/chats/+server.ts');
 const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
 const { createChat } = await import('../src/lib/server/chats.ts');
@@ -66,4 +95,38 @@ test('chat resources and stop watching work on Mac without a Dev build and stay 
   assert.equal(next.rows[id].state, 'stopped');
   assert.deepEqual(next.links, links);
   assert.deepEqual(next.servers, servers);
+});
+
+test('only a ready service in this Mac chat opens and access is checked again after probing', async () => {
+  const { id } = await createChat({});
+  const open = async (token = server.token) =>
+    (
+      await POST({
+        params: { id },
+        request: new Request('http://localhost/api/chats/' + id + '/work', {
+          method: 'POST',
+          body: JSON.stringify({
+            openPreview: true,
+            session: server.session,
+            port: server.port,
+            token
+          })
+        })
+      } as Parameters<typeof POST>[0])
+    ).json();
+  desktop = true;
+  server.chat = 'another';
+  assert.deepEqual(await open(), { ok: false });
+  server.chat = id;
+  desktop = false;
+  assert.deepEqual(await open(), { ok: false });
+  desktop = true;
+  assert.deepEqual(await open('stale'), { ok: false });
+  server.ready = false;
+  assert.deepEqual(await open(), { ok: false });
+  server.ready = true;
+  assert.deepEqual(await open(), { ok: true });
+  revoke = true;
+  assert.deepEqual(await open(), { ok: false });
+  assert.deepEqual(opened, ['http://127.0.0.1:4321/']);
 });
