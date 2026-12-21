@@ -248,20 +248,12 @@
   <ChatList hereMark={here_mark} />
 
   <div class="flex flex-col gap-0.5">
-    {#if import.meta.env.DEV}
-      {#if import.meta.env.VITE_UULI_DESKTOP_DEV}
-        <a
-          href="/?again"
-          class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
-        >
-          Run reveal again
-        </a>
-      {/if}
+    {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
       <a
-        href="/dev/reveal-lab"
+        href="/?again"
         class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
       >
-        Reveal lab
+        Run reveal again
       </a>
     {/if}
     <div class="border-border-subtle mt-1 border-t pt-2.5">
