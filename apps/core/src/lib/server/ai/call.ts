@@ -1,3 +1,5 @@
+import { providers } from '../../chats/providers.ts';
+import { isCloudProvider } from '../gate/provider.ts';
 import { observePlan } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
 import { localCatalog } from './local-catalog.ts';
@@ -208,6 +210,10 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
 export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
   return span(async () => {
     const provider = req.agent.cli;
+    if (!isCloudProvider(provider)) {
+      if (req.live) closeTurn(req.live);
+      return { ok: false, why: 'failed', ledgerId: null };
+    }
     const purpose = req.system.gate.exit;
     const clock: Clock = { start: performance.now() };
     const started = clock.start;
@@ -280,7 +286,12 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   if (req.pictures?.some((p) => p.gate !== gate))
     throw new Error("A request's picture was sealed by a different gate");
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
-  if (access?.privateMode || typeof access?.aiReadsText !== 'boolean') {
+  const capabilities = providers[req.agent.cli];
+  if (
+    access?.privateMode ||
+    typeof access?.aiReadsText !== 'boolean' ||
+    (req.schema && !capabilities.supportsStructuredOutput)
+  ) {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
   }
@@ -306,7 +317,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     prompt: req.prompt.text,
     pictures: (req.pictures ?? []).map((p) => ({ path: p.path, bytes: p.bytes }))
   };
-  if (interactiveChat(asked) && asked.agent.cli !== 'grok') {
+  if (interactiveChat(asked) && capabilities.transport !== 'cli') {
     const driver = inlineDriver(asked.agent);
     if (!driver || !sameProfile(access.agent, asked.agent)) {
       if (req.live) closeTurn(req.live);
@@ -318,7 +329,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   }
   if (
     asked.live?.native &&
-    (!interactiveChat(asked) ||
+    (!capabilities.supportsNativeWork ||
+      !interactiveChat(asked) ||
       !asked.preview ||
       asked.live.native.provider !== asked.agent.cli ||
       !asked.live.native.current() ||

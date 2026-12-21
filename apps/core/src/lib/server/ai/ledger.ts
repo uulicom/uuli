@@ -1,3 +1,4 @@
+import { cloudProviders } from '../gate/provider.ts';
 import { record } from '../diagnostics.ts';
 import { MCP_TOOLS, type McpTool } from './purposes.ts';
 // What left this Mac: every request to an AI or to ElevenLabs goes out inside `recorded`, so its
@@ -38,7 +39,7 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
         record('mcp.answer', { tool: tool as McpTool, ms, reason }, level);
     } else if (exit === 'provider-login' || exit === 'install') {
       const operation = exit === 'provider-login' ? 'login' : 'install';
-      for (const provider of ['claude', 'codex', 'grok'] as const)
+      for (const provider of cloudProviders)
         if (row.to === (operation === 'login' ? 'login:' : 'installer:') + provider)
           record('provider.action', { provider, operation, ms, reason }, level);
     }

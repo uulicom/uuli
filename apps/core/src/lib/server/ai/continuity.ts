@@ -1,3 +1,4 @@
+import { providers } from '../../chats/providers.ts';
 import { createHash } from 'node:crypto';
 import { rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -102,7 +103,12 @@ export function beginThread(
   const lines = spec && plainHistory(spec.turns, spec.agent.cli);
   const question = 'Question: ' + spec?.question;
   const suffix = (lines ? lines + '\n\n' : '') + question;
-  const eligible = spec && lines != null && spec.prompt.endsWith(suffix) && !signal.aborted;
+  const eligible =
+    spec &&
+    providers[spec.agent.cli].supportsThreadResume &&
+    lines != null &&
+    spec.prompt.endsWith(suffix) &&
+    !signal.aborted;
   const prefix = spec?.prompt.slice(0, -suffix.length) ?? '';
   // Only the exact clock line from this sealed request can move into the follow-up.
   // Keep the day, time zone, calendar and every byte of other context in the match.
