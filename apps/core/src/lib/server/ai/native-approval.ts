@@ -1,6 +1,29 @@
 import { createHash } from 'node:crypto';
 import type { PermitAsk } from '../../permits/types.ts';
 
+// Provider replies use fixed reasons only. Never repeat a request or a field value.
+export const blockers = {
+  empty: 'The request contained no action to review.',
+  session: 'The work session, checkout or access grant is no longer current.',
+  stopped: 'The request was cancelled.',
+  credential:
+    'The approval request may contain a credential. Use a saved CLI connection or remove the value.',
+  display: 'Uuli cannot show the full request safely. Split it or remove hidden characters.',
+  record: 'Uuli could not record the approval.',
+  environment: 'Uuli cannot verify this environment against the local checkout.',
+  scope: 'Uuli cannot verify the permissions or scope requested for this action.',
+  mismatch: 'Uuli could not match this approval to an active tool in this turn.'
+} as const;
+
+export type NativeBlock = keyof typeof blockers;
+export function blockedMessage(reason: NativeBlock) {
+  return (
+    'Blocked before approval by Uuli. ' +
+    blockers[reason] +
+    ' No approval is pending. Do not ask the user to approve or retry the same request. Explain the blocker or use an alternative within existing permissions.'
+  );
+}
+
 // A prefix is an argv pattern, never a string prefix. Only known arguments
 // are eligible. In particular, options that run another program never match.
 const flags = new Map([

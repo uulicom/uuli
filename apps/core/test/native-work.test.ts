@@ -216,6 +216,33 @@ test('connected results retain useful fields and remove saved values and token f
   assert.equal(filteredOutput('partial'.repeat(5000), [value]), '[private]');
 });
 
+test('developer failures keep CLI explanations and redact saved values, encoded forms and sensitive lines', () => {
+  const value = 'orchard / fixture!';
+  const encoded = Buffer.from(value).toString('base64');
+  const raw = [
+    '\x1b[31mWorker not found\x1b[0m [code: 10007] for ' + value,
+    'trace H9j8bA2T9zqPfY7d2qk932em6Tsczl',
+    'Request ' + encoded,
+    'Authorization: Bearer fixture',
+    'secret:',
+    'private-label',
+    'Failed to load build configuration.'
+  ].join('\n');
+  const output = filteredOutput(raw, [value], 'developer-error');
+  assert.match(output, /Worker not found \[private\] for \[private\]/);
+  assert.match(output, /Failed to load build configuration/);
+  assert.doesNotMatch(output, /H9j8|orchard|fixture|private-label|\x1b/);
+  assert.ok(!output.includes(encoded));
+  const json = filteredOutput(
+    JSON.stringify({ error: 'Worker not found', token: 'fixture', echo: value }),
+    [value],
+    'developer-error'
+  );
+  assert.deepEqual(JSON.parse(json), { error: 'Worker not found', echo: '[private]' });
+  assert.equal(filteredOutput(raw, [], 'developer-error'), '[private]');
+  assert.equal(filteredOutput(raw + 'a'.repeat(262144), [value], 'developer-error'), '[private]');
+});
+
 test('Codex native work follows the selected profile rules directly and leaves MCP and login configuration separate', async () => {
   const { useCodexRules } = await import('../src/lib/server/ai/run.ts');
   const root = process.env.UULI_SCAN_HOME!;
@@ -516,11 +543,36 @@ test('Direct checkout requires approval, follows the same project in children, a
   assert.ok(native && native.current());
   assert.ok(native.threadScope);
   assert.equal(permitAsks().length, 0);
+  const blocks: string[] = [];
+  const check = (command: string) =>
+    native.command(
+      command,
+      root + '/Build 1234/platform-96bc87403708',
+      'Claude Code needs your review.',
+      signal,
+      'command',
+      (reason) => blocks.push(reason)
+    );
+  const signingIn = check('cf auth login');
+  const login = permitAsks()[0];
+  assert.ok(login?.local?.nativeCommand);
+  assert.equal(login.fields.find((item) => item.name === 'Command')?.value, 'cf auth login');
+  assert.ok(answerPermit(login.id, login.code, false));
+  assert.equal(await signingIn, false);
+  assert.deepEqual(blocks, []);
+  assert.equal(await check('cf --token=fixture'), false);
+  assert.equal(await check('cf auth login\u202e'), false);
+  assert.equal(await check('x'.repeat(100000)), false);
+  assert.equal(permitAsks().length, 0);
+  assert.deepEqual(blocks, ['credential', 'display', 'display']);
   assert.ok(Date.parse(sessionOf(chat)!.ends) > Date.parse(session.ends));
   await saveDefaults(folder, { ...saved, connectors: true });
   assert.ok(native.current());
   await saveDefaults(child, { inheritDeveloper: false });
   assert.equal(native.current(), false);
+  assert.equal(await check('cf auth login'), false);
+  assert.equal(blocks.at(-1), 'session');
+  assert.equal(permitAsks().length, 0);
   assert.equal(sessionOf(chat), null);
   assert.equal(await start(chat), undefined);
   assert.equal((await folderView(leaf)).inherited, undefined);

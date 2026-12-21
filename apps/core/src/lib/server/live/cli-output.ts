@@ -1,5 +1,5 @@
 import { credentialMatch } from '@uuli/funnel';
-import { sensitiveInput } from '../direct-input.ts';
+import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 import { credentialOutput } from '../credential-output.ts';
 import type { BoxResult } from './box.ts';
 import { withoutSecrets } from './lines.ts';
@@ -50,7 +50,11 @@ export function sensitiveCliArgs(args: string[]) {
 }
 
 // Never return a partial secret or a token-shaped field from a connected command.
-export function filteredOutput(raw: string, values: string[], complete = false) {
+export function filteredOutput(
+  raw: string,
+  values: string[],
+  complete: boolean | 'developer-error' = false
+) {
   const hidden = '[private]';
   if (
     !values.some(Boolean) ||
@@ -59,15 +63,39 @@ export function filteredOutput(raw: string, values: string[], complete = false) 
   )
     return hidden;
   const { mask, contains } = credentialOutput(values);
-  const unsafe = (text: string) => /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text);
+  const developer = complete === 'developer-error';
+  const unsafe = (text: string) =>
+    /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) ||
+    (developer ? developerSensitive(text) : sensitiveInput(text));
+  const cleanValue = (value: string) => {
+    if (!developer) return mask(value);
+    // Strip terminal colour before a second pass so a split value cannot
+    // reappear. Keep useful error text around unrelated opaque strings.
+    const plain = mask(
+      mask(value)
+        .replace(/\x1b\[[0-9;]*m/g, '')
+        .replace(/\r\n?/g, '\n')
+        // A bracketed service error number can resemble a passcode.
+        .replace(/\[code:\s*\d{4,8}\]/gi, hidden)
+    );
+    return plain.replace(/[A-Za-z0-9+/=_-]{24,}/g, (part) =>
+      credentialMatch(part)?.rule === 'random-string' ? hidden : part
+    );
+  };
   try {
     const parsed = JSON.parse(raw, (key, value) => {
       const metadata =
         (typeof value === 'number' && /^(?:input_?|output_?)?token_?count$/i.test(key)) ||
         (typeof value === 'boolean' && /^(?:password_?reset|token_?auth)_?enabled$/i.test(key));
-      if ((!metadata && privateField.test(key)) || contains(key) || unsafe(key)) return undefined;
+      if (
+        (!metadata && privateField.test(key)) ||
+        contains(key) ||
+        unsafe(key) ||
+        (developer && sensitiveInput(key))
+      )
+        return undefined;
       if (typeof value !== 'string') return value;
-      const clean = mask(value);
+      const clean = resourceSlug(key, value) ? mask(value) : cleanValue(value);
       return unsafe(clean) && !resourceSlug(key, clean) ? hidden : clean;
     });
     // Also check the complete document for combinations of fields that reveal a secret.
@@ -76,6 +104,23 @@ export function filteredOutput(raw: string, values: string[], complete = false) 
     const result = mask(JSON.stringify(parsed));
     return contains(result) ? hidden : result;
   } catch {
+    if (developer) {
+      let nextPrivate = false;
+      const result = cleanValue(raw)
+        .split('\n')
+        .map((line) => {
+          if (!line.trim()) return '';
+          const omit =
+            nextPrivate ||
+            privateField.test(line) ||
+            unsafe(line) ||
+            /[\p{Cc}]/u.test(line.replace(/\t/g, ''));
+          nextPrivate = privateField.test(line) && /[:=]\s*$/.test(line);
+          return omit ? hidden : line;
+        })
+        .join('\n');
+      return contains(result) || unsafe(result) ? hidden : result;
+    }
     const text = mask(raw)
       .split('\n')
       .map((line) => (privateField.test(line) ? hidden : line))

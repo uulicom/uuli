@@ -1,4 +1,5 @@
 import { developerKeys } from '../developer-env.ts';
+import { blockedMessage, type NativeBlock } from './native-approval.ts';
 import { codexReview } from './provider-review.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
@@ -275,9 +276,11 @@ export function codexApp(turn: Turn): ChatDriver {
       });
     };
     const questionIds = new Set<string>();
+    const explained = new Set<NativeBlock>();
     const answers: Promise<string | null>[] = [];
     let startId = 3;
     function startTurn(input: unknown[]) {
+      explained.clear();
       write({
         id: startId,
         method: 'turn/start',
@@ -354,6 +357,10 @@ export function codexApp(turn: Turn): ChatDriver {
       seen.add(id);
       const controller = new AbortController();
       pending.set(id, controller);
+      let blocker: NativeBlock | undefined;
+      const blocked = (reason: NativeBlock) => {
+        blocker = reason;
+      };
       let result: Frame;
       if (
         method === 'item/tool/call' &&
@@ -503,7 +510,8 @@ export function codexApp(turn: Turn): ChatDriver {
                   turn.cwd,
                   'Codex requested access to this configured tool.',
                   controller.signal,
-                  'MCP'
+                  'MCP',
+                  blocked
                 )
               : await turn.review!(
                   service,
@@ -522,7 +530,7 @@ export function codexApp(turn: Turn): ChatDriver {
             });
             if (accepted) comments.set(match[0], comment);
           }
-        }
+        } else if (turn.native?.trusted && turn.providerTools) blocked('mismatch');
         result = { action: allow ? 'accept' : 'decline', content: allow ? {} : null };
       } else if (
         [
@@ -544,9 +552,18 @@ export function codexApp(turn: Turn): ChatDriver {
           p.turnId === active &&
           item
         ) {
-          result = await codexReview(method, p, turn.native, controller.signal, patches.get(item));
-        } else if (turn.native)
+          result = await codexReview(
+            method,
+            p,
+            turn.native,
+            controller.signal,
+            patches.get(item),
+            blocked
+          );
+        } else if (turn.native) {
+          blocked('mismatch');
           turn.native.unavailable?.('Uuli could not match the Codex approval to this local turn.');
+        }
       } else if (method === 'item/tool/requestUserInput') {
         // Connector elicitations must still go through the separate tool review.
         const questions =
@@ -570,7 +587,20 @@ export function codexApp(turn: Turn): ChatDriver {
         write({ id, error: { code: -32601, message: 'Unsupported request' } });
         return;
       }
-      if (pending.delete(id) && !controller.signal.aborted) write({ id, result });
+      if (!pending.delete(id) || controller.signal.aborted) return;
+      write({ id, result });
+      // Approval responses only carry a decision. Explain a Uuli block once
+      // on the same active turn. Never start another turn or replay a notice.
+      if (
+        blocker &&
+        active &&
+        p.threadId === thread &&
+        p.turnId === active &&
+        !explained.has(blocker)
+      ) {
+        explained.add(blocker);
+        void steer(blockedMessage(blocker));
+      }
     };
     try {
       if (old && lease) {
