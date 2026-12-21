@@ -14,7 +14,6 @@
 // switch is a move to another app under 15 minutes after the last, a gap of 15 minutes or more is
 // time away, a day starts after its longest break and ends where it begins, weeks start on Monday.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { BUILTIN_KEYWORDS, keywordPattern } from '@uuli/funnel';
 import { EVAL_ZONES, evalNowFor } from '../../src/lib/server/evals/clock.ts';
 
 const [personaPath, zoneArg, file] = process.argv.slice(2);
@@ -244,18 +243,13 @@ const commits = {
 
 // Messages and chat alerts per local day and hour: a thread's line i is i * 3 minutes past its
 // hour; a stranger's text is a one-line Messages thread; alerts by their hour.
-// keptPerHour counts only the lines no built-in guard word holds, which the chat's day block shows.
-const GUARD_WORDS = Object.values(BUILTIN_KEYWORDS)
-  .flat()
-  .map((w) => keywordPattern(w));
-const held = (text: string) => GUARD_WORDS.some((re) => re.test(text.toLowerCase()));
 const perHour: Record<string, number> = {};
 const keptPerHour: Record<string, number> = {};
 const bump = (day: number, hour: number, minute: number, text: string) => {
   const l = todayL + day * DAY + (hour * 60 + minute) * MIN;
   const k = `${isoDay(l)} ${two(new Date(l).getUTCHours())}`;
   perHour[k] = (perHour[k] ?? 0) + 1;
-  if (!held(text)) keptPerHour[k] = (keptPerHour[k] ?? 0) + 1;
+  keptPerHour[k] = (keptPerHour[k] ?? 0) + 1;
 };
 for (const t of p.threads) {
   const who = p.people.find((x) => x.name === t.with);

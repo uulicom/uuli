@@ -114,13 +114,6 @@ test("capture_thought saves the user's claim, once, with a ledger row each time"
   assert.equal(await rows('mcp:capture_thought'), 2);
 });
 
-test('a pasted key is never saved', async () => {
-  const said = await call('capture_thought', {
-    content: 'my key is sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH'
-  });
-  assert.match(said, /did not keep this/);
-});
-
 test('list_thoughts and thought_stats show what was saved', async () => {
   const list = jsonOf<{ id: string; text: string; from: string }[]>(await call('list_thoughts'));
   assert.ok(list.some((t) => wordsOf(t.text).includes('Lisbon') && t.from === 'your AI'));

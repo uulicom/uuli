@@ -91,7 +91,7 @@ test('the next whole read replaces the last, so a deleted event is gone', async 
   );
 });
 
-test('the secrets check keeps an event out of the calendar ahead, as at the door', async () => {
+test('the calendar keeps code examples in event titles', async () => {
   const mem = await memory();
   calendarDb(home, [
     { title: 'Print the backup codes: 51349382', at: at(1, 2), weeks: 2 },
@@ -103,7 +103,7 @@ test('the secrets check keeps an event out of the calendar ahead, as at the door
   });
   assert.deepEqual(
     (await mem.calendarAhead({ from: at(-10), to: at(400) })).map((r) => r.title),
-    ['Boiler service']
+    ['Print the backup codes: 51349382', 'Boiler service', 'Print the backup codes: 51349382']
   );
 });
 

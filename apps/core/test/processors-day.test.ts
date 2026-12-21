@@ -294,7 +294,7 @@ test('a renamed calendar event loses its meaning vector, and one read again unch
   ]);
 });
 
-test('a chat about the day and the list never carries a line that holds a secret', async () => {
+test('day and list prompts keep password examples', async () => {
   // A rule of the user's own is a topic their AI applies: it holds no line here.
   await mem.saveGuardrail({
     id: 'own:ferry',
@@ -317,10 +317,10 @@ test('a chat about the day and the list never carries a line that holds a secret
 
   const day = dayText(await dayContext(await openGate('chat'), { day: dayOf(NOW) }, true, NOW));
   assert.match(day, /Ferry to the dock/);
-  assert.doesNotMatch(day, /password/i);
+  assert.match(day, /password/i);
   const list = (await keepersContext(await openGate('chat'))).rows.map(withTheirWords).join('\n');
   assert.match(list, /Pay the ferry deposit/);
-  assert.doesNotMatch(list, /password/i);
+  assert.match(list, /password/i);
 });
 
 test("the words report counts other people's rows, bytes and oldest age per table and source", () => {

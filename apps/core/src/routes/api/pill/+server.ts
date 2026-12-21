@@ -4,7 +4,6 @@ import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
 import { selectedSpeechModel } from '#lib/server/ai/dictation-models.ts';
 import { decideLaunch, setMemoryPressure, prepareDecision, prepareSpeech } from '@uuli/models';
 import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
-import { sensitiveInput } from '#lib/server/direct-input.ts';
 import { record, scope } from '#lib/server/diagnostics.ts';
 import { traceLaunch } from '#lib/server/launch-trace.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
@@ -211,8 +210,7 @@ export async function POST({ request }) {
         typeof text === 'string' &&
         !!text.trim() &&
         Buffer.byteLength(text) <= 64000 &&
-        !text.includes('\0') &&
-        !sensitiveInput(text)
+        !text.includes('\0')
     });
   }
   if (body.action === 'presentation') {
@@ -231,7 +229,7 @@ export async function POST({ request }) {
   if (body.action === 'message-threads') {
     const question = typeof body.instruction === 'string' ? body.instruction : '';
     const names = requestedNames(question, body.names);
-    if (!names.length || sensitiveInput(question)) error(400);
+    if (!names.length) error(400);
     return json(await messageThreads(names, body.spoken === true));
   }
   if (body.action === 'look') {

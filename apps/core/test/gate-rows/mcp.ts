@@ -135,7 +135,7 @@ test("an invite's title someone else wrote reaches the user's AI fenced as their
   }
 });
 
-test('how_i_work keeps out a line the user told Uuli that holds a secret', async () => {
+test('how_i_work includes the complete user statement', async () => {
   await seedBeliefs([
     {
       id: 'b:gate-told-quokka',
@@ -153,12 +153,8 @@ test('how_i_work keeps out a line the user told Uuli that holds a secret', async
   ]);
   try {
     const got = JSON.parse(await call('how_i_work')) as { told: unknown[] };
-    assert.deepEqual(got.told, []);
-    assert.deepEqual(
-      (await lastRow()).withheld,
-      [{ category: 'credentials', count: 1 }],
-      'counted once'
-    );
+    assert.match(JSON.stringify(got.told), /4417/);
+    assert.deepEqual((await lastRow()).withheld, []);
   } finally {
     await mem.db.query(`delete from claims where handle = 'b:gate-told-quokka'`);
   }
@@ -245,7 +241,7 @@ async function creativeStrongest(): Promise<string[] | undefined> {
   return buckets.find((b) => b.id === 'b:creative')?.strongest;
 }
 
-test("list_buckets fills a calendar title's place with the next item down", async () => {
+test('list_buckets ranks titles containing codes normally', async () => {
   await mem.upsertNodes([
     ...['Kiln club', 'Glaze night', 'Wheel class', 'Raku day', 'Clay swap', 'Studio tour'].map(
       (label, i) => ({
@@ -284,7 +280,7 @@ test('list_buckets reads on past a bucket whose heaviest fifty are calendar titl
   assert.deepEqual(await creativeStrongest(), ['Glaze Notes']);
 });
 
-test("list_buckets fills a held line's place with the next item down", async () => {
+test('list_buckets ranks titles containing codes normally', async () => {
   await mem.upsertNodes([
     { id: 'gate-top-held', type: 'item', label: 'Door code 4471', bucket: 'creative', weight: 90 },
     ...['Glaze', 'Kiln', 'Wheel', 'Raku', 'Clay', 'Slip', 'Bisque'].map((label, i) => ({
@@ -296,12 +292,12 @@ test("list_buckets fills a held line's place with the next item down", async () 
     }))
   ]);
   assert.deepEqual(await creativeStrongest(), [
+    'Door code 4471',
     'Glaze Notes',
     'Kiln Notes',
     'Wheel Notes',
     'Raku Notes',
-    'Clay Notes',
-    'Slip Notes'
+    'Clay Notes'
   ]);
 });
 

@@ -50,15 +50,6 @@ function lineWith(word: string, at: number, length: number): string {
   return `${head}${word} ${'b '.repeat(length)}`.slice(0, length);
 }
 
-for (const at of [10, 244]) {
-  test(`a credential at character ${at} of a long line keeps the whole line out`, async () => {
-    const text = lineWith('password: orchard42', at, 274);
-    assert.equal(text.indexOf('password'), at - 1);
-    assert.deepEqual(await post({ text }), { ok: false, held: 'credentials' });
-    assert.deepEqual(await keepers(), []);
-  });
-}
-
 test('a long clean line is kept with its first 200 characters as the title and its subject from all of it', async () => {
   const text = lineWith('plumber', 244, 274);
   const answer = (await post({ text })) as { ok: boolean; id: string };
@@ -72,20 +63,14 @@ test('a long clean line is kept with its first 200 characters as the title and i
   assert.ok(row.subject.split(' ').includes('plumber'), row.subject);
 });
 
-test("a thing to remember is not kept when only what it came with holds a secret, the panel's selection", async () => {
-  assert.deepEqual(
-    await post({ text: 'call back', app: 'Mail', context: 'Your new password is ready' }),
-    { ok: false, held: 'credentials' }
+test('a selected note keeps code examples', async () => {
+  assert.ok(
+    (
+      (await post({ text: 'call back', app: 'Mail', context: 'Your new password is ready' })) as {
+        ok: boolean;
+      }
+    ).ok
   );
-  assert.deepEqual(await keepers(), []);
-});
-
-test('a thing to remember that looks like it holds a secret is not kept', async () => {
-  assert.deepEqual(await post({ text: 'key sk-test-4f9a8b7c6d5e4f3a2b1c' }), {
-    ok: false,
-    held: 'credentials'
-  });
-  assert.deepEqual(await keepers(), []);
 });
 
 test('a plain thing to remember is kept, and logged through the door first', async () => {

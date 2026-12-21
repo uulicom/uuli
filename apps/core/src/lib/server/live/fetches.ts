@@ -14,7 +14,6 @@ import { installsOn } from './installs.ts';
 import { recheckSession, setFetchesFine, type Session } from './session.ts';
 import { memory } from '@uuli/memory';
 import { record } from '../diagnostics.ts';
-import { sensitiveInput, developerSensitive } from '../direct-input.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 
 /** Where a fetch goes, for the ledger: its registry or, for git, the remote. */
@@ -311,10 +310,7 @@ export async function approveDownloads(
     !access?.liveReads ||
     !access.liveWrites ||
     access.privateMode ||
-    !fetchOf(command) ||
-    (session.preset?.native && session.preset.native.developer
-      ? developerSensitive
-      : sensitiveInput)(command)
+    !fetchOf(command)
   )
     return false;
   const enable = !installsOn(access);

@@ -12,7 +12,6 @@ import { sameProfile } from '../chat-context.ts';
 import { catalog, idOf, chatTarget } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import type { Chat } from '../chats.ts';
-import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 import { sessionAllowsTools } from './session.ts';
 import { checkDefaults, connectorKey, folderDefaults, saveDefaults } from '../folder-defaults.ts';
 import { appLaunch } from './preview-intent.ts';
@@ -80,7 +79,7 @@ export const setupSteps = z
       .trim()
       .min(1)
       .max(300)
-      .refine((s) => !/[\p{C}\p{Zl}\p{Zp}]|:\/\//u.test(s) && !sensitiveInput(s))
+      .refine((s) => !/[\p{C}\p{Zl}\p{Zp}]|:\/\//u.test(s))
   )
   .min(1)
   .max(12)
@@ -224,7 +223,6 @@ async function destination(chat: Chat, input: Input, developer = false) {
   if (input.create) {
     if (
       input.create.includes('/') ||
-      (developer ? developerSensitive : sensitiveInput)(input.create) ||
       input.create.replace(/\s+/g, ' ') !== input.create ||
       folders.some(
         (f) => f.parent_id === id && f.name.toLowerCase() === input.create!.toLowerCase()

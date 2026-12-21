@@ -13,7 +13,6 @@ import { createInterface } from 'node:readline';
 import { dateWords, dayOf, type RawItem } from '@uuli/contract';
 import { mapLimit } from '../util/exec.ts';
 import { DAY_MS, fmt, list, statOrNull } from '../util/fs.ts';
-import { looksSecret } from '../util/secrets.ts';
 import { AI_FOLDERS } from '../util/never-read.ts';
 import { scrub } from '../writing/read.ts';
 import type { ScanContext } from '../types.ts';
@@ -479,11 +478,6 @@ export async function readPrompts(
       stats.steered++;
       return null;
     }
-    // Checked on the whole first prompt, before trimming, so a key past the cut still counts.
-    if (looksSecret(first.text)) {
-      stats.secret++;
-      return null;
-    }
     stats.kept++;
     return promptItem(
       s,
@@ -493,7 +487,7 @@ export async function readPrompts(
     );
   });
   ctx.log(
-    `prompts: ${fmt(stats.kept)} kept of ${fmt(stats.sessions)} sessions; ${fmt(stats.secret)} dropped as possible secrets, ${fmt(stats.automated)} started by a program, ${fmt(stats.steered)} in the Claude app steered or started by another program or with no record, ${fmt(stats.none)} with no typed prompt`
+    `prompts: ${fmt(stats.kept)} kept of ${fmt(stats.sessions)} sessions; ${fmt(stats.automated)} started by a program, ${fmt(stats.steered)} in the Claude app steered or started by another program or with no record, ${fmt(stats.none)} with no typed prompt`
   );
   return { items: items.filter((i): i is RawItem => i !== null), stats };
 }
@@ -655,7 +649,6 @@ export async function readTurns(ctx: ScanContext): Promise<{ items: RawItem[]; s
     const kept: string[] = [];
     for (const turn of read.turns) {
       if (turn.length > TURN_MAX_CHARS) stats.long++;
-      else if (looksSecret(turn)) stats.secret++;
       else kept.push(scrub(turn));
     }
     if (read.turns.length > 0) stats.sessions++;
@@ -677,7 +670,7 @@ export async function readTurns(ctx: ScanContext): Promise<{ items: RawItem[]; s
     });
   });
   ctx.log(
-    `turns: ${fmt(stats.kept)} kept of ${fmt(stats.typed)} typed in ${fmt(stats.sessions)} sessions; ${fmt(stats.long)} long, ${fmt(stats.secret)} possible secrets, ${fmt(stats.prs)} pull requests`
+    `turns: ${fmt(stats.kept)} kept of ${fmt(stats.typed)} typed in ${fmt(stats.sessions)} sessions; ${fmt(stats.long)} long, ${fmt(stats.prs)} pull requests`
   );
   return { items: items.filter((i): i is RawItem => i !== null), stats };
 }

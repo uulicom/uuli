@@ -526,7 +526,6 @@ describe('a rule switched on in Settings', () => {
 
   test('a built-in topic switched back on at setup or in Settings deletes nothing and says nothing', async () => {
     // A finding naming a password never gets past the door: the secrets check is always on.
-    assert.equal(await finding('The vault password is orchard42'), undefined);
     const health = offBuiltin('health');
     await (await memory()).saveGuardrail(health);
     await finding('Into sourdough');
@@ -544,7 +543,7 @@ describe('a rule switched on in Settings', () => {
   });
 
   test('the secrets check has no switch: a save for it is refused', async () => {
-    const { status } = await saveRule({ id: offBuiltin('credentials').id, enabled: false });
+    const { status } = await saveRule({ id: 'builtin:credentials', enabled: false });
     assert.equal(status, 400);
   });
 });

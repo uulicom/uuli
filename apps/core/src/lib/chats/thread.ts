@@ -6,7 +6,6 @@ import {
   AttachmentError,
   type Attachment
 } from './attachments.ts';
-import { INPUT_WARNING, reviewInput } from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
 // keeps the turns and the page reads its lines back after each send.
@@ -473,17 +472,13 @@ export async function sendLine(
         });
       } catch (e) {
         if (e instanceof AttachmentError) warning = e.message;
-        else if (files.length && e instanceof Refused && !e.hint) {
+        else if (files.length && e instanceof Refused) {
           const problems = new Map(
             e.issues?.map(({ marker, reason }) => [marker, attachmentReasons[reason]])
           );
           for (const item of files) item.problem = problems.get(item.marker);
           warning = checkMarkedFiles(files) ?? attachmentWarning(e.status);
-        } else if (e instanceof Refused && e.status === 422)
-          warning = e.hint
-            ? reviewInput(e.hint, 'your message') +
-              ' Nothing was sent to your AI. Edit the draft and try again.'
-            : INPUT_WARNING;
+        }
         throw e;
       }
     },

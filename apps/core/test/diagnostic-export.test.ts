@@ -411,62 +411,6 @@ test('startup signals and exported history include fixed steps and causes only',
   }
 });
 
-test('blocked input records the field and rule only in storage and in both exports', async (t) => {
-  const { inputIssue } = await import('#lib/server/direct-input.ts');
-  const dir = join(root, 'input-blocks');
-  const db = openHistory(dir);
-  t.after(() => db.close());
-  await withHistory(db, async () => {
-    trace(() => {
-      const hint = inputIssue('chat', 'A first line\n🌱 API key: ' + secret);
-      assert.deepEqual(hint, { rule: 'assignment', line: 2, column: 3 });
-      record('chat.attachments', { files: 2, images: 1 });
-      record('chat.attachments', { files: 2, images: 1, name: secret } as {
-        files: number;
-        images: number;
-      });
-      inputIssue('draft', 'Your verification code is 829354');
-      inputIssue('selection', 'Spare key behind the ' + secret);
-      assert.equal(inputIssue('chat', 'The key ideas behind the campaign'), undefined);
-      for (const data of [
-        { field: secret, rule: 'assignment' },
-        { field: 'chat', rule: secret },
-        { field: 'chat', rule: 'assignment', value: secret },
-        { field: 'chat', rule: 'assignment', line: 2, column: 3 }
-      ])
-        record('input.blocked', data as { field: 'chat'; rule: 'assignment' });
-    });
-    const rows = db.read(0);
-    const expected = [
-      { field: 'chat', rule: 'assignment' },
-      { files: 2, images: 1 },
-      { field: 'draft', rule: 'sign-in-code' },
-      { field: 'selection', rule: 'key-location' }
-    ];
-    assert.deepEqual(
-      rows.map((r) => r.data),
-      expected
-    );
-    const archive = await bundle(db, { action: 'export', range: 'day' });
-    const files = unzipSync(archive!.bytes);
-    assert.deepEqual(
-      strFromU8(files['events.jsonl'])
-        .trim()
-        .split('\n')
-        .map((l) => JSON.parse(l).data),
-      expected
-    );
-    assert.match(strFromU8(files['timeline.txt']), /input\.blocked/);
-    for (const value of [
-      JSON.stringify(rows),
-      ...Object.values(files).map((data) => strFromU8(data))
-    ]) {
-      assert.ok(!value.includes(secret));
-      assert.doesNotMatch(value, /829354|A first line|Spare key|API key|invented-value/);
-    }
-  });
-});
-
 test('chat driver diagnostics keep only the known driver and switch state', async (t) => {
   const db = openHistory(join(root, 'driver'));
   t.after(() => db.close());

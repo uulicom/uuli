@@ -174,11 +174,9 @@
       });
       if (!res.ok) {
         error =
-          res.status === 422
-            ? 'Remove sensitive information before saving.'
-            : res.status === 409
-              ? 'This answer is unavailable or has reached its saved copy limit.'
-              : 'Couldn’t save your edit.';
+          res.status === 409
+            ? 'This answer is unavailable or has reached its saved copy limit.'
+            : 'Couldn’t save your edit.';
         return;
       }
       editor.close();

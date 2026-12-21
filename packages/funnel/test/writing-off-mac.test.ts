@@ -79,8 +79,7 @@ test(
     markAs(join(docs, 'no zone.md'), []);
     markAs(join(docs, 'local with page.md'), ['ZoneId=0', 'ReferrerUrl=https://www.example.org/']);
     const warn = t.mock.method(console, 'warn', () => {});
-    // A secrets name is never read, and the old `.doc` has no reader off the Mac.
-    assert.deepEqual(await names(docs), ['from this pc.md', 'mine.md']);
+    assert.deepEqual(await names(docs), ['from this pc.md', 'mine.md', 'secrets.md']);
     assert.equal(warn.mock.calls.length, 0);
     const mine = (await ownFiles([docs])).find((f) => basename(f.path) === 'mine.md')!;
     const read = await readOwnFile(mine);

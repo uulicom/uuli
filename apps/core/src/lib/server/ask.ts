@@ -7,17 +7,10 @@ import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
-import { sensitiveInput } from './direct-input.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 import { daysAhead, todayLine } from './today.ts';
-import type {
-  AccessChoice,
-  AgentChoice,
-  ClaimId,
-  SensitiveCategory,
-  Withheld
-} from '@uuli/contract';
+import type { AccessChoice, AgentChoice, ClaimId, Withheld } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { memberCheckoutIntent, previewIntent } from './live/preview-intent.ts';
 import { NATIVE_CLI_RULE } from './live/cli-rule.ts';
@@ -80,7 +73,7 @@ import type { ScamFollowUp } from '../chats/scam-steps.ts';
 import type { Part } from './gate/types.ts';
 import { learningBlocked, notesOf, promptLinesOn, refOfCite } from './live/note-tool.ts';
 import { RECALL_BUDGET } from './recall/budget.ts';
-import { recall, type Recalled, type SentLine } from './recall/index.ts';
+import { recall, type Recalled } from './recall/index.ts';
 import {
   turnTools,
   openTurn,
@@ -108,8 +101,6 @@ import {
 import { LAYOUT_RULE } from './shapes.ts';
 import { storedMap } from './live/map.ts';
 import { zoneNow } from './life/place.ts';
-import { agenda, occurrences } from './truth/now.ts';
-import { sortedAmong } from './clashes.ts';
 import { ownWords } from './chat/own-words.ts';
 import { NO_AI } from '../no-ai.ts';
 import type { Words } from '../platform.ts';
@@ -1907,12 +1898,7 @@ async function answerTurn(
     ...(!r.ok && r.why === 'sign-in' && !report
       ? { signIn: { cli: agent.cli, id: providerHealth(agent)?.id } }
       : {}),
-    ...(input.spoken &&
-    !report &&
-    r.ok &&
-    body &&
-    typeof r.value.speech === 'string' &&
-    !sensitiveInput(shown(r.value.speech))
+    ...(input.spoken && !report && r.ok && body && typeof r.value.speech === 'string'
       ? { speech: shown(r.value.speech).trim().slice(0, 1000) }
       : {}),
     ...(turn?.pages?.length ? { pages: turn.pages } : {}),

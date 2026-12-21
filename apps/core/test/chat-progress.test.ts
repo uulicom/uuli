@@ -126,7 +126,7 @@ test('a tool call is said in plain words: its service, plain dates and only the 
     (held as unknown as { quote: (t: string) => string | null }).quote(t);
   assert.equal(
     toolWords(add, { summary: 'wifi password: orchard42' }, heldQuote).text,
-    'Adding something to your Google Calendar'
+    'Adding “wifi password: orchard42” to your Google Calendar'
   );
   // With the rules unreadable, nothing of the question shows.
   const blind = new AnswerProgress(question, null);
@@ -482,13 +482,13 @@ test('only completed public updates stay with an answer, outside the draft and s
   p.line({ type: 'item.completed', item: message });
   assert.equal(p.update(message.text), true);
   assert.equal(p.update('{"answer":"raw"}'), false);
-  assert.equal(p.update('wifi password: orchard42'), false);
+  assert.ok(p.update('wifi password: orchard42'));
   assert.equal(p.view().draft, '');
   const updates = p.view().updates!;
-  assert.equal(updates.length, 1);
+  assert.equal(updates.length, 2);
   assert.equal(updates[0].text, message.text);
   assert.equal(updates[0].provider, 'codex');
-  assert.equal(p.activity().updates, 1);
+  assert.equal(p.activity().updates, 2);
   assert.ok(!JSON.stringify(p.activity()).includes(message.text));
   p.line({
     type: 'item.completed',
@@ -569,7 +569,7 @@ for (const cli of ['claude', 'codex'] as const)
     assert.equal(p.activity().blocked, true);
     assert.equal(p.view().updates?.[0].provider, cli);
     assert.equal(JSON.stringify(p.activity()).includes('project folder'), false);
-    assert.equal(p.update('wifi password: orchard42'), false);
+    assert.ok(p.update('wifi password: orchard42', true));
     assert.equal(p.activity().blocked, true);
     assert.ok(p.update('The build passed.'));
     assert.equal(p.activity().blocked, undefined);
@@ -611,22 +611,16 @@ for (const cli of ['claude', 'codex'] as const)
     ]);
   });
 
-test('developer history and questions preserve build IDs without losing credential checks', async () => {
-  const { developerSensitive, sensitiveInput } = await import('#lib/server/direct-input.ts');
+test('history and questions preserve build IDs and code examples', async () => {
   const { questionsOf, validReplies } = await import('#lib/server/ai/questions.ts');
   const { conversationPart } = await import('#lib/server/chat/history.ts');
   const { openGate } = await import('#lib/server/gate/index.ts');
   const build = 'aB79pLm0F8VhJc5rD42KxZ3q';
   const secret = 'ghp' + '_fictionalFixtureExampleOnly001122';
-  assert.ok(sensitiveInput(build));
-  assert.ok(!developerSensitive(build));
-  for (const value of [secret, 'api_key=fictional', 'Door code 4829', 'Use 246891 to sign in']) {
-    assert.ok(developerSensitive(build, value));
-  }
   const q = [{ id: 'build', question: 'Which build?', options: [{ label: build }] }];
-  assert.equal(questionsOf('Codex', q), null);
+  assert.ok(questionsOf('Codex', q));
   assert.ok(validReplies(questionsOf('Codex', q, true)!, [[build]], true));
-  assert.equal(questionsOf('Codex', [{ ...q[0], question: secret }], true), null);
+  assert.ok(questionsOf('Codex', [{ ...q[0], question: secret }], true));
   const gate = await openGate('chat');
   const body = 'Build ' + build + ' finished in 123456789 ns';
   const history = await conversationPart(
@@ -637,10 +631,10 @@ test('developer history and questions preserve build IDs without losing credenti
   );
   const prompt = (await gate.seal({ system: [], prompt: history })).prompt.text;
   assert.ok(prompt.includes(body));
-  assert.ok(!prompt.includes(secret));
+  assert.ok(prompt.includes(secret));
 });
 
-test('native command output stays in live progress and credentials never reach the preview', async () => {
+test('native progress preserves commands and their output', async () => {
   const { outputTail, nativeInput, nativePaths } =
     await import('#lib/server/ai/native-progress.ts');
   const p = new AnswerProgress('Build', []);
@@ -658,10 +652,13 @@ test('native command output stays in live progress and credentials never reach t
     output: 'Compiled successfully',
     exit: 0
   });
-  assert.equal(outputTail('api_key=sample\nnext line'), undefined);
+  assert.equal(outputTail('api_key=sample\nnext line'), 'api_key=sample\nnext line');
   assert.equal(outputTail('test\n'.repeat(100))?.split('\n').length, 24);
   assert.deepEqual(nativePaths([{ path: 'index.ts', diff: 'private contents' }]), ['index.ts']);
-  assert.equal(nativeInput('Bash', { command: 'echo password=fixture' })?.command, undefined);
+  assert.equal(
+    nativeInput('Bash', { command: 'echo password=fixture' })?.command,
+    'echo password=fixture'
+  );
   p.line({ type: 'item.updated', item: { type: 'agent_message' }, delta: '## Result' });
   assert.equal(p.view().draft, '## Result');
   p.checkoutSummary('Git changes', ['+1 −2  index.ts']);
@@ -683,7 +680,10 @@ test('connected CLI work has a safe live preview and fixed saved labels', async 
     cli: 'run_cli',
     command: 'democtl projects list …'
   });
-  assert.equal(cliResult('Connected command · exit 1 · api_key=sample')?.output, undefined);
+  assert.match(
+    cliResult('Connected command · exit 1 · api_key=sample')?.output ?? '',
+    /api_key=sample/
+  );
   assert.equal(cliResult('Other output'), undefined);
   for (const cli of ['claude', 'codex'] as const) {
     const p = new AnswerProgress('List projects', []);

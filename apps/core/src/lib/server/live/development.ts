@@ -31,7 +31,6 @@ import {
 import type { FolderDefaults } from '../../chats/models.ts';
 import { context, credentials, readBoundSecret, resolveCredential } from '../credentials.ts';
 import { logApproval } from '../approval-history.ts';
-import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 import { folderKey, projectKey } from '../folder-defaults.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { addable } from './write-scope.ts';
@@ -51,7 +50,6 @@ const keys = (obj: unknown, allowed: string[]) =>
   !Array.isArray(obj) &&
   Object.keys(obj).every((k) => allowed.includes(k));
 function validService(d: PreviewService, developer: boolean) {
-  const sensitive = developer ? developerSensitive : sensitiveInput;
   return (
     keys(d, [
       'name',
@@ -64,18 +62,14 @@ function validService(d: PreviewService, developer: boolean) {
       'acceptedStatuses',
       'launchUrl'
     ]) &&
-    (d.readinessPath === undefined ||
-      (typeof d.readinessPath === 'string' && !sensitiveInput(d.readinessPath))) &&
-    (d.launchUrl === undefined ||
-      (typeof d.launchUrl === 'string' && !sensitiveInput(d.launchUrl))) &&
+    (d.readinessPath === undefined || typeof d.readinessPath === 'string') &&
+    (d.launchUrl === undefined || typeof d.launchUrl === 'string') &&
     (d.internet === undefined || typeof d.internet === 'boolean') &&
     typeof d.name === 'string' &&
-    !sensitive(d.name) &&
     typeof d.command === 'string' &&
     d.command.length <= 300 &&
     d.command.trim() !== '' &&
-    !sensitive(d.command) &&
-    unique(d.files, (f) => environmentPath(f) && !sensitive(f)) &&
+    unique(d.files, environmentPath) &&
     unique(d.credentials, (id) => /^[a-f0-9-]{36}$/.test(id))
   );
 }
@@ -100,7 +94,6 @@ export function validDevelopment(d: SavedSetup, developer = false) {
           l.access === 'session' ||
           l.access === 'always') &&
         typeof l.name === 'string' &&
-        !(developer ? developerSensitive : sensitiveInput)(l.name) &&
         dependencyCommands.includes(l.install) &&
         browsers.includes(l.browser) &&
         Array.isArray(l.services) &&
@@ -146,7 +139,7 @@ export function discover(root: string) {
           queue.length < 320
         )
           queue.push(path);
-        if (entry.isFile() && environmentPath(path) && !sensitiveInput(path)) {
+        if (entry.isFile() && environmentPath(path)) {
           try {
             fileAt(root, path);
             files.push(path);
@@ -208,8 +201,7 @@ export function projectScripts(root: string, inherited?: string): string[] {
       (name) =>
         typeof scripts[name] === 'string' &&
         /^(dev|start|serve|preview)(:[\w-]+)?$/.test(name) &&
-        name.length <= 80 &&
-        !sensitiveInput(name)
+        name.length <= 80
     )
     .sort()
     .map((name) => tool + ' run ' + name);
@@ -253,7 +245,7 @@ export function workspaceScripts(root: string) {
         : [prefix];
       for (const path of choices) {
         if (paths.size >= 250) break;
-        if (!sensitiveInput(path)) paths.add(path);
+        paths.add(path);
       }
     } catch {
       continue;
@@ -271,13 +263,7 @@ export async function projectOptions(
   suggest = false,
   developer = false
 ): Promise<ProjectOptions | null> {
-  if (
-    !macCommandsAvailable() ||
-    typeof project !== 'string' ||
-    !project ||
-    (developer ? developerSensitive : sensitiveInput)(project)
-  )
-    return null;
+  if (!macCommandsAvailable() || typeof project !== 'string' || !project) return null;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return null;
   const root = addable(project, access);

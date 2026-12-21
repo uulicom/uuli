@@ -4,7 +4,6 @@ import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { isMessageHandle } from '@uuli/platform';
 import type { TaskFlags, TaskIndex } from '#lib/keepers/list-board.ts';
-import { sensitiveInput } from './direct-input.ts';
 import { shownChats } from './chat-privacy.ts';
 import { savedDrafts } from './drafts.ts';
 import { listRow } from './truth/list.ts';
@@ -21,18 +20,11 @@ export async function taskIndex(): Promise<TaskIndex> {
 async function attachment(id: string) {
   if (id.startsWith('draft:')) {
     const entry = (await savedDrafts()).find((d) => 'draft:' + d.id === id);
-    if (entry && !sensitiveInput(entry.title, basename(entry.file)))
+    if (entry)
       return { title: basename(entry.file), href: '/make?draft=' + encodeURIComponent(entry.id) };
   } else {
     const node = await (await memory()).node(id);
-    if (
-      node &&
-      !node.hidden &&
-      node.kind === 'file' &&
-      node.source === 'files' &&
-      node.key &&
-      !sensitiveInput(node.label)
-    )
+    if (node && !node.hidden && node.kind === 'file' && node.source === 'files' && node.key)
       return { title: node.label, file: id };
   }
   return null;
@@ -144,12 +136,7 @@ export async function changeTask(body: Record<string, unknown>) {
     let entry: string;
     let note: string | null = null;
     if (action === 'note') {
-      if (
-        typeof body.text !== 'string' ||
-        !body.text.trim() ||
-        body.text.length > 8000 ||
-        sensitiveInput(body.text)
-      )
+      if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 8000)
         return null;
       note = body.text.trim();
       entry = randomUUID();
@@ -168,14 +155,7 @@ export async function changeTask(body: Record<string, unknown>) {
       return null;
     const text = body.text.trim();
     const handle = body.to.trim().replace(/^(?!.*@)[\d+(). -]+$/, (s) => s.replace(/[(). -]/g, ''));
-    if (
-      !text ||
-      !isMessageHandle(handle) ||
-      handle.length > 254 ||
-      /[\x00-\x1f,;<>]/.test(handle) ||
-      sensitiveInput(text) ||
-      sensitiveInput(handle)
-    )
+    if (!text || !isMessageHandle(handle) || handle.length > 254 || /[\x00-\x1f,;<>]/.test(handle))
       return null;
     const checks = secondLook(text, !(await canReadMessages()) || !(await wroteBefore(handle)));
     const key = 'task:' + randomUUID();

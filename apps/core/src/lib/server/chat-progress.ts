@@ -9,7 +9,6 @@
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
 import { contextLabels, type ContextCounts } from '../chats/context.ts';
 import { cliInput, cliResult } from './ai/native-progress.ts';
-import { developerSensitive, sensitiveInput } from './direct-input.ts';
 import { decideText } from '@uuli/funnel';
 import {
   AI_NAME,
@@ -179,13 +178,7 @@ export class AnswerProgress {
     )
       return false;
     const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
-    if (
-      !text ||
-      /^[{[]/.test(text) ||
-      text.length > 4000 ||
-      (this.developer ? developerSensitive : sensitiveInput)(text)
-    )
-      return false;
+    if (!text || /^[{[]/.test(text) || text.length > 4000) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
     if (
       this.updates.some((u) => u.text === text) ||

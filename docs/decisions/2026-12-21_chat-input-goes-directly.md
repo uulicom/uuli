@@ -1,5 +1,5 @@
-Decision (2026-12-21, owner): Save and send direct chat messages and attachments without credential detection or review prompts. This includes drafts, edits, queued messages, live follow-ups and reopening a snapshot in the same chat.
+Decision (2026-12-21, @joshxpierce): Retire heuristic credential detection across Uuli, including direct chat, imports, screen content, tools and provider context, in every mode.
 
-The current checks flag harmless messages and attachments as secrets and block users from continuing. Even a manual override interrupts hands-free work. We may revisit credential detection if we can warn users reliably without blocking their work.
+Guesses based on words, filenames and character patterns blocked working commands and hid ordinary output. Preserve the user's input and results. Enabled sources can include passwords and sign-in codes that may now be stored locally or sent to the selected AI.
 
-A real credential included in a message or file may reach the selected AI and remain in local history. Keep file format and size checks, full-text access, untrusted content fences, recording and separate service permissions. Continue screening imported material and other tool results.
+Keep explicit source choices, private mode, full-text controls, protected paths, untrusted content fences and action approvals. Store connected credentials in Keychain. Mask only exact values at least six characters long injected into that CLI invocation. Short values and transformed copies can appear in output.

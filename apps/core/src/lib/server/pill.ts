@@ -9,7 +9,6 @@ import { screenSpeech, forgetSpeech } from './screen-speech.ts';
 import { randomUUID } from 'node:crypto';
 import type { AccessChoice } from '@uuli/contract';
 import { neverPictured } from './screen/protected.ts';
-export { neverPictured, neverLooksAt } from './screen/protected.ts';
 import { memory } from '@uuli/memory';
 import { destinations, isDestination, type Destination } from '#lib/screen/destination.ts';
 import { requestedNames } from './screen/message-draft.ts';
@@ -18,8 +17,6 @@ import type { Box, Shot } from '#lib/screen/geometry.ts';
 import { callAi } from './ai/call.ts';
 import { openGate } from './gate/index.ts';
 import { overlayAsk, type OverlayContext } from './overlay.ts';
-import { inputWarning, sensitiveInput } from './direct-input.ts';
-import { INPUT_WARNING } from '../input-warning.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { holdEditor, finishEditor } from './screen/editor.ts';
 import { desktopDev } from './homes.ts';
@@ -34,6 +31,7 @@ import {
   type Look,
   type NoLook
 } from './screen/look.ts';
+export { neverPictured, neverLooksAt } from './screen/protected.ts';
 
 /** What the shell saw, with the process to take the window's picture of. */
 export interface PillContext extends OverlayContext {
@@ -152,13 +150,7 @@ export async function pillPresentation(
   | { mode: 'messages'; names: string[] }
 > {
   const question = instruction.trim();
-  if (
-    !question ||
-    sensitiveInput(question) ||
-    (!ids.length && !allowCompose) ||
-    ids.length > MOST_LOOKS
-  )
-    return 'agent';
+  if (!question || (!ids.length && !allowCompose) || ids.length > MOST_LOOKS) return 'agent';
   const looks = ids.map((id) => getLook(id));
   if (looks.some((look) => !look)) return 'agent';
   const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -276,7 +268,7 @@ function screenReference(entry: Exchange) {
       ...style
     } = mark;
     const detail = {
-      label: sensitiveInput(label) ? '' : label,
+      label,
       d,
       points:
         mark.kind === 'vector'
@@ -294,7 +286,6 @@ function screenReference(entry: Exchange) {
   const turns = [];
   let left = 12000;
   for (const turn of entry.turns.slice().reverse()) {
-    if (sensitiveInput(turn.question, turn.answer, turn.narration)) continue;
     if ((left -= JSON.stringify(turn).length) < 0) break;
     turns.unshift(turn);
   }
@@ -343,9 +334,7 @@ export async function pillAsk(
       return { error: 'Looking at the window is off. Turn it on in the pill, then ask again.' };
     const { pid: _pid, ...context } = ctx;
     if (mode === 'compose') {
-      if (!instruction?.trim()) return { error: INPUT_WARNING };
-      const warning = inputWarning('instruction', instruction, 'your instruction');
-      if (warning) return { error: warning };
+      if (!instruction?.trim()) return { error: 'Please try again with a question.' };
       const draft = await overlayAsk('compose', { app: ctx.app }, instruction, looks, [], signal);
       if (
         'attachment' in draft &&
@@ -358,9 +347,7 @@ export async function pillAsk(
     if (mode === 'agent' || mode === 'form' || mode === 'annotate' || mode === 'screen') {
       const question =
         instruction?.trim() || (mode === 'form' ? 'Fill this form with my information.' : '');
-      if (!question) return { error: INPUT_WARNING };
-      const warning = inputWarning('question', question, 'your question');
-      if (warning) return { error: warning };
+      if (!question) return { error: 'Please try again with a question.' };
       const access = await (await memory()).getSetting<AccessChoice>('access');
       if ((looks.length || mode === 'form') && !(await fullTextAllowed(access)))
         return {
@@ -404,7 +391,6 @@ export async function pillAsk(
             ? { deferred: true as const }
             : { error: 'That picture expired. Ask again.' };
         }
-        if (sensitiveInput(answer.text)) return { error: INPUT_WARNING };
         const { x, y } = looks[0].origin;
         const retained =
           prior?.drawings
@@ -478,7 +464,7 @@ export async function pillAsk(
           signal
         );
         if ('error' in description) return description;
-        if (!description.text.trim() || sensitiveInput(description.text))
+        if (!description.text.trim())
           return { error: 'Uuli could not safely describe that window. Try a smaller region.' };
         if (!(await pillSees()).on)
           return { error: 'Window access was switched off. Your agent did not start.' };

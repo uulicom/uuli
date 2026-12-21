@@ -95,7 +95,7 @@ export const WALKTHROUGH_SCHEMA = {
 };
 
 // Count only validated shapes so an invalid mark never shifts the following cues.
-export function walkthrough(raw: unknown, shots: Shot[], sensitive: (words: string) => boolean) {
+export function walkthrough(raw: unknown, shots: Shot[]) {
   const shapes: Annotation[] = [];
   const steps: AnnotationStep[] = [];
   let askedToDraw = false;
@@ -106,7 +106,7 @@ export function walkthrough(raw: unknown, shots: Shot[], sensitive: (words: stri
       askedToDraw ||= item.marks.length > 0;
       const marks = annotations(item.marks, shots).slice(0, 64 - shapes.length);
       const line = typeof item.speech === 'string' ? item.speech.trim() : '';
-      const speech = line.length <= remaining && line && !sensitive(line) ? line : '';
+      const speech = line.length <= remaining ? line : '';
       if (!marks.length && !speech) continue;
       remaining -= speech.length;
       shapes.push(...marks);
@@ -116,10 +116,6 @@ export function walkthrough(raw: unknown, shots: Shot[], sensitive: (words: stri
     .map((s) => s.speech)
     .filter(Boolean)
     .join(' ');
-  if (script && sensitive(script)) {
-    for (const step of steps) step.speech = '';
-    return { shapes, steps, askedToDraw, speech: '' };
-  }
   return { shapes, steps, askedToDraw, speech: script };
 }
 

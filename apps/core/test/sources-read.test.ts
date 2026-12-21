@@ -629,31 +629,31 @@ describe('the scan as a source', () => {
     assert.ok(!words.includes('pathome'), 'none for pathome');
   });
 
-  test('what was held back counts what the door kept out', async () => {
-    const secret = app('Passwords');
+  test('the scan admits applications with password-related names', async () => {
+    const passwordsApp = app('Passwords');
     const scanned = await scan(choice({ apps: true }), {
-      apps: scanner('apps', () => [A, B, secret])
+      apps: scanner('apps', () => [A, B, passwordsApp])
     });
+    assert.deepEqual(scanned.withheld, []);
+    const { visible } = await projectItems({ now: NOW });
     assert.deepEqual(
-      scanned.withheld,
-      [{ category: 'credentials', count: 1 }],
-      'the door kept the secret out'
+      visible.map((item) => item.label).sort(),
+      [A.label, B.label, passwordsApp.label].sort()
     );
-    await projectItems({ now: NOW });
-    assert.deepEqual(await itemNodes(), [itemId(A), itemId(B)].sort());
-    assert.deepEqual([...(await heldBack(scanned))], [['credentials', 1]]);
+    assert.equal((await itemNodes()).length, 3);
+    assert.deepEqual([...(await heldBack(scanned))], []);
   });
 
-  test('an item the door keeps out counts once, though the log holds an older version', async () => {
+  test('updated item text remains visible in projections', async () => {
     await scan(choice({ apps: true }), { apps: scanner('apps', () => [A, B]) });
     await projectItems({ now: NOW });
     const changedA: RawItem = { ...A, text: 'Inkwell, vault password: orchard42', weight: 9 };
     const scanned = await scan(choice({ apps: true }), {
       apps: scanner('apps', () => [changedA, B])
     });
-    assert.deepEqual(scanned.keptOut, [itemId(A)], 'the door kept the new version out');
+    assert.deepEqual(scanned.keptOut, []);
     await projectItems({ now: NOW });
-    assert.deepEqual([...(await heldBack(scanned))], [['credentials', 1]]);
+    assert.deepEqual([...(await heldBack(scanned))], []);
   });
 
   test('a run steps through scan, guard, diff, understand, connect and think, then is done', async () => {
@@ -964,7 +964,7 @@ describe('the live sources the watcher reads', () => {
   /** The time Chrome gives back for `d`: whole seconds. */
   const chromeAt = (d: Date) => new Date(Math.floor(d.getTime() / 1000) * 1000).toISOString();
 
-  test('a visit to a dated address is read by its title, site and browser, and one with a key anywhere in its address is not read', async () => {
+  test('visits keep titles and hosts without URL paths', async () => {
     const { visitsSource } = await import('../src/lib/server/sources/visits.ts');
     const home = newHome();
     const now = new Date();
@@ -984,7 +984,7 @@ describe('the live sources the watcher reads', () => {
 
     const events = await readAll(visitsSource, ctx);
     const id = `browser.visits:${chromeAt(at)}:nytimes.com` as const;
-    assert.deepEqual(events, [
+    assert.deepEqual(events.slice(0, 1), [
       {
         id,
         at: chromeAt(at),
@@ -999,7 +999,12 @@ describe('the live sources the watcher reads', () => {
         }
       }
     ]);
-    assert.deepEqual(await throughDoor(visitsSource, events), [id]);
+    assert.deepEqual(
+      events.slice(1).map((e) => e.body.title),
+      ['Reset', 'Query', 'Fragment', 'Sign-in']
+    );
+    assert.ok(!JSON.stringify(events).includes(KEY));
+    assert.ok((await throughDoor(visitsSource, events)).includes(id));
   });
 
   test('with Searches and pages off, a visit is read by its site alone', async () => {
@@ -1782,7 +1787,7 @@ describe('the watcher end to end', () => {
     assert.ok(day.every((m) => m.at.getTime() <= past.getTime()));
   });
 
-  test('a visit to a dated address is noted, and one with a key in its address is not', async () => {
+  test('visits with opaque paths contribute site names', async () => {
     const KEY = 'Xk9vQ2mP7rT4wZ8bN3cJ6hL1qA';
     await (await memory()).setSetting('access', access({}, { browser: true }));
     await watching(true);
@@ -1802,7 +1807,11 @@ describe('the watcher end to end', () => {
     await sweepNow();
     assert.deepEqual(
       (await moments('browser')).map((m) => [m.title, m.detail]),
-      [['nytimes.com', 'nytimes.com']]
+      [
+        ['nytimes.com', 'nytimes.com'],
+        ['example.com', 'example.com'],
+        ['example.com', 'example.com']
+      ]
     );
   });
 

@@ -50,8 +50,8 @@ const OB = [
 
 test('Open Brain thoughts come in as things the user told Uuli, once', async () => {
   const r = await importOpenBrain(OB);
-  assert.equal(r.imported, 2);
-  assert.equal(r.held.credentials, 1);
+  assert.equal(r.imported, 3);
+  assert.deepEqual(r.held, {});
   const mem = await memory();
   const mine = await mem.claims({ sources: ['you'] });
   const orchard = mine.find((c) => c.text.includes('orchard'));
@@ -62,8 +62,8 @@ test('Open Brain thoughts come in as things the user told Uuli, once', async () 
 
   const again = await importOpenBrain(OB);
   assert.equal(again.imported, 0);
-  assert.equal(again.already, 2);
-  assert.equal(await importedCount(), 2);
+  assert.equal(again.already, 3);
+  assert.equal(await importedCount(), 3);
 });
 
 test('imported thoughts stay out of the reveal and Mirror list, which has no cap', async () => {
@@ -74,7 +74,7 @@ test('imported thoughts stay out of the reveal and Mirror list, which has no cap
 });
 
 test('removing the import takes the thoughts and their passages out', async () => {
-  assert.equal(await removeOpenBrain(), 2);
+  assert.equal(await removeOpenBrain(), 3);
   const mem = await memory();
   assert.equal((await mem.matchPassages('kayak')).length, 0);
   assert.equal(await importedCount(), 0);

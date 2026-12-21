@@ -1,7 +1,7 @@
 import type { PageVisit } from '#lib/chats/progress.ts';
 // What a chat's read tool gives back before the gate: lines in the shape recall's are, so the
 // turn numbers them after the prompt's and the chat check reads them like any other line.
-import { looksLikeOneTimeCode, looksSecret } from '@uuli/funnel';
+
 import type { PassagePart } from '../gate/types.ts';
 import type { Cite, Fenced } from '../recall/prompt.ts';
 
@@ -58,28 +58,8 @@ export const actionResult = (note: string, actionOutcome: 'changed' | 'read'): L
 
 export const waitingFor = (note: string): LiveRead => ({ ...said(note), waiting: true });
 
-/**
- * What stands in for a line of a file that looks like a secret. No credential word in it, or the
- * gate's built-in category would hold the whole chunk around it.
- */
-export const SECRET_LINE = '(one line Uuli left out here)';
-
 /** "1 line", "3 lines". */
 export const lineCount = (n: number): string => `${n} ${n === 1 ? 'line' : 'lines'}`;
-
-/**
- * Lines with each one that looks like a key, a password or a token replaced, and how many were.
- * Erring towards "yes" hides a long hash now and then; the count is said.
- */
-export function withoutSecrets(lines: string[]): { lines: string[]; held: number } {
-  let held = 0;
-  const out = lines.map((l) => {
-    if (!l.trim() || (!looksSecret(l) && !looksLikeOneTimeCode(l))) return l;
-    held++;
-    return SECRET_LINE;
-  });
-  return { lines: out, held };
-}
 
 /** A line cut to `max` characters, saying it was cut. */
 export const cutLine = (l: string, max: number): string =>

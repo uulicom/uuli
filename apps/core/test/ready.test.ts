@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('ready');
@@ -15,7 +15,7 @@ test('a second look for money, codes, links and someone new', async () => {
   const { secondLook } = await import('../src/lib/server/ready/index.ts');
   assert.deepEqual(secondLook('Sounds good, see you at 6', false), []);
   assert.deepEqual(secondLook('I sent you $40 for the tickets', false), ['It mentions money.']);
-  assert.deepEqual(secondLook('The code is 482913', false), ['It has a code or a long number.']);
+  assert.deepEqual(secondLook('The code is 482913', false), []);
   assert.deepEqual(secondLook('Here: https://example.com/x', true), [
     'It has a link.',
     "You haven't messaged them before."
@@ -193,25 +193,6 @@ test("a ready reply goes out with the AI's tools off even when the tools switch 
     assert.equal(row.tools, false);
   } finally {
     rmSync(join(process.env.HOME!, '.claude.json'), { force: true });
-    s.done();
-  }
-});
-
-test('a reply whose words hold a secret is refused: no call, no row', async () => {
-  const s = await setup();
-  try {
-    await s.item('h1', { detail: 'the wifi password is orchard42' });
-    const before = await s.rows();
-    assert.deepEqual(await s.ready.prepareReply('h1', NOW), {
-      ok: false,
-      why: 'held',
-      category: 'credentials'
-    });
-    assert.equal(s.cli.runs.length, 0, 'no call');
-    assert.equal(await s.rows(), before, 'no ledger row');
-    const kept = await s.mem.db.query(`select 1 from ready where item_id = 'h1'`);
-    assert.equal(kept.rows.length, 0, 'nothing kept as ready');
-  } finally {
     s.done();
   }
 });
@@ -447,8 +428,7 @@ test('what the user told Uuli in place of a claim goes with a reply, and a secre
     }
     assert.deepEqual(seen, [
       { kept: true, told: ['- They told Uuli: I start at the quarry at dawn'], withheld: [] },
-      // A secret in their words is never kept, so nothing of it can go.
-      { kept: false, told: null, withheld: [] }
+      { kept: true, told: ['- They told Uuli: The quarry gate password is 7741'], withheld: [] }
     ]);
   } finally {
     await s.mem.db.query(`delete from claims`);
@@ -456,7 +436,7 @@ test('what the user told Uuli in place of a claim goes with a reply, and a secre
   }
 });
 
-test('what the user already replied goes fenced as their own words, and a secret in it is held and counted', async () => {
+test('what the user already replied goes fenced as their own words, and code examples included', async () => {
   const s = await setup();
   try {
     await s.item('r1');
@@ -477,7 +457,7 @@ test('what the user already replied goes fenced as their own words, and a secret
     }
     assert.deepEqual(seen, [
       { fenced: true, sent: true, withheld: [] },
-      { fenced: false, sent: false, withheld: [{ category: 'credentials', count: 1 }] }
+      { fenced: true, sent: true, withheld: [] }
     ]);
   } finally {
     s.done();
@@ -817,7 +797,6 @@ test('an edit is kept, its second look is worked out again, and a draft older th
     assert.equal(edited?.text, 'Sending it tomorrow, I owe you £5 too');
     assert.equal(edited?.draft, 'On it, Friday.', 'the draft stays for learning');
     assert.equal(await s.ready.editReady(p.ready.id, 'Late save', 'On it, Friday.'), null);
-    assert.equal(await s.ready.editReady(p.ready.id, 'Your login code is 123456'), null);
     assert.deepEqual(edited?.checks, ['It mentions money.']);
     assert.equal(await s.ready.editReady(p.ready.id, '   '), null, 'an empty edit is not kept');
     let row = (await s.ready.readyList(NOW)).find((r) => r.id === p.ready.id);

@@ -1,31 +1,34 @@
-// Build this only from the values used for this invocation. Never cache it on a turn or a profile.
+// Per invocation only. Retain enough extra input for a match crossing the display boundary.
+export function captureSize(limit: number, values: readonly string[]) {
+  return limit + values.reduce((n, v) => Math.max(n, v.length), 0);
+}
+
 export function credentialOutput(values: readonly string[]) {
-  const forms = new Set<string>();
-  for (const value of values) {
-    if (!value) continue;
-    const bytes = Buffer.from(value);
-    const url = encodeURIComponent(value);
-    const form = new URLSearchParams({ v: value }).toString().slice(2);
-    const base64 = bytes.toString('base64');
-    const hex = bytes.toString('hex');
-    for (const escaped of [url, form]) {
-      forms.add(escaped);
-      forms.add(escaped.replace(/%[A-F0-9]{2}/g, (pair) => pair.toLowerCase()));
+  const literals = [...new Set(values.filter((value) => value.length >= 6))];
+  const contains = (text: string) => literals.some((value) => text.includes(value));
+
+  // Find matches in the original output. Merge overlaps so that one replacement cannot
+  // hide another match or change ordinary text that happens to resemble the placeholder.
+  function mask(text: string, start = 0) {
+    if (!contains(text)) return text.slice(start);
+    const ends = new Uint32Array(text.length);
+    for (const literal of literals) {
+      for (let i = text.indexOf(literal); i >= 0; i = text.indexOf(literal, i + 1)) {
+        ends[i] = Math.max(ends[i], i + literal.length);
+      }
     }
-    forms.add(value);
-    forms.add(JSON.stringify(value).slice(1, -1));
-    forms.add(base64);
-    forms.add(base64.replace(/=+$/, ''));
-    forms.add(bytes.toString('base64url'));
-    forms.add(hex);
-    forms.add(hex.toUpperCase());
+    let out = '',
+      cursor = start;
+    for (let i = 0; i < ends.length; i++) {
+      if (!ends[i]) continue;
+      const first = i;
+      let end = ends[i];
+      while (i + 1 < end) end = Math.max(end, ends[++i]);
+      if (end <= start) continue;
+      out += text.slice(cursor, first) + '[private]';
+      cursor = end;
+    }
+    return out + text.slice(cursor);
   }
-  const longestFirst = [...forms].sort((a, b) => b.length - a.length);
-  const contains = (text: string) => longestFirst.some((value) => text.includes(value));
-  const mask = (text: string) => {
-    if (!contains(text)) return text;
-    if (contains('[private]')) return '[private]';
-    return longestFirst.reduce((s, value) => s.replaceAll(value, '[private]'), text);
-  };
   return { contains, mask };
 }

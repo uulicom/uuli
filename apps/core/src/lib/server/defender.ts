@@ -1,5 +1,5 @@
 // Defender: how safe this Mac is today, checked read-only. The report never changes a setting; each
-// finding says why and how to fix it. Secrets are counted and their files named, never read out.
+// finding says why and how to fix it. Check SSH keys and list known configuration files by path.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { run as runFile } from '@uuli/platform';
@@ -304,9 +304,6 @@ async function exposure(): Promise<Finding[]> {
   return out;
 }
 
-const TOKEN =
-  /(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9-_]{20,}|sk-ant-[A-Za-z0-9-_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z-_]{35}|(?:export\s+)?[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY)[A-Z0-9_]*\s*=\s*['"]?[^\s'"$]{12,})/g;
-
 function secrets(home: string): Finding[] {
   const out: Finding[] = [];
   // SSH keys: unprotected or readable by others.
@@ -377,31 +374,21 @@ function secrets(home: string): Finding[] {
 
   // Files that commonly hold credentials in plain text.
   const plain = [
-    ['.aws/credentials', 'AWS keys'],
-    ['.netrc', 'logins for servers'],
-    ['.npmrc', 'an npm token', /_authToken/],
-    ['.pypirc', 'a PyPI password', /password/],
-    ['.docker/config.json', 'Docker registry logins', /"auth"\s*:/],
-    ['.git-credentials', 'Git passwords']
-  ] as const;
-  const found: string[] = [];
-  for (const [rel, what, must] of plain) {
-    const p = join(home, rel);
-    try {
-      if (!existsSync(p)) continue;
-      if (must && !must.test(readFileSync(p, 'utf8'))) continue;
-      found.push(`~/${rel} (${what})`);
-    } catch {
-      // Unreadable is fine: it is not lying open.
-    }
-  }
+    '.aws/credentials',
+    '.netrc',
+    '.npmrc',
+    '.pypirc',
+    '.docker/config.json',
+    '.git-credentials'
+  ];
+  const found = plain.filter((rel) => existsSync(join(home, rel))).map((rel) => '~/' + rel);
   if (found.length)
     out.push({
       id: 'plain-secrets',
       area: 'secrets',
       level: 'warn',
-      title: `${found.length} file${found.length === 1 ? '' : 's'} hold${found.length === 1 ? 's' : ''} logins in plain text`,
-      detail: 'Uuli named the files and did not read the values.',
+      title: `${found.length} file${found.length === 1 ? '' : 's'} can store logins`,
+      detail: 'Uuli checked the file paths only. Review these files for saved logins.',
       why: 'Any app or script you run can read these files. Stealer malware goes straight for them.',
       fix: [
         'Move what you can to the Keychain or a password manager (most tools can read from it).',
@@ -410,46 +397,6 @@ function secrets(home: string): Finding[] {
       items: found
     });
 
-  // Tokens pasted into shell history.
-  let hits = 0;
-  const files: string[] = [];
-  for (const f of ['.zsh_history', '.bash_history']) {
-    const p = join(home, f);
-    try {
-      const text = readFileSync(p, 'latin1');
-      const n = (text.match(TOKEN) ?? []).length;
-      if (n) {
-        hits += n;
-        files.push(`~/${f}`);
-      }
-    } catch {
-      // No history file.
-    }
-  }
-  out.push(
-    hits
-      ? {
-          id: 'history',
-          area: 'secrets',
-          level: 'warn',
-          title: `${hits} secret${hits === 1 ? '' : 's'} sit${hits === 1 ? 's' : ''} in your shell history`,
-          detail: `Tokens or passwords typed or pasted at the command line, in ${files.join(' and ')}. Uuli counted them and did not keep them.`,
-          why: 'Shell history is a plain file. Anything that reads your home folder can lift a token from it.',
-          fix: [
-            'Rotate any token you still use (make a new one, revoke the old one).',
-            'Remove the lines from the history file, or clear it.',
-            'Next time, read secrets from the Keychain instead of pasting them.'
-          ],
-          items: files
-        }
-      : {
-          id: 'history',
-          area: 'secrets',
-          level: 'good',
-          title: 'No secrets in your shell history',
-          detail: 'Uuli found no tokens or passwords in it.'
-        }
-  );
   return out;
 }
 

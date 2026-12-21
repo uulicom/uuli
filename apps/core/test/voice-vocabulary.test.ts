@@ -88,10 +88,8 @@ test('invalid or ambiguous changes leave saved entries intact', async () => {
     [{ write: '  ' }],
     [{ write: 'line\nbreak' }],
     [{ write: 'a'.repeat(101) }],
-    [{ write: 'ghp' + '_' + 'a'.repeat(36) }],
     [{ write: 'Text', heard: [null] }],
     [{ write: 'Text', heard: ['word', 'line\nbreak'] }],
-    [{ write: 'Text', heard: ['ghp' + '_' + 'a'.repeat(36)] }],
     [{ write: 'Text', heard: Array(1000).fill('word') }],
     [uuli, { write: 'Other', heard: ['OLI'] }],
     [uuli, { write: 'oli' }]

@@ -438,14 +438,7 @@ test('word paths on verified ports reach Auto or review while unsafe fields fail
   const open = (Address: string) =>
     approvePreview(turn, action, 'Open the preview?', 'Local preview', { Address });
   const url = 'http://127.0.0.1:4311/this-page-does-not-exist';
-  for (const unsafe of [
-    'sk-' + 'a'.repeat(26),
-    'ghp' + '_' + 'c'.repeat(26),
-    'API_KEY=' + 'sample',
-    'read\u0000me',
-    'read\u202eme',
-    'a'.repeat(4001)
-  ]) {
+  for (const unsafe of ['read\u0000me', 'read\u202eme', 'a'.repeat(4001)]) {
     assert.equal(await open(unsafe), null);
     assert.equal(permitAsks().length, 0);
   }
@@ -453,7 +446,7 @@ test('word paths on verified ports reach Auto or review while unsafe fields fail
   assert.equal(await open(url), 'auto');
   assert.equal(decisions.length, 1);
   turn.write!.previewIntent = undefined;
-  await decline(open(url), 'open-preview');
+  await decline(open(url + '?API_KEY=sample&code=123456'), 'open-preview');
 });
 
 test('folder settings discover, save and reopen large selections of files and Keychain entries', async () => {

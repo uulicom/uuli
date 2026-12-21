@@ -109,7 +109,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
 
   const APP_QUESTION = 'how much time did I spend in apps this week?';
 
-  test("a sentence with a secret goes as a stand-in, the rest of its turn stays, and the user's own rule holds nothing", async () => {
+  test('chat history keeps whole sentences including access codes', async () => {
     await neverSay('futsal');
     const history = [
       you('I play futsal on Tuesdays. The side gate code is 2580.'),
@@ -121,20 +121,9 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     const built = await chatPrompt({ question: 'What else do I do?', history });
 
     assert.doesNotMatch(built.system, /2580/);
-    assert.doesNotMatch(built.text, /2580/);
-    // Their held sentence is a stand-in where it was, and a code in Uuli's own words is masked;
-    // the sentences around them go as written.
-    assert.match(
-      built.text,
-      /They said: I play futsal on Tuesdays\. \[private note P\d-[A-Z2-9]{4}\]/
-    );
-    assert.match(
-      built.text,
-      /Uuli said, not a source: The gate code is \[private code P\d-[A-Z2-9]{4}\]\.\nThe bread is a Saturday thing\./
-    );
+    assert.match(built.text, /They said: I play futsal on Tuesdays/);
+    assert.match(built.text, /The gate code is 2580/);
     assert.match(built.text, /Uuli said, not a source: You bake on Saturdays\./);
-    assert.ok(built.system.includes(STAND_IN_RULE));
-    // A stand-in says where the held thing is, so the held line does not count it again.
     assert.ok(!built.system.includes(HELD_LINE));
     // The question being asked goes as typed.
     const asking = await chatPrompt({ question: 'Do I still play futsal?', history });
@@ -182,7 +171,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     );
   });
 
-  test("a follow-up in the same chat sees Uuli's own draft and can change it, a secret in it a stand-in", async () => {
+  test('follow-up edits use the full earlier draft', async () => {
     const { id } = await createChat({});
     const DRAFT =
       '**Note to Ines:**\n\n> Hi Ines, thanks for covering the gate. Sorry I was late this morning. The payroll PIN is 4471.\n\nCopy it and send it yourself.';
@@ -206,10 +195,10 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     assert.match(second, /Uuli via Claude said, not a source: \*\*Note to Ines:\*\*/);
     assert.match(
       second,
-      /> Hi Ines, thanks for covering the gate\. Sorry I was late this morning\. The payroll PIN is \[private code P\d-[A-Z2-9]{4}\]\./
+      /> Hi Ines, thanks for covering the gate\. Sorry I was late this morning\. The payroll PIN is 4471\./
     );
     assert.match(second, /Copy it and send it yourself\./);
-    assert.doesNotMatch(second, /4471/);
+    assert.match(second, /4471/);
     // The AI is told the chat is this one and that its own earlier piece is its to change.
     assert.ok(system.includes(EARLIER_ANSWERS_RULE));
     const found = await getChat(id);
@@ -242,7 +231,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     assert.match(built.system, /figures and sums included/);
   });
 
-  test('a list item with a secret is named by section and count, never its words', async () => {
+  test('list context includes the full item', async () => {
     await topicsOn(mem, ['health']);
     await db.query(
       `insert into keepers (id, kind, title, found, confidence) values
@@ -254,12 +243,8 @@ describe('what a chat sends its AI and keeps of a turn', () => {
       // A built-in topic holds nothing: the AI applies it to what it writes for someone.
       assert.match(built.text, /Ring the surgery in the morning/);
       // A random fence name can contain the four digits. Check all prompt content.
-      assert.doesNotMatch(
-        built.text.replace(/their_words_[a-f0-9]{24}/g, ''),
-        /4471|Give Sam the gate code/
-      );
-      assert.match(built.system, /Uuli held back one line here\./);
-      assert.match(built.system, /Never say it does not exist/);
+      assert.match(built.text, /Give Sam the gate code 4471/);
+      assert.ok(!built.system.includes(HELD_LINE));
     } finally {
       await topicsDefault(mem);
     }
@@ -295,7 +280,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     }
   });
 
-  test("an earlier turn with a secret is a stand-in, so the answer counts nothing held on its line; the user's rule holds nothing", async () => {
+  test('history keeps earlier codes and applies topics as instructions', async () => {
     const { id } = await createChat({});
     await say(id, 'I play futsal on Tuesdays');
     // A preexisting local line, saved before direct input screening.
@@ -310,8 +295,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
 
     assert.equal(asked.length, 2);
     assert.match(asked[1], /They said: I play futsal on Tuesdays/);
-    assert.match(asked[1], /They said: \[private note P\d-[A-Z2-9]{4}\]/);
-    assert.doesNotMatch(asked[1], /2580/);
+    assert.match(asked[1], /2580/);
     assert.deepEqual(said?.reply.held, []);
     assert.equal(said?.reply.failed, false);
   });

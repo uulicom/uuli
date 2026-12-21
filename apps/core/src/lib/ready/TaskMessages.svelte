@@ -99,7 +99,7 @@
       draft.to = '';
       draft.message = '';
     } catch {
-      toast('Check the phone number or email and remove any secrets or access codes.');
+      toast('Check the phone number or email.');
     }
   }
   async function replace(m: Thread['messages'][number]) {
@@ -117,7 +117,7 @@
       words.clear();
       toast('Draft saved. Check the recipient and message before sending.');
     } catch {
-      toast('Couldn’t save the draft. Check the recipient and remove any secrets or access codes.');
+      toast('Couldn’t save the draft. Check the recipient.');
     }
   }
   async function approve(m: Thread['messages'][number]) {

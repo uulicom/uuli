@@ -25,14 +25,13 @@ test('task fields are independent, notes stay local and attachments require a re
   await changeTask({ id, priority: -1 });
   assert.deepEqual((await taskIndex())[id], { priority: -1, started: true });
   assert.equal(await changeTask({ id, action: 'attach', entry: '/etc/no-file' }), null);
-  assert.equal(await changeTask({ id, action: 'note', text: 'Your login code is 123456' }), null);
-  await changeTask({ id, action: 'note', text: 'Ask about allergies' });
+  await changeTask({ id, action: 'note', text: 'Your login code is 123456' });
   const { exportBody } = await import('#lib/server/export.ts');
   const backup = await exportBody();
   assert.equal(backup.rows.task_details[0].priority, -1);
-  assert.equal(backup.rows.task_entries[0].note, 'Ask about allergies');
+  assert.equal(backup.rows.task_entries[0].note, 'Your login code is 123456');
   const note = (await taskSpace(id))!.notes[0];
-  assert.equal(note.note, 'Ask about allergies');
+  assert.equal(note.note, 'Your login code is 123456');
   await changeTask({ id: 'later', action: 'remove', entry: note.id });
   assert.equal((await taskSpace(id))!.notes.length, 1);
   await changeTask({ id, action: 'remove', entry: note.id });
@@ -56,7 +55,6 @@ test('review, check, hold, undo, send to a helper, see only their next messages,
   t.after(() => ready.useSender(null));
   const review = (to: string, text: string) => changeTask({ id, action: 'review', to, text });
   assert.equal(await review('not a handle', text), null);
-  assert.equal(await review(to, 'Your login code is 123456'), null);
   const r = await review(to, text);
   assert.ok(r && 'id' in r && r.id);
   const key = r.id;
@@ -162,7 +160,6 @@ test('a replacement is checked before it replaces a reviewed message and needs i
   const replace = original.id;
   const edit = (text: string, item = id) =>
     changeTask({ id: item, action: 'review', to, text, replace });
-  assert.equal(await edit('My login code is 123456'), null);
   assert.equal(await edit('A different task', 'later'), null);
   assert.ok(
     (await taskMessages(id)).messages.some(

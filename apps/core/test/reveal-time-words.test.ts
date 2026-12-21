@@ -482,7 +482,7 @@ test('a reveal the AI wrote is not marked as the plainer one', async () => {
   }
 });
 
-test('the reveal summary is sealed: a line the secrets check holds never reaches the AI', async () => {
+test('the reveal summary includes password examples', async () => {
   const fake = fakeCli(() => ({ value: { headline: 'Someone', observations: [], questions: [] } }));
   useCliRunner(fake.runner);
   try {
@@ -491,7 +491,7 @@ test('the reveal summary is sealed: a line the secrets check holds never reaches
       now: NOW
     });
     assert.equal(fake.runs.length, 1);
-    assert.doesNotMatch(fake.runs[0].input, /password/i);
+    assert.match(fake.runs[0].input, /password/i);
     assert.match(fake.runs[0].input, /- pear notes/);
   } finally {
     useCliRunner(null);

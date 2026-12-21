@@ -1,22 +1,15 @@
 // read_page: one web page's text, for the chat's question. A page Uuli read in the last week comes
 // from what it keeps on the Mac; otherwise the page is got from its site (`ai/page.ts`, recorded
-// first), turned into readable lines, kept as passages of that page (guarded first, line by line,
-// source 'web') and given fenced, any part aimed at an AI held by the gate. A hold says its kind
-// and count and gives the page's address, never the words (P7 of the durable plan). In a tainted
+// first), turned into readable passages and fenced as third-party text.
+// The gate can still hold passages aimed at the AI.
+// In a tainted
 // turn a page the user did not give waits on a card showing its whole address (`pageWait`): an
 // address the AI makes up could carry what it read to any site.
 // docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md
 // docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md
 import { createHash, randomUUID } from 'node:crypto';
 import { DAY_MS, dateWords, dayOf } from '@uuli/contract';
-import {
-  decideText,
-  looksLikeOneTimeCode,
-  looksSecret,
-  pageAddress,
-  pageText,
-  rulesFor
-} from '@uuli/funnel';
+import { pageAddress, pageText } from '@uuli/funnel';
 import { memory, type PassageInput, type PassageRow } from '@uuli/memory';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { askLocal, type PermitCall } from '../ai/permits.ts';
@@ -113,79 +106,25 @@ function linesOf(rows: Pick<PassageRow, 'id' | 'title' | 'text' | 'at' | 'url'>[
   }));
 }
 
-/** Why a line of a page was held: it looks like a key or password, a sign-in code, or a rule names it. */
-export type PageHold = 'key' | 'code' | 'rule';
-
-/** What a page's read held, by kind: lines, and whole parts a line-by-line read could not clear. */
-export type PageHeld = Record<PageHold, number>;
-
-/**
- * Why one piece of a page is held, or null when it may be kept. The detectors are the funnel's
- * own (`looksSecret`, `looksLikeOneTimeCode`) and the user's never-store rules, unchanged.
- */
-function holdOf(text: string, judged: (t: string) => boolean): PageHold | null {
-  if (looksSecret(text)) return 'key';
-  if (looksLikeOneTimeCode(text)) return 'code';
-  return judged(text) ? 'rule' : null;
-}
-
-/**
- * One part of a page with every held line taken out, line by line, and what each was held for.
- * Then the part left is judged again whole: a key or a code split over lines (a key block, "your
- * code is" above the number) holds the whole part, as before. So nothing held before is let out.
- */
-export function holdLines(
-  part: string,
-  judged: (t: string) => boolean
-): { text: string | null; held: PageHeld } {
-  const held: PageHeld = { key: 0, code: 0, rule: 0 };
-  const kept: string[] = [];
-  for (const line of part.split('\n')) {
-    const why = line.trim() ? holdOf(line, judged) : null;
-    if (why) held[why] += 1;
-    else kept.push(line);
-  }
-  const text = kept.join('\n').trim();
-  const whole = text ? holdOf(text, judged) : null;
-  if (whole) {
-    held[whole] += kept.filter((l) => l.trim()).length;
-    return { text: null, held };
-  }
-  return { text: text || null, held };
-}
-
-/**
- * Keeps a page's text as passages of its address, each guarded first, line by line: a never-store
- * rule (the address judged with it), a secret or a one-time code holds that line (`holdLines`).
- * Returns the kept rows and the held lines by kind.
- */
 async function keepPage(
   asked: string,
-  address: string,
   title: string,
   texts: string[],
   now: Date
-): Promise<{ rows: PassageInput[]; held: PageHeld }> {
+): Promise<PassageInput[]> {
   const mem = await memory();
-  const rules = rulesFor('scan', await mem.guardrails());
   // Kept under the address asked for, so the next ask finds it even when the site sent Uuli on.
   const item = pageItem(asked);
-  const handles = [...new Set([asked, address])];
-  const judged = (t: string) =>
-    decideText({ text: `${title}\n${t}`, handles }, rules).action === 'drop';
   const rows: PassageInput[] = [];
-  const held: PageHeld = { key: 0, code: 0, rule: 0 };
   texts.forEach((part, n) => {
-    const h = holdLines(part, judged);
-    for (const k of Object.keys(held) as PageHold[]) held[k] += h.held[k];
-    if (!h.text) return;
+    if (!part.trim()) return;
     rows.push({
       id: `${item}:${n}`,
       source: 'web',
       kind: 'page',
       item,
       title: title || null,
-      text: h.text,
+      text: part,
       at: now.toISOString(),
       from_me: null,
       // Keep the address requested, not a redirect with a transient login path.
@@ -200,36 +139,9 @@ async function keepPage(
       rows.map((r) => r.id)
     );
   else await mem.deletePassages({ items: [item] });
-  return { rows, held };
+  return rows;
 }
-
-/**
- * The line a hold says: how many lines, of which kind, and the page's own address so the person
- * can open it in their browser. Never the words held. "Allow it for this page" does not exist: a
- * line shaped like a key never goes to an AI.
- */
-export function heldNote(held: PageHeld, address: string): string | null {
-  const kinds: [PageHold, string, string][] = [
-    ['key', 'looks like a key or password', 'look like a key or password'],
-    ['code', 'looks like a sign-in code', 'look like a sign-in code'],
-    ['rule', 'a rule of theirs holds', 'a rule of theirs holds']
-  ];
-  const parts = kinds
-    .filter(([k]) => held[k] > 0)
-    .map(
-      ([k, one, many]) => `${held[k]} ${held[k] === 1 ? `line that ${one}` : `lines that ${many}`}`
-    );
-  if (!parts.length) return null;
-  const all = held.key + held.code + held.rule;
-  const which =
-    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
-  return `Uuli held ${all === 1 ? 'one line' : `${all} lines`} of this page: ${which}. Say so in those words, and that they can read it on the page itself: ${address}`;
-}
-
-/**
- * One page's text for the chat. `asked` is an address or a `passage:` id. Nothing is got from the
- * site when a rule of theirs holds the address, or when Uuli read the page in the last week.
- */
+// Reuse a page the user already read this week.
 export async function readPage(
   asked: string,
   gate: Gate,
@@ -274,8 +186,7 @@ export async function readPage(
   const pageVisit = { host: new URL(got.address).hostname, outcome: 'fetched' as const };
   if (!lines.length) return { ...said('The page has no text Uuli can read.'), page: pageVisit };
   const texts = parts(lines);
-  const { rows, held } = await keepPage(address, got.address, page.title, texts, now);
-  const heldLine = heldNote(held, address);
+  const rows = await keepPage(address, page.title, texts, now);
   return {
     page: pageVisit,
     heading: `A page, read from ${new URL(got.address).hostname} just now`,
@@ -292,8 +203,7 @@ export async function readPage(
       ...(got.address !== address ? [`The site redirected to ${pageVisit.host}.`] : []),
       ...(cut
         ? [`Only the first ${PAGE_CHARS.toLocaleString('en')} characters of the page are here.`]
-        : []),
-      ...(heldLine ? [heldLine] : [])
+        : [])
     ]
   };
 }

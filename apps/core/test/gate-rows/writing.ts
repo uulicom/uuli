@@ -87,7 +87,7 @@ export const builders: Partial<Record<Exit, Builder>> = {
   'dev-judge': judged
 };
 
-test("a writing request's passage with a secret is judged once picked and counted on the caller's sealed row", async (t) => {
+test('writing includes both examples on the same ledger row', async (t) => {
   // Two of their own passages, equally near the request, so both are picked.
   const [near] = await embed(['a note about the garden']);
   const ids = ['gate-w-held', 'gate-w-fine'];
@@ -110,28 +110,28 @@ test("a writing request's passage with a secret is judged once picked and counte
   });
   const gate = await openGate('chat');
   const voice = await voiceContext('a note about the garden', 'long-form', { gate });
-  assert.equal(voice.examples, 1, 'only the passage with no secret is cited');
+  assert.equal(voice.examples, 2);
   const req = await gate.seal({ system: ['Write it.'], prompt: [voice.text] });
   const fake = install(() => ({ text: 'Done.' }));
   const r = await callAi({ ...req, agent, ms: 5_000 });
   const sent = fake.runs[0].input;
   assert.match(sent, /garden fence/);
-  assert.doesNotMatch(sent, /2580/);
+  assert.match(sent, /2580/);
   const row = (await mem.egress({ limit: 10 })).find((e) => e.id === r.ledgerId);
-  assert.deepEqual(row?.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row?.withheld, []);
 });
 
-test('the Mirror holds one name with a secret and keeps the rest of its line', async () => {
+test('the Mirror includes app names containing digits', async () => {
   const { row, sent } = await look([
     'Opened most this week: Figma (120 opens), Door code 4471 notes (14 opens), Slack (90 opens)'
   ]);
-  assert.match(sent, /^Opened most this week: Figma \(120 opens\), Slack \(90 opens\)$/m);
-  assert.doesNotMatch(sent, /4471/);
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.match(sent, /Figma .*Door code 4471 notes .*Slack /);
+  assert.match(sent, /4471/);
+  assert.deepEqual(row.withheld, []);
 });
 
-test('spoken words with a secret are not sent to ElevenLabs, and the row counts them', async () => {
+test('speech receives both requested lines', async () => {
   const { row, sent } = await spoken([HELD, FINE]);
-  assert.equal(sent, FINE);
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.equal(sent, [HELD, FINE].join('\n'));
+  assert.deepEqual(row.withheld, []);
 });

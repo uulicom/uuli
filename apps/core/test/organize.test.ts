@@ -322,8 +322,7 @@ describe('the plan', () => {
     assert.equal(topic.actions[0].dest, 'Documents/Tidewick');
   });
 
-  it('never shows a private name in a title, an example or the list', async () => {
-    // Only a name that looks like a secret is private; a rule of the user's own hides no name.
+  it('shows ordinary filenames without exposing parent paths', async () => {
     const solo = mkdtempSync(join(tmpdir(), 'uuli-organize-private-'));
     try {
       for (const n of ['Report', 'wifi passwords'])
@@ -334,11 +333,10 @@ describe('the plan', () => {
         }
       const v = planView(await buildPlan({ folders: [join(solo, 'Downloads')], home: solo }));
       const text = JSON.stringify(v);
-      assert.ok(!/password/i.test(text), 'the passwords file stays private');
+      assert.match(text, /password/i);
       const twice = v.groups.find((g) => g.title === 'Files saved twice')!;
-      assert.equal(twice.privateCount, 1);
-      assert.deepEqual(twice.examples, ['Report (1).pdf']);
-      assert.ok(twice.files.some((f) => f.name === null && f.ext === 'pdf'));
+      assert.equal(twice.privateCount, 0);
+      assert.ok(twice.files.every((f) => f.name));
       // No paths reach the page.
       assert.ok(!text.includes(solo));
     } finally {
@@ -346,7 +344,7 @@ describe('the plan', () => {
     }
   });
 
-  it('titles a group of mostly private files plainly', async () => {
+  it('groups files with credential words like other duplicates', async () => {
     const solo = mkdtempSync(join(tmpdir(), 'uuli-organize-private-'));
     try {
       for (const n of ['bank passwords', 'backup codes', 'api token'])
@@ -357,9 +355,8 @@ describe('the plan', () => {
         }
       const v = planView(await buildPlan({ folders: [join(solo, 'Downloads')], home: solo }));
       assert.equal(v.groups.length, 1);
-      assert.equal(v.groups[0].title, 'Private documents, 3 files');
-      assert.deepEqual(v.groups[0].examples, []);
-      assert.ok(!/password|backup|token/i.test(JSON.stringify(v)));
+      assert.equal(v.groups[0].title, 'Files saved twice');
+      assert.match(JSON.stringify(v), /password/i);
     } finally {
       rmSync(solo, { recursive: true, force: true });
     }
@@ -1121,7 +1118,7 @@ describe('names on screen', () => {
 describe('a name hidden by the words inside it', () => {
   // Organize hides a file name by the words inside it, not only by the name as written. Every
   // file below is made up, in a temp folder.
-  test('a name is private when a guarded word is joined to a digit inside it', async () => {
+  test('digits next to words do not hide filenames', async () => {
     const home = mkdtempSync(join(tmpdir(), 'uuli-organize-names-'));
     try {
       const downloads = join(home, 'Downloads');
@@ -1137,8 +1134,8 @@ describe('a name hidden by the words inside it', () => {
         assert.equal(named.length, 1, `${stem}: its second copy is in the plan`);
         return named[0].private;
       };
-      assert.equal(privacy('old2passwords'), true, 'a secret word stays private');
-      assert.equal(privacy('Q3token'), true, 'so does another');
+      assert.equal(privacy('old2passwords'), false);
+      assert.equal(privacy('Q3token'), false);
       assert.equal(privacy('holiday'), false, 'an ordinary name is shown');
     } finally {
       rmSync(home, { recursive: true, force: true });

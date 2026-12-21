@@ -1,3 +1,4 @@
+import { captureSize } from '../credential-output.ts';
 // The box a work session's checks and commands run in: macOS's sandbox-exec with a profile made
 // for the one folder. Writes only in the folder (never a .git, an AI app's folder, an editor's
 // tasks, git hooks or, but in a download, a package.json, at any depth) and a temp folder of the
@@ -19,7 +20,7 @@ import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { uuliHome } from '@uuli/memory';
 import { logsDir, runGrouped, unavailable } from '@uuli/platform';
 import { isScratchCopy } from '../homes.ts';
@@ -375,7 +376,7 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     // A path's metadata stays readable, so a tool can find its way through a shut folder.
     scratch
       ? '(deny file-read* (subpath (param "LOGIN")))'
-      : `(deny file-read* ${home('Library')} (regex (param "LOGIN_DOTS")) (regex (param "LOGIN_KEYS")) (regex (param "PRIVATE_NAMES")))`,
+      : `(deny file-read* ${home('Library')} (regex (param "LOGIN_DOTS")) (regex (param "LOGIN_KEYS")))`,
     '(allow file-read-metadata (subpath (param "LOGIN")))',
     '(deny file-read* (regex #"/\\.git(/|$)"))',
     `(allow file-read* ${[...TOOL_DIRS.map(home), ...nums(o.reads, 'READ')].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP"))${o.git ? ' (subpath (param "GIT"))' : ''})`,
@@ -502,11 +503,17 @@ export interface BoxResult {
   why?: string;
 }
 
-// A retained tail can start halfway through a credential. Never mask a partial capture.
-export function connectedOutput(run: Pick<BoxResult, 'out' | 'printed'>, values: string[]) {
-  return run.printed === run.out.length && run.printed <= OUT_CHARS
-    ? filteredOutput(run.out, values)
-    : '(long output withheld)';
+// Capture includes an overlap for values spanning the output limit.
+export function connectedOutput(
+  run: Pick<BoxResult, 'out' | 'printed'>,
+  values: string[],
+  limit = OUT_CHARS
+) {
+  const truncated = run.printed > limit;
+  const clean = filteredOutput(run.out, values, Math.max(0, run.out.length - limit));
+  return truncated || clean.length > limit
+    ? '(showing the end of long output)\n' + clean.slice(-limit)
+    : clean;
 }
 
 /** The last `OUT_LINES` lines and `OUT_CHARS` characters of `text`. */
@@ -573,7 +580,6 @@ export async function runBoxed(opts: {
   /** A pinned executable explicitly included in native work. Same isolation as identity. */
   connected?: {
     checkout: string;
-    developer?: boolean;
     variables: () => Promise<Record<string, string> | null>;
   };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
@@ -626,9 +632,6 @@ export async function runBoxed(opts: {
     // The login's dot-folders and key files: shut unless a tool folder reopens them.
     LOGIN_DOTS: `^${literal(login)}/\\.[^/]+(/.*)?$`,
     LOGIN_KEYS: `^${literal(login)}/(.*/)?([^/]*\\.(p8|p12|pfx|pem|key|kdbx|keystore|jks|keychain|keychain-db|gpg|asc)|id_(rsa|dsa|ecdsa|ed25519)(\\.pub)?)$`,
-    // Ordinary offline commands can read unrelated documents in the login.
-    // Keep their pre-existing protection outside explicitly opened folders.
-    PRIVATE_NAMES: `^${literal(login)}/(.*/)?[^/]*([Pp]asswords?|PASSWORDS?|[Pp]asswd|[Ss]ecrets?|SECRETS?|[Cc]redentials?|CREDENTIALS?)[^/]*$`,
     FOLDER_SHUT: `^${literal(folder)}/(.*/)?(${NEVER_WRITE.map(literal).join('|')})(/|$)`,
     FOLDER_NESTED_GIT: `^${literal(folder)}/.+/\\.git(/|$)`,
     FOLDER_PACKAGE: `^${literal(folder)}/(.*/)?package\\.json$`,
@@ -740,7 +743,7 @@ export async function runBoxed(opts: {
       cwd: opts.connected ? params.CHECKOUT : isolated ? home : opts.cwd ? real(opts.cwd) : folder,
       env,
       ms,
-      keep: HOLD_BYTES,
+      keep: captureSize(HOLD_BYTES, connectedValues),
       observe: evidence?.observe,
       onGroup: preview?.onGroup,
       renewFor: preview?.remaining,
@@ -766,15 +769,7 @@ export async function runBoxed(opts: {
       out: preview
         ? ''
         : opts.connected
-          ? r.printed === r.out.length && r.printed <= HOLD_BYTES
-            ? filteredOutput(
-                r.out,
-                connectedValues,
-                opts.connected.developer && (r.code !== 0 || r.timedOut || r.signal)
-                  ? 'developer-error'
-                  : true
-              )
-            : '(long output withheld)'
+          ? connectedOutput(r, connectedValues, HOLD_BYTES)
           : tailOf(r.out + note),
       printed: r.printed
     };

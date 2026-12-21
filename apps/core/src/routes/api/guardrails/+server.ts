@@ -11,23 +11,18 @@ import { effectOf } from '#lib/server/gate/rule-answers.ts';
  * The built-in topics, each with the user's on/off switch, and the user's own rules, each with
  * what it does in the lines every screen says (`effectOf`). A rule is a topic and who it is kept
  * from; the user's AI applies it (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
- * The secrets check is always on and has no switch, so it is not among them.
  */
 export async function GET() {
   const mem = await memory();
   const stored = await mem.guardrails();
-  // A switch the user never touched reads as its default: off, but for secrets.
   const on = switchedOn(stored);
-  const builtins = BUILTIN_GUARDRAILS.filter((b) => b.category !== SECRETS).map((b) => ({
+  const builtins = BUILTIN_GUARDRAILS.map((b) => ({
     ...b,
     enabled: on(b)
   }));
   const rules = stored.filter((g) => !g.builtin).map((g) => ({ ...g, effect: effectOf(g) }));
   return json({ builtins, rules });
 }
-
-/** The secrets check: always on, never switched. */
-const SECRETS = 'credentials';
 
 /** The groups a request sent, known ones only; null when it sent none. */
 function groupsSent(a: unknown): ReaderGroup[] | null {
@@ -48,19 +43,13 @@ const either = (body: Record<string, unknown>, a: string, b: string): unknown =>
  * who it is kept from (`keptFrom` or `people`, and `groups`), who may still know (`mayKnow` or
  * `except`), and may send the words for its place (`standIn`) and what may still be said
  * (`maySay`). An answer left out of a change stays as it is; a new rule naming no one and no group
- * is kept from anyone the user writes to. A built-in topic takes only its switch; the secrets
- * check has none. Saving a rule changes nothing stored (`removed` is always 0).
+ * is kept from anyone the user writes to. A built-in topic takes only its switch; Saving a rule changes nothing stored (`removed` is always 0).
  */
 export async function POST({ request }) {
   // Untrusted: each field is checked where it is read.
   const body = (await request.json()) as Record<string, unknown>;
   const mem = await memory();
   const builtin = BUILTIN_GUARDRAILS.find((b) => b.id === body.id);
-  if (builtin?.category === SECRETS)
-    return json(
-      { error: 'Secrets are never kept or sent: that check has no switch.' },
-      { status: 400 }
-    );
   if (builtin) {
     await mem.saveGuardrail({ ...builtin, enabled: body.enabled !== false });
     return json({ ok: true, removed: 0 });

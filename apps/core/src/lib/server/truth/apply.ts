@@ -17,7 +17,7 @@ import type {
   SubjectId,
   WordsBy
 } from '@uuli/contract';
-import { looksLikeOneTimeCode } from '@uuli/funnel';
+
 import { memory, type ClaimInput, type Memory, type TruthWrite } from '@uuli/memory';
 import { judge } from '../core/door.ts';
 import { basesOf } from './base.ts';
@@ -94,7 +94,6 @@ const LIVE = { runs: 'live' } as const;
  * arrives, so they are checked for one, as a message is.
  */
 async function passesDoor(c: NewClaim): Promise<boolean> {
-  if (c.wordsBy === 'them' && c.words && looksLikeOneTimeCode(c.words)) return false;
   const d = await judge(LIVE, { text: c.text, ...(c.words ? { words: c.words } : {}) });
   return d.action !== 'drop';
 }

@@ -125,7 +125,7 @@ describe('Read attachments, its own yes under Mail', () => {
     assert.ok((await passages()).every((p) => p.kind === 'message'));
   });
 
-  test('on: each file is a guarded passage, never the user own words; a code holds its file', async () => {
+  test('on: each file is a guarded passage, never the user own words; login examples are included', async () => {
     await emptyMemory();
     writeMailStore(home, MAILS);
     await (await memory()).setSetting('access', access(true, true));
@@ -136,16 +136,16 @@ describe('Read attachments, its own yes under Mail', () => {
       [
         'Attachment to mail from Kestrel Garage: quote.pdf (Your service quote)',
         'Attachment to mail from Wynn Brack: allotment.pdf (Plans)',
+        'Attachment to mail from Wynn Brack: login.pdf (Plans)',
         'Attachment to mail to Wynn Brack: seats.pdf (Seating)'
       ],
-      'the code file and the picture are not kept'
+      'only the picture is excluded'
     );
     assert.match(files[0].text, /212 pounds, ready Thursday/);
     assert.equal(files[0].from_me, false);
     assert.equal(files[0].who, 'Kestrel Garage');
-    assert.equal(files[2].from_me, null, 'a file on mail the user sent is still not their words');
-    assert.ok(!files.some((p) => /552901/.test(p.text)));
-    assert.ok(!JSON.stringify(await logged()).includes('552901'), 'the code file is never logged');
+    assert.equal(files[3].from_me, null, 'a file on mail the user sent is still not their words');
+    assert.ok(files.some((p) => /552901/.test(p.text)));
     // The files' text leaves no trace in the mails' own events.
     const mails = (await logged()).filter((e) => e.kind === 'message');
     assert.ok(!JSON.stringify(mails).includes('brake pads'));

@@ -151,17 +151,16 @@ describe('Mail with its own yes', () => {
     assert.equal(liveTools(access(false))?.mail, undefined, 'no search_mail while off');
   });
 
-  test('on: each mail is a passage, guarded; a code is never kept; sent mail is the user own', async () => {
+  test('on: each mail is a passage, guarded; codes are included; sent mail is the user own', async () => {
     await (await memory()).setSetting('access', access(true));
     const r = await readSource(mailSource, { now: NOW, processors: PROCESSORS });
     assert.equal(r.phase, 'done');
     const rows = await passages();
     assert.deepEqual(
       rows.map((p) => p.id),
-      ['msg:mail:1', 'msg:mail:3', 'msg:mail:4'],
-      'the sign-in code mail is not kept'
+      ['msg:mail:1', 'msg:mail:2', 'msg:mail:3', 'msg:mail:4']
     );
-    const [course, news, sent] = rows;
+    const [course, , news, sent] = rows;
     assert.equal(course.title, 'Mail from Tomas Reed: Ceramics week 4: homework');
     assert.match(course.text, /due on the twelfth/);
     assert.equal(course.who, 'Tomas Reed');

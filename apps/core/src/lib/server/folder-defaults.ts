@@ -8,7 +8,6 @@ import { memory, type Tx } from '@uuli/memory';
 import type { CheckoutSetup, FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
-import { developerSensitive, sensitiveInput } from './direct-input.ts';
 import { addable } from './live/write-scope.ts';
 
 export const folderKey = (id: string) => 'folder-defaults:' + id;
@@ -151,8 +150,7 @@ export function validCheckoutSetup(setup: CheckoutSetup) {
     (setup.command === undefined ||
       (typeof setup.command === 'string' &&
         setup.command.length <= 1000 &&
-        !/\p{Cc}/u.test(setup.command) &&
-        !sensitiveInput(setup.command))) &&
+        !/\p{Cc}/u.test(setup.command))) &&
     Object.keys(setup).every((k) =>
       ['command', 'links', 'docs', 'cargoTarget', 'identity'].includes(k)
     )
@@ -250,18 +248,16 @@ export async function checkDefaults(
       error(400, 'Choose Persistent in a chat.');
   }
   if (project !== undefined) {
-    const sensitive = approvingDeveloper || developer ? developerSensitive : sensitiveInput;
     if (
       typeof project !== 'string' ||
       project.length > 4096 ||
       (!isAbsolute(project) && !project.startsWith('~/')) ||
-      /\p{Cc}/u.test(project) ||
-      sensitive(project)
+      /\p{Cc}/u.test(project)
     )
       error(400);
     const access = await (await memory()).getSetting<AccessChoice>('access');
     const result = addable(project, access);
-    if (!result.ok || sensitive(result.shown) || /\p{Cc}/u.test(result.shown)) error(400);
+    if (!result.ok || /\p{Cc}/u.test(result.shown)) error(400);
     defaults.project = result.shown;
     if (
       developer &&
@@ -286,13 +282,6 @@ export async function checkDefaults(
       )
         defaults.developer = developer;
     }
-    if (
-      developer &&
-      !defaults.developer &&
-      !approvingDeveloper &&
-      sensitiveInput(project, result.shown)
-    )
-      error(400);
   }
   if (checkoutSetup !== undefined) {
     if (!folder || !defaults.project || !validCheckoutSetup(checkoutSetup)) error(400);

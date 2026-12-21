@@ -98,12 +98,10 @@ describe('search_history', () => {
     assert.equal(search?.passage?.passage, 'seized cotter pin');
     assert.equal(search?.mine, true);
     assert.ok(!said.some((s) => /google\.com/.test(s)));
-    // An address keeps no session key; a profile is never listed.
     assert.ok(
-      said.some((s) => /parts\.example\/cotter-pins\?size=9mm/.test(s)),
+      said.some((s) => /parts\.example\/cotter-pins\?session=.*&size=9mm/.test(s)),
       said.join('\n')
     );
-    assert.ok(!said.some((s) => /9f8e7d6c5b4a/.test(s)));
     assert.ok(!said.some((s) => /wendell/i.test(s)));
     // Newest first.
     assert.ok(r.lines[0].at! > r.lines.at(-1)!.at!);

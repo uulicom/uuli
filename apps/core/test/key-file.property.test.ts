@@ -25,10 +25,6 @@ const KEY_NAMES = [
   'id_rsa',
   'id_ed25519.pub',
   'prod.env.local',
-  'github-recovery-codes.txt',
-  'Backup Codes.pdf',
-  'aws_credentials.csv',
-  'passwords.xlsx',
   'tiny.key'
 ];
 

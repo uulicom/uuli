@@ -177,21 +177,6 @@ test('who a rule keeps a topic from', () => {
   assert.equal(keptFrom(named, { to: 'someone', who: 'Femi' }), false);
 });
 
-test('a held secret leaves as a stand-in, is set aside from the held count, and the AI is told how to use it', async () => {
-  const gate = await openGate('chat');
-  const real = 'Side gate code 2580 for the plumber';
-  const said = await gate.standIn({ text: real }, { kind: 'note', real });
-  assert.match(said ?? '', /^\[private note P1-[A-Z0-9]{4}\]$/);
-  assert.equal(await gate.standIn({ text: 'Pick up the dry cleaning' }, { kind: 'note' }), null);
-  assert.deepEqual(gate.heldSaid(), []);
-  assert.equal(gate.withheld()[0]?.count, 1, 'the ledger still counts it');
-  const sealed = await gate.seal({ system: ['Rules.'], prompt: [said!] });
-  assert.ok(sealed.system.text.includes(STAND_IN_RULE));
-  assert.ok(!/2580/.test(sealed.prompt.text));
-  const token = gate.standIns.all()[0].token;
-  assert.equal(gate.swap(`Yes: ${token}.`, OWN), `Yes: ${real}.`);
-});
-
 test('a rule kept from work leaves the own chat whole, and a draft for work says what it was written around', async () => {
   await rule("my nan's eye surgery", { groups: ['work'] });
   await calendar([

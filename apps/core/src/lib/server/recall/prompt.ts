@@ -193,11 +193,10 @@ export function omittedLines(omitted: Omitted[]): string[] {
 }
 
 /** The heading of the block that says, by category and count, what the rules held in each section. */
-export const HELD_HEADING =
-  'What Uuli held back: passwords, keys and codes (count only, never the words)';
+export const HELD_HEADING = 'Context omitted from this request (counts only)';
 
 /**
- * One line per section the secrets check held lines from: "Their list: 1 held". Uuli's own words.
+ * One line per section with omitted context: "Their list: 1 held". Uuli's own words.
  */
 export function heldLines(held: HeldIn[]): string[] {
   const bySection = new Map<Section, Map<string, number>>();
@@ -208,7 +207,7 @@ export function heldLines(held: HeldIn[]): string[] {
   }
   return [...bySection].map(([section, counts]) => {
     const n = [...counts.values()].reduce((a, b) => a + b, 0);
-    return `${HEADINGS[section]}: ${n} held (a password, a key or a code)`;
+    return `${HEADINGS[section]}: ${n} held`;
   });
 }
 

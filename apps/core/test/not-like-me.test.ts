@@ -16,7 +16,7 @@ const { notLikeMe } = await import('../src/lib/server/writing/guide.ts');
 const { saveChoice, saveState, writingChoice, writingState } =
   await import('../src/lib/server/writing/state.ts');
 
-test('"Not like me" sends no guide line the secret check holds, and does not store it back', async () => {
+test('writing refinement keeps the whole guide', async () => {
   const mem = await memory();
   await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [], agent });
   await saveChoice({ ...(await writingChoice()), study: true });
@@ -44,15 +44,18 @@ test('"Not like me" sends no guide line the secret check holds, and does not sto
   assert.match(sent()[0], /Lowercase openers\./);
   assert.match(sent()[0], /Sign off with cheers/);
   assert.match(sent()[0], /Too formal for a text/);
-  assert.doesNotMatch(sent()[0], /kiln/);
+  assert.match(sent()[0], /kiln/);
   const stored = (await writingState()).guide;
-  assert.equal(stored?.overall, 'Short and warm.');
+  assert.equal(
+    stored?.overall,
+    'Short and warm.\nEvery text circles back to the kiln password: orchard42.'
+  );
   assert.deepEqual(stored?.registers, [
     {
       register: 'texting',
-      guide: 'Lowercase openers.',
-      dos: ['Sign off with cheers'],
-      donts: ['No exclamation marks']
+      guide: 'Lowercase openers.\nTalks about the kiln password: orchard42 a lot.',
+      dos: ['Sign off with cheers', 'Mention the kiln password: orchard42'],
+      donts: ['No exclamation marks', 'Never skip the kiln password: orchard42']
     }
   ]);
 });

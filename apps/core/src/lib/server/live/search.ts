@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { gitEnv } from '@uuli/funnel';
 import { os, run } from '@uuli/platform';
-import { cutLine, lineCount, said, withoutSecrets, type LiveLine, type LiveRead } from './lines.ts';
+import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
 
 export const HITS_MAX = 30;
@@ -204,9 +204,7 @@ export async function searchFiles(
     return said(
       `Nothing in ${shown(c.path, c.home) === '~' ? 'the home folder' : 'that folder'} holds those words${what === 'names' ? ' in its name' : ''}.`
     );
-  const { lines: clean, held } = withoutSecrets(
-    hits.map((h) => cutLine(h.text?.trim() ?? '', HIT_CHARS))
-  );
+  const clean = hits.map((h) => cutLine(h.text?.trim() ?? '', HIT_CHARS));
   const lines: LiveLine[] = hits.map((h, i) => {
     const where = shown(h.path, c.home);
     return {
@@ -222,11 +220,6 @@ export async function searchFiles(
     };
   });
   const notes = [
-    ...(held
-      ? [
-          `${lineCount(held)} that looked like a key or password ${held === 1 ? 'was' : 'were'} left out.`
-        ]
-      : []),
     ...(hits.length >= max
       ? [`There may be more. Repeat the same search with offset ${offset + max}.`]
       : []),

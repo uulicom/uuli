@@ -9,7 +9,6 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { cleanPrompt, notTyped } from '../scanners/prompts.ts';
-import { looksSecret } from '../util/secrets.ts';
 
 /** The most of a typed line handed on. What is kept is cut again, shorter, by the caller. */
 export const SAID_CHARS = 1_000;
@@ -94,7 +93,6 @@ export type Own = { ok: true; text: string } | { ok: false; why: 'empty' | 'past
  * command output) and fenced code taken out, then a long remainder treated as pasted.
  */
 export function ownText(raw: string): Own {
-  if (looksSecret(raw)) return { ok: false, why: 'secret' };
   const plain = raw.replace(BLOCK, ' ').replace(FENCE, ' ');
   if (plain.split('\n').filter((l) => l.trim()).length > PASTED_LINES)
     return { ok: false, why: 'pasted' };

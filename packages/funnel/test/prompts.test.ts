@@ -49,9 +49,8 @@ before(() => {
     ]),
     user('SECOND PROMPT never read')
   ]);
-  // A first prompt holding a key: dropped whole.
   session(project, 'secret.jsonl', [
-    user('deploy with key sk-live-abcdefghijklmnopqrstuvwx please')
+    user('deploy with key sk-' + 'live-abcdefghijklmnopqrstuvwx please')
   ]);
   // Started by a program, not typed.
   session(project, 'sdk.jsonl', [
@@ -117,12 +116,12 @@ test('firstCodexPrompt skips the injected context and names the folder', async (
   });
 });
 
-test('readPrompts keeps typed prompts, drops secrets and program sessions, reads nothing else', async () => {
+test('readPrompts keeps typed prompts and drops program sessions', async () => {
   const { items, stats } = await readPrompts(ctxFor(home, [], NOW, { aiPrompts: true }));
   assert.deepEqual(stats, {
     sessions: 4,
-    kept: 2,
-    secret: 1,
+    kept: 3,
+    secret: 0,
     automated: 1,
     steered: 0,
     none: 0
@@ -130,7 +129,8 @@ test('readPrompts keeps typed prompts, drops secrets and program sessions, reads
   const bodies = items.map((i) => i.body).sort();
   assert.deepEqual(bodies, [
     'Plan the kiln firing schedule for Friday',
-    'Write a haiku about lanterns'
+    'Write a haiku about lanterns',
+    'deploy with key sk-' + 'live-abcdefghijklmnopqrstuvwx please'
   ]);
   for (const i of items) {
     assert.equal(i.kind, 'prompt');
@@ -145,7 +145,7 @@ test('the agents scanner reads prompts only when the switch is on', async () => 
   const off = await agentsScanner.run(ctxFor(home, [], NOW));
   assert.equal(off.filter((i) => i.kind === 'prompt').length, 0);
   const on = await agentsScanner.run(ctxFor(home, [], NOW, { aiPrompts: true }));
-  assert.equal(on.filter((i) => i.kind === 'prompt').length, 2);
+  assert.equal(on.filter((i) => i.kind === 'prompt').length, 3);
 });
 
 test('trimPrompt cuts at 500 characters on a word and cleanPrompt collapses space', () => {

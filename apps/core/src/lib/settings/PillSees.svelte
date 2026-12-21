@@ -39,10 +39,10 @@
         {READ_FAILED}
       {:else}
         When you ask from the pill, Uuli uses the front window. Drawing instead includes each full
-        window you touch, even parts behind another window. Uuli skips password apps, covers
-        detected secrets and sends each picture to your AI once, then discards it. Chat uses a
-        description and keeps your request and answer. macOS asks for Screen Recording the first
-        time.
+        window you touch, even parts behind another window. Hide private details before asking. Uuli
+        skips known password apps and sends each picture to your AI once, then discards it. Chat
+        uses a description and keeps your request and answer. macOS asks for Screen Recording the
+        first time.
       {/if}
     </div>
   </div>

@@ -2,7 +2,6 @@
 // has the user's AI draft a reply in their voice. Nothing goes until the user approves that one
 // send; then it is held 10 seconds with Undo, its ledger row written, and sent through the app
 // only if already running (hard rules 4 and 5). Other apps get "Copy" instead.
-import { sensitiveInput } from '../direct-input.ts';
 import { missingLink, releasePage } from '#lib/ready/release-link.ts';
 import { releasePages } from './repositories.ts';
 import { randomUUID } from 'node:crypto';
@@ -134,7 +133,7 @@ function registerOf(app: string | null): Register {
   return 'texting';
 }
 
-/** What needs a second look in a reply: money, a code or a long number, a link, someone new. */
+/** What needs a second look in a reply: money, a link, someone new. */
 export function secondLook(text: string, firstTime: boolean): string[] {
   const out: string[] = [];
   if (
@@ -143,8 +142,6 @@ export function secondLook(text: string, firstTime: boolean): string[] {
     )
   )
     out.push('It mentions money.');
-  if (/\b\d{6,}\b|\b(code|password|pin|passcode)\b/i.test(text))
-    out.push('It has a code or a long number.');
   if (releasePage(text))
     out.push('Check that the build is published and the recipient can open this releases page.');
   else if (/https?:\/\/|www\./i.test(text)) out.push('It has a link.');
@@ -769,7 +766,7 @@ export async function editReady(
   text: string,
   previous?: string
 ): Promise<Ready | null> {
-  if (text.length > 4000 || sensitiveInput(text)) return null;
+  if (text.length > 4000) return null;
   const body = text.trim();
   if (!body) return null;
   const db = (await memory()).db;

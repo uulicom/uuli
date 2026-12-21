@@ -106,15 +106,13 @@
     } catch (e) {
       if (controller.signal.aborted) return;
       failure =
-        e instanceof Refused && e.status === 422
-          ? 'Remove sensitive information from the prompt and try again.'
-          : e instanceof Refused && e.status === 413
-            ? 'A message is too large for this model. Try one with a larger context window.'
-            : e instanceof Refused && e.status === 403
-              ? 'Compaction needs an AI with access to this conversation.'
-              : e instanceof Refused && e.status === 409
-                ? 'The chat changed. Reopen this dialog and try again.'
-                : 'Couldn’t compact this chat. Try again.';
+        e instanceof Refused && e.status === 413
+          ? 'A message is too large for this model. Try one with a larger context window.'
+          : e instanceof Refused && e.status === 403
+            ? 'Compaction needs an AI with access to this conversation.'
+            : e instanceof Refused && e.status === 409
+              ? 'The chat changed. Reopen this dialog and try again.'
+              : 'Couldn’t compact this chat. Try again.';
     } finally {
       request = undefined;
       await tick();

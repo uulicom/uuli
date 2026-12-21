@@ -97,17 +97,14 @@ test('an answer holds the pill open until it is put in, copied or left behind', 
   assert.equal(staysOpen({ ...idle, asking: true, settled: true }), true);
 });
 
-test('walkthrough screens narration per step and as a whole', () => {
+test('walkthrough preserves narration within the speech budget', () => {
   const line = (speech: string) => ({ speech, marks: [] });
-  const split = walkthrough([line('private'), line('data')], [], (s) => s.includes('private data'));
-  assert.equal(split.speech, '');
-  assert.ok(split.steps.every((s) => !s.speech));
-  const bounded = walkthrough(
-    [null, line('secret'), line('x'.repeat(1001)), line('OK')],
-    [],
-    (s) => s === 'secret'
-  );
-  assert.deepEqual(bounded.steps, [{ speech: 'OK', through: 0 }]);
+  assert.equal(walkthrough([line('private'), line('data')], []).speech, 'private data');
+  const bounded = walkthrough([null, line('secret'), line('x'.repeat(1001)), line('OK')], []);
+  assert.deepEqual(bounded.steps, [
+    { speech: 'secret', through: 0 },
+    { speech: 'OK', through: 0 }
+  ]);
 });
 
 test('a translated vector keeps its relative path and captured dimensions', () => {

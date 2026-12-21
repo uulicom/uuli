@@ -62,8 +62,6 @@ export interface FindAnswer {
    * private chat is one of them: the box shows its neutral title and that line.
    */
   chats?: { id: string; snippet?: string }[];
-  /** How many hits the user's rules or the secret check kept off the screen. Counts only. */
-  held: { rules: number; secrets: number };
   /** How long the search took on the server, in milliseconds. */
   ms: number;
 }

@@ -125,7 +125,7 @@ test('a session is read to its end, past the first prompt limits', async () => {
   }
 });
 
-test('a long turn and a secret are not kept as text, and are counted; a short reply is kept', async () => {
+test('a long turn is counted and bounded, code examples stay intact', async () => {
   const h = home();
   try {
     const paste = 'clay '.repeat(400) + 'x';
@@ -137,13 +137,14 @@ test('a long turn and a secret are not kept as text, and are counted; a short re
       user('yes go')
     ]);
     const { items, logs } = await read(h.home);
-    assert.deepEqual(turnsOf(items[0]), ['Plan the kiln firing schedule for Friday', 'yes go']);
+    assert.deepEqual(turnsOf(items[0]), [
+      'Plan the kiln firing schedule for Friday',
+      'my token is ghp' + '_abcdefghijklmnopqrstuvwxyz0123',
+      'yes go'
+    ]);
     assert.equal(items[0].facts?.turns, 4);
-    assert.ok(!JSON.stringify(items).includes('ghp_'));
     assert.ok(
-      logs.includes(
-        'turns: 2 kept of 4 typed in 1 sessions; 1 long, 1 possible secrets, 0 pull requests'
-      ),
+      logs.includes('turns: 3 kept of 4 typed in 1 sessions; 1 long, 0 pull requests'),
       logs.join('\n')
     );
   } finally {

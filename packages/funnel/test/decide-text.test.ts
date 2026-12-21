@@ -17,24 +17,11 @@ const message = (text: string): RawItem => ({
 test('text is guarded the way a fake item was', () => {
   const text = 'the wifi password is taped under the router';
   const decision = decideText({ text }, BUILTIN_GUARDRAILS);
-  assert.deepEqual(decision, {
-    action: 'hide',
-    category: 'credentials',
-    guardrailId: 'builtin:credentials'
-  });
+  assert.deepEqual(decision, { action: 'keep' });
   assert.deepEqual(decision, decide(message(text), BUILTIN_GUARDRAILS));
 
   const rules = [...BUILTIN_GUARDRAILS, ...rulesFor('scan', [])];
-  assert.equal(decideText({ text: 'notes', handles: ['Vault passwords'] }, rules).action, 'drop');
-});
-
-test('a never-store match drops text even after a never-say match', () => {
-  const rules = [...BUILTIN_GUARDRAILS, ...rulesFor('scan', [])];
-  assert.deepEqual(decideText({ text: 'my api key is in the notes' }, rules), {
-    action: 'drop',
-    category: 'credentials',
-    guardrailId: 'builtin:credentials'
-  });
+  assert.equal(decideText({ text: 'notes', handles: ['Vault passwords'] }, rules).action, 'keep');
 });
 
 test('text no rule matches is kept', () => {

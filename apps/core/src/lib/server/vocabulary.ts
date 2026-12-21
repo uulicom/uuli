@@ -1,5 +1,4 @@
 import { memory } from '@uuli/memory';
-import { sensitiveInput } from './direct-input.ts';
 
 export type Spelling = { write: string; heard: string[] };
 type OldSpelling = { write: string; heard: string };
@@ -58,8 +57,6 @@ export async function saveVocabulary(
       const word = clean(value);
       if (!word || !/[\p{L}\p{N}]/u.test(word))
         return { error: 'Use a word or phrase of up to 100 characters on one line in each field.' };
-      if (sensitiveInput(write, word))
-        return { error: 'Leave secrets and access codes out of your vocabulary.' };
       const match = word.toLowerCase();
       const existing = spellings.get(match);
       if (existing && existing !== write)

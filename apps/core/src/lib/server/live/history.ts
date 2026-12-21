@@ -185,10 +185,6 @@ async function historyFiles(home: string): Promise<HistoryFile[]> {
 const HELD_WORDS: Record<Extract<HistoryRow, { kind: 'held' }>['why'], [string, string]> = {
   profile: ['profile', 'profiles'],
   private: ['message, mail or meeting page', 'message, mail or meeting pages'],
-  'sign-in': [
-    'page with a key or sign-in code in its title',
-    'pages with a key or sign-in code in their titles'
-  ],
   untitled: ['page with no title of its own', 'pages with no title of their own']
 };
 

@@ -56,15 +56,14 @@ export const builders: Partial<Record<Exit, Builder>> = { make };
 
 const TAG = /<(their_words_[0-9a-f]{24})>/g;
 
-test('Make tells its AI what was held, by count only', async () => {
+test('Make includes titles with codes', async () => {
   await seedArtists([HELD, FINE]);
   const { input, system } = await draft('playlist', 'Songs for the allotment');
   assert.match(input, /The garden fence needs paint \(11\)/);
-  assert.doesNotMatch(input, /2580/);
-  assert.ok(system.endsWith(HELD_LINE), 'the held line closes the system text');
-  assert.match(system, /Uuli held back one line here\./);
+  assert.match(input, /2580/);
+  assert.ok(!system.endsWith(HELD_LINE));
   assert.doesNotMatch(system, /2580/);
-  assert.deepEqual((await makeRow()).withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual((await makeRow()).withheld, []);
 });
 
 test('Make fences the message being replied to with one tag for the call', async () => {
@@ -85,11 +84,11 @@ test('Make holds a message being replied to that is aimed at the AI, and counts 
   assert.deepEqual((await makeRow()).withheld, [{ category: AIMED_AT_AI, count: 1 }]);
 });
 
-test('Make holds a message being replied to that holds a secret, and counts it', async () => {
+test('Make can reply to a message containing a code', async () => {
   const { input } = await draft('reply', 'Thanks, will do', HELD);
-  assert.doesNotMatch(input, /2580/);
+  assert.match(input, /2580/);
   assert.match(input, /What they want to say, in short: Thanks, will do/);
-  assert.deepEqual((await makeRow()).withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual((await makeRow()).withheld, []);
 });
 
 // A made-up Photos library in the runner's home, which the People page reads.
@@ -110,7 +109,7 @@ execFileSync('/usr/bin/sqlite3', [
    insert into ZDETECTEDFACE values (1, 1), (2, 2);`
 ]);
 
-test("the people's lines pass the exit's gate, which counts the note it holds", async (t) => {
+test('people notes include codes', async (t) => {
   const before = await peopleSettings();
   t.after(() => savePeopleSettings(before));
   await savePeopleSettings({
@@ -122,7 +121,8 @@ test("the people's lines pass the exit's gate, which counts the note it holds", 
   });
   const gate = await openGate('make');
   assert.deepEqual(await sphereLines(gate), [
-    `- your colleague: in 1 of your photos, 2025 to 2025. ${FINE}`
+    `- your colleague: in 1 of your photos, 2025 to 2025. ${FINE}`,
+    `- your friend: in 1 of your photos, 2025 to 2025. ${HELD}`
   ]);
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(gate.withheld(), []);
 });

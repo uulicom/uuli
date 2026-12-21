@@ -1,11 +1,9 @@
 // Messages as passages (docs/decisions/2026-12-01_uuli-keeps-the-full-text.md): the
 // text of each message and chat alert the door let in is kept, with who said it, the conversation
 // and the app, before the log takes the text out. Only while Messages is on; a mail
-// (docs/decisions/2026-12-07_uuli-reads-mail-with-a-yes.md) only while Mail is on. A message is judged
-// again with the rules as they are now: a secret, a one-time code or anything a never-store rule
-// names is not kept.
+// Mail passages also require Mail access.
 import type { AccessChoice } from '@uuli/contract';
-import { looksLikeOneTimeCode, looksSecret } from '@uuli/funnel';
+
 import { memory, type LoggedEvent, type PassageInput } from '@uuli/memory';
 import { judge } from '../core/door.ts';
 import type { Msg } from '@uuli/funnel';
@@ -24,7 +22,6 @@ export async function messagePassage(e: LoggedEvent): Promise<PassageInput | nul
   // A mail's subject and attachment names are stored with it, so they are judged with its text.
   const extra = [m.subject, ...(m.attachments ?? [])].filter(Boolean).join('\n');
   const checked = extra ? `${extra}\n${text}` : text;
-  if (looksSecret(checked) || looksLikeOneTimeCode(checked)) return null;
   const d = await judge({ runs: 'live' }, { text: checked });
   if (d.action === 'drop') return null;
   const mail = m.app === 'Mail';

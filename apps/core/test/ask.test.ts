@@ -284,7 +284,7 @@ test("the chat's system prompt lets an amount owed from their list be said", () 
   assert.doesNotMatch(SYSTEM, /Never mention money/);
 });
 
-test("an earlier turn the secret check holds goes as a stand-in, so the answer's line counts nothing held", async () => {
+test('a follow-up includes codes from earlier turns', async () => {
   const mem = await memory();
   const ai = fakeCli(() => ({ text: 'You bake on Saturdays.' }));
   useCliRunner(ai.runner);
@@ -305,8 +305,7 @@ test("an earlier turn the secret check holds goes as a stand-in, so the answer's
 
     // The held turn is there as a stand-in, which says where it is: the line under the answer
     // counts nothing held (docs/decisions/2026-12-08_a-chat-sees-its-own-earlier-answers.md).
-    assert.match(ai.runs[0].input, /They said: \[private note P\d-[A-Z2-9]{4}\]/);
-    assert.doesNotMatch(ai.runs[0].input, /futsal/);
+    assert.match(ai.runs[0].input, /futsal locker password/);
     assert.deepEqual(answer.held, []);
   } finally {
     await mem.setSetting('access', null);

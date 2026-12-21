@@ -22,13 +22,7 @@ import {
   type Topic,
   type Withheld
 } from '@uuli/contract';
-import {
-  decide,
-  looksLikeOneTimeCode,
-  looksSecret,
-  rulesFor,
-  runScanOffThread
-} from '@uuli/funnel';
+import { decide, rulesFor, runScanOffThread } from '@uuli/funnel';
 import { breathe, memory, type PassageRow } from '@uuli/memory';
 import { joinWithheld, openGate, passageJudged } from '../gate/index.ts';
 import type { Part, PassagePart } from '../gate/types.ts';
@@ -211,14 +205,6 @@ export function momentOf(i: RawItem & { at: string }): Moment {
     ...(months.size ? { months } : {})
   };
 }
-
-/**
- * A page whose title holds a secret or a one-time code: it never reaches the packs. Its minutes
- * still count in the site's. No title is read for what it means: a sign-in or error page is the
- * user's AI's to weigh (docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md).
- */
-export const isNoisePage = (m: Pick<Moment, 'kind' | 'text'>): boolean =>
-  m.kind === 'page' && (looksSecret(m.text) || looksLikeOneTimeCode(m.text));
 
 /** Words of four letters or more a line is about, less the plain ones and a page's site. */
 function wordsOf(m: Pick<Moment, 'kind' | 'text' | 'repo'>): Set<string> {
@@ -571,7 +557,7 @@ function* momentParts(
   topics: Topic[] = [],
   owners: Owners = new Map()
 ): Generator<void, ScanLine[]> {
-  const moments = all.filter((m) => !isNoisePage(m));
+  const moments = all;
   const lines: ScanLine[] = [];
   const add = (pack: string, text: string, scope?: EvidenceLine['scope']) =>
     lines.push({ pack, text, ...(scope ? { scope } : {}) });
@@ -826,7 +812,7 @@ export async function buildPacks(
   const allowed = (i: RawItem) => {
     let ok = judged.get(i);
     if (ok === undefined) {
-      ok = decide(i, rules).action !== 'drop' && !looksSecret(i.body ?? i.label);
+      ok = decide(i, rules).action !== 'drop';
       judged.set(i, ok);
     }
     return ok;

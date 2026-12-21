@@ -3110,7 +3110,7 @@
             </p>
             <p class="text-small text-content-secondary">
               Uuli uses the front window unless you draw. Drawing includes each full window you
-              touch, even parts behind another window. Uuli covers detected secrets, sends each
+              touch, even parts behind another window. Hide private details first. Uuli sends each
               picture to your AI once, then discards it. Screen answers stay here until you continue
               in chat. Tasks that need tools use a chat.
             </p>

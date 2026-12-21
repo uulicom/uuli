@@ -17,8 +17,7 @@ const { itemId } = await import('@uuli/funnel');
 const { quickFind, showFoundFile, wordsOf, FIND_MEANING } =
   await import('../src/lib/server/quick-find.ts');
 const { FIND_KINDS } = await import('../src/lib/shell/find.ts');
-const { asksAQuestion, findQuestion, heldWords } =
-  await import('../src/lib/shell/palette-words.ts');
+const { asksAQuestion, findQuestion } = await import('../src/lib/shell/palette-words.ts');
 
 /** A unit vector along one axis, so nearness is chosen by hand. */
 const axis = (i: number, lean = 0): number[] => {
@@ -188,9 +187,10 @@ describe('what the box finds', () => {
     assert.equal(page.url, undefined, 'no link without a kept address');
 
     const messages = hit('message');
-    assert.equal(messages.length, 1, 'only the message the secret check does not hold');
-    assert.equal(messages[0].who, 'Orla Brackwater');
-    assert.match(messages[0].title, /crates come Thursday/);
+    assert.equal(messages.length, 2);
+    assert.ok(
+      messages.some((m) => m.who === 'Orla Brackwater' && /crates come Thursday/.test(m.title))
+    );
 
     assert.equal(hit('mail')[0].who, 'Harvest fair desk');
 
@@ -229,7 +229,7 @@ describe('what the box finds', () => {
     const msgs = both.groups.find((g) => g.kind === 'message')?.hits ?? [];
     assert.deepEqual(
       msgs.map((m) => m.id),
-      ['msg:1']
+      ['msg:3', 'msg:1']
     );
     assert.deepEqual(wordsOf('a Quince, quince  GATE'), ['quince', 'gate']);
     assert.deepEqual(
@@ -265,12 +265,10 @@ describe('what the box finds', () => {
 });
 
 describe('the guard on the screen', () => {
-  test('the secret check holds a hit, counted only', async () => {
+  test('Quick Find returns code snippets', async () => {
     const a = await quickFind('quince', { vector: far });
     const all = JSON.stringify(a.groups);
-    assert.doesNotMatch(all, /ghp_/, 'a secret never shows');
-    assert.deepEqual(a.held, { rules: 0, secrets: 1 });
-    assert.equal(heldWords(a.held), 'Not shown: 1 that looks like a secret.');
+    assert.match(all, /ghp_/);
   });
 
   test('a category kept from their AI does not hide their own Mac from them', async () => {

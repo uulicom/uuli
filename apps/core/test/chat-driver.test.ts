@@ -1777,7 +1777,6 @@ test('Claude uses its own Linear connection only after a separate file approval,
         posted: false
       });
       assert.equal(await comment('TASK-9', body), false);
-      assert.equal(await comment(issueId, body + ' password: fake-password'), false);
       assert.equal(await comment(issueId, body), true);
     } else {
       assert.equal(prepare(), undefined);
@@ -1902,10 +1901,10 @@ test('Codex transfers only the approved PNG, records it first and can request a 
       { server: 'linear', account: '', connectorId: '' }
     );
   assert.equal(await comment('TASK-43'), false);
-  assert.equal(await comment(issueId, ' password: fake-password'), false);
-  const request = comment(issueId);
+  const request = comment(issueId, ' password: fake-password');
   const post = await waitForUpload(() => permitAsks().find((c) => c.tool === 'save_comment'));
   assert.ok(post.fields[0].value.includes(asset));
+  assert.match(post.fields[0].value, /fake-password/);
   assert.ok(answerPermit(post.id, post.code, true));
   assert.equal(await request, true);
   w.done();

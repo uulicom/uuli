@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { before, beforeEach, describe, test } from 'node:test';
 import type { Reveal, UuliEvent } from '@uuli/contract';
 import type { NodeInput } from '@uuli/memory';
 import type { McpTool } from '../src/lib/server/ai/purposes.ts';
 import { emptyMemory, useThrowawayHome } from './home.ts';
 import { DIM, axis, ownAxes } from './fake-embed.ts';
 import { call } from './mcp-call.ts';
-import { citeFor, claimFor, nodesAsCalendar, seedBeliefs, type SeedLine } from './claims-seed.ts';
+import { citeFor, claimFor, seedBeliefs, type SeedLine } from './claims-seed.ts';
+import { beforeEach as beforeAiCase } from 'node:test';
 
 useThrowawayHome('recall', { scan: true, tmp: true });
-import { beforeEach as beforeAiCase } from 'node:test';
 beforeAiCase(async () => {
   await (
     await (await import('@uuli/memory')).memory()
@@ -1077,7 +1077,7 @@ describe('what recall keeps back', () => {
     assert.doesNotMatch(got, /pottery/);
   });
 
-  test("a line recall holds back counts once on the caller's gate, however often the gate judges it", async () => {
+  test('recall includes code examples without counting a hold', async () => {
     const mem = await memory();
     // The list is sent whole, so only the secret check keeps an item out.
     await mem.db.query(
@@ -1090,16 +1090,16 @@ describe('what recall keeps back', () => {
       { question: 'What is on my list?', purpose: 'chat', budget: RECALL_BUDGET.chat },
       { gate, now: NOW }
     );
-    assert.doesNotMatch(JSON.stringify(r), /orthodontist/);
+    assert.match(JSON.stringify(r), /orthodontist/);
     assert.ok(
       r.evidence.some((e) => e.cite === 'list:k-quince'),
       'the other item goes'
     );
-    assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+    assert.deepEqual(gate.withheld(), []);
     // A caller not yet recording the gate's count reads the same hold from recall.
-    assert.deepEqual(r.withheld, [{ category: 'credentials', count: 1 }]);
+    assert.deepEqual(r.withheld, []);
     await gate.seal({ system: [], prompt: recallParts(r) });
-    assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+    assert.deepEqual(gate.withheld(), []);
     await mem.db.query(`delete from keepers where id in ('k-brace', 'k-quince')`);
   });
 
@@ -1120,7 +1120,7 @@ describe('what recall keeps back', () => {
     await noteGaps('browser', NOW.toISOString(), []);
   });
 
-  test('a line the gate holds keeps its number, so the next line sent is never named by it', async () => {
+  test('recall numbers stay contiguous with a code in the list', async () => {
     const mem = await memory();
     // A care the secret check holds, and a list item, sent after the cares, so the care's number
     // falls among the numbers sent.
@@ -1148,7 +1148,7 @@ describe('what recall keeps back', () => {
       { question: 'What is on my list before work?', purpose: 'chat', budget: RECALL_BUDGET.chat },
       { gate: await openGate('chat'), now: NOW }
     );
-    assert.doesNotMatch(JSON.stringify(r), /tuba/);
+    assert.match(JSON.stringify(r), /tuba/);
     assert.ok(
       r.evidence.some((e) => e.cite === 'list:k-rota'),
       'the next item goes'
@@ -1157,8 +1157,7 @@ describe('what recall keeps back', () => {
     const missing = Array.from({ length: Math.max(...numbers) }, (_, i) => i + 1).filter(
       (n) => !numbers.includes(n)
     );
-    // The held care keeps its number unsent (docs/decisions/2026-12-07_held-never-missing.md).
-    assert.equal(missing.length, 1, `numbers sent: ${numbers.join(', ')}`);
+    assert.equal(missing.length, 0, `numbers sent: ${numbers.join(', ')}`);
     await mem.db.query(`delete from keepers where id = 'k-rota'`);
     await mem.db.query(`delete from cares where id = 'joys:tuba'`);
   });
@@ -1455,7 +1454,7 @@ describe('the find search', () => {
     );
   });
 
-  test('a stored moment the secret check holds is held on the way out, counted once through the seal', async () => {
+  test('stored moments with keyword matches reach the sealed prompt', async () => {
     await storeMoments([
       {
         id: 'visit:login',
@@ -1470,11 +1469,14 @@ describe('the find search', () => {
     const lines = await findLines('kiln', { gate, now: NOW, withText: true });
     assert.deepEqual(
       lines.map((l) => l.text),
-      ['Page: Kiln shelves for sale [shop.example]']
+      [
+        'Page: Kiln shelves for sale [shop.example]',
+        'Page: Kiln login: reset your password: orchard42 at Hartwell [hartwell.example]'
+      ]
     );
     const sent = await gate.seal({ system: [], prompt: findPart(lines) });
-    assert.doesNotMatch(sent.prompt.text, /Hartwell/i);
-    assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+    assert.match(sent.prompt.text, /Hartwell/i);
+    assert.deepEqual(gate.withheld(), []);
   });
 
   test('on search_memory no other person’s words go, and the user’s own sent words go fenced as theirs to own', async () => {

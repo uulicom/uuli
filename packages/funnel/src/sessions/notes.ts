@@ -8,7 +8,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { list, statOrNull } from '../util/fs.ts';
-import { looksSecret } from '../util/secrets.ts';
 
 /** A notes file larger than this is not read. */
 export const NOTE_FILE_BYTES = 256 * 1024;
@@ -47,10 +46,6 @@ export function notePassages(md: string): { passages: string[]; secret: number }
   let secret = 0;
   const passages: string[] = [];
   for (const p of pieces) {
-    if (looksSecret(p)) {
-      secret++;
-      continue;
-    }
     if (p.length <= NOTE_PASSAGE_CHARS) passages.push(p);
     else {
       const head = p.slice(0, NOTE_PASSAGE_CHARS);

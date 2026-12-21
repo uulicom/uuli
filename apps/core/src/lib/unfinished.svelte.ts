@@ -1,5 +1,4 @@
 import { withoutMarkers, type Attachment } from './chats/attachments.ts';
-import { readInputHint, reviewInput } from './input-warning.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 
@@ -62,23 +61,10 @@ function save(slot: string) {
         body,
         keepalive: new Blob([body]).size < 64000
       });
-      if (!result.ok)
-        throw new Refused(
-          endpoint,
-          result.status,
-          result.status === 422 ? await readInputHint(result) : undefined
-        );
+      if (!result.ok) throw new Refused(endpoint, result.status);
     } catch (e) {
       if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
-      if (e instanceof Refused && e.status === 422) {
-        toast(
-          e.hint
-            ? reviewInput(e.hint, 'your draft') + ' It stays in this window only.'
-            : 'This draft looks like it contains a password or code. It stays in this window only.'
-        );
-      } else {
-        toast('Uuli couldn’t save this draft. Keep this window open and try again.');
-      }
+      toast('Uuli couldn’t save this draft. Keep this window open and try again.');
     }
   };
   const next = saving.get(slot)?.then(write) ?? write();

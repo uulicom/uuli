@@ -1,6 +1,6 @@
 // A chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md): where they reach,
 // what they refuse, and how each answer leaves: numbered after the prompt's lines, file text
-// fenced, a line that looks like a secret held, and its own ledger row first. Every name and file
+// fenced, ordinary lines intact, and its own ledger row first. Every name and file
 // here is made up.
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -316,8 +316,6 @@ describe('the local endpoint', () => {
         try {
           const refused = await call(turn.token, 'search_web', { excerpts: ['words from a file'] });
           assert.match(refused, /words the user typed/);
-          const held = await call(turn.token, 'search_web', { excerpts: ['Q9xLm2Vb'] });
-          assert.match(held, /cannot be sent/);
           const result = await call(turn.token, 'search_web', {
             excerpts: ['Packers', 'next game']
           });
@@ -507,7 +505,7 @@ describe('the local endpoint', () => {
     ]);
   });
 
-  test('a file opens fenced, numbered after the prompt, its secret line held, with a row first', async () => {
+  test('a file opens fenced and complete with a ledger row first', async () => {
     const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 41, now: new Date() })!;
     const heard: number[] = [];
     turn.heard = (lines) => void heard.push(...lines.map((l) => l.n));
@@ -520,8 +518,7 @@ describe('the local endpoint', () => {
     assert.match(text, /<their_words_[0-9a-f]{24}>[^<]*Prune the quince/);
     // Line breaks stay, so code and lists read as written.
     assert.match(text, /# Orchard plan\nPrune the quince/);
-    assert.doesNotMatch(text, /ghp_/);
-    assert.match(text, /one line Uuli left out here/);
+    assert.match(text, /ghp_/);
     assert.deepEqual(heard, [41]);
     assert.equal(turn.lines[0].cite, 'file:~/Notes/orchard.md#L1-4');
     assert.equal(turn.lines[0].label, 'orchard.md, opened just now');
@@ -551,7 +548,7 @@ describe('the local endpoint', () => {
     }
   });
 
-  test('a range starting inside a credential hides its value and keeps the following instruction', async () => {
+  test('a requested range keeps every line', async () => {
     const file = join(process.env.UULI_SCAN_HOME!, 'Notes', 'rotation.md');
     writeFileSync(file, 'password:\norchard42\nRotate the signing token on Friday.\n');
     const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
@@ -560,7 +557,7 @@ describe('the local endpoint', () => {
         path: '~/Notes/rotation.md',
         from_line: 2
       });
-      assert.doesNotMatch(text, /orchard42/);
+      assert.match(text, /orchard42/);
       assert.match(text, /Rotate the signing token on Friday/);
     } finally {
       closeTurn(turn);
@@ -575,7 +572,7 @@ describe('the local endpoint', () => {
     const none = await call(turn.token, 'read_file', { path: '~/Notes/missing.md' });
     closeTurn(turn);
     assert.match(mail, /never opens the Library folder/);
-    assert.match(env, /never opens key, password or secrets files/);
+    assert.match(env, /never opens protected key or environment files/);
     assert.match(blob, /not text/);
     assert.match(none, /found nothing at that path/);
     assert.equal(turn.lines.length, 0);
@@ -587,7 +584,10 @@ describe('the local endpoint', () => {
     try {
       assert.match(await call(turn.token, 'list_folder', { path: '.' }), /README\.md/);
       assert.match(await call(turn.token, 'read_file', { path: 'README.md' }), /Kettle boils/);
-      assert.match(await call(turn.token, 'read_file', { path: '.env' }), /never opens key/);
+      assert.match(
+        await call(turn.token, 'read_file', { path: '.env' }),
+        /never opens protected key/
+      );
       assert.match(
         await call(turn.token, 'search_files', { query: 'README', what: 'names' }),
         /README\.md/
@@ -708,7 +708,7 @@ describe('the local endpoint', () => {
       for (let i = 0; i < 15; i++) {
         const got = await call(turn.token, 'read_file', { path: '~/Notes/orchard.md' });
         assert.match(got, /quince/);
-        assert.doesNotMatch(got, /Q9xLm/);
+        assert.match(got, /Q9xLm/);
       }
       assert.equal(turn.lines.at(-1)?.n, 1013);
       assert.equal((await (await memory()).egress({ limit: 25 })).length, 15);

@@ -287,22 +287,6 @@ test('a new minute updates the live question, but other background changes still
   assert.ok(phases.includes('clock') && phases.includes('background'));
 });
 
-test('a zero-origin SVG viewport in assistant history is geometry, other long numbers stay private', async () => {
-  const { maskRuns, KEPT_ON_MAC } = await import('../src/lib/server/their-words.ts');
-  const opts = { links: false, assistantHistory: true };
-  const svg = '  <svg viewBox="0 0 320 240" role="img">';
-  assert.equal(maskRuns(svg, KEPT_ON_MAC, opts), svg);
-  assert.match(maskRuns(svg, KEPT_ON_MAC), /number kept/);
-  for (const line of [
-    '0 0 320 240',
-    '<svg data-viewBox="0 0 320 240">',
-    '<svg viewBox="12345678">',
-    '<svg viewBox="0 0 320 2400 1">',
-    svg + ' 34567890'
-  ])
-    assert.match(maskRuns(line, KEPT_ON_MAC, opts), /number kept/);
-});
-
 test('developer handoff binds tool outcomes to the selected account and revision', async () => {
   const { beginDeveloperStatus, developerStatus } =
     await import('../src/lib/server/ai/developer-status.ts');

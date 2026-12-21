@@ -1,8 +1,5 @@
-// The one judge of a line on its way out: the secrets check. A secret or a code to get in somewhere
-// is never sent. The user's own rules are topics their AI applies to what it writes for someone,
-// never words held here (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
 import type { GuardInput, Guardrail, Withheld } from '@uuli/contract';
-import { decideText, looksLikeAccessCode, rulesFor } from '@uuli/funnel';
+
 import { memory } from '@uuli/memory';
 import type { OutboundLine } from './types.ts';
 
@@ -43,19 +40,6 @@ export function heldSince(before: Withheld[], now: Withheld[]): Withheld[] {
     .filter((w) => w.count > 0);
 }
 
-/**
- * The secrets check, or null: a secret by its words, and while the check is on, a code to get in
- * somewhere or a hidden key's spot (`looksLikeAccessCode`): kept on the Mac, never sent.
- */
-function byKeywords(input: GuardInput, say: Guardrail[]): Hold | null {
-  const d = decideText(input, say);
-  if (d.action !== 'keep') return { category: d.category ?? 'custom', rule: d.guardrailId ?? null };
-  const secrets = say.some((r) => r.builtin && r.category === 'credentials' && r.enabled);
-  return secrets && looksLikeAccessCode(input.text)
-    ? { category: 'credentials', rule: null }
-    : null;
-}
-
 export interface Matcher {
   /** One verdict per input, in order. */
   judge(inputs: Judged[]): Promise<Verdict[]>;
@@ -65,15 +49,11 @@ export interface Matcher {
   rules: ReadonlyMap<string, Guardrail>;
 }
 
-/**
- * Reads the secrets check as it is now. It holds a line that holds a secret, a password or a code
- * to get in somewhere, the user's own words included. Nothing else is held by a rule here.
- */
+// Keep the batch contract for gates. Topics are instructions, never text filters.
 export async function openMatcher(): Promise<Matcher> {
   const stored = await (await memory()).guardrails();
-  const say = rulesFor('say', stored);
   async function holdsOf(inputs: Judged[]): Promise<(Hold | null)[]> {
-    return inputs.map((input) => byKeywords(input, say));
+    return inputs.map(() => null);
   }
   return {
     holds: holdsOf,

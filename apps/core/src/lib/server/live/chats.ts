@@ -15,7 +15,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { DAY_MS, dayOf } from '@uuli/contract';
-import { looksLikeOneTimeCode, looksSecret } from '@uuli/funnel';
+
 import { memory } from '@uuli/memory';
 import { embed, similarity } from '@uuli/models';
 import { onScale } from '@uuli/models/scale';
@@ -201,9 +201,6 @@ async function placesOf(rows: Row[]): Promise<Map<string, number>> {
   return new Map(r.rows.map((x) => [x.id, x.n]));
 }
 
-/** A line looks like a password, a key or a one-time code: it never leaves. */
-const secretLike = (text: string): boolean => looksSecret(text) || looksLikeOneTimeCode(text);
-
 /** A line cut to `max` characters, saying it was cut. */
 const cut = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
@@ -256,31 +253,15 @@ function chatLine(row: Row, place: number, of: number, now: Date, max: number): 
   };
 }
 
-/** The lines that may leave: still said (`stillSaid`) and not a secret or a code; and how many not. */
-async function leaving<R extends Row>(
-  rows: R[]
-): Promise<{ rows: R[]; secret: number; takenBack: number }> {
+async function leaving<R extends Row>(rows: R[]): Promise<{ rows: R[]; takenBack: number }> {
   const still = await stillSaid(rows).catch(() => rows);
-  const kept: R[] = [];
-  for (const row of still) {
-    if (!secretLike(row.text)) {
-      kept.push(row);
-      continue;
-    }
-    // A signed URL can look like a key. Drop the entire address before cutting
-    // the reply, then check all remaining words, including any draft or link label.
-    if (row.role !== 'uuli') continue;
-    const text = row.text.replace(/\bhttps?:\/\/\S+/gi, '[link kept on this Mac]');
-    if (text !== row.text && !secretLike(text)) kept.push({ ...row, text });
-  }
-  return { rows: kept, secret: still.length - kept.length, takenBack: rows.length - still.length };
+  return { rows: still, takenBack: rows.length - still.length };
 }
 
 /** Uuli's own words on lines left out, by why. */
-function leftOut(secret: number, takenBack: number): string[] {
+function leftOut(takenBack: number): string[] {
   const n = (k: number) => `${k} ${k === 1 ? 'line was' : 'lines were'}`;
   return [
-    ...(secret ? [`${n(secret)} left out: they look like a password or a one-time code.`] : []),
     ...(takenBack
       ? [`${n(takenBack)} left out: what they told Uuli there was since edited or removed.`]
       : [])
@@ -318,12 +299,12 @@ export async function searchChats(
       return [] as Hit[];
     })
   ]);
-  const { rows: found, secret, takenBack } = await leaving(merged(byWords, byMeaning));
+  const { rows: found, takenBack } = await leaving(merged(byWords, byMeaning));
   if (!found.length)
     return said(
       [
         `No earlier chat${days ? ` in the last ${days} days` : ''} has that.`,
-        ...leftOut(secret, takenBack)
+        ...leftOut(takenBack)
       ].join(' ')
     );
   // The chats with the best lines, then newest first.
@@ -356,7 +337,7 @@ export async function searchChats(
     heading: 'Their earlier chats with Uuli, searched just now (newest first)',
     lines,
     notes: [
-      ...leftOut(secret, takenBack),
+      ...leftOut(takenBack),
       ...(more > 0
         ? [
             `${more} more ${more === 1 ? 'chat has' : 'chats have'} it too. Repeat with offset ${offset + picked.length}.`
@@ -409,7 +390,7 @@ export async function readChat(
     part.push({ row: rows[i], n: i + 1 });
     size += length;
   }
-  const { rows: going, secret, takenBack } = await leaving(part.map((p) => p.row));
+  const { rows: going, takenBack } = await leaving(part.map((p) => p.row));
   const placed = new Map(part.map((p) => [p.row.id, p.n]));
   const last = part[part.length - 1].n;
   const lines = [
@@ -420,7 +401,7 @@ export async function readChat(
     heading: `An earlier chat with Uuli, read just now, in the order it was said`,
     lines,
     notes: [
-      ...leftOut(secret, takenBack),
+      ...leftOut(takenBack),
       ...(longCut
         ? [
             `${longCut} long ${longCut === 1 ? 'line was' : 'lines were'} cut at ${EARLIER_CHATS.lineChars.toLocaleString('en')} characters.`

@@ -3,7 +3,7 @@ import { CLI_SETUP_RULE } from './cli-rule.ts';
 import { addSessionCli, sessionOf } from './session.ts';
 import { idOf } from '../chat-models.ts';
 import { binding, checkoutIdentity, type NativeWork } from '../ai/native-work.ts';
-import { sensitiveCliArgs } from './cli-output.ts';
+
 import { readdirSync } from 'node:fs';
 import { cliReference } from '../../credentials.ts';
 import { basename, dirname, join, isAbsolute } from 'node:path';
@@ -21,7 +21,6 @@ import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import { cliSelection } from './credential-use.ts';
 import { context, credentials, readCliVariables, saveCliVariables } from '../credentials.ts';
-import { sensitiveInput } from '../direct-input.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -336,7 +335,7 @@ export async function connectCli(
   let selectedFile: string | undefined;
   const optional = [...new Set(options.optional ?? [])];
   const names = [...new Set([...provided, ...optional])];
-  if (names.some((key) => !cliVariable(key) || sensitiveInput(key)) || sensitiveInput(name))
+  if (names.some((key) => !cliVariable(key)))
     return refuse('Supply only documented service variable names. Never supply values.');
   const folder = initial.path[0];
   const mem = await memory();
@@ -506,10 +505,6 @@ export async function connectCli(
         args.some((arg) => /[\p{C}]/u.test(arg.replace(/[\n\r\t]/g, '')))
       )
         return refuse('CLI arguments are too long or contain control characters. Nothing ran.');
-      if (sensitiveCliArgs(args))
-        return refuse(
-          'A CLI argument looks like a credential. Nothing ran. Keep credentials in the saved connection and omit them from arguments.'
-        );
       const matches = async () => {
         const now = await cliSelection(chat, file);
         const current = await resolve();
@@ -576,7 +571,6 @@ export async function connectCli(
             signal,
             connected: {
               checkout: access.folder,
-              developer: access.trusted,
               variables: async () => {
                 if (!(await matches())) return null;
                 const env = await readCliVariables(existing);
@@ -611,9 +605,6 @@ export async function connectCli(
             sessionNote,
             page.hint,
             result.out.ok ? '' : 'Check for partial effects before any retry.',
-            result.out.output === '[private]'
-              ? 'Output withheld. For read-only queries prefer JSON so sensitive fields can be masked separately.'
-              : '',
             result.out.output === '(long output withheld)'
               ? 'Output too long. For read-only queries request a smaller page or a shorter time range.'
               : ''
@@ -754,13 +745,11 @@ export async function connectCli(
             (typeof c.project !== 'string' ||
               !/^(~?\/)/.test(c.project) ||
               c.project.length > 4096 ||
-              /\p{C}/u.test(c.project) ||
-              sensitiveInput(c.project))) ||
+              /\p{C}/u.test(c.project))) ||
           (c.scope !== 'chat' && !(c.scope === 'folder' && folder && !setup.folderTaken)) ||
           typeof c.label !== 'string' ||
           !c.label.trim() ||
           c.label.length > 48 ||
-          sensitiveInput(c.label) ||
           !Array.isArray(c.values) ||
           c.values.length !== names.length ||
           !names.every(

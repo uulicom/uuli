@@ -17,7 +17,7 @@ export const REFUSED = {
     'Uuli never opens the Library folder: it holds Mail, Messages, keychains and app data. Ask about your messages or calendar instead.',
   dot: 'This path is private. For installed skills, use list_skills or use_skill if available.',
   git: "Uuli never opens a repo's .git folder. Ask for the repo's history instead.",
-  secret: 'Uuli never opens key, password or secrets files.',
+  secret: 'Uuli never opens protected key or environment files.',
   uuli: 'Uuli never opens its own data or logs. Ask about what Uuli knows instead.',
   none: 'Uuli is not reading a home folder in this copy.',
   titles: `That folder is set to titles and dates only. Change its setting in ${sourceSettings} > Your folders.`

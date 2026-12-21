@@ -1,5 +1,6 @@
 // "Show me" for the reveal's helpful offer: files by name, size and date in the picked folders,
 // and Show in Finder. Never deletes, moves or reads a file. Paths stay here: the page gets ids.
+import { credentialName } from '@uuli/funnel';
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
@@ -23,8 +24,6 @@ export function helpKindFrom(text: string): HelpKind {
   return 'other';
 }
 
-const CREDENTIAL =
-  /(\.p8|\.pem|\.p12|\.key|id_rsa|id_ed25519|\.env)$|password|passwd|secret|credential|backup.?codes|recovery.?codes/i;
 const SKIP = new Set(['node_modules', '.git', 'Library', '.Trash']);
 
 /** The ids handed out last, so Show in Finder only ever opens a file Uuli just listed. */
@@ -73,7 +72,7 @@ export async function listHelpFiles(
   for (const [f, k] of roots) walk(f, levelsBelow(k), found);
   const picked =
     kind === 'credential-file'
-      ? found.filter((x) => CREDENTIAL.test(basename(x.path)) && x.bytes < 64 * 1024)
+      ? found.filter((x) => credentialName(basename(x.path), x.bytes))
       : found.sort((a, b) => b.bytes - a.bytes).slice(0, 30);
   g.uuliHelpPaths!.clear();
   return picked.map((x) => {

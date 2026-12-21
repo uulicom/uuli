@@ -1,31 +1,10 @@
 // Web pages: a page's full address as Uuli keeps it, and a page's HTML as readable text.
-// Decision: docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md.
-//
-// An address keeps its host, path and query. A query part whose name says it is a key, a code or a
-// sign-in, or whose value looks like one, is dropped; so are a login in the address and anything
-// after "#". A path cut at its first piece that looks like a token. Nothing here reads the network.
-import { looksLikeOneTimeCode, looksSecret } from './util/secrets.ts';
-
-import { namesSecret } from './guard.ts';
-
+// Strip URL userinfo, fragments and tracking fields. Keep paths and query values intact.
 /** The longest address kept. A longer one loses its query, then is not kept. */
 export const ADDRESS_CHARS = 600;
 
-/** Query names that carry a key, a code, a sign-in or a signature, as words inside the name. */
-const SECRET_NAME =
-  /(^|[^a-z])(token|tokens|key|keys|apikey|code|codes|auth|oauth|authorization|session|sessionid|sid|sig|signature|password|passwd|pwd|pass|passcode|secret|otp|nonce|ticket|jwt|credential|credentials|state|hash|hmac|login|magic)($|[^a-z])/i;
-/** The same words run into the name, as "accessToken" or "x-amz-signature". */
-const SECRET_PART = /token|secret|passw|signature|session|apikey|auth|credential/i;
-
 /** Ad and mail tracking parts: they say nothing of the page and can tell who clicked. */
 const TRACKING = /^(utm|fbclid$|gclid$|dclid$|msclkid$|mc_eid$|igshid$|_hsenc$|_hsmi$)/i;
-
-/** Whether a query part (its name and value) is one Uuli never keeps. */
-function secretParam(name: string, value: string): boolean {
-  const n = name.replace(/([a-z])([A-Z])/g, '$1_$2');
-  if (TRACKING.test(name) || SECRET_NAME.test(n) || SECRET_PART.test(name)) return true;
-  return namesSecret(value) || looksLikeOneTimeCode(value);
-}
 
 /**
  * A page's address as Uuli keeps it, or null for one that is not a web page (or that cannot be
@@ -43,17 +22,8 @@ export function pageAddress(raw: string): string | null {
   url.username = '';
   url.password = '';
   url.hash = '';
-  // A path piece that looks like a token (a reset or a magic link) or names a credential ends the
-  // path there. Each piece is judged alone: a whole path reads as one long random run.
-  const pieces = url.pathname.split('/');
-  const cut = pieces.findIndex((p, i) => i > 0 && p && namesSecret(safeDecode(p)));
-  if (cut > 0) {
-    url.pathname = pieces.slice(0, cut).join('/') || '/';
-    url.search = '';
-  }
   const kept = new URLSearchParams();
-  for (const [name, value] of url.searchParams)
-    if (!secretParam(name, value)) kept.append(name, value);
+  for (const [name, value] of url.searchParams) if (!TRACKING.test(name)) kept.append(name, value);
   url.search = kept.size ? `?${kept.toString()}` : '';
   let out = url.toString();
   if (out.length > ADDRESS_CHARS) {
@@ -62,14 +32,6 @@ export function pageAddress(raw: string): string | null {
   }
   return out.length > ADDRESS_CHARS ? null : out;
 }
-
-const safeDecode = (s: string): string => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-};
 
 /** A page's text: its title and its readable lines (headings, paragraphs, list items, rows). */
 export interface PageText {

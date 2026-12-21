@@ -9,7 +9,6 @@ import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { record } from '#lib/server/diagnostics.ts';
-import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
@@ -199,7 +198,6 @@ export async function POST({ params, request }) {
     if (!answer) error(404);
     const text = csvBlocks(answer.text)[index];
     if (!text) error(409);
-    checkInput('attachment', text);
     const name = await saveChatCsv(text);
     if (!name) error(403);
     return json({ name });

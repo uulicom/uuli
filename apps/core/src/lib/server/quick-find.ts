@@ -2,13 +2,11 @@
 // pages, messages, mail, list items, people, Memory and the user's own chats, from what Uuli keeps
 // on this Mac. It finds with the one search a chat's search_memory and recall use too
 // (`kept-search.ts`): words as prefixes, and from four letters meaning, over passages, nodes and the
-// list. Every hit but a chat is judged by the user's own rules and the secret check before it is
-// shown, and nothing leaves the Mac. Show in Finder opens only a file memory knows, inside the home
-// Uuli reads.
+// list. Nothing leaves the Mac. Show in Finder opens only files known to memory inside the selected home.
 import { existsSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import type { MemoryNode } from '@uuli/contract';
-import { looksLikeOneTimeCode, looksSecret } from '@uuli/funnel';
+
 import { memory, type Memory } from '@uuli/memory';
 import { embedOne } from '@uuli/models';
 import { isUnavailable, showInFolder } from '@uuli/platform';
@@ -22,7 +20,6 @@ import {
 } from '#lib/shell/find.ts';
 import { savedDrafts } from './drafts.ts';
 import { searchChats } from './chat-search.ts';
-import { openMatcher, type Judged } from './gate/match.ts';
 import { isScratchCopy, readHome } from './homes.ts';
 import {
   FIND_MEANING,
@@ -129,13 +126,6 @@ function passageHit(p: PassageFound, kind: FindKind, file?: { id: string; key: s
   };
 }
 
-/** What the guard reads of a passage: its title and its words, with its vector when it holds all. */
-function judgedPassage(p: PassageFound): Judged {
-  const text = p.title && !p.text.startsWith(p.title) ? `${p.title}: ${p.text}` : p.text;
-  const v = text.length <= 1_000 ? vectorOf(p.embedding) : null;
-  return { text, mine: true, ...(v ? { vector: v } : {}) };
-}
-
 const nodeKind = (n: NodeFound): FindKind =>
   n.type === 'item'
     ? 'file'
@@ -181,19 +171,18 @@ export async function quickFind(
 ): Promise<FindAnswer> {
   const started = performance.now();
   const words = searchWords(q);
-  const empty: FindAnswer = { q, groups: [], held: { rules: 0, secrets: 0 }, ms: 0 };
+  const empty: FindAnswer = { q, groups: [], ms: 0 };
   if (!words.length) return empty;
   const mem = await memory();
   const meaning = q.replace(/\s+/g, '').length >= MEANING_FROM;
   const embedQ = opts.vector ?? ((s: string) => embedOne(s, { query: true }));
   const vectorP = meaning ? embedQ(q.trim()).catch(() => null) : Promise.resolve(null);
-  const [found, chats, matcher, v, drafts] = await Promise.all([
+  const [found, chats, v, drafts] = await Promise.all([
     keptByWords(mem, words),
     searchChats(q).catch((e: unknown) => {
       console.error('uuli: chats could not be searched', e);
       return [];
     }),
-    openMatcher(),
     vectorP,
     savedDrafts()
   ]);
@@ -255,50 +244,26 @@ export async function quickFind(
             hint: d.title,
             href: '/make?draft=' + encodeURIComponent(d.id),
             where: home && d.file.startsWith(home + sep) ? '~' + d.file.slice(home.length) : d.file
-          },
-          judged: { text: d.title + ' ' + filename, mine: true }
+          }
         }
       ];
     })
     .sort((a, b) => Number(b.exact) - Number(a.exact));
-  const candidates: { hit: FindHit; judged: Judged }[] = [
-    ...draftHits,
-    ...passages.map((p) => {
-      const g = groupOf(p)!;
-      return { hit: passageHit(p, g, docs.get(p.item)), judged: judgedPassage(p) };
-    }),
-    ...shownNodes.map((n) => ({
-      hit: nodeHit(n),
-      judged: { text: [n.label, n.text].filter(Boolean).join(': '), mine: true }
-    })),
-    ...list.map((f) => {
-      const hit = itemHit(f.item);
-      return { hit, judged: { text: hit.title, mine: true } };
-    })
+  const candidates: FindHit[] = [
+    ...draftHits.map((d) => d.hit),
+    ...passages.map((p) => passageHit(p, groupOf(p)!, docs.get(p.item))),
+    ...shownNodes.map((n) => nodeHit(n)),
+    ...list.map((f) => itemHit(f.item))
   ];
 
   // A file found by its name and by its words shows once, with its words.
-  const files = new Map<string, number>();
-  const unique = candidates.filter((c, i) => {
-    const key = c.hit.where ?? c.hit.file;
-    if (c.hit.kind !== 'file' || !key) return true;
+  const files = new Set<string>();
+  const shown = candidates.filter((c) => {
+    const key = c.where ?? c.file;
+    if (c.kind !== 'file' || !key) return true;
     if (files.has(key)) return false;
-    files.set(key, i);
+    files.add(key);
     return true;
-  });
-
-  // The guard on the user's own screen: their own rules and the secret check, as for their own
-  // words. The categories kept from their AI do not hide what is on their own Mac from them.
-  const verdicts = await matcher.judge(unique.map((c) => c.judged));
-  const held = { rules: 0, secrets: 0 };
-  const shown: FindHit[] = [];
-  unique.forEach((c, i) => {
-    const v = verdicts[i];
-    // A secret or a one-time code that slipped past the guard at storage never shows either.
-    if (looksSecret(c.judged.text) || looksLikeOneTimeCode(c.judged.text)) held.secrets++;
-    else if (v === null) shown.push(c.hit);
-    else if (v === 'credentials') held.secrets++;
-    else held.rules++;
   });
 
   const groups = FIND_KINDS.flatMap((kind) => {
@@ -309,7 +274,6 @@ export async function quickFind(
     q,
     groups,
     ...(chats.length ? { chats } : {}),
-    held,
     ms: Math.round(performance.now() - started)
   };
 }

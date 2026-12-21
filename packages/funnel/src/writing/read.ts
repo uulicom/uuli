@@ -330,22 +330,8 @@ async function windowsDownloaded(paths: string[]): Promise<Set<string>> {
   return out;
 }
 
-/** Folder and file names that hold secrets, matched whole, less a file's extension. */
-const SECRET_NAMES = new Set(['.env', 'secret', 'secrets', 'password', 'passwords']);
-
-/**
- * A path with a secrets file or folder in it: a part whose own name is one of `SECRET_NAMES`, or
- * `.env.<anything>`. A name that only contains the word ("passwordless-design.md") is not one.
- */
-const secretsPath = (path: string): boolean =>
-  path.split(sep).some((part) => {
-    const name = part.toLowerCase();
-    return (
-      SECRET_NAMES.has(name) ||
-      SECRET_NAMES.has(basename(name, extname(name))) ||
-      name.startsWith('.env.')
-    );
-  });
+const environmentPath = (path: string) =>
+  path.split(sep).some((part) => /^\.env(?:\.|$)/i.test(part));
 
 /**
  * Documents and video captions in the picked folders that are plausibly the user's own: never
@@ -412,7 +398,7 @@ export async function ownFiles(
     if (NOT_THEIRS.has(basename(folder).toLowerCase())) continue;
     await walk(folder, 0);
   }
-  const all = [...captions, ...docs.filter((d) => !secretsPath(d.path))];
+  const all = [...captions, ...docs.filter((d) => !environmentPath(d.path))];
   // Never any on the Mac; on Windows, OneDrive's online-only files.
   const online = await findCloudOnly(all.map((f) => f.path));
   const local = all.filter((f) => !online.has(f.path));
