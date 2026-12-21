@@ -13,10 +13,15 @@ const dev = await import('../src/lib/server/live/dev-server.ts');
 mock.module('../src/lib/server/live/dev-server.ts', {
   exports: { ...dev, previewRows: () => [server] }
 });
-const session = { id: server.session, worktree: '/garden', commandsFine: true };
+const session = {
+  id: server.session,
+  folder: '/garden',
+  worktree: { folder: '/garden', source: '/source' },
+  commandsFine: true
+};
 const mode = await import('../src/lib/server/live/mode.ts');
 mock.module('../src/lib/server/live/mode.ts', {
-  exports: { ...mode, effectiveSession: async () => ({ ...session }) }
+  exports: { ...mode, effectiveSession: async () => structuredClone(session) }
 });
 const opened: string[] = [];
 let revoke = false;

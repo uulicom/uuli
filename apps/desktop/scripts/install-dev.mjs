@@ -3,7 +3,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { uuliVoiceFiles } from '../../../packages/models/src/voice.ts';
-import { devIdentity, requireDevClosed } from './dev-signing.mjs';
+import { buildOnly, devIdentity, requireDevClosed } from './dev-signing.mjs';
 import {
   copyFileSync,
   existsSync,
@@ -24,7 +24,8 @@ if (!uuliVoiceFiles())
   );
 const desktop = fileURLToPath(new URL('..', import.meta.url));
 const tauri = join(desktop, 'src-tauri');
-const apps = join(homedir(), 'Applications');
+const verifyOnly = buildOnly(process.argv.slice(2));
+const apps = verifyOnly ? join(desktop, 'stage') : join(homedir(), 'Applications');
 const name = 'Uuli Dev';
 const id = 'ai.uuli.desktop.dev';
 const app = join(apps, name + '.app');
@@ -34,7 +35,7 @@ const run = (file, args, opts = {}) =>
 // Check again after building in case a Daily or Fresh Start window opened.
 const checkClosed = () =>
   requireDevClosed(spawnSync('/usr/bin/pgrep', ['-x', '-u', String(process.getuid()), name]));
-if (existsSync(app)) {
+if (!verifyOnly && existsSync(app)) {
   checkClosed();
   const current = execFileSync(
     '/usr/bin/plutil',
@@ -62,6 +63,7 @@ const metadata = JSON.parse(
 );
 mkdirSync(apps, { recursive: true });
 const stage = mkdtempSync(join(apps, '.uuli-dev-'));
+if (verifyOnly) process.once('exit', () => rmSync(stage, { recursive: true, force: true }));
 const bundle = join(stage, name + '.app');
 const contents = join(bundle, 'Contents');
 const executable = join(contents, 'MacOS');
@@ -96,6 +98,10 @@ if (identity !== '-') {
 }
 run('/usr/bin/codesign', ['--force', '--sign', identity, bundle]);
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+if (verifyOnly) {
+  console.log('Built and verified Uuli Dev. Your installed app is unchanged.');
+  process.exit(0);
+}
 const previous = join(stage, 'previous.app');
 if (existsSync(app)) {
   try {
