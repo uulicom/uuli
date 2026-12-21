@@ -2,7 +2,10 @@ import { isProvider, providers } from './providers.ts';
 import type { AgentCli } from '@uuli/contract';
 
 export type ModelChoice = { model: string; effort: string };
-export const supportsAuto = (cli?: AgentCli) =>
+export type NativeProvider = {
+  [K in AgentCli]: (typeof providers)[K]['supportsNativeWork'] extends true ? K : never;
+}[AgentCli];
+export const supportsAuto = (cli?: AgentCli): cli is NativeProvider =>
   isProvider(cli) && providers[cli].supportsNativeWork;
 export const modes = [
   { value: 'plan', label: 'Plan' },

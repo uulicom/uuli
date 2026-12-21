@@ -3,6 +3,9 @@
 // passages of that address, and a scan copy reads its invented pages from disk, never the
 // internet. Every page, address and price here is made up.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -535,6 +538,72 @@ describe('where a page may come from', () => {
     } finally {
       await new Promise<void>((done) => server.close(() => done()));
     }
+  });
+
+  test('page failures name the HTTP status and safe redirect host without following sign-in links', async (t) => {
+    const calls: string[] = [];
+    const replies: [number, string?][] = [];
+    const mock = t.mock.method(
+      https,
+      'request',
+      (url: URL, _opts: unknown, done: (res: unknown) => void) => {
+        calls.push(url.hostname);
+        const reply = replies.shift();
+        if (!reply) throw new Error('Unexpected request');
+        const [statusCode, location] = reply;
+        return Object.assign(new EventEmitter(), {
+          end() {
+            done({ statusCode, headers: { location }, destroy() {} });
+          }
+        });
+      }
+    );
+    syncBuiltinESMExports();
+    t.after(() => {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    });
+
+    async function failure(...responses: typeof replies) {
+      calls.length = 0;
+      replies.push(...responses);
+      const got = await getPage('https://site.example/start', { env: {} });
+      assert.ok(!got.ok);
+      assert.equal(calls.length, responses.length);
+      assert.equal(replies.length, 0);
+      assert.doesNotMatch(got.why, /private|token|[/?#@]/);
+      return got.why;
+    }
+    for (const status of [401, 403, 404, 503]) {
+      assert.equal(await failure([status]), 'The site returned HTTP ' + status + '.');
+    }
+    assert.match(
+      await failure([
+        302,
+        'https://orchard.cloudflareaccess.com/cdn-cgi/access/login/private?token=private'
+      ]),
+      /sign-in.*orchard\.cloudflareaccess\.com.*HTTP 302/
+    );
+    assert.match(await failure([303, '/login?token=private']), /sign-in.*site\.example.*HTTP 303/);
+    assert.equal(
+      await failure([302, 'https://private:private@hidden.example/login']),
+      'The site returned HTTP 302.'
+    );
+    assert.equal(await failure([302, 'https://127.0.0.1/login']), PAGE_WORDS.local);
+    assert.match(
+      await failure([301, 'https://news.example/private'], [403]),
+      /news\.example.*HTTP 403/
+    );
+    assert.match(
+      await failure(
+        [301, '/a'],
+        [302, '/b'],
+        [303, '/c'],
+        [307, 'https://last.example/private?token=private']
+      ),
+      /last\.example.*HTTP 307.*after 3 redirects/
+    );
+    assert.deepEqual(calls, Array(4).fill('site.example'));
   });
 
   test("the scan copy's page files are out of reach of the file tools", () => {

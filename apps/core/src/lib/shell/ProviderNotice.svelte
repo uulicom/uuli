@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { AI_NAME } from '../chats/progress.ts';
   import { onDestroy } from 'svelte';
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
@@ -9,9 +10,7 @@
 
   const connection = new ProviderConnection();
   const notice = $derived(watch.view?.provider);
-  const name = $derived(
-    notice?.cli === 'claude' ? 'Claude' : notice?.cli === 'agy' ? 'Antigravity' : 'Codex'
-  );
+  const name = $derived(notice && AI_NAME[notice.cli]);
   let busy = $state(false);
   let dismissed = $state('');
   onDestroy(connection.cancel);

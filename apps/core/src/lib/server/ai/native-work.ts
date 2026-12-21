@@ -1,3 +1,5 @@
+import { supportsAuto, type NativeProvider } from '../../chats/models.ts';
+import { AI_NAME } from '../../chats/progress.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import type { AccessChoice } from '@uuli/contract';
@@ -31,7 +33,7 @@ export interface NativeWork {
   developerFolder?: { id: string; identity: string };
   progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
   folder: string;
-  provider: 'codex' | 'claude' | 'agy';
+  provider: NativeProvider;
   current: () => boolean;
   githubDirectory?: string;
   githubUnavailable?: boolean;
@@ -139,7 +141,7 @@ export async function offerNativeWork(
     !session ||
     session.chat !== turn.chat ||
     turn.mode !== 'auto' ||
-    (provider !== 'codex' && provider !== 'claude' && provider !== 'agy') ||
+    !supportsAuto(provider) ||
     !turn.write?.macCommand ||
     session.preset?.native === false
   )
@@ -147,7 +149,7 @@ export async function offerNativeWork(
   const { chat, folder, id } = session,
     profile = idOf(turn.agent);
   const root = checkoutIdentity(folder);
-  const name = provider === 'codex' ? 'Codex' : provider === 'agy' ? 'Antigravity' : 'Claude';
+  const name = AI_NAME[provider];
   const unchanged = (snapshot = sessionOf(chat)) =>
     !!root &&
     !turn.closed &&
@@ -266,9 +268,11 @@ export async function offerNativeWork(
             detail:
               provider === 'codex'
                 ? 'Codex can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
-                : provider === 'agy'
-                  ? 'Antigravity uses your profile’s settings and runs commands in this checkout in Auto mode.'
-                  : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
+                : provider === 'grok'
+                  ? 'Grok Build uses Auto mode to edit files and run commands as your Mac user in this checkout.'
+                  : provider === 'agy'
+                    ? 'Antigravity uses your profile’s settings and runs commands in this checkout in Auto mode.'
+                    : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
           },
           fields,
           signal

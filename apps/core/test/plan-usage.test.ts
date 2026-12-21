@@ -76,3 +76,21 @@ test('unsupported, invalid and stale readings never become allowances', () => {
   assert.equal(watch.begin(now + 60000), now + 60000);
   clearPlan(claude);
 });
+
+test('Grok accepts only identified plan windows, throttles refresh and ignores session totals', () => {
+  const agent = { cli: 'grok' as const, profileDir: 'fictional-grok' };
+  const observer = observePlan(agent);
+  assert.equal(observer.begin(now), now);
+  assert.equal(observer.begin(now + 59000), undefined);
+  assert.equal(observer.begin(now + 60000), now + 60000);
+  observer.grok({ tokens: 789, usage: 12 }, now);
+  observer.grok({ weekly: { remaining_percent: 110 } }, now);
+  assert.equal(planUsage(agent, now), undefined);
+  observer.grok(
+    { rate_limits: { weekly: { remaining_fraction: 0.75 }, five_hour: { used_percent: 15 } } },
+    now
+  );
+  assert.equal(planUsage(agent, now)?.week?.left, 75);
+  assert.equal(planUsage(agent, now)?.fiveHours?.left, 85);
+  assert.equal(planUsage(agent, now + 900001), undefined);
+});

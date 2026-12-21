@@ -19,7 +19,7 @@ test('a provider without resume support never holds a chat between turns', () =>
     mkdtempSync(join(root, 'test-')),
     () => assert.fail('reused a CLI-only thread'),
     {
-      agent: { cli: 'grok' },
+      agent: { cli: 'ollama' },
       context: 'same',
       turns: [],
       question: 'hello',

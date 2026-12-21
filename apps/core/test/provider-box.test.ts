@@ -218,7 +218,7 @@ test('a prompt has disposable settings while the selected sign-in stays in place
   }
 });
 
-test('Grok requires its own strict sandbox and a disposable profile before startup', async () => {
+test('Managed Grok requires its own strict sandbox and a disposable profile before startup', async () => {
   const run = {
     cli: 'grok' as const,
     agent: { cli: 'grok' as const },
@@ -228,6 +228,16 @@ test('Grok requires its own strict sandbox and a disposable profile before start
     ms: 1
   };
   await assert.rejects(runCli(run), /isolated prompt/);
+  const env = { HOME: root, GROK_HOME: join(root, '.grok') };
+  for (const flags of [
+    ['--permission-mode', 'auto', '--tools', 'todo_write'],
+    ['--permission-mode', 'dontAsk', '--tools', 'bash'],
+    ['--permission-mode', 'dontAsk', '--tools', 'todo_write', '--always-approve']
+  ])
+    await assert.rejects(
+      runCli({ ...run, env, args: [...run.args, '--sandbox', 'uuli', ...flags] }),
+      /isolated prompt/
+    );
   await assert.rejects(
     runCli({ ...run, args: [...run.args, '--sandbox', 'uuli'] }),
     /isolated prompt/

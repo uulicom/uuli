@@ -12,7 +12,7 @@ export const AI_NAME = {
   grok: 'Grok Build',
   agy: 'Antigravity',
   ollama: 'Ollama'
-} satisfies Record<AgentCli, string>;
+} as const satisfies Record<AgentCli, string>;
 
 export function signInMessage(cli: AgentCli) {
   return `Uuli couldn’t use your ${AI_NAME[cli]} sign-in. Sign in again in Uuli, then retry.`;
