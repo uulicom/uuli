@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { CLI_SETUP_RULE } from './cli-rule.ts';
-import { binding } from '../ai/native-work.ts';
+import { addSessionCli, sessionOf } from './session.ts';
+import { idOf } from '../chat-models.ts';
+import { binding, checkoutIdentity, type NativeWork } from '../ai/native-work.ts';
 import { sensitiveCliArgs } from './cli-output.ts';
 import { readdirSync } from 'node:fs';
 import { cliReference } from '../../credentials.ts';
@@ -23,7 +25,13 @@ import { sensitiveInput } from '../direct-input.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { folderDefaults, projectKey, rememberDeveloperCli } from '../folder-defaults.ts';
+import {
+  folderDefaults,
+  projectKey,
+  rememberDeveloperCli,
+  developerFolder,
+  developerIdentity
+} from '../folder-defaults.ts';
 import { addable } from './write-scope.ts';
 import { executablePin, projectToolPin } from './cli-trust.ts';
 import { macCommandEnv } from './mac-command.ts';
@@ -232,13 +240,75 @@ const missingCli =
 // A provider following up within the same prompt gets the decision again, never another check.
 const reviews = new WeakMap<LiveTurn, Set<string>>();
 const checks = new WeakMap<LiveTurn, Map<string, string>>();
+
+// A session review authorizes only this pinned CLI in Uuli's box. Folder-wide
+// Auto approvals never carry over to a sandboxed provider, even in the same chat.
+type CliAccess = Pick<
+  NativeWork,
+  'folder' | 'trusted' | 'current' | 'connection' | 'addConnection' | 'developerFolder'
+> & { recheck?: () => Promise<boolean> };
+async function boxedAccess(turn: LiveTurn, chat: string): Promise<CliAccess | undefined> {
+  const s = turn.write?.session;
+  if (
+    !s ||
+    s.chat !== chat ||
+    !turn.write?.cliSignal ||
+    turn.mode === 'plan' ||
+    turn.mode === 'auto'
+  )
+    return;
+  const profile = idOf(turn.agent);
+  const project = s.worktree?.source ?? s.folder;
+  const target = await developerFolder(chat, profile, project);
+  if (target?.saved?.scope !== 'folder') return;
+  const root = checkoutIdentity(s.folder);
+  const live = () => {
+    const now = sessionOf(chat);
+    if (
+      !root ||
+      now?.id !== s.id ||
+      now.folder !== s.folder ||
+      now.connectors === false ||
+      turn.write?.cliSignal?.aborted ||
+      turn.closed ||
+      turn.signal.aborted ||
+      checkoutIdentity(s.folder) !== root ||
+      developerIdentity(target.id, project, undefined, target.direct) !== target.identity
+    )
+      return;
+    return now;
+  };
+  const key = (...args: Parameters<typeof binding>) =>
+    JSON.stringify([profile, turn.mode, root, target.path, binding(...args)]);
+  return {
+    folder: s.folder,
+    trusted: false,
+    recheck: async () => {
+      const latest = await developerFolder(chat, profile, project);
+      return (
+        latest?.saved?.scope === 'folder' &&
+        latest.identity === target.identity &&
+        JSON.stringify(latest.path) === JSON.stringify(target.path) &&
+        !!live()
+      );
+    },
+    current: () => !!live(),
+    connection: (...args) => {
+      const grant = live()?.cli;
+      return grant?.developer === target.identity && grant.connections.includes(key(...args));
+    },
+    addConnection: (...args) =>
+      !!live() && addSessionCli(s, target.identity, target.path, key(...args))
+  };
+}
+
 export async function connectCli(
   turn: LiveTurn,
   chat: string,
   name: string,
   provided: string[],
   signal: AbortSignal,
-  stillAllowed: () => Promise<boolean>,
+  permitted: () => Promise<boolean>,
   options: {
     action: 'lookup_cli' | 'connect_cli' | 'verify_cli' | 'run_cli';
     args?: string[];
@@ -324,6 +394,16 @@ export async function connectCli(
   if (options.action === 'run_cli' && (!existing || !tool))
     return refuse('The saved CLI is unavailable. No command ran. Check the folder connection.');
   const checking = options.action === 'verify_cli';
+  const access: CliAccess | undefined =
+    turn.native ?? (checking ? undefined : await boxedAccess(turn, chat));
+  const stillAllowed = async () =>
+    (await permitted()) && (!access?.recheck || (await access.recheck()));
+  if (options.action === 'run_cli' && !access && turn.mode === 'auto')
+    return refuse('Native session approval is missing or has changed. Nothing ran.');
+  if (options.action === 'run_cli' && !access)
+    return refuse(
+      'This session has no approved Developer Mode project for connected commands. Check the chat folder and work session. Nothing ran.'
+    );
   const args = options.identity?.split(' ');
   if (tool && existing && (!options.override || existing.chat)) {
     if (
@@ -339,17 +419,16 @@ export async function connectCli(
     const savedScope = existing.chat ? 'this chat' : 'all chats in this folder';
     const selected = tool;
     const allowAccount = async () => {
-      const native = turn.native;
       const { file, pin } = selected;
-      if (!native || !session || session.folder !== native.folder || !native.current())
+      if (!access || !session || session.folder !== access.folder || !access.current())
         return false;
-      if (native.connection(file, existing, pin)) return true;
+      if (access.connection(file, existing, pin)) return true;
       if (options.outputPage || !existing.variables?.length || !turn.write?.cliSignal) return false;
       const seen = reviews.get(turn) ?? new Set<string>();
       if (seen.has(existing.id)) return false;
       seen.add(existing.id);
       reviews.set(turn, seen);
-      const grant = native.developerFolder;
+      const grant = access.developerFolder;
       const developer: { selected?: boolean } | undefined =
         grant && grant.id === existing.folder && grant.id === folder?.id && !existing.chat
           ? {}
@@ -366,7 +445,7 @@ export async function connectCli(
           binding(file, now.row, pin) === key &&
           (await stillAllowed()) &&
           !signal.aborted &&
-          native.current()
+          access.current()
         );
       };
       if (!(await fresh())) return false;
@@ -400,7 +479,7 @@ export async function connectCli(
           )
             return false;
         }
-        return native.addConnection(file, existing, pin);
+        return access.addConnection(file, existing, pin);
       } finally {
         closePermitCall(call);
       }
@@ -410,14 +489,13 @@ export async function connectCli(
       savedScope +
       '. Execution is approved for this work session.';
     if (options.action === 'run_cli') {
-      const native = turn.native;
       const { file, pin } = tool;
       const args = options.args ?? [];
       const argsText = JSON.stringify(args);
       if (
-        !native ||
+        !access ||
         !session ||
-        session.folder !== native.folder ||
+        session.folder !== access.folder ||
         !!options.args === !!options.outputPage
       )
         return refuse(
@@ -442,7 +520,7 @@ export async function connectCli(
           current?.file === file &&
           current.pin === pin &&
           (await stillAllowed()) &&
-          native.connection(file, now.row, pin)
+          access.connection(file, now.row, pin)
         );
       };
       const gate = await openGate('live:folder_settings');
@@ -497,8 +575,8 @@ export async function connectCli(
             ms: 600000,
             signal,
             connected: {
-              checkout: native.folder,
-              developer: native.trusted,
+              checkout: access.folder,
+              developer: access.trusted,
               variables: async () => {
                 if (!(await matches())) return null;
                 const env = await readCliVariables(existing);
@@ -560,9 +638,9 @@ export async function connectCli(
       };
     }
     const previous = checks.get(turn)?.get(existing.id);
-    if (checking && previous && !turn.native) return receipt(tool.file, previous);
+    if (checking && previous && !access) return receipt(tool.file, previous);
     if (
-      turn.native?.connection(tool.file, existing, tool.pin) ||
+      access?.connection(tool.file, existing, tool.pin) ||
       (options.action === 'lookup_cli' && (await allowAccount()))
     )
       return actionResult(
@@ -570,7 +648,7 @@ export async function connectCli(
           ' Use folder_settings run_cli with this name and literal args for requested work. Do not use shell sign-in.',
         'read'
       );
-    if (turn.native)
+    if (access)
       return refuse(
         'This account was not approved or access changed. Nothing ran. Do not retry or switch accounts. Continue unrelated local work.'
       );
@@ -598,8 +676,8 @@ export async function connectCli(
       'No card was shown. Provide required variableNames and separate optionalVariableNames without overlaps. Include setupSteps explaining where to obtain each required or optional value, with minimum permissions. Never request values in chat.'
     );
   const setup = {
-    developerFolder: !!folder && turn.native?.developerFolder?.id === folder.id,
-    native: !checking && tool && turn.native?.current() ? (true as const) : undefined,
+    developerFolder: !!folder && access?.developerFolder?.id === folder.id,
+    native: !checking && tool && access?.current() ? (true as const) : undefined,
     check: tool && args ? [name, ...args].join(' ') : undefined,
     existing: checking ? (existing.chat ? ('chat' as const) : ('folder' as const)) : undefined,
     executable: tool?.file ?? 'node_modules/.bin/' + name,
@@ -741,7 +819,7 @@ export async function connectCli(
     const destination = scope === 'chat' ? 'this chat' : 'all chats in this folder';
     const savedNote = 'Saved CLI variables in Keychain for ' + destination + '. ';
     turn.decision?.('You saved CLI variables in Keychain for ' + destination + '.');
-    if (turn.native && savedId && !prompt.nativeAccess) {
+    if (access && savedId && !prompt.nativeAccess) {
       const seen = reviews.get(turn) ?? new Set<string>();
       seen.add(savedId);
       reviews.set(turn, seen);
@@ -751,9 +829,9 @@ export async function connectCli(
       if (
         saved?.keychain &&
         saved.id === savedId &&
-        turn.native?.addConnection(tool.file, saved, tool.pin)
+        access?.addConnection(tool.file, saved, tool.pin)
       ) {
-        const grant = turn.native.developerFolder;
+        const grant = access.developerFolder;
         if (scope === 'folder' && grant && setup.developerFolder) {
           const remembered = await rememberDeveloperCli(
             grant.id,
@@ -783,7 +861,7 @@ export async function connectCli(
       turn.decision?.('You allowed one sandboxed connection check. ' + message);
     }
     if (savedId) decisions.set(savedId, message);
-    if (turn.native)
+    if (access)
       return actionResult(
         savedNote + 'No command ran. Respect the save-only choice. Do not try another account.',
         'changed'

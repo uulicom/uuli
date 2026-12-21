@@ -385,14 +385,15 @@ export function enableCredentialRequests(
 ) {
   const work = turn.write;
   if (
-    !work?.canPreview ||
+    !work ||
+    (!work.canPreview && !work.session) ||
     turn.mode === 'plan' ||
     turn.tools.makeIdea ||
     work.session?.connectors === false
   )
     return;
   work.cliSignal = AbortSignal.any([workSignal, turn.signal]);
-  if (providerTools) work.credentialSignal = work.cliSignal;
+  if (providerTools && work.canPreview) work.credentialSignal = work.cliSignal;
 }
 
 export function closeChatTurns(chat: string) {
