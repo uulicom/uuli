@@ -6,13 +6,7 @@ import {
   AttachmentError,
   type Attachment
 } from './attachments.ts';
-import {
-  INPUT_RULES,
-  INPUT_WARNING,
-  REVIEWED_MESSAGE,
-  reviewInput,
-  type InputHint
-} from '../input-warning.ts';
+import { INPUT_WARNING, reviewInput } from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
 // keeps the turns and the page reads its lines back after each send.
@@ -47,16 +41,14 @@ export interface ChatRow {
 }
 
 // Only the bubble can read this window's copy. JSON, history and actions use the saved text.
-const windowText = Symbol('reviewed chat text');
 
 export function bubbleText(line: Line) {
   if (line.role === 'you' && line.trail?.reviewed && !line.blocked)
-    return line[windowText] ?? 'This message wasn’t saved because it may contain a secret.';
+    return 'This message wasn’t saved because it may contain a secret.';
   return line.text;
 }
 
 export interface Line {
-  [windowText]?: string;
   created_at?: string;
   id: string;
   role: 'you' | 'uuli';
@@ -290,7 +282,7 @@ export function heldLink(held: Line['held']): string | null {
   const line = heldLine(held);
   if (!line) return null;
   return (held ?? []).some((h) => h.count > 0 && h.category === 'credentials')
-    ? `${line}. Uuli never sends a password, a key or a code to get in somewhere to your AI.`
+    ? `${line}. Uuli left out context that may contain passwords, keys or access codes.`
     : `${line}.`;
 }
 
@@ -357,8 +349,6 @@ function merge(id: string, prev: Line[], next: Line[], queued: Set<string>): Lin
     const line: Line = { ...m, queued: queued.has(m.id) };
     const had = prev.find((p) => p.id === m.id);
     if (had) {
-      if (m.role === 'you' && m.trail?.reviewed && had[windowText] !== undefined)
-        line[windowText] = had[windowText];
       return { ...line, key: keyOf(had), ...(had.failed ? { failed: had.failed } : {}) };
     }
     // Reviewed lines share a placeholder. Only the POST receipt identifies their owner.
@@ -448,24 +438,21 @@ export async function sendLine(
   id: string,
   text: string,
   now = false,
-  files: Attachment[] = [],
-  options?: { review?: string; onHint?: (hint: InputHint) => void }
+  files: Attachment[] = []
 ) {
   const busy = !!state.thinking[id];
   const line: Line = {
     created_at: new Date().toISOString(),
     id: `local-${crypto.randomUUID()}`,
     role: 'you',
-    text: options?.review ? REVIEWED_MESSAGE : text,
-    ...(options?.review ? { [windowText]: text } : {}),
-    ...(files.length || options?.review
+    text,
+    ...(files.length
       ? {
           trail: {
             steps: [],
             summary: '',
             ms: 0,
-            ...(files.length ? { hasFiles: true } : {}),
-            ...(options?.review ? { reviewed: true } : {})
+            hasFiles: true
           }
         }
       : {}),
@@ -482,20 +469,10 @@ export async function sendLine(
       try {
         const body = files.length ? await attachmentForm(text, now, files) : { text, now };
         return await send<{ reply?: Line; accepted?: string }>(chatPath(id), 'POST', body, {
-          Prefer: 'respond-async',
-          ...(options?.review ? { 'x-uuli-chat-review': options.review } : {})
+          Prefer: 'respond-async'
         });
       } catch (e) {
-        if (e instanceof Refused && e.hint?.review) options?.onHint?.(e.hint);
-        if (e instanceof Refused && e.hint?.attachment) {
-          const item = files.find((f) => f.marker === e.hint?.attachment);
-          if (item)
-            item.problem =
-              'This file may contain ' +
-              INPUT_RULES[e.hint.rule] +
-              '. Remove or replace it to send.';
-          warning = checkMarkedFiles(files) ?? reviewInput(e.hint, 'your file');
-        } else if (e instanceof AttachmentError) warning = e.message;
+        if (e instanceof AttachmentError) warning = e.message;
         else if (files.length && e instanceof Refused && !e.hint) {
           const problems = new Map(
             e.issues?.map(({ marker, reason }) => [marker, attachmentReasons[reason]])
@@ -518,7 +495,7 @@ export async function sendLine(
               ...l,
               queued: false,
               failed: warning ?? failed,
-              ...(warning ? { blocked: true, text: '', [windowText]: undefined } : {})
+              ...(warning ? { blocked: true, text: '' } : {})
             }
           : l
       );
@@ -529,13 +506,7 @@ export async function sendLine(
   if (accepted) {
     state.thinking[id] = true;
     const saved = state.lines[id]?.find((l) => l.id === line.id);
-    const arrived = state.lines[id]?.find((l) => l.id === accepted);
-    if (options?.review && arrived?.role === 'you' && arrived.trail?.reviewed) {
-      // A history read won the race with the receipt.
-      arrived[windowText] = text;
-      arrived.key = line.id;
-      state.lines[id] = state.lines[id].filter((l) => l.id !== line.id);
-    } else if (saved) {
+    if (saved) {
       saved.key = line.id;
       saved.id = accepted;
     }

@@ -4,7 +4,6 @@
   import type { unfinished } from '#lib/unfinished.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import {
-    attachmentReasons,
     droppedFiles,
     insertFiles,
     isFileDrag,
@@ -146,9 +145,7 @@
       class="block text-caption {item.problem ? 'text-status-danger-label' : 'text-content-muted'}"
     >
       {item.marker.slice(2, -1)} · {item.problem
-        ? item.problem === attachmentReasons.scan
-          ? 'Check failed'
-          : 'Can’t read'
+        ? 'Can’t read'
         : Math.ceil(item.file.size / 1024) + ' KB'}
     </span>
   </span>

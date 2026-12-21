@@ -1118,9 +1118,9 @@ test('saving a local excerpt keeps the answer intact and carries the latest copy
   await assert.rejects(save('x'.repeat(8001)), { status: 400 });
   await assert.rejects(save('wrong', prompt.id), { status: 409 });
   await assert.rejects(save('wrong', answer.id, (await createChat({})).id), { status: 409 });
-  await assert.rejects(save('github token: ' + ['ghp', 'aB23'.repeat(9)].join('_')), {
-    status: 422
-  });
+  const example = 'github token: ' + ['ghp', 'aB23'.repeat(9)].join('_');
+  await save(example);
+  assert.deepEqual((await getChat(id))!.messages[1].trail?.excerpts, [example]);
   // An older answer can predate the activity trail.
   await (
     await memory()

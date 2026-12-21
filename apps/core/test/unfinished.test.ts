@@ -50,11 +50,13 @@ test('Home, two empty chats and two cards keep separate drafts outside history a
   assert.deepEqual(await drafts(), { 'chat:b': 'Tuesday instead?' });
 });
 
-test('sensitive words never land and a personal reset removes unfinished typing', async () => {
-  await save('make', 'Notes about the meeting');
-  await assert.rejects(save('make', 'Your login code is 123456'), { status: 422 });
-  assert.equal((await drafts()).make, undefined);
+test('chat drafts accept direct input, notes stay screened and a reset clears both', async () => {
+  const example = 'Your login code is 123456';
+  await save('make', example);
+  assert.equal((await drafts()).make, example);
   await save('note:one', 'Call the bakery');
+  await assert.rejects(save('note:one', example), { status: 422 });
+  assert.equal((await drafts())['note:one'], undefined);
   await mem.resetGathered({ personal: true });
   assert.deepEqual(await drafts(), {});
 });

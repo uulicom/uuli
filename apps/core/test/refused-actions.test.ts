@@ -873,7 +873,7 @@ test('the line under an answer says what the rules held back by category and cou
 test('the held line says why secrets never go, and links nowhere: nothing held has a switch', () => {
   assert.equal(
     heldLink([{ category: 'credentials', count: 2 }]),
-    '2 items held under Passwords and keys. Uuli never sends a password, a key or a code to get in somewhere to your AI.'
+    '2 items held under Passwords and keys. Uuli left out context that may contain passwords, keys or access codes.'
   );
   assert.equal(
     heldLink([{ category: 'aimed-at-an-ai', count: 1 }]),
@@ -2174,76 +2174,15 @@ test('a refusal locates the issue without copying the message, and an edited sen
   assert.equal(t.lines.c1[0].failed, undefined);
 });
 
-test('the composer sends a review only on explicit queue or send now', async () => {
-  for (const now of [false, true]) {
-    const t = thread('c1');
-    t.thinking.c1 = true;
-    const hint = { rule: 'random-string', line: 1, column: 1, review: 'a'.repeat(32) };
-    let review: string | undefined;
-    chatCore(422, { hint });
-    assert.equal(
-      await sendLine(t, 'c1', 'Flagged', now, [], {
-        onHint: (issue) => {
-          review = issue.review;
-        }
-      }),
-      false
-    );
-    assert.equal(review, hint.review);
-    const kept: Line = {
-      id: 'q1',
-      role: 'you',
-      text: 'Reviewed message (text omitted)',
-      trail: { reviewed: true, steps: [], ms: 0, summary: '' }
-    };
-    assert.deepEqual(lineActions(kept), []);
-    const requests = chatCore(200, {}, [kept]);
-    const reply = globalThis.fetch;
-    const headers: (string | null)[] = [];
-    globalThis.fetch = (path, init) => {
-      if (init?.method === 'POST')
-        headers.push(new Headers(init.headers).get('x-uuli-chat-review'));
-      return reply(path, init);
-    };
-    assert.equal(await sendLine(t, 'c1', 'Flagged', now, [], { review }), true);
-    assert.deepEqual(requests[0].body, { text: 'Flagged', now });
-    await sendLine(t, 'c1', 'Next');
-    assert.deepEqual(headers, [review, null]);
-  }
-});
-
-test('reviewed bubbles keep their own words in this window across queue and history changes', async () => {
-  const t = thread('c1');
-  const kept = (id: string): Line => ({
-    id,
+test('legacy reviewed messages still display a placeholder', () => {
+  const line: Line = {
+    id: 'old',
     role: 'you',
     text: 'Reviewed message (text omitted)',
     trail: { reviewed: true, steps: [], ms: 0, summary: '' }
-  });
-  const review = 'a'.repeat(32);
-  const first = 'Read https://example.org/aB79pLm0F8VhJc5rD42KxZ3q';
-  const second = 'Also check the other link';
-  const history = [kept('old'), kept('one')];
-  t.thinking.c1 = true;
-  chatCore(202, { accepted: 'one' }, history);
-  const sending = sendLine(t, 'c1', first, false, [], { review });
-  assert.equal(bubbleText(t.lines.c1[0]), first);
-  assert.ok(t.lines.c1[0].queued);
-  await sending;
-  history.push(kept('two'));
-  chatCore(202, { accepted: 'two' }, history, () => refresh(t, 'c1'));
-  await sendLine(t, 'c1', second, true, [], { review });
-  t.open = null;
-  await refresh(t, 'c1');
-  assert.equal(t.lines.c1.length, 3);
-  assert.deepEqual(t.lines.c1.slice(1).map(bubbleText), [first, second]);
-  assert.deepEqual(lineActions(t.lines.c1[1]), []);
-  assert.ok(!JSON.stringify(t).includes(first));
-  assert.ok(!JSON.stringify(t).includes(second));
-  assert.match(bubbleText(t.lines.c1[0]), /wasn’t saved/);
-  const reopened = thread('c1');
-  await refresh(reopened, 'c1');
-  assert.ok(reopened.lines.c1.every((l) => bubbleText(l).includes('wasn’t saved')));
+  };
+  assert.match(bubbleText(line), /wasn’t saved/);
+  assert.deepEqual(lineActions(line), []);
 });
 
 test('a malformed warning never supplies words to the chat', async () => {
