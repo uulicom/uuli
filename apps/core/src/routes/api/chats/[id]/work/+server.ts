@@ -209,7 +209,8 @@ export async function POST({ params, request }) {
             return (
               macCommandsAvailable() &&
               current?.id === session.id &&
-              current.worktree === session.worktree &&
+              current.folder === session.folder &&
+              current.worktree?.source === session.worktree?.source &&
               !!current.commandsFine
             );
           }

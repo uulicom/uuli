@@ -15,6 +15,7 @@ type GuardState = {
   given: Set<string>;
   running: number;
   previews: Map<symbol, string>;
+  developerPreviews?: Map<symbol, string>;
 };
 const held = globalThis as typeof globalThis & { uuliCommandGuard?: GuardState };
 const guard: GuardState = (held.uuliCommandGuard ??= {
@@ -23,6 +24,7 @@ const guard: GuardState = (held.uuliCommandGuard ??= {
   previews: new Map<symbol, string>()
 });
 const { given, previews } = guard;
+const developerPreviews = (guard.developerPreviews ??= new Map<symbol, string>());
 
 const keyOf = (v: string) => createHash('sha256').update(v).digest('hex');
 
@@ -36,9 +38,16 @@ export function restoreDevPage(url: URL, response: Response) {
 }
 
 /** Marks a boxed run as started; call the answer when it ends. */
-export function boxRunning(previewFolder?: string): () => void {
-  guard.running++;
+export function boxRunning(previewFolder?: string, developer = false): () => void {
   const key = Symbol();
+  if (previewFolder && developer) {
+    // Still hold the checkout for cleanup without blocking new signed-in tabs.
+    developerPreviews.set(key, previewFolder);
+    return () => {
+      developerPreviews.delete(key);
+    };
+  }
+  guard.running++;
   if (previewFolder) previews.set(key, previewFolder);
   let ended = false;
   return () => {
@@ -54,8 +63,9 @@ export const commandsRunning = (folder?: string): number => {
   if (!folder) return guard.running;
   // A preview in a different isolated checkout must not block unrelated cleanup.
   return (
-    guard.running -
-    [...previews.values()].filter(
+    guard.running +
+    developerPreviews.size -
+    [...previews.values(), ...developerPreviews.values()].filter(
       (f) => f !== folder && !f.startsWith(folder + '/') && !folder.startsWith(f + '/')
     ).length
   );

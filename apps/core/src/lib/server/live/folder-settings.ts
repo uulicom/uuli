@@ -39,6 +39,26 @@ const launch = z
             name,
             command: z.string().min(1).max(300),
             port,
+            readinessPath: z
+              .string()
+              .max(512)
+              .optional()
+              .describe('HEAD path on this service, default /. No query or credentials.'),
+            acceptedStatuses: z
+              .array(z.number().int().min(200).max(499))
+              .min(1)
+              .max(16)
+              .optional()
+              .describe(
+                'Exact HTTP statuses for readiness, such as [200,303,401] for an authenticated app. Default any 2xx.'
+              ),
+            launchUrl: z
+              .string()
+              .max(550)
+              .optional()
+              .describe(
+                'Local path or HTTP URL on this same 127.0.0.1 port, without a query or credentials.'
+              ),
             files: z
               .array(z.string())
               .describe('Selected relative paths only. Never provide values.'),
@@ -260,6 +280,15 @@ function describe(l: Launch, variables: Map<string, string>) {
         ' · ' +
         (l.trusted || s.internet ? 'Internet on' : 'Local only'),
       s.command,
+      ...(s.readinessPath || s.acceptedStatuses || s.launchUrl
+        ? [
+            'Ready on HEAD ' +
+              (s.readinessPath ?? '/') +
+              ' · HTTP ' +
+              (s.acceptedStatuses?.join(', ') ?? '2xx'),
+            'Open ' + (s.launchUrl ?? '/')
+          ]
+        : []),
       'Files: ' + (s.files.join(', ') || 'None'),
       'Keychain: ' + (s.credentials.join(', ') || 'None')
     ])
