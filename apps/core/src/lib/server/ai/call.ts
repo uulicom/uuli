@@ -1268,6 +1268,7 @@ async function send<T>(
           pictures: req.pictures,
           search,
           live,
+          mode: req.live?.mode,
           native,
           schema,
           model: req.model,
