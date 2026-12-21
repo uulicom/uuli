@@ -43,7 +43,10 @@
   }
 </script>
 
-<div class="flex items-center flex-wrap gap-0.5 mt-1 text-caption text-content-secondary">
+<div
+  data-development-row
+  class="flex items-center flex-wrap gap-0.5 mt-1 text-caption text-content-secondary"
+>
   <span class="min-w-0 max-w-[18rem] me-1 truncate font-mono" title={session.folder}>
     {session.branch || session.folder.split('/').at(-1)}
   </span>
