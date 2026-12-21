@@ -303,9 +303,31 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const saved = await folderDefaults(folder);
   assert.equal(saved.developer?.scope, 'folder');
   assert.equal(saved.choice?.mode, 'auto');
+  const oldChat = (await createChat({ folder })).id;
+  const { folderOffer } = await import('../src/lib/server/live/mode.ts');
+  const key = 'chat-model:' + oldChat;
+  await mem.setSetting(key, { profile });
+  const priorOffer = await folderOffer(oldChat, profile);
+  assert.equal(priorOffer?.project, project);
+  const models = await import('../src/routes/api/chat-models/+server.ts');
+  const apply = (useFolder: unknown) =>
+    models.POST({
+      request: new Request('http://localhost/api/chat-models', {
+        method: 'POST',
+        body: JSON.stringify({ chat: oldChat, choice: { profile, mode: 'auto' }, useFolder })
+      })
+    } as Parameters<typeof models.POST>[0]);
+  await assert.rejects(() => apply({ ...priorOffer, identity: 'stale' }));
+  await apply(priorOffer);
+  assert.deepEqual(await mem.getSetting(key), { profile, mode: 'auto', autoProject: project });
+  assert.equal(await folderOffer(oldChat, profile), undefined);
+  await mem.setSetting(key, { profile, mode: 'plan' });
+  assert.equal(await folderOffer(oldChat, profile), undefined);
   const second = await create('two');
   const automatic = await second.review();
   assert.ok(automatic && automatic.current());
+  assert.ok(automatic.threadScope);
+  assert.equal((await second.review())?.threadScope, automatic.threadScope);
   assert.equal(permitAsks().length, 0);
   const { POST } = await import('../src/routes/api/chat-models/+server.ts');
   const post = async (chat: string, choice: unknown, switchProfile?: string) =>
@@ -324,6 +346,7 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   assert.equal(automatic.current(), false);
   const direct = await second.review(codex);
   assert.ok(direct && direct.current());
+  assert.notEqual(direct.threadScope, automatic.threadScope);
   assert.equal(direct.connection('tool', sessionOnly, 'pin'), false);
   assert.equal(permitAsks().length, 0);
   const primary = await post(second.chat, null, profile);

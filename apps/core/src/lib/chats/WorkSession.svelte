@@ -643,6 +643,14 @@
                 ? 'off'
                 : 'follow profile'}
             </dd>{/if}
+          {#if session.services}
+            <dt class="text-content-muted">Last turn</dt>
+            <dd class="break-all">
+              {#each session.services as service}
+                <div>{service.name} · {service.status}</div>
+              {:else}No external tools supplied. Check the profile’s connected tools and sign-in.{/each}
+            </dd>
+          {/if}
           {#if session.branch}
             <dt class="text-content-muted">Branch</dt>
             <dd class="copyable font-mono break-all">{session.branch}</dd>

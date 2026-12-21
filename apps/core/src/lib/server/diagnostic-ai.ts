@@ -275,6 +275,23 @@ export const aiEvents = {
   'chat.excerpt': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
+  'chat.developer': z.strictObject({
+    provider,
+    reason: z.enum([
+      'active',
+      'github',
+      'session',
+      'access',
+      'credential',
+      'declined',
+      'expired',
+      'cancelled',
+      'reused',
+      'cold',
+      'tools',
+      'review'
+    ])
+  }),
   'chat.worktree': z.strictObject({
     outcome: z.enum(['created', 'resumed', 'failed', 'trashed', 'deleted', 'cleanupFailed'])
   }),

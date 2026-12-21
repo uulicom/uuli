@@ -96,7 +96,12 @@
     onchange?.(active?.cli, active?.signInId, active?.usage);
   });
 
-  async function choose(next: ChatChoice | null, reviewed?: ModeScope, switchProfile?: string) {
+  async function choose(
+    next: ChatChoice | null,
+    reviewed?: ModeScope,
+    switchProfile?: string,
+    useFolder?: ChatModels['offer']
+  ) {
     if (locked || !data) return;
     if (!chat && !defaults) {
       home = next;
@@ -110,12 +115,12 @@
         'POST',
         defaults
           ? { defaults: true, choice: next }
-          : { chat, choice: next, reviewed, switchProfile }
+          : { chat, choice: next, reviewed, switchProfile, useFolder }
       );
       if (version !== generation) return;
       if (defaults && active && next?.override) active.saved = next.override;
       else {
-        data.choice = switchProfile ? (result.choice ?? null) : next;
+        data.choice = switchProfile || useFolder ? (result.choice ?? null) : next;
         window.dispatchEvent(new Event('uuli-download-access'));
       }
     } catch {
@@ -245,6 +250,19 @@
               void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
           />
         {/key}
+        {#if chat && data.offer?.profile === profile.id && !choice?.mode}
+          <button
+            type="button"
+            class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+            disabled={locked}
+            title={'Use native tools and commands in a new isolated worktree for ' +
+              data.offer.project}
+            onclick={() =>
+              void choose({ profile: profile.id, mode: 'auto' }, undefined, undefined, data?.offer)}
+          >
+            Use folder Auto · {data.offer.project.split('/').at(-1)}
+          </button>
+        {/if}
       {/if}
     {:else}
       <span class="text-status-danger-label text-small">Choose an available profile.</span>

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -14,6 +14,8 @@ import { macCommandsAvailable } from '../live/mac-command.ts';
 import { addNativeConnection, sessionOf, setNativeWork, type Session } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
+import { beginDeveloperStatus } from './developer-status.ts';
+import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
@@ -23,6 +25,8 @@ export interface NativeWork {
   hasOverrides?: boolean;
   githubDirectory?: string;
   githubUnavailable?: boolean;
+  threadScope?: string;
+  status?: ReturnType<typeof beginDeveloperStatus>;
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
   review: (decision: 'allowed' | 'declined' | 'expired' | 'cancelled') => Promise<void>;
@@ -134,7 +138,13 @@ export async function offerNativeWork(
     snapshot?.connectors === session.connectors &&
     eligible(snapshot, profile, id, folder) &&
     checkoutIdentity(folder) === root;
-  if (!unchanged()) return;
+  if (!unchanged()) {
+    record('chat.developer', { provider, reason: 'session' });
+    notice(
+      'Native session access changed. Check the active profile, checkout and command permissions in Session details.'
+    );
+    return;
+  }
   const allowed = async () => {
     const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
     return (
@@ -145,7 +155,13 @@ export async function offerNativeWork(
       unchanged()
     );
   };
-  if (!(await allowed())) return;
+  if (!(await allowed())) {
+    record('chat.developer', { provider, reason: 'access' });
+    notice(
+      'Check file access and text sharing for this AI profile. Native tools are unavailable for this turn.'
+    );
+    return;
+  }
   // checkoutPull verifies the exact same-repository revision before changing a native tree.
   let grant = session.preset?.native;
   const readTarget = () =>
@@ -171,6 +187,7 @@ export async function offerNativeWork(
     ) {
       const choice = {
         root,
+        generation: randomUUID(),
         connections: list.map((i) => i.key),
         developer: target.saved.identity
       };
@@ -252,6 +269,7 @@ export async function offerNativeWork(
         const choice = yes
           ? {
               root,
+              generation: randomUUID(),
               connections: list.map((i) => i.key),
               ...(remember ? { developer: remember.identity } : {})
             }
@@ -282,6 +300,7 @@ export async function offerNativeWork(
             session.worktree.source,
             grant.developer === target.identity ? undefined : profile
           ) === grant.developer)) &&
+      active.generation === grant.generation &&
       active.root === root &&
       grant.root === root &&
       JSON.stringify(active.connections) === JSON.stringify(grant.connections)
@@ -326,13 +345,43 @@ export async function offerNativeWork(
     return;
   }
   turn.write.noReplay = true;
-  notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
+  const head = session.worktree
+    ? await (
+        await import('../live/worktree.ts')
+      )
+        .previewHead(session.worktree)
+        .catch(() => undefined)
+    : undefined;
+  if (!current()) return;
+  const threadScope =
+    !githubDirectory && !grant.connections.length && grant.generation && grant.developer && head
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              id,
+              root,
+              head,
+              grant.generation,
+              grant.developer,
+              profile,
+              session.connectors,
+              session.ends,
+              session.preset?.downloads
+            ])
+          )
+          .digest('hex')
+      : undefined;
+  record('chat.developer', { provider, reason: githubUnavailable ? 'github' : 'active' });
+  if (!session.preset?.native)
+    notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
     folder,
     provider,
     current,
     githubDirectory,
     githubUnavailable,
+    threadScope,
+    status: beginDeveloperStatus(id, provider, profile, threadScope),
     hasOverrides: grant.connections.length > 0,
     addConnection: (file, row, pin) => {
       const key = binding(file, row, pin);
@@ -343,6 +392,7 @@ export async function offerNativeWork(
     connection: (file, row, pin) =>
       current() && grant.connections.includes(binding(file, row, pin)),
     review: async (decision) => {
+      if (decision !== 'allowed') record('chat.developer', { provider, reason: decision });
       await logApproval(chat, 'native-review', decision, 'once', turn.agent);
       if (decision === 'allowed') return;
       notice(
@@ -359,6 +409,7 @@ export async function offerNativeWork(
     command: async (command, cwd, reason, stop, action = 'command') => {
       if (!command || !current() || stop.aborted) return false;
       if (sensitiveInput(command, cwd, reason)) {
+        record('chat.developer', { provider, reason: 'credential' });
         notice(
           'Uuli detected a possible credential in the approval request. Use a saved CLI connection or remove the value.'
         );

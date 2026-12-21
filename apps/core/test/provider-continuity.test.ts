@@ -283,3 +283,23 @@ test('a zero-origin SVG viewport in assistant history is geometry, other long nu
   ])
     assert.match(maskRuns(line, KEPT_ON_MAC, opts), /number kept/);
 });
+
+test('developer handoff binds tool outcomes to the selected account and revision', async () => {
+  const { beginDeveloperStatus, developerStatus } =
+    await import('../src/lib/server/ai/developer-status.ts');
+  const prior = beginDeveloperStatus('work', 'codex', 'primary', 'same');
+  prior.configure(['studio']);
+  prior.update('unknown', 'connected');
+  prior.update('studio', 'connected');
+  prior.result(true);
+  prior.result(false);
+  prior.finish();
+  assert.equal(developerStatus('work', 'another'), undefined);
+  assert.deepEqual(developerStatus('work', 'primary'), [{ name: 'studio', status: 'connected' }]);
+  const next = beginDeveloperStatus('work', 'codex', 'primary', 'same');
+  assert.match(next.previous, /1 successful tool results and 1 failures/);
+  next.result(true);
+  next.finish();
+  assert.equal(beginDeveloperStatus('work', 'codex', 'primary', 'changed').previous, '');
+  assert.equal(beginDeveloperStatus('work', 'claude', 'another', 'same').previous, '');
+});

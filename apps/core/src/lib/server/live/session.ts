@@ -42,7 +42,8 @@ export interface Session {
     edits: boolean;
     commands: boolean;
     downloads: boolean;
-    native?: false | { root: string; connections: string[]; developer?: string };
+    native?:
+      false | { root: string; generation?: string; connections: string[]; developer?: string };
   };
   fileSaving?: 'auto' | 'review';
   /**

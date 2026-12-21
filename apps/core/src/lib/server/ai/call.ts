@@ -423,6 +423,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     // A turn that may change files (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
     live?.native
       ? 'Native work session. Use your own file, patch, shell and test tools in the selected checkout. Follow the user’s requested scope. Check repository instructions. Use native permission review when needed. Keep commands foregrounded. For a requested video you generate in this checkout, attach the finished local file once with finish_file using its project path and version "local". Use Uuli for memory, folder settings, worktree PR checkout, managed development servers, opening previews, chat organization and parallel chats. Run ordinary commands directly using your own tools and permission rules. No Uuli CLI registration is needed. Use the CLI selected by the user or project. Skip connector setup for CLI work. After approval, continue the original task using the result. Never replay an uncertain change. The GitHub CLI uses the folder login if selected. Never switch the global sign-in or override GH_CONFIG_DIR. ' +
+        (live.native.status?.previous ?? '') +
         (live.native.githubUnavailable
           ? 'GitHub login unavailable. Continue local work. Do not use GitHub, switch accounts or sign in. '
           : '') +
@@ -982,12 +983,19 @@ async function send<T>(
   let completed: unknown;
   let localConfig: string | undefined;
   const t = req.live;
-  const state = (phase: string) => clock.metrics?.event({ type: 'thread.state', phase });
+  const state = (phase: string) => {
+    clock.metrics?.event({ type: 'thread.state', phase });
+    if (native && (phase === 'cold' || phase === 'reused'))
+      record('chat.developer', { provider: native.provider, reason: phase });
+  };
   if (desktopDev() && interactiveChat(req) && !req.plainTurns) {
     state('ineligible');
     if (t?.standIns?.size) state('masked');
   }
   if (t?.othersBefore) state('scope');
+  // Only an uninterrupted folder grant without a transient credential environment
+  // can keep a native conversation. Actions and additional messages retire it.
+  const nativeThread = !!(native?.threadScope && native.current() && t?.write?.session && !tools);
   const lease =
     optimizedChat() && interactiveChat(req) && req.permit?.chat
       ? beginThread(
@@ -1002,12 +1010,10 @@ async function send<T>(
             t.chat === req.permit.chat &&
             req.plainTurns &&
             (!tools || req.agent.cli === 'codex') &&
-            !native &&
             !t.othersBefore &&
-            !t.write?.session &&
+            (nativeThread || (!native && !t.write?.session && !req.bindInput)) &&
             !req.hasAttachments &&
-            !req.pictures.length &&
-            !req.bindInput
+            !req.pictures.length
             ? {
                 agent: req.agent,
                 context: [
@@ -1022,6 +1028,7 @@ async function send<T>(
                   t.project,
                   t.tools,
                   t.write?.roots,
+                  native?.threadScope,
                   !!t.list,
                   !!t.calendar,
                   !!t.ask,
@@ -1040,6 +1047,7 @@ async function send<T>(
       : undefined;
   // With tools, a token for Uuli's asking server, good only while this call runs.
   const servers = tools && req.permit && req.preview ? chatServers(req.agent) : undefined;
+  native?.status?.configure(Object.keys(servers ?? {}));
   const permit =
     tools && req.permit
       ? openPermitCall(
@@ -1048,6 +1056,7 @@ async function send<T>(
           !!req.preview
         )
       : null;
+  if (permit && native) permit.developer = true;
   // Local skills use Uuli’s own MCP server. No account connector or login token is needed.
   const localPermit =
     req.permit && interactiveChat(req) && hasSkillTools(req.live)
@@ -1174,7 +1183,7 @@ async function send<T>(
                   lease,
                   warm:
                     req.permit?.chat &&
-                    !native &&
+                    (!native || nativeThread) &&
                     !pictured &&
                     !review &&
                     !tools &&
@@ -1298,7 +1307,7 @@ async function send<T>(
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
       : [];
     const catalog =
-      app && optimizedChat() && req.live && !native && !uploads
+      app && optimizedChat() && req.live && (!native || nativeThread) && !uploads
         ? await localCatalog(req.live).catch(() => undefined)
         : undefined;
     if (lease && catalog) state('catalog');
@@ -1467,6 +1476,7 @@ async function send<T>(
         lease?.block('cleanup');
       }
     }
+    if (completed && native && !req.signal?.aborted && native.current()) native.status?.finish();
     if (req.signal?.aborted) lease?.block('cancelled');
     else if (req.live?.calls) lease?.block('tool');
     if (!lease?.finish(completed)) rmSync(cwd, { recursive: true, force: true });

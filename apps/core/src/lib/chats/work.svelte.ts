@@ -66,6 +66,7 @@ export interface WorkSet {
 export interface WorkSession {
   base?: string;
   native?: string;
+  services?: { name: string; status: string }[];
   id: string;
   isolated: boolean;
   cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };

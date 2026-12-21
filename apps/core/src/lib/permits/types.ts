@@ -97,4 +97,5 @@ export interface PermitAsk {
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
   /** When the card stops waiting and counts as no, in ms since 1970. */
   until: number;
+  renewable?: boolean;
 }
