@@ -9,7 +9,7 @@ import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { record } from '#lib/server/diagnostics.ts';
-import { checkChatText, checkInput } from '#lib/server/direct-input.ts';
+import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
@@ -158,8 +158,8 @@ export async function POST({ params, request }) {
     const target = await chatTarget(params.id);
     return submit((onAccepted) =>
       withChatTarget(target, () =>
-        withAttachments(request, params.id, (text, now, attachments, reviewed) =>
-          say(params.id, text, { now, attachments, target, onAccepted, reviewed })
+        withAttachments(request, (text, now, attachments) =>
+          say(params.id, text, { now, attachments, target, onAccepted })
         )
       )
     );
@@ -214,7 +214,6 @@ export async function POST({ params, request }) {
       focus.length > 4000
     )
       error(400);
-    checkInput('chat', focus);
     if (!(await compactContext(params.id, answer, focus.trim(), request.signal))) error(409);
     return json({ ok: true });
   }
@@ -274,7 +273,6 @@ export async function POST({ params, request }) {
       const title = body.rename.replace(/\s+/g, ' ').trim();
       if (!title || title.length > 120 || title.includes('\0'))
         error(400, 'Choose a name up to 120 characters.');
-      checkInput('chat', title);
       if (!(await renameChat(params.id, title))) error(404);
       record('chat.rename', { outcome: 'saved' });
       return json({ ok: true });
@@ -297,7 +295,6 @@ export async function POST({ params, request }) {
       text.includes('\0')
     )
       error(400);
-    checkInput('edit', text);
     try {
       if (!(await saveChatExcerpt(params.id, line, text))) error(409);
       record('chat.excerpt', { outcome: 'saved' });
@@ -319,7 +316,6 @@ export async function POST({ params, request }) {
       text.length > DRAFT_CHARS
     )
       error(400);
-    checkInput('edit', text);
     if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
     await keepCardAction(
       params.id,
@@ -360,11 +356,8 @@ export async function POST({ params, request }) {
     return json(withAnswerSets(params.id, said));
   }
   if (!body.text?.trim()) error(400);
-  const reviewed = checkChatText(params.id, body.text, request);
   const text = body.text.trim();
-  return submit((onAccepted) =>
-    say(params.id, text, { now: body.now === true, onAccepted, reviewed })
-  );
+  return submit((onAccepted) => say(params.id, text, { now: body.now === true, onAccepted }));
 }
 
 export async function DELETE({ params }) {

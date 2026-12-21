@@ -10,7 +10,6 @@ import {
 } from '../live/dev-tools.ts';
 import { chatAccess, sameProfile } from '../chat-context.ts';
 
-import { inputWarning } from '../direct-input.ts';
 import { sessionOf } from '../live/session.ts';
 import { openGate } from '../gate/index.ts';
 import type { BindInput } from './steering.ts';
@@ -576,7 +575,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
             const valid = () =>
               !asked.signal?.aborted && !live?.closed && sessionOf(session.chat)?.id === session.id;
             asked.bindInput?.(async (text) => {
-              if (!valid() || inputWarning('question', text, 'your question')) return 'queue';
+              if (!valid()) return 'queue';
               const gate = await openGate('chat');
               if (!gate.fullText) return 'queue';
               const request = await gate.seal({

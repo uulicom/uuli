@@ -16,7 +16,7 @@ import {
   attachmentForm
 } from '#lib/chats/attachments.ts';
 
-const root = useThrowawayHome('attachments', { tmp: true });
+useThrowawayHome('attachments', { tmp: true });
 process.env.UULI_SCAN_HOME = process.env.HOME;
 delete process.env.XAI_API_KEY;
 const { fakeCli } = await import('./fake-cli.ts');
@@ -54,7 +54,6 @@ test('insert at the caret, preserve the other numbers and leave only user text f
   const batch = insertFiles('', [], Array(12).fill(note), 0, 0);
   assert.equal(batch.files.at(-1)?.marker, '[#File 12]');
   assert.throws(() => insertFiles('', [], [{ size: 49 * 1024 * 1024 } as File], 0, 0));
-  assert.throws(() => insertFiles('', [], [new File(['private'], '.env')], 0, 0));
   const form = await attachmentForm(r.text, false, [r.files[0]]);
   assert.equal((form.get('[#File 1]') as File).name, 'item.txt');
 });
@@ -100,13 +99,12 @@ const formOf = (text = 'Garden plant list', ext = 'txt') => {
   form.append('[#File 1]', new Blob([text]), 'item.' + ext);
   return form;
 };
-const post = (id: string, body: FormData, review?: string) =>
+const post = (id: string, body: FormData) =>
   POST({
     params: { id },
     request: new Request('http://localhost/api/chats/' + id, {
       method: 'POST',
-      body,
-      headers: review ? { 'x-uuli-chat-review': review } : {}
+      body
     })
   } as never);
 
@@ -127,28 +125,10 @@ test('current files reach the selected provider, with no filename, local path or
   const { id } = await createChat({ title: 'Review' });
   await assert.rejects(post(id, formOf()), { status: 403 });
   await set('claude');
-  await assert.rejects(post(id, formOf('API key: invented-credential')), (err: unknown) => {
-    const e = err as { status: number; body: { hint: { attachment?: string } } };
-    assert.equal(e.status, 422);
-    assert.equal(e.body.hint.attachment, '[#File 1]');
-    assert.ok(!JSON.stringify(e.body).includes('invented-credential'));
-    return true;
-  });
+  const sample = insertFiles('', [], [new File(['EXAMPLE=true'], '.env.example')], 0, 0);
+  assert.equal(sample.files.length, 1);
   const flagged = formOf('API key: invented-credential');
   flagged.set('text', 'Review aB79pLm0F8VhJc5rD42KxZ3q [#File 1]');
-  let review = '';
-  await assert.rejects(post(id, flagged), (err: unknown) => {
-    review = (err as { body: { hint: { review: string } } }).body.hint.review;
-    assert.ok(review);
-    return true;
-  });
-  await assert.rejects(post(id, flagged, review), (err: unknown) => {
-    const e = err as { status: number; body: { hint: { attachment?: string; review?: string } } };
-    assert.equal(e.status, 422);
-    assert.equal(e.body.hint.attachment, '[#File 1]');
-    assert.equal(e.body.hint.review, undefined);
-    return true;
-  });
   assert.equal(fake.runs.length, 0);
   const bad = formOf();
   bad.set('[#File 1]', new Blob(['test']), '../../other.txt');
@@ -173,6 +153,19 @@ test('current files reach the selected provider, with no filename, local path or
   });
   assert.equal(fake.runs.length, 0);
   assert.equal((await getChat(id))!.messages.length, 0);
+  await post(id, flagged);
+  assert.ok(fake.runs.some((r) => r.input.includes('invented-credential')));
+  const saved = (await getChat(id))!.messages;
+  const { earlierFiles } = await import('#lib/server/chat-files.ts');
+  assert.equal(
+    (
+      await earlierFiles(
+        id,
+        saved.map((m) => m.id)
+      )
+    ).length,
+    1
+  );
   const batch = insertFiles(
     '',
     [],
@@ -201,28 +194,10 @@ test('current files reach the selected provider, with no filename, local path or
     return form;
   };
   if (process.platform !== 'darwin') return;
-  const helper = join(root, 'scan.sh');
-  const stub = (text: string) =>
-    writeFileSync(
-      helper,
-      "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" +
-        JSON.stringify({ ok: true, kind: 'image', pageCount: 1, pages: [{ page: 1, text }] }) +
-        "'\n",
-      { mode: 0o700 }
-    );
-  process.env.UULI_SCAN_HELPER = helper;
   await set('codex');
-  await assert.rejects(post(id, picture()), {
-    status: 424,
-    body: {
-      status: 424,
-      message: 'Unreadable attachments',
-      issues: [{ marker: '[#Image 2]', reason: 'scan' }]
-    }
-  });
-  stub('Your verification code is 777777');
-  await assert.rejects(post(id, picture()), { status: 422 });
-  stub('Posted a comment (linear.app/bluegarden/issue/PLANT-3721/test-issu...)');
+  const startImage = fake.runs.length;
+  await post(id, picture());
+  assert.ok(fake.runs.slice(startImage).some((r) => r.images?.length === 1));
   for (const cli of ['codex', 'claude']) {
     await set(cli);
     const start: number = fake.runs.length;
@@ -405,10 +380,7 @@ test('follow-ups reuse results, read a checked snapshot only on demand and respe
     csv + '\nAPI key: invented-credential',
     files[0].line
   ]);
-  assert.doesNotMatch(
-    JSON.stringify(await reopen(id, lines, 1)),
-    /r2,damage,18|invented-credential/
-  );
+  assert.match(JSON.stringify(await reopen(id, lines, 1)), /invented-credential/);
   await deleteChat(id);
   assert.equal(
     (await mem.db.query('select 1 from chat_attachments where message_id=$1', [files[0].line])).rows

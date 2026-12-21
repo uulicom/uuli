@@ -6,7 +6,7 @@ import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
-import { inputWarning, sensitiveInput } from './direct-input.ts';
+import { sensitiveInput } from './direct-input.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 import { daysAhead, todayLine } from './today.ts';
@@ -226,8 +226,6 @@ export interface AskInput {
   /** A tool-free description for this turn only. Never part of the user's question. */
   screenContext?: string;
   question?: string;
-  /** Only for chat lines with a consumed review ticket. All other lines still need checking. */
-  unreviewed?: string;
   /** The conversation so far, oldest first, so "and why?" works. */
   history?: Turn[];
   resumeHistory?: Turn[];
@@ -524,7 +522,13 @@ async function gather(
     let image = 0;
     for (const file of attachments) {
       if (file.picture) cards.push(file.marker + ' is attached image ' + ++image + '.');
-      else cards.push(file.marker, { passage: file.text, mine: false, file: true });
+      else
+        cards.push(file.marker, {
+          passage: file.text,
+          mine: false,
+          file: true,
+          chatAttachment: true
+        });
     }
   }
   if (screenContext && gate.fullText)
@@ -1025,8 +1029,6 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
 
 async function answerChat(input: AskInput): Promise<AskAnswer> {
   if (!input.question?.trim()) return nothing();
-  const warning = inputWarning('question', input.unreviewed ?? input.question, 'your question');
-  if (warning) return { answer: warning, sources: [], cites: null, held: [], failed: true };
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
   const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const agent = choice?.agent;
@@ -1040,7 +1042,6 @@ async function answerChat(input: AskInput): Promise<AskAnswer> {
     };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
   const debug =
-    input.unreviewed === undefined &&
     !input.attachments?.length &&
     !input.screenContext &&
     !!input.chat &&
@@ -1112,7 +1113,6 @@ async function answerTurn(
     !input.restarted &&
     !input.screenContext &&
     !input.attachments?.length &&
-    input.unreviewed === undefined &&
     (agent.cli === 'claude' || agent.cli === 'codex')
   ) {
     const shared = sharingSignal();
@@ -1212,7 +1212,6 @@ async function answerTurn(
     gate.fullText &&
     !turn.tools.makeIdea &&
     !turn.access?.privateMode &&
-    input.unreviewed === undefined &&
     !input.attachments?.length &&
     !input.screenContext &&
     !(input.context?.startsWith('handoff:') && input.question === HANDOFF_REQUEST)
@@ -1313,7 +1312,6 @@ async function answerTurn(
       !input.context &&
       !input.screenContext &&
       !input.attachments?.length &&
-      input.unreviewed === undefined &&
       input.question?.trim() === g.q
     ) {
       const { developmentFor } = await import('./live/development.ts');
@@ -1388,8 +1386,7 @@ async function answerTurn(
     !input.restarted &&
     !input.spoken &&
     !g.cards?.length &&
-    !activeSession &&
-    input.unreviewed === undefined
+    !activeSession
       ? g.turns
       : undefined;
   // A cold prompt has a finite size. A live thread can exceed that size and
@@ -1430,10 +1427,7 @@ async function answerTurn(
     },
     plainTurns,
     resumeTurns,
-    ...(progress?.workTurn &&
-    input.unreviewed === undefined &&
-    !input.attachments?.length &&
-    !input.screenContext
+    ...(progress?.workTurn && !input.attachments?.length && !input.screenContext
       ? {
           bindInput: (send?: import('./ai/steering.ts').Steer) => {
             progress.steer =
@@ -1508,7 +1502,6 @@ async function answerTurn(
     !input.screenContext &&
     !input.context &&
     !input.restarted &&
-    input.unreviewed === undefined &&
     !input.spoken &&
     turn.mode === 'auto' &&
     work.canPreview
@@ -1536,7 +1529,6 @@ async function answerTurn(
     !turn?.made?.length &&
     !input.attachments?.length &&
     !input.screenContext &&
-    input.unreviewed === undefined &&
     !sessionOf(input.chat) &&
     r.ok &&
     r.toolsUsed?.every(

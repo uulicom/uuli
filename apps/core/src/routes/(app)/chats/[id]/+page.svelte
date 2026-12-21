@@ -21,8 +21,6 @@
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
-  import { inputOffset } from '#lib/input-warning.ts';
-  import DraftWarning from '#lib/chats/DraftWarning.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
@@ -346,15 +344,11 @@
 
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
-  const hint = $derived(composer.hint);
   // File errors stay with the attachment even when the user edits the message.
   const composerWarning = $derived(
-    checkMarkedFiles(composer.files) ?? (hint ? undefined : all.findLast((l) => l.blocked)?.failed)
+    checkMarkedFiles(composer.files) ?? all.findLast((l) => l.blocked)?.failed
   );
-  const draftHint = $derived(composerWarning ? undefined : hint);
-  const sendLabel = $derived(
-    draftHint ? 'Review flagged text' : thinking ? 'Send after this answer' : 'Send'
-  );
+  const sendLabel = $derived(thinking ? 'Send after this answer' : 'Send');
   let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
@@ -674,14 +668,6 @@
     if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
   }
 
-  function showFlaggedText() {
-    if (!draftHint || !box) return;
-    const start = inputOffset(box.value, draftHint);
-    const word = box.value.slice(start).match(/^\S+/u)?.[0] ?? '';
-    box.focus();
-    box.setSelectionRange(start, start + word.length);
-  }
-
   const clips = $derived([...openClips.values()].filter((c) => c.chat === id));
   let selectedClip = $state<{ owner: string; url: string } | undefined>();
   let sampling = $state(false);
@@ -694,9 +680,7 @@
   );
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
-  async function submit(q?: string, now = false, review?: string) {
-    // A second click or Enter should locate the issue, never retry or approve it.
-    if (q === undefined && !review && draftHint) return showFlaggedText();
+  async function submit(q?: string, now = false) {
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel || sampling) return;
@@ -731,14 +715,14 @@
     }
     if (q === undefined) selectedClip = undefined;
     const done = q === undefined ? composer.submit() : undefined;
-    if (!review && !clip) void offerNote(id, t);
+    if (!clip) void offerNote(id, t);
     if (dailyTiming) {
       warmedAt = -Infinity;
       timing = thinking
         ? undefined
         : { chat: id, previous: lastLine?.id, start: performance.now(), seen: new Set() };
     }
-    void send(id, t, now, files, review).then((ok) => done?.(ok));
+    void send(id, t, now, files).then((ok) => done?.(ok));
     box?.focus();
   }
 
@@ -2180,19 +2164,8 @@
                 rows="1"
                 placeholder={listening ? 'Listening…' : 'Message Uuli'}
                 aria-label="Message Uuli"
-                aria-describedby={draftHint ? 'draft-warning' : undefined}
                 class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
                 onkeydown={typing}></textarea>
-              {#if draftHint}
-                <DraftWarning
-                  hint={draftHint}
-                  provider={currentAI ? AI_NAME[currentAI] : 'your AI'}
-                  {thinking}
-                  busy={savingModel}
-                  locate={showFlaggedText}
-                  approve={(now, review) => submit(undefined, now, review)}
-                />
-              {/if}
               {#snippet actions()}
                 <button
                   type="button"
@@ -2216,15 +2189,13 @@
                 <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
                 <Button
                   type="submit"
-                  variant={draftHint || wrong ? 'quiet' : 'primary'}
-                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
-                    ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
-                    : ''}"
+                  variant={wrong ? 'quiet' : 'primary'}
+                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
                   disabled={sampling || savingModel || (!text.trim() && !composer.files.length)}
                   aria-label={sendLabel}
                   title={sendLabel}
                 >
-                  <Icon name={draftHint ? 'alert' : 'send'} size={draftHint ? 20 : 17} stroke={2} />
+                  <Icon name="send" size={17} stroke={2} />
                 </Button>
               {/snippet}
             </Attachments>
@@ -2241,46 +2212,44 @@
               }}
             />{/key}
         </form>
-        {#if !draftHint}
-          <div
-            class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
-          >
-            {#if composerWarning}
-              <span class="text-status-danger-label" role="status">{composerWarning}</span>
-            {:else if thinking}
-              Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
-            {:else if selected?.privateMode}
-              AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
-                Review settings
-              </a>
-            {:else if selected && !currentAI}
-              <LinkLine line={NO_AI_LINE} />
+        <div
+          class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
+        >
+          {#if composerWarning}
+            <span class="text-status-danger-label" role="status">{composerWarning}</span>
+          {:else if thinking}
+            Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+          {:else if selected?.privateMode}
+            AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
+              Review settings
+            </a>
+          {:else if selected && !currentAI}
+            <LinkLine line={NO_AI_LINE} />
+          {/if}
+          {#key id}
+            <ContextMeter
+              {lines}
+              {thinking}
+              live={progress?.contextReport}
+              oncompact={async (answer, focus, signal) => {
+                const chatId = id;
+                await postChat(
+                  '/api/chats/' + encodeURIComponent(chatId),
+                  'POST',
+                  {
+                    compact: { answer, focus }
+                  },
+                  undefined,
+                  signal
+                );
+                await refresh(chats, chatId);
+              }}
+            />
+            {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
+              <PlanMeters usage={plan.usage} />
             {/if}
-            {#key id}
-              <ContextMeter
-                {lines}
-                {thinking}
-                live={progress?.contextReport}
-                oncompact={async (answer, focus, signal) => {
-                  const chatId = id;
-                  await postChat(
-                    '/api/chats/' + encodeURIComponent(chatId),
-                    'POST',
-                    {
-                      compact: { answer, focus }
-                    },
-                    undefined,
-                    signal
-                  );
-                  await refresh(chats, chatId);
-                }}
-              />
-              {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
-                <PlanMeters usage={plan.usage} />
-              {/if}
-            {/key}
-          </div>
-        {/if}
+          {/key}
+        </div>
       </div>
     </div>
   </div>
