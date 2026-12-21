@@ -630,13 +630,13 @@ describe('the scan as a source', () => {
   });
 
   test('the scan admits applications with password-related names', async () => {
-    const secret = app('Passwords');
+    const passwordsApp = app('Passwords');
     const scanned = await scan(choice({ apps: true }), {
-      apps: scanner('apps', () => [A, B, secret])
+      apps: scanner('apps', () => [A, B, passwordsApp])
     });
     assert.deepEqual(scanned.withheld, []);
     await projectItems({ now: NOW });
-    assert.deepEqual(await itemNodes(), [A, B, secret].map((a) => itemId(a)).sort());
+    assert.deepEqual(await itemNodes(), [A, B, passwordsApp].map((a) => itemId(a)).sort());
     assert.deepEqual([...(await heldBack(scanned))], []);
   });
 

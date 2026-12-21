@@ -70,12 +70,12 @@ const doc = (body: string, key = '/Users/x/Documents/Canoe.md'): RawItem => ({
 test('documents keep code examples and replace earlier passages', async () => {
   const mem = await memory();
   assert.ok(passagesOf(doc(LEASE)).length >= 1);
-  const secret = doc(
+  const deployNotes = doc(
     'deploy notes: the key is sk-ant-' +
       'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH for prod, keep it safe and never share it',
     '/Users/x/Documents/notes.md'
   );
-  const kept = await keepScanPassages([doc(LEASE), secret], new Set(['files']));
+  const kept = await keepScanPassages([doc(LEASE), deployNotes], new Set(['files']));
   assert.equal(kept.held.size, 0);
   assert.ok((await mem.matchPassages('varnish canoe')).some((p) => p.title === 'Canoe.md'));
   assert.ok((await mem.matchPassages('deploy prod')).length);
