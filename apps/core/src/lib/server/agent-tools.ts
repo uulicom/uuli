@@ -523,8 +523,8 @@ export function toolArgs(
   return table.length ? ['-c', `mcp_servers={${table.join(',')}}`] : [];
 }
 
-/** Leave time for local approvals and command execution on both providers. */
-export const LIVE_SERVER_MS = 22 * 60_000;
+/** Three settings, one Install click, manager checks and a ten-minute install. */
+export const LIVE_SERVER_MS = 32 * 60_000;
 
 /** How long one request to the asking server may take: the user's wait, and a minute more. */
 export const PERMIT_SERVER_MS = 6 * 60_000;

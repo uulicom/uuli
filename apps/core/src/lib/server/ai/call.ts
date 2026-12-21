@@ -390,6 +390,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const brief = short && !!live.guide;
   const segments = [
     asked.system,
+    live?.switches
+      ? 'For requested file reads, page reads, edits, documents, work session offers and installs, call the matching available tool directly even when its setting is off. It asks for each missing permission inline. Wait for the result and continue the task. Never offer an answered switch again or ask the user for another message. Only suggest a permission below the answer when the tool is unavailable.'
+      : '',
     !restricted &&
     asked.permit?.cancelQuestion &&
     interactiveChat(asked) &&
@@ -1122,7 +1125,7 @@ async function send<T>(
       : null;
   // Page reads are Uuli tools even when no external connector is enabled.
   const pagePermit =
-    req.permit && interactiveChat(req) && req.live?.tools.pages
+    req.permit && interactiveChat(req) && (req.live?.tools.pages || req.live?.switches)
       ? (localPermit ?? openPermitCall(req.permit, [], true))
       : null;
   try {

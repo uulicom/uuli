@@ -279,20 +279,23 @@ async function answer(
       ),
       isError: true
     };
+  turn.calls++;
+  const permission = await turn.switches?.request(tool);
   if (turn.write && tool !== 'offer_work_session' && LIVE_TOOLS[tool].does !== 'read')
     turn.write.noReplay = true;
-  turn.calls++;
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
   try {
-    got = await within(
-      (signal) => read(gate, signal),
-      TOOL_MS[tool],
-      tool === 'search_web'
-        ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
-        : { ...said(TOO_LONG), failed: true },
-      tool === 'search_memory' || tool === 'folder_settings' ? turn.signal : undefined
-    );
+    got = permission?.refusal
+      ? { ...said(permission.refusal), refused: true }
+      : await within(
+          (signal) => read(gate, signal),
+          TOOL_MS[tool],
+          tool === 'search_web'
+            ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
+            : { ...said(TOO_LONG), failed: true },
+          tool === 'search_memory' || tool === 'folder_settings' ? turn.signal : undefined
+        );
   } catch (e) {
     console.error(`uuli: the chat's ${tool} failed`, e);
     got = { ...said('Uuli could not read that just now.'), failed: true };
@@ -331,6 +334,7 @@ async function answer(
       : { text: `[${e.n}] ${e.text}`, theirs: e.theirs, ...(e.mine ? { mine: e.mine } : {}) }
   );
   const notes = [...got.notes];
+  if (permission?.enabled) notes.push(permission.enabled);
   const write = turn.write;
   if (turn.shareUpdate && write && !write.session && !write.set?.items.length) {
     if (tool === 'read_file' && kept.length) {
@@ -832,9 +836,9 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       now
     });
   }
-  // With the read switch off a chat has these tools and nothing that reads the Mac live.
-  if (turn.tools.listOnly) return server;
-  if (turn.tools.files) {
+  // Only foreground chats can request missing switches before running a tool.
+  if (turn.tools.listOnly && !turn.switches) return server;
+  if (turn.tools.files || turn.switches) {
     const skills = turn.devTools;
     const skillHint = skills
       ? ' For installed skills, use list_skills or use_skill. These can read approved skill folders even when hidden.'
@@ -861,7 +865,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       ({ path, depth, offset }) =>
         installed(path) ??
         answer(turn, 'list_folder', () =>
-          withReadOffer(turn, path, false, () => listFolder(path, depth ?? 1, access, offset))
+          withReadOffer(turn, path, false, () => listFolder(path, depth ?? 1, turn.access, offset))
         )
     );
     server.registerTool(
@@ -883,7 +887,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               path,
               from_line ?? 1,
               lines ?? 200,
-              access,
+              turn.access,
               (p) => (turn.write && !turn.write.session ? overlay(turn.write.set, p) : null),
               turn.chat
             )
@@ -917,7 +921,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             'search_files',
             () =>
               withReadOffer(turn, folder ?? '~', false, () =>
-                searchFiles(q.query, folder, q.what ?? 'both', q.limit ?? 30, access, q.offset)
+                searchFiles(q.query, folder, q.what ?? 'both', q.limit ?? 30, turn.access, q.offset)
               ),
             q
           )
@@ -958,7 +962,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       ({ path, what, since, limit, ...options }) =>
         answer(turn, 'repo_history', () =>
           withReadOffer(turn, path, false, () =>
-            repoHistory(path, what ?? 'log', since, limit ?? 30, access, options)
+            repoHistory(path, what ?? 'log', since, limit ?? 30, turn.access, options)
           )
         )
     );
@@ -999,8 +1003,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       ({ name, url, auth }) =>
         answer(turn, 'read_service', () => readService(turn, { name, url, auth }))
     );
-  if (turn.write) registerWrites(server, turn);
-  if (turn.tools.pages)
+  if (turn.write || turn.switches) registerWrites(server, turn);
+  if (turn.tools.pages || turn.switches)
     server.registerTool(
       'read_page' satisfies LiveTool,
       {
@@ -1669,9 +1673,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     ({ sources, to, because, said }) =>
       answer(turn, 'combine_pdf', () => combinePdfFile(turn, sources, to, { because, said }))
   );
-  if (turn.tools.installs) registerInstall(server, turn);
+  if (turn.tools.installs || turn.switches) registerInstall(server, turn);
   if (!turn.write?.session) {
-    if (turn.project && turn.mode !== 'plan' && macCommandsAvailable()) {
+    if (turn.write && turn.project && turn.mode !== 'plan' && macCommandsAvailable()) {
       server.registerTool(
         'request_mac_command' satisfies LiveTool,
         {

@@ -13,6 +13,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { Refused, send } from '#lib/api.ts';
   import { answer } from './permits.svelte.ts';
+  import { scope } from '../chats/permission-switches.ts';
   import type { PermitAsk } from './types.ts';
 
   /**
@@ -268,6 +269,21 @@
           to {file.issue}
         </Button>
       {/if}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.setting}
+  <ActionCard
+    icon="key"
+    label="Chat permission"
+    title={ask.local.title}
+    meta={scope[ask.local.setting]}
+  >
+    <p class="text-small text-content-secondary">{ask.local.detail}</p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow and continue</Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>

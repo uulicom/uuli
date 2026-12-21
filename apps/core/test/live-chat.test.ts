@@ -97,6 +97,174 @@ function claudeAuth(run: CliRun) {
   return config.mcpServers['uuli-local'].headers.Authorization;
 }
 
+async function pendingPermission(chat: string) {
+  const { permitAsks } = await import('#lib/server/ai/permits.ts');
+  for (let n = 0; n < 500; n++) {
+    const ask = permitAsks().find((a) => a.chat === chat);
+    if (ask) return ask;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('No permission card');
+}
+
+test(
+  'parallel live reads share one decision and file changes still wait for review',
+  { timeout: 15000 },
+  async (t) => {
+    const { createChat, say, getChat, deleteChat } = await import('#lib/server/chats.ts');
+    const { answerPermit, permitAsks } = await import('#lib/server/ai/permits.ts');
+    const { projectKey } = await import('#lib/server/folder-defaults.ts');
+    const mem = await memory();
+    await mem.setSetting('access', { ...ACCESS, liveReads: false, liveWrites: false });
+    const { id } = await createChat({});
+    await mem.setSetting(projectKey(id), '~/Documents/flat');
+    let calls = 0;
+    const replies: string[] = [];
+    const driver = fakeCli(async (run) => {
+      if (!run.chatInput?.config) return { text: 'ok' };
+      calls++;
+      replies.push(
+        ...(await Promise.all([
+          readThrough(run, { path: 'tenancy.md' }),
+          callThrough(run, 'list_folder', { path: '.' })
+        ]))
+      );
+      replies.push(
+        await callThrough(run, 'write_file', {
+          path: 'lease-copy.md',
+          text: 'Lease ends in March.'
+        })
+      );
+      return { value: { answer: 'Review the copy.', sources: [], permissions: ['liveWrites'] } };
+    });
+    useCliRunner(driver.runner);
+    t.after(() => useCliRunner(null));
+    const pending = say(id, 'Read the tenancy and save a short copy.');
+    const first = await pendingPermission(id);
+    assert.equal(first.local?.setting, 'liveReads');
+    assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveReads, false);
+    assert.equal(permitAsks().length, 1);
+    assert.equal(answerPermit(first.id, 'wrong', true), false);
+    assert.equal(replies.length, 0);
+    assert.ok(answerPermit(first.id, first.code, true));
+    const second = await pendingPermission(id);
+    assert.equal(second.local?.setting, 'liveWrites');
+    assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveWrites, false);
+    assert.ok(answerPermit(second.id, second.code, true));
+    assert.ok(await pending);
+    assert.equal(calls, 1);
+    assert.match(replies[0], /Wrenfield/);
+    assert.match(replies[1], /tenancy.md/);
+    assert.match(replies[2], /approval/);
+    assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveWrites, true);
+    assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveInstalls, undefined);
+    const saved = await getChat(id);
+    assert.equal(saved?.messages.length, 2);
+    assert.equal(saved?.messages.at(-1)?.trail?.permissions, undefined);
+    const { setsOf } = await import('#lib/server/live/changes.ts');
+    const [set] = setsOf(id);
+    assert.equal(set.message, saved?.messages.at(-1)?.id);
+    assert.equal(set.items[0].state, 'waiting');
+    assert.equal(set.items[0].shown, '~/Documents/flat/lease-copy.md');
+    await deleteChat(id);
+  }
+);
+
+test(
+  'enabling installs still requires the package click in the same Codex turn',
+  { timeout: 15000 },
+  async (t) => {
+    const { createChat, say, deleteChat } = await import('#lib/server/chats.ts');
+    const { answerPermit } = await import('#lib/server/ai/permits.ts');
+    const inst = await import('#lib/server/live/installs.ts');
+    const mem = await memory();
+    await mem.setSetting('access', {
+      ...ACCESS,
+      agent: { cli: 'codex' },
+      liveWrites: true,
+      liveInstalls: false
+    });
+    const { id } = await createChat({});
+    let calls = 0;
+    let text = '';
+    const driver = fakeCli(async (run) => {
+      if (!run.env?.UULI_LOCAL_TOKEN) return { text: 'ok' };
+      calls++;
+      text = await callThrough(run, 'install_tool', {
+        manager: 'npm',
+        package: 'fictional-tool',
+        why: 'Check the version.'
+      });
+      return { text: 'Ready.' };
+    });
+    inst.useInstallRunner(null, async () => '/made-up/bin/npm');
+    useCliRunner(driver.runner);
+    t.after(() => {
+      inst.useInstallRunner(null);
+      useCliRunner(null);
+    });
+    const pending = say(id, 'Install fictional-tool.');
+    const first = await pendingPermission(id);
+    assert.equal(first.local?.setting, 'liveInstalls');
+    assert.ok(answerPermit(first.id, first.code, true));
+    const second = await pendingPermission(id);
+    assert.equal(second.local?.install, true);
+    assert.deepEqual(inst.installsOf(id), []);
+    assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveInstalls, true);
+    assert.ok(answerPermit(second.id, second.code, true));
+    assert.ok(await pending);
+    assert.equal(calls, 1);
+    assert.match(text, /Installed fictional-tool/);
+    assert.match(text, /Test copy/);
+    await deleteChat(id);
+  }
+);
+
+test(
+  'declining the first prerequisite stops dependent requests and repeated cards',
+  { timeout: 15000 },
+  async (t) => {
+    const { createChat, say, getChat, deleteChat } = await import('#lib/server/chats.ts');
+    const { answerPermit, permitAsks } = await import('#lib/server/ai/permits.ts');
+    const mem = await memory();
+    const access = { ...ACCESS, liveReads: false, liveWrites: false, liveInstalls: false };
+    await mem.setSetting('access', access);
+    const { id } = await createChat({});
+    const replies: string[] = [];
+    const driver = fakeCli(async (run) => {
+      if (!run.chatInput?.config) return { text: 'ok' };
+      replies.push(
+        await callThrough(run, 'install_tool', {
+          manager: 'npm',
+          package: 'fictional-tool',
+          why: 'Check its version.'
+        })
+      );
+      replies.push(await readThrough(run, { path: '~/Documents/flat/tenancy.md' }));
+      return {
+        value: {
+          answer: 'Access was declined.',
+          sources: [],
+          permissions: ['liveReads', 'liveInstalls']
+        }
+      };
+    });
+    useCliRunner(driver.runner);
+    t.after(() => useCliRunner(null));
+    const pending = say(id, 'Install the fictional tool.');
+    const card = await pendingPermission(id);
+    assert.equal(card.local?.setting, 'liveReads');
+    assert.ok(answerPermit(card.id, card.code, false));
+    assert.ok(await pending);
+    assert.equal(replies.length, 2);
+    for (const text of replies) assert.match(text, /declined access/);
+    assert.deepEqual(await mem.getSetting('access'), access);
+    assert.deepEqual(permitAsks(), []);
+    assert.equal((await getChat(id))?.messages.at(-1)?.trail?.permissions, undefined);
+    await deleteChat(id);
+  }
+);
+
 test(
   'a live HTML review survives a restart, rejects the old diff and applies before the answer ends',
   { timeout: 20000 },
