@@ -13,13 +13,7 @@ import { logApproval } from '../approval-history.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { executablePin, projectToolPin } from '../live/cli-trust.ts';
 import { macCommandsAvailable } from '../live/mac-command.ts';
-import {
-  addNativeConnection,
-  renewSession,
-  sessionOf,
-  setNativeWork,
-  type Session
-} from '../live/session.ts';
+import { addNativeConnection, sessionOf, setNativeWork, type Session } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 import { askLocal, openPermitCall, closePermitCall, fieldsOf } from './permits.ts';
 import { nativeApproval, blockers, type NativeBlock } from './native-approval.ts';
@@ -346,7 +340,6 @@ export async function offerNativeWork(
     );
   };
   if (!current()) return;
-  if (grant.developer) renewSession(chat, id, session.ends);
   const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
   let githubDirectory: string | undefined;
   let githubUnavailable = false;
@@ -434,9 +427,11 @@ export async function offerNativeWork(
           if (!current() || lifetime.aborted) return;
           try {
             const { linkNativeFiles } = await import('../live/preview-files.ts');
-            const { trustedRevision } = await import('../live/preview-access.ts');
+            const { trustedRevision, followsLocal } = await import('../live/preview-access.ts');
             const held = await linkNativeFiles(tree, target.id, files, lifetime, async () => {
-              if ((await trustedRevision(session, true)) !== head) return false;
+              const revision = await trustedRevision(session, true);
+              if (!revision || (revision !== head && !(await followsLocal(session, head))))
+                return false;
               const fresh = await readTarget();
               return (
                 current() &&

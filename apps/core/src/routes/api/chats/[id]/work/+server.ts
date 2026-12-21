@@ -159,6 +159,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       isolated: !!session.worktree,
       cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
       ends: session.ends,
+      developerSession: !!session.developerSession,
       checks: session.checks.map((c) => c.name),
       commitsFine: session.commitsFine,
       // Package downloads in this session, and whether the switch allows them at all.
@@ -242,6 +243,19 @@ export async function POST({ params, request }) {
   if (body.viewDiff === true) {
     const { reviewDiff } = await import('#lib/server/live/commit-message.ts');
     return json(await reviewDiff(params.id, body));
+  }
+  if (typeof body.previewOutput === 'string') {
+    const current = sessionOf(params.id);
+    if (!macCommandsAvailable() || !current || current.id !== body.session)
+      return json({ ok: false });
+    const { previewOutput } = await import('#lib/server/live/dev-server.ts');
+    const result = previewOutput(
+      params.id,
+      current.id,
+      body.previewOutput,
+      body.action === 'stop' || body.action === 'dismiss' ? body.action : undefined
+    );
+    return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }
   if (typeof body.previewNotice === 'string') {
     if (!macCommandsAvailable()) return json({ ok: false });

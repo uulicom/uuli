@@ -79,6 +79,7 @@ export interface WorkSession {
   fileSaving?: 'default' | 'auto' | 'review';
   folder: string;
   ends: string;
+  developerSession?: boolean;
   checks: string[];
   commitsFine: string | null;
   /** When the user allowed package downloads in this session, and whether the switch allows them. */

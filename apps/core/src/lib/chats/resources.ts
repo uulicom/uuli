@@ -27,10 +27,15 @@ export type PreviewNotice = {
   folder: string;
   token: string;
   message: string;
-  reason: 'settings_changed' | 'revision_changed' | 'missing_folder';
+  reason: 'restore' | 'settings_changed' | 'revision_changed' | 'missing_folder';
   omit?: string[];
 };
+export type PreviewActivity = Pick<
+  Preview,
+  'chat' | 'session' | 'configuration' | 'service' | 'token'
+> & { exit?: string };
 export type ChatResources = {
+  activity?: PreviewActivity[];
   notices?: PreviewNotice[];
   links: Record<string, LinkedPull[]>;
   servers: Preview[];

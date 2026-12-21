@@ -441,7 +441,18 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const optedIn = await second.review();
   assert.ok(optedIn?.linkFiles);
   const controller = new AbortController();
+  const sessions = await import('../src/lib/server/live/session.ts');
+  const live = sessionOf(second.chat)!;
+  assert.equal(sessionOf(second.chat, Date.parse(live.ends) + 86400000)?.id, live.id);
+  sessions.rememberPreview(live.id, 'Site', folder);
+  assert.ok(
+    sessions.previousPreviews().some((s) => s.configuration === 'Site' && s.session === live.id)
+  );
+  sessions.rememberPreview(live.id, 'Site');
+  assert.ok(!sessions.previousPreviews().some((s) => s.session === live.id));
+  revision = 'c'.repeat(40);
   const release = await optedIn.linkFiles(controller.signal);
+  revision = 'a'.repeat(40);
   assert.ok(release);
   const destination = join(optedIn.folder, envFile);
   assert.equal(readFileSync(destination, 'utf8'), 'APP_NAME=Studio');
@@ -630,7 +641,7 @@ test('Direct checkout requires approval, follows the same project in children, a
   assert.equal(await check('x'.repeat(100000)), false);
   assert.equal(permitAsks().length, 0);
   assert.deepEqual(blocks, ['display', 'display']);
-  assert.ok(Date.parse(sessionOf(chat)!.ends) > Date.parse(session.ends));
+  assert.equal(sessionOf(chat, Date.parse(session.ends) + 86_400_000)?.id, session.id);
   await saveDefaults(folder, { ...saved, connectors: true });
   assert.ok(native.current());
   await saveDefaults(child, { inheritDeveloper: false });

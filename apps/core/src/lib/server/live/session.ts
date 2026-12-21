@@ -1,6 +1,6 @@
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 // A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
-// up to 8 hours per approval. Changes then apply as they are made, each with Undo, and the AI may run the repo's
+// 8 hours per temporary approval or until the developer grant ends. Changes then apply as they are made, each with Undo, and the AI may run the repo's
 // named checks and shell commands in the box. The yes adds the folder for writing for that chat
 // only. A commit needs the user's click, or a `commit` call whose `because` the consent gate finds
 // in what they typed that turn; nothing here reads what their words mean.
@@ -17,7 +17,9 @@ import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
 import { addable, ADD_REFUSED } from './write-scope.ts';
 
-/** How long a work session lasts. */
+import { onSessionChange, sessionChanged } from './session-events.ts';
+
+/** Temporary sessions expire. A persistent grant rechecks at each renewal boundary. */
 export const SESSION_MS = 8 * 60 * 60_000;
 
 export interface Session {
@@ -29,6 +31,8 @@ export interface Session {
   started: string;
   ends: string;
   stopped?: string;
+  runningPreviews?: { configuration: string; folder: string }[];
+  developerSession?: { identity: string; path: string[]; generation?: string };
   worktree?: Worktree;
   directDeveloper?: { identity: string; path: string[] };
   /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
@@ -79,12 +83,18 @@ function save(list: Session[]): void {
   mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
   // Ended sessions older than a day are dropped; the journal keeps what they changed.
   const day = Date.now() - 86_400_000;
-  writeFileSync(file(), JSON.stringify(list.filter((s) => Date.parse(s.ends) > day)), {
-    mode: 0o600
-  });
+  writeFileSync(
+    file(),
+    JSON.stringify(list.filter((s) => persistent(s) || Date.parse(s.stopped ?? s.ends) > day)),
+    {
+      mode: 0o600
+    }
+  );
+  sessionChanged();
 }
 
-const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now;
+export const persistent = (s: Session) => !!s.developerSession && !s.stopped;
+const live = (s: Session, now: number) => persistent(s) || (!s.stopped && Date.parse(s.ends) > now);
 
 // A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
 const closing = new Map<string, string>();
@@ -185,7 +195,7 @@ export function startSession(
     chat,
     folder: a.path,
     ...(worktree ? { worktree } : {}),
-    ...(directDeveloper ? { directDeveloper } : {}),
+    ...(directDeveloper ? { directDeveloper, developerSession: directDeveloper } : {}),
     shown: shown(a.path, readHome()),
     started: new Date(now).toISOString(),
     ends: new Date(now + SESSION_MS).toISOString(),
@@ -201,7 +211,8 @@ export function startSession(
 export function renewSession(chat: string, id: string, ends: string, now = Date.now()) {
   const s = sessionOf(chat, now);
   const next = now + SESSION_MS;
-  if (!s || s.id !== id || s.ends !== ends || next <= Date.parse(ends)) return false;
+  if (!s || persistent(s) || s.id !== id || s.ends !== ends || next <= Date.parse(ends))
+    return false;
   const list = all();
   const current = list.find(
     (row) => row.chat === chat && row.id === id && row.ends === ends && live(row, now)
@@ -216,7 +227,9 @@ export function renewSession(chat: string, id: string, ends: string, now = Date.
 export function remainingFor(s: Pick<Session, 'chat' | 'id' | 'folder'>) {
   const current = sessionOf(s.chat);
   return current?.id === s.id && current.folder === s.folder
-    ? Math.max(0, Math.min(SESSION_MS, Date.parse(current.ends) - Date.now()))
+    ? persistent(current)
+      ? SESSION_MS
+      : Math.max(0, Math.min(SESSION_MS, Date.parse(current.ends) - Date.now()))
     : 0;
 }
 export function sessionDeadline({ chat, id, folder }: Session) {
@@ -316,9 +329,10 @@ function revokeMatching(match: (s: Session, identity: string, path: string[]) =>
       changed = true;
     }
     const grant = s.preset?.native || undefined;
-    const identity = s.directDeveloper?.identity ?? grant?.developer;
-    if (!identity || !match(s, identity, s.directDeveloper?.path ?? grant?.folders ?? [])) continue;
-    if (s.directDeveloper) s.stopped = new Date().toISOString();
+    const scope = s.developerSession ?? s.directDeveloper;
+    const identity = scope?.identity ?? grant?.developer;
+    if (!identity || !match(s, identity, scope?.path ?? grant?.folders ?? [])) continue;
+    if (scope && !s.stopped) s.stopped = new Date().toISOString();
     if (s.preset) delete s.preset.native;
     changed = true;
   }
@@ -353,6 +367,12 @@ export function setNativeWork(snapshot: Session, choice: NonNullable<Session['pr
   )
     return false;
   current.preset.native = choice;
+  if (choice && choice.developer && choice.folders?.length)
+    current.developerSession = {
+      identity: choice.developer,
+      path: choice.folders,
+      generation: choice.generation
+    };
   save(list);
   return true;
 }
@@ -560,4 +580,43 @@ export function takeGrant(chat: string, session: string, kind: Grant['kind']) {
   if (grant?.session !== session || grant.kind !== kind) return;
   deferred.delete(chat);
   return grant;
+}
+
+/** Remember saved launch names only. Restart goes through the usual settings and approval checks. */
+export function previousPreviews() {
+  return all().flatMap((s) =>
+    live(s, Date.now())
+      ? (s.runningPreviews ?? []).map((item) => ({ ...item, chat: s.chat, session: s.id }))
+      : []
+  );
+}
+export function rememberPreview(session: string, configuration: string, folder?: string) {
+  const list = all();
+  const s = list.find((row) => row.id === session && live(row, Date.now()));
+  if (!s) return;
+  const remaining = (s.runningPreviews ?? []).filter(
+    (entry) => entry.configuration !== configuration
+  );
+  if (folder) remaining.push({ configuration, folder });
+  if (!folder && remaining.length === (s.runningPreviews?.length ?? 0)) return;
+  s.runningPreviews = remaining;
+  save(list);
+}
+
+/** Re-evaluate a running native grant on edits and at a temporary grant's actual deadline. */
+export function watchGrant(chat: string, check: () => boolean, revoke: () => void) {
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  function verify() {
+    clearTimeout(expiry);
+    const current = sessionOf(chat);
+    if (!check()) return revoke();
+    if (current && !persistent(current))
+      expiry = setTimeout(verify, Math.max(1, Date.parse(current.ends) - Date.now())).unref();
+  }
+  const release = onSessionChange(verify);
+  verify();
+  return () => {
+    release();
+    clearTimeout(expiry);
+  };
 }

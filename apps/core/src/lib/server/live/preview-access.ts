@@ -9,7 +9,16 @@ import { githubCall } from './pull-watch.ts';
 
 const grants = new Map<string, Set<string>>();
 
-// Only native folder access follows local edits. Private preview approvals stay revision-bound.
+// A local Developer Mode checkout follows commits. A reviewed pull keeps its exact revision.
+export async function followsLocal(s: Session, head: string) {
+  if (!s.worktree?.initial || !s.preset?.native || !s.preset.native.developer) return false;
+  const links = await (
+    await memory()
+  ).getSetting<Record<string, LinkedPull>>('linked-pulls:' + s.chat);
+  return !Object.values(links ?? {}).some(
+    (p) => p.kind === 'checkout' && (p.sha === head || p.sha === s.worktree?.initial)
+  );
+}
 export async function trustedRevision(s: Session, allowLocal = false) {
   const tree = s.worktree!;
   const head = await previewHead(tree);

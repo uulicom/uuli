@@ -477,6 +477,7 @@ export async function saveDefaults(
       );
     return result.rows[0].value;
   });
+  (await import('./live/session-events.ts')).sessionChanged();
   if (
     old?.inheritDeveloper !== defaults.inheritDeveloper ||
     old?.project !== defaults.project ||

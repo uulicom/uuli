@@ -1,6 +1,9 @@
+import { onSessionChange } from './session-events.ts';
+import { previewLog, withLogs } from './preview-log.ts';
+import { followsLocal } from './preview-access.ts';
 import { appLaunch, appCommand } from './preview-intent.ts';
 import { saveDefaults } from '../folder-defaults.ts';
-import { previewEvidence, previewAdvice, type Issue } from './preview-issues.ts';
+import { previewAdvice, type Issue } from './preview-issues.ts';
 import type { PreviewNotice } from '../../chats/resources.ts';
 import {
   missingPreviewFiles,
@@ -31,7 +34,7 @@ import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
 import { said, actionResult } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
-import { remainingFor, type Session } from './session.ts';
+import { previousPreviews, rememberPreview, remainingFor, type Session } from './session.ts';
 
 import {
   localPreviewUrl,
@@ -60,21 +63,82 @@ type Server = Spec & {
   controller: AbortController;
   done: Promise<void>;
   exit?: string;
-  evidence: ReturnType<typeof previewEvidence>;
+  evidence: ReturnType<typeof previewLog>;
   trusted: boolean;
   online: boolean;
   failure?: Issue;
 };
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
-  action: 'start' | 'restart' | 'status' | 'stop';
+  action: 'start' | 'restart' | 'status' | 'stop' | 'logs';
 };
 type LaunchJob = { ports: number[]; name?: string; cancel: AbortController; waiting: boolean };
 const state = globalThis as typeof globalThis & {
   uuliPreviewNotices?: Map<string, PreviewNotice>;
+  uuliLoadedPreviews?: boolean;
+  uuliLogs?: Map<string, LogEntry>;
   uuliServers?: Map<number, Server>;
   uuliDiscovering?: Set<Server>;
   uuliLaunchJobs?: Map<string, LaunchJob>;
 };
+type LogEntry = {
+  chat: string;
+  session: string;
+  token: string;
+  configuration?: string;
+  service?: string;
+  port: number;
+  read: () => string;
+  stop?: () => void;
+  exit?: string;
+};
+const logs = (state.uuliLogs ??= new Map<string, LogEntry>());
+function track(entry: LogEntry) {
+  for (const [key, prior] of logs)
+    if (
+      !prior.stop &&
+      prior.session === entry.session &&
+      prior.configuration === entry.configuration &&
+      prior.service === entry.service &&
+      prior.port === entry.port
+    )
+      logs.delete(key);
+  logs.set(entry.token, entry);
+  return (exit?: string) => {
+    if (!exit) {
+      logs.delete(entry.token);
+      return;
+    }
+    const output = entry.read();
+    logs.set(entry.token, { ...entry, read: () => output, stop: undefined, exit });
+    const closed = [...logs.values()].filter((row) => !row.stop);
+    for (const old of closed.slice(0, -32)) logs.delete(old.token);
+  };
+}
+export function previewActivity() {
+  const visible = new Set(previewRows().map((row) => row.launchId ?? row.token));
+  return [...logs.values()]
+    .filter((row) => !visible.has(row.token))
+    .map(({ chat, session, token, configuration, service, exit }) => ({
+      chat,
+      session,
+      token,
+      configuration,
+      service,
+      exit
+    }));
+}
+export function previewOutput(
+  chat: string,
+  session: string,
+  token: string,
+  action?: 'stop' | 'dismiss'
+) {
+  const row = logs.get(token);
+  if (!row || row.chat !== chat || row.session !== session) return;
+  if (action === 'stop') row.stop?.();
+  if (action === 'dismiss' && !row.stop) logs.delete(token);
+  return { text: row.read(), exit: row.exit };
+}
 const notices = (state.uuliPreviewNotices ??= new Map<string, PreviewNotice>());
 const noticeKey = (id: string, name: string) => JSON.stringify([id, name.toLowerCase()]);
 function notifyPreview(
@@ -126,6 +190,22 @@ function notifyPreview(
 }
 
 export function previewNotices() {
+  if (!state.uuliLoadedPreviews) {
+    state.uuliLoadedPreviews = true;
+    for (const item of previousPreviews()) {
+      const key = noticeKey(item.session, item.configuration);
+      if (
+        !notices.has(key) &&
+        !processes(item.session).some((s) => s.configuration === item.configuration)
+      )
+        notices.set(key, {
+          ...item,
+          reason: 'restore',
+          token: randomUUID(),
+          message: item.configuration + ' was running before Uuli closed.'
+        });
+    }
+  }
   return [...notices.values()];
 }
 
@@ -144,6 +224,7 @@ export function dismissPreview(chat: string, session: string, token: string) {
   const notice = previewNotices().find(
     (n) => n.token === token && n.chat === chat && n.session === session
   );
+  if (notice?.reason === 'restore') rememberPreview(session, notice.configuration);
   return !!notice && notices.delete(noticeKey(session, notice.configuration));
 }
 
@@ -330,6 +411,7 @@ export async function readyUrl(id: string, port: number) {
 export async function stopPreview(id: string, port?: number, configuration?: string) {
   if (!port && !configuration) {
     forgetSession(id);
+    for (const [token, log] of logs) if (log.session === id) logs.delete(token);
     for (const [key, n] of notices) if (n.session === id) notices.delete(key);
   }
   const job = jobs.get(id);
@@ -476,7 +558,7 @@ export function supervise(
   const controller = new AbortController();
   const s: Server = {
     ...spec,
-    evidence: previewEvidence(),
+    evidence: previewLog(Object.values(settings?.variables ?? {})),
     trusted: settings?.trusted === true,
     online: settings?.internet === true,
     chat: session.chat,
@@ -486,6 +568,16 @@ export function supervise(
     controller,
     done: Promise.resolve()
   };
+  const finish = track({
+    chat: s.chat,
+    session: s.session,
+    port: s.port,
+    token: s.token,
+    configuration: s.configuration,
+    service: s.service,
+    read: s.evidence.read,
+    stop: () => controller.abort()
+  });
   if (spec.dynamic) discovering.add(s);
   else servers.set(s.port, s);
   const fastUntil = Date.now() + 15000;
@@ -502,15 +594,17 @@ export function supervise(
       probe.unref();
     }
   }
-  const timer = setInterval(
-    () =>
-      void valid()
-        .then((ok) => {
-          if (!ok) controller.abort();
-        })
-        .catch(() => controller.abort()),
-    2000
-  );
+  // Grant updates arrive immediately. Recheck external changes too (Git and file links).
+  const checkAccess = () => {
+    if (!active(s)) return;
+    void valid()
+      .then((ok) => {
+        if (!ok) controller.abort();
+      })
+      .catch(() => controller.abort());
+  };
+  const unsubscribe = onSessionChange(checkAccess);
+  const timer = setInterval(checkAccess, 2000);
   timer.unref();
   const run = s.trusted ? runTrustedPreview : runBoxed;
   s.done = run({
@@ -539,6 +633,14 @@ export function supervise(
     })
     .finally(() => {
       settings?.release?.();
+      if (
+        s.configuration &&
+        !processes(s.session).some((row) => row !== s && row.configuration === s.configuration)
+      )
+        rememberPreview(s.session, s.configuration);
+      s.evidence.finish();
+      finish(controller.signal.aborted ? undefined : s.exit);
+      unsubscribe();
       clearInterval(timer);
       if (probe) clearTimeout(probe);
       if (s.dynamic) {
@@ -596,15 +698,12 @@ function describe(row: ReturnType<typeof previewRows>[number]) {
 type Endpoint = ReturnType<typeof previewRows>[number];
 export function previewSettled(
   rows: Pick<Endpoint, 'ready' | 'port' | 'dynamic' | 'httpStatus'>[],
-  target: number | undefined,
-  left: number
+  target: number | undefined
 ) {
-  if (target)
-    return rows.some((r) => r.port === target && (r.ready || (!!r.httpStatus && left < 1200)));
+  if (target) return rows.some((r) => r.port === target && r.ready);
   return (
     rows.some((r) => r.ready) ||
-    rows.every((r) => !r.dynamic && (r.httpStatus ?? 0) < 500) ||
-    left < 1200
+    rows.every((r) => !r.dynamic && !!r.httpStatus && r.httpStatus < 500)
   );
 }
 function describeAll(rows: Endpoint[]) {
@@ -719,6 +818,26 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   if (!session?.worktree || turn.chat !== session.chat)
     return said('Use an isolated work session.');
   const id = session.id;
+  if (input.action === 'logs') {
+    if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
+    const token = input.port
+      ? (servers.get(input.port)?.launchId ?? servers.get(input.port)?.token)
+      : undefined;
+    const matching = [...logs.values()].filter(
+      (log) =>
+        log.session === id &&
+        log.chat === turn.chat &&
+        (!input.port || log.token === token || log.port === input.port) &&
+        (!input.configuration || log.configuration === input.configuration)
+    );
+    if (!matching.length) return said('No recent server output in this session.');
+    return withLogs(
+      actionResult('Recent output from this session.', 'read'),
+      matching.map((log) =>
+        [log.configuration, log.service, log.exit, log.read()].filter(Boolean).join('\n')
+      )
+    );
+  }
   const job = jobs.get(id);
   const intent = turn.write?.previewIntent;
   const starting = input.action === 'start' || input.action === 'restart';
@@ -933,6 +1052,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const revision = trusted ? await previewHead(session.worktree!) : undefined;
     if (trusted && !revision)
       return said('Uuli could not verify the worktree revision. Check Git status before starting.');
+    const followsCommits =
+      trusted && !!revision && !intent?.checkoutHead && (await followsLocal(session, revision));
     const dirty = trusted && !(await cleanPreview(session.worktree!));
     if (trusted)
       fields.Revision = revision!.slice(0, 12) + (dirty ? ' · local edits or unknown status' : '');
@@ -1009,7 +1130,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
         (protectedLaunch
           ? (trusted
-              ? 'These commands and their children run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
+              ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
               : internet
                 ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
                 : '') +
@@ -1077,10 +1198,63 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     stage = 'files';
     const paths = services.flatMap((service) => service.files);
     if (privateSettings && install) await checkPreviewFiles(session.worktree, paths);
-    if (install) {
+    if (trusted && install) {
+      stage = 'install';
+      const log = previewLog();
+      const release = track({
+        chat: session.chat,
+        session: id,
+        port: 0,
+        service: 'Installing dependencies',
+        token: randomUUID(),
+        configuration: name,
+        read: log.read,
+        stop: () => cancel.abort()
+      });
+      const watch = onSessionChange(() => {
+        void allowed()
+          .then((ok) => {
+            if (!ok) cancel.abort();
+          })
+          .catch(() => cancel.abort());
+      });
+      let done = false;
+      try {
+        const result = await runTrustedPreview(
+          {
+            folder: session.folder,
+            argv: ['/bin/bash', '--noprofile', '--norc', '-c', install],
+            signal: AbortSignal.any([turn.signal, cancel.signal, turn.write!.macCommand!.signal]),
+            preview: {
+              onGroup: () => {},
+              port: 0,
+              evidence: log,
+              remaining: () => remainingFor(session),
+              developer: !!session.developerSession
+            }
+          },
+          true
+        );
+        done = result.started && result.code === 0;
+        if (!done) {
+          record('chat.environment', { phase: 'launch', outcome: 'failed' });
+          return withLogs(said('Dependency setup failed. The preview was not started.'), [
+            log.read()
+          ]);
+        }
+      } finally {
+        watch();
+        release(done || cancelled() ? undefined : 'Dependency setup failed.');
+      }
+    } else if (install) {
       stage = 'install';
       const { runCommand } = await import('./writes.ts');
-      const result = await runCommand(turn, install, undefined, 600);
+      const result = await runCommand(
+        { ...turn, signal: AbortSignal.any([turn.signal, cancel.signal]) },
+        install,
+        undefined,
+        undefined
+      );
       if (!result.commandSucceeded) {
         record('chat.environment', { phase: 'launch', outcome: 'failed' });
         return {
@@ -1149,7 +1323,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                   if (!(await authorized(session, developer))) return false;
                   const reason = !(await sameEnvironment(session, environment))
                     ? 'settings_changed'
-                    : trusted && (await previewHead(session.worktree!)) !== revision
+                    : trusted &&
+                        !followsCommits &&
+                        (await previewHead(session.worktree!)) !== revision
                       ? 'revision_changed'
                       : undefined;
                   if (!reason) return true;
@@ -1171,8 +1347,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (r) =>
           r.session === id && started.some((s) => s.controller === servers.get(r.port)?.controller)
       );
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
+    const wake = new AbortController();
+    for (const s of started) void s.done.then(() => wake.abort());
+    const waiting = AbortSignal.any([wake.signal, cancel.signal, turn.signal]);
+    while (true) {
       if (cancelled()) return said('Startup cancelled.');
       const failed = started.find((s) => s.exit || !active(s));
       if (failed) {
@@ -1191,21 +1369,22 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
           outcome: 'failed',
           issue: failed.failure ?? failed.evidence.issue() ?? 'unknown'
         });
-        return said(
-          (privateSettings
-            ? 'Uuli linked the selected files before launch and removes those links on exit. Do not copy files into this worktree. '
-            : '') +
-            (failed.service ?? 'Server') +
-            ' stopped. ' +
-            (failed.exit ?? 'Check the session permissions.') +
-            ' Raw server output is private.'
+        return withLogs(
+          said(
+            (privateSettings
+              ? 'Uuli linked the selected files before launch and removes those links on exit. Do not copy files into this worktree. '
+              : '') +
+              (failed.service ?? 'Server') +
+              ' stopped. ' +
+              (failed.exit ?? 'Check the session permissions.')
+          ),
+          [failed.evidence.read()]
         );
       }
-      await delay(400);
+      await delay(400, undefined, { signal: waiting }).catch(() => {});
+      if (waiting.aborted) continue;
       await Promise.all(
-        started
-          .filter((s) => !s.dynamic && (!s.httpStatus || s.httpStatus >= 500))
-          .map((s) => readyUrl(id, s.port))
+        started.filter((s) => !s.dynamic && !s.ready).map((s) => readyUrl(id, s.port))
       );
       const rows = launched();
       if (
@@ -1216,8 +1395,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         continue;
       if (target && !rows.some((r) => r.port === target && r.httpStatus)) continue;
       // A 404 on a helper port cannot decide whether the app is ready.
-      // Preserve API-only launches if the warmup interval ends without a page.
-      if (!previewSettled(rows, target, deadline - Date.now())) continue;
+      if (!previewSettled(rows, target)) continue;
       const primary = target
         ? rows.find((r) => r.port === target)
         : rows.filter((r) => r.ready).length === 1
@@ -1238,6 +1416,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
             .map((r) => servers.get(r.port)?.evidence.issue())
             .find(Boolean)
         });
+      if (name && env && !env.draft && !retry?.omit && started.every(active))
+        rememberPreview(id, name, env.ctx.path[0].id);
       if (name) notices.delete(noticeKey(id, name));
       keep = true;
       return actionResult(
@@ -1249,14 +1429,6 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         'changed'
       );
     }
-    const source = started.find((s) => s.evidence.issue());
-    const issue = source?.evidence.issue() ?? 'timeout';
-    record('chat.environment', { phase: 'launch', outcome: 'failed', issue });
-    return said(
-      'Startup timed out. ' +
-        previewAdvice(issue, source?.online ?? false) +
-        ' This launch was stopped.'
-    );
   } catch (error) {
     if (!env) throw error;
     record('chat.environment', { phase: 'launch', outcome: 'failed' });
