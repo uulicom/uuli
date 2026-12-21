@@ -3,7 +3,8 @@ import { logApproval } from '../approval-history.ts';
 import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 import { openMatcher } from '../gate/match.ts';
-import { macCommandsAvailable, reviewable } from './mac-command.ts';
+import { developerSensitive } from '../direct-input.ts';
+import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
 import { effectiveSession } from './mode.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
@@ -138,6 +139,7 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
   );
 }
 
+// A blocked review is distinct from an unanswered or declined card. Both must be falsy.
 export async function approvePreview(
   turn: LiveTurn,
   action: Action,
@@ -149,22 +151,17 @@ export async function approvePreview(
   const w = turn.write;
   if (!w?.macCommand || !w.session || !(await previewAllowed(turn))) return false;
   const input = { ...fields, Folder: w.session.folder };
-  if (
-    !reviewable({
-      command: Object.values(input).join('\n'),
-      cwd: w.session.folder,
-      reason: title,
-      ms: 0
-    })
-  )
-    return false;
-  if (
-    (await (await openMatcher()).judge(Object.values(input).map((text) => ({ text })))).some(
-      (v) => v !== null
-    )
-  )
-    return false;
   const preview = action.kind;
+  const values = Object.values(input);
+  const command = values.join('\n');
+  if (
+    !reviewableFields({ command, cwd: w.session.folder, reason: title, ms: 0 }) ||
+    developerSensitive(command, title) ||
+    (await (await openMatcher()).judge(values.map((text) => ({ text })))).some((v) => v !== null)
+  ) {
+    record('chat.preview', { step: preview, outcome: 'failed', reason: 'permission' });
+    return null;
+  }
   const intent = w.previewIntent;
   if (intent?.declined) return false;
   if (intent && (await previewAllowed(turn, preview)) && requested(turn, action)) {

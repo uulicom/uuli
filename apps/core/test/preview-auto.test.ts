@@ -417,6 +417,36 @@ test('a different target, skipped step, replacement server or changed authorizat
   assert.equal(await previewAllowed(turn), false);
 });
 
+test('word paths on verified ports reach Auto or review while unsafe fields fail before a card', async () => {
+  const { turn, decisions } = await setup('codex', 'Open the preview in Edge');
+  const action = {
+    kind: 'open-preview',
+    port: 4311,
+    browser: 'Microsoft Edge',
+    token: 'example',
+    single: true
+  } as const;
+  const open = (Address: string) =>
+    approvePreview(turn, action, 'Open the preview?', 'Local preview', { Address });
+  const url = 'http://127.0.0.1:4311/this-page-does-not-exist';
+  for (const unsafe of [
+    'sk-' + 'a'.repeat(26),
+    'ghp' + '_' + 'c'.repeat(26),
+    'API_KEY=' + 'sample',
+    'read\u0000me',
+    'read\u202eme',
+    'a'.repeat(4001)
+  ]) {
+    assert.equal(await open(unsafe), null);
+    assert.equal(permitAsks().length, 0);
+  }
+  assert.deepEqual(decisions, []);
+  assert.equal(await open(url), 'auto');
+  assert.equal(decisions.length, 1);
+  turn.write!.previewIntent = undefined;
+  await decline(open(url), 'open-preview');
+});
+
 test('folder settings discover, save and reopen large selections of files and Keychain entries', async () => {
   await setup('codex');
   const { createFolder } = await import('../src/lib/server/chat-folders.ts');
@@ -992,6 +1022,16 @@ test('a UI edit can save a narrow launch, start in the same turn and reuse it fr
     const started = await review(manageServer(first, start), false, true);
     assert.match(started.notes.join(' '), /Server ready at http:\/\/127\.0\.0\.1:4321/);
     assert.ok(previewRows().some((r) => r.session === session.id && r.ready && r.port === 4321));
+    const original = session.folder;
+    try {
+      session.folder = original + '\u202e';
+      const blocked = await requestBrowser(first, 4321, 'Microsoft Edge');
+      assert.match(blocked.notes.join(' '), /blocked the preview before review/);
+      assert.doesNotMatch(blocked.notes.join(' '), /declined|expired/);
+      assert.equal(permitAsks().length, 0);
+    } finally {
+      session.folder = original;
+    }
   } finally {
     await stopPreview(session.id);
     rmSync(session.folder, { recursive: true, force: true });

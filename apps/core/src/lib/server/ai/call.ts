@@ -97,7 +97,7 @@ import { readableTurn, turnSteps, turnText } from './turn-text.ts';
 
 const NATIVE_DEV_SERVER_RULE =
   'After building or changing runnable browser UI in this worktree, start a managed preview unless the user opted out. Skip backend, library, CLI, config and docs-only edits unless asked to run or preview the app. ' +
-  'Find folder_settings and dev_server (ToolSearch if deferred). Call folder_settings inspect with changedPaths. Reuse the affected app’s running preview or saved configuration. If missing, call folder_settings propose with just one new configuration for that app, one sandboxed service, access "ask", no internet and no port. ' +
+  'Find folder_settings and dev_server (ToolSearch if deferred). Call folder_settings inspect with changedPaths. Reuse the affected app’s running preview or saved configuration. If missing, call folder_settings propose with just one new configuration for that app, one sandboxed service using the matching dev script from inspect, access "ask", no internet and no port. ' +
   'If not running, call dev_server start by configuration name this turn, immediately after save or preparation for a new launch. Check status and share the verified worktree URL. Leave it running. Respect declines. Never substitute a shell server or tell the user to start one.';
 
 /**
