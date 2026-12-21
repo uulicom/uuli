@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CLI_SETUP_RULE } from './cli-rule.ts';
 import { binding } from '../ai/native-work.ts';
 import { sensitiveCliArgs } from './cli-output.ts';
 import { readdirSync } from 'node:fs';
@@ -566,7 +567,8 @@ export async function connectCli(
       );
   } else if (options.action !== 'connect_cli') {
     return actionResult(
-      'No saved connection matched this tool and project. Nothing ran. For requested work use this CLI’s installed login unless an override was requested. Use connect_cli with setupSteps only if the user requested setup.',
+      'No saved connection matched this tool and project. Nothing ran. Keep a working installed login for ordinary tasks unless an override was requested. ' +
+        CLI_SETUP_RULE,
       'read'
     );
   }

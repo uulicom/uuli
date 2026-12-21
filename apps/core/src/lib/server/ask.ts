@@ -19,6 +19,7 @@ import type {
 } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { memberCheckoutIntent, previewIntent } from './live/preview-intent.ts';
+import { NATIVE_CLI_RULE } from './live/cli-rule.ts';
 import { macCommandsAvailable } from './live/mac-command.ts';
 import { AI_NAME } from '../chats/progress.ts';
 import { desktopDev, optimizedChat } from './homes.ts';
@@ -1593,9 +1594,7 @@ async function answerTurn(
               native.githubUnavailable
                 ? 'Selected GitHub login unavailable. Continue local work without GitHub.'
                 : 'Keep the selected GitHub login. Do not change GH_CONFIG_DIR.',
-              native.hasOverrides
-                ? 'Check folder_settings lookup_cli once before using a service account and use run_cli for its saved override. Never substitute another account.'
-                : '',
+              NATIVE_CLI_RULE,
               ...(g.told ? [g.told] : [])
             ].filter(Boolean),
             prompt: []

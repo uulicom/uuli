@@ -533,6 +533,14 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     const catalog = await (await rpc(active.token, 'tools/list', {})).json();
     const names = catalog.result.tools.map((t: { name: string }) => t.name);
     assert.ok(names.includes('folder_settings'));
+    const settings = catalog.result.tools.find(
+      (t: { name: string }) => t.name === 'folder_settings'
+    );
+    assert.match(settings.description, /lacks a sign-in.*folder-scoped Mac Keychain.*connect_cli/);
+    assert.match(
+      settings.description,
+      /variableNames.*setupSteps.*optionalVariableNames.*identityCommand/
+    );
     for (const name of ['edit_file', 'run_check', 'commit', 'request_mac_command'])
       assert.ok(!names.includes(name), name);
     const receipts: string[] = [];
@@ -581,24 +589,50 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     }
     assert.ok(!JSON.stringify(details).includes(values[0]));
     assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
-    symlinkSync('../meadowctl/bin/meadowctl.js', join(modules, '.bin', 'trailctl'));
-    const enrollment = request('trailctl', ['MEADOW_API_TOKEN'], {
-      setupSteps: ['Open developer settings to create a token.']
-    });
-    const setupCard = await card();
-    assert.equal(setupCard.local?.credential?.cliSetup?.native, true);
-    assert.ok(
-      answerPermit(setupCard.id, setupCard.code, true, undefined, undefined, {
-        scope: 'chat',
-        label: 'Trail',
-        values: [values[0]],
-        useNow: true
-      })
-    );
-    const confirmation = JSON.stringify(await enrollment);
-    assert.match(confirmation, /Keychain for this chat/);
-    assert.match(confirmation, /approved for this work session/);
-    assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+    for (const [cli, scope] of [
+      ['trailctl', 'chat'],
+      ['valleyctl', 'folder']
+    ] as const) {
+      symlinkSync('../meadowctl/bin/meadowctl.js', join(modules, '.bin', cli));
+      const unsigned = JSON.stringify(await request(cli, undefined, { action: 'lookup_cli' }));
+      assert.match(
+        unsigned,
+        /No saved connection.*lacks a sign-in.*connect_cli.*variableNames.*setupSteps/
+      );
+      assert.equal(permitAsks().length, 0);
+      const enrollment = request(cli, ['MEADOW_API_TOKEN'], {
+        setupSteps: ['Open developer settings to create a token.']
+      });
+      const setupCard = await card();
+      assert.equal(setupCard.local?.credential?.cliSetup?.native, true);
+      assert.ok(
+        answerPermit(setupCard.id, setupCard.code, true, undefined, undefined, {
+          scope,
+          label: cli,
+          values: [values[0]],
+          useNow: true
+        })
+      );
+      const confirmation = JSON.stringify(await enrollment);
+      assert.match(
+        confirmation,
+        scope === 'folder' ? /Keychain for all chats in this folder/ : /Keychain for this chat/
+      );
+      assert.match(confirmation, /Continue now with folder_settings run_cli/);
+      assert.match(confirmation, /approved for this work session/);
+      assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+      const beforeRun = [...receipts];
+      const firstRun = await request(cli, undefined, {
+        action: 'run_cli',
+        args: ['projects', 'list']
+      });
+      if (process.platform === 'darwin') {
+        assert.match(JSON.stringify(firstRun), /Forest Trail/);
+        assert.deepEqual(receipts, beforeRun);
+      }
+      assert.ok(!JSON.stringify(firstRun).includes(values[0]));
+      assert.equal(permitAsks().length, 0);
+    }
     // Another login appears after this native session started.
     const { saveCliVariables } = await import('../src/lib/server/credentials.ts');
     const addLogin = async (name: string) => {
@@ -654,17 +688,6 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     assert.ok(answerPermit(staleCard.id, staleCard.code, true));
     assert.doesNotMatch(JSON.stringify(await staleLookup), /approved for this work session/);
     assert.ok(active.native?.current());
-    const beforeRun = [...receipts];
-    const firstRun = await request('trailctl', undefined, {
-      action: 'run_cli',
-      args: ['projects', 'list']
-    });
-    if (process.platform === 'darwin') {
-      assert.match(JSON.stringify(firstRun), /Forest Trail/);
-      assert.deepEqual(receipts, beforeRun);
-    }
-    assert.ok(!JSON.stringify(firstRun).includes(values[0]));
-    assert.equal(permitAsks().length, 0);
     assert.ok(setCommandsFine(chat, session.session.id, false));
     assert.ok(active.native && !active.native.current());
     assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
