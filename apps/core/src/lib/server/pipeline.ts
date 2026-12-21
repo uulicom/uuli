@@ -22,12 +22,13 @@ import { memory, memoryEngine, type NodeInput } from '@uuli/memory';
 import { embed } from '@uuli/models';
 import { agentReveal, localReveal, summarize, type AgentReveal, type Findings } from './think.ts';
 import { helpKindFrom } from './help.ts';
-import { desktopDev, isLiveScratchCopy, NO_HOME, readHome } from './homes.ts';
+import { macDesktop, desktopDev, isLiveScratchCopy, NO_HOME, readHome } from './homes.ts';
 import { withDiskNow } from './full-disk.ts';
 import { foldersForRun } from './folder-access.ts';
 import { joinWithheld, openGate } from './gate/index.ts';
 import type { Part } from './gate/types.ts';
 import { sphereLines } from './people.ts';
+import { onboardingApps, saveOnboardingApps } from './developer-apps.ts';
 import { revealAppTime } from './apptime/context.ts';
 import { applyRules, projectItems } from './processors/items.ts';
 import { projectThings } from './processors/things.ts';
@@ -611,6 +612,11 @@ async function execute(
       console.error('uuli: run failed');
       return undefined;
     });
+    if (onboarding && macDesktop() && choice.sources.apps) {
+      await saveOnboardingApps(mem, onboardingApps(visible, findings.appTime?.totals ?? [])).catch(
+        () => console.error('uuli: could not save initial developer apps')
+      );
+    }
     // Real passages per topic, in their own words and from their people, as parts for the
     // reveal's prompt, where the gate fences other people's words.
     const passages = await timed(
