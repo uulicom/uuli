@@ -32,7 +32,6 @@ export interface NativeWork {
   folder: string;
   provider: 'codex' | 'claude';
   current: () => boolean;
-  hasOverrides?: boolean;
   githubDirectory?: string;
   githubUnavailable?: boolean;
   threadScope?: string;
@@ -450,7 +449,6 @@ export async function offerNativeWork(
             .digest('hex')
         : undefined,
     status: beginDeveloperStatus(id, provider, profile, threadScope),
-    hasOverrides: !!overrides?.size || grant.connections.length > 0,
     addConnection: (file, row, pin) => {
       const key = binding(file, row, pin);
       if (!current() || !addNativeConnection(chat, id, root, key)) return false;
