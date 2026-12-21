@@ -13,7 +13,7 @@
     { id: 'dark', label: 'Dark' }
   ];
   type Summary = {
-    agent: 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | null;
+    agent: 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | 'lmstudio' | null;
     learning: 'ask' | 'manual' | 'automatic';
     study: boolean;
     personalized: boolean;
@@ -158,6 +158,7 @@
               codex: 'Codex',
               grok: 'Grok Build',
               agy: 'Antigravity',
+              lmstudio: 'LM Studio',
               ollama: 'Ollama (Local)'
             }[info.agent] ?? info.agent)
           : 'None'

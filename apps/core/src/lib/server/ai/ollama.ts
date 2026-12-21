@@ -7,6 +7,7 @@ import type { TokenCounts, ToolUse } from '@uuli/contract';
 import type { ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER } from '../agent-tools.ts';
 import type { LiveTurn } from '../live/turn.ts';
+import { listLmStudioModels, streamLmStudio } from './lmstudio.ts';
 import { localCatalog } from './local-catalog.ts';
 import {
   isEmbeddingModelName,
@@ -22,7 +23,8 @@ export const OLLAMA_MIN_CTX = 8_192;
 export const OLLAMA_MAX_CTX = 65_536;
 const MODELS_TTL_MS = 30_000;
 const PROBE_MS = 2_500;
-const MAX_TOOL_ROUNDS = 12;
+// Last resort for broken servers that never report context usage or stop.
+const EMERGENCY_TOOL_CALLS = 1024;
 
 export interface OllamaModelInfo {
   id: string;
@@ -123,12 +125,17 @@ async function fetchShow(model: string, signal?: AbortSignal): Promise<Record<st
  * Queries `GET http://127.0.0.1:11434/api/tags` (and `POST /api/show` when metadata is missing),
  * filters out embedding-only models, and caches each chat model's context length and capabilities.
  */
-export async function listOllamaModels(opts: { fresh?: boolean } = {}): Promise<OllamaModelInfo[]> {
+export async function listOllamaModels(
+  opts: { fresh?: boolean; signal?: AbortSignal } = {}
+): Promise<OllamaModelInfo[]> {
+  opts.signal?.throwIfAborted();
   if (!opts.fresh && cache && Date.now() - cache.at < MODELS_TTL_MS) return cache.models;
   try {
+    const timer = AbortSignal.timeout(PROBE_MS);
+    const probe = opts.signal ? AbortSignal.any([timer, opts.signal]) : timer;
     const res = await localFetch(
       `${OLLAMA_BASE_URL}/api/tags`,
-      { method: 'GET', signal: AbortSignal.timeout(PROBE_MS) },
+      { method: 'GET', signal: probe },
       testTransport
     );
     if (!res.ok) return [];
@@ -155,7 +162,8 @@ export async function listOllamaModels(opts: { fresh?: boolean } = {}): Promise<
         : [];
       let ctx = positiveInt(details.context_length);
       if (ctx === null || capabilities.length === 0) {
-        const shown = contextFromShow(await fetchShow(id));
+        const shown = contextFromShow(await fetchShow(id, probe));
+        opts.signal?.throwIfAborted();
         if (ctx === null && shown.contextLength !== null) ctx = shown.contextLength;
         if (capabilities.length === 0 && shown.capabilities.length > 0)
           capabilities = shown.capabilities;
@@ -195,7 +203,7 @@ export async function discoverOllamaOptions(): Promise<ModelOption[]> {
 export async function resolveOllamaContext(model: string, signal?: AbortSignal): Promise<number> {
   const known = contextByModel.get(model);
   if (known) return known;
-  const listed = await listOllamaModels();
+  const listed = await listOllamaModels({ signal });
   const match = listed.find((m) => m.id === model);
   if (match) return match.contextLength;
   const shown = contextFromShow(await fetchShow(model, signal));
@@ -246,15 +254,16 @@ export async function ollamaReady(): Promise<{
   }
 }
 
-interface OllamaMessage {
+export interface LocalMessage {
+  tool_call_id?: string;
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   images?: string[];
-  tool_calls?: OllamaToolCall[];
+  tool_calls?: LocalToolCall[];
   tool_name?: string;
 }
 
-interface OllamaToolCall {
+interface LocalToolCall {
   id?: string;
   function?: {
     name?: string;
@@ -262,7 +271,8 @@ interface OllamaToolCall {
   };
 }
 
-export interface OllamaTurn {
+export interface LocalTurn {
+  provider: 'ollama' | 'lmstudio';
   system: string;
   prompt: string;
   pictures: { path: string }[];
@@ -276,12 +286,24 @@ export interface OllamaTurn {
   onEvent?: (event: Record<string, unknown>) => void;
 }
 
-export type OllamaTurnResult<T> = (
+export type LocalTurnResult<T> = (
   { ok: true; value: T } | { ok: false; why: 'failed' | 'timeout' | 'unreadable' }
 ) &
   TokenCounts & { toolsUsed?: ToolUse[] | null; modelUsed?: string };
 
-function parseToolArgs(raw: unknown): Record<string, unknown> {
+function callKey(name: string, args: Record<string, unknown>) {
+  return JSON.stringify([name, args], (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((k) => [k, value[k]])
+        )
+      : value
+  );
+}
+
+function parseToolArgs(raw: unknown): Record<string, unknown> | null {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
   if (typeof raw === 'string') {
     try {
@@ -289,10 +311,10 @@ function parseToolArgs(raw: unknown): Record<string, unknown> {
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
         return parsed as Record<string, unknown>;
     } catch {
-      return {};
+      return null;
     }
   }
-  return {};
+  return raw === undefined ? {} : null;
 }
 
 function resultBlocksToText(content?: { type: string; text?: string }[]): string {
@@ -333,12 +355,8 @@ function tryParseJson(text: string): unknown | undefined {
   }
 }
 
-/**
- * Executes one Uuli AI call against local Ollama (`http://127.0.0.1:11434/api/chat`) with
- * streaming progress events, explicit `options.num_ctx`, and an agentic tool-calling loop
- * wired directly to Uuli's authenticated `localCatalog` when `live` is present.
- */
-export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>> {
+// Shared loop for the two local wire formats. Never call a tool from a partial response.
+export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
   const timeout = new AbortController();
   let timedOut = false;
   const expire = () => {
@@ -347,19 +365,28 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
   };
   const timer = t.turnTime ? undefined : setTimeout(expire, t.ms);
   t.turnTime?.start();
-  const signal = t.signal ? AbortSignal.any([t.signal, timeout.signal]) : timeout.signal;
+  const signal = AbortSignal.any([
+    timeout.signal,
+    ...(t.signal ? [t.signal] : []),
+    ...(t.live ? [t.live.signal] : [])
+  ]);
 
   try {
-    let model = t.model?.trim() || '';
-    if (!model) {
-      const available = await listOllamaModels();
-      model = available[0]?.id ?? '';
-    }
-    if (!model) return { ok: false, why: 'failed', tokens: null };
-
-    const numCtx = await resolveOllamaContext(model, signal);
-    const catalog = t.live ? await localCatalog(t.live).catch(() => undefined) : undefined;
-    const ollamaTools = catalog
+    const studio = t.provider === 'lmstudio';
+    const available = studio
+      ? await listLmStudioModels(signal)
+      : await listOllamaModels({ signal });
+    signal.throwIfAborted();
+    const model = t.model?.trim() || available[0]?.id;
+    const selected = available.find((m) => m.id === model);
+    if (!model || (studio && !selected)) return { ok: false, why: 'failed', tokens: null };
+    const numCtx =
+      selected?.contextLength ?? (studio ? undefined : await resolveOllamaContext(model, signal));
+    const catalog =
+      t.live && selected?.supportsTools !== false
+        ? await localCatalog(t.live, t.live.localCoding).catch(() => undefined)
+        : undefined;
+    const functions = catalog
       ? catalog.spec.tools.map((tool) => ({
           type: 'function',
           function: {
@@ -369,13 +396,13 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
           }
         }))
       : [];
-    const hasTools = ollamaTools.length > 0;
+    const hasTools = functions.length > 0;
 
     const images = t.pictures.length
       ? t.pictures.map((p) => readFileSync(p.path).toString('base64'))
       : undefined;
 
-    const messages: OllamaMessage[] = [
+    const messages: LocalMessage[] = [
       ...(t.system ? [{ role: 'system' as const, content: t.system }] : []),
       { role: 'user', content: t.prompt, ...(images ? { images } : {}) }
     ];
@@ -389,11 +416,24 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
     let callSeq = 0;
 
     const emit = (ev: Record<string, unknown>) => {
-      t.turnTime?.event(ev);
       t.onEvent?.(ev);
     };
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const failures = new Set<string>();
+    let attempts = 0;
+    const stopped = (message: string): LocalTurnResult<T> => {
+      emit({ type: 'result', is_error: true, result: message });
+      return {
+        ok: false,
+        why: 'failed',
+        tokens: sawTokens ? totalInput + totalOutput : null,
+        inputTokens: totalInput,
+        outputTokens: totalOutput,
+        toolsUsed: [...toolCounts.values()],
+        modelUsed: model
+      };
+    };
+    for (let round = 0; ; round++) {
       if (signal.aborted) break;
       const body: Record<string, unknown> = {
         model,
@@ -401,78 +441,88 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
         stream: true,
         options: { num_ctx: numCtx }
       };
-      if (hasTools) body.tools = ollamaTools;
+      if (hasTools) body.tools = functions;
       // Avoid Ollama grammar-constrained JSON format while tool_calls are active.
       if (t.schema && !hasTools) body.format = t.schema;
       if (t.effort && ['low', 'medium', 'high'].includes(t.effort)) body.think = t.effort;
 
-      const res = await localFetch(
-        `${OLLAMA_BASE_URL}/api/chat`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-          signal
-        },
-        testTransport
-      );
-      if (!res.ok || !res.body) {
-        return { ok: false, why: 'failed', tokens: null, modelUsed: model };
+      let roundText = '';
+      let complete = false;
+      let exhausted = false;
+      const roundToolCalls: LocalToolCall[] = [];
+      const accept = (chunk: Record<string, unknown>) => {
+        if (chunk.error) throw Error('Local model reported an error.');
+        if (!started) {
+          started = true;
+          emit({ type: 'stream_event', event: { type: 'message_start' } });
+        }
+        const msg = asObj(chunk.message);
+        if (typeof msg.thinking === 'string' && msg.thinking) {
+          emit({
+            type: 'stream_event',
+            event: {
+              type: 'content_block_start',
+              index: round,
+              content_block: { type: 'thinking' }
+            }
+          });
+        }
+        if (typeof msg.content === 'string' && msg.content) {
+          roundText += msg.content;
+          emit({
+            type: 'stream_event',
+            event: {
+              type: 'content_block_delta',
+              index: round,
+              delta: { type: 'text_delta', text: msg.content }
+            }
+          });
+        }
+        if (Array.isArray(msg.tool_calls)) {
+          for (const tc of msg.tool_calls) {
+            if (tc && typeof tc === 'object') roundToolCalls.push(tc as LocalToolCall);
+          }
+        }
+        if (chunk.done === true) {
+          const pCount = positiveInt(chunk.prompt_eval_count);
+          const eCount = positiveInt(chunk.eval_count);
+          complete = true;
+          exhausted =
+            chunk.done_reason === 'length' || (!!numCtx && (pCount ?? 0) + (eCount ?? 0) >= numCtx);
+          if (pCount !== null) {
+            totalInput += pCount;
+            sawTokens = true;
+          }
+          if (eCount !== null) {
+            totalOutput += eCount;
+            sawTokens = true;
+          }
+        }
+      };
+      if (studio) await streamLmStudio(body, signal, accept);
+      else {
+        const res = await localFetch(
+          `${OLLAMA_BASE_URL}/api/chat`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+            signal
+          },
+          testTransport
+        );
+        if (!res.ok || !res.body) {
+          return { ok: false, why: 'failed', tokens: null, modelUsed: model };
+        }
+
+        await readNdjsonStream(res.body, accept, signal);
       }
 
-      let roundText = '';
-      const roundToolCalls: OllamaToolCall[] = [];
-      await readNdjsonStream(
-        res.body,
-        (chunk) => {
-          if (!started) {
-            started = true;
-            emit({ type: 'stream_event', event: { type: 'message_start' } });
-          }
-          const msg = asObj(chunk.message);
-          if (typeof msg.thinking === 'string' && msg.thinking) {
-            emit({
-              type: 'stream_event',
-              event: {
-                type: 'content_block_start',
-                index: round,
-                content_block: { type: 'thinking' }
-              }
-            });
-          }
-          if (typeof msg.content === 'string' && msg.content) {
-            roundText += msg.content;
-            emit({
-              type: 'stream_event',
-              event: {
-                type: 'content_block_delta',
-                index: round,
-                delta: { type: 'text_delta', text: msg.content }
-              }
-            });
-          }
-          if (Array.isArray(msg.tool_calls)) {
-            for (const tc of msg.tool_calls) {
-              if (tc && typeof tc === 'object') roundToolCalls.push(tc as OllamaToolCall);
-            }
-          }
-          if (chunk.done === true) {
-            const pCount = positiveInt(chunk.prompt_eval_count);
-            const eCount = positiveInt(chunk.eval_count);
-            if (pCount !== null) {
-              totalInput += pCount;
-              sawTokens = true;
-            }
-            if (eCount !== null) {
-              totalOutput += eCount;
-              sawTokens = true;
-            }
-          }
-        },
-        signal
-      );
-
       if (signal.aborted) break;
+      if (!complete) return stopped('The local response ended early.');
+      if (exhausted) return stopped('The local model reached its context or output limit.');
+      if (roundToolCalls.length && !catalog)
+        return stopped('This local model has no available tools.');
 
       if (roundToolCalls.length > 0 && catalog) {
         messages.push({
@@ -484,8 +534,14 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
           if (signal.aborted) break;
           const fn = tc.function ?? {};
           const toolName = typeof fn.name === 'string' ? fn.name : '';
-          if (!toolName) continue;
           const args = parseToolArgs(fn.arguments);
+          if (!toolName || !args)
+            return stopped('The local model sent an incomplete tool request.');
+          const keyForCall = callKey(toolName, args);
+          if (failures.has(keyForCall))
+            return stopped('The local model repeated a failed tool request.');
+          if (++attempts > EMERGENCY_TOOL_CALLS)
+            return stopped('The local model exceeded the emergency tool limit.');
           const id = tc.id || `ollama-call-${++callSeq}`;
           const mcpName = `mcp__${LIVE_SERVER}__${toolName}`;
           emit({
@@ -496,6 +552,8 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
           const reply = await catalog.call(toolName, args, signal);
           const replyText = resultBlocksToText(reply.content);
           const failed = reply.isError === true;
+          if (failed) failures.add(keyForCall);
+          else failures.clear();
           emit({
             type: 'user',
             message: {
@@ -509,7 +567,11 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
           row.n++;
           if (!failed) row.done = (row.done ?? 0) + 1;
           toolCounts.set(key, row);
-          messages.push({ role: 'tool', tool_name: toolName, content: replyText });
+          messages.push({
+            role: 'tool',
+            ...(studio ? { tool_call_id: id } : { tool_name: toolName }),
+            content: replyText
+          });
         }
         continue;
       }

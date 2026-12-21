@@ -10,7 +10,7 @@ import {
 } from './ai/purposes.ts';
 
 const count = z.int().nonnegative();
-const provider = z.enum(['claude', 'codex', 'grok', 'agy', 'ollama']);
+const provider = z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']);
 const purpose = z.enum(Object.keys(AI_PURPOSES) as AiPurpose[]);
 const model = z.enum([
   'default',

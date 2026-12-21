@@ -39,7 +39,7 @@ import {
   agyTurn,
   refreshAgyPlanUsage
 } from './antigravity.ts';
-import { ollamaTurn } from './ollama.ts';
+import { localTurn } from './ollama.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
@@ -419,7 +419,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     interactiveChat(asked) &&
     asked.agent.cli !== 'grok' &&
     asked.agent.cli !== 'agy' &&
-    asked.agent.cli !== 'ollama'
+    asked.agent.cli !== 'ollama' &&
+    asked.agent.cli !== 'lmstudio'
       ? 'When a decision needs the user, ask through ' +
         (asked.agent.cli === 'claude'
           ? 'AskUserQuestion'
@@ -508,7 +509,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   ];
   // Trusted Markdown turns already carry a compact, sealed developer instruction.
   // Keep diagnostic component sizes aligned with the text actually sent.
-  if (live?.native?.trusted && !asked.schema) segments.fill('', 1);
+  if (
+    (live?.native?.trusted && !asked.schema) ||
+    (asked.purpose === 'chat' &&
+      live?.localCoding &&
+      (asked.agent.cli === 'ollama' || asked.agent.cli === 'lmstudio'))
+  )
+    segments.fill('', 1);
   // Both compact Developer Mode and standard native turns need the same preview workflow.
   if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
     segments.push(NATIVE_DEV_SERVER_RULE);
@@ -683,7 +690,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       !restricted &&
       asked.permit?.cancelQuestion &&
       asked.permit.chat &&
-      asked.agent.cli !== 'ollama'
+      asked.agent.cli !== 'ollama' &&
+      asked.agent.cli !== 'lmstudio'
         ? openPermitCall(asked.permit, [], true)
         : undefined;
     if (questionCall) questionCall.developer = live?.native?.trusted;
@@ -1216,6 +1224,7 @@ async function send<T>(
       req.agent.cli === 'grok' ||
       req.agent.cli === 'agy' ||
       req.agent.cli === 'ollama' ||
+      req.agent.cli === 'lmstudio' ||
       req.preview
         ? []
         : search
@@ -1226,7 +1235,7 @@ async function send<T>(
     const live: LiveServer | undefined = req.live
       ? { url: localUrl(), token: req.live.token }
       : undefined;
-    if (req.agent.cli === 'ollama') {
+    if (req.agent.cli === 'ollama' || req.agent.cli === 'lmstudio') {
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
       const forwardEvent = (event: Record<string, unknown>) => {
@@ -1244,7 +1253,8 @@ async function send<T>(
         }
         req.onLine?.(dashFree(event));
       };
-      const out = await ollamaTurn<T>({
+      const out = await localTurn<T>({
+        provider: req.agent.cli,
         system,
         prompt: req.prompt,
         pictures: req.pictures,

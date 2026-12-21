@@ -9,6 +9,7 @@ const hosts: Record<AgentCli, string[]> = {
   codex: ['auth.openai.com'],
   grok: ['auth.x.ai', 'accounts.x.ai', 'accounts.x.com', 'grok.com', 'accounts.grok.com'],
   agy: ['accounts.google.com', 'antigravity.google'],
+  lmstudio: [],
   ollama: []
 };
 

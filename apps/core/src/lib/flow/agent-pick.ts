@@ -29,7 +29,14 @@ export function pickedAgent(key: string, saved?: AgentChoice): AgentChoice | und
   const at = key.indexOf('|');
   const cli = key.slice(0, at);
   const dir = key.slice(at + 1);
-  if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok' && cli !== 'agy' && cli !== 'ollama')
+  if (
+    cli !== 'claude' &&
+    cli !== 'codex' &&
+    cli !== 'grok' &&
+    cli !== 'agy' &&
+    cli !== 'ollama' &&
+    cli !== 'lmstudio'
+  )
     return undefined;
   return { cli, profileDir: dir || undefined };
 }

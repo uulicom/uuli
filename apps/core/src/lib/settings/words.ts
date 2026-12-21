@@ -9,6 +9,7 @@ export const AI_NAME: Record<AgentCli, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
+  lmstudio: 'LM Studio',
   ollama: 'Ollama'
 };
 

@@ -74,7 +74,7 @@ export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
         env['GROK_' + source + '_' + cell + '_ENABLED'] = 'false';
     return env;
   }
-  if (agent.cli === 'agy' || agent.cli === 'ollama') return env;
+  if (agent.cli === 'agy' || agent.cli === 'ollama' || agent.cli === 'lmstudio') return env;
   const name = agent.cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
   const fallback = defaultProfileDir(readHome() ?? NO_HOME, agent.cli);
   if (!agent.profileDir || resolve(agent.profileDir) === resolve(fallback)) delete env[name];
@@ -223,7 +223,7 @@ export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
       ? ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', ...SIGN_IN_ENV]
       : agent.cli === 'agy'
         ? ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']
-        : agent.cli === 'ollama'
+        : agent.cli === 'ollama' || agent.cli === 'lmstudio'
           ? []
           : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
   ]);

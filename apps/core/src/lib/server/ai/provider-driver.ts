@@ -8,6 +8,7 @@ import { providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { ownProfileDir } from '../agent-env.ts';
 import { readHome, NO_HOME } from '../homes.ts';
 import { listAgyModels, normalizeAgyChoice } from './antigravity.ts';
+import { discoverLmStudioOptions } from './lmstudio.ts';
 import { discoverOllamaOptions } from './ollama.ts';
 
 export interface ProviderDriver extends ProviderCapabilities {
@@ -177,6 +178,14 @@ export const providerDrivers = {
           ? configured
           : (current?.defaultEffort ?? '');
       return { models, inherited: { model: effectiveModel, effort } };
+    }
+  },
+  lmstudio: {
+    ...providers.lmstudio,
+    async discoverModels(profile) {
+      const models = await discoverLmStudioOptions();
+      const model = modelName(profile.model) || models[0]?.id || '';
+      return { models, inherited: { model, effort: '' } };
     }
   },
   ollama: {

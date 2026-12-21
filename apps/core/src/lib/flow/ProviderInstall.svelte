@@ -20,6 +20,7 @@
     codex: 'https://developers.openai.com/codex/cli/',
     grok: 'https://x.ai/cli',
     agy: 'https://antigravity.google/docs/getting-started',
+    lmstudio: 'https://lmstudio.ai/',
     ollama: 'https://ollama.com/download'
   };
   let current = $state<WelcomeAgent>();

@@ -1,5 +1,4 @@
-// Shared loopback-only HTTP client for local LLM servers (Ollama today, OpenAI-compatible
-// local endpoints like LM Studio or Strata next). Refuses every non-loopback address before fetch.
+// Shared loopback-only HTTP client for local LLM servers (Ollama and LM Studio). Refuses every non-loopback address before fetch.
 import { isSandboxed } from '@uuli/platform';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -45,6 +44,7 @@ export async function localFetch(
   transport?: LocalHttpTransport | null
 ): Promise<Response> {
   const checked = assertLoopbackUrl(rawUrl);
+  init = { ...init, redirect: 'error' };
   if (transport) return transport(checked.href, init);
   if (isSandboxed()) throw new LocalServerUnavailable('No local LLM network access in a sandbox.');
   return fetch(checked.href, init);
@@ -54,22 +54,24 @@ export async function localFetch(
 export async function readNdjsonStream(
   body: ReadableStream<Uint8Array>,
   onObject: (obj: Record<string, unknown>) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  format: 'ndjson' | 'sse' = 'ndjson'
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
   const flushLine = (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
+    const trimmed =
+      format === 'sse' ? (line.startsWith('data:') ? line.slice(5).trim() : '') : line.trim();
+    if (!trimmed || trimmed === '[DONE]') return;
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        onObject(parsed as Record<string, unknown>);
-      }
+      parsed = JSON.parse(trimmed);
     } catch {
-      // Ignore partial or malformed lines in a local stream.
+      throw Error('Invalid local model stream.');
     }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+      onObject(parsed as Record<string, unknown>);
   };
   try {
     while (true) {
@@ -86,6 +88,7 @@ export async function readNdjsonStream(
     pending += decoder.decode();
     flushLine(pending);
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
