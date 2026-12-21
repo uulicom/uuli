@@ -142,7 +142,11 @@
           Sandboxed commands can also change files.{/if}
       </p>
       {#if next.mode === 'auto'}
-        {#if next.scope.project}<p>Uuli can start a new isolated worktree for this project.</p>{/if}
+        {#if next.scope.project}<p>
+            {next.scope.direct
+              ? 'Your AI can work directly in this project. Changes affect the files you use.'
+              : 'Uuli can start a new isolated worktree for this project.'}
+          </p>{/if}
         <p>
           Allow public page reads in this chat. Sites receive full addresses. Allow package and Git
           downloads when enabled.

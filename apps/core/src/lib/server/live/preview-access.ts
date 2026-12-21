@@ -9,9 +9,8 @@ import { githubCall } from './pull-watch.ts';
 
 const grants = new Map<string, Set<string>>();
 
-// Trust only the original worktree revision or a verified same-repository PR.
-// A local branch name, PR number or text in the chat is never evidence of origin.
-export async function trustedRevision(s: Session) {
+// Only native folder access follows local edits. Private preview approvals stay revision-bound.
+export async function trustedRevision(s: Session, allowLocal = false) {
   const tree = s.worktree!;
   const head = await previewHead(tree);
   if (!head) return;
@@ -36,7 +35,7 @@ export async function trustedRevision(s: Session) {
     } catch {
       return;
     }
-  } else if (!tree.initial || head !== tree.initial) return;
+  } else if (!tree.initial || (!allowLocal && head !== tree.initial)) return;
   return head;
 }
 

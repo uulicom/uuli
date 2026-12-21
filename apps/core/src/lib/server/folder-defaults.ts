@@ -4,7 +4,7 @@ import { statSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
-import { memory } from '@uuli/memory';
+import { memory, type Tx } from '@uuli/memory';
 import type { FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
@@ -28,10 +28,15 @@ export async function isolateByDefault(chat: string) {
     : (await mem.getSetting<boolean>(workDefault)) === true;
 }
 
-// A path can be reused by a different checkout. Bind the folder decision to both directories.
-export function developerIdentity(folder: string, path: string, legacyProfile?: string) {
+// Direct projects may have no Git metadata. Keep their approval distinct from isolated work.
+export function developerIdentity(
+  folder: string,
+  path: string,
+  legacyProfile?: string,
+  direct = false
+) {
   try {
-    const ids = [path, join(path, '.git')].map((name) => {
+    const ids = (direct ? [path] : [path, join(path, '.git')]).map((name) => {
       const { dev, ino, birthtimeMs } = statSync(name);
       return [dev, ino, birthtimeMs];
     });
@@ -45,20 +50,72 @@ export function developerIdentity(folder: string, path: string, legacyProfile?: 
   }
 }
 
-// Never inherit native access from a parent folder or from an unrelated checkout.
+// Resolve trust on every use. Child folders never store a copy of the parent's approval.
+export async function resolvedFolder(db: Tx, id: string) {
+  const { rows } = await db.query<{ id: string; name: string; value: FolderDefaults | null }>(
+    `with recursive parents as (
+      select id, name, parent_id, 0 as depth from chat_folders where id=$1
+      union all
+      select f.id, f.name, f.parent_id, p.depth+1 from parents p join chat_folders f on f.id=p.parent_id
+    ) select p.id, p.name, s.value from parents p left join settings s on s.key='folder-defaults:' || p.id order by p.depth`,
+    [id]
+  );
+  if (!rows.length) error(404);
+  const own = safeFolderDefaults(rows[0].value ?? {});
+  const local = { id, defaults: own, path: [id], inherited: undefined };
+  if (own.developer) return local;
+  const index = rows.findIndex((r) => r.value?.developer || r.value?.inheritDeveloper === false);
+  if (index < 1) return local;
+  const parent = rows[index];
+  const saved = parent.value!;
+  if (saved.developer?.scope !== 'folder' || !saved.project) return local;
+  const path = rows.slice(0, index);
+  const defaults: FolderDefaults = {
+    project: saved.project,
+    choice: saved.choice,
+    isolated: saved.isolated,
+    connectors: saved.connectors,
+    developer: { ...saved.developer, connections: [] }
+  };
+  for (const { value: child } of [...path].reverse()) {
+    if (!child) continue;
+    if (
+      (child.project && child.project !== saved.project) ||
+      (child.isolated !== undefined && child.isolated !== saved.isolated) ||
+      (child.choice?.mode && child.choice.mode !== 'auto')
+    )
+      return local;
+    if (child.choice)
+      defaults.choice = { ...child.choice, mode: child.choice.mode ?? saved.choice?.mode };
+    defaults.connectors = child.connectors ?? defaults.connectors;
+  }
+  return {
+    id: parent.id,
+    path: [...path.map((r) => r.id), parent.id],
+    defaults: safeFolderDefaults(defaults),
+    inherited: { name: parent.name, project: saved.project, isolated: saved.isolated }
+  };
+}
+
+export async function folderView(id: string) {
+  const defaults = await folderDefaults(id);
+  const { inherited } = await resolvedFolder((await memory()).db, id);
+  return { ...defaults, inherited };
+}
 export async function developerFolder(chat: string, profile: string, project: string) {
   const mem = await memory();
   const { rows } = await mem.db.query<{ folder_id: string | null }>(
     'select folder_id from chats where id=$1 and archived_at is null',
     [chat]
   );
-  const id = rows[0]?.folder_id;
-  if (!id) return;
-  const defaults = await folderDefaults(id);
-  if (!defaults.project || defaults.isolated === false) return;
+  const folder = rows[0]?.folder_id;
+  if (!folder) return;
+  const { id, defaults, path } = await resolvedFolder(mem.db, folder);
+  if (!defaults.project) return;
+  const direct = defaults.isolated === false;
   const root = addable(defaults.project, await mem.getSetting<AccessChoice>('access'));
-  if (!root.ok || root.kind !== 'code' || root.path !== project) return;
-  const identity = developerIdentity(id, root.path);
+  if (!root.ok || (!direct && root.kind !== 'code') || root.path !== project) return;
+  const identity = developerIdentity(id, root.path, undefined, direct);
   if (!identity) return;
   const grant = defaults.developer;
   const matches =
@@ -67,8 +124,11 @@ export async function developerFolder(chat: string, profile: string, project: st
       : defaults.choice?.profile === profile &&
         defaults.choice.mode === 'auto' &&
         grant?.identity === developerIdentity(id, root.path, profile);
-  const saved = matches && defaults.isolated === true ? grant : undefined;
-  return { id, identity, defaults, saved };
+  const saved =
+    matches && (defaults.isolated === true || (direct && grant?.scope === 'folder'))
+      ? grant
+      : undefined;
+  return { id, identity, defaults, saved, path, direct };
 }
 
 export async function checkDefaults(raw: unknown, folder?: string): Promise<FolderDefaults> {
@@ -83,12 +143,18 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
         k !== 'isolated' &&
         k !== 'connectors' &&
         k !== 'developer' &&
+        k !== 'inheritDeveloper' &&
         k !== 'development'
     )
   )
     error(400);
-  const { choice, project, isolated, connectors, development, developer } = raw as FolderDefaults;
+  const { choice, project, isolated, connectors, development, developer, inheritDeveloper } =
+    raw as FolderDefaults;
   const defaults: FolderDefaults = {};
+  if (inheritDeveloper !== undefined) {
+    if (inheritDeveloper !== false || !folder) error(400);
+    defaults.inheritDeveloper = false;
+  }
   if (connectors !== undefined) {
     if (typeof connectors !== 'boolean') error(400);
     defaults.connectors = connectors;
@@ -121,13 +187,14 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
       defaults.choice &&
       (defaults.choice.mode === 'auto' ||
         (!defaults.choice.mode && developer.scope === 'folder')) &&
-      isolated === true &&
-      result.kind === 'code'
+      ((isolated === true && result.kind === 'code') ||
+        (isolated === false && developer.scope === 'folder'))
     ) {
       const identity = developerIdentity(
         folder,
         result.path,
-        developer.scope === 'folder' ? undefined : defaults.choice.profile
+        developer.scope === 'folder' ? undefined : defaults.choice.profile,
+        isolated === false
       );
       if (
         identity &&
@@ -188,16 +255,16 @@ export async function saveDefaults(
     if (
       !macCommandsAvailable() ||
       !defaults.project ||
-      defaults.isolated !== true ||
+      defaults.isolated === undefined ||
       !defaults.choice ||
       (defaults.choice.mode && defaults.choice.mode !== 'auto')
     )
       error(400);
     const access = await (await memory()).getSetting<AccessChoice>('access');
     const root = addable(defaults.project, access);
-    if (!root.ok || root.kind !== 'code') error(400);
+    if (!root.ok || (defaults.isolated && root.kind !== 'code')) error(400);
     if (!defaults.choice.mode) defaults.choice = await checkedChoice(defaults.choice, false, true);
-    const identity = developerIdentity(id, root.path);
+    const identity = developerIdentity(id, root.path, undefined, defaults.isolated === false);
     if (!identity) error(400);
     if (approveDeveloper.identity && approveDeveloper.identity !== identity) error(409);
     defaults.developer = { scope: 'folder', identity, connections: approveDeveloper.connections };
@@ -227,7 +294,8 @@ export async function saveDefaults(
       !defaults.choice &&
       !defaults.project &&
       defaults.isolated === undefined &&
-      defaults.connectors === undefined
+      defaults.connectors === undefined &&
+      defaults.inheritDeveloper === undefined
     )
       await tx.query('delete from settings where key=$1', [folderKey(id)]);
     else
@@ -237,6 +305,14 @@ export async function saveDefaults(
       );
     return result.rows[0].value;
   });
+  if (
+    old?.inheritDeveloper !== defaults.inheritDeveloper ||
+    old?.project !== defaults.project ||
+    old?.isolated !== defaults.isolated ||
+    old?.choice?.mode !== defaults.choice?.mode ||
+    !!old?.developer !== !!defaults.developer
+  )
+    (await import('./live/session.ts')).revokeInherited(id);
   if (JSON.stringify(old?.developer) !== JSON.stringify(defaults.developer)) {
     if (old?.developer) (await import('./live/session.ts')).revokeDeveloper(old.developer.identity);
     await logApproval(null, 'native-work', defaults.developer ? 'allowed' : 'revoked', 'folder');
@@ -262,7 +338,8 @@ export async function saveDefaults(
 // isolation, access and the exact project before creating a worktree.
 export function chatDefaults(defaults: FolderDefaults) {
   const { choice, project, isolated } = defaults;
-  if (choice?.mode !== 'auto' || !project || isolated === false) return defaults;
+  if (choice?.mode !== 'auto' || !project || (isolated === false && !defaults.developer))
+    return defaults;
   return { ...defaults, choice: { ...choice, autoProject: project } };
 }
 

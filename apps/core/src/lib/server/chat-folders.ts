@@ -17,7 +17,7 @@ import {
 } from './folder-defaults.ts';
 import type { ChatChoice, FolderDefaults } from '../chats/models.ts';
 import { logFolderModes } from './approval-history.ts';
-import { sessionOf, setPreset } from './live/session.ts';
+import { sessionOf, setPreset, revokeMoved, revokeInherited } from './live/session.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
@@ -95,7 +95,7 @@ export async function createFolder(
 // Lock in stable order so simultaneous reciprocal moves cannot form a cycle.
 export async function moveFolder(id: string, parent: string | null): Promise<boolean> {
   const db = (await memory()).db;
-  return db.transaction(async (tx) => {
+  const moved = await db.transaction(async (tx) => {
     const { rows } = await tx.query<Pick<ChatFolder, 'id' | 'parent_id'>>(
       'select id,parent_id from chat_folders order by id for update'
     );
@@ -109,6 +109,8 @@ export async function moveFolder(id: string, parent: string | null): Promise<boo
     await tx.query('update chat_folders set parent_id=$2 where id=$1', [id, parent]);
     return true;
   });
+  if (moved) revokeInherited(id);
+  return moved;
 }
 
 /** A folder's new name. False when the name is empty or the folder is gone. */
@@ -171,6 +173,7 @@ export async function deleteFolder(
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
+  if (done.ok) revokeMoved([], [id]);
   await finishDeletedChats(gone);
   return done;
 }
@@ -250,6 +253,7 @@ export async function moveChats(
     }
     return r.rows.length;
   });
+  if (count) revokeMoved(list);
   // A folder move never grants permissions to an already open checkout.
   const next = selected?.choice;
   for (const id of changes.keys()) {
@@ -311,6 +315,7 @@ export async function deleteChats(
     );
     return { chats: c.rows.length, folders: f.rows.length };
   });
+  if (done.folders) revokeMoved([], gone);
   await finishDeletedChats(deleted);
   return done;
 }

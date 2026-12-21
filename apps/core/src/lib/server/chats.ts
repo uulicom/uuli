@@ -1,17 +1,15 @@
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
 import { retireThread } from './ai/continuity.ts';
-import type { FolderDefaults } from '../chats/models.ts';
 import {
   APPLY_DEFAULTS,
   chatDefaults,
-  folderKey,
+  resolvedFolder,
   connectorKey,
   isolationKey,
   previousTreesKey,
   treeKey,
-  projectKey,
-  safeFolderDefaults
+  projectKey
 } from './folder-defaults.ts';
 import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
@@ -167,7 +165,7 @@ export async function createChat(
   const id = randomUUID();
   if (opts.folder !== undefined) {
     // A folder deleted since the menu opened must not leave a loose chat behind.
-    const key = folderKey(opts.folder);
+    const folder = opts.folder;
     return db.transaction(async (tx) => {
       const result = await tx.query<Chat>(
         `insert into chats (id,title,context,folder_id)
@@ -175,16 +173,10 @@ export async function createChat(
         [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
       );
       if (!result.rows.length) error(404, 'This folder is no longer available.');
-      const prefs = await tx.query<{ value: FolderDefaults }>(
-        'select value from settings where key=$1',
-        [key]
-      );
-      if (prefs.rows.length) {
-        const defaults = safeFolderDefaults(prefs.rows[0].value);
-        // Explicit choices and delegated chats provide their own profile and permissions.
-        if (!inheritChoice) delete defaults.choice;
-        await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
-      }
+      const { defaults } = await resolvedFolder(tx, folder);
+      // Explicit choices and delegated chats provide their own profile and permissions.
+      if (!inheritChoice) delete defaults.choice;
+      await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
       return result.rows[0];
     });
   }
