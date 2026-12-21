@@ -2,7 +2,6 @@ import { developerChoice } from '#lib/server/live/mode.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
 import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
-import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { shownChats } from '#lib/server/chat-privacy.ts';
@@ -47,7 +46,6 @@ export async function POST({ request }) {
   };
   if (body.folder !== undefined && (typeof body.folder !== 'string' || !body.folder.trim()))
     error(400, 'Choose a folder.');
-  if (typeof body.title === 'string') checkInput('title', body.title);
   const empty = await (
     await memory()
   ).db.query<{ id: string }>(

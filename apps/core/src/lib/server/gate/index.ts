@@ -222,7 +222,7 @@ export const ownAi = (exit: Exit): boolean => OWN_AI.has(exit) || exit.startsWit
  * a piece it writes, what was held is left out with one line saying so, never a placeholder.
  */
 export const HELD_LINE =
-  'What was held is a password, a key or a one-time code: Uuli never sends one. Never say it does not exist or that Uuli has no record of it. When they ask for it, say Uuli keeps passwords and codes on their Mac and never sends them, so they can look it up there. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
+  'The omitted context may contain a password, key or one-time code. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their Mac. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
 
 /**
  * The line the AI hears when something was held: its count, never the words. Only a secret is
@@ -563,7 +563,9 @@ export async function openGate<E extends Exit>(
   async function passageLine(p: PassagePart, judged = true): Promise<string | null> {
     if (policy.carries === 'own') dataRefused();
     if (!p.mine && !passagesOpen) return null;
-    if (judged && (await judge([{ text: passageJudged(p) }]))[0] !== null) return null;
+    const attached =
+      (exit === 'chat' || exit === 'live:read_attachment') && p.file && p.chatAttachment;
+    if (judged && !attached && (await judge([{ text: passageJudged(p) }]))[0] !== null) return null;
     if ((p.message || p.web) && aimedAtAi(p.passage)) {
       held.push({ category: AIMED_AT_AI, count: 1 });
       return null;

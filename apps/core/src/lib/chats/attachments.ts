@@ -6,8 +6,7 @@ export const attachmentReasons = {
   document: 'Uuli couldn’t read text from this file. Try a text file, PDF or Office document.',
   pdf: 'Uuli couldn’t extract text from this PDF. Try an unlocked copy with selectable text.',
   image: 'Uuli couldn’t open this image. Try a PNG or JPEG copy.',
-  small: 'This image is too small for Grok. Choose a larger image.',
-  scan: 'Uuli couldn’t finish checking this image for sensitive text on your Mac. Nothing was sent. Try again.'
+  small: 'This image is too small for Grok. Choose a larger image.'
 };
 
 export type AttachmentIssue = { marker: string; reason: keyof typeof attachmentReasons };
@@ -63,14 +62,6 @@ export function insertFiles(
 ) {
   if ([...existing.map((a) => a.file), ...files].reduce((n, f) => n + f.size, 0) > MAX_BYTES)
     throw new Error('Use smaller files. Attachments can total up to 48 MB.');
-  if (
-    files.some((f) =>
-      /^(?:\.env(?:\..*)?|id_(?:rsa|ed25519|dsa)|credentials(?:\.json)?|\.npmrc)$|\.(?:pem|p12|pfx|key|kdbx)$/i.test(
-        f.name
-      )
-    )
-  )
-    throw new Error('Keep credentials and private key files out of chat.');
   const used = new Set([
     ...existing.map((a) => a.marker),
     ...(text.match(/\[#(?:Image|File) \d+\]/g) ?? [])
@@ -168,10 +159,6 @@ export function attachmentWarning(status: number) {
       return 'This batch is too large. Try smaller files or split it across messages. Each batch must fit within 48 MB and your AI’s limits.';
     case 415:
       return 'Uuli couldn’t read one of these files. Try an image, text, PDF or Office document.';
-    case 422:
-      return 'An attachment may contain a password, key or access code. Check the files before sending.';
-    case 424:
-      return attachmentReasons.scan;
     default:
       return 'Uuli couldn’t send the attachments. Try again.';
   }
