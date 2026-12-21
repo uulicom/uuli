@@ -1,10 +1,20 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
-  import { resources, controlPreview, stopAllPreviews } from './pulls.svelte.ts';
-  import { serviceLabel, type Preview } from './resources.ts';
+  import { resources, respondToPreview, controlPreview, stopAllPreviews } from './pulls.svelte.ts';
+  import { serviceLabel, type PreviewNotice, type Preview } from './resources.ts';
   let { chat }: { chat: string } = $props();
   const links = $derived(resources.links[chat] ?? []);
   const servers = $derived(resources.servers.filter((s) => s.chat === chat));
+  const notices = $derived(resources.notices?.filter((n) => n.chat === chat) ?? []);
+  async function respond(n: PreviewNotice, dismiss = false) {
+    if (busy) return;
+    busy = dismiss ? 'dismiss' : n.token;
+    try {
+      await respondToPreview(n, dismiss);
+    } finally {
+      busy = '';
+    }
+  }
   let expanded = $state(false);
   let busy = $state('');
   let region = $state<HTMLElement>();
@@ -38,6 +48,36 @@
     if (e.key === 'Escape') expanded = false;
   }}
 />
+{#each notices as n (n.token)}
+  <div class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary">
+    <Icon name="server" size={14} />
+    <span role="status" class="min-w-0 break-words">{n.message}</span>
+    <button
+      type="button"
+      class="{chip} bg-surface-inset text-accent-label break-all disabled:opacity-60"
+      disabled={!!busy}
+      onclick={() => respond(n)}
+      title={n.omit ? 'Skip only for this launch. Folder Settings stay unchanged.' : undefined}
+    >
+      {busy === n.token ? 'Starting…' : n.omit ? 'Start without ' + n.omit.join(', ') : 'Restart'}
+    </button>
+    <a
+      class="{chip} text-accent-label"
+      href={'/folders/' + encodeURIComponent(n.folder) + '?tab=development'}
+    >
+      Open Folder Settings
+    </a>
+    <button
+      type="button"
+      class={chip}
+      aria-label={'Dismiss notice for ' + n.configuration}
+      disabled={!!busy}
+      onclick={() => respond(n, true)}
+    >
+      <Icon name="x" size={13} />
+    </button>
+  </div>
+{/each}
 {#if links.length || servers.length}
   <div
     bind:this={region}

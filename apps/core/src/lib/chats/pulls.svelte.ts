@@ -3,7 +3,7 @@ import { get, send } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
 import type { PullStatus } from './pull-status.ts';
 
-import { serviceId, type ChatResources, type Preview } from './resources.ts';
+import { serviceId, type PreviewNotice, type ChatResources, type Preview } from './resources.ts';
 export const resources = $state<ChatResources>({ links: {}, servers: [] });
 export const pulls = $state<{ rows: Record<string, PullStatus> }>({ rows: {} });
 let version = 0;
@@ -16,6 +16,7 @@ async function refresh() {
     pulls.rows = result.rows;
     resources.links = result.links;
     resources.servers = result.servers;
+    resources.notices = result.notices;
   }
 }
 export function watchPulls() {
@@ -61,6 +62,30 @@ export async function stopAllPreviews(rows: Preview[]) {
   } catch {
     toast('Couldn’t confirm that all services stopped. Check the service list.');
     return false;
+  }
+}
+
+export async function respondToPreview(n: PreviewNotice, dismiss: boolean) {
+  try {
+    const result = await send<{ ok: boolean; message?: string }>(
+      '/api/chats/' + encodeURIComponent(n.chat) + '/work',
+      'POST',
+      {
+        session: n.session,
+        previewNotice: n.token,
+        dismiss
+      }
+    );
+    await refresh();
+    if (
+      !result.ok &&
+      !resources.notices?.some(
+        (r) => r.session === n.session && r.configuration === n.configuration && r.token !== n.token
+      )
+    )
+      toast(result.message || 'This preview changed. Check its status.');
+  } catch {
+    toast('Couldn’t confirm the preview status. Check the service list.');
   }
 }
 

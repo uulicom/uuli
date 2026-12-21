@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import {
   realpathSync,
+  rmSync,
+  symlinkSync,
   mkdirSync,
   renameSync,
   readFileSync,
@@ -28,7 +30,11 @@ mock.module('../src/lib/server/live/github.ts', {
 let revision = 'a'.repeat(40);
 const trees = await import('../src/lib/server/live/worktree.ts');
 mock.module('../src/lib/server/live/worktree.ts', {
-  exports: { ...trees, previewHead: async () => revision }
+  exports: {
+    ...trees,
+    previewHead: async () => revision,
+    unignoredPreviewFile: async () => undefined
+  }
 });
 const { memory } = await import('@uuli/memory');
 const { createChat } = await import('../src/lib/server/chats.ts');
@@ -389,6 +395,83 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const automatic = await second.review();
   assert.ok(automatic && automatic.current());
   assert.equal(automatic.trusted, true);
+  assert.equal(automatic.linkFiles, undefined);
+  const tree = sessionOf(second.chat)!.worktree!;
+  const registration = join(common, 'worktrees', 'two');
+  const headPath = join(registration, 'HEAD');
+  const attached = readFileSync(headPath, 'utf8');
+  for (const kind of ['rebase-merge', 'rebase-apply']) {
+    const dir = join(registration, kind);
+    mkdirSync(dir);
+    writeFileSync(headPath, 'c'.repeat(40) + '\n');
+    const ref = join(dir, 'head-name');
+    writeFileSync(ref, 'refs/heads/' + tree.branch + '\n');
+    assert.equal(trees.linkedBranch(tree), tree.branch);
+    assert.ok(trees.linked(tree));
+    assert.ok(automatic.current());
+    writeFileSync(ref, 'refs/heads/another-branch');
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, 'another-branch');
+    assert.equal(trees.linked(tree), false);
+    renameSync(ref, join(registration, 'outside'));
+    symlinkSync(join(registration, 'outside'), ref);
+    assert.equal(trees.linkedBranch(tree), false);
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, tree.branch);
+    rmSync(dir, { recursive: true });
+  }
+  for (const length of [40, 64]) {
+    writeFileSync(headPath, 'd'.repeat(length));
+    assert.equal(trees.linked(tree), false);
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, tree.branch);
+    assert.ok(automatic.current());
+  }
+  for (const file of [
+    join(tree.folder, '.git'),
+    join(registration, 'gitdir'),
+    join(registration, 'commondir')
+  ]) {
+    const original = readFileSync(file);
+    writeFileSync(file, 'wrong');
+    assert.equal(sessionOf(second.chat), null);
+    assert.equal(automatic.current(), false);
+    rmSync(file);
+    assert.equal(sessionOf(second.chat), null);
+    writeFileSync(file, original);
+  }
+  writeFileSync(headPath, 'not-a-commit');
+  assert.equal(sessionOf(second.chat), null);
+  writeFileSync(headPath, attached);
+  assert.ok(automatic.current());
+  const envFile = '.env.local';
+  writeFileSync(join(source, envFile), 'APP_NAME=Studio');
+  const withFiles = {
+    ...saved,
+    development: {
+      command: 'npm run dev',
+      port: 4821,
+      install: '',
+      browser: 'Default',
+      files: [envFile],
+      credentials: []
+    }
+  };
+  await saveDefaults(folder, withFiles);
+  assert.equal((await second.review())?.linkFiles, undefined);
+  await assert.rejects(saveDefaults(folder, { ...withFiles, nativeFiles: ['.env'] }));
+  await assert.rejects(
+    saveDefaults(folder, { ...withFiles, developer: undefined, nativeFiles: [envFile] })
+  );
+  await saveDefaults(folder, { ...withFiles, nativeFiles: [envFile] });
+  const optedIn = await second.review();
+  assert.ok(optedIn?.linkFiles);
+  const controller = new AbortController();
+  const release = await optedIn.linkFiles(controller.signal);
+  assert.ok(release);
+  const destination = join(optedIn.folder, envFile);
+  assert.equal(readFileSync(destination, 'utf8'), 'APP_NAME=Studio');
+  await saveDefaults(folder, saved);
+  assert.equal(existsSync(destination), false);
+  release();
+  assert.equal(await optedIn.linkFiles(controller.signal), undefined);
   assert.ok(automatic.threadScope);
   assert.equal((await second.review())?.threadScope, automatic.threadScope);
   assert.equal(permitAsks().length, 0);

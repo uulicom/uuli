@@ -68,7 +68,7 @@ const declined =
   'The user declined this command or the request expired. Nothing ran. Do not retry.';
 
 // Every field is shown in full. Reject hidden formatting and control characters before review.
-export function reviewable({ command, reason, cwd }: Request) {
+export function reviewableFields({ command, reason, cwd }: Request) {
   const fields = [command, reason, cwd];
   return (
     !!command.trim() &&
@@ -78,7 +78,14 @@ export function reviewable({ command, reason, cwd }: Request) {
     !fields.some(
       (s) => /[\p{Cf}\p{Cs}\p{Zp}\p{Zl}]/u.test(s) || /\p{Cc}/u.test(s.replaceAll('\n', ''))
     ) &&
-    !/[\n]/.test(cwd + reason) &&
+    !/[\n]/.test(cwd + reason)
+  );
+}
+
+export function reviewable(request: Request) {
+  const fields = [request.command, request.reason, request.cwd];
+  return (
+    reviewableFields(request) &&
     !sensitiveInput(...fields) &&
     !withoutSecrets(fields.flatMap((s) => s.split('\n'))).held
   );

@@ -2061,8 +2061,13 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
 
   test('a sandboxed preview reads app-local ignored files without leaking them to commands or Git', async () => {
     const { beginWork, previewHead } = await import('../src/lib/server/live/worktree.ts');
-    const { checkPreviewFiles, linkPreviewFiles, recoverPreviewFiles } =
-      await import('../src/lib/server/live/preview-files.ts');
+    const {
+      checkPreviewFiles,
+      linkPreviewFiles,
+      recoverPreviewFiles,
+      linkNativeFiles,
+      releaseNativeFiles
+    } = await import('../src/lib/server/live/preview-files.ts');
     const { supervise } = await import('../src/lib/server/live/dev-server.ts');
     await (await memory()).setSetting('access', ACCESS);
     const work = await beginWork('file-preview', repo, 'head');
@@ -2080,6 +2085,35 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.throws(() => linkPreviewFiles(tree, names), /original checkout/);
       assert.equal(existsSync(dst), false);
       writeFileSync(join(repo, names[1]), 'APP_NAME=Garden');
+      const controller = new AbortController();
+      const useFiles = (allowed = true) =>
+        linkNativeFiles(
+          tree,
+          'orchard',
+          [...names, 'other/.env'],
+          controller.signal,
+          async () => allowed
+        );
+      assert.equal(await useFiles(false), undefined);
+      assert.equal(existsSync(dst), false);
+      const native = await useFiles();
+      assert.equal(native?.partial, true);
+      assert.equal(existsSync(join(s.folder, 'other')), false);
+      assert.equal(readFileSync(dst, 'utf8'), 'APP_NAME=Orchard');
+      const previewLease = linkPreviewFiles(tree, [names[0]]);
+      const otherTurn = await useFiles();
+      native!.release();
+      assert.ok(existsSync(join(s.folder, names[1])));
+      releaseNativeFiles('orchard');
+      assert.equal(existsSync(join(s.folder, names[1])), false);
+      assert.ok(existsSync(dst));
+      otherTurn!.release();
+      previewLease.release();
+      assert.equal(existsSync(dst), false);
+      assert.ok(await useFiles());
+      controller.abort();
+      assert.equal(existsSync(dst), false);
+      assert.equal(await useFiles(), undefined);
       const a = linkPreviewFiles(tree, names);
       const b = linkPreviewFiles(tree, [names[0]]);
       const argv = [

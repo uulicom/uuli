@@ -12,33 +12,100 @@ import {
   writeFileSync
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { environmentPath, examplePath } from '../../chats/development.ts';
 import { changesDir } from './journal.ts';
 import { fileAt } from './development.ts';
-import { unignoredPreviewFile, linked, type Worktree } from './worktree.ts';
+import { unignoredPreviewFile, linked, linkedCheckout, type Worktree } from './worktree.ts';
 
 type Entry = { tree: Worktree; name: string; inode: number; created: number };
 type Lease = { entry: Entry; count: number; record: string };
 const state = globalThis as typeof globalThis & { uuliPreviewLeases?: Map<string, Lease> };
 const leases = (state.uuliPreviewLeases ??= new Map<string, Lease>());
+type NativeLease = { folder: string; release: () => void };
+const nativeState = globalThis as typeof globalThis & { uuliNativeLeases?: Set<NativeLease> };
+const nativeLeases = (nativeState.uuliNativeLeases ??= new Set<NativeLease>());
+
+export function releaseNativeFiles(folder: string) {
+  for (const lease of nativeLeases) if (lease.folder === folder) lease.release();
+}
+
+// A turn borrows the same verified links as a preview. Neither owner can
+// unlink files the other still uses. Recheck the grant after asynchronous Git work.
+export async function linkNativeFiles(
+  tree: Worktree,
+  folder: string,
+  files: string[],
+  signal: AbortSignal,
+  allowed: () => Promise<boolean>
+) {
+  if (signal.aborted || !files.length) return;
+  const missing = missingPreviewFiles(tree, [{ name: '', files }]);
+  const present = files.filter((f) => !missing.some((m) => m.file === f));
+  if (!present.length) return;
+  await checkPreviewFiles(tree, present);
+  if (!(await allowed()) || signal.aborted) return;
+  const held = linkPreviewFiles(tree, present);
+  const lease: NativeLease = {
+    folder,
+    release: () => {
+      signal.removeEventListener('abort', lease.release);
+      nativeLeases.delete(lease);
+      held.release();
+    }
+  };
+  nativeLeases.add(lease);
+  signal.addEventListener('abort', lease.release, { once: true });
+  return { release: lease.release, partial: !!missing.length };
+}
+
 const ledger = () => join(changesDir(), 'preview-links');
 export class PreviewFileError extends Error {}
+class MissingFolder extends PreviewFileError {
+  readonly folder: string;
+  constructor(folder: string, file: string) {
+    super(folder + '/ is missing on this branch. Cannot link ' + file + '.');
+    this.folder = folder;
+  }
+}
 
-function destination(tree: Worktree, name: string) {
-  if (!environmentPath(name) || examplePath(name) || !linked(tree))
+// Only an absent directory can be omitted. Check every path even after a miss.
+export function missingPreviewFiles(tree: Worktree, services: { name: string; files: string[] }[]) {
+  const missing: { service: string; file: string; folder: string }[] = [];
+  for (const service of services) {
+    for (const file of service.files) {
+      if (examplePath(file)) continue;
+      try {
+        destination(tree, file);
+      } catch (e) {
+        if (!(e instanceof MissingFolder)) throw e;
+        missing.push({ service: service.name, file, folder: e.folder });
+      }
+    }
+  }
+  return missing;
+}
+
+function destination(tree: Worktree, name: string, releasing = false) {
+  if (
+    !environmentPath(name) ||
+    examplePath(name) ||
+    !(linked(tree) || (releasing && linkedCheckout(tree)))
+  )
     throw new PreviewFileError('Check the selected private files and worktree in Folder Settings.');
   const path = join(tree.folder, name);
   let parent = tree.folder;
   for (const part of name.split('/').slice(0, -1)) {
     parent = join(parent, part);
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+    if (!stat) throw new MissingFolder(relative(tree.folder, parent), name);
     if (
-      !lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ||
+      !stat.isDirectory() ||
       realpathSync(parent) !== parent ||
       lstatSync(join(parent, '.git'), { throwIfNoEntry: false })
     )
       throw new PreviewFileError(
-        'A selected app folder is missing, linked or in a nested repository in this checkout. Review ' +
+        'A selected app path is not a directory, is linked or is in a nested repository in this checkout. Review ' +
           name +
           ' in Folder Settings.'
       );
@@ -58,7 +125,9 @@ function ours(entry: Entry, path: string) {
 
 function clean(entry: Entry, record: string) {
   try {
-    const path = destination(entry.tree, entry.name);
+    // A native turn can finish detached. Only remove the exact symlink we
+    // created, after rechecking the registration and all parent directories.
+    const path = destination(entry.tree, entry.name, true);
     if (ours(entry, path)) unlinkSync(path);
     unlinkSync(record);
   } catch {

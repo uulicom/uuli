@@ -7,6 +7,9 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     browsers,
+    launchFiles,
+    environmentGroups,
+    serviceDirectory,
     dependencyCommands,
     examplePath,
     launchScope,
@@ -24,6 +27,8 @@
     globalIsolation,
     developer,
     connected,
+    nativeFiles = $bindable([]),
+    allowNativeFiles = false,
     development = $bindable(),
     general
   }: {
@@ -34,6 +39,8 @@
     globalIsolation: boolean | undefined;
     developer: boolean;
     connected: boolean;
+    nativeFiles?: string[];
+    allowNativeFiles?: boolean;
     development: Setup | undefined;
     general: () => void;
   } = $props();
@@ -199,6 +206,7 @@
     onconfirm={() => {
       clearing = false;
       development = undefined;
+      nativeFiles = [];
       select(0);
       resetFor = '';
     }}
@@ -227,6 +235,25 @@
   </p>
 {:else if development}
   {@const list = development.launches}
+  {@const chosen = launchFiles(development)}
+  {#if allowNativeFiles && chosen.length}
+    <div class="{card} gap-2 p-4">
+      <h2 class="text-content-primary font-semibold">Use files without a running preview</h2>
+      <p class="text-caption text-content-secondary">
+        Select files for tests and scripts during Developer Mode turns in this folder. Native tools
+        can read and change the originals, and command output can reach your AI provider. Links
+        disappear after each turn unless a preview still needs them.
+      </p>
+      <div class="grid max-h-40 overflow-y-auto">
+        {#each chosen as file (file)}
+          <label class="flex items-center gap-2.5 py-1.5">
+            <input class={check} type="checkbox" bind:group={nativeFiles} value={file} />
+            <span class="text-content-primary break-all font-mono text-caption">{file}</span>
+          </label>
+        {/each}
+      </div>
+    </div>
+  {/if}
   {@const config = list[selected]}
   {@const services = config.services}
   {@const d = services[editing]}
@@ -597,8 +624,8 @@
             </button>
           </div>
           <p class="text-caption">
-            Private files appear at their original project paths while this service runs. Its child
-            processes can read them and share its Keychain variables.
+            A preview links these files at their original project paths while this service runs. Its
+            child processes can read them and share its Keychain variables.
           </p>
           {#if failed}<p role="alert">
               Choose an accessible Git project in General and enable file access in Settings.
@@ -606,6 +633,13 @@
           {:else if !options}<p role="status">Finding environment files…</p>
           {:else}
             {@const files = [...new Set([...options.files, ...d.files])]}
+            {@const directory = serviceDirectory(d.command)}
+            {#if directory && d.files.some((f) => f.includes('/') && !f.startsWith(directory))}
+              <p class="text-caption text-content-secondary" role="status">
+                This service runs in {directory}. Files selected from other folders may be missing
+                on older branches.
+              </p>
+            {/if}
             {#if files.length > 6}
               <input
                 type="search"
@@ -616,24 +650,29 @@
               />
             {/if}
             <div class={card + ' max-h-72 overflow-y-auto'}>
-              {#each files.filter((f) => files.length <= 6 || f
-                    .toLowerCase()
-                    .includes(filter.trim().toLowerCase())) as file (file)}
-                <label
-                  class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
-                >
-                  <input class={check} type="checkbox" bind:group={d.files} value={file} />
-                  <span class="text-content-primary flex-1 break-all font-mono text-caption">
-                    {file}
-                  </span>
-                  <span class="text-caption">
-                    {!options.files.includes(file)
-                      ? 'Unavailable'
-                      : examplePath(file)
-                        ? 'Example'
-                        : 'Private'}
-                  </span>
-                </label>
+              {#each environmentGroups( d.command, files.filter((f) => files.length <= 6 || f
+                      .toLowerCase()
+                      .includes(filter.trim().toLowerCase())) ) as group (group.label)}
+                {#if group.label}<p class="bg-surface-inset px-3 py-1.5 text-caption font-medium">
+                    {group.label}
+                  </p>{/if}
+                {#each group.files as file (file)}
+                  <label
+                    class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
+                  >
+                    <input class={check} type="checkbox" bind:group={d.files} value={file} />
+                    <span class="text-content-primary flex-1 break-all font-mono text-caption">
+                      {file}
+                    </span>
+                    <span class="text-caption">
+                      {!options.files.includes(file)
+                        ? 'Unavailable'
+                        : examplePath(file)
+                          ? 'Example'
+                          : 'Private'}
+                    </span>
+                  </label>
+                {/each}
               {:else}<p class="p-3 text-caption">
                   {filter ? 'No matching files.' : 'No .env or .dev.vars files found.'}
                 </p>{/each}

@@ -149,6 +149,29 @@ test('readable paths are ordinary text but opaque components and nearby credenti
   assert.deepEqual(credentialMatch(mixed), { rule: 'random-string', index: mixed.indexOf(key) });
 });
 
+test('a port and lowercase preview path are ordinary words, with secrets still checked', () => {
+  const page = 'http://127.0.0.1:4311/this-page-does-not-exist';
+  for (const url of [
+    page,
+    '4311/this-page-does-not-exist',
+    'https://localhost:5173/gallery/a-second-example-page/'
+  ]) {
+    assert.equal(credentialMatch(url), undefined);
+    assert.equal(looksSecret('Open ' + url), false);
+  }
+  const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';
+  for (const value of [
+    page + '/' + key,
+    page + '?value=' + key,
+    page + '#' + key,
+    'password: ' + page,
+    page + '/sk-' + 'a'.repeat(26),
+    page + ' plus ' + key
+  ]) {
+    assert.ok(credentialMatch(value));
+  }
+});
+
 test('a public URL with word slugs and a year still checks for secrets in and around it', () => {
   const page = 'https://www.example.com/garden-school-river-park-club/class-1984/';
   const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';

@@ -9,7 +9,16 @@ import {
   memberCheckoutIntent
 } from '../src/lib/server/live/preview-intent.ts';
 
-import { existsSync, mkdirSync, realpathSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
+import {
+  existsSync,
+  symlinkSync,
+  readlinkSync,
+  mkdirSync,
+  realpathSync,
+  writeFileSync,
+  rmSync,
+  mkdtempSync
+} from 'node:fs';
 import { join } from 'node:path';
 const root = useThrowawayHome('auto-local-preview', { scan: true });
 let seen: Record<string, string> | undefined;
@@ -415,6 +424,36 @@ test('a different target, skipped step, replacement server or changed authorizat
   assert.equal(await previewAllowed(turn, 'dev-server'), false);
   session = { ...session, commandsFine: false };
   assert.equal(await previewAllowed(turn), false);
+});
+
+test('word paths on verified ports reach Auto or review while unsafe fields fail before a card', async () => {
+  const { turn, decisions } = await setup('codex', 'Open the preview in Edge');
+  const action = {
+    kind: 'open-preview',
+    port: 4311,
+    browser: 'Microsoft Edge',
+    token: 'example',
+    single: true
+  } as const;
+  const open = (Address: string) =>
+    approvePreview(turn, action, 'Open the preview?', 'Local preview', { Address });
+  const url = 'http://127.0.0.1:4311/this-page-does-not-exist';
+  for (const unsafe of [
+    'sk-' + 'a'.repeat(26),
+    'ghp' + '_' + 'c'.repeat(26),
+    'API_KEY=' + 'sample',
+    'read\u0000me',
+    'read\u202eme',
+    'a'.repeat(4001)
+  ]) {
+    assert.equal(await open(unsafe), null);
+    assert.equal(permitAsks().length, 0);
+  }
+  assert.deepEqual(decisions, []);
+  assert.equal(await open(url), 'auto');
+  assert.equal(decisions.length, 1);
+  turn.write!.previewIntent = undefined;
+  await decline(open(url), 'open-preview');
 });
 
 test('folder settings discover, save and reopen large selections of files and Keychain entries', async () => {
@@ -915,6 +954,280 @@ for (const cli of ['claude', 'codex'] as const)
       }
     }
   );
+
+test('a UI edit can save a narrow launch, start in the same turn and reuse it from another chat', async () => {
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const { folderSettings } = await import('../src/lib/server/live/folder-settings.ts');
+  const { previewRows } = await import('../src/lib/server/live/dev-server.ts');
+  const folder = (await createFolder('Gallery'))!.id;
+  const source = join(realpathSync(root), 'home', 'Gallery');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ scripts: { dev: 'hidden' } }));
+  const project = '~/Gallery';
+  const question = 'Add keyboard controls to the gallery page.';
+  const launch = {
+    name: 'Gallery UI',
+    install: '' as const,
+    browser: 'Default' as const,
+    services: [{ name: 'Gallery', command: 'npm run dev', files: [] }]
+  };
+  const input = { action: 'propose' as const, configurations: [launch] };
+  const start = { action: 'start' as const, configuration: launch.name };
+  let paused = 0;
+  async function edit(cli: 'claude' | 'codex') {
+    const { turn, mem, chat } = await setup(cli, question);
+    assert.equal(turn.write!.previewIntent, undefined);
+    const line = crypto.randomUUID();
+    await mem.db.query("insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)", [
+      line,
+      chat,
+      question
+    ]);
+    Object.assign(turn, { list: { line } });
+    await moveChats([chat], folder);
+    await mem.setSetting(projectKey(chat), project);
+    session.worktree!.source = source;
+    session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+    turn.pauseIdle = () => {
+      paused++;
+      return () => {
+        paused--;
+      };
+    };
+    return turn;
+  }
+  async function review(task: ReturnType<typeof folderSettings>, save: boolean, allow: boolean) {
+    for (let n = 0; n < 150 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    if (!card) assert.fail((await task).notes.join(' '));
+    assert.equal(paused, 1);
+    if (save) {
+      assert.ok(card.local?.folderSettings);
+      assert.match(card.local.title, /Save this preview/);
+      assert.match(JSON.stringify(card.fields), /Auto port.*Local only/);
+    } else assert.equal(card.local?.preview, 'dev-server');
+    assert.ok(answerPermit(card.id, card.code, allow));
+    const result = await task;
+    assert.equal(paused, 0);
+    return result;
+  }
+  calls.length = 0;
+  const first = await edit('claude');
+  await saveDefaults(folder, { project, isolated: true });
+  try {
+    const saved = await review(folderSettings(first, input, first.signal), true, true);
+    assert.match(
+      saved.notes.join(' '),
+      /continue this turn.*dev_server.*"start".*configuration "Gallery UI"/
+    );
+    assert.ok(!calls.includes('server'));
+    const config = (await folderDefaults(folder)).development;
+    assert.ok(config && 'launches' in config);
+    assert.equal(config.launches[0].access, 'ask');
+    assert.equal(config.launches[0].services[0].port, undefined);
+    const started = await review(manageServer(first, start), false, true);
+    assert.match(started.notes.join(' '), /Server ready at http:\/\/127\.0\.0\.1:4321/);
+    assert.ok(previewRows().some((r) => r.session === session.id && r.ready && r.port === 4321));
+    const original = session.folder;
+    try {
+      session.folder = original + '\u202e';
+      const blocked = await requestBrowser(first, 4321, 'Microsoft Edge');
+      assert.match(blocked.notes.join(' '), /blocked the preview before review/);
+      assert.doesNotMatch(blocked.notes.join(' '), /declined|expired/);
+      assert.equal(permitAsks().length, 0);
+    } finally {
+      session.folder = original;
+    }
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+  const second = await edit('codex');
+  try {
+    const inspect = await folderSettings(
+      second,
+      { action: 'inspect', changedPaths: ['src/gallery.ts'] },
+      second.signal
+    );
+    assert.match(JSON.stringify(inspect.lines), /Gallery UI/);
+    await review(manageServer(second, start), false, false);
+    assert.match((await manageServer(second, start)).notes.join(' '), /declined/);
+    assert.equal(permitAsks().length, 0);
+    assert.equal(calls.filter((c) => c === 'server').length, 1);
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+  const third = await edit('claude');
+  try {
+    const add = { ...input, configurations: [{ ...launch, name: 'Other' }] };
+    assert.ok((await review(folderSettings(third, add, third.signal), true, false)).refused);
+    assert.ok((await folderSettings(third, add, third.signal)).refused);
+    assert.match((await manageServer(third, start)).notes.join(' '), /declined/);
+    assert.equal(permitAsks().length, 0);
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+});
+
+test('a settings change explains the stop and an older branch can omit only missing files once', async () => {
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const { previewRows, previewNotices, retryPreview } =
+    await import('../src/lib/server/live/dev-server.ts');
+  const { turn, mem, chat } = await setup('codex', 'Change a heading.');
+  // Exercise the same POST as the chat controls with the simulated work session.
+  const turns = await import('../src/lib/server/live/turn.ts');
+  const mocked = mock.module('../src/lib/server/live/turn.ts', {
+    exports: {
+      ...turns,
+      openTurn(options: Parameters<typeof turns.openTurn>[0]) {
+        const local = turns.openTurn(options);
+        if (local?.write) local.write.session = session;
+        return local;
+      }
+    }
+  });
+  async function click(token: string, id = session.id) {
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const response = await POST({
+      params: { id: chat },
+      request: new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ session: id, previewNotice: token })
+      })
+    } as Parameters<typeof POST>[0]);
+    const { ok, message } = await response.json();
+    return {
+      notes: [message],
+      actionOutcome: ok ? ('changed' as const) : undefined,
+      lines: [],
+      heading: ''
+    };
+  }
+  const folder = (await createFolder('Studio'))!.id;
+  const source = join(realpathSync(root), 'home', 'Studio');
+  const project = '~/Studio';
+  mkdirSync(join(source, '.git'), { recursive: true });
+  const files = ['apps/gallery/.env', 'apps/admin/.env'];
+  for (const app of ['admin', 'gallery']) {
+    mkdirSync(join(source, 'apps', app), { recursive: true });
+    writeFileSync(join(source, 'apps', app, '.env'), 'COLOR=green');
+  }
+  const tree = mkdtempSync('/private/tmp/pv-');
+  mkdirSync(join(tree, 'apps', 'gallery'), { recursive: true });
+  const config = (browser: string, selected: string[], trusted = false) => ({
+    project,
+    isolated: true,
+    development: {
+      launches: [
+        {
+          name: 'Studio',
+          browser,
+          access: 'ask',
+          install: '',
+          ...(trusted ? { trusted } : {}),
+          services: [
+            {
+              name: 'Gallery',
+              command: 'cd apps/gallery && npm run dev',
+              files: selected,
+              credentials: []
+            }
+          ]
+        }
+      ]
+    }
+  });
+  const start = { action: 'start' as const, configuration: 'Studio' };
+  const notice = () => previewNotices().find((n) => n.chat === chat);
+  async function review(task: ReturnType<typeof manageServer>, skip = false) {
+    for (let i = 0; i < 150 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    if (!card) assert.fail((await task).notes.join(' '));
+    assert.equal(card.local?.preview, 'dev-server');
+    if (skip) {
+      assert.equal(card.local.privatePreview, undefined);
+      assert.match(JSON.stringify(card.fields), /Skipped this launch.*admin/);
+    }
+    assert.ok(answerPermit(card.id, card.code, true));
+    const result = await task;
+    assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+  }
+  async function stopped() {
+    for (let i = 0; i < 100 && (running || !notice()); i++)
+      await new Promise((r) => setTimeout(r, 50));
+    assert.equal(running, false);
+    assert.ok(!previewRows().some((r) => r.chat === chat));
+    return notice()!;
+  }
+  session.folder = session.worktree!.folder = tree;
+  session.worktree!.source = source;
+  session.worktree!.initial = revision;
+  const local = join(tree, files[0]);
+  const sibling = join(tree, 'apps/admin');
+  try {
+    await moveChats([chat], folder);
+    await mem.setSetting(projectKey(chat), project);
+    await saveDefaults(folder, config('Default', files.slice(0, 1)));
+    await review(manageServer(turn, start));
+    assert.equal(readlinkSync(local), join(source, files[0]));
+    await saveDefaults(folder, config('Safari', files.slice(0, 1)));
+    const settings = await stopped();
+    assert.equal(settings.reason, 'settings_changed');
+    assert.equal(existsSync(local), false);
+    assert.match(
+      (await manageServer(turn, { action: 'status' })).notes.join(' '),
+      /Folder Settings changed/
+    );
+    assert.equal((await click(settings.token, 'another-session')).actionOutcome, undefined);
+    await review(click(settings.token));
+    assert.equal(notice(), undefined);
+    assert.equal(previewRows().find((r) => r.chat === chat)?.browser, 'Safari');
+    await saveDefaults(folder, config('Safari', files, true));
+    const next = await stopped();
+    assert.match(
+      (await retryPreview(turn, next.token)).notes.join(' '),
+      /Gallery.*apps\/admin\/.*apps\/admin\/\.env/
+    );
+    const missing = notice()!;
+    assert.equal(missing.reason, 'missing_folder');
+    assert.deepEqual(missing.omit, [files[1]]);
+    assert.equal((await retryPreview(turn, next.token)).actionOutcome, undefined);
+    assert.equal(permitAsks().length, 0);
+    await review(click(missing.token), true);
+    assert.equal(notice(), undefined);
+    assert.equal(existsSync(sibling), false);
+    assert.equal(readlinkSync(local), join(source, files[0]));
+    assert.deepEqual(
+      (await folderDefaults(folder)).development,
+      config('Safari', files, true).development
+    );
+    revision = 'f'.repeat(40);
+    assert.equal((await stopped()).reason, 'revision_changed');
+    assert.equal(existsSync(local), false);
+    assert.match((await manageServer(turn, start)).notes.join(' '), /missing on this branch/);
+    symlinkSync(join(source, 'apps/admin'), sibling);
+    assert.match(
+      (await retryPreview(turn, notice()!.token)).notes.join(' '),
+      /linked or is in a nested/
+    );
+    assert.equal(permitAsks().length, 0);
+    assert.equal(existsSync(local), false);
+  } finally {
+    mocked.restore();
+    revision = 'b'.repeat(40);
+    await stopPreview(session.id);
+    rmSync(tree, { recursive: true, force: true });
+  }
+  assert.equal(notice(), undefined);
+});
 
 test('older preview approvals appear only on matching turns and never duplicate live receipts', async () => {
   const { chat } = await setup('claude');

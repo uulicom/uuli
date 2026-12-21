@@ -95,6 +95,11 @@ import { NoAiInSandbox, runCli, type CliOut } from './run.ts';
 import { claudeToolsUsed, codexToolsUsed, jsonEvents, parseObject } from './tools-used.ts';
 import { readableTurn, turnSteps, turnText } from './turn-text.ts';
 
+const NATIVE_DEV_SERVER_RULE =
+  'After building or changing runnable browser UI in this worktree, start a managed preview unless the user opted out. Skip backend, library, CLI, config and docs-only edits unless asked to run or preview the app. ' +
+  'Find folder_settings and dev_server (ToolSearch if deferred). Call folder_settings inspect with changedPaths. Reuse the affected app’s running preview or saved configuration. If missing, call folder_settings propose with just one new configuration for that app, one sandboxed service using the matching dev script from inspect, access "ask", no internet and no port. ' +
+  'If not running, call dev_server start by configuration name this turn, immediately after save or preparation for a new launch. Check status and share the verified worktree URL. Leave it running. Respect declines. Never substitute a shell server or tell the user to start one.';
+
 /**
  * A prompt as a builder made it, with what its building held back from memory and how many lines
  * it drew, so the eval can save and check what the app builds.
@@ -502,6 +507,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   // Trusted Markdown turns already carry a compact, sealed developer instruction.
   // Keep diagnostic component sizes aligned with the text actually sent.
   if (live?.native?.trusted && !asked.schema) segments.fill('', 1);
+  // Both compact Developer Mode and standard native turns need the same preview workflow.
+  if (live?.native && live.write?.session?.worktree) segments.push(NATIVE_DEV_SERVER_RULE);
   const system = segments.filter(Boolean).join('\n\n');
   const schema = asked.schema
     ? JSON.stringify(asked.agent.cli === 'codex' ? codexSchema(asked.schema) : asked.schema)
@@ -569,7 +576,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
         calendar,
         privacy,
         capabilityHelp,
-        borrowedRule
+        borrowedRule,
+        devServer = 0
       ] = segments.map((s) => s?.length ?? 0);
       record('ai.systemSizes', {
         base,
@@ -579,7 +587,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
         liveRule,
         project,
         skills,
-        writes: native + writes + macCommand,
+        writes: native + writes + macCommand + devServer,
         list,
         calendar,
         privacy,
@@ -727,19 +735,24 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       setInterval(() => {
         if (!live.native?.current()) revoked.abort();
       }, 500);
+    const requestSignal = monitor
+      ? AbortSignal.any([asked.signal ?? sharing, revoked.signal])
+      : asked.signal;
+    const releaseFiles = await live?.native?.linkFiles?.(requestSignal ?? sharing);
     const result = await send<T>(
       {
         ...asked,
         model,
         bindInput,
         ask,
-        signal: monitor ? AbortSignal.any([asked.signal ?? sharing, revoked.signal]) : asked.signal
+        signal: requestSignal
       },
       system,
       schema,
       tools,
       clock
     ).finally(() => {
+      releaseFiles?.();
       if (monitor) clearInterval(monitor);
       if (live && live.ask === ask) delete live.ask;
       if (questionCall) closePermitCall(questionCall);

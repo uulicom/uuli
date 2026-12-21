@@ -38,6 +38,8 @@ export type CheckoutSetup = {
   identity?: string;
 };
 export type FolderDefaults = {
+  /** Explicit opt-in for individual ignored files during trusted worktree turns. */
+  nativeFiles?: string[];
   checkoutSetup?: CheckoutSetup;
   // Grants without a scope are legacy approvals for one profile only.
   developer?: { scope?: 'folder'; identity: string; connections: string[] };
