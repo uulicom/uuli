@@ -20,7 +20,7 @@ import { previewAllowed } from './preview-approval.ts';
 import { projectOptions } from './development.ts';
 import { actionResult, said, type LiveRead } from './lines.ts';
 import { macCommandsAvailable } from './mac-command.ts';
-import type { LiveTurn } from './turn.ts';
+import { withPausedIdle, type LiveTurn } from './turn.ts';
 
 const name = z.string().trim().min(1).max(48);
 const port = z.number().int().min(1024).max(65535).optional();
@@ -157,7 +157,7 @@ export const folderInput = {
     .array(z.string().max(500))
     .max(500)
     .optional()
-    .describe('Optional PR paths relative to the repo. Used only to rank scripts.'),
+    .describe('Changed paths relative to the repo, from edits or a PR. Used only to rank scripts.'),
   profile: z.string().optional().describe('Profile label or unique provider from inspect.'),
   model: z.string().optional(),
   effort: z.string().optional(),
@@ -446,6 +446,12 @@ export async function folderSettings(
   }
   if (turn.mode === 'plan' || (!dest.id && !input.create)) return blocked();
   const intent = turn.write?.previewIntent;
+  const worktreeLaunch =
+    turn.write?.session?.worktree && dest.id && dest.id === chat.folder_id
+      ? input.configurations
+      : undefined;
+  if (worktreeLaunch && intent?.declined)
+    return { ...said('The preview was declined. Do not retry.'), refused: true };
   const app = intent?.server === 'start' ? intent.app : undefined;
   if (app && intent && turn.mode === 'auto') {
     if (intent.declined || intent.used?.has('dev-server'))
@@ -605,6 +611,9 @@ export async function folderSettings(
       'read'
     );
   }
+  const previewOnly =
+    worktreeLaunch?.length === 1 &&
+    Object.keys(input).every((key) => ['action', 'configurations', 'changedPaths'].includes(key));
   if (Object.values(fields).some((v) => /[\p{Bidi_Control}\r]/u.test(v))) return blocked();
   const call = openPermitCall(
     { scope: 'chat:' + chat.id, chat: chat.id, where: 'A chat' },
@@ -612,21 +621,31 @@ export async function folderSettings(
     true
   );
   try {
-    const ok = await askLocal(
-      call,
-      {
-        folderSettings: true,
-        title: input.create ? 'Create this chat folder?' : 'Save folder settings?',
-        detail:
-          'Defaults apply to new chats. This does not move this chat.' +
-          (input.configurations || input.defaultConfiguration
-            ? ' Saved launches apply across this folder. Services and their children can read the files and credentials you select. Saving does not start them.'
-            : '')
-      },
-      fields,
-      signal
+    const ok = await withPausedIdle(turn, () =>
+      askLocal(
+        call,
+        {
+          folderSettings: true,
+          title: previewOnly
+            ? 'Save this preview for the folder?'
+            : input.create
+              ? 'Create this chat folder?'
+              : 'Save folder settings?',
+          detail: previewOnly
+            ? 'Chats in this folder can reuse this launch. Saving does not start it. The service and its child processes can read the files and credentials listed below.'
+            : 'Defaults apply to new chats. This does not move this chat.' +
+              (input.configurations || input.defaultConfiguration
+                ? ' Saved launches apply across this folder. Services and their children can read the files and credentials you select. Saving does not start them.'
+                : '')
+        },
+        fields,
+        signal
+      )
     );
-    if (!ok) return { ...said('No folder changes approved. Do not retry.'), refused: true };
+    if (!ok) {
+      if (worktreeLaunch && turn.write) (turn.write.previewIntent ??= {}).declined = true;
+      return { ...said('No folder changes approved. Do not retry.'), refused: true };
+    }
     const fresh = await source(turn);
     if (
       !fresh ||
@@ -645,6 +664,14 @@ export async function folderSettings(
             ' in Folder Settings.'
         : 'You approved the folder settings.'
     );
+    if (worktreeLaunch && turn.write?.macCommand) {
+      const names = worktreeLaunch.map((c) => JSON.stringify(c.name));
+      const configuration = names.length === 1 ? names[0] : 'the matching name';
+      return actionResult(
+        `Saved ${names.join(', ')}. Nothing started. For a requested preview or runnable UI change, continue this turn with dev_server action "start", configuration ${configuration}. Respect refusals.`,
+        'changed'
+      );
+    }
     return actionResult(
       'Folder settings saved. Existing chats keep their defaults. Use dev_server status for an existing matching session.',
       'changed'

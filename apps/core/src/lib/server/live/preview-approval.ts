@@ -10,7 +10,7 @@ import { idOf, chatChoiceKey } from '../chat-models.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import type { LiveTurn } from './turn.ts';
+import { withPausedIdle, type LiveTurn } from './turn.ts';
 
 type Action =
   | { kind: 'checkout-pr'; number: number; repo: string; member?: string }
@@ -228,21 +228,24 @@ export async function approvePreview(
       outcome: 'review',
       reason: action.kind === 'dev-server' && action.setup ? 'setup' : 'permission'
     });
-    const yes = await askLocal(
-      call,
-      {
-        preview,
-        ...(action.kind === 'dev-server' && action.setup ? { setupPreview: action.setup } : {}),
-        title,
-        detail,
-        ...(action.kind === 'dev-server' && action.trusted ? { trusted: true as const } : {}),
-        ...(action.kind === 'dev-server' && action.internet ? { internet: true as const } : {}),
-        ...(action.kind === 'dev-server' && action.remember
-          ? { privatePreview: action.remember }
-          : {})
-      },
-      input,
-      AbortSignal.any([w.macCommand.signal, turn.signal, ...(cancel ? [cancel] : [])])
+    const signal = AbortSignal.any([w.macCommand.signal, turn.signal, ...(cancel ? [cancel] : [])]);
+    const yes = await withPausedIdle(turn, () =>
+      askLocal(
+        call,
+        {
+          preview,
+          ...(action.kind === 'dev-server' && action.setup ? { setupPreview: action.setup } : {}),
+          title,
+          detail,
+          ...(action.kind === 'dev-server' && action.trusted ? { trusted: true as const } : {}),
+          ...(action.kind === 'dev-server' && action.internet ? { internet: true as const } : {}),
+          ...(action.kind === 'dev-server' && action.remember
+            ? { privatePreview: action.remember }
+            : {})
+        },
+        input,
+        signal
+      )
     );
     record('chat.preview', {
       step: preview,
@@ -250,7 +253,7 @@ export async function approvePreview(
       ms: Math.max(0, Date.now() - started)
     });
     if (yes && action.kind === 'dev-server') w.macCommand.decision(launchDecision(action));
-    if (!yes && intent) intent.declined = true;
+    if (!yes && (intent || preview === 'dev-server')) (w.previewIntent ??= {}).declined = true;
     return !!yes && (await previewAllowed(turn)) && !cancel?.aborted;
   } finally {
     closePermitCall(call);

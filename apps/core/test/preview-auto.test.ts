@@ -916,6 +916,115 @@ for (const cli of ['claude', 'codex'] as const)
     }
   );
 
+test('a UI edit can save a narrow launch, start in the same turn and reuse it from another chat', async () => {
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const { folderSettings } = await import('../src/lib/server/live/folder-settings.ts');
+  const { previewRows } = await import('../src/lib/server/live/dev-server.ts');
+  const folder = (await createFolder('Gallery'))!.id;
+  const source = join(realpathSync(root), 'home', 'Gallery');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ scripts: { dev: 'hidden' } }));
+  const project = '~/Gallery';
+  const question = 'Add keyboard controls to the gallery page.';
+  const launch = {
+    name: 'Gallery UI',
+    install: '' as const,
+    browser: 'Default' as const,
+    services: [{ name: 'Gallery', command: 'npm run dev', files: [] }]
+  };
+  const input = { action: 'propose' as const, configurations: [launch] };
+  const start = { action: 'start' as const, configuration: launch.name };
+  let paused = 0;
+  async function edit(cli: 'claude' | 'codex') {
+    const { turn, mem, chat } = await setup(cli, question);
+    assert.equal(turn.write!.previewIntent, undefined);
+    const line = crypto.randomUUID();
+    await mem.db.query("insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)", [
+      line,
+      chat,
+      question
+    ]);
+    Object.assign(turn, { list: { line } });
+    await moveChats([chat], folder);
+    await mem.setSetting(projectKey(chat), project);
+    session.worktree!.source = source;
+    session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+    turn.pauseIdle = () => {
+      paused++;
+      return () => {
+        paused--;
+      };
+    };
+    return turn;
+  }
+  async function review(task: ReturnType<typeof folderSettings>, save: boolean, allow: boolean) {
+    for (let n = 0; n < 150 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    if (!card) assert.fail((await task).notes.join(' '));
+    assert.equal(paused, 1);
+    if (save) {
+      assert.ok(card.local?.folderSettings);
+      assert.match(card.local.title, /Save this preview/);
+      assert.match(JSON.stringify(card.fields), /Auto port.*Local only/);
+    } else assert.equal(card.local?.preview, 'dev-server');
+    assert.ok(answerPermit(card.id, card.code, allow));
+    const result = await task;
+    assert.equal(paused, 0);
+    return result;
+  }
+  calls.length = 0;
+  const first = await edit('claude');
+  await saveDefaults(folder, { project, isolated: true });
+  try {
+    const saved = await review(folderSettings(first, input, first.signal), true, true);
+    assert.match(
+      saved.notes.join(' '),
+      /continue this turn.*dev_server.*"start".*configuration "Gallery UI"/
+    );
+    assert.ok(!calls.includes('server'));
+    const config = (await folderDefaults(folder)).development;
+    assert.ok(config && 'launches' in config);
+    assert.equal(config.launches[0].access, 'ask');
+    assert.equal(config.launches[0].services[0].port, undefined);
+    const started = await review(manageServer(first, start), false, true);
+    assert.match(started.notes.join(' '), /Server ready at http:\/\/127\.0\.0\.1:4321/);
+    assert.ok(previewRows().some((r) => r.session === session.id && r.ready && r.port === 4321));
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+  const second = await edit('codex');
+  try {
+    const inspect = await folderSettings(
+      second,
+      { action: 'inspect', changedPaths: ['src/gallery.ts'] },
+      second.signal
+    );
+    assert.match(JSON.stringify(inspect.lines), /Gallery UI/);
+    await review(manageServer(second, start), false, false);
+    assert.match((await manageServer(second, start)).notes.join(' '), /declined/);
+    assert.equal(permitAsks().length, 0);
+    assert.equal(calls.filter((c) => c === 'server').length, 1);
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+  const third = await edit('claude');
+  try {
+    const add = { ...input, configurations: [{ ...launch, name: 'Other' }] };
+    assert.ok((await review(folderSettings(third, add, third.signal), true, false)).refused);
+    assert.ok((await folderSettings(third, add, third.signal)).refused);
+    assert.match((await manageServer(third, start)).notes.join(' '), /declined/);
+    assert.equal(permitAsks().length, 0);
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+});
+
 test('older preview approvals appear only on matching turns and never duplicate live receipts', async () => {
   const { chat } = await setup('claude');
   const { logApproval, restorePreviewDecisions } =
