@@ -477,6 +477,7 @@ export async function connectCli(
             signal,
             connected: {
               checkout: native.folder,
+              developer: native.trusted,
               variables: async () => {
                 if (!(await matches())) return null;
                 const env = await readCliVariables(existing);
