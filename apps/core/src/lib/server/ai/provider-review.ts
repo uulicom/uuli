@@ -83,7 +83,9 @@ export async function codexReview(
     );
     return { decision: 'decline' };
   };
-  if (p.environmentId != null) {
+  // Codex app-server labels the on-device checkout "local". It still
+  // needs the same action review as earlier requests without this field.
+  if (p.environmentId != null && p.environmentId !== 'local') {
     work.unavailable?.(
       'Codex specified an environmentId. Uuli cannot verify this environment against the local checkout. No access was granted.'
     );

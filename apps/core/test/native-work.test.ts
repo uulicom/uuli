@@ -601,6 +601,21 @@ test('Codex reviews exact file, network and permission scopes and grants only th
     }
   } as unknown as import('../src/lib/server/ai/native-work.ts').NativeWork;
   const signal = new AbortController().signal;
+  const methodName = 'item/commandExecution/requestApproval';
+  const git = {
+    kind: 'command',
+    command: 'git add fixture/package.json',
+    cwd: work.folder,
+    availableDecisions: ['accept', 'decline'],
+    environmentId: 'local'
+  };
+  assert.deepEqual(await codexReview(methodName, git, work, signal), { decision: 'accept' });
+  assert.deepEqual(shown.splice(0), [git.command]);
+  for (const environmentId of ['remote', 'local-dev', '']) {
+    assert.deepEqual(await codexReview(methodName, { ...git, environmentId }, work, signal), {
+      decision: 'decline'
+    });
+  }
   const network = { host: 'registry.example', protocol: 'https' };
   assert.deepEqual(
     await codexReview(
