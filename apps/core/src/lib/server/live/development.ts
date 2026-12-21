@@ -52,7 +52,21 @@ const keys = (obj: unknown, allowed: string[]) =>
   Object.keys(obj).every((k) => allowed.includes(k));
 function validService(d: PreviewService) {
   return (
-    keys(d, ['name', 'port', 'command', 'files', 'credentials', 'internet']) &&
+    keys(d, [
+      'name',
+      'port',
+      'command',
+      'files',
+      'credentials',
+      'internet',
+      'readinessPath',
+      'acceptedStatuses',
+      'launchUrl'
+    ]) &&
+    (d.readinessPath === undefined ||
+      (typeof d.readinessPath === 'string' && !sensitiveInput(d.readinessPath))) &&
+    (d.launchUrl === undefined ||
+      (typeof d.launchUrl === 'string' && !sensitiveInput(d.launchUrl))) &&
     (d.internet === undefined || typeof d.internet === 'boolean') &&
     typeof d.name === 'string' &&
     !sensitiveInput(d.name) &&

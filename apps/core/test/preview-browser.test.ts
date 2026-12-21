@@ -26,14 +26,28 @@ test('open only the verified page in the requested browser, never follow a repla
     await openPreview('session', 4700, 'mine', 'Default', deps, async () => false),
     false
   );
-  deps.readyUrl = async () => 'https://example.org';
-  assert.equal(await open(), false);
+  deps.readyUrl = async () => url + 'app';
+  assert.equal(await open(), true);
+  for (const other of [
+    'https://example.org',
+    'http://127.0.0.1:4701/',
+    url + '/other',
+    url + 'sign-in?key=demo',
+    url + '../private'
+  ]) {
+    deps.readyUrl = async () => other;
+    assert.equal(await open(), false);
+  }
   deps.readyUrl = async () => {
     deps.previewToken = () => 'changed';
     return url;
   };
   assert.equal(await open(), false);
-  assert.deepEqual(calls, [['com.microsoft.edgemac', url], [url]]);
+  assert.deepEqual(calls, [
+    ['com.microsoft.edgemac', url],
+    [url],
+    ['com.microsoft.edgemac', url + 'app']
+  ]);
 });
 
 test('PR links stay in their chat across checkouts, deduplicate by repo and number, and leave on deletion', async () => {

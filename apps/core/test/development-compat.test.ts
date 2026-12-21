@@ -275,3 +275,84 @@ test(
     }
   }
 );
+
+test(
+  'an authenticated developer preview checks HEAD on its own port and leaves signed-in tabs available',
+  macOnly,
+  async () => {
+    const { commandsRunning, boxRunning, whileCommandsRun } =
+      await import('../src/lib/server/live/guard.ts');
+    const s = project('gated');
+    s.preset = {
+      mode: 'auto',
+      profile: 'sample',
+      commands: true,
+      edits: true,
+      downloads: false,
+      native: { root: s.folder, connections: [], developer: 'approved' }
+    };
+    json(s.folder, 'package.json', { name: 'auth-example', scripts: { dev: 'node server.cjs' } });
+    writeFileSync(
+      join(s.folder, 'server.cjs'),
+      `
+    require('node:http').createServer((req,res)=>{
+      if(req.method!=='HEAD')process.exit(1);
+      if(req.url==='/ready')res.writeHead(303,{Location:'/unexpected'});
+      else if(req.url==='/')res.writeHead(401);
+      else process.exit(2);
+      res.end();
+    }).listen(0,'127.0.0.1');`
+    );
+    const url = new URL('http://127.0.0.1:4600/chats');
+    const tab = () =>
+      whileCommandsRun({
+        url,
+        request: new Request(url, { headers: { accept: 'text/html' } }),
+        cookies: { get: () => undefined, set: () => {} }
+      });
+    for (const [status, path] of [
+      [401, '/'],
+      [303, '/ready']
+    ] as const) {
+      const server = supervise(
+        s,
+        {
+          command: 'npm run dev',
+          port: 0,
+          dynamic: true,
+          readinessPath: path,
+          acceptedStatuses: [status],
+          launchUrl: '/app'
+        },
+        async () => true,
+        { trusted: status === 303, variables: {}, workerBindings: false }
+      );
+      const row = () => previewRows().find((r) => r.session === s.id);
+      try {
+        const until = Date.now() + 15000;
+        while (!row()?.ready && !server.exit && Date.now() < until) await wait(100);
+        const current = row();
+        assert.ok(current, server.exit);
+        assert.equal(current.httpStatus, status);
+        assert.equal(
+          await readyUrl(s.id, current.port),
+          'http://127.0.0.1:' + current.port + '/app'
+        );
+        assert.equal(tab(), null);
+        assert.equal(commandsRunning(s.folder), 1);
+        assert.equal(commandsRunning(root + '-other'), 0);
+        const end = boxRunning();
+        try {
+          assert.equal(tab()?.status, 403);
+        } finally {
+          end();
+        }
+        assert.equal(tab(), null);
+      } finally {
+        await stopPreview(s.id);
+        await server.done;
+      }
+      assert.equal(commandsRunning(s.folder), 0);
+    }
+  }
+);

@@ -79,6 +79,34 @@ test('only supported startup commands, browsers and environment references survi
     services: [site, api]
   };
   assert.ok(validDevelopment({ launches: [launch] }));
+  const app = {
+    ...site,
+    readinessPath: '/health',
+    acceptedStatuses: [200, 303, 401],
+    launchUrl: 'http://127.0.0.1:4245/app'
+  };
+  const valid = (change: object) =>
+    validDevelopment({ launches: [{ ...launch, services: [{ ...app, ...change }] }] });
+  assert.ok(valid({}));
+  assert.ok(valid({ port: undefined, launchUrl: '/app' }));
+  for (const change of [
+    { readinessPath: '//example.test' },
+    { readinessPath: '/../private' },
+    { readinessPath: '/sign-in?key=demo' },
+    { readinessPath: 123 },
+    { acceptedStatuses: [] },
+    { acceptedStatuses: [200, 200] },
+    { acceptedStatuses: [500] },
+    { acceptedStatuses: ['401'] },
+    { launchUrl: 'http://127.0.0.1:4246/' },
+    { launchUrl: 'https://example.test' },
+    { launchUrl: '//example.test' },
+    { launchUrl: '/sign-in?key=demo' },
+    { launchUrl: '/app#token' },
+    { launchUrl: '/login%2fexample' },
+    { launchUrl: null }
+  ])
+    assert.equal(valid(change), false, JSON.stringify(change));
   for (const internet of [false, true])
     assert.ok(validDevelopment({ launches: [{ ...launch, services: [{ ...site, internet }] }] }));
   for (const internet of [1, 'true', null])

@@ -27,8 +27,13 @@ import { said, actionResult } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import { remainingFor, type Session } from './session.ts';
 
-import type { Launch, PreviewService } from '../../chats/development.ts';
-type Spec = {
+import {
+  localPreviewUrl,
+  readinessProblem,
+  type Launch,
+  type PreviewService
+} from '../../chats/development.ts';
+type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchUrl'> & {
   command: string;
   port: number;
   configuration?: string;
@@ -146,6 +151,8 @@ export function previewRows() {
         token,
         ready,
         httpStatus,
+        readinessPath,
+        launchUrl,
         configuration,
         service,
         dynamic,
@@ -166,6 +173,8 @@ export function previewRows() {
         port,
         token,
         ready,
+        readinessPath,
+        launchUrl,
         httpStatus
       })
     );
@@ -188,7 +197,9 @@ export async function readyUrl(id: string, port: number) {
     );
   };
   if (!(await owned())) return;
-  const url = address(s.port);
+  const url = localPreviewUrl(s.port, s.readinessPath);
+  const launch = localPreviewUrl(s.port, s.launchUrl);
+  if (!url || !launch) return;
   // No proxy, credentials, response body or redirects. Check ownership again after probing.
   const response = await run(
     '/usr/bin/curl',
@@ -218,8 +229,8 @@ export async function readyUrl(id: string, port: number) {
   ) {
     // An API can be serving requests even if it has no landing page at /.
     s.httpStatus = Number(response.stdout.trim());
-    s.ready = s.httpStatus < 300;
-    if (s.ready) return url;
+    s.ready = s.acceptedStatuses?.includes(s.httpStatus) ?? s.httpStatus < 300;
+    if (s.ready) return launch;
   }
 }
 
@@ -330,8 +341,8 @@ async function discoverEndpoints(s: Server, online: boolean) {
   );
 }
 
-async function authorized(session: Session) {
-  const current = await effectiveSession(session.chat);
+async function authorized(session: Session, developer?: string) {
+  const current: Session | null = await effectiveSession(session.chat);
   const access = await (await memory()).getSetting<AccessChoice>('access');
   return (
     !!access?.liveReads &&
@@ -339,6 +350,7 @@ async function authorized(session: Session) {
     !access.privateMode &&
     current?.id === session.id &&
     current.folder === session.folder &&
+    (!developer || (!!current.preset?.native && current.preset.native.developer === developer)) &&
     !!current.commandsFine
   );
 }
@@ -358,6 +370,7 @@ export function supervise(
   }
 ) {
   if (
+    readinessProblem(spec) ||
     servers.has(spec.port) ||
     !Number.isInteger(spec.port) ||
     (spec.port < 1024 && !(spec.port === 0 && spec.dynamic)) ||
@@ -410,6 +423,7 @@ export function supervise(
     signal: controller.signal,
     preview: {
       ...settings,
+      developer: !!(session.preset?.native && session.preset.native.developer),
       evidence: s.evidence,
       port: s.port,
       remaining: () => remainingFor(session),
@@ -476,7 +490,7 @@ function describe(row: ReturnType<typeof previewRows>[number]) {
     (row.ready
       ? ' (ready)'
       : row.httpStatus
-        ? ' (HTTP ' + row.httpStatus + ' at /)'
+        ? ' (HTTP ' + row.httpStatus + ' at ' + (row.readinessPath ?? '/') + ')'
         : ' (starting)') +
     (row.primary ? ' (browser target)' : '') +
     hint(row.port)
@@ -509,7 +523,7 @@ function describeAll(rows: Endpoint[]) {
       .join(', '),
     other
       ? other +
-        ' additional ports have no ready page at /. These can include internal tools. Check status for a specific port.'
+        ' additional ports have no ready page. These can include internal tools. Check status for a specific port.'
       : ''
   ]
     .filter(Boolean)
@@ -578,6 +592,14 @@ async function launchFields(
     const prefix = services.length > 1 ? index + 1 + ' · ' + service.name + ' / ' : '';
     fields[prefix + 'Command'] = service.command;
     fields[prefix + 'Address'] = service.port ? address(service.port) : 'Discover local ports';
+    if (service.readinessPath || service.acceptedStatuses || service.launchUrl) {
+      fields[prefix + 'Readiness'] =
+        'HEAD ' +
+        (service.readinessPath ?? '/') +
+        ' · HTTP ' +
+        (service.acceptedStatuses?.join(', ') ?? '2xx');
+      fields[prefix + 'Open'] = service.launchUrl ?? '/';
+    }
     if (!env) continue;
     if (showNetwork) fields[prefix + 'Internet access'] = service.internet ? 'On' : 'Off';
     if (service.files.length) fields[prefix + 'Environment files'] = service.files.join('\n');
@@ -699,7 +721,14 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       url
         ? 'Ready at ' + url
         : old?.httpStatus
-          ? 'Server on port ' + port + ' returned HTTP ' + old.httpStatus + ' at /.' + hint(port)
+          ? 'Server on port ' +
+            port +
+            ' returned HTTP ' +
+            old.httpStatus +
+            ' at ' +
+            (old.readinessPath ?? '/') +
+            '.' +
+            hint(port)
           : (old?.exit ??
             (old ? 'The local HTTP page is not ready.' : 'No managed server at that port.')),
       'read'
@@ -955,8 +984,21 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     if (privateSettings) await checkPreviewFiles(session.worktree, paths);
     if (cancelled() || (protectedLaunch && !(await allowed())))
       return said('Session or preview settings changed.');
+    const live: Session | null = await effectiveSession(session.chat);
+    if (
+      !live ||
+      live.id !== session.id ||
+      live.folder !== session.folder ||
+      !live.commandsFine ||
+      cancelled()
+    )
+      return said('Session or preview settings changed.');
+    const developer = live.preset?.native ? live.preset.native.developer : undefined;
     for (const [index, service] of services.entries()) {
       const spec = {
+        readinessPath: service.readinessPath,
+        acceptedStatuses: service.acceptedStatuses,
+        launchUrl: service.launchUrl,
         port: service.port ?? 0,
         command: service.command,
         dynamic: !service.port,
@@ -969,14 +1011,14 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       try {
         started.push(
           supervise(
-            session,
+            live,
             spec,
             environment
               ? async () =>
-                  (await authorized(session)) &&
+                  (await authorized(session, developer)) &&
                   (await sameEnvironment(session, environment)) &&
                   (!trusted || (await previewHead(session.worktree!)) === revision)
-              : undefined,
+              : () => authorized(session, developer),
             environment ? { ...settings[index], ...lease } : undefined
           )
         );
@@ -1060,7 +1102,9 @@ export async function manageServer(turn: LiveTurn, input: Input) {
         });
       keep = true;
       return actionResult(
-        (primary?.ready ? 'Server ready at ' + address(primary.port) + '. ' : '') +
+        (primary?.ready
+          ? 'Server ready at ' + localPreviewUrl(primary.port, primary.launchUrl) + '. '
+          : '') +
           describeAll(rows) +
           (started.some((s) => s.dynamic) ? '. Check status for additional ports.' : ''),
         'changed'

@@ -6,7 +6,7 @@ import { approvePreview, previewAllowed } from './preview-approval.ts';
 import type { LiveTurn } from './turn.ts';
 import { said, actionResult } from './lines.ts';
 
-import { browsers } from '../../chats/development.ts';
+import { browsers, localPreviewUrl } from '../../chats/development.ts';
 export { browsers };
 type Browser = (typeof browsers)[number];
 const bundle: Record<Exclude<Browser, 'Default'>, string> = {
@@ -31,7 +31,7 @@ export async function openPreview(
   if (
     (stillAllowed && !(await stillAllowed())) ||
     !url ||
-    url !== 'http://127.0.0.1:' + port + '/' ||
+    url !== localPreviewUrl(port, url) ||
     deps.previewToken(id, port) !== token
   )
     return false;

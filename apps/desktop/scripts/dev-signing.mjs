@@ -29,10 +29,19 @@ export function devIdentity(override, file, identities) {
   return matches[0][1];
 }
 
+export function buildOnly(args) {
+  if (!args.length) return false;
+  if (args.length === 1 && args[0] === '--build-only') return true;
+  throw new Error('Use dev:build to verify Uuli Dev or dev:install to replace it.');
+}
+
 // pgrep exits with 1 only when it found no matching process.
 export function requireDevClosed({ status, error }) {
   if (error) throw error;
-  if (status === 0) throw new Error('Quit Uuli Dev and any Fresh Start windows before installing.');
+  if (status === 0)
+    throw new Error(
+      'Quit Uuli Dev and any Fresh Start windows before installing. Wait for active chats and previews to finish. To build and verify while Dev runs, use npm run dev:build -w @uuli/desktop.'
+    );
   if (status !== 1)
     throw new Error('Could not check whether Uuli Dev is running. Installation stopped.');
 }

@@ -561,6 +561,7 @@ export async function runBoxed(opts: {
   signal?: AbortSignal;
   /** Only the managed server can live beyond the command timeout, never beyond its session. */
   preview?: {
+    developer?: boolean;
     evidence?: ReturnType<typeof previewEvidence>;
     internet?: boolean;
     variables?: Record<string, string>;
@@ -635,7 +636,7 @@ export async function runBoxed(opts: {
     ...Object.fromEntries(places.reads.map((p, i) => [`READ_${i}`, p]))
   };
   let door: Door | null = null;
-  const ended = boxRunning(opts.preview ? folder : undefined);
+  const ended = boxRunning(opts.preview ? folder : undefined, opts.preview?.developer);
   try {
     if (net?.prepareCache) {
       try {

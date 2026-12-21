@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { devIdentity, requireDevClosed } from '../scripts/dev-signing.mjs';
+import { buildOnly, devIdentity, requireDevClosed } from '../scripts/dev-signing.mjs';
 
 test('Dev uses its configured development certificate across installs and never picks a release identity', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-sign-'));
@@ -38,4 +38,12 @@ test('Dev never replaces a running launcher or assumes a failed process check me
     () => requireDevClosed({ status: null, error: new Error('unavailable') }),
     /unavailable/
   );
+});
+
+test('Dev build-only verification is explicit and unknown options never install', () => {
+  assert.equal(buildOnly([]), false);
+  assert.equal(buildOnly(['--build-only']), true);
+  assert.throws(() => buildOnly(['--build']));
+  assert.throws(() => buildOnly(['--build-only', '--install']));
+  assert.throws(() => requireDevClosed({ status: 0 }), /dev:build/);
 });
