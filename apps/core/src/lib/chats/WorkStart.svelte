@@ -1,6 +1,5 @@
 <script lang="ts">
   import { send } from '../api.ts';
-  import { work } from './work.svelte.ts';
   import { compatibleCheckout } from './checkout.ts';
   import { faster } from './models.ts';
   import { untrack } from 'svelte';
@@ -45,7 +44,7 @@
     loading = true;
     try {
       const result = await send<{ branches: typeof branches }>(
-        `/api/chats/${encodeURIComponent(work.chat!)}/work`,
+        `/api/chats/${encodeURIComponent(offer.chat)}/work`,
         'POST',
         { branches: offer.path }
       );

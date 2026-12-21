@@ -214,5 +214,13 @@ export async function prepareAutoProject(
     !(await developerFolder(chat, idOf(agent), root.path))?.saved
   )
     return;
-  return startAuto(chat, root.path, agent, approved, signal, true, !previewIntent(question)?.pr);
+  return startAuto(
+    chat,
+    root.path,
+    agent,
+    approved,
+    signal,
+    true,
+    !(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr)
+  );
 }

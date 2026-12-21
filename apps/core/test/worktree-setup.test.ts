@@ -63,6 +63,8 @@ async function fixture(name: string) {
 }
 test('folder setup validates paths and limits managed auto-save to documentation', async () => {
   assert.ok(validCheckoutSetup(setup));
+  assert.ok(!validCheckoutSetup({ ...setup, links: ['models', 'models/assets'] }));
+  assert.ok(!validCheckoutSetup({ ...setup, cargoTarget: '../target' }));
   for (const path of ['../assets', '/tmp', 'nested/.git', 'a/./b', 'a//b', 'folder/.vscode', '~/'])
     assert.ok(!validCheckoutSetup({ ...setup, links: [path] }));
   for (const path of ['docs/one.md', 'CLAUDE.md', 'a/CLAUDE.md']) assert.ok(trustedDocument(path));
@@ -154,5 +156,40 @@ test(
     );
     assert.ok(!existsSync(tree.folder));
     assert.ok(existsSync(join(project, 'models/assets')));
+  }
+);
+
+test(
+  'setup leaves linked sources, tracked destinations and unmerged work intact',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { chat, folder, project, git, mem } = await fixture('Park');
+    const { symlinkSync } = await import('node:fs');
+    const identity = developerIdentity(folder.id, project);
+    const grant = {
+      project,
+      isolated: true,
+      developer: { scope: 'folder', identity, connections: [] }
+    };
+    const configure = (links: string[]) =>
+      mem.setSetting(folderKey(folder.id), {
+        ...grant,
+        checkoutSetup: { ...setup, links, identity }
+      });
+    await configure(['models/assets']);
+    renameSync(join(project, 'models', 'assets'), join(project, 'shared'));
+    symlinkSync(join(project, 'shared'), join(project, 'models', 'assets'));
+    assert.ok(!(await beginWork(chat, project, 'local')).ok);
+    await configure(['shared']);
+    assert.ok(!(await beginWork(chat, project, 'local')).ok);
+    const bypass = await beginWork(chat, project, 'local', undefined, false);
+    assert.ok(bypass.ok);
+    assert.ok(!existsSync(join(bypass.session.folder, 'setup.log')));
+    writeFileSync(join(bypass.session.folder, 'map.md'), 'Not merged');
+    git('-C', bypass.session.folder, 'add', 'map.md');
+    git('-C', bypass.session.folder, 'commit', '-m', 'Keep separate');
+    stopSession(chat);
+    const result = await mergedTrees(project, () => false);
+    assert.ok(!result.ready.some((row) => bypass.session.folder.endsWith('/' + row.name)));
   }
 );

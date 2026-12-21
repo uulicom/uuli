@@ -73,6 +73,7 @@ async function viewOf(chat: string, ending = false) {
   const option = (path: string) => {
     const tips: { local?: string; main?: string } = {};
     return {
+      chat,
       tips,
       mode: choice?.mode,
       purpose: purposeOf(chat, path),

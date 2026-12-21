@@ -56,12 +56,23 @@ test('native branch switches and manual checkout selections stay tied to the rea
   assert.deepEqual((await sessionFiles(session)).files, []);
   const review = await sessionFiles(session, 'review');
   assert.deepEqual(review.files, ['new file.md']);
+  const { memory } = await import('@uuli/memory');
+  const { chatChoiceKey } = await import('#lib/server/chat-models.ts');
+  const { reviewDiff } = await import('#lib/server/live/commit-message.ts');
+  const mem = await memory();
+  await mem.setSetting('access', { liveReads: true, liveWrites: true });
+  await mem.setSetting(chatChoiceKey(chat), { profile: 'codex', mode: 'auto' });
+  const snapshot = { session: session.id, review: review.review, files: review.files };
+  assert.match(((await reviewDiff(chat, snapshot)) as { patch: string }).patch, /Moth/);
+  assert.ok('error' in (await reviewDiff(chat, { ...snapshot, files: ['link'] })));
+
   assert.equal(review.select(['map.md'], true), null);
   assert.equal(review.select(['link'], true), null);
   const selection = review.select(review.files, false)!;
   assert.ok(selection.stillCurrent('fix/maps', initial));
   writeFileSync(join(folder, 'new file.md'), 'Moth and bird');
   assert.ok(!selection.stillCurrent('fix/maps', initial));
+  assert.ok('error' in (await reviewDiff(chat, snapshot)));
   const fresh = await sessionFiles(session, 'review');
   assert.notEqual(review.review, fresh.review);
   const result = await commitFiles({
