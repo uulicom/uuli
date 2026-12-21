@@ -29,13 +29,18 @@ mock.module('../src/lib/server/live/mode.ts', {
 mock.module('../src/lib/server/live/worktree.ts', {
   namedExports: {
     ...trees,
+    commonDir: () => '/tmp/git',
     linked: () => true,
     pristine: async () => true,
     checkoutFetched: async () => true
   }
 });
 mock.module('../src/lib/server/live/commit.ts', {
-  namedExports: { ...git, checkout: async () => ({ branch, parent: sha }) }
+  namedExports: {
+    ...git,
+    checkout: async () => ({ branch: session.worktree?.branch ?? branch, parent: sha }),
+    nativeRange: async () => ({ base: parent, count: '2', paths: '"map.md"' })
+  }
 });
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
@@ -346,4 +351,29 @@ test('status and a direct Auto push stay with the linked PR even if the agent su
   const result = await publish(turn, 'Follow-up', 'create');
   assert.equal(result.actionOutcome, 'changed');
   assert.deepEqual(calls, ['push ' + sha + ' fix/paths']);
+});
+
+test('native commits on an ordinary branch need review of the current Git range', async () => {
+  const { turn } = await fixture();
+  turn.native = { folder: session.folder, current: () => true } as NonNullable<LiveTurn['native']>;
+  session.worktree!.branch = 'fix/orchard';
+  sha = 'd'.repeat(40);
+  turn.write!.typed = 'Open a PR';
+  delete turn.write!.directPush;
+  const publishNative = async (change = false) => {
+    const pending = publish(turn, 'Update maps', 'create');
+    for (let n = 0; n < 100 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 20));
+    const card = permitAsks()[0];
+    assert.ok(card.local?.pullRequest);
+    for (const value of ['fix/orchard', sha, parent, '2', '"map.md"'])
+      assert.ok(card.fields.some((f) => f.value === value));
+    if (change) sha = 'e'.repeat(40);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'create'));
+    return pending;
+  };
+  assert.match((await publishNative(true)).notes.join(' '), /changed/);
+  assert.deepEqual(calls, []);
+  assert.equal((await publishNative()).actionOutcome, 'changed');
+  assert.deepEqual(calls, ['push ' + sha + ' fix/orchard', 'open']);
 });

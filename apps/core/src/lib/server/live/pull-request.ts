@@ -9,9 +9,10 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { openMatcher } from '../gate/match.ts';
 import type { Session } from './session.ts';
 import { effectiveSession } from './mode.ts';
-import { linked } from './worktree.ts';
+import { validRef } from './repo.ts';
+import { commonDir, linked } from './worktree.ts';
 import { steps, recordPublished } from './journal.ts';
-import { checkout } from './commit.ts';
+import { checkout, nativeRange } from './commit.ts';
 import { macCommandsAvailable, reviewable } from './mac-command.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
@@ -51,11 +52,12 @@ export async function publish(
   const work = turn.write;
   const session = work?.session;
   const tree = session?.worktree;
+  const native = turn.native;
   const chat = turn.chat;
   if (
     !work?.macCommand ||
     !session ||
-    !tree ||
+    (!tree && !native) ||
     !chat ||
     chat !== work.chat ||
     !macCommandsAvailable()
@@ -70,7 +72,11 @@ export async function publish(
       work.macCommand.signal,
       ...(cancel ? [cancel] : [])
     ]);
-    const { folder, branch, common } = tree;
+    const { folder } = session;
+    const { branch, parent: sha } = await checkout(folder);
+    const common = tree?.common ?? commonDir(folder);
+    if (!common || !validRef(branch) || branch === 'HEAD' || branch.startsWith('refs/'))
+      return said(stopped);
     const profile = idOf(turn.agent);
     const valid = async () => {
       const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -88,12 +94,16 @@ export async function publish(
         active?.id === session.id &&
         active.commandsFine &&
         active.folder === folder &&
-        active.worktree?.branch === branch &&
-        linked(tree)
+        (native
+          ? native.current() &&
+            native.folder === folder &&
+            commonDir(folder) === common &&
+            (!tree || (active.worktree?.branch === branch && linked({ ...tree, branch })))
+          : !!tree && tree.branch === branch && active.worktree?.branch === branch && linked(tree))
       );
     };
-    if (!(await valid()) || !/^uuli\/[\w.-]+$/.test(branch)) return said(stopped);
-    const { parent: sha } = await checkout(folder);
+    if (!(await valid()) || (!native && !/^uuli\/[\w.-]+$/.test(branch))) return said(stopped);
+
     const history = steps().filter(
       (s) =>
         s.chat === chat && s.ok && !s.undone && s.path === folder && s.commit?.branch === branch
@@ -105,7 +115,10 @@ export async function publish(
         publishing.push(item.id);
         parent = item.commit.parent;
       }
-    if (!/^[a-f0-9]{40}$/.test(sha) || parent === sha || !/^[a-f0-9]{40}$/.test(parent))
+    if (
+      !native &&
+      (!/^[a-f0-9]{40}$/.test(sha) || parent === sha || !/^[a-f0-9]{40}$/.test(parent))
+    )
       return said(
         'First commit the requested files using the commit tool. Only commits made by this chat can be published.'
       );
@@ -147,6 +160,12 @@ export async function publish(
         signal
       });
     }
+    const range = native ? await nativeRange(folder, sha, tree?.initial) : undefined;
+    if (native && !range)
+      return said(
+        'No new commits verified on the checkout base. Check the branch and local history.'
+      );
+    if (range) parent = range.base;
     if (!reviewable({ command: title, reason: repo, cwd: branch, ms: 0 }) || /[\r\n]/.test(title))
       return said('Choose a short, plain pull request title.');
     const matcher = await openMatcher();
@@ -155,6 +174,7 @@ export async function publish(
     )
       return said('Your privacy rules blocked the GitHub request.');
     const auto =
+      !native &&
       session.preset?.mode === 'auto' &&
       session.preset.profile === profile &&
       (step === 'create' || step === 'merge') &&
@@ -174,6 +194,7 @@ export async function publish(
             Title: title,
             Branch: branch,
             Commit: sha,
+            ...(range ? { Base: range.base, Commits: range.count, Files: range.paths } : {}),
             Destination: 'Default branch of ' + repo
           },
           signal
@@ -189,7 +210,7 @@ export async function publish(
     const stillValid = async () =>
       (await valid()) &&
       (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
-      (await checkout(folder)).parent === sha &&
+      (await checkout(folder).then((local) => local.branch === branch && local.parent === sha)) &&
       (await github.origin(folder)) === repo;
     if (!(await stillValid())) return said(stopped);
     const result = await githubCall(chat, Buffer.byteLength(title + branch + repo), async () => {
@@ -201,7 +222,7 @@ export async function publish(
         );
       if (!(await stillValid()) || (await github.account()) !== account) return said(stopped);
       phase = 'Could not confirm the push. Check the branch on GitHub before retrying.';
-      await github.push(common, repo, sha, branch);
+      await github.push(common, repo, sha, branch, native ? '0'.repeat(40) : undefined);
       for (const id of publishing) recordPublished(id);
       phase = 'Branch pushed. Check GitHub for the PR before retrying.';
       if (!(await stillValid()) || (await github.account()) !== account)
@@ -298,7 +319,8 @@ async function updateCheckedOut(
     cursor = item.commit.parent;
     if (cursor === expected) break;
   }
-  if (cursor !== expected || !(await valid()))
+  const range = turn.native ? await nativeRange(folder, sha, expected) : undefined;
+  if ((turn.native ? !range : cursor !== expected) || !(await valid()))
     return said(
       'Only commits by this chat directly on the checked-out PR can be pushed. Ask whether to review local history or keep the changes local.'
     );
@@ -373,6 +395,7 @@ async function updateCheckedOut(
   const { user, target } = first;
   const request = work.directPush ?? '';
   const explicit =
+    !turn.native &&
     turn.mode === 'auto' &&
     work.session?.preset?.mode === 'auto' &&
     work.session.preset.profile === profile &&
@@ -435,7 +458,8 @@ async function updateCheckedOut(
           ...(separate ? { Title: title, Base: target.branch } : {}),
           'Current PR head': target.sha,
           'New head': sha,
-          Commits: String(ids.length)
+          Commits: range?.count ?? String(ids.length),
+          ...(range ? { Files: range.paths } : {})
         },
         signal
       );

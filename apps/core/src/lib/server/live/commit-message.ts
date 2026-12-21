@@ -10,7 +10,8 @@ import { readHome } from '../homes.ts';
 import { sensitiveInput } from '../direct-input.ts';
 import { refusalOf } from './scope.ts';
 import { projectPath, sessionFiles } from './changes.ts';
-import { sessionOf } from './session.ts';
+import type { Session } from './session.ts';
+import { effectiveSession } from './mode.ts';
 import { checkout, selectedDiff } from './commit.ts';
 import { withoutSecrets } from './lines.ts';
 
@@ -39,13 +40,13 @@ export async function draftMessage(
   body: Record<string, unknown>,
   signal: AbortSignal
 ) {
-  const s = sessionOf(chat);
+  const s: Session | null = await effectiveSession(chat);
   const home = readHome();
   if (!home || !s || s.id !== body.session) return stale;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode || !access.aiReadsText)
     return privateFiles;
-  const review = await sessionFiles(s);
+  const review = await sessionFiles(s, 'review');
   const selection = review.select(body.files, true);
   if (review.unavailable || review.review !== body.review || !selection) return stale;
   const { files } = selection;
@@ -108,4 +109,32 @@ export async function draftMessage(
       return { error: 'Your AI didn’t return a usable subject. Try again or write your own.' };
     return { message };
   });
+}
+
+// The local diff stays in the app. A fresh review must cover this exact selection.
+export async function reviewDiff(chat: string, body: Record<string, unknown>) {
+  const s: Session | null = await effectiveSession(chat);
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !s?.preset?.native ||
+    s.id !== body.session ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode
+  )
+    return stale;
+  const review = await sessionFiles(s, 'review');
+  const selection = review.select(body.files, false);
+  if (!selection || review.unavailable || review.review !== body.review) return stale;
+  const diff = await selectedDiff(s.folder, review.parent, selection.files);
+  if (!diff) return stale;
+  let text = diff.patch;
+  for (const file of diff.added) {
+    if (text.length >= 64000) break;
+    const contents = excerpt(join(s.folder, file), 64001 - text.length);
+    text += '\nNew file ' + file + '\n' + (contents.includes('\0') ? 'Binary file' : contents);
+  }
+  const { branch, parent } = await checkout(s.folder);
+  if (!selection.stillCurrent(branch, parent)) return stale;
+  return { patch: text.length > 64000 ? text.slice(0, 64000) + '\n… Preview truncated' : text };
 }

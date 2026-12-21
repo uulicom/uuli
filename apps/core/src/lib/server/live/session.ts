@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { readHome } from '../homes.ts';
-import { linked, type Worktree } from './worktree.ts';
+import { linked, linkedBranch, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
@@ -105,6 +105,14 @@ export function reserveCheckout(s: Checkout) {
 export function sessionOf(chat: string, now = Date.now()): Session | null {
   if (closing.has(chat)) return null;
   const session = all().find((s) => s.chat === chat && live(s, now));
+  if (session?.worktree && session.preset?.native) {
+    // Only the active native session follows branch switches. Keep the saved
+    // worktree and its cleanup authority bound to the branch Uuli created.
+    const branch = linkedBranch(session.worktree);
+    if (!branch || session.folder !== session.worktree.folder) return null;
+    session.worktree.branch = branch;
+    return session;
+  }
   if (
     session?.worktree &&
     (session.folder !== session.worktree.folder || !linked(session.worktree))

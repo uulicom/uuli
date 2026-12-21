@@ -67,11 +67,45 @@
   const total = $derived(count + session.excluded);
   let panel = $state<'details' | 'changes' | null>(null);
   let message = $state('');
+  const native = $derived(session.native === 'Native tools');
+  let diff = $state('');
+  let loadingDiff = $state(false);
+  async function viewDiff() {
+    const version = revision;
+    const review = session.review;
+    loadingDiff = true;
+    try {
+      const result = await send<{ patch?: string; error?: string }>(
+        `/api/chats/${encodeURIComponent(chat)}/work`,
+        'POST',
+        { viewDiff: true, session: session.id, files: [...selected], review }
+      );
+      if (revision === version && review === session.review)
+        diff = result.patch || result.error || 'No changes to show.';
+    } catch {
+      if (revision === version) diff = 'Couldn’t load the diff. Refresh and try again.';
+    } finally {
+      loadingDiff = false;
+    }
+  }
+  $effect(() => {
+    if (!native || busy) return;
+    const refresh = () => void read();
+    window.addEventListener('focus', refresh);
+    const timer = answering || panel === 'changes' ? setInterval(refresh, 5000) : undefined;
+    return () => {
+      window.removeEventListener('focus', refresh);
+      clearInterval(timer);
+    };
+  });
+
   const optional = $derived(session.exclusions.filter((g) => g.selectable).flatMap((g) => g.paths));
   const eligible = $derived([...session.files, ...optional]);
   let choice = $state.raw<{ review: string; files: Set<string> }>();
   const stale = $derived(!!choice && choice.review !== session.review);
-  const selected = $derived(stale ? new Set<string>() : (choice?.files ?? new Set(session.files)));
+  const selected = $derived(
+    stale ? new Set<string>() : (choice?.files ?? new Set(native ? [] : session.files))
+  );
   const extra = $derived(optional.filter((f) => selected.has(f)));
   let confirmingReview = $state<string>();
   const commitLabel = $derived(
@@ -120,6 +154,7 @@
   }
   function choose(paths: string[], include: boolean) {
     invalidateDraft();
+    diff = '';
     const files = new Set(selected);
     for (const path of paths) {
       if (include) files.add(path);
@@ -130,7 +165,7 @@
   }
 
   function showChanges() {
-    if (!choice) choice = { review: session.review, files: new Set(session.files) };
+    if (!choice) choice = { review: session.review, files: new Set(native ? [] : session.files) };
     panel = 'changes';
   }
   let detailsButton: HTMLButtonElement;
@@ -192,6 +227,7 @@
     ) {
       invalidateDraft();
       message = '';
+      diff = '';
       choice = undefined;
       panel = null;
     }
@@ -289,7 +325,7 @@
     {:else if total}
       <p class="font-medium text-content-primary">
         {total.toLocaleString()}
-        {total === 1 ? 'file from this session has' : 'files from this session have'} uncommitted changes.
+        {total === 1 ? 'file has' : 'files have'} uncommitted changes.
       </p>
     {/if}
     {#if session.excluded > optional.length}
@@ -540,6 +576,22 @@
                 Deselect all
               </button>
             </div>
+          {/if}
+          {#if native && count}
+            <p class="text-caption text-content-secondary mb-1">
+              All checkout changes are listed, including earlier edits. Select whole files to
+              commit.
+            </p>
+            <Button
+              variant="quiet"
+              size="sm"
+              disabled={loadingDiff || stale || !selected.size}
+              onclick={() => (diff ? (diff = '') : void viewDiff())}
+            >
+              {loadingDiff ? 'Loading diff…' : diff && !stale ? 'Hide diff' : 'View selected diff'}
+            </Button>
+            {#if diff && !stale}<pre
+                class="text-caption copyable bg-surface-inset rounded-8 mb-2 max-h-[20vh] overflow-auto p-2">{diff}</pre>{/if}
           {/if}
           {#if count}{@render paths(session.files)}{/if}
           {#each session.exclusions as group}
