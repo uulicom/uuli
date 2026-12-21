@@ -146,7 +146,8 @@ static NSDictionary *drawingTarget(pid_t pid) {
 static int compareDrawing(NSDictionary *before, NSDictionary *now) {
     if (!before || !now) return -1;
     if (![before[@"pid"] isEqual:now[@"pid"]] || ![before[@"id"] isEqual:now[@"id"]]) return -2;
-    if (![before[@"frame"] isEqual:now[@"frame"]]) return -3;
+    if (!before[@"frame"] || !now[@"frame"] ||
+        !NSEqualSizes([before[@"frame"] rectValue].size, [now[@"frame"] rectValue].size)) return -3;
     for (NSString *key in @[@"page", @"document", @"fallback"]) {
         if (!before[key] && !now[key]) continue;
         if (!before[key] || !now[key]) return -1;
@@ -155,8 +156,20 @@ static int compareDrawing(NSDictionary *before, NSDictionary *now) {
     return 0;
 }
 
-// The pill holds one answer at a time. Only the opaque generation crosses the bridge.
-int uuli_drawing_target(pid_t pid, int expected) {
+// Only a verified single-window drawing may move. No identity or page data crosses the bridge.
+static int checkFrame(NSDictionary *before, NSDictionary *now, double *frame) {
+    int mismatch = compareDrawing(before, now);
+    if (mismatch) return mismatch;
+    if (!frame) return [before[@"frame"] isEqual:now[@"frame"]] ? 0 : -3;
+    NSRect rect = [now[@"frame"] rectValue];
+    frame[0] = rect.origin.x;
+    frame[1] = rect.origin.y;
+    frame[2] = rect.size.width;
+    frame[3] = rect.size.height;
+    return 0;
+}
+
+int uuli_drawing_target(pid_t pid, int expected, double *frame) {
     @autoreleasepool {
         static NSDictionary *pictured;
         static int generation;
@@ -168,7 +181,8 @@ int uuli_drawing_target(pid_t pid, int expected) {
             if (time >= until) pictured = nil;
             if (expected) {
                 if (expected != generation || !pictured) return -1;
-                int mismatch = compareDrawing(pictured, now);
+                int mismatch = checkFrame(pictured, now, frame);
+                if (!mismatch) until = time + 600;
                 return mismatch ?: generation;
             }
             generation = generation == INT_MAX ? 1 : generation + 1;

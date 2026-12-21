@@ -104,6 +104,7 @@ function helper({
       ok: true,
       ...(after ? { windows: after } : {}),
       kind: req.do,
+      windowID: 33,
       origin: req.do === 'region' ? { x: 300, y: 200 } : { x: 120, y: 60 },
       size: { width: 1200, height: 800 },
       pixels: { width: 2400, height: 1600 },
@@ -796,7 +797,10 @@ test('screen answers stay out of Chats until a click, with fenced follow-ups and
     fake.runs[1].input ?? '',
     /<their_words_([a-z0-9]+)>.*Which button pauses the timer.*<\/their_words_\1>/
   );
-  assert.doesNotMatch(JSON.stringify(fake.runs[1]), /Tap the amber button/);
+  assert.match(
+    fake.runs[1].input ?? '',
+    /<their_words_([a-z0-9]+)>.*Tap the amber button.*<\/their_words_\1>/
+  );
   await ask('Which screen?', first, 931);
   assert.doesNotMatch(JSON.stringify(fake.runs[2]), /Which button pauses the timer/);
   assert.equal((await listChats()).length, before);
@@ -916,6 +920,117 @@ test('form account options stay on the Mac and out of the AI call', async () => 
     dropLook(shot.id);
     await mem.deleteNodes(['form-browser']);
   }
+});
+
+test('an open screen answer keeps verified marks, edits by id and forgets on close', async () => {
+  await setUp();
+  const { screenOpen, continueScreen } = await import('../src/lib/server/pill.ts');
+  const calls = helper();
+  const mark = {
+    picture: 1,
+    kind: 'circle',
+    label: 'Timer dial',
+    color: 'gold',
+    points: [
+      { x: 100, y: 200 },
+      { x: 300, y: 400 }
+    ]
+  };
+  const turns = [
+    { text: 'A clock.', steps: [{ speech: 'See the dial.', marks: [mark] }] },
+    {
+      text: 'Two buttons.',
+      remove: [],
+      steps: [
+        { speech: 'Here is one.', marks: [] },
+        { speech: '', marks: [{ ...mark, label: 'Button', kind: 'box' }] }
+      ]
+    },
+    {
+      text: 'Revised.',
+      remove: [1, 1, -2, 999],
+      steps: [{ speech: 'Now blue.', marks: [{ ...mark, color: 'blue' }] }]
+    },
+    { text: 'Still here.', remove: [], steps: [{ speech: 'No change.', marks: [] }] }
+  ];
+  const fake = fakeCli(() => ({ value: turns.shift() ?? { text: 'Fresh.', steps: [] } }));
+  useCliRunner(fake.runner);
+  async function ask(
+    question: string,
+    previous?: string,
+    scroll = false,
+    other = false,
+    origin?: { x: number; y: number }
+  ) {
+    const shot = await pillLook(NOTES);
+    assert.ok('look' in shot);
+    const look = getLook(shot.look.id)!;
+    if (origin) look.origin = origin;
+    if (other) look.window = { pid: NOTES.pid, id: 34 };
+    const answer = await pillAsk(
+      'annotate',
+      NOTES,
+      question,
+      [shot.look.id],
+      undefined,
+      !previous,
+      undefined,
+      previous,
+      scroll
+    );
+    assert.ok('exchange' in answer && typeof answer.exchange === 'string');
+    assert.ok('retained' in answer && answer.followable);
+    assert.ok(!existsSync(look.dir));
+    return answer;
+  }
+  const first = await ask('What timepiece is this?');
+  assert.ok(screenOpen(first.exchange, true));
+  const second = await ask('Show me a button.', first.exchange, false, false, { x: -500, y: 150 });
+  const promptAt = (index: number) =>
+    JSON.parse(fake.runs[index].input!).message.content.at(-1).text as string;
+  const prompt = promptAt(1);
+  assert.match(prompt, /<their_words_([a-z0-9]+)>.*See the dial.*Timer dial.*<\/their_words_\1>/);
+  assert.match(prompt, /"x":100,"y":200/);
+  assert.doesNotMatch(prompt, /"bounds":|windowID/);
+  assert.equal(second.retained, 1);
+  assert.deepEqual(
+    second.steps?.map((step) => step.through),
+    [1, 2]
+  );
+  assert.deepEqual(second.annotations[0], {
+    ...first.annotations[0],
+    bounds: [-500, 150, 1200, 800],
+    points: [
+      { x: -380, y: 310 },
+      { x: -140, y: 470 }
+    ]
+  });
+  const third = await ask('Change the circle.', second.exchange);
+  assert.equal(third.retained, 1);
+  assert.deepEqual(third.annotations[0].bounds, first.annotations[0].bounds);
+  assert.deepEqual(third.annotations[0].points, first.annotations[0].points);
+  assert.deepEqual(
+    third.annotations.map((m) => [m.kind, m.color]),
+    [
+      ['box', 'gold'],
+      ['circle', 'blue']
+    ]
+  );
+  const fourth = await ask('Explain that.', third.exchange);
+  assert.equal(fourth.retained, 2);
+  assert.deepEqual(fourth.steps, [{ speech: 'No change.', through: 2 }]);
+  assert.match(promptAt(3), /"id":2.*Button.*"id":3.*Timer dial/);
+  const refreshed = await ask('And here?', fourth.exchange, true);
+  assert.equal(refreshed.retained, 0);
+  assert.match(fake.runs[4].input ?? '', /What timepiece/);
+  assert.doesNotMatch(fake.runs[4].input ?? '', /Timer dial/);
+  await ask('Different window?', fourth.exchange, false, true);
+  assert.doesNotMatch(fake.runs[5].input ?? '', /What timepiece|Timer dial/);
+  assert.ok(screenOpen(fourth.exchange, false));
+  assert.equal(await continueScreen(fourth.exchange), null);
+  await ask('New question.', fourth.exchange);
+  assert.doesNotMatch(fake.runs[6].input ?? '', /What timepiece|Timer dial/);
+  assert.equal(calls.filter((r) => r.do === 'finish').length, 7);
 });
 
 test('a single masked look can alternate drawing and speaking in order', async () => {

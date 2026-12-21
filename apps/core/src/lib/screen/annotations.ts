@@ -23,6 +23,17 @@ export type Annotation = {
   points: Point[];
   label: string;
 };
+// Always translate from the captured bounds, so repeated moves never accumulate drift.
+export function moveMark(mark: Annotation, x: number, y: number): Annotation {
+  const [left, top, width, height] = mark.bounds;
+  if (left === x && top === y) return mark;
+  return {
+    ...mark,
+    bounds: [x, y, width, height],
+    points: mark.points.map((p) => ({ x: p.x + (x - left), y: p.y + (y - top) }))
+  };
+}
+
 const point = {
   type: 'object',
   additionalProperties: false,

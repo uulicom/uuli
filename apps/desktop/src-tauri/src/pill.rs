@@ -104,6 +104,8 @@ struct State {
     hover: bool,
     /// The count of mouse presses at the last look, to tell a press somewhere else.
     presses: u32,
+    scrolls: u32,
+    scrolled: bool,
     solo: solo::Watch,
     front: Option<Front>,
     focus: Option<(i32, u32)>,
@@ -327,6 +329,8 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             placed: None,
             hover: false,
             presses: native::presses(),
+            scrolls: native::scrolls(),
+            scrolled: false,
             solo: solo::Watch::default(),
             front: None,
             focus: None,
@@ -411,6 +415,11 @@ fn tick(app: &AppHandle) {
         let presses = native::presses();
         let pressed = presses != s.presses;
         s.presses = presses;
+        let scrolls = native::scrolls();
+        if scrolls != s.scrolls && !s.placed.is_some_and(|rect| rect.contains(at)) {
+            s.scrolled = true;
+        }
+        s.scrolls = scrolls;
 
         // Also release a shortcut if the webview stopped responding.
         if s.escape
@@ -424,7 +433,10 @@ fn tick(app: &AppHandle) {
             if front.as_ref().map(|f| f.pid) != Some(pid)
                 || since.elapsed().as_secs() >= 120
                 || !screens.iter().any(|screen| screen.frame == frame)
-                || (pressed && !s.placed.is_some_and(|rect| rect.contains(at)))
+                || s.scrolled
+                || (pressed
+                    && matches!(s.mode, Mode::Rest)
+                    && !s.placed.is_some_and(|rect| rect.contains(at)))
             {
                 clear_annotation(app, mtm, s);
             }
@@ -496,6 +508,7 @@ fn tick(app: &AppHandle) {
                 started,
             } => {
                 if started.elapsed().as_secs() >= 120 {
+                    clear_annotation(app, mtm, s);
                     stage.hide(mtm);
                     tell(app, STAGE, "rest()");
                     tell(app, PILL, "region(null)");
@@ -508,6 +521,10 @@ fn tick(app: &AppHandle) {
                             place::screen_at(&screens, at).filter(|n| n.id != screen.id)
                         {
                             screen = *next;
+                            if s.annotation.take().is_some() {
+                                tell(app, STAGE, "dropBackdrop()");
+                                tell(app, PILL, "ink(false)");
+                            }
                             stage.set_frame(mtm, screen.frame);
                         }
                     }
@@ -524,6 +541,7 @@ fn tick(app: &AppHandle) {
                 started,
             } => {
                 if started.elapsed().as_secs() >= 610 {
+                    clear_annotation(app, mtm, s);
                     stage.hide(mtm);
                     tell(app, STAGE, "rest()");
                     tell(app, PILL, "drawn(null)");
@@ -534,6 +552,10 @@ fn tick(app: &AppHandle) {
                         if let Some(next) = place::screen_at(&screens, at) {
                             let pos = (next.frame.x, next.frame.y);
                             if pos != origin {
+                                if s.annotation.take().is_some() {
+                                    tell(app, STAGE, "dropBackdrop()");
+                                    tell(app, PILL, "ink(false)");
+                                }
                                 stage.set_frame(mtm, next.frame);
                                 origin = pos;
                             }
@@ -1068,10 +1090,14 @@ pub struct InkMark {
 
 fn clear_annotation(app: &AppHandle, mtm: MainThreadMarker, s: &mut State) {
     if s.annotation.take().is_some() {
-        if let Some(stage) = s.stage {
-            stage.hide(mtm);
+        if matches!(s.mode, Mode::Draw { .. } | Mode::Pick { .. }) {
+            tell(app, STAGE, "dropBackdrop()");
+        } else {
+            if let Some(stage) = s.stage {
+                stage.hide(mtm);
+            }
+            tell(app, STAGE, "rest()");
         }
-        tell(app, STAGE, "rest()");
         tell(app, PILL, "ink(false)");
     }
 }
@@ -1103,6 +1129,7 @@ pub fn pill_annotate(
     pid: Option<i32>,
     marks: Vec<InkMark>,
     previous: Option<usize>,
+    retained: Option<usize>,
 ) {
     on_main(&app, move |app, mtm, s| {
         if marks.is_empty() {
@@ -1132,9 +1159,12 @@ pub fn pill_annotate(
             tell(app, PILL, "ink(false)");
             return;
         }
+        let previous = previous.max(retained.unwrap_or(0).min(marks.len()));
+        if s.annotation.is_none_or(|(_, _, old)| old != frame) {
+            stage.set_frame(mtm, frame);
+        }
         s.annotation = Some((pid, std::time::Instant::now(), frame));
         stage.set_click_through(mtm, true);
-        stage.set_frame(mtm, frame);
         tell(
             app,
             STAGE,
@@ -1221,10 +1251,7 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
                 || (cancel == Some(true) && matches!(s.mode, Mode::Pick { .. } | Mode::Drag { .. }))
             {
                 if cancel == Some(true) {
-                    s.mode = Mode::Rest;
-                    stage.hide(mtm);
-                    tell(app, STAGE, "rest()");
-                    BUSY.store(false, Ordering::Relaxed);
+                    finish_drawing(app, mtm, s);
                 } else {
                     tell(app, STAGE, "finish()");
                 }
@@ -1240,8 +1267,12 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
         let Some(screen) = place::screen_at(&screens, native::pointer(mtm)) else {
             return;
         };
-        clear_annotation(app, mtm, s);
         let drawing = draw == Some(true);
+        if s.annotation
+            .is_some_and(|(_, _, frame)| frame != screen.frame)
+        {
+            clear_annotation(app, mtm, s);
+        }
         s.mode = if drawing {
             Mode::Draw {
                 origin: (screen.frame.x, screen.frame.y),
@@ -1256,12 +1287,46 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
             }
         };
         BUSY.store(true, Ordering::Relaxed);
-        stage.set_frame(mtm, screen.frame);
+        if s.annotation.is_none() {
+            stage.set_frame(mtm, screen.frame);
+        }
         stage.set_click_through(mtm, false);
         let method = if drawing { "draw" } else { "pick" };
-        tell(app, STAGE, &format!("{method}({})", s.cancel.is_none()));
-        stage.take_keys(mtm);
+        tell(
+            app,
+            STAGE,
+            &format!(
+                "{method}({},{})",
+                s.cancel.is_none(),
+                s.annotation.is_some()
+            ),
+        );
+        // A registered cancel shortcut needs no keyboard focus on a voice hold.
+        if !drawing || s.cancel.is_none() || s.annotation.is_none() {
+            stage.take_keys(mtm);
+        }
     });
+}
+
+fn finish_drawing(app: &AppHandle, mtm: MainThreadMarker, s: &mut State) {
+    s.mode = Mode::Rest;
+    BUSY.store(false, Ordering::Relaxed);
+    if let Some(stage) = s.stage {
+        if s.annotation.is_some() {
+            stage.set_click_through(mtm, true);
+            // Ordering the stage out even briefly makes the entire drawing flash.
+            if stage.has_keys(mtm) {
+                if let Some(pill) = s.pill {
+                    pill.take_keys(mtm);
+                    pill.give_keys_back(mtm);
+                }
+            }
+            tell(app, STAGE, "resume()");
+        } else {
+            stage.hide(mtm);
+            tell(app, STAGE, "rest()");
+        }
+    }
 }
 
 type Strokes = Vec<Vec<[f64; 2]>>;
@@ -1317,12 +1382,7 @@ pub fn stage_done(app: AppHandle, strokes: Option<Strokes>) {
             }
             _ => return,
         };
-        s.mode = Mode::Rest;
-        BUSY.store(false, Ordering::Relaxed);
-        if let Some(stage) = s.stage {
-            stage.hide(mtm);
-        }
-        tell(app, STAGE, "rest()");
+        finish_drawing(app, mtm, s);
         tell(app, PILL, &answer);
     });
 }
@@ -1737,7 +1797,12 @@ fn draft_targets_are_closed() {
 /// Only the pill can ask for an opaque drawing target. No URL, page object or
 /// window number leaves the native process. AX queries stay off the UI thread.
 #[tauri::command(async)]
-pub fn pill_drawing_target(pid: i32, expected: Option<i32>) -> Value {
+pub fn pill_drawing_target(
+    pid: i32,
+    expected: Option<i32>,
+    refresh: Option<bool>,
+    movable: Option<bool>,
+) -> Value {
     if pid <= 0
         || pid == std::process::id() as i32
         || state()
@@ -1748,14 +1813,38 @@ pub fn pill_drawing_target(pid: i32, expected: Option<i32>) -> Value {
         return json!("drawing-window");
     }
     extern "C" {
-        fn uuli_drawing_target(pid: i32, expected: i32) -> i32;
+        fn uuli_drawing_target(pid: i32, expected: i32, frame: *mut f64) -> i32;
     }
-    // SAFETY: only integer values cross this call. The helper owns its snapshot.
-    match unsafe { uuli_drawing_target(pid, expected.unwrap_or_default()) } {
+    let mut frame = [0f64; 4];
+    let moving = expected.is_some() && movable == Some(true);
+    let bounds = if moving {
+        frame.as_mut_ptr()
+    } else {
+        std::ptr::null_mut()
+    };
+    // SAFETY: the helper writes four doubles synchronously only when bounds is non-null.
+    match unsafe { uuli_drawing_target(pid, expected.unwrap_or_default(), bounds) } {
         -2 => json!("drawing-window"),
         -3 => json!("drawing-frame"),
         -4 => json!("drawing-page"),
-        token if token > 0 => json!(token),
+        token if token > 0 => {
+            if let Some(s) = state().as_mut() {
+                if expected.is_none() || refresh == Some(true) {
+                    s.scrolled = false;
+                } else if s.scrolled {
+                    return json!("drawing-scroll");
+                } else if let Some((owner, since, _)) = s.annotation.as_mut() {
+                    if *owner == pid {
+                        *since = std::time::Instant::now();
+                    }
+                }
+            }
+            if moving {
+                json!({"token":token, "bounds":frame})
+            } else {
+                json!(token)
+            }
+        }
         _ => json!("drawing-unavailable"),
     }
 }

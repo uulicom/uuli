@@ -25,6 +25,8 @@ export interface ScreenLine {
 
 /** A picture taken and read, waiting for its answer. */
 export interface Look extends Shot {
+  // Local comparison only. Never include this in the picture sent to the AI.
+  window?: { pid: number; id: number };
   strokes?: Strokes;
   /** Reuse exactly the same redactions for the user's attachment preview. */
   cover?: Box[];
@@ -552,6 +554,9 @@ export async function takeLook(
   });
   const look: Look = {
     id: randomUUID(),
+    ...('pid' in target && typeof r.windowID === 'number' && r.windowID > 0
+      ? { window: { pid: target.pid, id: r.windowID } }
+      : {}),
     kind: r.kind === 'region' ? 'region' : 'window',
     origin: { x: origin.x, y: origin.y },
     size,

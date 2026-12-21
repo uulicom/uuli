@@ -135,6 +135,15 @@ async function panelInputs(ctx: OverlayContext, gate: Gate<PanelExit>): Promise<
 export const overlaySystem = (w: Words): string =>
   `You are Uuli, the user's assistant on their ${w.computer}, called up from inside another app. You know them from their own ${w.computer}. Write as them when drafting: when "How they write" and their own passages are given, follow them (what they told Uuli about their writing wins); otherwise plain, short sentences, warm and direct, no hype. Never copy their passages or take facts from them. Never use em-dashes. Never invent facts, dates or promises they did not make; where a fact is needed and unknown, leave a short [bracket] for them to fill. When explaining, be clear and brief: what it is, what it means for them, and anything they might need to do. ${OWN_WORDS_RULE} What they selected is theirs too: a draft or an explanation of it may name its topic.`;
 
+const FOLLOW_UP_SCHEMA = {
+  ...WALKTHROUGH_SCHEMA,
+  required: [...WALKTHROUGH_SCHEMA.required, 'remove'],
+  properties: {
+    ...WALKTHROUGH_SCHEMA.properties,
+    remove: { type: 'array', items: { type: 'integer' } }
+  }
+};
+
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -310,6 +319,11 @@ export async function panelPrompt(
         currentQuestion: instruction,
         system: [
           ANNOTATION_RULE,
+          ...(previousScreen
+            ? [
+                'This continues an open screen explanation. The fresh picture excludes your drawings. Existing marks are listed by id in picture coordinates. They stay by default. Refer to them without drawing them again. Put only new marks in steps. Return remove as [] unless retiring stale or unwanted marks. To change a mark, remove its id and draw the replacement. Keep at most 64 marks in all. Continue the explanation without repeating earlier steps.'
+              ]
+            : []),
           'Answer as a colleague beside them. Lead with the answer in one or two short sentences. Name a concrete visible detail and what it means or what to try next. Put that context in text so the answer makes sense later without this image. Give more detail only if asked. Draw only when helpful. Never suggest moving to chat. Use earlier turns only to understand a follow-up. Trust the current picture over earlier observations.',
           'Use steps to walk them through the screen in order, one idea at a time. Each step draws its marks as its speech plays. Earlier marks remain. Use [] for speech alone or empty speech for drawing alone. Honour requests for silence. Use one step for a simple answer, up to 12 steps and 64 marks total. Tie each spoken sentence to what appears in that step using landmarks instead of a color key. Speak naturally in their language, usually 15 to 35 words total. No Markdown, preambles, links, private identifiers or verbatim screen text in speech.',
           PICTURE_RULE,
@@ -455,6 +469,7 @@ export async function overlayAsk(
       text: string;
       annotations?: Annotation[];
       steps?: AnnotationStep[];
+      remove?: number[];
       attachment?: string;
       speech?: string;
       note?: string;
@@ -516,6 +531,7 @@ export async function overlayAsk(
     crop?: unknown;
     marks?: unknown;
     steps?: unknown;
+    remove?: unknown;
     speech?: string;
     around?: string[];
     profileDefaults?: boolean;
@@ -538,7 +554,9 @@ export async function overlayAsk(
             }
           }
         : mode === 'annotate'
-          ? WALKTHROUGH_SCHEMA
+          ? previousScreen
+            ? FOLLOW_UP_SCHEMA
+            : WALKTHROUGH_SCHEMA
           : mode === 'describe'
             ? ANNOTATION_SCHEMA
             : mode === 'form'
@@ -613,6 +631,9 @@ export async function overlayAsk(
       text:
         r.value.text.trim() ||
         (shapes.length ? 'Here’s what I found.' : 'I couldn’t find a confident match.'),
+      ...(previousScreen && Array.isArray(r.value.remove)
+        ? { remove: r.value.remove.filter(Number.isSafeInteger).slice(0, 64) }
+        : {}),
       annotations: shapes
     };
   }

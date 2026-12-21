@@ -57,7 +57,7 @@
     type Editor
   } from './voice.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
-  import type { AnnotationStep, Annotation } from '#lib/screen/annotations.ts';
+  import { moveMark, type AnnotationStep, type Annotation } from '#lib/screen/annotations.ts';
   import { SpokenReplies } from './spoken.svelte.ts';
   import {
     destinations,
@@ -77,15 +77,20 @@
   let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
-  type Target = { pid: number; token: number };
+  type Target = { pid: number; token: number; movable?: boolean; bounds?: Annotation['bounds'] };
+  function placed(marks: Annotation[], target: Target) {
+    const b = target.bounds;
+    return b ? marks.map((mark) => moveMark(mark, b[0], b[1])) : marks;
+  }
   const drawingErrors = {
     'drawing-window': 'Return to the original window to show these marks.',
+    'drawing-scroll': 'The view scrolled. Ask again to refresh the marks.',
     'drawing-frame': 'The window moved or changed size. Ask again to line up the marks.',
     'drawing-page': 'Return to the original tab or page to show these marks.',
     'drawing-unavailable': 'I couldn’t verify the original view. Ask again to refresh the marks.'
   };
   type DrawingError = keyof typeof drawingErrors;
-  let pictured: Target | null = null;
+  let pictured = $state.raw<Target | null>(null);
   let regionTarget: Target | null = null;
   let drawingTrace: string | undefined;
   let drawing = 0;
@@ -106,7 +111,7 @@
     const run = sequence;
     presenting = true;
     captioned = !withVoice || !spoken.enabled;
-    let previous = 0;
+    let previous = retained;
     try {
       for (const [i, step] of steps.entries()) {
         if (run !== sequence) return;
@@ -120,13 +125,14 @@
         }
         stepIndex = i;
         const count = step.through - previous;
-        if (count) {
+        if (count || (i === 0 && retained)) {
           if (!pictured) return;
           drawing++;
           await shell('pill_annotate', {
             pid: pictured.pid,
-            marks: shapes.slice(0, step.through),
-            previous
+            marks: placed(shapes.slice(0, step.through), pictured),
+            previous: i === 0 ? 0 : previous,
+            retained
           });
           if (run !== sequence) return;
         }
@@ -163,14 +169,31 @@
     return typeof token === 'number' && token > 0 ? { pid, token } : null;
   }
 
-  async function drawingMismatch(target: Target | null): Promise<DrawingError | null> {
+  async function drawingMismatch(
+    target: Target | null,
+    refresh = false
+  ): Promise<DrawingError | null> {
     if (!target) return 'drawing-unavailable';
     if (front?.pid !== target.pid) return 'drawing-window';
-    const result = await shell<number | DrawingError>('pill_drawing_target', {
+    const result = await shell<
+      number | DrawingError | { token: number; bounds: Annotation['bounds'] }
+    >('pill_drawing_target', {
       pid: target.pid,
-      expected: target.token
+      expected: target.token,
+      movable: !!target.movable,
+      refresh
     });
     if (front?.pid !== target.pid) return 'drawing-window';
+    if (result && typeof result === 'object' && result.token === target.token) {
+      const [, , width, height] = result.bounds;
+      if (
+        target === pictured &&
+        shapes.some((mark) => mark.bounds[2] !== width || mark.bounds[3] !== height)
+      )
+        return 'drawing-frame';
+      target.bounds = result.bounds;
+      return null;
+    }
     if (result === target.token) return null;
     return typeof result === 'string' && Object.hasOwn(drawingErrors, result)
       ? result
@@ -199,7 +222,7 @@
     if (pending !== shapes || requested !== drawing) return;
     if (mismatch || !target) return drawingStopped(mismatch ?? 'drawing-unavailable');
     if (Object.values(drawingErrors).includes(note)) note = '';
-    await shell('pill_annotate', { pid: target.pid, marks: pending });
+    await shell('pill_annotate', { pid: target.pid, marks: placed(pending, target), retained });
   }
 
   // A keyboard tab change or navigation can leave the same app in front.
@@ -209,8 +232,18 @@
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function verify() {
+      const before = pictured?.bounds;
       const mismatch = await drawingMismatch(pictured);
       if (stopped || !ink) return;
+      if (
+        !mismatch &&
+        before &&
+        pictured?.bounds &&
+        (before[0] !== pictured.bounds[0] || before[1] !== pictured.bounds[1])
+      ) {
+        hideInk();
+        return;
+      }
       if (mismatch) {
         hideInk();
         drawingStopped(mismatch);
@@ -230,7 +263,6 @@
   let speechChange = 0;
   function chooseSpeech(enabled: boolean) {
     thread.clear();
-    screenThread.clear();
     stopReply();
     spoken.setEnabled(enabled);
     speechSaveError = false;
@@ -284,7 +316,31 @@
   let exchange = $state('');
   let savingChat = $state(false);
   let compactReply = $state(false);
-  const screenThread = new SpokenThread();
+  let mode = $state<Mode | null>(null);
+  let followable = $state(false);
+  let marksExpired = false;
+  let retained = 0;
+  const following = $derived(
+    !!(exchange && followable && pictured && mode === 'annotate' && !chat)
+  );
+  // A live answer keeps its lease. No picture or text leaves the page on this timer.
+  $effect(() => {
+    const id = exchange;
+    const target = pictured;
+    if (!open || !id) return;
+    const timer = setInterval(() => {
+      void post({ action: 'keep-screen', exchange: id });
+      if (target && !ink) void drawingMismatch(target);
+    }, 60000);
+    return () => clearInterval(timer);
+  });
+
+  function setExchange(id = '', available = false) {
+    if (exchange && exchange !== id) void post({ action: 'forget-screen', exchange });
+    exchange = id;
+    followable = available;
+    marksExpired = false;
+  }
   let changedApp = false;
   type FormOptions = { value: string; source: string }[][];
   let form = $state<{
@@ -353,7 +409,6 @@
   let preview = $state('');
   const line = $derived(preview ? [text.trimEnd(), preview].filter(Boolean).join(' ') : text);
   let busy = $state<null | 'looking' | 'thinking' | 'pasting'>(null);
-  let mode = $state<Mode | null>(null);
   let result = $state('');
   let note = $state('');
   let noteGood = $state(true);
@@ -564,7 +619,7 @@
     if (picking || held || recording || busy === 'pasting' || !inShell()) return;
     if (changingApp) {
       changedApp = true;
-      screenThread.clear();
+      followable = false;
     }
     thread.clear();
     stopReply();
@@ -617,17 +672,15 @@
     transcript = '';
     form = null;
     chat = '';
-    exchange = '';
+    setExchange();
+    retained = 0;
     savingChat = false;
     result = '';
   }
 
   function reset(keepThread = false) {
     dictationId = null;
-    if (!keepThread) {
-      thread.clear();
-      screenThread.clear();
-    }
+    if (!keepThread) thread.clear();
     voiced = false;
     clearOutput();
     onceAnswer?.(false);
@@ -793,7 +846,7 @@
 
   /** Leave typing focus in the original app. */
   async function go(m: Mode, decided = false, trace = voiceID()) {
-    if (busy || recording || held || asking || onceAnswer || picking) return;
+    if (busy || recording || held || asking || onceAnswer || picking || savingChat) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
     const ticket = ++nextTicket;
@@ -819,12 +872,19 @@
     const speak = requestedByVoice && spoken.enabled;
     const markedRequest = !!(marks.length || regions.length);
     if (m === 'draft' && !withWindow && !regions.length && !marks.length) m = 'agent';
-    clearOutput();
-    mode = m;
+    const candidate =
+      following &&
+      (m === 'agent' || m === 'annotate') &&
+      (withWindow || markedRequest) &&
+      !changedApp
+        ? pictured
+        : null;
+    if (!candidate) clearOutput();
+    else stopReply();
+    mode = candidate ? 'annotate' : m;
     pastePermission = null;
     retryLook = null;
     note = '';
-    result = '';
     sawLine = '';
     flash = '';
     settled = false;
@@ -850,12 +910,32 @@
       if (front?.pid !== noted.pid)
         return fail('The app changed. Ask again in the original window.');
     }
-    // Remember the target at capture time, never when the AI returns.
-    const target = regions.length
-      ? regionTarget
-      : withWindow || marks.length
-        ? await captureTarget(noted.pid)
-        : null;
+    // Verify the same native window and page on both sides of capture.
+    const mismatch = candidate ? await drawingMismatch(candidate) : null;
+    if (!current()) return;
+    const scrolled = mismatch === 'drawing-scroll';
+    const previous = candidate && (!mismatch || scrolled) && !changedApp ? exchange : '';
+    if (candidate && !previous) {
+      clearOutput();
+      mode = m;
+    }
+    if (scrolled && previous) {
+      marksExpired = true;
+      hideInk();
+      const moved = await drawingMismatch(candidate, true);
+      if (!current()) return;
+      if (moved) return fail('The view changed. Check the window and ask again.');
+      shapes = [];
+      steps = [];
+      retained = 0;
+    }
+    const target = previous
+      ? candidate
+      : regions.length
+        ? regionTarget
+        : withWindow || marks.length
+          ? await captureTarget(noted.pid)
+          : null;
     if (!current()) return;
     let looks = regions.map((r) => r.id);
     let saw = regions.length
@@ -889,6 +969,36 @@
     regions = [];
     marks = [];
     targetPid = undefined;
+    if (previous && looks.length) {
+      const moved = await drawingMismatch(target);
+      if (!current()) return void forget(looks);
+      if (moved || changedApp) {
+        void forget(looks);
+        hideInk();
+        return fail('The view changed. Check the window and ask again.');
+      }
+      mode = m = 'annotate';
+    } else if (previous) {
+      clearOutput();
+      mode = m;
+    }
+    type PillAnswer = {
+      speech?: string;
+      exchange?: string;
+      followable?: boolean;
+      retained?: number;
+      text?: string;
+      error?: string;
+      note?: string;
+      editor?: string;
+      labels?: string[];
+      values?: string[];
+      options?: FormOptions;
+      annotations?: Annotation[];
+      steps?: AnnotationStep[];
+      attachment?: string;
+      reason?: string;
+    };
     if (m === 'agent') {
       const preview = await post<{ mode: Mode | Destination; names?: string[] }>(
         {
@@ -923,11 +1033,6 @@
         }
       }
     }
-    const previous =
-      m === 'annotate' && requestedByVoice && !markedRequest && !changedApp
-        ? screenThread.take(seen.pid, title)
-        : '';
-    screenThread.clear();
     if (m === 'agent' && speak && !markedRequest && !left) chat = thread.take(seen.pid, title);
     else thread.clear();
     if (m === 'agent' && !chat) {
@@ -947,24 +1052,11 @@
       }
       chat = created.chat.id;
     }
-    const answer = await post<{
-      speech?: string;
-      exchange?: string;
-      text?: string;
-      error?: string;
-      note?: string;
-      editor?: string;
-      labels?: string[];
-      values?: string[];
-      options?: FormOptions;
-      annotations?: Annotation[];
-      steps?: AnnotationStep[];
-      attachment?: string;
-      reason?: string;
-    }>(
+    const answer = await post<PillAnswer>(
       {
         chat: chat || undefined,
-        exchange: previous || undefined,
+        exchange: m === 'annotate' ? previous || undefined : undefined,
+        scrolled: marksExpired,
         spoken: speak,
         action: m,
         context: seen,
@@ -975,7 +1067,10 @@
       signal
     );
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
-    if (!current()) return releaseEditor({ id: answer?.editor });
+    if (!current()) {
+      if (answer?.exchange) void post({ action: 'forget-screen', exchange: answer.exchange });
+      return releaseEditor({ id: answer?.editor });
+    }
     if (!answer || answer.error) {
       if (answer?.reason === 'denied') {
         pastePermission = 'accessibility';
@@ -987,12 +1082,16 @@
     // A click back in the same window while waiting is normal during a voice ask.
     // Do not replay over a different app, a new tab, or a window we cannot verify.
     if (m === 'annotate' || answer.annotations?.length) {
+      if (target) {
+        target.movable = !!answer.followable;
+        target.bounds = undefined;
+      }
       pictured = target;
       drawingTrace = trace;
       if (m === 'annotate' && !answer.annotations?.length)
         voiceState(trace, 'pill', 'drawing-empty');
     }
-    if (m === 'annotate' && requestedByVoice) {
+    if (m === 'annotate' && (requestedByVoice || previous)) {
       const mismatch = await drawingMismatch(target);
       if (!current()) return;
       left = changedApp || !!mismatch;
@@ -1004,7 +1103,13 @@
       left = changedApp || front?.pid !== seen.pid || (title ? now?.trim() !== title : left);
       if (!left) settled = false;
     }
-    exchange = answer.exchange ?? '';
+    setExchange(answer.exchange, answer.followable);
+    retained = answer.retained ?? 0;
+    if (previous) {
+      spoken.forget();
+      if (left || !answer.annotations?.length) hideInk();
+      shapes = [];
+    }
     compactReply = m === 'annotate' && requestedByVoice && !!answer.text;
     markedAnswer = markedRequest;
     steps = answer.steps ?? [];
@@ -1065,8 +1170,6 @@
     }
     show();
     if (conversation) {
-      if (here && requestedByVoice && exchange && !markedRequest)
-        screenThread.remember(seen.pid, title, exchange);
       script = answer.speech?.trim() || (steps.length ? '' : result);
       if (here && steps.length && !held && !recording && (shapes.length || (speak && script))) {
         void present(speak);
@@ -1112,7 +1215,11 @@
     await shell('pill_cloak', { on: true });
     // A frame for the pill to leave the screen before the picture.
     await new Promise((r) => setTimeout(r, 60));
-    const target = regions.length ? regionTarget : await captureTarget(front?.pid);
+    const target = regions.length
+      ? regionTarget
+      : following
+        ? pictured
+        : await captureTarget(front?.pid);
     if (!current()) {
       await shell('pill_cloak', { on: false });
       return;
@@ -1377,7 +1484,7 @@
       if (!saved?.chat)
         return fail(saved?.error ?? 'I couldn’t start a chat. Your answer is still here.');
       chat = saved.chat;
-      screenThread.clear();
+      followable = false;
       if (held || recording || busy || !open) return;
     }
     if (!chat) return;
@@ -1605,7 +1712,8 @@
       void endHold(h);
       return;
     }
-    if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
+    if (held || recording || busy || picking || asking || onceAnswer || dragging || savingChat)
+      return;
     notifications = false;
     compactReply = false;
     suggestion = null;
@@ -1622,7 +1730,7 @@
     stopReply();
     if (kind === 'dictation') {
       thread.clear();
-      screenThread.clear();
+      followable = false;
     }
     dictationId = kind === 'dictation' ? id : null;
     const h: Hold = {
@@ -1882,7 +1990,7 @@
     )
       void post({ action: 'launch-miss', instruction: words }, h.trace);
     held = null;
-    reset(true);
+    if (!following) reset(true);
     voiced = true;
     text = words;
     marks = paths;
@@ -2157,7 +2265,7 @@
         void post({ action: 'memory-pressure', pressure });
       },
       ink: (visible) => {
-        if (!visible && presenting) stopReply();
+        if (!visible && ink && presenting) stopReply();
         if (visible && !ink) voiceState(drawingTrace, 'pill', 'drawing-visible');
         ink = visible;
       },
@@ -2169,6 +2277,7 @@
       },
       hide: () => {
         dragging = picking = over = false;
+        if (exchange) return close();
         cancelVoice();
         fold();
       },
@@ -2819,6 +2928,11 @@
                     {savingChat ? 'Starting chat…' : 'Continue in chat'}
                   </Button>{/if}
                 {#if compactReply}
+                  {#if following}
+                    <Button size="sm" variant="secondary" onclick={focusLine}>
+                      Ask a follow-up
+                    </Button>
+                  {/if}
                   {#if spoken.busy || presenting}
                     <Button size="sm" variant="secondary" title="Stop speaking" onclick={stopReply}>
                       Stop
@@ -2877,9 +2991,11 @@
                   ? 'Transcribing…'
                   : listening
                     ? 'Listening…'
-                    : result
-                      ? 'Ask something else'
-                      : 'What would you like Uuli to do?'}
+                    : following && (withWindow || regions.length)
+                      ? 'Ask a follow-up about this window'
+                      : result
+                        ? 'Ask something else'
+                        : 'What would you like Uuli to do?'}
               aria-label="What you want"
               class="field text-body h-9 min-w-0 flex-1 px-3"
             />
