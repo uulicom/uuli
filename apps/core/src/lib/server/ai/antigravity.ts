@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentChoice, ToolUse } from '@uuli/contract';
 import { isSandboxed, pathList, run } from '@uuli/platform';
-import type { ModelOption } from '../../chats/models.ts';
+import type { ChatMode, ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
 import { observePlan } from './plan-usage.ts';
 import { jsonEvents, parseObject } from './tools-used.ts';
@@ -342,6 +342,7 @@ export interface AgyTurn {
   pictures: { path: string }[];
   search: boolean;
   live?: LiveServer;
+  mode?: ChatMode;
   native?: NativeWork;
   schema: string | null;
   model?: string;
@@ -361,9 +362,25 @@ export interface AgyTurn {
 export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
   const { cwd, agent, signal, live, native } = t;
   const settingsPath = join(cwd, 'agy-settings.json');
-  const sessionSettings: Record<string, unknown> = {
-    agentMode: native ? 'auto' : live ? 'auto' : 'plan'
-  };
+  // Only a verified native Auto session may bypass provider prompts. In
+  // print mode agy otherwise refuses even Uuli's own guarded MCP calls.
+  if (native && (!live || t.mode !== 'auto')) {
+    throw new Error('Native Antigravity work requires Auto mode.');
+  }
+  const sessionSettings = native
+    ? { agentMode: 'auto' }
+    : {
+        agentMode: 'plan',
+        permissions: {
+          allow: live ? ['mcp(' + LIVE_SERVER + '/*)'] : [],
+          deny: [
+            'command(*)',
+            'write_file(*)',
+            ...(t.search ? [] : ['read_url(*)']),
+            'execute_url(*)'
+          ]
+        }
+      };
   writeFileSync(settingsPath, JSON.stringify(sessionSettings), { flag: 'wx', mode: 0o600 });
 
   if (live) {
@@ -415,7 +432,6 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     if (native.thread?.resume) args.push('--conversation', native.thread.resume);
   } else {
     args.push('--no-server', '--disable-slash-commands', '--sandbox');
-    if (live) args.push('--mode', 'auto', '--dangerously-skip-permissions');
   }
   const resolved = resolveAgyModel(t.model, t.effort);
   if (resolved.model) args.push('--model', resolved.model);

@@ -318,6 +318,69 @@ describe('Antigravity stream parsing and tool accounting', () => {
     assert.ok(events.some((e) => e.type === 'result'));
   });
 
+  test('sandboxed chats allow only Uuli MCP tools regardless of composer mode', async () => {
+    for (const mode of [undefined, 'ask', 'plan', 'edits', 'approve', 'auto'] as const) {
+      const cwd = join(root, 'agy-live-' + mode);
+      mkdirSync(cwd, { recursive: true });
+
+      let called = false;
+      await agyTurn(
+        {
+          agent: AGY_AGENT,
+          cwd,
+          system: 'Sys',
+          prompt: 'List tasks',
+          pictures: [],
+          search: false,
+          live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'test-token' },
+          mode,
+          schema: null,
+          ms: 5000
+        },
+        async ({ args }) => {
+          called = true;
+          assert.ok(args.includes('--sandbox'));
+          assert.ok(!args.includes('--dangerously-skip-permissions'));
+          assert.ok(!args.includes('--mode'));
+          assert.deepEqual(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')), {
+            agentMode: 'plan',
+            permissions: {
+              allow: ['mcp(uuli-local/*)'],
+              deny: ['command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)']
+            }
+          });
+          return { code: 0, stdout: '', stderr: '', timedOut: false };
+        }
+      );
+      assert.ok(called);
+    }
+  });
+
+  test('a search without live tools grants no MCP exception and keeps URL execution blocked', async () => {
+    const cwd = join(root, 'agy-search');
+    mkdirSync(cwd, { recursive: true });
+    await agyTurn(
+      {
+        agent: AGY_AGENT,
+        cwd,
+        system: 'Sys',
+        prompt: 'Search',
+        pictures: [],
+        search: true,
+        schema: null,
+        ms: 5000
+      },
+      async ({ args }) => {
+        assert.ok(!args.includes('--dangerously-skip-permissions'));
+        assert.deepEqual(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')), {
+          agentMode: 'plan',
+          permissions: { allow: [], deny: ['command(*)', 'write_file(*)', 'execute_url(*)'] }
+        });
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+      }
+    );
+  });
+
   test('passes private --add-dir MCP config in native Auto mode without writing to the worktree', async () => {
     const callDir = join(root, 'agy-native-call');
     mkdirSync(callDir, { recursive: true });
@@ -328,6 +391,7 @@ describe('Antigravity stream parsing and tool accounting', () => {
         cwd: callDir,
         system: 'Sys',
         prompt: 'Check workers',
+        mode: 'auto',
         pictures: [],
         search: false,
         live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'secret-tok' },
@@ -353,7 +417,7 @@ describe('Antigravity stream parsing and tool accounting', () => {
     );
     assert.ok(captured);
     const ran = captured as CliRun;
-    assert.ok(ran.args.includes('--mode'));
+    assert.equal(ran.args[ran.args.indexOf('--mode') + 1], 'auto');
     assert.ok(ran.args.includes('--dangerously-skip-permissions'));
     const addIdx = ran.args.indexOf('--add-dir');
     assert.ok(addIdx >= 0);
@@ -432,6 +496,7 @@ describe('callAi integration with Antigravity', () => {
     assert.ok(ran.args.includes('--sandbox'));
     assert.ok(ran.args.includes('--no-server'));
     assert.ok(ran.args.includes('--disable-slash-commands'));
+    assert.ok(!ran.args.includes('--dangerously-skip-permissions'));
     const modelIdx = ran.args.indexOf('--model');
     assert.equal(ran.args[modelIdx + 1], 'gemini-4-neon-xhigh');
     assert.ok(!ran.args.includes('--effort'), 'suffixed variant already encodes effort');
@@ -455,6 +520,8 @@ describe('callAi integration with Antigravity', () => {
     let runCwd = '';
     useCliRunner(async (run) => {
       runCwd = run.cwd;
+      assert.ok(!run.args.includes('--dangerously-skip-permissions'));
+      assert.ok(!run.args.includes('--mode'));
       const mcpPath = join(run.cwd, '.agents', 'mcp_config.json');
       mcpJson = readFileSync(mcpPath, 'utf8');
       assert.ok(!run.args.join(' ').includes('Bearer'), 'token must never appear in argv');
