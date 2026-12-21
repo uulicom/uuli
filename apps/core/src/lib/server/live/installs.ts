@@ -1,27 +1,22 @@
 import { logApproval } from '../approval-history.ts';
-// A tool installed with the user's yes: a chat's AI asks with install_tool (a manager, a package,
-// why, and `because`), and the consent gate decides: the install runs now when `because` is found in
-// what the user typed this turn, and otherwise an Install card waits for their click. Nothing here
-// reads what their words mean (docs/decisions/2026-12-09_a-change-acts-on-your-own-words-and-can-always-be-undone.md). Four managers only (Homebrew, npm, pipx or pip, uv), with fixed
-// arguments: never a script from a URL, never sudo, never a name that is not a package's name. It
-// runs outside the box, as the user, with the internet, 10 minutes at most, and ends its whole
-// process group. The registry is written in the ledger first; the install is kept with Uninstall as
-// its Undo. Uuli never installs Homebrew itself. docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md
+// Install only after a click, with fixed manager arguments. The registry is
+// recorded before the download. Uninstall stays available in the journal.
+import { memory } from '@uuli/memory';
+import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AccessChoice, BecauseSaid } from '@uuli/contract';
+import type { AccessChoice } from '@uuli/contract';
 import { findTool, pathDirs, pathList, runGrouped, unavailable } from '@uuli/platform';
 import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import { tailOf } from './box.ts';
 import { isScratchCopy } from '../homes.ts';
-import { chatConsent, whyWaiting } from './consent.ts';
 import { boxRunning } from './guard.ts';
 import { changesDir, newId } from './journal.ts';
-import { cutLine, said, waitingFor, withoutSecrets, type LiveRead } from './lines.ts';
-import type { LiveTurn } from './turn.ts';
+import { cutLine, said, withoutSecrets, type LiveRead } from './lines.ts';
+import { withPausedIdle, type LiveTurn } from './turn.ts';
 
 export type Manager = 'brew' | 'npm' | 'pipx' | 'pip' | 'uv';
 export const MANAGERS: readonly Manager[] = ['brew', 'npm', 'pipx', 'pip', 'uv'];
@@ -158,6 +153,23 @@ function isHere(m: Manager, name: string, r: RunOut): boolean {
   if (m === 'pipx' || m === 'uv') return lines.some((l) => l.startsWith(`${base} `));
   if (m === 'brew') return r.out.trim().length > 0;
   return true;
+}
+
+// Ask the manager locally. Never launch an executable supplied by the package
+// or forward a list of other tools on this Mac.
+function localVersion(item: Install, check: RunOut): string | undefined {
+  if (check.timedOut || !isHere(item.manager, item.name, check)) return;
+  const base = baseName(item.manager, item.name).toLowerCase();
+  for (const line of check.out.split('\n')) {
+    const words = line.trim().split(/\s+/);
+    const prefix = item.manager === 'npm' ? base + '@' : '';
+    const version = prefix
+      ? words.find((w) => w.toLowerCase().startsWith(prefix))?.slice(prefix.length)
+      : words[0].toLowerCase() === (item.manager === 'pip' ? 'version:' : base)
+        ? words[1]
+        : undefined;
+    if (version && /^v?\d[\w.+-]{0,63}$/.test(version)) return version;
+  }
 }
 
 /** "4.2MB" from what Homebrew prints ("123 files, 4.2MB"), "41 packages" from npm. */
@@ -378,7 +390,7 @@ export function useInstallRunner(r: Runner | null, f: Finder | null = null): voi
 /** The end of the output, for the card. */
 function cardTail(out: string): string {
   const lines = tailOf(out).replace(/\r\n?/g, '\n').split('\n');
-  let t = lines.slice(-CARD_LINES).join('\n');
+  let t = withoutSecrets(lines.slice(-CARD_LINES)).lines.join('\n');
   if (t.length > CARD_CHARS) t = t.slice(-CARD_CHARS);
   return t.trim();
 }
@@ -399,18 +411,23 @@ export function installsMissing(): string | null {
 export type Asked =
   { ok: true; item: Install; fresh: boolean } | { ok: false; message: string; missing?: true };
 
-/**
- * Records a chat's ask to install a package: an Install card under the answer, waiting for the
- * click. The same package asked again in the chat while it waits is the same card.
- */
-export async function askInstall(opts: {
+function append(item: Install) {
+  const store = load();
+  store.items.push(item);
+  save(store);
+}
+
+type Request = {
   chat: string;
   manager: Manager;
   name: string;
   cask?: boolean;
   why: string;
   now?: Date;
-}): Promise<Asked> {
+};
+
+/** Check the manager first. A live request stays off the deferred card list until approved. */
+async function prepareInstall(opts: Request): Promise<Asked> {
   const { chat, manager } = opts;
   const name = opts.name.trim();
   const cask = manager === 'brew' && opts.cask === true;
@@ -419,8 +436,8 @@ export async function askInstall(opts: {
   if (!packageShape(manager, name)) return { ok: false, message: SHAPE_REFUSED };
   const off = installsMissing();
   if (off) return { ok: false, message: off };
-  const s = load();
-  const same = s.items.find(
+  const available = await finder(PROGRAM[manager]);
+  const same = load().items.find(
     (i) =>
       i.chat === chat &&
       i.manager === manager &&
@@ -440,28 +457,28 @@ export async function askInstall(opts: {
     at: (opts.now ?? new Date()).toISOString(),
     state: 'waiting'
   };
-  if (!(await finder(PROGRAM[manager]))) {
+  if (!available) {
     item.state = 'missing';
-    s.items.push(item);
-    save(s);
+    append(item);
     return { ok: false, message: missingWords(manager), missing: true };
   }
-  s.items.push(item);
-  save(s);
   return { ok: true, item, fresh: true };
 }
 
-export type Ran = { ok: true; item: Install } | { ok: false; message: string; item?: Install };
+/** Save a deferred card for the page's one-time code. */
+export async function askInstall(opts: Request): Promise<Asked> {
+  const result = await prepareInstall(opts);
+  if (result.ok && result.fresh) append(result.item);
+  return result;
+}
 
-/**
- * Runs a waiting install, on the user's click (with the page's one-time code) or on their own words
- * this turn that the consent gate found (`installTool`). The registry is written in the ledger first; nothing runs when the row cannot be written.
- * While it runs, Uuli's own pages answer only pages that were open before (`guard.ts`), so a
- * package's install script cannot press anything in Uuli.
- */
+export type Ran =
+  { ok: true; item: Install; version?: string } | { ok: false; message: string; item?: Install };
+
+/** A card under an earlier answer still needs its own one-time code. */
 export function runInstall(
   id: string,
-  by: { click: string } | { word: string },
+  by: { click: string },
   access: Pick<AccessChoice, 'liveInstalls'> | null
 ): Promise<Ran> {
   return oneAtATime(async () => {
@@ -475,74 +492,91 @@ export function runInstall(
       };
     if (item.state !== 'waiting')
       return { ok: false, message: 'This install is not waiting any more.', item };
-    if ('click' in by) {
-      if (!item.code || hash(by.click) !== item.code)
-        return { ok: false, message: 'That Install button is out of date. Reload the chat.', item };
-    } else if (!by.word.trim())
-      return { ok: false, message: 'It waits for the user to press Install on its card.', item };
+    if (!item.code || hash(by.click) !== item.code)
+      return { ok: false, message: 'That Install button is out of date. Reload the chat.', item };
     await logApproval(item.chat, 'install', 'allowed');
-    const off = installsMissing();
-    if (off) return { ok: false, message: off, item };
-    if (!(await finder(PROGRAM[item.manager]))) {
-      update(id, (i) => ((i.state = 'missing'), delete i.code));
-      return { ok: false, message: missingWords(item.manager), item };
-    }
-    // Already there: Uuli installs nothing, and offers no Uninstall of what it did not install.
-    const here = await runner(hereArgv(item.manager, item.name, item.cask), 30_000);
-    if (isHere(item.manager, item.name, here)) {
-      const there = update(id, (i) => ((i.state = 'there'), delete i.code, (i.by = by2(by))));
-      return { ok: true, item: there ?? item };
-    }
-    update(id, (i) => ((i.state = 'running'), delete i.code, (i.by = by2(by))));
-    const gate = await openGate('install');
-    const words = MANAGER_WORDS[item.manager];
-    const ended = boxRunning();
-    const r = await recorded(
-      {
-        gate,
-        to: words.to,
-        profile: null,
-        model: null,
-        tools: false,
-        // What goes: the manager's request for one package by its name.
-        bytes: Buffer.byteLength(item.name),
-        pieces: 1
-      },
-      async () => {
-        const run = await runner(installArgv(item.manager, item.name, item.cask), INSTALL_MS);
-        return { ok: run.started && run.code === 0 && !run.timedOut, tokens: null, run };
-      }
-    ).finally(ended);
-    if (r.ledgerId === null) {
-      update(id, (i) => (i.state = 'waiting'));
-      return {
-        ok: false,
-        message: 'Uuli could not write the record of this install first, so it installed nothing.',
-        item
-      };
-    }
-    const { run } = r.out;
-    const done = update(id, (i) => {
-      i.ledger = r.ledgerId ?? undefined;
-      i.ran = {
-        code: run.code,
-        timedOut: run.timedOut,
-        seconds: Math.round(run.ms / 100) / 10,
-        out: cardTail(run.out)
-      };
-      const size = sizeFrom(i.manager, run.out);
-      if (size) i.size = size;
-      if (r.out.ok) {
-        i.state = 'installed';
-        i.installed = new Date().toISOString();
-      } else i.state = 'failed';
-    });
-    return { ok: true, item: done ?? item };
+    return installApproved(item);
   });
 }
 
-const by2 = (by: { click: string } | { word: string }): 'click' | 'word' =>
-  'click' in by ? 'click' : 'word';
+// Both card types use the same queue, package checks, ledger and Undo.
+async function installApproved(item: Install, signal?: AbortSignal): Promise<Ran> {
+  const { id } = item;
+  const cancelled = () => {
+    update(id, (i) => (i.state = 'dismissed'));
+    return { ok: false as const, message: 'The install request ended before the download.' };
+  };
+  const off = installsMissing();
+  if (off) return { ok: false, message: off, item };
+  if (!(await finder(PROGRAM[item.manager]))) {
+    update(id, (i) => ((i.state = 'missing'), delete i.code));
+    return { ok: false, message: missingWords(item.manager), item };
+  }
+  // Already there: Uuli installs nothing, and offers no Uninstall of what it did not install.
+  if (signal?.aborted) return cancelled();
+  const check = hereArgv(item.manager, item.name, item.cask);
+  const here = await runner(check, 30_000);
+  if (signal?.aborted) return cancelled();
+  if (isHere(item.manager, item.name, here)) {
+    const there = update(id, (i) => ((i.state = 'there'), delete i.code, (i.by = 'click')));
+    return { ok: true, item: there ?? item, version: localVersion(item, here) };
+  }
+  update(id, (i) => ((i.state = 'running'), delete i.code, (i.by = 'click')));
+  const gate = await openGate('install');
+  const words = MANAGER_WORDS[item.manager];
+  const ended = boxRunning();
+  const r = await recorded(
+    {
+      gate,
+      to: words.to,
+      profile: null,
+      model: null,
+      tools: false,
+      // What goes: the manager's request for one package by its name.
+      bytes: Buffer.byteLength(item.name),
+      pieces: 1
+    },
+    async () => {
+      if (signal?.aborted) return { ok: false, tokens: null, run: null };
+      const run = await runner(installArgv(item.manager, item.name, item.cask), INSTALL_MS);
+      return { ok: run.started && run.code === 0 && !run.timedOut, tokens: null, run };
+    }
+  ).finally(ended);
+  if (r.ledgerId === null) {
+    update(id, (i) => (i.state = signal ? 'failed' : 'waiting'));
+    return {
+      ok: false,
+      message: 'Uuli could not write the record of this install first, so it installed nothing.',
+      item
+    };
+  }
+  const { run } = r.out;
+  if (!run) return cancelled();
+  const done = update(id, (i) => {
+    i.ledger = r.ledgerId ?? undefined;
+    i.ran = {
+      code: run.code,
+      timedOut: run.timedOut,
+      seconds: Math.round(run.ms / 100) / 10,
+      out: cardTail(run.out)
+    };
+    const size = sizeFrom(i.manager, run.out);
+    if (size) i.size = size;
+    if (r.out.ok) {
+      i.state = 'installed';
+      i.installed = new Date().toISOString();
+    } else i.state = 'failed';
+  });
+  const verified =
+    signal && !signal.aborted && r.out.ok
+      ? await runner(check, 15_000).catch(() => undefined)
+      : undefined;
+  return {
+    ok: true,
+    item: done ?? item,
+    ...(verified && { version: localVersion(item, verified) })
+  };
+}
 
 /** Drops a waiting install: the user said not now. */
 export function dismissInstall(id: string): boolean {
@@ -630,24 +664,21 @@ export type InstallView = ReturnType<typeof installView>;
 const INSTALLS_OFF =
   'Uuli cannot install tools in this chat: "Let Uuli install tools when you say yes" is off in Settings. Tell the user which tool the job needs.';
 
-/**
- * install_tool: asks for an install. The Install card waits under the answer for their click,
- * always: an install script runs as the user, outside the box, and Uninstall cannot undo what it
- * did, so no words in the chat run one. The run-now path below is kept for a gate that someday
- * acts, and is never reached from a chat.
- */
+const requested = new WeakMap<LiveTurn, Set<string>>();
+
 export async function installTool(
   turn: LiveTurn,
   manager: Manager,
   name: string,
   why: string,
   cask: boolean,
-  call: BecauseSaid = {}
+  timeout: AbortSignal
 ): Promise<LiveRead> {
-  if (turn.closed) return said('This question has ended.');
-  const w = turn.write;
-  if (!w || !turn.tools.installs) return said(INSTALLS_OFF);
-  const asked = await askInstall({ chat: w.chat, manager, name, cask, why, now: turn.now });
+  const signal = AbortSignal.any([turn.signal, timeout]);
+  if (turn.closed || signal.aborted) return said('This question has ended.');
+  const chat = turn.write?.chat;
+  if (!chat || !turn.tools.installs) return said(INSTALLS_OFF);
+  const asked = await prepareInstall({ chat, manager, name, cask, why, now: turn.now });
   if (!asked.ok)
     return said(
       asked.missing
@@ -656,49 +687,90 @@ export async function installTool(
     );
   const { item } = asked;
   const shownCmd = commandShown(item);
-  // Never undoable for consent: Uninstall cannot take back what an install script did.
-  const v = chatConsent(turn, w.typed, {
-    kind: 'install',
-    tool: 'install_tool',
-    undoable: false,
-    ...(call.because !== undefined ? { because: call.because } : {}),
-    ...(call.said ? { said: call.said } : {})
+  const seen = requested.get(turn) ?? new Set<string>();
+  if (seen.has(shownCmd) || item.state === 'running')
+    return said('This install was already requested. Do not request it again in this turn.');
+  seen.add(shownCmd);
+  requested.set(turn, seen);
+  const r = await withPausedIdle(turn, async (): Promise<Ran> => {
+    const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+    try {
+      const words = MANAGER_WORDS[manager];
+      const yes = await askLocal(
+        call,
+        {
+          install: true,
+          title: `Install ${item.name} with ${words.name}?`,
+          detail:
+            'This runs on your Mac with your access and an internet connection. Uninstall removes the package but cannot undo everything its scripts do.'
+        },
+        { Command: shownCmd, From: words.from, Why: item.why },
+        signal
+      );
+      if (yes === null || signal.aborted)
+        return {
+          ok: false,
+          message:
+            'Install approval expired or was cancelled. Nothing ran. Do not ask again this turn.'
+        };
+      if (!yes) {
+        if (!asked.fresh) dismissInstall(item.id);
+        return {
+          ok: false,
+          message: 'The user declined the install. Nothing ran. Do not ask again this turn.'
+        };
+      }
+    } finally {
+      closePermitCall(call);
+    }
+    return oneAtATime(async (): Promise<Ran> => {
+      const access = await (await memory()).getSetting<AccessChoice>('access');
+      if (signal.aborted) return { ok: false, message: 'The install request ended.' };
+      if (!access?.liveReads || !access.liveWrites || !installsOn(access))
+        return { ok: false, message: 'Install access was turned off. Nothing ran.' };
+      // A previous deferred card may have been resolved while this request waited.
+      if (!asked.fresh && getInstall(item.id)?.state !== 'waiting')
+        return { ok: false, message: 'That install was already answered. Check its status.' };
+      if (asked.fresh) append({ ...item, state: 'running', by: 'click' });
+      else update(item.id, (i) => ((i.state = 'running'), delete i.code, (i.by = 'click')));
+      return installApproved(item, signal);
+    });
   });
-  if (v.act !== 'act' || !v.because)
-    return waitingFor(
-      `The Install card for ${item.name} (${shownCmd}) is under your answer. Nothing is installed until the user presses Install there. ${whyWaiting(v)} Say which tool the job needs and why, in one sentence, and that the card is there.`
-    );
-  const r = await runInstall(item.id, { word: v.because }, turn.access);
-  if (!r.ok) return said(r.message);
+  if (!r.ok) return { ...said(r.message), refused: true };
   const done = r.item;
-  if (done.state === 'there')
-    return said(`${done.name} is on this Mac already, so Uuli installed nothing.`);
+  const already = done.state === 'there';
+  const installed = done.state === 'installed';
   const ran = done.ran;
   const ended = !ran
     ? 'did not run'
     : ran.timedOut
       ? `stopped after ${ran.seconds} s, its time limit`
       : `ended with exit code ${ran.code ?? 'none'} after ${ran.seconds} s`;
-  const { lines: out, held } = withoutSecrets((ran?.out ?? '').split('\n'));
-  const result =
-    done.state === 'installed'
-      ? `Installed ${done.name}${done.size ? ` (${done.size})` : ''}, as the user asked. The card under the answer has Uninstall.`
+  const version = r.version ? ' ' + r.version : '';
+  const result = already
+    ? `${done.name}${version} is on this Mac already. Uuli installed nothing.`
+    : installed
+      ? `Installed ${done.name}${version}${done.size ? ` (${done.size})` : ''}. The card under the answer has Uninstall.`
       : `${done.name} did not install.`;
   return {
-    heading: 'Installed just now, on this Mac',
+    ...(installed || already ? {} : { failed: true }),
+    heading: 'Install result on this Mac',
     lines: [
       {
         cite: `install:${cutLine(done.name, 80)}`,
         text: '',
-        label: `${shownCmd}, run just now`,
+        label: already ? done.name : `${shownCmd}, run just now`,
         passage: {
-          passage: [out.join('\n').trim() || '(it printed nothing)', '', result].join('\n'),
-          head: `Install · ${shownCmd} · ${ended}`,
+          passage: already ? result : [result, '', ran?.out || '(it printed nothing)'].join('\n'),
+          head: already ? 'Already installed' : `Install · ${shownCmd} · ${ended}`,
           mine: false,
           file: true
         }
       }
     ],
-    notes: held ? [`${held} lines that looked like a key or password were left out.`] : []
+    notes:
+      installed || already
+        ? ['Continue the task now, including any requested version check.']
+        : ['Installation failed. Report the error and do not repeat the install.']
   };
 }

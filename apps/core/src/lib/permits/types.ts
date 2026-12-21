@@ -74,6 +74,7 @@ export interface PermitAsk {
     folderSettings?: true;
     setupPreview?: { save?: boolean };
     commit?: true;
+    install?: true;
     command?: true;
     skills?: true;
     navigation?: true;
