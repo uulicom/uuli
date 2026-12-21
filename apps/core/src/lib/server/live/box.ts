@@ -505,6 +505,13 @@ export interface BoxResult {
   why?: string;
 }
 
+// A retained tail can start halfway through a credential. Never mask a partial capture.
+export function connectedOutput(run: Pick<BoxResult, 'out' | 'printed'>, values: string[]) {
+  return run.printed === run.out.length && run.printed <= OUT_CHARS
+    ? filteredOutput(run.out, values)
+    : '(long output withheld)';
+}
+
 /** The last `OUT_LINES` lines and `OUT_CHARS` characters of `text`. */
 export function tailOf(text: string): string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -758,9 +765,7 @@ export async function runBoxed(opts: {
       out: preview
         ? ''
         : opts.connected
-          ? r.printed === r.out.length && r.printed <= OUT_CHARS
-            ? filteredOutput(r.out, connectedValues)
-            : '(long output withheld)'
+          ? connectedOutput(r, connectedValues)
           : tailOf(r.out + note),
       printed: r.printed
     };

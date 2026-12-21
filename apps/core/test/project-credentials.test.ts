@@ -448,6 +448,29 @@ test('an approved service request is recorded first, rejects redirects and withh
     syncBuiltinESMExports();
   }
 });
+test('connected output keeps results and errors but never exposes injected values or partial captures', async () => {
+  const { connectedOutput, OUT_CHARS } = await import('../src/lib/server/live/box.ts');
+  const values = ['orchard' + '/sample', 'east'];
+  const read = (out: string, printed = out.length) => connectedOutput({ out, printed }, values);
+  const result = read(
+    JSON.stringify({
+      project: 'meadow',
+      region: values[1],
+      note: encodeURIComponent(values[0]),
+      apiToken: 'hidden'
+    })
+  );
+  assert.deepEqual(JSON.parse(result), {
+    project: 'meadow',
+    region: '[private]',
+    note: '[private]'
+  });
+  assert.equal(read('missing project ' + values[0]), 'missing project [private]');
+  assert.equal(read('sample', 14), '(long output withheld)');
+  assert.equal(read('x'.repeat(OUT_CHARS + 1)), '(long output withheld)');
+  assert.equal(connectedOutput({ out: 'sample', printed: 6 }, []), '[private]');
+});
+
 test('the Mac approval names the exact tool, arguments and credential and cannot be remembered', async () => {
   const chat = (await createChat({})).id;
   const credential = {
@@ -463,6 +486,7 @@ test('the Mac approval names the exact tool, arguments and credential and cannot
   const card = permitAsks()[0];
   assert.ok(card.local?.macCommand);
   assert.ok(card.fields.some((f) => f.value === command));
+  assert.ok(card.fields.some((f) => f.value.includes('filtered output')));
   assert.ok(
     card.fields.some((f) => f.value.includes('Work') && f.value.includes(credential.variable))
   );
