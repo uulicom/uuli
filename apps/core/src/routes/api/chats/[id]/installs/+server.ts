@@ -3,7 +3,7 @@ import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
-import { getChat } from '#lib/server/chats.ts';
+import { continueTurn, getChat } from '#lib/server/chats.ts';
 import {
   dismissInstall,
   getInstall,
@@ -43,6 +43,17 @@ export async function POST({ params, request }) {
       return json({ ok: false, message: 'Press Install on the card.' });
     const access = await (await memory()).getSetting<AccessChoice>('access');
     const r = await runInstall(id, { click: body.code }, access);
+    if (
+      r.ok &&
+      body.continue === true &&
+      item.message &&
+      ['installed', 'there'].includes(r.item.state)
+    )
+      await continueTurn(
+        params.id,
+        item.message,
+        'The requested tool is installed. Check its version if needed.'
+      );
     return json(
       r.ok ? { ok: true, install: installView(r.item) } : { ok: false, message: r.message }
     );

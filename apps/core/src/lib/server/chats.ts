@@ -313,6 +313,8 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  /** A grant is anchored to an existing answer. Keep it and its request in history. */
+  continuation?: true;
   target: ChatTarget;
   attachments?: ChatAttachment[];
   signal?: AbortSignal;
@@ -607,30 +609,13 @@ export function wentWrong(noted: readonly string[], did: readonly string[]): str
  * while the chat is answering.
  */
 export async function tryAgain(id: string, answer: string): Promise<Said | null | 'busy'> {
-  return answerAgain(id, answer, false);
-}
-
-/**
- * The chat's last answer, answered again after the user let Uuli read a folder its turn could not
- * open (`answerReadAsk`): the answer stays, a new one follows it, and nothing its turn noted is
- * kept twice. Null when `answer` is not the chat's last line; 'busy' while the chat is answering.
- */
-export async function askAgain(id: string, answer: string): Promise<Said | null | 'busy'> {
-  return answerAgain(id, answer, true);
-}
-
-async function answerAgain(
-  id: string,
-  answer: string,
-  keepAnswer: boolean
-): Promise<Said | null | 'busy'> {
   if (live.has(id)) return 'busy';
   const found = await getChat(id);
   if (!found) return null;
   const { chat, messages } = found;
   const last = messages.at(-1);
   if (!last || last.id !== answer || last.role !== 'uuli') return null;
-  if ((!keepAnswer && !last.failed) || last.trail?.attachments || last.trail?.reviewed) return null;
+  if (!last.failed || last.trail?.attachments || last.trail?.reviewed) return null;
   // The lines it answered: the user's, back to the answer before it.
   const lines: ChatMessage[] = [];
   for (const m of messages.slice(0, -1).reverse()) {
@@ -640,7 +625,7 @@ async function answerAgain(
   if (!lines.length) return null;
   const target = await chatTarget(id);
   const db = (await memory()).db;
-  if (!keepAnswer) {
+  {
     // On retry the failed answer goes away. Move its checkpoint to the
     // request atomically so that even another retry cannot restore old history.
     const removed = await db.transaction(async (tx) => {
@@ -658,8 +643,7 @@ async function answerAgain(
     });
     if (!removed) return null;
   }
-  // An answer that stays already kept what its turn noted: none of it is kept again.
-  const keptOnce = new Set(lines.filter((m) => keepAnswer || m.noted?.length).map((m) => m.id));
+  const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
   return new Promise((done) => {
     const asking: Waiting[] = lines.map((m, i) => ({
       diagnosticScope: scope(),
@@ -679,6 +663,65 @@ async function answerAgain(
     });
     void answerTurns(id, chat.context);
   });
+}
+
+// Only server-authored outcomes belong here. Never use a URL, command output,
+// user-entered value or the original request as the new instruction.
+export function continuationPrompt(update: string) {
+  return (
+    'Uuli update: ' +
+    update +
+    ' Continue the pending user request from this conversation. Check prior results and do not repeat completed actions. If the request is unclear or an outcome is uncertain, ask before acting.'
+  );
+}
+
+// Claim the latest answer under the same insert lock used by say(). A new
+// user message can queue as soon as the live turn exists, not after it ends.
+export async function continueTurn(id: string, answer: string, update: string): Promise<boolean> {
+  if (!answer || !update || live.has(id) || inserts.has(id)) return false;
+  const lock = Promise.withResolvers<void>();
+  inserts.set(id, lock.promise);
+  try {
+    const target = await chatTarget(id);
+    const found = await getChat(id);
+    const last = found?.messages.at(-1);
+    if (
+      !found ||
+      found.chat.archived_at ||
+      last?.id !== answer ||
+      last.role !== 'uuli' ||
+      last.failed ||
+      last.trail?.stopped ||
+      !found.messages.some((m) => m.role === 'you') ||
+      live.has(id)
+    )
+      return false;
+    live.set(id, {
+      asking: [
+        {
+          continuation: true,
+          target,
+          line: answer,
+          text: continuationPrompt(update),
+          diagnosticScope: scope(),
+          done: () => {}
+        }
+      ],
+      queued: [],
+      stop: null,
+      progress: null,
+      watching: new Set(),
+      keptOnce: new Set([answer])
+    });
+    void answerTurns(id, found.chat.context);
+    return true;
+  } catch {
+    // A completed grant must not be reported as failed if the chat closed.
+    return false;
+  } finally {
+    lock.resolve();
+    if (inserts.get(id) === lock.promise) inserts.delete(id);
+  }
 }
 
 /**
@@ -822,7 +865,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
-        const asking = new Set(l.asking.map((w) => w.line));
+        const asking = new Set(l.asking.filter((w) => !w.continuation).map((w) => w.line));
         const waitingLines = new Set(l.queued.map((w) => w.line));
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const summaries = new Map<string, Compaction>();

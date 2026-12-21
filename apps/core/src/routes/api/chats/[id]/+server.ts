@@ -26,7 +26,7 @@ import {
   takeBackReaction,
   tryAgain,
   answerReadAsk,
-  askAgain,
+  continueTurn,
   waiting,
   type Said
 } from '#lib/server/chats.ts';
@@ -180,7 +180,7 @@ export async function POST({ params, request }) {
     unnote?: { line?: string; id?: string };
     moveToo?: { line?: string; id?: string; pages?: unknown };
     again?: string;
-    readFolder?: { answer?: unknown; path?: unknown; yes?: unknown };
+    readFolder?: { answer?: unknown; path?: unknown; yes?: unknown; continue?: unknown };
     titlePrivate?: unknown;
     rename?: unknown;
   };
@@ -262,10 +262,10 @@ export async function POST({ params, request }) {
     if (done.ok)
       await logApproval(params.id, 'read-folder', yes ? 'allowed' : 'declined', 'always');
     if (!done.ok || !done.again) return json(done);
-    const said = await askAgain(params.id, answer);
-    // Busy or moved on: the folder is added, and the next question reads it.
-    if (!said || said === 'busy') return json({ ok: true, again: false });
-    return json({ ok: true, again: true, ...withAnswerSets(params.id, said) });
+    const again =
+      body.readFolder.continue === true &&
+      (await continueTurn(params.id, answer, 'The user granted access to the requested folder.'));
+    return json({ ok: true, again });
   }
   if (body.rename !== undefined) {
     try {
