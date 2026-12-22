@@ -199,6 +199,8 @@
   );
   /** The chats a folder shows: the ones in it that are not archived. */
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
+  // Folder deletion also includes empty chats hidden from the sidebar.
+  const affected = (id: string) => chats.list.filter((c) => c.folder_id === id && !c.archived_at);
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
     const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
@@ -869,34 +871,34 @@
   const work = $derived.by(() => {
     if (!ask) return null;
     if (ask.kind === 'chats') return deletionWork(ask.ids);
-    return ask.withChats ? deletionWork(inside(ask.id).map((c) => c.id)) : null;
+    return ask.withChats ? deletionWork(affected(ask.id).map((c) => c.id)) : null;
   });
   const asked = $derived.by(() => {
     const a = ask;
     if (!a) return null;
     if (a.kind === 'folder') {
       const name = folders.list.find((f) => f.id === a.id)?.name ?? 'this folder';
-      const n = inside(a.id).length;
+      const n = affected(a.id).length;
       const children = folders.list.some((f) => f.parent_id === a.id)
         ? ['Subfolders and their chats stay together at the top level.']
         : [];
       return a.withChats && n
         ? {
-            title: `Delete the folder ${name} and its ${chatsWord(n)}? This cannot be undone.`,
+            title: `Delete the folder ${name} and its ${chatsWord(n)}?`,
             confirm: `Delete folder and ${chatsWord(n)}`,
             notes: [
               ...children,
-              `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}.`
+              `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}. This can’t be undone.`
             ],
             n
           }
         : {
-            title: `Delete the folder ${name}? No chats will be deleted.`,
+            title: `Delete the folder ${name}?`,
             confirm: 'Delete folder',
             notes: [
               ...children,
               n
-                ? `Its ${chatsWord(n)} ${n === 1 ? 'goes' : 'go'} back to your chats.`
+                ? `Only the folder will be deleted. Its ${chatsWord(n)} will move to the top of your chat list (no folder).`
                 : 'It has no chats in it.'
             ],
             n
@@ -1612,6 +1614,7 @@
         <input type="checkbox" class={BOX} bind:checked={ask.withChats} />
         Also delete its {chatsWord(asked.n)}
       </label>
+      <p class="text-small text-content-muted">Archived chats stay in Archive.</p>
     {/if}
     {#if work}<DeleteWork {work} />{/if}
   </Confirm>

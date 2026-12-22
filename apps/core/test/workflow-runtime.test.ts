@@ -44,23 +44,27 @@ function session(chat: string, folder: string) {
   return { ok: true, session: s };
 }
 
+let idleBuilder: string | undefined;
 const previews = await import('../src/lib/server/live/dev-server.ts');
 mock.module('../src/lib/server/live/dev-server.ts', {
   exports: {
     ...previews,
     previewRows: () =>
-      [...paths.keys()].flatMap((chat) => [
-        { session: chat, chat, port: 4602, ready: true, service: 'Ready', launchUrl: '/fixture' },
-        { session: chat, chat, port: 4603, ready: false },
-        { session: 'expired', chat, port: 4604, ready: true },
-        { session: chat, chat, port: 4605, ready: true, launchUrl: 'https://outside.example' }
-      ])
+      [...paths.keys()]
+        .filter((chat) => chat !== idleBuilder)
+        .flatMap((chat) => [
+          { session: chat, chat, port: 4602, ready: true, service: 'Ready', launchUrl: '/fixture' },
+          { session: chat, chat, port: 4603, ready: false },
+          { session: 'expired', chat, port: 4604, ready: true },
+          { session: chat, chat, port: 4605, ready: true, launchUrl: 'https://outside.example' }
+        ])
   }
 });
 mock.module('../src/lib/server/live/session.ts', {
   exports: {
     ...sessions,
     sessionOf: (id: string) => paths.get(id),
+    stopSession: (id: string) => paths.delete(id),
     startSession: session
   }
 });
@@ -116,6 +120,10 @@ mock.module('../src/lib/server/chats.ts', {
         cli: task.task.target.cli,
         folder: paths.get(id)?.folder ?? 'none'
       });
+      if (usage.stageId === 'build' && !idleBuilder) {
+        idleBuilder = id;
+        await mem.setSetting('chat-worktree:' + id, paths.get(id)!.worktree);
+      }
       if (usage.stageId === 'review') task.report = { outcome: 'completed', findings: [] };
       await queue.promise;
       return { reply: { text: 'Test result', failed: false } };
@@ -222,6 +230,12 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
   }
   await until(async () => queueIdle());
   assert.equal(calls.length, 15);
+  assert.ok(idleBuilder);
+  assert.ok(!paths.has(idleBuilder), 'the previous stage released its session after the receipt');
+  assert.ok(
+    builds.some((b) => paths.has(b.folder.slice('fixture/'.length))),
+    'a live preview keeps its session'
+  );
   assert.equal(
     (await mem.db.query("select id from chat_messages where text='Summary fixture'")).rows.length,
     5

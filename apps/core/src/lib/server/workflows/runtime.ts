@@ -21,7 +21,7 @@ import { startSummaries, summariesIdle } from './summary.ts';
 import { providerHealth } from '../ai/health.ts';
 import { planUsage } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
-import { sessionOf, startSession, setPreset } from '../live/session.ts';
+import { sessionOf, startSession, setPreset, stopSession } from '../live/session.ts';
 import { beginWork, preferredBase, linked, workflowChanges } from '../live/worktree.ts';
 import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
@@ -628,6 +628,27 @@ async function execute(worker: Worker) {
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
     else await settle(mem.db, task, result, state);
+    const next = run.stages[run.current_stage_index + 1]?.workspace;
+    if (
+      state === 'completed' &&
+      session?.worktree &&
+      next?.mode === 'shared_worktree' &&
+      (!next.fromStageId || next.fromStageId === stage.id)
+    ) {
+      // The next stage reads the saved checkout. Do not interrupt a live preview.
+      const { previewRows } = await import('../live/dev-server.ts');
+      // settle can pause a reported completion when blockers remain.
+      const done = await mem.db.query(
+        "select 1 from workflow_tasks where id=$1 and status='completed'",
+        [task.id]
+      );
+      if (
+        done.rows.length &&
+        sessionOf(id)?.id === session.id &&
+        !previewRows().some((row) => row.session === session.id)
+      )
+        stopSession(id);
+    }
   } catch {
     // Only requeue once say has released the chat. Keep the same task, child and checkout.
     if (

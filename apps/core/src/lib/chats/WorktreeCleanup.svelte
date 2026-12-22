@@ -1,11 +1,22 @@
 <script lang="ts">
   import Confirm from '#lib/ui/Confirm.svelte';
-  import { cleanup, cancelCleanup, confirmCleanup } from './cleanup.svelte.ts';
+  import Icon from '#lib/ui/Icon.svelte';
+  import {
+    cleanup,
+    cancelCleanup,
+    confirmCleanup,
+    setAllChoice,
+    type Choice
+  } from './cleanup.svelte.ts';
   import { chats } from './store.svelte.ts';
   const review = $derived(cleanup.review);
-  const permanent = $derived(review?.trees.filter((t) => t.choice === 'permanent').length ?? 0);
-  const trash = $derived(review?.trees.filter((t) => t.choice === 'trash').length ?? 0);
+  const available = $derived(review?.trees.filter((t) => !('reason' in t)) ?? []);
+  const permanent = $derived(available.filter((t) => t.choice === 'permanent').length);
+  const trash = $derived(available.filter((t) => t.choice === 'trash').length);
   const removing = $derived(trash + permanent > 0);
+  const all = $derived(
+    available.every((t) => t.choice === available[0]?.choice) ? available[0]?.choice : undefined
+  );
   const options = [
     ['keep', 'Keep'],
     ['trash', 'Move to Trash'],
@@ -13,9 +24,32 @@
   ] as const;
 </script>
 
+{#snippet choices(value: Choice | undefined, pick: (choice: Choice) => void)}
+  <div
+    class="bg-surface-window border-border-subtle grid grid-cols-[1fr_1.5fr_2.1fr] gap-1 rounded-10 border p-1 max-[360px]:grid-cols-1"
+  >
+    {#each options as [choice, label]}
+      <button
+        type="button"
+        aria-pressed={choice === value}
+        class="pressable text-small min-h-8 rounded-6 px-1 py-1 font-medium {value === choice
+          ? choice === 'permanent'
+            ? 'bg-status-danger-surface text-status-danger-label ring-status-danger-label/40 ring-1 ring-inset'
+            : 'bg-accent-surface text-accent-label ring-accent/40 ring-1 ring-inset'
+          : 'hover:bg-surface-card-hover text-content-secondary hover:text-content-primary'}"
+        onclick={() => pick(choice)}
+      >
+        {label}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 {#if review}
   <Confirm
-    title={review.action === 'Archive' ? 'Archive chats' : 'Delete chats'}
+    wide
+    scrollBody
+    title={review.action + ' ' + review.count + (review.count === 1 ? ' chat?' : ' chats?')}
     confirm={permanent
       ? review.action === 'Archive'
         ? 'Archive and delete files'
@@ -28,58 +62,91 @@
     oncancel={cancelCleanup}
     onconfirm={confirmCleanup}
   >
-    <p>Choose what to do with the worktrees. Git keeps your branches and commits.</p>
-    <div class="flex max-h-[45vh] flex-col gap-3 overflow-y-auto py-1">
-      {#each review.trees as tree (tree.chat + ':' + tree.name)}
+    <p>
+      {review.trees.length === 1
+        ? 'Review 1 worktree.'
+        : 'Review ' + review.trees.length + ' worktrees.'}
+      {#if !review.trees.some((t) => t.orphan)}Git keeps branches and commits.{/if}
+    </p>
+    {#if available.length >= 2}
+      <fieldset class="mt-2 min-w-0 shrink-0" disabled={cleanup.busy}>
+        <legend class="text-content-primary text-small mb-1.5 font-semibold">
+          Set all {#if available.length < review.trees.length}<span
+              class="text-content-muted font-normal"
+            >
+              · {available.length} available
+            </span>{/if}
+        </legend>
+        {@render choices(all, setAllChoice)}
+      </fieldset>
+    {/if}
+    <div
+      class="mt-1 max-h-[min(56vh,34rem)] min-h-24 overflow-y-auto overscroll-contain border-y border-border-subtle divide-y divide-border-subtle"
+    >
+      {#each review.trees as tree (tree.name)}
+        {@const title = chats.list.find((c) => c.id === tree.chat)?.title || 'New chat'}
         <fieldset
-          class="bg-surface-page border-border-subtle flex min-w-0 flex-col gap-2 rounded-12 border p-3"
+          class="flex min-w-0 flex-col gap-1.5 py-3"
           disabled={cleanup.busy}
           aria-label={tree.name}
         >
-          <p class="text-content-primary truncate font-semibold">
-            {chats.list.find((c) => c.id === tree.chat)?.title || 'New chat'}
+          <div class="flex items-center gap-2">
+            <Icon
+              name={'reason' in tree ? 'lock' : 'branch'}
+              size={16}
+              class="text-content-muted shrink-0"
+            />
+            <span class="text-content-primary truncate font-semibold" {title}>{title}</span>
+            {#if 'reason' in tree}
+              <span class="ms-auto text-small text-content-muted">Keeping</span>
+            {:else if tree.dirty}
+              <span
+                class="ms-auto text-small text-status-caution-label shrink-0 font-medium max-[430px]:max-w-32 max-[430px]:text-end"
+              >
+                {tree.orphan ? 'Project missing' : 'Uncommitted changes'}
+              </span>
+            {/if}
+          </div>
+          <p class="text-small text-content-muted font-mono wrap-anywhere">
+            ~/Uuli Worktrees/<wbr />{tree.name}
           </p>
-          <p class="text-small font-mono break-words">~/Uuli Worktrees/<wbr />{tree.name}</p>
-          {#if 'reason' in tree}
-            <p>Keeping this worktree. {tree.reason}</p>
-          {:else}
-            <p class:text-status-caution-label={tree.dirty}>
-              {tree.dirty ? 'Uncommitted changes' : 'No pending Git changes'}{tree.active
-                ? ' · Active session'
-                : ''}
+          {#if tree.chats.length > 1 || tree.active}
+            <p class="text-small text-content-muted">
+              {[
+                tree.chats.length > 1 ? 'Shared by ' + tree.chats.length + ' selected chats' : '',
+                tree.active ? 'Active session' : ''
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
-            <div class="border-border-subtle flex gap-1 rounded-8 border p-1 max-[445px]:flex-col">
-              {#each options as [value, label]}
-                <button
-                  type="button"
-                  aria-pressed={tree.choice === value}
-                  class="text-small flex-1 whitespace-nowrap rounded-6 px-2 py-1.5 font-medium {tree.choice ===
-                  value
-                    ? value === 'permanent'
-                      ? 'bg-status-danger-surface text-status-danger-label ring-status-danger-label/40 ring-1 ring-inset'
-                      : 'bg-accent-surface text-accent-label ring-accent/40 ring-1 ring-inset'
-                    : 'hover:bg-surface-card'}"
-                  onclick={() => (tree.choice = value)}
-                >
-                  {label}
-                </button>
-              {/each}
-            </div>
+          {/if}
+          {#if 'reason' in tree}
+            <p class="text-small">{tree.reason}</p>
+          {:else}
+            {#if tree.orphan}<p class="text-small">
+                The original repository is missing. These files may be your only copy.
+              </p>{/if}
+            {@render choices(tree.choice, (choice) => (tree.choice = choice))}
           {/if}
         </fieldset>
       {/each}
     </div>
-    {#if removing}
-      <p class:text-status-danger-label={permanent > 0}>
-        {trash && permanent
-          ? trash + ' to Trash, ' + permanent + ' to delete permanently. '
-          : ''}Cleanup includes ignored files and uncommitted edits. {permanent
-          ? 'Permanent deletion can’t be undone.'
-          : review.action === 'Archive'
-            ? 'Undo Archive won’t restore files.'
-            : ''}
-      </p>
-    {/if}
+    <div aria-live="polite" class="text-small shrink-0 min-h-10">
+      {#if removing}
+        <p class:text-status-danger-label={permanent > 0}>
+          {[trash ? trash + ' to Trash' : '', permanent ? permanent + ' to delete permanently' : '']
+            .filter(Boolean)
+            .join(', ')}. Includes ignored files and uncommitted edits.
+          {permanent
+            ? 'Permanent deletion can’t be undone.'
+            : review.action === 'Archive'
+              ? 'Undo Archive won’t restore files.'
+              : ''}
+        </p>
+      {:else}
+        <p>All worktree files will stay on this Mac.</p>
+      {/if}
+    </div>
     {#if review.completed && cleanup.error}<p>
         Already cleaned up {review.completed}
         {review.completed === 1 ? 'worktree' : 'worktrees'}. Cancel keeps the remaining folders.

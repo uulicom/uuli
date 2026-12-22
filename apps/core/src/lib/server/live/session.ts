@@ -106,26 +106,53 @@ export function recentTrees(chats: Set<string>) {
 }
 
 export type Checkout = { chat: string; folder: string; id: string | null; worktree?: Worktree };
-export function sharedCheckout(s: Checkout) {
+// A missing repository invalidates sessionOf, but its grant must still be revoked.
+export function checkoutLocks(folder: string, chats: ReadonlySet<string>) {
+  return all()
+    .filter(
+      (s) =>
+        chats.has(s.chat) &&
+        s.folder === folder &&
+        s.worktree?.folder === folder &&
+        live(s, Date.now())
+    )
+    .map(({ chat, id }) => ({ chat, id }))
+    .sort((a, b) => a.chat.localeCompare(b.chat));
+}
+
+export function sharedCheckout(s: Checkout, ignoreChats?: ReadonlySet<string>) {
   return all().some(
     (other) =>
       other.id !== s.id &&
+      !(
+        ignoreChats?.has(other.chat) &&
+        other.folder === s.folder &&
+        other.worktree?.folder === s.folder
+      ) &&
       live(other, Date.now()) &&
       (insideCheckout(s.folder, other.folder) ||
         (other.worktree && insideCheckout(s.folder, other.worktree.source)))
   );
 }
-export function reserveCheckout(s: Checkout) {
-  if (closing.has(s.chat) || (s.id !== null && sessionOf(s.chat)?.id !== s.id) || sharedCheckout(s))
+export function reserveCheckout(s: Checkout, ignoreChats?: ReadonlySet<string>) {
+  const chats = new Set([s.chat, ...(ignoreChats ?? [])]);
+  if (
+    [...chats].some((chat) => closing.has(chat)) ||
+    [...closing.values()].includes(s.folder) ||
+    (s.id !== null && sessionOf(s.chat)?.id !== s.id) ||
+    sharedCheckout(s, ignoreChats)
+  )
     return null;
-  closing.set(s.chat, s.folder);
-  return () => closing.delete(s.chat);
+  for (const chat of chats) closing.set(chat, s.folder);
+  return () => {
+    for (const chat of chats) closing.delete(chat);
+  };
 }
 
 /** The chat's work session now, or null. */
 export function sessionOf(chat: string, now = Date.now()): Session | null {
-  if (closing.has(chat)) return null;
   const session = all().find((s) => s.chat === chat && live(s, now));
+  if (session && closing.get(chat) === session.folder) return null;
   if (session?.worktree && session.preset?.native) {
     // Only the active native session follows branch switches. Keep the saved
     // worktree and its cleanup authority bound to the branch Uuli created.

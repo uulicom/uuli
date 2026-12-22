@@ -2,6 +2,7 @@
 // docs/decisions/2026-12-17_isolated-worktrees.md
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { readdir, lstat, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -18,7 +19,8 @@ import {
   sharedCheckout,
   sessionOf,
   startSession,
-  stopSession,
+  stopSessions,
+  checkoutLocks,
   recentTrees,
   purposeOf,
   type Checkout
@@ -727,17 +729,34 @@ export async function mergedTrees(
   return result;
 }
 
+// Keep individual links for Settings and group only the selected chats for cleanup.
+async function cleanupGroups(ids: string[]) {
+  const groups = new Map<string, Checkout[]>();
+  for (const c of await chatCheckouts(ids)) {
+    const group = groups.get(c.folder) ?? [];
+    group.push(c);
+    groups.set(c.folder, group);
+  }
+  return [...groups.values()].map((group) => group.sort((a, b) => a.chat.localeCompare(b.chat)));
+}
+
+function selected(group: Checkout[]) {
+  return new Set(group.map((c) => c.chat));
+}
+
 export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
   const rows = [];
-  for (const target of await chatCheckouts(ids)) {
+  for (const group of await cleanupGroups(ids)) {
+    const target = group[0];
     const review =
-      busy(target.chat) || commandsRunning(target.folder) || starting.has(target.chat)
+      group.some((c) => busy(c.chat) || starting.has(c.chat)) || commandsRunning(target.folder)
         ? { reason: inUse }
-        : await reviewRemoval(target);
+        : await reviewRemoval(target, group);
     rows.push({
       chat: target.chat,
+      chats: [...selected(group)],
       name: basename(target.folder),
-      active: target.id !== null,
+      active: checkoutLocks(target.folder, selected(group)).length > 0,
       ...review
     });
   }
@@ -745,31 +764,67 @@ export async function reviewChatTrees(ids: string[], busy: (chat: string) => boo
 }
 
 export async function cleanChatTree(
-  chat: string,
+  chats: string[] | string,
   name: string,
   mode: 'trash' | 'permanent',
   token: string,
-  busy: () => boolean,
+  busy: (chat: string) => boolean,
   trash = trashFiles
 ) {
-  const target = (await chatCheckouts([chat])).find((s) => basename(s.folder) === name);
-  if (!target) return failure(unsafe);
-  const result = await removeWorktree(target, mode, token, busy, trash);
-  return { ...result, session: target.id };
+  const ids = typeof chats === 'string' ? [chats] : chats;
+  const group = (await cleanupGroups(ids)).find((g) => basename(g[0].folder) === name);
+  if (!group || group.length !== ids.length) return failure(unsafe);
+  const target = group[0];
+  const sessions = checkoutLocks(target.folder, selected(group));
+  const result = await removeWorktree(target, mode, token, () => ids.some(busy), trash, group);
+  return { ...result, sessions };
 }
 
-function removable(session: Checkout, tree: Worktree) {
-  const reg = registration(tree);
+const shared =
+  'Still active in another open chat. End its work session or include that chat in cleanup.';
+const workflow = 'Finish or stop the running workflow before cleaning up this worktree.';
+
+function orphaned(tree: Worktree) {
+  // ENOENT only. An inaccessible repository or a changed Git link is not an orphan.
+  if (
+    !readHome() ||
+    dirname(tree.folder) !== location() ||
+    !directory(tree.folder) ||
+    lstatSync(tree.source, { throwIfNoEntry: false }) ||
+    lstatSync(tree.common, { throwIfNoEntry: false })
+  )
+    return false;
+  const marker = join(tree.folder, '.git');
+  const info = lstatSync(marker);
   return (
-    (session.id === null || sessionOf(session.chat)?.id === session.id) &&
-    session.folder === tree.folder &&
-    tree.source !== tree.folder &&
-    tree.branch === 'uuli/' + basename(tree.folder) &&
-    /^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder)) &&
-    linked(tree) &&
-    !sharedCheckout(session) &&
-    ![
-      'locked',
+    info.isFile() &&
+    info.size <= 8192 &&
+    readFileSync(marker, 'utf8').trimEnd() === 'gitdir: ' + registration(tree)
+  );
+}
+
+function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, orphan: boolean) {
+  if (
+    !readHome() ||
+    dirname(tree.folder) !== location() ||
+    !directory(tree.folder) ||
+    session.folder !== tree.folder ||
+    tree.source === tree.folder ||
+    tree.branch !== 'uuli/' + basename(tree.folder) ||
+    !/^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder))
+  )
+    return unsafe;
+  if (sharedCheckout(session, chats)) return shared;
+  if (orphan) return orphaned(tree) ? undefined : unsafe;
+  const checkout = linkedCheckout(tree);
+  if (!checkout) return unsafe;
+  const reg = registration(tree);
+  if (lstatSync(join(reg, 'locked'), { throwIfNoEntry: false }))
+    return 'Unlock this worktree in Git before cleanup.';
+  if (lstatSync(join(reg, 'modules'), { throwIfNoEntry: false }))
+    return 'This worktree has Git submodules. Check them before removing it manually.';
+  if (
+    [
       'index.lock',
       'HEAD.lock',
       'MERGE_HEAD',
@@ -779,12 +834,34 @@ function removable(session: Checkout, tree: Worktree) {
       'CHERRY_PICK_HEAD',
       'REVERT_HEAD',
       'sequencer',
-      'modules'
+      'BISECT_START'
     ].some((name) => lstatSync(join(reg, name), { throwIfNoEntry: false }))
-  );
+  )
+    return 'A Git operation is in progress. Finish the merge, rebase or other operation first.';
+  if (checkout.branch !== tree.branch)
+    return 'Switch back to the original worktree branch before cleanup.';
+  if (session.id !== null && sessionOf(session.chat)?.id !== session.id) return inUse;
 }
 
-type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+// With no Git index, treat everything as unsaved. Fingerprint metadata only, including
+// nested edits. Do not follow shared build links or descend into another volume.
+async function orphanSnapshot(folder: string) {
+  const hash = createHash('sha256');
+  const root = await lstat(folder, { bigint: true });
+  async function visit(path: string) {
+    const s = await lstat(path, { bigint: true });
+    if (s.dev !== root.dev) throw Error();
+    hash.update(JSON.stringify([path, String(s.ino), String(s.ctimeNs), String(s.mtimeNs)]));
+    if (!s.isDirectory()) return;
+    if (!directory(path)) throw Error();
+    for (const name of (await readdir(path)).sort()) await visit(join(path, name));
+  }
+  await visit(folder);
+  return hash.digest('hex');
+}
+
+type Removal =
+  { token: string; deleteToken: string; dirty: boolean; orphan?: boolean } | { reason: string };
 export async function workflowUsesCheckout(
   chat: string,
   tree: Pick<Worktree, 'folder' | 'common'>
@@ -800,39 +877,50 @@ export async function workflowUsesCheckout(
   return activeRun.rows.length > 0;
 }
 
-export async function reviewRemoval(session: Checkout): Promise<Removal> {
+export async function reviewRemoval(
+  session: Checkout,
+  group: Checkout[] = [session]
+): Promise<Removal> {
   const tree = session.worktree;
   try {
-    if (!tree || !removable(session, tree)) return { reason: unsafe };
+    if (!tree) return { reason: unsafe };
+    const chats = selected(group);
+    const orphan = orphaned(tree);
+    const reason = blocked(session, tree, chats, orphan);
+    if (reason) return { reason };
+    const locks = checkoutLocks(tree.folder, chats);
     const mem = await memory();
-    if (await workflowUsesCheckout(session.chat, tree)) return { reason: inUse };
-    let saved =
-      session.id !== null
-        ? await mem.getSetting<Worktree>(treeKey(session.chat))
-        : (await chatCheckouts([session.chat])).find(
-            (s) => s.folder === tree.folder && s.id === null
-          )?.worktree;
-    if (
-      !saved &&
-      session.id === null &&
-      receipt(session.chat, tree.folder) &&
-      !sessionOf(session.chat)
-    )
-      saved = tree;
+    if (await workflowUsesCheckout(session.chat, tree)) return { reason: workflow };
     const access = await mem.getSetting<AccessChoice>('access');
-    if (
-      !saved ||
-      saved.source !== tree.source ||
-      saved.folder !== tree.folder ||
-      saved.branch !== tree.branch ||
-      saved.common !== tree.common ||
-      !access?.liveReads ||
-      !access.liveWrites ||
-      access.privateMode ||
-      !addable(tree.source, access).ok ||
-      boxMissing()
-    )
-      return { reason: unsafe };
+    if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing())
+      return {
+        reason: 'Enable file access and changes outside private mode to clean up worktrees.'
+      };
+    if (!orphan && !addable(tree.source, access).ok)
+      return { reason: 'Restore access to the original project before cleanup.' };
+    const same = (saved?: Worktree | null) =>
+      saved?.source === tree.source &&
+      saved.folder === tree.folder &&
+      saved.branch === tree.branch &&
+      saved.common === tree.common;
+    for (const c of group) {
+      if (!same(c.worktree)) return { reason: unsafe };
+      const current = await mem.getSetting<Worktree>(treeKey(c.chat));
+      if (same(current)) continue;
+      if (c.id !== null || current?.folder === tree.folder) return { reason: unsafe };
+      const previous = await mem.getSetting<Worktree[]>(previousTreesKey(c.chat));
+      if (!previous?.some(same) && !receipt(c.chat, tree.folder)) return { reason: unsafe };
+    }
+    function reviewed(snapshot: unknown, dirty: boolean): Removal {
+      const token = createHash('sha256')
+        .update(JSON.stringify([[...chats], locks, tree, orphan, snapshot]))
+        .digest('hex');
+      const deleteToken = createHash('sha256')
+        .update('delete:' + token)
+        .digest('hex');
+      return { token, deleteToken, dirty, ...(orphan ? { orphan: true } : {}) };
+    }
+    if (orphan) return reviewed(await orphanSnapshot(tree.folder), true);
     const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
     const [head, status] = await Promise.all([
       inspect(['rev-parse', '--verify', 'HEAD']),
@@ -850,7 +938,7 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
       !head ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.trim()) ||
       status === null ||
-      !removable(session, tree)
+      blocked(session, tree, chats, false)
     )
       return { reason: unsafe };
     const entries = status.split('\0').filter(Boolean);
@@ -870,26 +958,17 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
       if (!path.startsWith(tree.folder + '/') || !directory(dirname(path))) return null;
       return identity(path);
     });
-    const token = createHash('sha256')
-      .update(
-        JSON.stringify([
-          session.chat,
-          session.id,
-          tree,
-          head,
-          status,
-          changed,
-          identity(tree.folder),
-          identity(registration(tree)),
-          identity(join(tree.folder, '.git'))
-        ])
-      )
-      .digest('hex');
-    // A reviewed Trash request must never be accepted as a permanent deletion.
-    const deleteToken = createHash('sha256')
-      .update('delete:' + token)
-      .digest('hex');
-    return { token, deleteToken, dirty };
+    return reviewed(
+      [
+        head,
+        status,
+        changed,
+        identity(tree.folder),
+        identity(registration(tree)),
+        identity(join(tree.folder, '.git'))
+      ],
+      dirty
+    );
   } catch {
     return { reason: unsafe };
   }
@@ -900,28 +979,38 @@ export async function removeWorktree(
   mode: 'trash' | 'permanent',
   token: unknown,
   answering: () => boolean,
-  trash = trashFiles
+  trash = trashFiles,
+  group: Checkout[] = [session]
 ) {
+  const chats = selected(group);
   const tree = session.worktree;
   if (
     !tree ||
     (mode !== 'trash' && mode !== 'permanent') ||
     typeof token !== 'string' ||
-    starting.has(session.chat)
+    group.some((c) => starting.has(c.chat))
   )
     return failure(unsafe);
   const permanent = mode === 'permanent';
-  starting.add(session.chat);
+  for (const chat of chats) starting.add(chat);
   let outcome: 'trashed' | 'deleted' | 'cleanupFailed' = 'cleanupFailed';
   let release: (() => void) | null = null;
   try {
-    const check = await reviewRemoval(session);
+    const locks = checkoutLocks(tree.folder, chats);
+    const check = await reviewRemoval(session, group);
     if ('reason' in check) return failure(check.reason);
     if ((permanent ? check.deleteToken : check.token) !== token)
       return failure('The worktree changed. Review it again before cleanup.');
-    if (answering() || commandsRunning(session.folder) || !removable(session, tree))
+    if (await workflowUsesCheckout(session.chat, tree)) return failure(workflow);
+    const reason = blocked(session, tree, chats, !!check.orphan);
+    if (reason) return failure(reason);
+    if (
+      answering() ||
+      commandsRunning(session.folder) ||
+      JSON.stringify(locks) !== JSON.stringify(checkoutLocks(tree.folder, chats))
+    )
       return failure(inUse);
-    release = reserveCheckout(session);
+    release = reserveCheckout(session, chats);
     if (!release) return failure(inUse);
     const step = recordStart({
       chat: session.chat,
@@ -934,7 +1023,16 @@ export async function removeWorktree(
     });
     let removed = false;
     try {
-      if (permanent) {
+      const active = new Set(locks.map((s) => s.chat));
+      // Revoke shared grants in a single journal write. A historical checkout
+      // must never end a newer session in another folder.
+      if (chats.size > 1) stopSessions(active);
+      if (permanent && check.orphan) {
+        if (!orphaned(tree)) return failure(unsafe);
+        await rm(tree.folder, { recursive: true });
+        removed = !lstatSync(tree.folder, { throwIfNoEntry: false });
+        if (!removed) return failure(unsafe);
+      } else if (permanent) {
         // Only Git can remove the verified checkout and its own registration. One
         // --force permits reviewed edits, never a locked checkout. Keep all refs.
         const result = await git(
@@ -965,20 +1063,29 @@ export async function removeWorktree(
     } finally {
       recordDone(step.id, removed);
     }
-    if (session.id !== null) stopSession(session.chat);
+    if (chats.size === 1 && locks.length) stopSessions(chats);
     const mem = await memory();
-    await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
-      treeKey(session.chat),
-      tree.folder
-    ]);
-    const previous = await mem.getSetting<Worktree[]>(previousTreesKey(session.chat));
-    if (previous?.some((t) => t.folder === tree.folder))
-      await mem.setSetting(
-        previousTreesKey(session.chat),
-        previous.filter((t) => t.folder !== tree.folder)
-      );
-    if (permanent) {
-      outcome = 'deleted';
+    await mem.db.transaction(async (tx) => {
+      await tx.query("delete from settings where key=any($1::text[]) and value->>'folder'=$2", [
+        [...chats].map(treeKey),
+        tree.folder
+      ]);
+      for (const chat of chats) {
+        const key = previousTreesKey(chat);
+        const { rows } = await tx.query<{ value: Worktree[] }>(
+          'select value from settings where key=$1 for update',
+          [key]
+        );
+        const previous = rows[0]?.value;
+        if (previous?.some((t) => t.folder === tree.folder))
+          await tx.query('update settings set value=$2 where key=$1', [
+            key,
+            JSON.stringify(previous.filter((t) => t.folder !== tree.folder))
+          ]);
+      }
+    });
+    if (permanent || check.orphan) {
+      outcome = permanent ? 'deleted' : 'trashed';
       return { ok: true as const };
     }
     const cleared = await git(
@@ -998,7 +1105,7 @@ export async function removeWorktree(
     return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
   } finally {
     release?.();
-    starting.delete(session.chat);
+    for (const chat of chats) starting.delete(chat);
     record('chat.worktree', { outcome });
   }
 }
