@@ -28,7 +28,7 @@ export function executablePin(file: string, root?: string) {
         (!relative(root, path).startsWith('../') || !relative(root, file).startsWith('../')))
     )
       return '';
-    return JSON.stringify([path, info.dev, info.ino, info.size, info.ctimeMs]);
+    return JSON.stringify([path, info.ino, info.birthtimeMs, info.size, info.ctimeMs]);
   } catch {
     return '';
   }
@@ -115,8 +115,8 @@ export function actionPin(
     const hash = createHash('sha256').update(
       JSON.stringify([
         root,
-        info.dev,
         info.ino,
+        info.birthtimeMs,
         executable,
         target,
         account,

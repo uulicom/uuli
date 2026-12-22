@@ -6,9 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { AccessChoice, HandoffFinding, WorkflowAttribution } from '@uuli/contract';
 import { createChat, say, activeChats } from '../chats.ts';
-import { chatChoiceKey, checkedChoice, chatTarget } from '../chat-models.ts';
+import { chatChoiceKey, checkedChoice, chatTarget, workerTarget } from '../chat-models.ts';
 import {
   developerFolder,
+  developerFolderById,
   resolvedFolder,
   treeKey,
   folderDefaults,
@@ -360,50 +361,42 @@ async function execute(worker: Worker) {
     const elevated = choice.mode && !['ask', 'plan'].includes(choice.mode);
     if (elevated && choice.mode === 'auto') choice.autoProject = stageProject(run);
     if (h && !child) throw Error();
-    if (!child) {
-      child = (
-        await createChat(
-          {
-            folder: run.folder_id,
-            context: 'handoff:' + run.parent_chat_id,
-            title: hidden ? 'Private chat' : run.title
-          },
-          false
-        )
-      ).id;
-      await mem.db.query('update workflow_tasks set child_chat_id=$2 where id=$1', [
-        task.id,
-        child
-      ]);
-    } else if (
-      Object.hasOwn(activeChats(), child) ||
-      !(
-        await mem.db.query(
-          'select id from chats where id=$1 and archived_at is null and folder_id is not distinct from $2 and context=$3',
-          [child, run.folder_id, 'handoff:' + run.parent_chat_id]
-        )
-      ).rows.length
+    if (
+      child &&
+      (Object.hasOwn(activeChats(), child) ||
+        !(
+          await mem.db.query(
+            'select id from chats where id=$1 and archived_at is null and folder_id is not distinct from $2 and context=$3',
+            [child, run.folder_id, 'handoff:' + run.parent_chat_id]
+          )
+        ).rows.length)
     )
       throw Error();
-    if (hidden) await mem.db.query('update chats set title_private=true where id=$1', [child]);
+    reason = 'Restore the approved project in folder settings before resuming.';
+    if (
+      !h &&
+      (!run.folder_id ||
+        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
+    )
+      throw Error();
     let approvedIdentity: string | undefined;
     if (!h && elevated) {
       reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
       const path = stageProject(run);
       const root = path && addable(path, access);
       if (!root || !root.ok || root.kind !== 'code') throw Error();
-      const grant = await developerFolder(child, choice.profile, root.path);
+      const grant = await developerFolderById(run.folder_id!, choice.profile, root.path);
       if (grant?.saved?.scope !== 'folder' || grant.direct) throw Error();
       approvedIdentity = grant.saved.identity;
     }
     reason = 'Reconnect the chosen AI profile or check its model and effort.';
-    if (h) {
+    if (h && child) {
       reason = 'Restore the approved parent, project and specialist settings before resuming.';
       await checkHandoff(run, child, access);
       const current = await mem.getSetting<typeof choice>(chatChoiceKey(child));
       if (current?.profile !== choice.profile || current.mode !== choice.mode) throw Error();
-    } else await mem.setSetting(chatChoiceKey(child), choice);
-    const target = await chatTarget(child);
+    } else if (child) await mem.setSetting(chatChoiceKey(child), choice);
+    const target = child ? await chatTarget(child) : await workerTarget(access.agent, choice);
     if (!target || target.agent.cli !== task.target.cli) throw Error();
     if (h && (target.model !== task.target.model || target.effort !== task.target.effort))
       throw Error();
@@ -434,14 +427,25 @@ async function execute(worker: Worker) {
       );
       return;
     }
+    if (!child) {
+      child = (
+        await createChat(
+          {
+            folder: run.folder_id,
+            context: 'handoff:' + run.parent_chat_id,
+            title: hidden ? 'Private chat' : run.title
+          },
+          false
+        )
+      ).id;
+      await mem.setSetting(chatChoiceKey(child), choice);
+      await mem.db.query('update workflow_tasks set child_chat_id=$2 where id=$1', [
+        task.id,
+        child
+      ]);
+    }
+    if (hidden) await mem.db.query('update chats set title_private=true where id=$1', [child]);
     const id = child;
-    reason = 'Restore the approved project in folder settings before resuming.';
-    if (
-      !h &&
-      (!run.folder_id ||
-        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
-    )
-      throw Error();
     reason =
       (stage.slice?.wave ?? 1) > 1
         ? 'Check GitHub access and make sure the project base includes the earlier wave’s changes.'

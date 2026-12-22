@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { faster, supportsAuto, type ChatChoice, type ChatMode } from '../../chats/models.ts';
 import { chatChoiceKey } from '../chat-models.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
-import { developerIdentity, resolvedFolder } from '../folder-defaults.ts';
+import { developerIdentityMatches, resolvedFolder } from '../folder-defaults.ts';
 import { addable } from '../live/write-scope.ts';
 import { installsOn } from '../live/installs.ts';
 import { sessionOf, setPreset } from '../live/session.ts';
@@ -54,9 +54,16 @@ export async function approvedProject(
     defaults.isolated !== !direct ||
     grant?.scope !== 'folder' ||
     !grant.identity ||
-    grant.identity !== developerIdentity(id, root.path, undefined, direct) ||
+    !developerIdentityMatches(grant.identity, id, root.path, undefined, direct) ||
     (stage.handoff &&
-      (stage.handoff.developer?.identity !== grant.identity || stage.handoff.path !== root.path)) ||
+      (!developerIdentityMatches(
+        stage.handoff.developer?.identity,
+        id,
+        root.path,
+        undefined,
+        direct
+      ) ||
+        stage.handoff.path !== root.path)) ||
     stage.workers.some((w) => !w.target.profileId || !supportsAuto(w.target.cli))
   )
     error(409);

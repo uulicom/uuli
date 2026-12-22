@@ -1,3 +1,4 @@
+import { matchesCheckoutIdentity } from './checkout-identity.ts';
 // File review on a click. Only a fresh, complete diff can authorize a revert.
 import { lstatSync, readFileSync, constants } from 'node:fs';
 import { join } from 'node:path';
@@ -42,15 +43,13 @@ export async function checkoutFile(
   const grant = session.preset.native;
   const current = () => {
     const active = sessionOf(chat);
-    const stat = lstatSync(folder, { throwIfNoEntry: false });
     const permission = active?.preset?.native;
     return (
       active?.id === id &&
       active.folder === folder &&
       !!permission &&
       permission.generation === grant.generation &&
-      !!stat?.isDirectory() &&
-      stat.dev + ':' + stat.ino === grant.root &&
+      matchesCheckoutIdentity(folder, grant.root) &&
       projectPath(folder, file)
     );
   };

@@ -55,6 +55,9 @@ test('native branch switches and manual checkout selections stay tied to the rea
   assert.equal(linked(tree), false);
   const session = sessionOf(chat)!;
   assert.equal(session.worktree?.branch, 'fix/maps');
+  const native = session.preset?.native;
+  assert.ok(native);
+  assert.equal(native.root, info.ino + ':' + info.birthtimeMs);
   writeFileSync(join(folder, 'map.md'), 'One');
   git(folder, 'add', 'map.md');
   writeFileSync(join(folder, 'map.md'), 'Two');

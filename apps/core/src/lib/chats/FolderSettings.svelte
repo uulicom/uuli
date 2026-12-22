@@ -15,6 +15,7 @@
   import { AI_NAME } from './progress.ts';
   import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
   import {
+    developerApproval,
     defaultEfforts,
     modes,
     supportsAuto,
@@ -38,7 +39,10 @@
   }: {
     folder: ChatFolder;
     openDevelopment?: boolean;
-    defaults: FolderDefaults & { inherited?: { name: string; project: string; isolated: boolean } };
+    defaults: FolderDefaults & {
+      developerStale?: boolean;
+      inherited?: { name: string; project: string; isolated: boolean };
+    };
     ids?: string[];
     done?: () => void;
     dirty?: boolean;
@@ -92,9 +96,10 @@
   const active = $derived(profile ? data?.profiles.find((p) => p.id === profile) : primary);
   let resetting = $state(false);
   let confirmDeveloper = $state(false);
+  let approveFresh = $state(false);
   let inherit = $state(initial.inheritDeveloper !== false);
   let trusted = $state(
-    initial.developer
+    initial.developer && !initial.developerStale
       ? {
           project: initial.project,
           direct: initial.isolated === false,
@@ -116,6 +121,7 @@
     profile = active.id;
     mode = supportsAuto(active.cli) ? 'auto' : '';
     checkout = checkout === 'current' ? 'current' : 'new';
+    approveFresh = true;
     trusted = { project: project.trim(), legacy: false, direct: checkout === 'current' };
     await submit();
   }
@@ -138,6 +144,7 @@
       nativeFiles,
       setup,
       inherit,
+      approveFresh,
       developer
     ]);
   const before = untrack(fingerprint);
@@ -207,6 +214,7 @@
   function resetDefaults() {
     resetting = false;
     inherit = true;
+    approveFresh = false;
     trusted = undefined;
     pickProfile('');
     development = undefined;
@@ -291,7 +299,7 @@
             links: configure ? links : [],
             ...(configure ? { command, cargoTarget } : {}),
             docs: !!setup.docs,
-            identity: setup.identity
+            identity: approveFresh && initial.developerStale ? undefined : setup.identity
           };
         }
         if (!inherit) next.inheritDeveloper = false;
@@ -330,16 +338,11 @@
         if (project.trim()) next.project = project.trim();
         if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
-        const keep = (initial.developer?.scope === 'folder' || trusted?.legacy) &&
-          (checkout === 'current') === (initial.isolated === false) &&
-          project.trim() === initial.project &&
-          initial.developer && {
-            ...initial.developer,
-            connections: approvedConnections ?? initial.developer.connections
-          };
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', {
           ...next,
-          ...(developer ? { developer: keep || true } : {})
+          ...(developer
+            ? { developer: developerApproval(initial, approveFresh, approvedConnections) }
+            : {})
         });
         toast('Folder settings saved.');
       }
@@ -348,18 +351,20 @@
       close();
     } catch (e) {
       failure =
-        (setup.docs || setup.command || setup.cargoTarget || setup.links.length) &&
-        e instanceof Refused
-          ? 'Check the Git project, relative paths and setup command. Reopen Folder Settings if the project moved.'
-          : developer && e instanceof Refused && e.status === 400
-            ? checkout === 'current'
-              ? 'Choose a folder Uuli can read.'
-              : 'Choose a Git project for an isolated worktree or select Direct checkout for other folders.'
-            : development && !ids
-              ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
-              : e instanceof Refused && e.status === 400 && project.trim()
-                ? 'Enter an existing project folder Uuli can read, or clear the path.'
-                : 'Couldn’t save. Check the folder and AI settings and try again.';
+        e instanceof Refused && e.status === 409 && initial.developer
+          ? 'Check the project folder. Reopen Folder Settings and enable Developer Mode again.'
+          : (setup.docs || setup.command || setup.cargoTarget || setup.links.length) &&
+              e instanceof Refused
+            ? 'Check the Git project, relative paths and setup command. Reopen Folder Settings if the project moved.'
+            : developer && e instanceof Refused && e.status === 400
+              ? checkout === 'current'
+                ? 'Choose a folder Uuli can read.'
+                : 'Choose a Git project for an isolated worktree or select Direct checkout for other folders.'
+              : development && !ids
+                ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
+                : e instanceof Refused && e.status === 400 && project.trim()
+                  ? 'Enter an existing project folder Uuli can read, or clear the path.'
+                  : 'Couldn’t save. Check the folder and AI settings and try again.';
     } finally {
       busy = false;
     }
@@ -779,13 +784,20 @@
                     <h2 class="text-base font-semibold text-content-primary">Developer Mode</h2>
                     {#if developer}
                       <p class="text-small">
-                        {trusted?.legacy
-                          ? 'On for one profile. Review access to use it across this folder.'
-                          : 'On for this folder'} · {mode === 'auto'
+                        {approveFresh
+                          ? 'Pending save'
+                          : trusted?.legacy
+                            ? 'On for one profile. Review access to use it across this folder.'
+                            : 'On for this folder'} · {mode === 'auto'
                           ? 'Auto'
                           : 'Auto where supported'} · {checkout === 'current'
                           ? 'Direct checkout'
                           : 'Isolated worktrees'}
+                      </p>
+                    {:else if initial.developerStale && initial.project === project.trim()}
+                      <p class="text-small text-status-caution-label">
+                        Uuli can’t verify the previous approval. Check the project folder, then
+                        enable Developer Mode again.
                       </p>
                     {:else}
                       <p class="text-small">
@@ -808,6 +820,7 @@
                     disabled={busy || choosing || (!developer && (!project.trim() || !active))}
                     onclick={() => {
                       if (developer) {
+                        approveFresh = false;
                         trusted = undefined;
                         if (folder.parent_id) inherit = false;
                       } else confirmDeveloper = true;
@@ -839,7 +852,7 @@
                         : 'Connected tools follow profile settings'}.{/if} Preview servers keep their
                     own launch permissions.
                   </p>
-                {:else if initial.developer}
+                {:else if initial.developer && !initial.developerStale}
                   <p class="text-caption">
                     Save to remove remembered access. Review chat defaults in General.
                   </p>
@@ -870,6 +883,7 @@
                   {folder}
                   project={initial.project === project ? project : ''}
                   developerIdentity={developer &&
+                  !approveFresh &&
                   initial.developer?.scope === 'folder' &&
                   initial.project === project &&
                   (checkout === 'current') === (initial.isolated === false)
@@ -928,6 +942,13 @@
       oncancel={() => (confirmDeveloper = false)}
     >
       <p class="wrap-anywhere">{project.trim()}</p>
+      {#if initial.developerStale && (setup.links.length || setup.command || setup.cargoTarget || setup.docs)}
+        <p>Check the saved worktree setup before approving it for this project.</p>
+        {#if setup.command}<code class="wrap-anywhere">{setup.command}</code>{/if}
+        {#if setup.links.length}<p class="wrap-anywhere">
+            Linked files include {setup.links.join(', ')}.
+          </p>{/if}
+      {/if}
       <p>
         New chats here and in inheriting subfolders use Auto with any compatible AI profile.
         {#if checkout === 'current'}Direct checkout edits the files in this folder, including any

@@ -154,6 +154,10 @@ export async function chatAgent(chat: string) {
   if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli))) return;
   const primary = access.agent;
   const pick = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+  return resolveAgent(primary, pick);
+}
+
+async function resolveAgent(primary: AgentChoice, pick: ChatChoice | null | undefined) {
   const agent =
     !pick || pick.profile === idOf(primary)
       ? primary
@@ -165,7 +169,15 @@ export async function chatAgent(chat: string) {
 export async function chatTarget(chat: string) {
   const selectedAgent = await chatAgent(chat);
   if (!selectedAgent) return;
-  const { primary, agent, pick } = selectedAgent;
+  return targetFor(selectedAgent);
+}
+
+// Check a prospective worker against the same provider settings before it owns a chat.
+export async function workerTarget(primary: AgentChoice, pick: ChatChoice) {
+  return targetFor(await resolveAgent(primary, pick));
+}
+
+async function targetFor({ primary, agent, pick }: Awaited<ReturnType<typeof resolveAgent>>) {
   const p = await details(agent, '');
   const selected = validChoice(p, pick?.override ?? p.saved);
   if (!selected) error(409, 'Choose another model for this chat.');

@@ -1,3 +1,4 @@
+import { matchesCheckoutIdentity } from './checkout-identity.ts';
 // A turn's changes as one change set: in ask mode each change waits, with its new text, until the
 // user presses Apply in Uuli's page with a one-time code no tool answer carries; in a work session
 // each applies as it is made. Either way every applied change is a journal step with Undo, and the
@@ -785,8 +786,7 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
   const { chat, folder } = session;
   const checkedRoot = () => {
     if (!native) return true;
-    const root = lstatSync(folder, { throwIfNoEntry: false });
-    return !!root?.isDirectory() && root.dev + ':' + root.ino === native.root;
+    return matchesCheckoutIdentity(folder, native.root);
   };
   const versions = new Map<string, string | null>();
   const skipped = new Map<string, string>();
@@ -968,7 +968,7 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
     return (
       checkedRoot() &&
       !!grant &&
-      grant.root === native.root &&
+      matchesCheckoutIdentity(folder, grant.root) &&
       grant.generation === native.generation
     );
   };

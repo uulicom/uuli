@@ -31,6 +31,18 @@ const agents = starterAgents(
 );
 let queue = Promise.withResolvers<void>();
 let missingProfile = false;
+let approved = false;
+const defaults = await import('../src/lib/server/folder-defaults.ts');
+const restored = { saved: { scope: 'folder', identity: 'approved' }, direct: false };
+mock.module('../src/lib/server/folder-defaults.ts', {
+  exports: {
+    ...defaults,
+    developerFolderById: (...args: Parameters<typeof defaults.developerFolderById>) =>
+      approved ? restored : defaults.developerFolderById(...args),
+    developerFolder: (...args: Parameters<typeof defaults.developerFolder>) =>
+      approved ? restored : defaults.developerFolder(...args)
+  }
+});
 let preferred = () => 'local';
 const openings: { chat: string; mode: string }[] = [];
 const paths = new Map<
@@ -63,6 +75,7 @@ mock.module('../src/lib/server/live/dev-server.ts', {
 mock.module('../src/lib/server/live/session.ts', {
   exports: {
     ...sessions,
+    setPreset: () => approved,
     sessionOf: (id: string) => paths.get(id),
     stopSession: (id: string) => paths.delete(id),
     startSession: session
@@ -101,6 +114,9 @@ mock.module('../src/lib/server/chat-models.ts', {
       if (missingProfile) throw Error('fixture-private-detail');
       return raw;
     },
+    workerTarget: async (_agent: unknown, pick: { profile: string }) => ({
+      agent: { cli: pick.profile === 'a' ? 'codex' : 'claude' }
+    }),
     chatTarget: async (id: string) => {
       const pick = await mem.getSetting<{ profile: string }>(models.chatChoiceKey(id));
       return { agent: { cli: pick?.profile === 'a' ? 'codex' : 'claude' } };
@@ -380,7 +396,7 @@ test('project drift stops dispatch and setup can resume before a checkout exists
   assert.ok(calls.slice(before).some((c) => c.run === row.id && c.stage === 'build'));
 });
 
-test('quota before checkout survives recovery and resumes the same child only on approval', async () => {
+test('quota before checkout creates a child only after an approved resume', async () => {
   const { clearPlan, observePlan } = await import('../src/lib/server/ai/plan-usage.ts');
   const { recover } = await import('../src/lib/server/workflows/engine.ts');
   const { resume } = await import('../src/lib/server/workflows/runtime.ts');
@@ -412,7 +428,7 @@ test('quota before checkout survives recovery and resumes the same child only on
     await until(async () => queueIdle());
     const paused = await current();
     assert.equal(paused.status, 'paused_quota');
-    assert.ok(paused.child);
+    assert.equal(paused.child, null);
     assert.equal(
       openings.some((o) => o.chat === paused.child),
       false
@@ -425,9 +441,11 @@ test('quota before checkout survives recovery and resumes the same child only on
     assert.equal(await resume(paused.id, paused.version, ''), true);
     await drain();
     await until(async () => queueIdle());
+    const resumed = await current();
+    assert.ok(resumed.child);
     assert.deepEqual(
-      openings.filter((o) => o.chat === paused.child),
-      [{ chat: paused.child, mode: 'local' }]
+      openings.filter((o) => o.chat === resumed.child),
+      [{ chat: resumed.child, mode: 'local' }]
     );
     assert.equal((await current()).status, 'waiting_gate');
   } finally {
@@ -512,8 +530,16 @@ test('missing profile and absent Developer Mode have separate safe reasons befor
       await drain();
       await until(async () => queueIdle());
       const task = (
-        await mem.db.query<{ status: string; mode: string; reason: string }>(
-          "select status,target->>'mode' as mode,receipt->>'summary' as reason from workflow_tasks where title=$1",
+        await mem.db.query<{
+          status: string;
+          mode: string;
+          reason: string;
+          child: string | null;
+          id: string;
+          version: number;
+          children: number;
+        }>(
+          "select t.status,t.target->>'mode' as mode,t.receipt->>'summary' as reason,t.child_chat_id as child,r.id,r.version,(select count(*)::int from chats where context='handoff:'||r.parent_chat_id) as children from workflow_tasks t join workflow_runs r on r.id=t.run_id where t.title=$1",
           [title]
         )
       ).rows[0];
@@ -522,7 +548,18 @@ test('missing profile and absent Developer Mode have separate safe reasons befor
       assert.match(task.reason, missingProfile ? /AI profile/ : /Developer Mode/);
       assert.doesNotMatch(task.reason, /fixture-private-detail/);
       assert.equal(openings.length, before);
+      assert.equal(task.child, null);
+      assert.equal(task.children, 0);
+      if (mode === 'auto') {
+        approved = true;
+        const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+        assert.equal(await resume(task.id, task.version, ''), true);
+        await drain();
+        await until(async () => queueIdle());
+        assert.ok(calls.some((c) => c.run === task.id && c.stage === 'build'));
+      }
     } finally {
+      approved = false;
       missingProfile = false;
     }
   }

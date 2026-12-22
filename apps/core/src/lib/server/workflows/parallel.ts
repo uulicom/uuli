@@ -5,7 +5,7 @@ import { memory } from '@uuli/memory';
 import { z } from 'zod';
 import { faster, supportsAuto, type ChatProfile } from '../../chats/models.ts';
 import { chatChoiceKey, validChoice } from '../chat-models.ts';
-import { developerIdentity, folderDefaults, resolvedFolder } from '../folder-defaults.ts';
+import { developerIdentityMatches, folderDefaults, resolvedFolder } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { branchChoices } from '../live/worktree.ts';
 import { addable } from '../live/write-scope.ts';
@@ -64,7 +64,7 @@ export async function launchParallel(
     defaults.isolated === true &&
     grant?.scope === 'folder' &&
     !!grant.identity &&
-    grant.identity === developerIdentity(id, root.path);
+    developerIdentityMatches(grant.identity, id, root.path);
   const notes = (await folderDefaults(folder)).agentNotes;
   if (launchRevision([], agents, notes) !== revision) error(409);
   const branches = tasks.some((t) => t.branch) ? await branchChoices(project) : [];

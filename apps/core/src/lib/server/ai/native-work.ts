@@ -1,13 +1,14 @@
 import { supportsAuto, type NativeProvider } from '../../chats/models.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { checkoutIdentity, matchesCheckoutIdentity } from '../live/checkout-identity.ts';
+export { checkoutIdentity } from '../live/checkout-identity.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { cliOverrides, validExecutable, type Credential } from '../../credentials.ts';
 import { context, credentials } from '../credentials.ts';
 import { chatAccess } from '../chat-context.ts';
-import { developerIdentity, developerFolder, saveDefaults } from '../folder-defaults.ts';
+import { developerIdentityMatches, developerFolder, saveDefaults } from '../folder-defaults.ts';
 import { idOf } from '../chat-models.ts';
 import { logApproval } from '../approval-history.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
@@ -56,16 +57,6 @@ export interface NativeWork {
   ) => Promise<boolean>;
   unavailable?: (message: string) => void;
   cargoTarget?: string;
-}
-
-export function checkoutIdentity(folder: string) {
-  try {
-    const info = statSync(folder);
-    if (info.isDirectory() && realpathSync(folder) === folder) return info.dev + ':' + info.ino;
-  } catch {
-    /* The checkout disappeared. */
-  }
-  return '';
 }
 
 export function eligible(s: Session | null, profile: string, id: string, folder: string) {
@@ -356,7 +347,7 @@ export async function offerNativeWork(
         scope &&
         scope.identity === grant.developer &&
         scope.generation === grant.generation &&
-        developerIdentity(target.id, source, undefined, target.direct) === scope.identity
+        developerIdentityMatches(scope.identity, target.id, source, undefined, target.direct)
       );
     }
     const active = snapshot?.preset?.native;
@@ -365,15 +356,16 @@ export async function offerNativeWork(
       active.developer === grant.developer &&
       (!grant.developer ||
         (!!target &&
-          developerIdentity(
+          developerIdentityMatches(
+            grant.developer,
             target.id,
             source,
-            grant.developer === target.identity ? undefined : profile,
+            target.saved && target.saved.scope !== 'folder' ? profile : undefined,
             target.direct
-          ) === grant.developer)) &&
+          ))) &&
       active.generation === grant.generation &&
-      active.root === root &&
-      grant.root === root &&
+      matchesCheckoutIdentity(folder, active.root) &&
+      matchesCheckoutIdentity(folder, grant.root) &&
       JSON.stringify(active.connections) === JSON.stringify(grant.connections)
     );
   };
