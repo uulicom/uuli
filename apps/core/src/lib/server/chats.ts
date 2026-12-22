@@ -1,3 +1,4 @@
+import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
@@ -390,7 +391,11 @@ export async function finishDeletedChats(ids: readonly string[]) {
     clearOffers(id);
   }
   const stopped = stopSessions(new Set(ids));
-  await Promise.all([removeChatTraces(ids), ...stopped.map((session) => stopPreview(session))]);
+  await Promise.all([
+    removeChatTraces(ids),
+    ...ids.map(deleteChatMedia),
+    ...stopped.map((session) => stopPreview(session))
+  ]);
 }
 
 /** Only this answer's work, including changes made before it restarted. */
@@ -680,9 +685,10 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
           `update chat_messages set trail=coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb) || $2::jsonb where id=$1`,
           [lines[0].id, JSON.stringify({ carry, compaction: result.rows[0]?.trail?.compaction })]
         );
-      return !!result.rows.length;
+      return result.rows[0];
     });
     if (!removed) return null;
+    if (removed.trail?.images) await removeImages(id, removed.trail.images).catch(() => {});
   }
   const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
   return new Promise((done) => {
@@ -895,6 +901,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   try {
     while (!l.deleted && l.asking.length) {
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
+        const generated: Buffer[] = [];
         const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
@@ -999,6 +1006,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             a = await withChatTarget(l.asking[0].target, () =>
               answerQuestion({
                 answerId,
+                onGeneratedImage: (bytes) => {
+                  if (!stop.signal.aborted && !l.deleted && generated.length < MAX_IMAGES)
+                    generated.push(bytes);
+                },
                 snapshots,
                 attachments,
                 restarted,
@@ -1107,45 +1118,67 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         } catch (e) {
           console.error('uuli: could not tie what a chat changed to its answer', e);
         }
-        const r = await db.query<ChatMessage>(
-          `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read)
+        // Only persist once the turn survives steering. Never put bytes in a trail.
+        if (generated.length && !stopped) {
+          for (const bytes of generated) {
+            try {
+              const image = await saveGeneratedImage(id, bytes);
+              (trail.images ??= []).push(image);
+            } catch {
+              (trail.asides ??= []).push({ text: 'An image could not be saved on this Mac.' });
+            }
+          }
+          generated.length = 0;
+          if (l.deleted) {
+            await deleteChatMedia(id);
+            return false;
+          }
+        }
+        const r = await db
+          .query<ChatMessage>(
+            `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read)
          values ($1, $2, 'uuli', $3, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10)
          returning *`,
-          [
-            answerId,
-            id,
-            stopped
-              ? 'You stopped this answer. Any changes already made are still in place.'
-              : a?.drafts?.length && !a.failed
-                ? a.answer
-                : a?.answer || wentWrong(noted, after),
-            JSON.stringify(a?.sources ?? []),
-            JSON.stringify(a?.cites ?? null),
-            !a || a.failed === true,
-            JSON.stringify(a?.held ?? null),
-            trail.profileReply ||
-            trail.invitation ||
-            trail.contextReport ||
-            trail.stopped ||
-            trail.signIn ||
-            trail.diagnostic ||
-            trail.followUps?.length ||
-            trail.postIds?.length ||
-            trail.updates?.length ||
-            a?.drafts?.length ||
-            trail.steps.length ||
-            trail.decisions?.length ||
-            trail.asides?.length ||
-            trail.readAsks?.length ||
-            trail.handledAccess ||
-            trail.permissions?.length
-              ? JSON.stringify(trail)
-              : null,
-            JSON.stringify(a?.refs ?? []),
-            // Someone else's words reached the AI: the chat's later changes wait on a card.
-            a?.othersRead === true
-          ]
-        );
+            [
+              answerId,
+              id,
+              stopped
+                ? 'You stopped this answer. Any changes already made are still in place.'
+                : a?.drafts?.length && !a.failed
+                  ? a.answer
+                  : a?.answer || wentWrong(noted, after),
+              JSON.stringify(a?.sources ?? []),
+              JSON.stringify(a?.cites ?? null),
+              !a || a.failed === true,
+              JSON.stringify(a?.held ?? null),
+              trail.images?.length ||
+              trail.profileReply ||
+              trail.invitation ||
+              trail.contextReport ||
+              trail.stopped ||
+              trail.signIn ||
+              trail.diagnostic ||
+              trail.followUps?.length ||
+              trail.postIds?.length ||
+              trail.updates?.length ||
+              a?.drafts?.length ||
+              trail.steps.length ||
+              trail.decisions?.length ||
+              trail.asides?.length ||
+              trail.readAsks?.length ||
+              trail.handledAccess ||
+              trail.permissions?.length
+                ? JSON.stringify(trail)
+                : null,
+              JSON.stringify(a?.refs ?? []),
+              // Someone else's words reached the AI: the chat's later changes wait on a card.
+              a?.othersRead === true
+            ]
+          )
+          .catch(async (error) => {
+            if (trail.images) await removeImages(id, trail.images).catch(() => {});
+            throw error;
+          });
         if (l.deleted) return false;
         await db.query(`update chats set updated_at = now() where id = $1`, [id]);
         if (l.deleted) return false;

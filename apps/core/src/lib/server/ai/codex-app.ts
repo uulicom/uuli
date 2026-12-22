@@ -1,3 +1,4 @@
+import { decodeGeneratedImage, MAX_IMAGES } from '../chat-media.ts';
 import { developerKeys } from '../developer-env.ts';
 import { blockedMessage, type NativeBlock } from './native-approval.ts';
 import { codexReview } from './provider-review.ts';
@@ -178,6 +179,7 @@ export function nativePolicy(data: Frame, trusted: boolean, reviewMode?: 'plan' 
 }
 
 interface Turn {
+  onGeneratedImage?: (bytes: Buffer) => void;
   linearList?: { server: string; receive: (value: unknown) => void };
   providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
@@ -239,6 +241,7 @@ export function codexApp(turn: Turn): ChatDriver {
     let answerId = '';
     let usage: Frame | undefined;
     const pending = new Map<string | number, AbortController>();
+    const generated = new Map<string, 'started' | 'completed'>();
     const patches = new Map<string, unknown>();
     const running = new Map<string, Frame>();
     const seen = new Set<string | number>();
@@ -1000,6 +1003,34 @@ export function codexApp(turn: Turn): ChatDriver {
             item.questions != null
           )
             lease?.block('item');
+          if (
+            (item.type === 'Extension' && item.kind === 'image_gen.generation') ||
+            item.type === 'imageGeneration' ||
+            item.type === 'image_generation_call'
+          ) {
+            // Only the normalized event reaches traces, history and live progress.
+            const id = name(item.id);
+            if (!id || id.length > 256) continue;
+            const started = method === 'item/started';
+            const previous = generated.get(id);
+            if (previous ? started || previous === 'completed' : generated.size >= MAX_IMAGES)
+              continue;
+            generated.set(id, started ? 'started' : 'completed');
+            let status: string | undefined;
+            if (!started) {
+              const bytes =
+                item.status === 'completed' && !item.failure && !item.error
+                  ? decodeGeneratedImage(item.result)
+                  : undefined;
+              if (bytes) turn.onGeneratedImage?.(bytes);
+              status = bytes ? 'completed' : 'failed';
+            }
+            emit({
+              type: started ? 'item.started' : 'item.completed',
+              item: { type: 'image_generation', id, status }
+            });
+            continue;
+          }
           if (
             item.type === 'agentMessage' &&
             item.delivery === 'async' &&
