@@ -625,6 +625,7 @@
                     Leave blank to use Uuli’s default. File access settings still apply.
                   </p>
                 </div>
+                {@render developerPanel()}
                 {#snippet sessionSettings()}
                   <div class="flex flex-col gap-1">
                     <span>Work sessions</span>
@@ -762,84 +763,91 @@
               </section>
             </div>
           </div>
-          {#if enabled && tab !== 'CLI access'}
-            <section class={section + (tab === 'General' ? ' mt-5' : ' mb-5')}>
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="grid min-w-0 flex-1 basis-72 gap-1">
-                  <h2 class="text-base font-semibold text-content-primary">Developer Mode</h2>
-                  {#if developer}
-                    <p class="text-small">
-                      {trusted?.legacy
-                        ? 'On for one profile. Review access to use it across this folder.'
-                        : 'On for this folder'} · {mode === 'auto'
-                        ? 'Auto'
-                        : 'Auto where supported'} · {checkout === 'current'
-                        ? 'Direct checkout'
-                        : 'Isolated worktrees'}
-                    </p>
-                  {:else}
-                    <p class="text-small">
-                      Use your AI’s own tools for edits, tests and Git. Uuli manages context,
-                      worktrees and previews.
-                    </p>
+          {#snippet developerPanel()}
+            {#if enabled}
+              <section
+                class={tab === 'General'
+                  ? 'grid gap-3 border-y border-border-subtle py-4'
+                  : section + ' mb-5'}
+              >
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div class="grid min-w-0 flex-1 basis-72 gap-1">
+                    <h2 class="text-base font-semibold text-content-primary">Developer Mode</h2>
+                    {#if developer}
+                      <p class="text-small">
+                        {trusted?.legacy
+                          ? 'On for one profile. Review access to use it across this folder.'
+                          : 'On for this folder'} · {mode === 'auto'
+                          ? 'Auto'
+                          : 'Auto where supported'} · {checkout === 'current'
+                          ? 'Direct checkout'
+                          : 'Isolated worktrees'}
+                      </p>
+                    {:else}
+                      <p class="text-small">
+                        By default, commands run in Uuli’s sandbox. Enable your AI’s own tools for
+                        edits, tests and Git. Uuli manages context, worktrees and previews.
+                      </p>
+                    {/if}
+                  </div>
+                  {#if developer && trusted?.legacy}
+                    <Button
+                      variant="secondary"
+                      disabled={busy || choosing || !active}
+                      onclick={() => (confirmDeveloper = true)}
+                    >
+                      Enable for folder
+                    </Button>
                   {/if}
-                </div>
-                {#if developer && trusted?.legacy}
                   <Button
                     variant="secondary"
-                    disabled={busy || choosing || !active}
-                    onclick={() => (confirmDeveloper = true)}
+                    disabled={busy || choosing || (!developer && (!project.trim() || !active))}
+                    onclick={() => {
+                      if (developer) {
+                        trusted = undefined;
+                        if (folder.parent_id) inherit = false;
+                      } else confirmDeveloper = true;
+                    }}
                   >
-                    Enable for folder
+                    {developer ? 'Turn off' : 'Enable Developer Mode'}
                   </Button>
+                </div>
+                {#if folder.parent_id && !developer}
+                  <label class="flex items-center gap-2 text-small">
+                    <input type="checkbox" bind:checked={inherit} disabled={busy} />
+                    Inherit Developer Mode from the parent folder for the same project and checkout
+                  </label>
+                  {#if inherit && initial.inherited}
+                    <p class="text-caption wrap-anywhere">
+                      Parent folder {initial.inherited.name} uses {initial.inherited.isolated
+                        ? 'an isolated worktree'
+                        : 'direct checkout'} in {initial.inherited.project}. A different project,
+                      checkout or explicit chat mode takes precedence.
+                    </p>
+                  {/if}
                 {/if}
-                <Button
-                  variant="secondary"
-                  disabled={busy || choosing || (!developer && (!project.trim() || !active))}
-                  onclick={() => {
-                    if (developer) {
-                      trusted = undefined;
-                      if (folder.parent_id) inherit = false;
-                    } else confirmDeveloper = true;
-                  }}
-                >
-                  {developer ? 'Turn off' : 'Enable Developer Mode'}
-                </Button>
-              </div>
-              {#if folder.parent_id && !developer}
-                <label class="flex items-center gap-2 text-small">
-                  <input type="checkbox" bind:checked={inherit} disabled={busy} />
-                  Inherit Developer Mode from the parent folder for the same project and checkout
-                </label>
-                {#if inherit && initial.inherited}
-                  <p class="text-caption wrap-anywhere">
-                    Parent folder {initial.inherited.name} uses {initial.inherited.isolated
-                      ? 'an isolated worktree'
-                      : 'direct checkout'} in {initial.inherited.project}. A different project,
-                    checkout or explicit chat mode takes precedence.
+                {#if developer}
+                  <p class="text-caption">
+                    {#if !supportsAuto(active?.cli)}This profile supports managed work only. Choose
+                      Codex or Claude for native tools.
+                    {:else}Native tools · {connections === 'off'
+                        ? 'Uuli connections off. Provider settings still apply'
+                        : 'Connected tools follow profile settings'}.{/if} Preview servers keep their
+                    own launch permissions.
                   </p>
+                {:else if initial.developer}
+                  <p class="text-caption">
+                    Save to remove remembered access. Review chat defaults in General.
+                  </p>
+                {:else if !project.trim() && !(inherit && initial.inherited)}
+                  <p class="text-caption">Choose a project folder in General to get started.</p>
+                {:else if !active}
+                  <p class="text-caption">Choose an available AI profile in General.</p>
                 {/if}
-              {/if}
-              {#if developer}
-                <p class="text-caption">
-                  {#if !supportsAuto(active?.cli)}This profile supports managed work only. Choose
-                    Codex or Claude for native tools.
-                  {:else}Native tools · {connections === 'off'
-                      ? 'Uuli connections off. Provider settings still apply'
-                      : 'Connected tools follow profile settings'}.{/if} Preview servers keep their own
-                  launch permissions.
-                </p>
-              {:else if initial.developer}
-                <p class="text-caption">
-                  Save to remove remembered access. Review chat defaults in General.
-                </p>
-              {:else if !project.trim() && !(inherit && initial.inherited)}
-                <p class="text-caption">Choose a project folder in General to get started.</p>
-              {:else if !active}
-                <p class="text-caption">Choose an available AI profile in General.</p>
-              {/if}
-            </section>
-          {/if}
+              </section>
+            {/if}
+          {/snippet}
+          {#if tab !== 'General' && tab !== 'CLI access'}{@render developerPanel()}{/if}
           {#if tab === 'General'}
             <div class="mt-5">
               <button

@@ -1,7 +1,7 @@
 // Runs the processors over the log, each from its own cursor, in the log's turn (shared with a
 // source's write and Forget). Callers pass the list, so a test can run its own.
 import type { Processor } from '@uuli/contract';
-import { memory, type LoggedEvent, type Memory } from '@uuli/memory';
+import { backgroundWork, memory, type LoggedEvent, type Memory } from '@uuli/memory';
 import { timed } from '../timing.ts';
 
 /**
@@ -147,33 +147,35 @@ export async function runProcessors(
   list: (Processor | CoreProcessor)[],
   opts: { now: Date; unreturned?: ReadonlySet<string> }
 ): Promise<void> {
-  await inLogTurn(async () => {
-    const mem = await memory();
-    const head = await mem.headSeq();
-    for (const p of list) {
-      try {
-        await timed(`processor.${p.id}`, async () => {
-          if (isContract(p)) await runContract(mem, p, head);
-          else
-            await runCore(mem, p, {
-              head,
-              now: opts.now,
-              unreturned: opts.unreturned ?? new Set()
-            });
-        });
-      } catch (e) {
-        // Database errors can carry the entire message in the query parameters.
-        const code = e && typeof e === 'object' && 'code' in e ? e.code : null;
-        const reason =
-          typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'unknown';
-        console.error(`uuli: processor ${p.id} failed (${reason})`);
+  await inLogTurn(() =>
+    backgroundWork(async () => {
+      const mem = await memory();
+      const head = await mem.headSeq();
+      for (const p of list) {
+        try {
+          await timed(`processor.${p.id}`, async () => {
+            if (isContract(p)) await runContract(mem, p, head);
+            else
+              await runCore(mem, p, {
+                head,
+                now: opts.now,
+                unreturned: opts.unreturned ?? new Set()
+              });
+          });
+        } catch (e) {
+          // Database errors can carry the entire message in the query parameters.
+          const code = e && typeof e === 'object' && 'code' in e ? e.code : null;
+          const reason =
+            typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'unknown';
+          console.error(`uuli: processor ${p.id} failed (${reason})`);
+        }
       }
-    }
-    await timed('processor.prune-and-strip', async () => {
-      await pruneHandoffs(mem, list);
-      await mem.stripText(TEXT_KINDS, head);
-    });
-  });
+      await timed('processor.prune-and-strip', async () => {
+        await pruneHandoffs(mem, list);
+        await mem.stripText(TEXT_KINDS, head);
+      });
+    })
+  );
 }
 
 /** Where a processor has read up to in the log, or null when it has no cursor yet. */

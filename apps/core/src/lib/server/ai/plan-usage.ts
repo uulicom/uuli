@@ -2,7 +2,7 @@
 // Only keep the two display windows in this process, never the raw account response.
 import type { AgentChoice } from '@uuli/contract';
 import type { PlanUsage, PlanWindow } from '../../chats/models.ts';
-import { providerKey } from './health.ts';
+import { providerKey, sortingPaused } from './health.ts';
 
 const cache = new Map<string, PlanUsage>();
 const attempts = new Map<string, number>();
@@ -134,4 +134,21 @@ export function observePlan(agent: AgentChoice) {
       save(now, window(limits.seven_day), window(limits.five_hour));
     }
   };
+}
+
+const foreground = new Map<string, number>();
+export function foregroundCall(agent: AgentChoice) {
+  const key = providerKey(agent);
+  foreground.set(key, (foreground.get(key) ?? 0) + 1);
+  return () => {
+    const left = (foreground.get(key) ?? 1) - 1;
+    if (!left) foreground.delete(key);
+    else foreground.set(key, left);
+  };
+}
+export function backgroundPaused(agent: AgentChoice, now = Date.now()) {
+  if (sortingPaused(agent, now)) return true;
+  if (!foreground.has(providerKey(agent))) return false;
+  const usage = planUsage(agent, now);
+  return Math.min(usage?.week?.left ?? 100, usage?.fiveHours?.left ?? 100) <= 10;
 }

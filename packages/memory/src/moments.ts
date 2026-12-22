@@ -1,8 +1,9 @@
+import { vec } from './schema.ts';
 // Find search over the day's moments: each moment's meaning vector (cleared and rewritten when
 // its title changes) and the moments nearest a question. The caller passes its database handle.
 import { onScale } from '@uuli/models/scale';
 import type { Db } from './db.ts';
-import { vec } from './schema.ts';
+import { prepareBatch } from './prepare-batch.ts';
 
 /** A moment with no vector yet: the words its vector is made from. */
 export interface UnembeddedMoment {
@@ -31,13 +32,19 @@ export async function setMomentEmbeddings(
   db: Db,
   rows: { id: string; embedding: number[] }[]
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    for (const r of rows)
-      await tx.query(`update moments set embedding = $2::vector where id = $1`, [
-        r.id,
-        vec(r.embedding)
-      ]);
-  });
+  for (let i = 0; i < rows.length; i += 512) {
+    const page = rows.slice(i, i + 512);
+    const ready = await prepareBatch({ vectors: page.map((r) => r.embedding) });
+    for (let start = 0; start < page.length; start += 32) {
+      await db.transaction(async (tx) => {
+        for (let j = start; j < Math.min(start + 32, page.length); j++)
+          await tx.query('update moments set embedding = $2::vector where id = $1', [
+            page[j].id,
+            ready[j]
+          ]);
+      });
+    }
+  }
 }
 
 /** A moment a find search brought back, with its stored vector and how near it is (1 is the same). */

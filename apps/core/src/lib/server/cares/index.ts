@@ -2,7 +2,7 @@
 // sweep and the What matters page). Local only: message metadata, app time and topics.
 // Why: docs/decisions/2026-11-25_what-you-care-about.md.
 import { DAY_MS } from '@uuli/contract';
-import { breathe, memory, type Memory } from '@uuli/memory';
+import { backgroundWork, breathe, memory, type Memory } from '@uuli/memory';
 import { appKind } from '../apptime/kinds.ts';
 import { appSpans } from '../apptime/history.ts';
 import { answers, preferences, savePreferences } from '../knowyou/index.ts';
@@ -115,7 +115,7 @@ export async function refreshCares(now = new Date(), force = false): Promise<voi
   }
   if (!force && now.getTime() - state.at < EVERY_MS) return;
   state.at = now.getTime();
-  state.running = timeRead('cares.refresh', () => inferCares(now))
+  state.running = timeRead('cares.refresh', () => backgroundWork(() => inferCares(now)))
     .catch((e) => {
       console.error('uuli: reading what matters failed', e);
       return 0;

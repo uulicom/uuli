@@ -205,3 +205,31 @@ test('a folder too deep for a socket path gets a short private one instead', () 
   assert.equal(socketDirFor(deep), dir, 'the same folder each time');
   assert.equal(socketDirFor('/tmp/h'), join('/tmp/h', 'run'));
 });
+
+test('a held background transaction cannot capture a foreground query', { skip }, async () => {
+  const db = await openNative({ home: freshHome(), log: () => {} });
+  const waiting = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<void>();
+  const query = 'select pg_backend_pid() as pid';
+  const bg = db
+    .background(() =>
+      db.transaction(async (tx) => {
+        const pid = (await tx.query<{ pid: number }>(query)).rows[0].pid;
+        waiting.resolve(pid);
+        await release.promise;
+      })
+    )
+    .catch((e) => {
+      waiting.reject(e);
+      throw e;
+    });
+  try {
+    const pid = await waiting.promise;
+    const result = await db.query<{ pid: number }>(query);
+    assert.notEqual(result.rows[0].pid, pid);
+  } finally {
+    release.resolve();
+    await bg;
+    await db.close();
+  }
+});

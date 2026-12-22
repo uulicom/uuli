@@ -1,6 +1,6 @@
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
-import { observePlan } from './plan-usage.ts';
+import { observePlan, foregroundCall } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
 import { localCatalog } from './local-catalog.ts';
 import {
@@ -313,6 +313,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
       structured: !!req.schema,
       pictures: req.pictures?.length ?? 0
     });
+    const release = purpose === 'chat' ? foregroundCall(req.agent) : undefined;
     let result: AiResult<T> | undefined;
     let frames: ReturnType<typeof framesOf> | undefined;
     try {
@@ -322,6 +323,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
       frames = framesOf(error);
       throw error;
     } finally {
+      release?.();
       const reason = !result
         ? 'threw'
         : result.ok
@@ -1127,6 +1129,12 @@ function keepExchange(
   }
 }
 
+// Debug tracing is opt-in. Oversized events are visible live only.
+function rememberStep(heard: Heard[], event: Record<string, unknown>) {
+  if (heard.length < 512 && Buffer.byteLength(JSON.stringify(event)) <= 8192)
+    heard.push({ at: performance.now(), event });
+}
+
 /** When a call started, first heard back and first wrote text, and the CLI's own result line. */
 interface Clock {
   metrics?: ReturnType<typeof beginDevCall>;
@@ -1349,7 +1357,7 @@ async function send<T>(
         turnTime?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
-          heard.push({ at: performance.now(), event });
+          rememberStep(heard, event);
         if (!req.onLine && !clock.metrics) return;
         clock.firstLine ??= performance.now();
         const delta = (event.event as { delta?: { partial_json?: string; text?: string } })?.delta;
@@ -1384,7 +1392,7 @@ async function send<T>(
         turnTime?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
-          heard.push({ at: performance.now(), event });
+          rememberStep(heard, event);
         if (!req.onLine && !clock.metrics) return;
         clock.firstLine ??= performance.now();
         const delta = (event.event as { delta?: { partial_json?: string; text?: string } })?.delta;
@@ -1487,7 +1495,7 @@ async function send<T>(
               turnTime?.event(event);
               clock.metrics?.event(event);
               if (heard && (event.type === 'assistant' || event.type === 'user'))
-                heard.push({ at: performance.now(), event });
+                rememberStep(heard, event);
               if (!req.onLine && !clock.metrics) return;
               clock.firstLine ??= performance.now();
               const delta = (event.event as { delta?: { partial_json?: string; text?: string } })
@@ -1821,7 +1829,7 @@ async function send<T>(
                   (event.item as { type?: unknown }).type === 'agent_message'
                 )
                   cleanDelta = noDashStream();
-                clock.heard?.push({ at: performance.now(), event });
+                if (clock.heard) rememberStep(clock.heard, event);
               }
               req.onLine?.(native?.trusted ? event : noDashIn(event));
             }
