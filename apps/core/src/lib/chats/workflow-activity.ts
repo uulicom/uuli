@@ -1,5 +1,6 @@
 import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
 import type { PullStatus } from './pull-status.ts';
+import { activeReview } from './review-findings.ts';
 import { reviewLabel } from './workflow-ui.ts';
 
 export type ReviewSection = 'usage' | 'changes' | 'save' | 'diff';
@@ -260,12 +261,14 @@ export function builderName(ticket: Ticket, details: Details) {
 
 export function latestReview(ticket: Ticket, details: Details) {
   const stage = details.stages[ticket.idx];
-  if (stage?.role !== 'review') return details.events.findLast((e) => e.kind === 'review')?.payload;
+  if (stage?.role !== 'review')
+    return activeReview(details.events.findLast((e) => e.kind === 'review')?.payload);
   const attempt = details.steps.find((step) => step.task === ticket.task)?.attempt;
   const review = details.events.findLast(
     (event) => event.kind === 'review' && event.payload.stage === stage.id
   )?.payload;
-  if (attempt && (review?.attempt === undefined || review.attempt === attempt)) return review;
+  if (attempt && (review?.attempt === undefined || review.attempt === attempt))
+    return activeReview(review);
 }
 
 export function reviewChanges(ticket: Ticket, details?: Details) {

@@ -14,13 +14,11 @@
   let {
     ticket,
     requests,
-    details,
-    inline = false
+    details
   }: {
     ticket: Ticket;
     requests: Ticket[];
     details?: Details;
-    inline?: boolean;
   } = $props();
   let reply = $state('');
   let busy = $state(false);
@@ -111,12 +109,11 @@
         <textarea
           class="field w-full p-2 text-content-primary"
           rows="2"
-          title={inline ? 'Enter to send, Shift+Enter for a new line' : undefined}
+          title="Enter to send, Shift+Enter for a new line"
           maxlength="40000"
           disabled={busy}
           onkeydown={(e) => {
-            if (!inline || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229)
-              return;
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
             e.preventDefault();
             if (!e.repeat) void decide('resume', reply.trim());
           }}

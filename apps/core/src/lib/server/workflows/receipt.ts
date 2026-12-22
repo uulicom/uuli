@@ -1,3 +1,4 @@
+import { activeBlocker } from '../../chats/review-findings.ts';
 import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
 
 export function fingerprint(f: HandoffFinding) {
@@ -13,6 +14,8 @@ export function reviewRecords(reviews: Review[]) {
   const findings = new Map<string, HandoffFinding>();
   for (const { reviewer, receipt } of reviews) {
     for (const finding of receipt.findings ?? []) {
+      // Ignore closed blockers before attribution or pairing can merge them into a live report.
+      if (finding.severity === 'blocking' && !activeBlocker(finding)) continue;
       const key = fingerprint(finding);
       const previous = findings.get(key);
       if (!previous) {
@@ -29,12 +32,7 @@ export function reconcile(reviews: Review[], pairs: unknown = []) {
   const findings = reviewRecords(reviews);
   // A judgement can link two reports. It cannot change severity or drop evidence.
   const records = [...findings.values()];
-  const signature = JSON.stringify(
-    records
-      .filter((f) => f.severity === 'blocking')
-      .map(fingerprint)
-      .sort()
-  );
+  const signature = JSON.stringify(records.filter(activeBlocker).map(fingerprint).sort());
   const paired = new Set<number>();
   if (Array.isArray(pairs))
     for (const pair of pairs) {
@@ -60,7 +58,7 @@ export function reconcile(reviews: Review[], pairs: unknown = []) {
       a.summary += '\n' + (b.line ? 'Line ' + b.line + ' · ' : '') + b.summary;
     }
   const all = [...findings.values()];
-  const blockers = all.filter((f) => f.severity === 'blocking');
+  const blockers = all.filter(activeBlocker);
   return {
     agreed: blockers.filter((f) => f.raisedBy.length > 1),
     single: blockers.filter((f) => f.raisedBy.length === 1),
@@ -91,9 +89,7 @@ export function receipt(
 // questions that Uuli can ask about a check or an unresolved finding.
 export function guidanceFor(result: Partial<HandoffReceipt> | null, next?: string) {
   const request = result?.guidance?.trim();
-  const blocker = result?.findings?.find(
-    (f) => f.severity === 'blocking' && f.resolution?.status !== 'fixed'
-  );
+  const blocker = result?.findings?.find(activeBlocker);
   const failed = result?.checks?.find((c) => !c.passed);
   const summary = result?.summary?.trim();
   const evidence =

@@ -68,6 +68,7 @@
     startTask?: () => void;
     onWaiting?: (count: number) => void;
   } = $props();
+  const onlyRun = $derived(workerRun ?? '');
   const parent = $derived(hudParents?.[0]?.id ?? parentId);
   // Ignore unrelated HUD updates while a person is typing.
   const sources = $derived(JSON.stringify(hudParents?.map((r) => r.id) ?? [parentId]));
@@ -431,7 +432,7 @@
       : runs.filter((t) => filter === 'All' || lane(t) === filter)
   );
   $effect(() => {
-    const only = workerRun;
+    const only = onlyRun;
     const ids: string[] = JSON.parse(sources);
     const paths = ids.map(
       (id) =>
@@ -440,12 +441,15 @@
           folder,
           ...(id ? { parent: id } : {}),
           ...(openChat ? { guidance: '1' } : {}),
-          ...(workerRun ? { workerRun } : {})
+          ...(only ? { workerRun: only } : {})
         })
     );
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
-    tickets = openChat ? untrack(() => tickets.filter((t) => ids.includes(t.parent))) : [];
+    // Keep matching cards mounted while the next snapshot loads, including unsent replies.
+    tickets = untrack(() =>
+      tickets.filter((t) => ids.includes(t.parent) && (!only || t.id === only))
+    );
     loading = true;
     filter = 'All';
     dialog?.close();
@@ -619,7 +623,7 @@
       {@render progress(t)}
     {/if}
     {#if guidance}
-      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} inline={!!openChat} />{/key}
+      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} />{/key}
     {/if}
     {#if workerRun && !requests.length && t.summary && !t.private}<p
         class="line-clamp-3 text-content-secondary"

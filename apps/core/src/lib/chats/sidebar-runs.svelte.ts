@@ -30,7 +30,7 @@ export async function refreshRuns() {
     '/api/agents?sidebar&child=' + encodeURIComponent(selected)
   ).catch(() => null);
   if (!data || request !== revision) return;
-  sidebar.runs = data.runs;
+  if (JSON.stringify(sidebar.runs) !== JSON.stringify(data.runs)) sidebar.runs = data.runs;
   if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
     workflowReviews.parents = data.waiting;
   showSummaries(data.summaries);

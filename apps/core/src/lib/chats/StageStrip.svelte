@@ -2,6 +2,8 @@
   import { layers, type SidebarRun } from './sidebar-runs.ts';
   import MissionControl from './MissionControl.svelte';
   let { run, id }: { run: SidebarRun; id: string } = $props();
+  const runParent = $derived(run.parent);
+  const runId = $derived(run.id);
 </script>
 
 <div class="max-h-[38vh] overflow-auto border-b border-border-subtle bg-surface-card text-small">
@@ -31,6 +33,6 @@
     {/each}
   </nav>
   {#if ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted', 'paused_quota'].includes(run.runstate)}
-    <div class="pb-2 px-4 md:px-6"><MissionControl parent={run.parent} workerRun={run.id} /></div>
+    <div class="pb-2 px-4 md:px-6"><MissionControl parent={runParent} workerRun={runId} /></div>
   {/if}
 </div>

@@ -113,6 +113,30 @@ test('semantic pairs preserve both reports and cannot erase a blocker', () => {
   assert.equal(merged.signature, reconcile(reviews).signature);
 });
 
+test('closed findings never count toward rework, pairing or repeat signatures', () => {
+  const fixed = Array.from({ length: 14 }, (_, i) => ({
+    ...finding,
+    id: 'old-' + i,
+    summary: 'Resolved ' + i,
+    resolution: { status: 'fixed' as const }
+  }));
+  const report = { reviewer: 'one', receipt: receipt('Prior work', { findings: fixed }) };
+  const active = { reviewer: 'two', receipt: review };
+  const mixed = reconcile([report, active], [[0, 1]]);
+  assert.equal(mixed.single.length, 1);
+  assert.deepEqual(mixed.single[0].raisedBy, ['two']);
+  assert.equal(mixed.agreed.length, 0);
+  assert.equal(mixed.signature, reconcile([active]).signature);
+  const done = reconcile([report, { ...report, reviewer: 'two' }]);
+  assert.deepEqual([done.single, done.agreed, done.signature], [[], [], '[]']);
+  const closed = {
+    ...report,
+    receipt: receipt('Done', { findings: [{ ...finding, resolution: { status: 'fixed' } }] })
+  };
+  assert.deepEqual(reconcile([closed, active]), reconcile([active]));
+  assert.deepEqual(reconcile([active, closed]), reconcile([active]));
+});
+
 test('portable targets and reviewer attribution', () => {
   assert.equal(specialists[3].target.cli, 'codex');
   const result = reconcile([
