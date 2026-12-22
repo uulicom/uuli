@@ -33,7 +33,7 @@ import type { AccessChoice } from '@uuli/contract';
 import { effectiveSession } from './mode.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
-import { said, actionResult } from './lines.ts';
+import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import { previousPreviews, rememberPreview, remainingFor, type Session } from './session.ts';
 
@@ -827,7 +827,7 @@ function configurations(env?: Environment) {
   );
 }
 
-function conflict(port: number, profile?: Environment) {
+function conflictMessage(port: number, profile?: Environment) {
   const alternatives = profile?.launches
     .filter(
       (l) =>
@@ -839,11 +839,11 @@ function conflict(port: number, profile?: Environment) {
   const hint = alternatives?.length
     ? ' Configurations that avoid this port: ' + alternatives.join(', ') + '.'
     : '';
-  return said(
+  return (
     'Port ' +
-      port +
-      ' is already in use. The other process was left running. Use another configuration, or change the service port and any dependent URLs together.' +
-      hint
+    port +
+    ' is already in use. The other process was left running. Use another configuration, or change the service port and any dependent URLs together.' +
+    hint
   );
 }
 
@@ -917,6 +917,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   const job = jobs.get(id);
   const intent = turn.write?.previewIntent;
   const starting = input.action === 'start' || input.action === 'restart';
+  // A later failure can have the same message after a restart has stopped the old process.
+  const precondition = (note: string): LiveRead =>
+    starting ? { ...said(note), launchPrecondition: true } : said(note);
   const app = starting ? intent?.app : undefined;
   if (starting && intent?.declined) return said('The request was declined. Do not retry.');
   const draft = intent?.draft;
@@ -939,13 +942,13 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         !intent.checkoutHead ||
         intent.checkoutHead !== (await previewHead(session.worktree)))
     )
-      return said(
+      return precondition(
         'Check out the requested PR in this worktree before starting the app. Its revision must still match.'
       );
     if (!named && profile) {
       const candidates = profile.launches.filter((l) => appLaunch(app, l));
       if (candidates.length > 1)
-        return said(
+        return precondition(
           'Choose one matching configuration: ' + candidates.map((l) => l.name).join(', ')
         );
       if (candidates.length === 1) {
@@ -957,13 +960,13 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       (profile && !appLaunch(app, profile.launch)) ||
       (!profile && (intent.configure || draft || !input.command || !appCommand(app, input.command)))
     )
-      return said(
+      return precondition(
         'Only the requested app may start. Inspect folder_settings and propose one matching sandbox configuration if missing. Then start it by name.'
       );
     if (intent.port && intent.port !== (profile?.launch.services[0].port ?? input.port))
-      return said('Use the requested port.');
+      return precondition('Use the requested port.');
     if (draft && profile?.launch !== draft)
-      return said('Start the reviewed app configuration alone.');
+      return precondition('Start the reviewed app configuration alone.');
   }
   const mine = previewRows().filter((row) => row.session === id);
   const stopped = previewNotices()
@@ -973,7 +976,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     .map(describeNotice)
     .join(' ');
   if (named && !profile && input.action !== 'stop' && input.action !== 'status')
-    return said('Unknown launch configuration. Use status to list this folder’s configurations.');
+    return precondition(
+      'Unknown launch configuration. Use status to list this folder’s configurations.'
+    );
   if (input.action === 'status' && !input.port)
     return actionResult(
       configurations(profile) +
@@ -987,7 +992,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     input.port ??
     (!named && input.action !== 'start' && mine.length === 1 ? mine[0].port : undefined);
   const occupant = port ? servers.get(port) : undefined;
-  if (occupant && occupant.session !== id && active(occupant)) return conflict(port!, profile);
+  if (occupant && occupant.session !== id && active(occupant))
+    return precondition(conflictMessage(port!, profile));
   const old = occupant?.session === id ? occupant : undefined;
   if (input.action === 'stop') {
     if (!port && !named) return said('Choose the port or configuration to stop.');
@@ -1037,9 +1043,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   }
   const restart = input.action === 'restart';
   if (named && (input.command || input.port))
-    return said('Use the configuration name alone or a separate command and port.');
+    return precondition('Use the configuration name alone or a separate command and port.');
   if (restart && old?.configuration && !named)
-    return said(
+    return precondition(
       'Restart by configuration name to keep the service settings. This will restart all its commands.'
     );
   const one = profile?.launch.services.length === 1 ? profile.launch.services[0] : undefined;
@@ -1053,12 +1059,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (!input.port || input.port === one.port)))
       ? profile
       : undefined;
-  if (app && profile && !env) return said('Start the matching configuration by name alone.');
-  if (named && !env) return said('Check the configuration name.');
-  if (restart && !env && !old) return said('Choose a running server or configuration to restart.');
+  if (app && profile && !env)
+    return precondition('Start the matching configuration by name alone.');
+  if (named && !env) return precondition('Check the configuration name.');
+  if (restart && !env && !old)
+    return precondition('Choose a running server or configuration to restart.');
   const command = restart ? old?.command : input.command;
   if (!env && (!port || !command || /[\r\n]/.test(command)))
-    return said('Provide the foreground command and loopback port with start.');
+    return precondition('Provide the foreground command and loopback port with start.');
   let services = env?.launch.services ?? [
     { name: 'App', port, command: command!, files: [], credentials: [] }
   ];
@@ -1077,8 +1085,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       job.folder === session.folder &&
       (sameName(job.name) || job.commands.some((command) => commands.includes(command)))
     )
-      return said('This preview is already starting in another chat for this worktree.');
-    for (const p of ports) if (job.ports.includes(p)) return conflict(p, profile);
+      return precondition('This preview is already starting in another chat for this worktree.');
+    for (const p of ports)
+      if (job.ports.includes(p)) return precondition(conflictMessage(p, profile));
   }
   const matching = launches().filter(
     (s) =>
@@ -1087,14 +1096,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   );
   const previous = matching.filter(active);
   if (previous.some((s) => s.session !== id))
-    return said(
+    return precondition(
       'This preview is already running in another chat for this worktree. Stop it in that chat before starting it here.'
     );
   const other = previous.find((s) => (name ? !sameName(s.configuration) : !!s.configuration));
   if (other)
     return ports.includes(other.port)
-      ? conflict(other.port, profile)
-      : said(
+      ? precondition(conflictMessage(other.port, profile))
+      : precondition(
           'This command is already running under another configuration. Stop it before starting it here.'
         );
   if (previous.length && !restart) {
@@ -1124,8 +1133,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       const existing = servers.get(p);
       if (existing && active(existing)) {
         if (!previous.some((s) => s.controller === existing.controller))
-          return conflict(p, profile);
-      } else if ((await listeners(p)).stdout.trim()) return conflict(p, profile);
+          return precondition(conflictMessage(p, profile));
+      } else if ((await listeners(p)).stdout.trim())
+        return precondition(conflictMessage(p, profile));
     }
     if (
       retry &&
@@ -1153,7 +1163,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         ? env.launch.install
         : '';
     const fields = await launchFields(turn, env, services, install);
-    if (!fields) return said('Enable connected tools to use Keychain variables.');
+    if (!fields) return precondition('Enable connected tools to use Keychain variables.');
     if (retry?.omit) fields['Skipped this launch'] = retry.omit.join('\n');
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const privateSettings = services.some(needsReview);
@@ -1162,7 +1172,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const protectedLaunch = trusted || privateSettings || internet;
     const revision = trusted ? await previewHead(session.worktree!) : undefined;
     if (trusted && !revision)
-      return said('Uuli could not verify the worktree revision. Check Git status before starting.');
+      return precondition(
+        'Uuli could not verify the worktree revision. Check Git status before starting.'
+      );
     const followsCommits =
       trusted && !!revision && !intent?.checkoutHead && (await followsLocal(session, revision));
     const dirty = trusted && !(await cleanPreview(session.worktree!));
@@ -1393,7 +1405,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     for (const p of ports) {
       const existing = servers.get(p);
       if ((existing && active(existing)) || (await listeners(p)).stdout.trim())
-        return conflict(p, profile);
+        return said(conflictMessage(p, profile));
       if (existing && servers.get(p) === existing) servers.delete(p);
     }
     if (!(await allowed()) || cancelled()) return said('Session or preview settings changed.');

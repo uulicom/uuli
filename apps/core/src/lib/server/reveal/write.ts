@@ -1,5 +1,6 @@
 // One storyteller writes the whole arc. A separate reader checks direct messages
 // for explicit relationships. The broader reveal supplies investigated examples.
+import { isLocalStop } from '../ai/local-stop.ts';
 import { revealHelp } from '#lib/capabilities.ts';
 import type {
   AgentChoice,
@@ -392,7 +393,11 @@ export async function writeReveal(
     call.doneAt = since();
     call.ok = r.ok;
     if (!r.ok && id === 'portrait')
-      hooks.onFailure?.(r.why === 'permission_denied' || r.why === 'canceled' ? 'failed' : r.why);
+      hooks.onFailure?.(
+        r.why === 'permission_denied' || r.why === 'canceled' || isLocalStop(r.why)
+          ? 'failed'
+          : r.why
+      );
     call.tokens = r.ok ? (r.tokens ?? null) : null;
     return r.ok ? r.value : null;
   };

@@ -36,6 +36,8 @@ export interface LiveRead {
   actionOutcome?: 'changed' | 'read';
   failed?: true;
   refused?: true;
+  /** The preview request failed checks before approval or any process changes. */
+  launchPrecondition?: true;
   webFailure?: 'timeout' | 'limit' | 'unverified' | 'cancelled';
   /** This call created an approval the user can act on. */
   waiting?: true;

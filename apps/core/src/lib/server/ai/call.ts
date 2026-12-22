@@ -39,6 +39,7 @@ import {
   agyTurn,
   refreshAgyPlanUsage
 } from './antigravity.ts';
+import type { LocalStop } from './local-stop.ts';
 import { localTurn } from './ollama.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
@@ -269,7 +270,14 @@ interface Asked extends CallOptions {
 const interactiveChat = (req: Asked) => req.purpose === 'chat' && !!req.permit;
 
 type AiFailure =
-  'permission_denied' | 'canceled' | 'failed' | 'timeout' | 'unreadable' | 'sign-in' | 'limit';
+  | LocalStop
+  | 'permission_denied'
+  | 'canceled'
+  | 'failed'
+  | 'timeout'
+  | 'unreadable'
+  | 'sign-in'
+  | 'limit';
 export type AiResult<T> =
   | {
       ok: true;

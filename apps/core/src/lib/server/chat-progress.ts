@@ -1189,6 +1189,8 @@ function liveWords(
         text: "Looking at the repo's checks",
         done: 'looked at the checks'
       };
+    case 'load_uuli_tools':
+      return { kind, verb: 'use', text: 'Finding the right tool', done: 'found the right tool' };
     case 'connection_tools':
     case 'connection_call':
     case 'read_service':

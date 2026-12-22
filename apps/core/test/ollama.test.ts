@@ -372,6 +372,358 @@ describe('callAi integration with local Ollama', () => {
       { name: 'qwen', capabilities: ['completion', 'tools'], details: { context_length: 8192 } }
     ]
   };
+  function scriptToolCalls(
+    provider: 'ollama' | 'lmstudio',
+    calls: { name: string; arguments: object }[]
+  ) {
+    const bodies: {
+      tools: {
+        function: {
+          name: string;
+          description: string;
+          parameters: { properties: Record<string, { description: string }> };
+        };
+      }[];
+      messages: { content: string; tool_call_id?: string }[];
+    }[] = [];
+    const transport: import('../src/lib/server/ai/local-http.ts').LocalHttpTransport = async (
+      url,
+      init
+    ) => {
+      if (url.endsWith('/api/tags')) return Response.json(tags);
+      if (url.endsWith('/api/v1/models'))
+        return Response.json({ models: [{ type: 'llm', key: 'local-chat' }] });
+      bodies.push(JSON.parse(String(init?.body)));
+      const fn = calls[bodies.length - 1];
+      const message = fn
+        ? {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'id' + bodies.length,
+                function: { name: fn.name, arguments: JSON.stringify(fn.arguments) }
+              }
+            ]
+          }
+        : { content: 'Finished' };
+      if (provider === 'ollama') return ndjsonResponse([{ done: true, message }]);
+      return new Response(
+        'data: ' +
+          JSON.stringify({
+            choices: [{ delta: message, finish_reason: fn ? 'tool_calls' : 'stop' }]
+          }) +
+          '\n\ndata: [DONE]\n\n'
+      );
+    };
+    if (provider === 'ollama') useOllamaTransport(transport);
+    else useLmStudioTransport(transport);
+    return bodies;
+  }
+  for (const provider of ['ollama', 'lmstudio'] as const)
+    test(
+      provider + ' loads only requested schemas and recovers after a repeated failure',
+      async () => {
+        const live = listTurn({ cli: provider });
+        const calls = [
+          { name: 'load_uuli_tools', arguments: { query: 'write_file' } },
+          { name: 'load_uuli_tools', arguments: { query: 'write_file' } },
+          { name: 'load_uuli_tools', arguments: { query: 'listItems, add_item' } },
+          { name: 'list_items', arguments: {} }
+        ];
+        const bodies = scriptToolCalls(provider, calls);
+        const out = await localTurn({ ...base, provider, live });
+        closeTurn(live);
+        assert.ok(out.ok);
+        assert.equal(bodies.length, 5);
+        const names = bodies.map((b) => b.tools.map((t) => t.function.name));
+        assert.ok(names[0].includes('load_uuli_tools'));
+        assert.match(
+          bodies[0].tools.find((t) => t.function.name === 'load_uuli_tools')!.function.description,
+          /list_items/
+        );
+        assert.ok(!names[0].includes('list_items'));
+        assert.deepEqual(names[2], names[0]);
+        assert.match(bodies[2].messages.at(-1)!.content, /connection_tools.*change the arguments/);
+        assert.deepEqual(names[3], [...names[0], 'list_items', 'add_item']);
+        const add = bodies[3].tools.find((t) => t.function.name === 'add_item')!;
+        const { because, due } = add.function.parameters.properties;
+        assert.match(because.description, /Copy the user's words this turn.*exactly/);
+        assert.match(due.description, /2026-12-10T11:30/);
+        assert.doesNotMatch(JSON.stringify(bodies[3].tools), /write_file|\$schema/);
+        if (provider === 'lmstudio') assert.equal(bodies[3].messages.at(-1)?.tool_call_id, 'id3');
+        assert.equal(out.toolsUsed?.find((t) => t.tool === 'list_items')?.done, 1);
+      }
+    );
+  test('a request for an eager tool adds no unrelated tools or duplicate schemas', async (t) => {
+    const live = openTurn({
+      agent: OLLAMA_AGENT,
+      access: { sources: {}, folders: [], aiReadsText: true, liveReads: true, agent: OLLAMA_AGENT },
+      firstLine: 1,
+      now: new Date()
+    })!;
+    t.after(() => closeTurn(live));
+    const names: string[][] = [];
+    useOllamaTransport(async (url, init) => {
+      if (url.endsWith('/api/tags')) return Response.json(tags);
+      const body = JSON.parse(String(init?.body));
+      names.push(body.tools.map((tool: { function: { name: string } }) => tool.function.name));
+      const fn = { name: 'load_uuli_tools', arguments: { query: 'read a file' } };
+      return ndjsonResponse([
+        {
+          done: true,
+          message: names.length === 1 ? { tool_calls: [{ function: fn }] } : { content: 'done' }
+        }
+      ]);
+    });
+    const out = await localTurn({ ...base, provider: 'ollama', live });
+    assert.ok(out.ok);
+    assert.ok(names[0].includes('read_file'));
+    assert.equal(out.toolsUsed?.find((t) => t.tool === 'load_uuli_tools')?.done, 1);
+    assert.deepEqual(names[1], names[0]);
+  });
+
+  test('a real fix permits retrying a read but never a declined or uncertain write', async (t) => {
+    const live = listTurn(OLLAMA_AGENT);
+    t.after(() => closeTurn(live));
+    const { directory } = await import('#lib/connections.ts');
+    live.connections = [
+      {
+        ...directory[0],
+        slug: 'issues',
+        id: 'issues',
+        folder: 'work',
+        status: 'connected',
+        updated_at: '1',
+        access: 'write',
+        tools: [
+          {
+            name: 'get',
+            description: '',
+            inputSchema: {},
+            access: 'write',
+            accessOverride: 'read'
+          },
+          {
+            name: 'save',
+            description: '',
+            inputSchema: {},
+            access: 'read',
+            accessOverride: 'write'
+          }
+        ]
+      }
+    ];
+    const server = await import('../src/lib/server/live/server.ts');
+    let fixed = false;
+    const ran: string[] = [];
+    t.mock.module('../src/lib/server/live/server.ts', {
+      exports: {
+        ...server,
+        handleLocalMcp: async (req: Request) => {
+          const { method, params } = await req.clone().json();
+          if (method === 'tools/list') return server.handleLocalMcp(req);
+          const name = params.name === 'connection_call' ? params.arguments.tool : params.name;
+          ran.push(name);
+          if (name === 'change_item') fixed = true;
+          if (['list_items', 'get', 'save'].includes(name) && !fixed)
+            throw Error('Lost the response');
+          const error =
+            name === 'add_item'
+              ? 'Change declined'
+              : name === 'merge_items'
+                ? 'outcome unknown'
+                : '';
+          return Response.json({
+            result: { isError: !!error, content: [{ type: 'text', text: error || 'done' }] }
+          });
+        }
+      }
+    });
+    const calls = [
+      'list_items',
+      'get',
+      'save',
+      'add_item',
+      'merge_items',
+      'change_item',
+      'add_item',
+      'merge_items',
+      'save',
+      'get',
+      'list_items'
+    ];
+    useOllamaTransport(async (url) => {
+      if (url.endsWith('/api/tags')) return Response.json(tags);
+      const name = calls.shift();
+      const fn =
+        name === 'save' || name === 'get'
+          ? { name: 'connection_call', arguments: { connection: 'issues', tool: name } }
+          : { name, arguments: {} };
+      return ndjsonResponse([
+        {
+          done: true,
+          message: name ? { tool_calls: [{ function: fn }] } : { content: 'done' }
+        }
+      ]);
+    });
+    const out = await localTurn({ ...base, provider: 'ollama', live });
+    assert.ok(out.ok);
+    assert.deepEqual(ran, [
+      'list_items',
+      'get',
+      'save',
+      'add_item',
+      'merge_items',
+      'change_item',
+      'get',
+      'list_items'
+    ]);
+    assert.equal(out.toolsUsed?.find((t) => t.tool === 'list_items')?.done, 1);
+  });
+
+  for (const provider of ['ollama', 'lmstudio'] as const)
+    test(
+      provider + ' retries preview and folder actions only when safe after progress',
+      async (t) => {
+        const tools = ['dev_server', 'folder_settings'].map((name) => ({
+          name,
+          inputSchema: { type: 'object', properties: { action: { type: 'string' } } }
+        }));
+        const ran: string[] = [];
+        let failure: { text: string; precondition?: boolean };
+        t.mock.module('../src/lib/server/live/server.ts', {
+          exports: {
+            handleLocalMcp: async (req: Request) => {
+              const { method, params } = await req.json();
+              if (method === 'tools/list') return Response.json({ result: { tools } });
+              ran.push(params.arguments.action);
+              const first = ran.length === 1;
+              if (first && !failure.text) throw Error('Lost the response');
+              return Response.json({
+                result: {
+                  isError: first,
+                  content: [{ type: 'text', text: first ? failure.text : 'done' }],
+                  _meta: first && failure.precondition ? { 'uuli/launchPrecondition': true } : {}
+                }
+              });
+            }
+          }
+        });
+        const conflict = 'Port 4100 is already in use.';
+        for (const scenario of [
+          { action: 'logs', text: 'No recent server output in this session.', retry: true },
+          { action: 'status', text: '', retry: true },
+          { action: 'inspect', text: 'Folder unavailable.', retry: true },
+          { action: 'lookup_cli', text: 'Unknown CLI.', retry: true },
+          {
+            action: 'start',
+            text: 'Unknown launch configuration.',
+            precondition: true,
+            retry: true
+          },
+          { action: 'restart', text: conflict, precondition: true, retry: true },
+          { action: 'restart', text: conflict, retry: false },
+          { action: 'start', text: 'Approval declined. Do not retry.', retry: false },
+          { action: 'restart', text: 'Launch timed out.', retry: false },
+          { action: 'start', text: '', retry: false },
+          { action: 'stop', text: '', retry: false },
+          { action: 'open', text: '', retry: false },
+          { action: 'run_cli', text: 'Command failed.', retry: false }
+        ]) {
+          failure = scenario;
+          ran.length = 0;
+          const { action, retry } = scenario;
+          const folder = ['inspect', 'lookup_cli', 'run_cli'].includes(action);
+          const call = { name: folder ? 'folder_settings' : 'dev_server', arguments: { action } };
+          const progress = action === 'logs' || action === 'status' ? 'start' : 'status';
+          const bodies = scriptToolCalls(provider, [
+            call,
+            { name: 'dev_server', arguments: { action: progress } },
+            call
+          ]);
+          const live = listTurn({ cli: provider });
+          const out = await localTurn({ ...base, provider, live });
+          closeTurn(live);
+          assert.ok(out.ok, action);
+          assert.deepEqual(ran, retry ? [action, progress, action] : [action, progress], action);
+          assert.match(
+            bodies.at(-1)!.messages.at(-1)!.content,
+            retry ? /^done$/ : /already failed/,
+            action
+          );
+        }
+      }
+    );
+
+  test('alternating successful loads cannot reset repeated failures', async (t) => {
+    const live = listTurn(OLLAMA_AGENT);
+    t.after(() => closeTurn(live));
+    let n = 0;
+    useOllamaTransport(async (url) => {
+      if (url.endsWith('/api/tags')) return Response.json(tags);
+      const fn =
+        ++n % 2
+          ? { name: 'read_text', arguments: {} }
+          : { name: 'load_uuli_tools', arguments: { query: 'list_items' } };
+      return ndjsonResponse([
+        {
+          done: true,
+          message: n <= 7 ? { tool_calls: [{ function: fn }] } : { content: 'unexpected' }
+        }
+      ]);
+    });
+    const out = await localTurn({ ...base, provider: 'ollama', live });
+    assert.ok(!out.ok);
+    assert.equal(out.why, 'local-repeat');
+    assert.equal(out.toolsUsed?.find((t) => t.tool === 'load_uuli_tools')?.done, 3);
+    assert.equal(out.toolsUsed?.find((t) => t.tool === 'read_text')?.done, 0);
+    assert.equal(n, 7);
+  });
+  test('chat and metrics keep the local limit reason and discard partial text', async (t) => {
+    const { axis } = await import('./fake-embed.ts');
+    const { useEmbedder } = await import('@uuli/models');
+    useEmbedder(async (texts) => texts.map(() => axis(0)));
+    t.after(() => useEmbedder(null));
+    const { answerQuestion } = await import('../src/lib/server/ask.ts');
+    const { DevCall } = await import('../src/lib/server/ai/turn-metrics.ts');
+    const { providerHealth } = await import('../src/lib/server/ai/health.ts');
+    useOllamaTransport(async (url) =>
+      url.endsWith('/api/tags')
+        ? Response.json(tags)
+        : ndjsonResponse([
+            { done: true, done_reason: 'length', message: { content: 'unfinished' } }
+          ])
+    );
+    const result = await answerQuestion({ question: 'What is on my list?' });
+    assert.ok(result.failed);
+    assert.match(result.answer, /local model ran out of room/);
+    assert.doesNotMatch(result.answer, /unfinished|couldn.t reach/);
+    assert.equal(providerHealth(OLLAMA_AGENT), undefined);
+    const metrics = new DevCall('ollama', performance.now());
+    assert.equal(
+      metrics.finish(null, null, null, null, null, 'local-limit').failure,
+      'local-limit'
+    );
+    assert.equal(metrics.finish(null, null, null, null, null, 'server text').failure, 'failed');
+  });
+
+  test('catalog failure is visible and leaves provider health alone', async () => {
+    const { providerHealth, providerMessage, trackRequest } =
+      await import('../src/lib/server/ai/health.ts');
+    const live = listTurn(OLLAMA_AGENT);
+    useOllamaTransport(async () => Response.json(tags));
+    const result = await localTurn({
+      ...base,
+      live: { ...live, token: 'invalid' },
+      provider: 'ollama'
+    });
+    closeTurn(live);
+    assert.ok(!result.ok);
+    assert.equal(result.why, 'local-catalog');
+    assert.match(providerMessage(OLLAMA_AGENT, result.why), /load the tools/);
+    trackRequest(OLLAMA_AGENT)(result);
+    assert.equal(providerHealth(OLLAMA_AGENT), undefined);
+  });
   test('keeps a progressing local turn beyond twelve rounds', async () => {
     const live = listTurn(OLLAMA_AGENT);
     let n = 0;
@@ -407,7 +759,7 @@ describe('callAi integration with local Ollama', () => {
       useOllamaTransport(async (url) => {
         if (url.endsWith('/api/tags')) return Response.json(tags);
         n++;
-        if (n > 2) throw Error('Too many requests');
+        if (n > 4) throw Error('Too many requests');
         if (stop === 'abort') controller.abort();
         return ndjsonResponse([
           {
@@ -432,8 +784,17 @@ describe('callAi integration with local Ollama', () => {
       const out = await localTurn({ ...base, live, provider: 'ollama', signal: controller.signal });
       closeTurn(live);
       assert.equal(out.ok, false, stop);
-      assert.equal(n, stop === 'failure' ? 2 : 1, stop);
-      assert.equal(out.toolsUsed?.[0]?.n ?? 0, stop === 'failure' ? 1 : 0, stop);
+      if (stop !== 'abort')
+        assert.equal(
+          out.why,
+          stop === 'failure'
+            ? 'local-repeat'
+            : stop === 'incomplete'
+              ? 'local-incomplete'
+              : 'local-limit'
+        );
+      assert.equal(n, stop === 'failure' ? 4 : 1, stop);
+      assert.equal(out.toolsUsed?.[0]?.n ?? 0, stop === 'failure' ? 3 : 0, stop);
     }
   });
 
@@ -523,11 +884,51 @@ describe('callAi integration with local Ollama', () => {
     const req = { ...base, live, provider: 'lmstudio' as const };
     assert.equal((await localTurn({ ...req, model: 'removed' })).ok, false);
     assert.equal(posts, 0);
-    assert.equal((await localTurn(req)).ok, false);
+    const incomplete = await localTurn(req);
+    assert.ok(!incomplete.ok);
+    assert.equal(incomplete.why, 'local-incomplete');
     assert.equal(posts, 1);
     assert.equal(live.calls, 0);
     closeTurn(live);
   });
+  test('local providers reject an entire malformed batch and keep the stop reason', async (t) => {
+    const valid = { id: 'one', index: 0, function: { name: 'list_items', arguments: '{}' } };
+    const partial = { id: 'two', index: 1, function: { name: 'list_items', arguments: '{' } };
+    for (const provider of ['ollama', 'lmstudio'] as const) {
+      const live = listTurn({ cli: provider });
+      t.after(() => closeTurn(live));
+      for (const [invalid, reason, why] of [
+        [partial, 'tool_calls', 'local-invalid-call'],
+        [{ ...partial, id: '' }, 'length', 'local-limit'],
+        ...(provider === 'lmstudio'
+          ? [[{ ...valid, index: -1 }, 'tool_calls', 'local-invalid-call'] as const]
+          : [])
+      ] as const) {
+        const message = { tool_calls: [valid, invalid] };
+        if (provider === 'ollama')
+          useOllamaTransport(async (url) =>
+            url.endsWith('/api/tags')
+              ? Response.json(tags)
+              : ndjsonResponse([{ done: true, done_reason: reason, message }])
+          );
+        else
+          useLmStudioTransport(async (url) =>
+            url.endsWith('/api/v1/models')
+              ? Response.json({ models: [{ type: 'llm', key: 'local-chat' }] })
+              : new Response(
+                  'data: ' +
+                    JSON.stringify({ choices: [{ delta: message, finish_reason: reason }] }) +
+                    '\n\n'
+                )
+          );
+        const result = await localTurn({ ...base, live, provider });
+        assert.ok(!result.ok);
+        assert.equal(result.why, why, provider);
+        assert.equal(live.calls, 0);
+      }
+    }
+  });
+
   test('only a local coding session gets compact tools and a short system prompt', async () => {
     const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
     const { chatPrompt } = await import('../src/lib/server/ask.ts');

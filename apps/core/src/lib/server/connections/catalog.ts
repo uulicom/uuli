@@ -1,3 +1,5 @@
+import { toolTokens } from '../tool-tokens.ts';
+import { compactSchema } from '../tool-schema.ts';
 import { z } from 'zod';
 import { draft, slug, keys, type Tool } from '../../connections.ts';
 export const create = draft
@@ -35,27 +37,88 @@ export function classify(
     accessOverride: prior.find((p) => p.name === t.name)?.accessOverride
   }));
 }
+export const resultLimit = 50_000;
+
+// Keep short parameter hints when longer prose or a regex consumes the budget.
+function fitTool(tool: Tool, room: number, first: boolean) {
+  for (const omitPatterns of first ? [false, true] : [false]) {
+    for (const limit of [512, 128, 0]) {
+      const description = omitPatterns
+        ? 'Patterns omitted. The server still validates inputs.'
+        : limit === 512
+          ? tool.description
+          : tool.description.slice(0, limit);
+      const hit = {
+        ...tool,
+        description,
+        inputSchema: compactSchema(tool.inputSchema, limit, omitPatterns)
+      };
+      const length = JSON.stringify(hit).length;
+      if (length <= room) return { hit, length };
+    }
+  }
+  if (!first) return;
+  const hit = { ...tool, description: 'Schema too large to display.', inputSchema: null };
+  const length = JSON.stringify(hit).length;
+  if (length <= room) return { hit, length };
+}
+
 export function discover(tools: Tool[], write: boolean, query = '') {
   const visible = tools.filter((t) => write || (t.accessOverride ?? t.access) === 'read');
   const term = query.trim().toLowerCase();
-  if (!term)
-    return {
+  if (!term) {
+    const summary = {
       total: visible.length,
       tools: visible.map(({ name, description }) => ({
         name,
         description: description.replace(/\s+/g, ' ').slice(0, 100)
       }))
     };
-  const words = [...new Set(term.split(/\s+/))];
-  return visible
+    if (JSON.stringify(summary).length <= resultLimit) return summary;
+    const names: { name: string }[] = [];
+    let size = JSON.stringify({ ...summary, tools: [] }).length;
+    for (const { name } of visible) {
+      size += JSON.stringify({ name }).length + Number(names.length > 0);
+      if (size > resultLimit) break;
+      names.push({ name });
+    }
+    return { ...summary, tools: names };
+  }
+  const parts = toolTokens(query);
+  const words = [...new Set(parts)];
+  const ranked = visible
     .map((tool) => {
-      const name = tool.name.toLowerCase();
-      const text = name + ' ' + tool.description.toLowerCase();
-      const score = name === term ? Infinity : words.filter((word) => text.includes(word)).length;
-      return { tool, score };
+      const name = toolTokens(tool.name);
+      const description = tool.description.toLowerCase();
+      const exact =
+        tool.name.toLowerCase() === term
+          ? 2
+          : parts.length && name.join('') === parts.join('')
+            ? 1
+            : 0;
+      const matches = words.reduce(
+        (sum, w) => sum + (name.includes(w) ? 2 : name.some((n) => n.includes(w)) ? 1 : 0),
+        0
+      );
+      const mentions = words.filter((w) => description.includes(w)).length;
+      const read = Number((tool.accessOverride ?? tool.access) === 'read');
+      return { tool, exact, matches, mentions, read };
     })
-    .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12)
-    .map((hit) => hit.tool);
+    .filter((hit) => hit.exact || hit.matches || hit.mentions)
+    .sort(
+      (a, b) =>
+        b.exact - a.exact || b.matches - a.matches || b.mentions - a.mentions || b.read - a.read
+    );
+
+  const hits: Tool[] = [];
+  let size = 2;
+  for (const { tool } of ranked) {
+    const separator = Number(hits.length > 0);
+    const fit = fitTool(tool, resultLimit - size - separator, !hits.length);
+    if (!fit) continue;
+    size += fit.length + separator;
+    hits.push(fit.hit);
+    if (hits.length === 12) break;
+  }
+  return hits;
 }

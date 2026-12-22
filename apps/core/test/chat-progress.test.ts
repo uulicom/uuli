@@ -756,3 +756,23 @@ test('the saved trail keeps the live order across receipt types', () => {
   assert.equal(saved.updates?.[0].seq, 2);
   assert.equal(saved.followUps?.[0].seq, 3);
 });
+
+test('loading local tools reports tool discovery', () => {
+  const progress = new AnswerProgress('What is on my list?', []);
+  const name = 'mcp__uuli-local__load_uuli_tools';
+  const input = { query: 'list_items' };
+  progress.line({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name, id: 'load', input }] }
+  });
+  assert.equal(progress.view().steps.at(-1)?.text, 'Finding the right tool');
+  progress.line({
+    type: 'user',
+    message: {
+      content: [{ type: 'tool_result', tool_use_id: 'load', content: 'Available: list_items' }]
+    }
+  });
+  const trail = progress.finish();
+  assert.equal(trail.steps.at(-1)?.done, 'found the right tool');
+  assert.doesNotMatch(JSON.stringify(trail), /what Uuli knows|list_items/);
+});

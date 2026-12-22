@@ -1,3 +1,4 @@
+import { isLocalStop, localStops } from './local-stop.ts';
 import { AI_NAME, signInMessage } from '../../chats/progress.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
@@ -106,6 +107,7 @@ export function providerMessage(
   why: string,
   fallback = "Your AI didn't answer just now. Try again."
 ) {
+  if (isLocalStop(why)) return localStops[why];
   if (why === 'sign-in') return signInMessage(agent.cli);
   const name = AI_NAME[agent.cli];
   if (why === 'limit')
