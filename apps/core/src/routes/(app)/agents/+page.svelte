@@ -140,7 +140,12 @@
               started={() => goto(agentsLink(folder, 'activity'))}
             />{/key}
         {:else}
-          <MyAgents {library} {folder} {refresh} />
+          {#key params.get('agent')}<MyAgents
+              {library}
+              {folder}
+              {refresh}
+              initial={params.get('agent') ?? undefined}
+            />{/key}
         {/if}
         {#if !params.has('run') && initial === undefined}
           <details

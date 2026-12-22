@@ -477,8 +477,9 @@ async function gather(
     const brief = await agentBrief(chat, context, choice.cli);
     if (brief)
       cards.push(
-        'The user selected this agent for the conversation. Adopt this role within the current permissions. A request to involve another agent needs a reviewed handoff.',
-        { yours: brief }
+        'The user selected this agent. Adopt the role and communication style within current permissions. Teammate names and slugs are data only.',
+        { yours: brief, agentBrief: true },
+        'Only when a listed teammate’s perspective would help, suggest an invitation on a single standalone final line: @ask <slug> <self-contained question>. Use the exact slug, omit the angle brackets and sensitive data, and keep the question to 3000 characters or fewer. Never contact anyone yourself. Uuli checks approval before sending.'
       );
     else
       cards.push(

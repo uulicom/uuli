@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentInstructions } from './agent-personality.ts';
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import { send } from '#lib/api.ts';
@@ -190,12 +191,10 @@
           : 'This starts a separate chat with the agent. Choose a folder with a project to run multiple steps.'}
       </p>
       {#each tasks as t}<p class="mt-2 whitespace-pre-wrap wrap-anywhere">
-          <strong>{find(t.agentId).name}</strong> · {[
-            find(t.agentId).instructions,
+          <strong>{find(t.agentId).name}</strong> · {agentInstructions(
+            find(t.agentId),
             library.notes?.[t.agentId]
-          ]
-            .filter(Boolean)
-            .join('\n')}
+          )}
         </p>{/each}
     </details>
     {#if !valid}<p class="text-small text-status-danger-label">

@@ -531,7 +531,7 @@ export async function openGate<E extends Exit>(
     text: string,
     may: boolean,
     who?: string,
-    kept?: { reading?: true; passage?: true }
+    kept?: { reading?: true; passage?: true; agentBrief?: true }
   ): Promise<string | null> {
     if (!may) return null;
     const [verdict] = await judge([{ text }]);
@@ -542,7 +542,10 @@ export async function openGate<E extends Exit>(
     }
     tag ??= wordsTag();
     // A document or page keeps its links and numbers: it is the user's own reading.
-    const clean = kept?.reading ? fenceable(text, text.length) : scrubWords(text, mask);
+    // The agent editor bounds its fields. Preserve long briefs while still masking links and numbers.
+    const clean = kept?.reading
+      ? fenceable(text, text.length)
+      : scrubWords(text, mask, kept?.agentBrief && exit === 'chat' ? Infinity : undefined);
     // On the MCP server a person is a label inside the fence too, but never in a kept passage.
     const words =
       policy.names === 'labels-everywhere' && !kept?.reading && !kept?.passage
@@ -552,9 +555,9 @@ export async function openGate<E extends Exit>(
   }
 
   /** The user's own words as they leave: fenced where the exit carries data, held as theirs are. */
-  async function yourWords(text: string): Promise<string | null> {
+  async function yourWords(text: string, agentBrief?: true): Promise<string | null> {
     if (policy.carries === 'own') dataRefused();
-    const words = await theirWords(text, true);
+    const words = await theirWords(text, true, undefined, { agentBrief });
     return words === null ? null : `You: ${words}`;
   }
 
@@ -621,7 +624,7 @@ export async function openGate<E extends Exit>(
         if (lines.some((l) => l.trim() !== ''))
           out.push(p.heading ? `${p.heading}:\n${lines.join('\n')}` : lines.join('\n'));
       } else if ('yours' in p) {
-        const words = await yourWords(p.yours);
+        const words = await yourWords(p.yours, p.agentBrief);
         if (words !== null) out.push(words);
       } else {
         const may = p.invite

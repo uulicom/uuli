@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack, onMount } from 'svelte';
   import { DropdownMenu } from 'bits-ui';
   import type { AgentDefinition } from '@uuli/contract';
   import Button from '#lib/ui/Button.svelte';
@@ -19,10 +19,21 @@
   let {
     library,
     folder,
+    initial,
     refresh
-  }: { library: TeamLibrary; folder: string; refresh: () => Promise<void> } = $props();
+  }: { library: TeamLibrary; folder: string; initial?: string; refresh: () => Promise<void> } =
+    $props();
   let editing = $state<{ agent?: AgentDefinition; copy: boolean }>();
-  let picked = $state('');
+  let picked = $state(untrack(() => initial ?? ''));
+  let composer = $state<HTMLDivElement>();
+  onMount(() => {
+    if (initial) composer?.scrollIntoView({ block: 'nearest' });
+  });
+  async function choose(id: string) {
+    picked = id;
+    await tick();
+    composer?.scrollIntoView({ block: 'nearest' });
+  }
   let search = $state('');
   const all = $derived([
     ...starterIds.flatMap((id) => library.agents.filter((a) => a.id === id)),
@@ -78,7 +89,7 @@
         class="mb-4 w-full rounded-12 border border-border-control px-4 py-2"
         bind:value={search}
       />{/if}
-    <div class="roster grid gap-3.5 {all.length > 4 ? 'max-h-[22rem] overflow-auto p-1' : ''}">
+    <div class="roster grid gap-3.5" class:balanced={matches.length === 5 || matches.length === 6}>
       {#each matches as agent (agent.id)}
         {@const active = agent.id === selected?.id}
         <div class="relative flex min-w-0">
@@ -88,7 +99,7 @@
             class="flex w-full min-w-0 flex-col items-center rounded-16 border px-3 py-5 transition-colors {active
               ? 'border-accent bg-accent-surface/50 ring-1 ring-accent'
               : 'border-border-subtle hover:bg-surface-card-hover hover:border-border-strong'}"
-            onclick={() => (picked = agent.id)}
+            onclick={() => void choose(agent.id)}
           >
             {#if active}<span
                 class="absolute start-3 top-3 grid size-[18px] place-items-center rounded-full bg-action-primary text-action-primary-label"
@@ -103,7 +114,7 @@
               {roleLabel(agent)}
             </span>
             <span
-              class="mt-2.5 line-clamp-2 max-w-32 text-small text-balance wrap-anywhere text-content-secondary"
+              class="mt-2.5 line-clamp-2 max-w-52 text-small text-balance wrap-anywhere text-content-secondary"
             >
               {agent.builtin ? suggestion[agent.role]?.[0] : agent.instructions}
             </span>
@@ -140,7 +151,13 @@
       {:else}<p class="text-content-secondary">No matching agents.</p>{/each}
     </div>
     {#if selected}
-      {#key selected.id}<AgentMessage agent={selected} {folder} profiles={library.profiles} />{/key}
+      <div bind:this={composer} class="scroll-mb-5">
+        {#key selected.id}<AgentMessage
+            agent={selected}
+            {folder}
+            profiles={library.profiles}
+          />{/key}
+      </div>
     {/if}
     <div class="mt-8 border-t border-border-subtle pt-6">
       <div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -194,6 +211,9 @@
 
 <style>
   .roster {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 22%)), 1fr));
+  }
+  .roster.balanced {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 30%)), 1fr));
   }
 </style>

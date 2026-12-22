@@ -25,6 +25,7 @@ export interface ChatRow {
   id: string;
   title: string;
   context: string | null;
+  guestIds?: string[];
   updated_at: string;
   last?: string | null;
   count?: number;

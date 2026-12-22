@@ -1,3 +1,4 @@
+import { agentInstructions } from '../../chats/agent-personality.ts';
 import { handoffStages } from '../../chats/handoff-plan.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { selection, reviewedTicket } from './sources.ts';
@@ -238,7 +239,7 @@ export function compile(
         return {
           id,
           target: { ...agent.target, mode },
-          instructions: [agent.instructions, notes[id]].filter(Boolean).join('\n')
+          instructions: agentInstructions(agent, notes[id])
         };
       })
     };
@@ -271,7 +272,17 @@ export function launchRevision(
       JSON.stringify([
         stages,
         agents
-          .map((a) => [a.id, a.target, a.instructions, notes[a.id], a.name, a.role])
+          .map((a) => [
+            a.id,
+            a.target,
+            a.instructions,
+            a.personality,
+            notes[a.id],
+            a.name,
+            a.role,
+            a.summary,
+            a.slug
+          ])
           .sort(([a], [b]) => String(a).localeCompare(String(b)))
       ])
     )

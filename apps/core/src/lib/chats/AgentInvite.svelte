@@ -15,7 +15,8 @@
     answer,
     box,
     clear,
-    direct = $bindable()
+    conversation,
+    consult
   }: {
     parent: string;
     folder: string;
@@ -24,7 +25,8 @@
     answer: string;
     box?: HTMLTextAreaElement;
     clear: () => void;
-    direct?: AgentDefinition;
+    conversation?: TeamLibrary;
+    consult?: (id: string, brief: string) => void;
   } = $props();
   let button = $state(false);
   let dismissed = $state<string>();
@@ -40,7 +42,7 @@
     !creating && !picked.length && (button || (!!mention && text !== dismissed))
   );
   const directId = $derived(context?.startsWith('agent:') ? context.slice(6) : undefined);
-  const needed = $derived(!!directId || open || creating || !!picked.length);
+  const needed = $derived(!!conversation || open || creating || !!picked.length);
   const list = $derived((library?.agents ?? []).filter((a) => a.id !== directId));
   const matches = $derived(
     [
@@ -65,6 +67,10 @@
   let newId = $state('');
   $effect(() => {
     if (!needed && !newId) return;
+    if (conversation && !newId && !revision) {
+      library = conversation;
+      return;
+    }
     void revision;
     let stale = false;
     const created = newId;
@@ -73,10 +79,10 @@
       .then((data) => {
         if (stale) return;
         library = data;
-        direct = data.agents.find((a) => a.id === directId);
+
         const agent = created && data.agents.find((a) => a.id === created);
         if (agent) {
-          picked = [agent];
+          choose(agent);
           newId = '';
         }
       })
@@ -97,6 +103,19 @@
     picked = [];
     void tick().then(() => box?.focus());
   }
+  export function show() {
+    button = true;
+    box?.focus();
+  }
+  function choose(agent: AgentDefinition) {
+    if (!consult) {
+      picked = [agent];
+      return;
+    }
+    const draft = text.slice(0, mention?.index ?? text.length).trim();
+    close();
+    consult(agent.id, draft);
+  }
   export function keydown(e: KeyboardEvent) {
     if (!open || e.isComposing) return false;
     if (e.key === 'Escape') {
@@ -104,7 +123,7 @@
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       active = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % (matches.length || 1);
       root?.querySelectorAll('[data-agent]')[active]?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && !e.shiftKey && matches[active]) picked = [matches[active]];
+    } else if (e.key === 'Enter' && !e.shiftKey && matches[active]) choose(matches[active]);
     else return false;
     e.preventDefault();
     return true;
@@ -166,7 +185,7 @@
               i
                 ? 'bg-accent-surface'
                 : ''}"
-              onclick={() => (picked = [agent])}
+              onclick={() => choose(agent)}
             >
               <AgentFace {agent} size={38} />
               <span class="min-w-0 flex-1 text-content-secondary">

@@ -16,6 +16,11 @@
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
+  import ChatParticipants from '#lib/chats/ChatParticipants.svelte';
+  import ChatRecipient from '#lib/chats/ChatRecipient.svelte';
+  import ChatInvitation from '#lib/chats/ChatInvitation.svelte';
+  import AgentEditor from '#lib/chats/AgentEditor.svelte';
+  import { Participants } from '#lib/chats/participants.svelte.ts';
   import AgentInvite from '#lib/chats/AgentInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { roleLabel, agentsLink } from '#lib/chats/team.ts';
@@ -357,10 +362,51 @@
   const written = { chat: '' };
 
   let invite = $state<AgentInvite>();
-  let directAgent = $state<import('@uuli/contract').AgentDefinition>();
-  const specialist = $derived(
-    chat?.context === 'agent:' + directAgent?.id ? directAgent : undefined
+  const roomContext = $derived(chat?.context);
+  const roomFolder = $derived(chat?.folder_id ?? '');
+  const room = $derived(
+    roomContext?.startsWith('agent:') ? new Participants(id, roomFolder, roomContext) : undefined
   );
+  $effect(() => {
+    const current = room;
+    if (current) void current.load();
+  });
+  const specialist = $derived(room?.host);
+  const members = $derived(room?.members ?? []);
+  const guest = $derived(members.find((a) => a.id === room?.selected && a.id !== specialist?.id));
+  const recipient = $derived(guest ?? specialist);
+  const invitation = $derived(room?.invitation);
+  function visibleDraft(draft: string) {
+    return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
+  }
+  let inviteCard = $state<HTMLElement>();
+  async function proposeGuest(to: string, brief: string) {
+    const current = room;
+    if (!current) return;
+    if (!current.library?.agents.some((a) => a.id === to)) await current.load();
+    if (current !== room) return;
+    current.propose(to, brief);
+    await tick();
+    inviteCard?.scrollIntoView({ block: 'nearest' });
+    inviteCard?.querySelector('textarea')?.focus();
+  }
+  async function approveGuest(always: boolean, brief: string) {
+    const current = room;
+    const proposal = invitation;
+    if (!current || !proposal) return;
+    const draft = text;
+    if ((await current.request('invite', proposal.to.id, brief, always)) && current === room) {
+      if (
+        proposal.manual &&
+        !composer.files.length &&
+        draft === text &&
+        draft.replace(/(?:^|\s)@[\p{L}\p{N}_-]*$/u, '').trim() === proposal.brief
+      )
+        composer.clear();
+      current.selected = '';
+      box?.focus();
+    }
+  }
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
   type WorkerContext = {
@@ -752,6 +798,27 @@
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel || sampling) return;
+    if (room?.busy) return;
+    if (room && room.selected && room.selected !== room.hostId) {
+      if (!guest || chat?.private) {
+        toast('Review the recipient before sending.');
+        return;
+      }
+      if (files.length || clipForSend) {
+        toast('Send attachments to the main agent. Guests can answer text questions.');
+        return;
+      }
+      if (t.length > 3000) {
+        toast('Shorten the guest question to 3,000 characters.');
+        return;
+      }
+      const current = room;
+      const done = q === undefined ? composer.submit() : undefined;
+      const ok = await current.request('message', guest.id, t);
+      done?.(ok);
+      if (current === room) box?.focus();
+      return;
+    }
     const clip = q === undefined ? clipForSend : undefined;
     if (clip) {
       const draft = composer;
@@ -1441,6 +1508,23 @@
         <h1
           class="text-heading text-content-primary font-display flex min-w-0 items-center gap-2 font-semibold"
         >
+          {#if room && specialist}
+            <ChatParticipants
+              agents={members}
+              hostCli={currentAI ?? undefined}
+              edit={(agent) => {
+                if (room) room.editing = agent;
+              }}
+              invite={invite ? () => invite?.show() : undefined}
+              grants={room.grants}
+              revoke={(_, to) => void room?.request('revoke', to)}
+              disabled={thinking || !!room.busy}
+            />
+          {:else if room}
+            <span class="truncate text-small text-content-secondary">
+              {room.unavailable ? 'Agent unavailable' : 'Loading agent…'}
+            </span>
+          {/if}
           <ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />
           {#if chat?.private}
             <span
@@ -1616,12 +1700,15 @@
                 <article
                   data-chat-update={l.id}
                   class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
-                  aria-label={AI_NAME[l.post.provider] + ' update'}
+                  aria-label={(specialist?.name ?? AI_NAME[l.post.provider]) + ' update'}
                 >
                   <header
                     class="text-caption text-content-muted flex flex-wrap items-center gap-1.5"
                   >
-                    <span class="text-accent-label font-semibold">{AI_NAME[l.post.provider]}</span>
+                    {#if specialist}<AgentFace agent={specialist} size={22} />{/if}
+                    <span class="text-accent-label font-semibold">
+                      {specialist?.name ?? AI_NAME[l.post.provider]}
+                    </span>
                     <span>Update</span>
                     <span aria-hidden="true">·</span>
                     {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
@@ -1724,23 +1811,34 @@
                 {@const held = heldLink(l.held)}
                 {@const actions = lineActions(l)}
                 {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
+                {@const speaker = l.trail?.guest}
+                {#if speaker && !speaker.direct}
+                  <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
+                    <summary class="cursor-pointer">
+                      {speaker.automatic ? (specialist?.name ?? 'An agent') : 'You'}
+                      {speaker.joined ? 'invited' : 'asked'}
+                      {speaker.name} · View question
+                    </summary>
+                    <p class="mt-1 whitespace-pre-wrap">{speaker.brief}</p>
+                  </details>
+                {/if}
                 <article
                   class="group flex min-w-0 flex-col gap-3"
                   data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
-                  aria-label="Uuli's answer"
+                  aria-label={(speaker?.name ?? specialist?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
                 >
-                  {#if specialist}
+                  {#if speaker || specialist}
                     <a
                       href={agentsLink(chat?.folder_id ?? '')}
                       class="flex w-fit items-center gap-2 text-small text-content-secondary hover:text-accent-label"
                     >
-                      <AgentFace agent={specialist} size={32} /><strong
+                      <AgentFace agent={speaker ?? specialist!} size={32} /><strong
                         class="text-body text-content-primary"
                       >
-                        {specialist.name}
+                        {speaker?.name ?? specialist?.name}
                       </strong>
-                      {roleLabel(specialist)}
+                      {speaker?.role ?? (specialist ? roleLabel(specialist) : '')}
                     </a>
                   {/if}
                   {#if l.text === NO_AI}
@@ -2087,23 +2185,66 @@
                 class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
               >
                 <div>
-                  <h2 class="text-heading font-semibold">What's on your mind?</h2>
-                  <p class="text-content-muted text-body mt-1">
-                    Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
-                  </p>
+                  {#if specialist}
+                    <AgentFace agent={specialist} size={74} />
+                    <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
+                    <p class="text-content-secondary mt-1">{roleLabel(specialist)}</p>
+                  {:else}
+                    <h2 class="text-heading font-semibold">What's on your mind?</h2>
+                    <p class="text-content-muted text-body mt-1">
+                      Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
+                    </p>
+                  {/if}
                 </div>
                 <div class="flex flex-wrap justify-center gap-1.5">
-                  {#each SUGGEST as s (s)}
+                  {#each room ? [] : SUGGEST as s (s)}
                     <Chip onclick={() => submit(s)}>{s}</Chip>
                   {/each}
                 </div>
               </div>
             {/if}
           {/each}
+          {#if room && invitation && specialist && !thinking && !chat?.private}
+            {#key id + ':' + invitation.to.id + ':' + room.library?.teamRevision}
+              <div bind:this={inviteCard}>
+                <ChatInvitation
+                  from={specialist}
+                  to={invitation.to}
+                  brief={invitation.brief}
+                  busy={!!room.busy}
+                  issue={room.issue}
+                  approve={approveGuest}
+                  decline={() => {
+                    if (room) {
+                      if (invitation?.manual) room.manual = undefined;
+                      else void room.request('decline', '');
+                    }
+                  }}
+                />
+              </div>
+            {/key}
+          {/if}
+          {#if room?.busy}
+            {@const working = room.library?.agents.find((a) => a.id === room?.busy)}
+            {#if working}<div
+                role="status"
+                class="flex items-center gap-2 text-small text-content-secondary"
+              >
+                <AgentFace agent={working} size={30} />{working.name} is thinking…
+              </div>{/if}
+          {/if}
           <div class="empty:hidden" aria-live="polite">
             {@render decisions(progress?.decisions)}
           </div>
           <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
+          {#if thinking && specialist}
+            <div class="flex items-center gap-2 text-body" role="status">
+              <AgentFace agent={specialist} size={30} /><strong>{specialist.name}</strong>
+              <span class="text-content-secondary">
+                {progress?.draft ? 'is replying…' : 'is thinking…'}
+              </span>
+            </div>
+          {/if}
           {#if waitingForSetup}
             {#if progress?.draft}
               <div
@@ -2112,7 +2253,7 @@
                 class="markdown text-reading break-words"
                 role="status"
               >
-                {@html renderMarkdown(progress.draft)}
+                {@html renderMarkdown(visibleDraft(progress.draft))}
               </div>
             {/if}
           {:else if thinking && historyReady}
@@ -2145,7 +2286,7 @@
                     class="markdown text-reading break-words"
                     aria-hidden="true"
                   >
-                    {@html renderMarkdown(progress.draft)}
+                    {@html renderMarkdown(visibleDraft(progress.draft))}
                   </div>
                 {/if}
               </div>
@@ -2163,7 +2304,7 @@
                     ></span>
                   {/each}
                 </span>
-                Uuli is thinking. You can open another chat meanwhile.
+                {#if !specialist}Uuli is thinking. You can open another chat meanwhile.{/if}
               </div>
             {/if}
           {/if}
@@ -2314,12 +2455,13 @@
             </div>
           {/if}
           <div class="flex flex-wrap items-center gap-2">
-            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening}
+            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening && !room?.busy && !guest}
               {#key id + ':' + chat.folder_id}
                 {@const original = unfinished('chat:' + id)}
                 <AgentInvite
                   bind:this={invite}
-                  bind:direct={directAgent}
+                  conversation={room?.library}
+                  consult={specialist ? proposeGuest : undefined}
                   parent={id}
                   folder={chat.folder_id ?? ''}
                   context={chat.context}
@@ -2376,10 +2518,10 @@
                 rows="1"
                 placeholder={listening
                   ? 'Listening…'
-                  : specialist
-                    ? 'Message ' + specialist.name + '…'
+                  : recipient
+                    ? 'Message ' + recipient.name + '…'
                     : 'Message Uuli'}
-                aria-label="Message Uuli"
+                aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
                 class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
                 onkeydown={typing}></textarea>
               {#snippet actions()}
@@ -2407,7 +2549,10 @@
                   type="submit"
                   variant={wrong ? 'quiet' : 'primary'}
                   class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                  disabled={sampling || savingModel || (!text.trim() && !composer.files.length)}
+                  disabled={!!room?.busy ||
+                    sampling ||
+                    savingModel ||
+                    (!text.trim() && !composer.files.length)}
                   aria-label={sendLabel}
                   title={sendLabel}
                 >
@@ -2416,17 +2561,33 @@
               {/snippet}
             </Attachments>
           </div>
-          {#key id}<ModelPicker
-              chat={id}
-              disabled={thinking}
-              bind:saving={savingModel}
-              failure={lastLine?.failed ? lastLine.id : undefined}
-              onchange={(cli, notice, usage) => {
-                plan = usage ? { chat: id, usage } : undefined;
-                chatAI = cli;
-                signInId = notice;
-              }}
-            />{/key}
+          {#if room && specialist && members.length > 1}
+            <div class="flex items-center gap-2 text-small text-content-secondary">
+              <ChatRecipient
+                agents={members}
+                selected={recipient?.id ?? specialist.id}
+                hostCli={currentAI ?? undefined}
+                disabled={thinking || !!room.busy}
+                select={(a) => {
+                  if (room) room.selected = a.id;
+                }}
+              />
+              {#if guest}{AI_NAME[guest.target.cli]} · Text only{/if}
+            </div>
+          {/if}
+          <div hidden={!!guest}>
+            {#key id}<ModelPicker
+                chat={id}
+                disabled={thinking}
+                bind:saving={savingModel}
+                failure={lastLine?.failed ? lastLine.id : undefined}
+                onchange={(cli, notice, usage) => {
+                  plan = usage ? { chat: id, usage } : undefined;
+                  chatAI = cli;
+                  signInId = notice;
+                }}
+              />{/key}
+          </div>
         </form>
         <div
           class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
@@ -2461,7 +2622,7 @@
                 await refresh(chats, chatId);
               }}
             />
-            {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
+            {#if !guest && plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
               <PlanMeters usage={plan.usage} />
             {/if}
           {/key}
@@ -2481,6 +2642,24 @@
       disabled={savingModel || !currentAI}
     />
   {/key}
+{/if}
+
+{#if room?.editing && room.library}
+  <AgentEditor
+    agent={room.editing}
+    folder={roomFolder}
+    profiles={room.library.profiles}
+    copy={false}
+    close={() => {
+      if (room) room.editing = undefined;
+    }}
+    saved={async () => {
+      if (room) {
+        room.editing = undefined;
+        await room.load();
+      }
+    }}
+  />
 {/if}
 
 <style>

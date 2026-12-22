@@ -79,11 +79,19 @@ export interface PassagePart {
  * allows and keep their names as written; `reading` also keeps its links and numbers (a document
  * or page) and is never held as aimed at an AI. `invite`: a calendar title someone else wrote, fenced when the gate
  * carries calendar, else dropped uncounted. `yours`: the user's own words from memory, fenced.
+ * `agentBrief`: keep the full bounded chat assignment after masking and fencing.
  */
 export type Part =
   | string
   | { heading?: string; lines: (string | OutboundLine)[] }
   | { heading?: string; passages: PassagePart[] }
   | PassagePart
-  | { theirs: string; who?: string; invite?: true; passage?: true; reading?: true }
-  | { yours: string };
+  | {
+      theirs: string;
+      who?: string;
+      invite?: true;
+      passage?: true;
+      reading?: true;
+      agentBrief?: true;
+    }
+  | { yours: string; agentBrief?: true };

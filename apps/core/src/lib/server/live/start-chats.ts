@@ -1,3 +1,4 @@
+import { agentInstructions } from '../../chats/agent-personality.ts';
 import { randomUUID } from 'node:crypto';
 import { track, roster } from '../workflows/store.ts';
 import { folderDefaults } from '../folder-defaults.ts';
@@ -246,7 +247,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
               label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
                 .filter(Boolean)
                 .join(' · '),
-              instructions: [a.instructions, notes?.[a.id]].filter(Boolean).join('\n')
+              instructions: agentInstructions(a, notes?.[a.id])
             }
           ]
         : [];

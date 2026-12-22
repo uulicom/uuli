@@ -122,6 +122,20 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  invitation?: { slug: string; brief: string };
+  guest?: {
+    id: string;
+    name: string;
+    icon: string;
+    role: string;
+    brief: string;
+    folder: string;
+    revision: string;
+    joined: boolean;
+    direct: boolean;
+    automatic: boolean;
+    always?: boolean;
+  };
   checkout?: { summary: string; paths: string[]; session?: string; parent?: string };
   contextReport?: import('./context.ts').ContextReport;
   carry?: string[];

@@ -1,4 +1,5 @@
 import type { AgentDefinition, SpecialistTarget, StageRole } from '@uuli/contract';
+import { defaultPersonality } from '../../chats/agent-personality.ts';
 
 const names: Record<string, string> = {
   pm: 'Mira',
@@ -34,6 +35,14 @@ const starters: [string, string, StageRole, string][] = [
   ]
 ];
 
+export function starterFaces() {
+  return starters.map(([slug]) => ({
+    id: 'builtin-' + slug,
+    name: names[slug],
+    icon: 'portrait:' + slug
+  }));
+}
+
 export function starterAgents(targets: SpecialistTarget[], now: string): AgentDefinition[] {
   if (!targets.length) return [];
   const other = targets.find((t) => t.cli !== targets[0].cli);
@@ -43,6 +52,7 @@ export function starterAgents(targets: SpecialistTarget[], now: string): AgentDe
     name: names[slug],
     role,
     instructions,
+    personality: defaultPersonality('builtin-' + slug),
     summary: name,
     icon: 'portrait:' + slug,
     scope: 'global',

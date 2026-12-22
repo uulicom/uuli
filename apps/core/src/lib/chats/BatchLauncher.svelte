@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { goto } from '$app/navigation';
@@ -685,8 +686,7 @@
                 )?.label ?? 'Unavailable'} · {a.target.model || 'Default model'}
               </summary>
               <p class="copyable whitespace-pre-wrap">
-                {a.instructions}
-                {library.notes?.[a.id] ?? ''}
+                {agentInstructions(a, library.notes?.[a.id])}
               </p>
             </details>
           {/each}

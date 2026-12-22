@@ -707,6 +707,7 @@ create table if not exists agents (
   role text not null, icon text not null, summary text not null default '',
   instructions text not null default '', target jsonb not null
 );
+alter table agents add column if not exists personality text not null default '';
 create table if not exists workflows (
   id text primary key, name text not null, slug text not null,
   scope text not null, folder_id text, builtin boolean not null default false,
