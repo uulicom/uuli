@@ -5,12 +5,16 @@
     directory,
     slugFor,
     importServer,
+    serverNames,
+    serviceName,
     keys,
     type Account,
     type Draft
   } from '../connections.ts';
   import Button from '../ui/Button.svelte';
-  import Icon from '../ui/Icon.svelte';
+  import Confirm from '../ui/Confirm.svelte';
+  import Dropdown from '../ui/Dropdown.svelte';
+  import Icon, { type IconName } from '../ui/Icon.svelte';
   let { folder = '' }: { folder?: string } = $props();
   type Folder = {
     id: string;
@@ -37,7 +41,46 @@
     args = $state(''),
     names = $state(''),
     env = $state('');
-  const field = 'field w-full px-3 py-2';
+  const field = 'field w-full px-3 py-2 text-body font-normal';
+  const icons = new Map<string, IconName>([
+    ['linear', 'list'],
+    ['github', 'pull'],
+    ['notion', 'book'],
+    ['cloudflare', 'globe'],
+    ['neon', 'server'],
+    ['sentry', 'alert'],
+    ['figma', 'layers'],
+    ['stripe', 'money'],
+    ['posthog', 'usage'],
+    ['slack', 'chat'],
+    ['gmail', 'mail']
+  ]);
+  const accessOptions = [
+    { value: 'off', label: 'Off' },
+    { value: 'read', label: 'Read only' },
+    { value: 'write', label: 'Read & write' }
+  ];
+  const authOptions = [
+    { value: 'oauth', label: 'OAuth sign-in' },
+    { value: 'bearer', label: 'Bearer token' },
+    { value: 'headers', label: 'Custom headers' },
+    { value: 'none', label: 'None' }
+  ] as const;
+  let removing = $state<Account>();
+  let choices = $state<string[]>([]);
+  let selected = $state('');
+  function statusText(status: string) {
+    switch (status) {
+      case 'connected':
+        return 'This account is connected.';
+      case 'needs_auth':
+        return 'Sign in again to use this account.';
+      case 'disabled':
+        return 'This account is turned off. Reconnect to use it again.';
+      default:
+        return 'Uuli couldn’t reach this account. Check the server and reconnect.';
+    }
+  }
   async function load() {
     try {
       data = await get(api);
@@ -69,6 +112,8 @@
   function reset() {
     review = undefined;
     adding = false;
+    choices = [];
+    selected = '';
     raw = link = problem = '';
     secrets = {};
     custom = false;
@@ -79,6 +124,7 @@
     try {
       const result = await send<{ id: string; link?: string }>(api, 'POST', { action, ...body });
       if (action === 'create' || action === 'auth') reset();
+      if (action === 'create') filter = '';
       active = result.id;
       link = result.link ?? '';
     } catch (cause) {
@@ -110,12 +156,22 @@
   }
   function paste() {
     try {
-      const p = importServer(raw);
+      problem = '';
+      if (!choices.length) {
+        const names = serverNames(raw);
+        if (names.length > 1) {
+          choices = names;
+          selected = names[0];
+          return;
+        }
+      }
+      const p = importServer(raw, choices.length ? selected : undefined);
+      choices = [];
       edit(p.draft, '', p.secrets);
       raw = '';
     } catch {
       problem =
-        'Paste one server with a lowercase name. Keep secrets out of URLs and command arguments.';
+        'Check the selected server’s URL or command in the MCP JSON. Keep secrets out of URLs and command arguments.';
     }
   }
   function connect() {
@@ -138,29 +194,33 @@
 </script>
 
 {#snippet binding(a: Account, f: Folder)}
-  <label class="flex flex-wrap items-center justify-between gap-2 py-2">
-    <span>{folder ? a.label : f.name} <small>{folder ? a.slug : ''}</small></span>
-    <select
+  {@const name = folder ? a.label : f.name}
+  {@const inherited = accessOptions.find((o) => o.value === f.resolved?.[a.id])?.label ?? 'Off'}
+  <div class="row flex flex-wrap items-center justify-between gap-2 p-2 text-body">
+    <span>
+      {name}
+      {#if folder}<span class="text-small text-content-secondary">{a.slug}</span>{/if}
+    </span>
+    <Dropdown
+      size="sm"
+      label={`Access for ${a.label} in ${f.name}`}
       disabled={busy}
       value={f.mcp?.[a.id] ?? (f.parent_id ? 'inherit' : 'off')}
-      onchange={(e) => act('bind', { id: a.id, folder: f.id, access: e.currentTarget.value })}
-    >
-      {#if f.parent_id}<option value="inherit">
-          Inherit ({f.resolved?.[a.id] === 'write'
-            ? 'Read & write'
-            : f.resolved?.[a.id] === 'read'
-              ? 'Read only'
-              : 'Off'})
-        </option>{/if}
-      <option value="off">Off</option><option value="read">Read only</option><option value="write">
-        Read &amp; write
-      </option>
-    </select>
-  </label>
+      options={f.parent_id
+        ? [
+            { value: 'inherit', label: f.mcp?.[a.id] ? 'Inherit' : `Inherit (${inherited})` },
+            ...accessOptions
+          ]
+        : accessOptions}
+      onchange={(access) => act('bind', { id: a.id, folder: f.id, access })}
+    />
+  </div>
 {/snippet}
-<div class={folder ? '' : 'mx-auto max-w-[59rem] space-y-5 p-5 sm:p-8'}>
+<div
+  class={folder ? 'space-y-2 text-body' : 'mx-auto max-w-[60rem] space-y-3 p-6 text-body sm:p-9'}
+>
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <h2 class="font-semibold">Connections</h2>
+    <h2 class={folder ? 'text-heading font-semibold' : 'text-title font-semibold'}>Connections</h2>
     {#if folder}<a class="text-accent-label" href="/agents?tab=connections">Manage accounts</a>
     {:else if !adding}<Button onclick={() => (adding = true)}>+ Add connection</Button>{/if}
   </div>
@@ -170,30 +230,38 @@
     </p>
     {#each data.folders.filter((f) => f.id === folder) as f}
       {#each data.accounts as a, i}
-        {#if a.kind !== data.accounts[i - 1]?.kind}<h3 class="font-semibold mt-3">{a.kind}</h3>{/if}
+        {#if a.kind !== data.accounts[i - 1]?.kind}<h3
+            class="mt-3 flex items-center gap-2 text-small font-semibold"
+          >
+            <Icon name={icons.get(a.kind) ?? 'app'} />{serviceName(a.kind)}
+          </h3>{/if}
         {@render binding(a, f)}
       {/each}
     {/each}
   {:else}
     <p>Connect apps and tools once (via MCP) so any model or agent you choose can use them.</p>
     {#if adding}
-      <section class="grid gap-4 rounded-xl border border-border-subtle p-5">
-        <div class="flex gap-4 text-small">
-          <button
+      <section class="card grid gap-4 p-4">
+        <div class="flex flex-wrap gap-2 text-small">
+          <Button
+            variant="secondary"
+            size="sm"
             onclick={() => {
               reset();
               adding = true;
             }}
           >
             Directory
-          </button><button
+          </Button><Button
+            variant="secondary"
+            size="sm"
             onclick={() => {
               reset();
               adding = custom = true;
             }}
           >
             Custom MCP / Paste JSON
-          </button><button class="ms-auto" onclick={reset}>Cancel</button>
+          </Button><Button variant="quiet" size="sm" class="ms-auto" onclick={reset}>Cancel</Button>
         </div>
         {#if review}
           {@const c = review.config}
@@ -209,28 +277,36 @@
               </a>{/if}
           </p>
           <fieldset disabled={!!reconnect} class="grid gap-3 sm:grid-cols-2">
-            <label>
+            <label class="grid gap-1 text-small font-medium">
               Account label<input
                 class={field}
                 bind:value={review.label}
                 oninput={(e) => (slug = slugFor(e.currentTarget.value))}
               />
             </label>
-            <label>Slug<input class={field} bind:value={slug} /></label>
-            <label>Service kind<input class={field} bind:value={review.kind} /></label>
-            <label>Description<input class={field} bind:value={review.description} /></label>
+            <label class="grid gap-1 text-small font-medium">
+              Slug<input class={field} bind:value={slug} />
+            </label>
+            <label class="grid gap-1 text-small font-medium">
+              Service kind<input class={field} bind:value={review.kind} />
+            </label>
+            <label class="grid gap-1 text-small font-medium">
+              Description<input class={field} bind:value={review.description} />
+            </label>
             {#if 'url' in c}
-              <label>Remote HTTPS URL<input class={field} bind:value={c.url} /></label>
-              <label>
-                Authentication <select class={field} bind:value={c.auth}>
-                  <option value="oauth">OAuth sign-in</option><option value="bearer">
-                    Bearer token
-                  </option><option value="headers">Custom headers</option><option value="none">
-                    None
-                  </option>
-                </select>
+              <label class="grid gap-1 text-small font-medium">
+                Remote HTTPS URL<input class={field} bind:value={c.url} />
               </label>
-              {#if c.auth === 'headers'}<label>
+              <div class="grid gap-1 text-small font-medium">
+                Authentication
+                <Dropdown
+                  label="Authentication"
+                  disabled={!!reconnect}
+                  bind:value={c.auth}
+                  options={authOptions}
+                />
+              </div>
+              {#if c.auth === 'headers'}<label class="grid gap-1 text-small font-medium">
                   Header names, comma separated<input
                     class={field}
                     bind:value={names}
@@ -242,16 +318,20 @@
                 Local commands run as you with Mac and network access. They can install software.
                 Only use a publisher you trust. Keep secrets out of arguments.
               </p>
-              <label>Command<input class={field} bind:value={c.command} /></label>
-              <label>Arguments as JSON<input class={field} bind:value={args} /></label>
-              <label>
+              <label class="grid gap-1 text-small font-medium">
+                Command<input class={field} bind:value={c.command} />
+              </label>
+              <label class="grid gap-1 text-small font-medium">
+                Arguments as JSON<input class={field} bind:value={args} />
+              </label>
+              <label class="grid gap-1 text-small font-medium">
                 Environment names<input
                   class={field}
                   bind:value={env}
                   oninput={(e) => (c.envKeys = split(e.currentTarget.value))}
                 />
               </label>
-              <label>
+              <label class="grid gap-1 text-small font-medium">
                 Secret names<input
                   class={field}
                   bind:value={names}
@@ -267,7 +347,7 @@
               </code> as its redirect URL. Enter its client ID and secret below.
             </p>
           {/if}
-          {#each keys(c) as k}<label>
+          {#each keys(c) as k}<label class="grid gap-1 text-small font-medium">
               {k} · Keychain<input
                 class={field}
                 type="password"
@@ -281,7 +361,9 @@
             </p>{/if}
           <Button disabled={busy} onclick={connect}>Connect &amp; test</Button>
         {:else if custom}
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             onclick={() =>
               edit({
                 label: 'Custom',
@@ -291,8 +373,10 @@
               })}
           >
             Remote HTTP / SSE
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             onclick={() =>
               edit({
                 label: 'Custom',
@@ -302,14 +386,30 @@
               })}
           >
             Local Stdio
-          </button>
-          <textarea class={field} placeholder="Paste MCP JSON" bind:value={raw}></textarea><Button
-            onclick={paste}
-          >
-            Review import
           </Button>
+          <label class="grid gap-1 text-small font-medium">
+            Paste MCP JSON<textarea
+              class={field}
+              rows="5"
+              spellcheck="false"
+              bind:value={raw}
+              oninput={() => {
+                choices = [];
+                problem = '';
+              }}></textarea>
+          </label>
+          {#if choices.length}
+            <div class="grid gap-1 text-small font-medium">
+              Choose a server to import
+              <Dropdown
+                label="Server to import"
+                bind:value={selected}
+                options={choices.map((name) => ({ label: name, value: name }))}
+              />
+            </div>
+          {/if}<Button onclick={paste}>Review import</Button>
         {:else}
-          <h3>Set up with AI</h3>
+          <h3 class="text-heading font-semibold">Set up with AI</h3>
           <p class="text-small text-content-secondary">
             Your primary AI may search the web for this description. Leave out account details and
             keys.
@@ -323,12 +423,13 @@
           <div class="grid gap-3 sm:grid-cols-3">
             {#each directory as d}
               <button
-                class="rounded-xl border border-border-subtle p-4 text-start hover:text-accent-label"
+                type="button"
+                class="card liftable grid gap-1 p-4 text-start hover:text-accent-label"
                 onclick={() => edit(d)}
               >
-                <strong>{d.label.split(' ·')[0]}</strong><span
-                  class="block text-small text-content-secondary"
-                >
+                <strong class="flex items-center gap-2 text-body">
+                  <Icon name={icons.get(d.kind) ?? 'app'} />{serviceName(d.kind)}
+                </strong><span class="block text-small text-content-secondary">
                   {d.description}
                 </span>
               </button>
@@ -341,29 +442,32 @@
         Continue sign-in at {new URL(link).hostname}
       </a>{/if}
     <div class="flex gap-4">
-      <input class={field} placeholder="Filter by service or account" bind:value={filter} /><button
+      <input class={field} placeholder="Filter by service or account" bind:value={filter} /><Button
+        variant="secondary"
+        size="sm"
         onclick={load}
       >
         Refresh
-      </button>
+      </Button>
     </div>
     {#each data.accounts.filter((a) => (a.kind + ' ' + a.label + ' ' + a.slug)
         .toLowerCase()
         .includes(filter.toLowerCase())) as a (a.id)}
       {@const reads = a.tools.filter((t) => (t.accessOverride ?? t.access) === 'read').length}
-      <section class="grid gap-3 border-t border-border-subtle py-4">
-        <h3 class="flex items-center gap-2 font-semibold">
-          <Icon name="key" />{a.label}
+      <section class="card grid gap-3 p-4 wrap-anywhere">
+        <h3 class="flex items-center gap-2 text-heading font-semibold">
+          <Icon name={icons.get(a.kind) ?? 'app'} />{a.label}
           <span class="rounded-full bg-accent-surface px-2 text-small">
             {'url' in a.config ? 'Remote' : 'Local'}
           </span>
         </h3>
-        <p class="text-small">
-          {a.slug} · ● {a.status === 'connected'
-            ? 'Connected'
-            : a.status === 'needs_auth'
-              ? 'Sign in needed'
-              : a.status} · {a.tools.length} tools · {reads} read, {a.tools.length - reads} write
+        <p class="text-small text-content-secondary">
+          {a.slug} · {a.tools.length} tools · {reads} read, {a.tools.length - reads} write
+        </p>
+        <p class="flex items-center gap-2 text-body">
+          <span
+            class={`size-2 shrink-0 rounded-full ${a.status === 'connected' ? 'bg-status-success' : 'bg-status-caution'}`}
+          ></span>{statusText(a.status)}
         </p>
         <p>
           {data.folders
@@ -371,17 +475,30 @@
             .map((f) => f.name)
             .join(', ') || 'Off in all folders'}
         </p>
-        <div class="flex flex-wrap gap-4 text-small text-accent-label">
-          <button disabled={busy} onclick={() => act('sync', { id: a.id })}>
+        <div class="flex flex-wrap gap-2 text-small">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onclick={() => act('sync', { id: a.id })}
+          >
             Test &amp; refresh tools
-          </button>
-          <button onclick={() => edit(a, a.id)}>Reconnect / Sign in</button>
-          <button onclick={() => edit({ ...a, label: a.label + ' 2' })}>
+          </Button>
+          <Button variant="secondary" size="sm" onclick={() => edit(a, a.id)}>
+            {a.status === 'needs_auth' ? 'Sign in again' : 'Reconnect'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onclick={() => edit({ ...a, label: a.label + ' 2' })}
+          >
             Duplicate for another account
-          </button>
+          </Button>
         </div>
         <details open={active === a.id && a.status === 'connected'}>
-          <summary>Where should this be available?</summary>
+          <summary class="row cursor-pointer p-2 text-small font-semibold">
+            Where should this be available?
+          </summary>
           <p class="text-small text-content-secondary">
             New accounts start off. Read &amp; write permits automatic changes in Developer Mode
             Auto. Changes save immediately.
@@ -390,53 +507,75 @@
               Create a chat folder to enable this account.
             </p>{/if}{#each data.folders as f}{@render binding(a, f)}{/each}
         </details>
-        <details>
-          <summary>Inspect tools</summary>
+        <details class="space-y-2">
+          <summary class="row cursor-pointer p-2 text-small font-semibold">Inspect tools</summary>
           <p class="text-small text-content-secondary">
             Only mark a tool as Read if you trust it to leave the account unchanged. Read tools can
             run without asking, even in Plan.
           </p>
           {#each a.tools as t}
-            <label class="block py-2">
-              {t.name} · {t.description}
-              <select
+            <div class="row flex flex-wrap items-center justify-between gap-2 p-2">
+              <div class="min-w-0 flex-1 basis-48">
+                <span class="font-medium">{t.name}</span>
+                <span class="rounded-6 bg-accent-surface px-2 text-caption">
+                  {(t.accessOverride ?? t.access) === 'read' ? 'Read' : 'Write'}
+                </span>
+                <p class="text-small text-content-secondary">{t.description}</p>
+              </div>
+              <Dropdown
+                label={`Access for ${t.name}`}
+                size="sm"
                 disabled={busy}
                 value={t.accessOverride ?? ''}
-                onchange={(e) =>
-                  act('override', { id: a.id, tool: t.name, access: e.currentTarget.value })}
-              >
-                <option value="">Default ({t.access})</option><option value="read">
-                  Read
-                </option><option value="write">Write</option>
-              </select>
-            </label>
+                options={[
+                  { value: '', label: `Default (${t.access === 'read' ? 'Read' : 'Write'})` },
+                  { value: 'read', label: 'Read' },
+                  { value: 'write', label: 'Write' }
+                ]}
+                onchange={(access) => act('override', { id: a.id, tool: t.name, access })}
+              />
+            </div>
           {/each}
         </details>
-        <details>
-          <summary>Edit or remove</summary>
-          <label>Account label<input class={field} bind:value={a.label} /></label><label>
+        <details class="space-y-2">
+          <summary class="row cursor-pointer p-2 text-small font-semibold">Edit or remove</summary>
+          <label class="grid gap-1 text-small font-medium">
+            Account label<input class={field} bind:value={a.label} />
+          </label><label class="grid gap-1 text-small font-medium">
             Slug<input class={field} bind:value={a.slug} />
           </label>
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={busy}
             onclick={() => act('rename', { id: a.id, label: a.label, slug: a.slug })}
           >
             Save name
-          </button>
-          <button
-            class="ms-5"
-            disabled={busy}
-            onclick={() => {
-              if (confirm('Remove this account, credentials, local state and folder access?'))
-                void act('remove', { id: a.id });
-            }}
-          >
+          </Button>
+          <Button variant="danger" size="sm" disabled={busy} onclick={() => (removing = a)}>
             Remove
-          </button>
+          </Button>
         </details>
       </section>
     {/each}
   {/if}
-  {#if problem}<p role="alert">{problem}</p>{/if}
+  {#if problem}<p class="text-small text-status-danger-label" role="alert">{problem}</p>{/if}
   {#if busy}<p role="status">Checking connection…</p>{/if}
 </div>
+
+{#if removing}
+  {@const account = removing}
+  <Confirm
+    title={`Remove ${account.label} (${account.slug})?`}
+    confirm="Remove account"
+    {busy}
+    oncancel={() => (removing = undefined)}
+    onconfirm={async () => {
+      await act('remove', { id: account.id });
+      removing = undefined;
+    }}
+  >
+    This deletes this account’s credentials and local data from this Mac and removes access in every
+    folder. You can’t undo this.
+  </Confirm>
+{/if}

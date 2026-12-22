@@ -82,6 +82,15 @@ export const directory = [
     auth: name === 'GitHub' ? ('bearer' as const) : ('oauth' as const)
   }
 }));
+export function serviceName(kind: string) {
+  return (
+    directory.find((d) => d.kind === kind)?.label.split(' ·')[0] ??
+    kind
+      .split('-')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ')
+  );
+}
 export const slugFor = (label: string) =>
   label
     .toLowerCase()
@@ -166,22 +175,28 @@ const values = z.record(
     .max(8192)
     .regex(/^[^\r\n\0]*$/)
 );
-export function importServer(raw: string) {
+function serverMap(raw: string) {
   const input = JSON.parse(raw);
-  const servers = z
-    .record(
-      slug,
-      z.object({
-        url: z.string().optional(),
-        command: z.string().optional(),
-        args: z.array(z.string()).default([]),
-        env: values.default({}),
-        headers: values.default({})
-      })
-    )
-    .parse(input.mcpServers ?? input.mcp_servers);
-  if (Object.keys(servers).length !== 1) throw Error();
-  const [kind, s] = Object.entries(servers)[0];
+  return z.record(z.string(), z.unknown()).parse(input.mcpServers ?? input.mcp_servers);
+}
+export function serverNames(raw: string) {
+  return Object.keys(serverMap(raw));
+}
+export function importServer(raw: string, selected?: string) {
+  const servers = serverMap(raw);
+  const namesInFile = Object.keys(servers);
+  const name = selected ?? (namesInFile.length === 1 ? namesInFile[0] : undefined);
+  if (!name || !Object.hasOwn(servers, name)) throw Error('Choose a server.');
+  const s = z
+    .object({
+      url: z.string().optional(),
+      command: z.string().optional(),
+      args: z.array(z.string()).default([]),
+      env: values.default({}),
+      headers: values.default({})
+    })
+    .parse(servers[name]);
+  const kind = slugFor(name);
   const secrets = s.url ? s.headers : s.env;
   const names = Object.keys(secrets);
   const sensitive = (k: string) => /key|auth|token|secret|password|cookie|credential/i.test(k);
@@ -189,8 +204,8 @@ export function importServer(raw: string) {
     secrets,
     draft: draft.parse({
       kind,
-      label: kind,
-      description: kind + ' tools',
+      label: name,
+      description: name + ' tools',
       config: s.url
         ? { url: s.url, auth: names.length ? 'headers' : 'none', headerNames: names }
         : {

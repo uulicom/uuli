@@ -5,7 +5,8 @@ import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '#lib/server/live/turn.ts';
 useThrowawayHome('connections', { scan: true });
 const { memory } = await import('@uuli/memory');
-const { draft, keys, directory, effective, importServer } = await import('#lib/connections.ts');
+const { draft, keys, directory, effective, importServer, serverNames } =
+  await import('#lib/connections.ts');
 const { add, accounts, vault, remove, environment } =
   await import('#lib/server/connections/store.ts');
 const { classify, discover } = await import('#lib/server/connections/catalog.ts');
@@ -37,6 +38,31 @@ async function rpc(turn: LiveTurn, name: string, args: Record<string, unknown>) 
   return (await res.json()).result;
 }
 const token = 'fictional' + '-account-credential';
+test('import selects one original name and isolates its credentials before normalizing the kind', () => {
+  const servers = {
+    GitHub: { url: 'https://example.invalid/mcp', headers: { Authorization: token } },
+    my_server: { command: 'node', env: { LANG: 'en' } },
+    unsupported: { command: null }
+  };
+  const raw = JSON.stringify({ mcpServers: servers });
+  assert.deepEqual(serverNames(raw), Object.keys(servers));
+  assert.throws(() => importServer(raw));
+  assert.throws(() => importServer(raw, 'missing'));
+  assert.throws(() => importServer(raw, 'unsupported'));
+  const remote = importServer(raw, 'GitHub');
+  assert.equal(remote.draft.kind, 'github');
+  assert.equal(remote.draft.label, 'GitHub');
+  assert.deepEqual(remote.secrets, { Authorization: token });
+  assert.ok(!JSON.stringify(remote.draft).includes(token));
+  const local = importServer(raw, 'my_server');
+  assert.equal(local.draft.kind, 'my-server');
+  assert.deepEqual(local.secrets, { LANG: 'en' });
+  assert.deepEqual(
+    importServer(JSON.stringify({ mcp_servers: { my_server: servers.my_server } })),
+    local
+  );
+});
+
 test('presets, import and role limits', () => {
   assert.equal(directory.length, 11);
   for (const row of directory) draft.parse(row);
