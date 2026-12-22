@@ -195,7 +195,6 @@ export type Account = Draft & {
   tools: Tool[];
   status: string;
   updated_at: string;
-  last_synced_at: string | null;
 };
 export function keys(c: Draft['config']) {
   return 'url' in c

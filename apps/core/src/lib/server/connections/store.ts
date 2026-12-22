@@ -118,11 +118,12 @@ export async function environment(id: string, values: Record<string, string>) {
     XDG_CACHE_HOME: home
   };
 }
+export type StoredAccount = Account & { last_synced_at: string | null };
 export async function accounts(id?: string) {
   return (
     await (
       await memory()
-    ).db.query<Account>(
+    ).db.query<StoredAccount>(
       'select * from mcp_connections ' + (id ? 'where id=$1' : 'order by kind,label'),
       id ? [id] : []
     )

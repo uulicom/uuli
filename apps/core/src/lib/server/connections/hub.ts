@@ -8,7 +8,7 @@ import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import { record } from '../diagnostics.ts';
 import { classify } from './catalog.ts';
-import { vault, environment, accounts, type Vault } from './store.ts';
+import { vault, environment, accounts, type StoredAccount, type Vault } from './store.ts';
 import { checkedFetch } from '../ai/connection-request.ts';
 import { oauth, SignIn, cancelAuth, pendingLink } from './oauth.ts';
 import { sensitiveEnv, type Account } from '../../connections.ts';
@@ -44,7 +44,7 @@ export async function shutdown() {
 process.once('beforeExit', () => void shutdown());
 
 async function connect(
-  a: Account,
+  a: StoredAccount,
   data: Vault,
   sync: boolean,
   callback?: { code: string; verifier: string }
