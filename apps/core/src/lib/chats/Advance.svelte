@@ -8,8 +8,9 @@
   let {
     ticket,
     refresh,
+    menu = false,
     disabled = false
-  }: { ticket: Ticket; refresh?: () => void; disabled?: boolean } = $props();
+  }: { ticket: Ticket; menu?: boolean; refresh?: () => void; disabled?: boolean } = $props();
   let busy = $state(false);
   async function advance() {
     if (busy || disabled) return;
@@ -33,7 +34,14 @@
 </script>
 
 {#if !ticket.private && ticket.runstate === 'needs_user' && ticket.nextAgent}
-  <Button size="sm" variant="secondary" {busy} {disabled} onclick={advance}>
+  <Button
+    size="sm"
+    variant={menu ? 'quiet' : 'secondary'}
+    class={menu ? 'w-full justify-start!' : ''}
+    {busy}
+    {disabled}
+    onclick={advance}
+  >
     Advance to {ticket.nextAgent}
   </Button>
 {/if}

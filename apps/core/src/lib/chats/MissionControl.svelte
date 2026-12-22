@@ -6,6 +6,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import WaitInfo from './WaitInfo.svelte';
   import Advance from './Advance.svelte';
+  import HudRunMenu from './HudRunMenu.svelte';
   import RunGuidance from './RunGuidance.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
@@ -482,6 +483,8 @@
     t.runstate === 'needs_user' && !t.private && !reviewing
       ? tickets.filter((p) => p.id === t.id && p.guidance && !p.private)
       : []}
+  {@const primary =
+    !reviewing && !t.private && !(openChat && requests.length) && reviewLabel(t.runstate)}
   {@const seconds = Math.max(
     0,
     Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
@@ -494,7 +497,26 @@
       ? 'p-3 text-small'
       : 'p-4'}"
   >
-    {#if !workerRun}
+    {#if openChat}
+      <div class="flex items-center gap-2 justify-between">
+        <a
+          class="inline-flex min-w-0 items-center gap-1.5 font-semibold hover:text-content-link hover:underline"
+          data-review={pending.has(t.child) || undefined}
+          href={'/chats/' + t.child}
+          title={pending.has(t.child)
+            ? 'Review in chat'
+            : t.child === t.parent
+              ? 'Open parent chat'
+              : 'Open worker'}
+        >
+          <span class="line-clamp-2 wrap-anywhere">{t.title}</span>
+          <Icon name="external" size={13} class="shrink-0 text-content-secondary" />
+        </a>
+        {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
+          <HudRunMenu ticket={t} {busy} {stop} {reviewing} />
+        {/if}
+      </div>
+    {:else if !workerRun}
       {#if t.source}<span class="text-caption text-content-secondary">{t.source}</span>{/if}
       {#if !reviewing && !t.private && ready(t)}
         <button
@@ -556,7 +578,9 @@
           : statusLabel(sibling.status)}
       </a>
     {/each}
-    {#if t.alert}<p class="text-status-caution-label">This run reached your token alert.</p>{/if}
+    {#if t.alert && !openChat}<p class="text-status-caution-label">
+        This run reached your token alert.
+      </p>{/if}
     {#if !workerRun && (view === 'Flow' || parent)}
       {@render progress(t)}
     {/if}
@@ -565,60 +589,67 @@
     {:else if workerRun && t.summary && !t.private}<p class="line-clamp-3 text-content-secondary">
         {t.summary}
       </p>{/if}
-    {#if !workerRun}<div
+    {#if !parent}
+      <div
         class="flex flex-wrap items-center gap-2 text-content-secondary text-caption tabular-nums"
       >
         {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
         {#if !t.private}<RunMode ticket={t} />{/if}
-      </div>{/if}
-    <footer class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
-      {#if !reviewing && !t.private && reviewLabel(t.runstate)}
-        <Button
-          variant={openChat && requests.length
-            ? 'quiet'
-            : t.runstate === 'completed'
-              ? 'secondary'
-              : 'primary'}
-          size="sm"
-          onclick={(e) => open(t, e)}
-        >
-          {openChat && requests.length
-            ? 'View details'
-            : t.runstate === 'waiting_gate' && ready(t)
-              ? 'Review & finish'
-              : reviewLabel(t.runstate)}
-        </Button>
-        <Advance ticket={t} disabled={busy} />
-      {/if}
-      {#if t.child !== t.parent && !workerRun}
-        <a
-          class="inline-flex items-center gap-1 text-small text-content-link"
-          data-review={pending.has(t.child) || undefined}
-          href={'/chats/' + t.child}
-        >
-          {pending.has(t.child)
-            ? 'Review in chat'
-            : t.runstate === 'running' && t.status === 'running'
-              ? 'Steer'
-              : 'Open worker'}
-          <Icon name="arrow-right" size={14} />
-        </a>
-      {/if}
-      {#if !t.private && !openChat}<a
-          class="text-small text-content-link"
-          href={activity + '&run=' + encodeURIComponent(t.id)}
-        >
-          Watch team
-        </a>{/if}
-      {#if !parent || workerRun}<a class="text-small text-content-link" href={'/chats/' + t.parent}>
-          Parent chat
-        </a>{/if}
-      {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
-        <div class="ms-auto">
-          <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>Stop</Button>
-        </div>
-      {/if}
-    </footer>
+      </div>
+    {/if}
+
+    {#if primary || !openChat}
+      <footer
+        class="flex flex-wrap items-center gap-2 {openChat
+          ? ''
+          : 'border-t border-border-subtle pt-2'}"
+      >
+        {#if primary}
+          <Button
+            variant={t.runstate === 'completed' ? 'secondary' : 'primary'}
+            size="sm"
+            onclick={(e) => open(t, e)}
+          >
+            {t.runstate === 'waiting_gate' && ready(t) ? 'Review & finish' : primary}
+          </Button>
+          {#if !openChat}<Advance ticket={t} disabled={busy} />{/if}
+        {/if}
+        {#if !openChat}
+          {#if t.child !== t.parent && !workerRun}
+            <a
+              class="inline-flex items-center gap-1 text-small text-content-link"
+              href={'/chats/' + t.child}
+            >
+              {pending.has(t.child)
+                ? 'Review in chat'
+                : t.runstate === 'running' && t.status === 'running'
+                  ? 'Steer'
+                  : 'Open worker'}
+              <Icon name="arrow-right" size={14} />
+            </a>
+          {/if}
+          {#if !t.private}<a
+              class="text-small text-content-link"
+              href={activity + '&run=' + encodeURIComponent(t.id)}
+            >
+              Watch team
+            </a>{/if}
+          {#if !parent || workerRun}<a
+              class="text-small text-content-link"
+              href={'/chats/' + t.parent}
+            >
+              Parent chat
+            </a>{/if}
+          {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
+            <div class="ms-auto">
+              <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>
+                Stop
+              </Button>
+            </div>
+          {/if}
+        {/if}
+      </footer>
+    {/if}
   </article>
 {/snippet}
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { send } from '#lib/api.ts';
-  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
   import type { Ticket } from './workflow-activity.ts';
 
@@ -62,20 +62,34 @@
     {#if sent}
       <p class="text-status-success-label" role="status">Guidance sent. Resuming…</p>
     {:else}
-      <textarea
-        class="field w-full p-2"
-        rows="2"
-        aria-label={label}
-        placeholder={label + '…'}
-        maxlength="40000"
-        disabled={busy}
-        bind:value={reply}></textarea>
+      <div class="relative">
+        <textarea
+          class="field block resize-none w-full p-2 pe-11"
+          rows="2"
+          aria-label={label}
+          placeholder={label + '…'}
+          maxlength="40000"
+          disabled={busy}
+          onkeydown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+              e.preventDefault();
+              void resume();
+            }
+          }}
+          bind:value={reply}></textarea>
+        <button
+          type="button"
+          class="pressable absolute end-2 inset-be-2 inline-flex size-7 items-center justify-center rounded-8 bg-action-primary text-action-primary-label hover:bg-action-primary-hover disabled:opacity-40"
+          aria-label="Send and resume"
+          title="Send and resume (⌘ Enter)"
+          aria-busy={busy}
+          disabled={busy || !reply.trim()}
+          onclick={resume}
+        >
+          <Icon name="send" size={16} />
+        </button>
+      </div>
       {#if error}<p role="alert">Couldn’t send guidance. Check the run and try again.</p>{/if}
-      {#if reply.trim()}
-        <div class="flex justify-end">
-          <Button size="sm" {busy} onclick={resume}>Send and resume</Button>
-        </div>
-      {/if}
     {/if}
   {/if}
 </div>
