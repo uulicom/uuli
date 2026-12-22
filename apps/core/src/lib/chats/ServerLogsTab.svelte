@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock } from '@uuli/contract';
   import { tick, untrack } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -269,9 +270,9 @@
     >
       {#if restarted}
         <div class="mx-4 mb-3 flex items-center gap-3 text-caption text-content-muted">
-          <span class="flex-1 border-t border-border-subtle"></span>Restarted · {new Date(
-            restarted
-          ).toLocaleTimeString()}<span class="flex-1 border-t border-border-subtle"></span>
+          <span class="flex-1 border-t border-border-subtle"></span>Restarted · {clock(
+            new Date(restarted)
+          )}<span class="flex-1 border-t border-border-subtle"></span>
         </div>
       {/if}
       {#if shown.length}
