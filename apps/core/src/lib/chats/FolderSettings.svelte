@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Connections from './Connections.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
@@ -695,6 +696,9 @@
                     {busy}
                   />
                 {/if}
+              </section>
+              <section class={'@container ' + section}>
+                <Connections folder={folder.id} />
               </section>
               <section class={'@container ' + section}>
                 <h2 class="font-semibold text-base text-content-primary">AI &amp; permissions</h2>

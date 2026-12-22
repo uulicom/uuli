@@ -70,6 +70,21 @@ export const releaseInfo = {
       : null
 };
 export const events = {
+  'connection.action': z.strictObject({
+    operation: z.enum([
+      'create',
+      'remove',
+      'sync',
+      'call',
+      'auth',
+      'assist',
+      'bind',
+      'override',
+      'rename'
+    ]),
+    ok: z.boolean(),
+    ms: count
+  }),
   'app.start': z.strictObject({
     ...releaseFields,
     arch: z.enum(['arm64', 'x64', 'other']),

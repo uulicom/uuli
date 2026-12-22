@@ -650,8 +650,8 @@
           <section id="private-mode" tabindex="-1" class="grid gap-3">
             <h2 class="text-heading font-semibold">Private mode</h2>
             <p class="text-content-secondary max-w-[36rem]">
-              Uuli uses local memory and search. AI connections and chat are off. Leaving Private
-              mode lets you pick an AI. Nothing connects until you choose one.
+              Uuli uses local memory and search. AI providers and chat are off. Leaving Private mode
+              lets you pick an AI. Nothing connects until you choose one.
             </p>
             <div>
               <Button variant="secondary" disabled={switching} onclick={() => setPrivate(false)}>

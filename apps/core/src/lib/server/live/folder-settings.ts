@@ -589,6 +589,8 @@ export async function folderSettings(
   }
   if (!input.create && JSON.stringify(next) === JSON.stringify(old))
     return said('No changes requested.');
+  // Only the account picker can change MCP grants. saveDefaults preserves them.
+  delete next.mcp;
   const checked = await checkDefaults(next, dest.id ?? 'new').catch(() => null);
   if (!checked)
     return said(

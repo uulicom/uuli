@@ -22,7 +22,10 @@ const failed = (webFailure: NonNullable<LiveRead['webFailure']>, text: string): 
 // Stop just that lookup when Codex exceeds its allowance, never the parent chat.
 const MAX_SEARCHES = 8;
 
-export async function searchWeb(turn: LiveTurn, excerpts: string[]): Promise<LiveRead> {
+export async function searchWeb(
+  turn: Pick<LiveTurn, 'agent' | 'signal' | 'searchQuestions' | 'now' | 'webModel'>,
+  excerpts: string[]
+): Promise<LiveRead> {
   const gate = await openGate('web-search');
   for (const text of excerpts) {
     const whole = turn.searchQuestions.find((q) => q.includes(text));

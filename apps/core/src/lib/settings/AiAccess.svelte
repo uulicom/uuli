@@ -80,7 +80,7 @@
       <div class="text-body font-medium">Let my AI save to Uuli</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
         {#if dev}
-          External AI apps save to the installed Uuli. Open AI connections there to manage this
+          External AI apps save to the installed Uuli. Open AI providers there to manage this
           setting.
         {:else}
           Connected AI profiles with “Allow changes” under Profile access can save, update and

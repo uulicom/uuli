@@ -751,7 +751,11 @@ export function answerPermit(
   } else if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {
     if (selection !== undefined && selection !== 'save') return false;
     p.view.local.setupPreview.save = selection === 'save';
-  } else if (allow && p.view.local?.privatePreview && p.view.local.preview === 'dev-server') {
+  } else if (
+    allow &&
+    p.view.local?.privatePreview &&
+    (p.view.local.connectionWrite || p.view.local.preview === 'dev-server')
+  ) {
     if (selection !== undefined && selection !== 'session' && selection !== 'always') return false;
     if (selection === 'always' && p.view.local.privatePreview.revisionOnly) return false;
     p.view.local.privatePreview.selected = selection;

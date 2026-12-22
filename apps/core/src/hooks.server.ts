@@ -42,7 +42,10 @@ if (desktopDev() || isScratchCopy()) {
     process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
     process.env.UULI_APP === '1' &&
     !process.env.UULI_SCAN_HOME;
-  useSecretStore(memorySecrets(), daily ? 'ai.uuli.project.dev' : undefined);
+  useSecretStore(
+    memorySecrets(),
+    daily ? ['ai.uuli.project.dev', 'ai.uuli.connection'] : undefined
+  );
 }
 
 if (process.env.UULI_APP === '1') {
@@ -51,13 +54,19 @@ if (process.env.UULI_APP === '1') {
   const shell = globalThis as typeof globalThis & { uuliClosingHooks?: boolean };
   if (!shell.uuliClosingHooks) {
     shell.uuliClosingHooks = true;
-    const quit = () => void shutdownPreviews().finally(() => process.exit(0));
+    let closing: Promise<unknown> | undefined;
+    const shutdownServices = () =>
+      (closing ??= Promise.allSettled([
+        shutdownPreviews(),
+        import('#lib/server/connections/hub.ts').then((m) => m.shutdown())
+      ]));
+    const quit = () => void shutdownServices().finally(() => process.exit(0));
     process.once('sveltekit:shutdown', quit);
     process.stdin.once('close', quit).resume();
-    process.once('beforeExit', () => void shutdownPreviews());
+    process.once('beforeExit', () => void shutdownServices());
     for (const signal of ['SIGINT', 'SIGTERM'] as const)
       process.prependOnceListener(signal, () => {
-        if (process.listenerCount(signal)) void shutdownPreviews();
+        if (process.listenerCount(signal)) void shutdownServices();
         else quit();
       });
   }
@@ -202,6 +211,13 @@ import { heardOn } from '#lib/server/live/turn.ts';
 
 export const handle: Handle = async ({ event, resolve }) => {
   heardOn(event.url);
+  if (
+    event.url.pathname === '/api/connections/callback' &&
+    event.request.method === 'GET' &&
+    macDesktop() &&
+    !foreignHost(event.request)
+  )
+    return (await import('#lib/server/connections/oauth.ts')).callback(event.url);
   const denied = foreignHost(event.request) ?? lock(event);
   if (
     import.meta.env?.DEV &&

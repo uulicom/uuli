@@ -277,6 +277,13 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:run_check': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },
   'live:pull_request': { unitOnly: WRITE_UNIT },
+  'live:connection_tools': {
+    unitOnly: 'Discovery needs a folder account. test/connections.test.ts checks its ledger row.'
+  },
+  'live:connection_call': {
+    unitOnly:
+      'Calls need a connected server. test/connections.test.ts checks a fictional one and its ledger row.'
+  },
   'live:read_service': { unitOnly: WRITE_UNIT },
   'live:dev_server': { unitOnly: WRITE_UNIT },
   'live:request_mac_command': { unitOnly: WRITE_UNIT },

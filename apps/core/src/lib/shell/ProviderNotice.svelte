@@ -22,7 +22,7 @@
       const result = await connection.reconnect(id);
       toast(result.ok ? 'Sign-in checked. You can retry your request.' : result.message);
     } catch {
-      toast('Uuli couldn’t finish signing in. Check AI connections in Settings.');
+      toast('Uuli couldn’t finish signing in. Check AI providers in Settings.');
     } finally {
       busy = false;
       await refreshWatch();

@@ -116,6 +116,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  connections?: import('../connections/gateway.ts').Scope[];
   capabilityHelp?: ReadonlyMap<string, string>;
   localCoding?: boolean;
   guide?: import('../ai/chat-instructions.ts').ChatGuide;

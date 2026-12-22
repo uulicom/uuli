@@ -11,7 +11,7 @@ export async function roster(db: Tx, folder: string | undefined, targets: Specia
 
 export async function teamRoster(db: Tx, folder: string | undefined, targets: SpecialistTarget[]) {
   const saved = await db.query<AgentDefinition & { removed: boolean }>(
-    `select deleted_at is not null as removed,id,name,slug,role,icon,summary,instructions,personality,target,scope,builtin,
+    `select deleted_at is not null as removed,id,name,slug,role,icon,summary,instructions,personality,connections,target,scope,builtin,
        folder_id as "folderId",created_at as "createdAt",updated_at as "updatedAt"
      from agents where scope='global' or folder_id=$1 order by name`,
     [folder ?? null]

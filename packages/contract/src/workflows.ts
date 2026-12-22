@@ -25,7 +25,9 @@ interface Definition {
   updatedAt: string;
 }
 
+export type ConnectionPolicy = 'none' | 'read_only' | 'follow_folder';
 export interface AgentDefinition extends Definition {
+  connections?: { defaultAccess: ConnectionPolicy; byKind?: Record<string, ConnectionPolicy> };
   role: StageRole;
   icon: string;
   summary: string;

@@ -4,6 +4,8 @@ The server side: it reads the Mac, keeps memory and sends anything that leaves. 
 
 ## Folders
 
+- `connections/CLAUDE.md`. Account storage, transports and folder access.
+
 - `workflows/CLAUDE.md`. Portable agents, approved handoffs and run history.
 
 - `ai/CLAUDE.md`. The one way to an AI or ElevenLabs, its purposes and the ledger.

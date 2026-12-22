@@ -707,6 +707,12 @@ create table if not exists agents (
   role text not null, icon text not null, summary text not null default '',
   instructions text not null default '', target jsonb not null
 );
+alter table agents add column if not exists connections jsonb;
+create table if not exists mcp_connections (
+ id uuid primary key, slug text unique not null, kind text not null,label text not null,description text not null,
+ transport text not null, config jsonb not null, tools jsonb not null default '[]',status text not null,
+ last_synced_at timestamptz,last_error text,created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
 alter table agents add column if not exists personality text not null default '';
 alter table agents add column if not exists deleted_at timestamptz;
 alter table agents add column if not exists retirement jsonb;

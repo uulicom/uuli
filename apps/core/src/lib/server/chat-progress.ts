@@ -1156,6 +1156,8 @@ function liveWords(
         text: "Looking at the repo's checks",
         done: 'looked at the checks'
       };
+    case 'connection_tools':
+    case 'connection_call':
     case 'read_service':
       return {
         kind,

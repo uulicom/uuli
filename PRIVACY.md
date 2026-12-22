@@ -98,6 +98,14 @@ Uuli runs the AI app you already use, signed in with your own plan. It runs each
 | You answered Uuli's questions about how to work with you       | Plain preferences formed from your answers, never the answers or a score                                                            | After you answer                                                                              |
 | You turned on "Let my AI study how I write"                    | A sample of your own lines, and in a writing request, your few nearest passages                                                     | Off                                                                                           |
 
+### To apps you connect in Agents
+
+An account starts off in every folder. Choose which folders can use it and whether they can make changes. Subfolders inherit that choice unless you override it. Reads send the tool arguments to the selected service. Uuli asks before writes unless you gave that tool permission or use Auto with Developer Mode. Read-only access depends on the service’s tool descriptions and any classification you override. A service can mislabel a tool.
+
+Building a setup with AI sends your description to your primary AI and may use web search. Review the destination before you connect. Local commands run as you and can install software, reach files and use the network. Separate account folders keep settings apart. They do not restrict what a program can do.
+
+Uuli saves credentials in Keychain and records service calls in What left this Mac. Your selected AI receives tool results. Removing an account clears its local credentials, grants and connection folder. Revoke access at the service to end its authorization there.
+
 ### To an AI you connect to Uuli (MCP)
 
 If a provider is missing, **Install and connect** downloads its official Mac installer after you confirm. Uuli checks the installer’s SHA-256 against the value bundled with Uuli. It runs as you and can change your shell settings. The provider and its download hosts receive ordinary download requests, including your IP address. Uuli records the install before the download and sends no personal memory. Leaving setup lets the install finish without starting sign-in. The installed tool stays on this Mac until you remove it.

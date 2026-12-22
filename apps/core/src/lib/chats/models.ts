@@ -38,6 +38,7 @@ export type CheckoutSetup = {
   identity?: string;
 };
 export type FolderDefaults = {
+  mcp?: Record<string, 'read' | 'write' | 'off'>;
   defaultWorkflowId?: string;
   agentNotes?: Record<string, string>;
   maxConcurrentWorkers?: number;

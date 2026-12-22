@@ -12,7 +12,7 @@ export const sections = [
   ],
   [
     'connect',
-    'AI connections',
+    'AI providers',
     'sparkle',
     'Choose who answers in Uuli and what connected apps can ask Uuli for.'
   ],
@@ -189,7 +189,7 @@ export const settings = [
     'profiles',
     'Connect your AI',
     'Let another AI app ask Uuli for context.',
-    'mcp agent profiles claude codex grok antigravity agy ollama lmstudio lm studio local reconnect'
+    'ai connections mcp agent profiles claude codex grok antigravity agy ollama lmstudio lm studio local reconnect'
   ),
   entry(
     'connect',

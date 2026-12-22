@@ -25,7 +25,7 @@ export interface SecretStore {
 }
 
 let store: SecretStore | null = null;
-let systemService: string | undefined;
+let systemService: string | string[] | undefined;
 let sandboxStore: SecretStore | null = null;
 
 /**
@@ -33,7 +33,7 @@ let sandboxStore: SecretStore | null = null;
  * `next` instead of the system keychain, where the feature works on this system. `null` gives the
  * keychain back, or in a sandbox the store kept in memory.
  */
-export function useSecretStore(next: SecretStore | null, keepInKeychain?: string): void {
+export function useSecretStore(next: SecretStore | null, keepInKeychain?: string | string[]): void {
   store = next;
   systemService = next ? keepInKeychain : undefined;
 }
@@ -44,7 +44,14 @@ export function useSecretStore(next: SecretStore | null, keepInKeychain?: string
  */
 export function secretStore(id?: SecretId): SecretStore | null {
   // An isolated Dev profile can keep one service durable. Tests never reach the Keychain.
-  if (systemService && id?.service === systemService && !isSandboxed()) return null;
+  if (
+    id &&
+    (Array.isArray(systemService)
+      ? systemService.includes(id.service)
+      : id.service === systemService) &&
+    !isSandboxed()
+  )
+    return null;
   if (store) return store;
   return isSandboxed() ? (sandboxStore ??= memorySecrets()) : null;
 }

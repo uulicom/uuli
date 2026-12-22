@@ -15,6 +15,9 @@ const workerTools = new Set([
 ]);
 const codingActions = ['inspect', 'lookup_cli', 'run_cli'];
 const codingDescriptions: Record<string, string> = {
+  connection_tools:
+    'List tools by account slug. Add keywords to inspect up to 12 matching schemas.',
+  connection_call: 'Call one tool on a connected account by slug.',
   list_folder: 'List a folder.',
   read_file: 'Read a project file.',
   search_files: 'Find files or search their text.',
@@ -84,6 +87,10 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   if (turn.write?.session?.worktree) {
     ready.add('folder_settings');
     ready.add('dev_server');
+  }
+  if (turn.connections?.length) {
+    ready.add('connection_tools');
+    ready.add('connection_call');
   }
   if (turn.snapshots?.length) ready.add('read_attachment');
   return {

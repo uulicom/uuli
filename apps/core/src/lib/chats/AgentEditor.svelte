@@ -31,6 +31,7 @@
 
   const uid = $props.id();
   const endpoint = '/api/agents/identity';
+  import { defaultRule, directory, serviceName } from '../connections.ts';
   const initial = untrack(() => agent);
   const editing = initial && !untrack(() => copy);
   const modes = [
@@ -45,6 +46,16 @@
   let name = $state(initial ? (editing ? initial.name : initial.name.slice(0, 59) + ' copy') : '');
   let summary = $state(initial ? roleLabel(initial) : '');
   const defaultTone = defaultPersonality(initial?.id);
+  const rules = [
+    { value: 'follow_folder', label: 'Follow folder' },
+    { value: 'read_only', label: 'Read only' },
+    { value: 'none', label: 'None' }
+  ] as const;
+  let connectionRule = $state(initial?.connections?.defaultAccess ?? defaultRule(initial?.role));
+  let overrides = $state<Record<string, import('@uuli/contract').ConnectionPolicy>>({
+    ...initial?.connections?.byKind
+  });
+  let service = $state('');
   let personality = $state(initial?.personality ?? defaultTone);
   let instructions = $state(initial?.instructions ?? '');
   let icon = $state(initial?.icon ?? 'initials');
@@ -191,6 +202,7 @@
         summary: summary.trim(),
         instructions,
         personality: personality.trim(),
+        connections: { defaultAccess: connectionRule, byKind: overrides },
         slug: editing ? initial.slug : slug || 'agent-' + crypto.randomUUID(),
         ...(portrait
           ? { portrait: portrait.split(',')[1] }
@@ -400,6 +412,59 @@
         placeholder="What should they do, check or ask before acting?"></textarea>
     </label>
     <div class="grid gap-1.5">
+      <section class="card grid gap-2 p-4 text-body">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-small font-semibold">Connection policy</h3>
+          <Dropdown label="Connection policy" bind:value={connectionRule} options={rules} />
+        </div>
+        <p class="text-small text-content-secondary">
+          Folders choose the accounts this agent can use. Service rules replace the default policy
+          within those limits.
+        </p>
+        <details class="space-y-2">
+          <summary class="row cursor-pointer p-2 text-small font-semibold">
+            Rules by service ({Object.keys(overrides).length})
+          </summary>
+          {#each Object.keys(overrides) as kind (kind)}
+            <div class="row flex flex-wrap items-center gap-2 p-2">
+              <span class="me-auto">{serviceName(kind)}</span>
+              <Dropdown
+                size="sm"
+                label={`Policy for ${serviceName(kind)}`}
+                bind:value={overrides[kind]}
+                options={rules}
+              />
+              <Button variant="quiet" size="sm" onclick={() => delete overrides[kind]}>
+                Remove rule
+              </Button>
+            </div>
+          {/each}
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              class="field min-w-0 flex-1 px-3 py-2 text-body"
+              aria-label="Service kind"
+              placeholder="Service kind, like github"
+              list="{uid}-kinds"
+              bind:value={service}
+            />
+            <datalist id="{uid}-kinds">
+              {#each directory as d}<option value={d.kind}>{serviceName(d.kind)}</option>{/each}
+            </datalist>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!/^[a-z][a-z0-9-]{0,62}$/.test(service) ||
+                Object.hasOwn(overrides, service)}
+              onclick={() => {
+                overrides[service] = connectionRule;
+                service = '';
+              }}
+            >
+              Add rule
+            </Button>
+          </div>
+        </details>
+      </section>
       <label for="{uid}-personality" class="text-small font-semibold">
         Personality <span class="ms-1 font-normal text-content-secondary">Optional</span>
       </label>

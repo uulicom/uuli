@@ -25,7 +25,9 @@
    * each change; a new chat rises into the top of the list and the rest make room.
    */
   const here = (href: string) =>
-    page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
+    page.url.pathname === '/agents' && page.url.searchParams.get('tab') === 'connections'
+      ? href === '/agents?tab=connections'
+      : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
 
   const notices = $derived(placeNotices(waitingCount(), kept.open));
   const macCount = $derived(groupCount('mac', notices));
