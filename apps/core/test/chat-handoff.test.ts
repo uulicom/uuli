@@ -309,13 +309,13 @@ test(
     git('init', '-qb', 'main');
     git('commit', '--allow-empty', '-qm', 'Fixture');
     const mem = await memory();
-    const bin = join(home, 'bin');
+    const bin = join(home, '.local', 'bin');
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
     const oldPath = process.env.PATH;
     process.env.PATH = bin + ':' + oldPath;
     const agent = { cli: 'codex' as const, profileDir: join(home, '.codex') };
-    mkdirSync(agent.profileDir, { recursive: true });
+    mkdirSync(agent.profileDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(agent.profileDir, 'config.toml'), '');
     const profile = idOf(agent);
     const settings = { ...access, agent, liveWrites: true };

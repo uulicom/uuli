@@ -45,6 +45,8 @@ import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
 // the answer the same way for every caller.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { providerTemp } from './provider-temp.ts';
 import { basename, join } from 'node:path';
 import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
@@ -94,6 +96,72 @@ import { AI_PURPOSES, LIVE_PURPOSES, type AiPurpose } from './purposes.ts';
 import { NoAiInSandbox, runCli, type CliOut } from './run.ts';
 import { claudeToolsUsed, codexToolsUsed, jsonEvents, parseObject } from './tools-used.ts';
 import { readableTurn, turnSteps, turnText } from './turn-text.ts';
+
+// The workflow picker gates and records this prompt-free list request.
+export async function listLinearIssues(
+  agent: AgentChoice,
+  server: string,
+  keychain: boolean
+): Promise<unknown> {
+  if (agent.cli !== 'codex') throw Error();
+  const cwd = await mkdtemp(join(tmpdir(), 'uuli-picker-'));
+  try {
+    const args = (profileDir?: string) => [
+      'app-server',
+      '--listen',
+      'stdio://',
+      ...CODEX_BUILTINS_OFF,
+      ...CODEX_MEMORY_OFF,
+      '--disable',
+      'hooks',
+      '--disable',
+      'plugins',
+      '--disable',
+      'multi_agent',
+      '--disable',
+      'goals',
+      '--enable',
+      'tool_call_mcp_elicitation',
+      '--enable',
+      'apps',
+      '-c',
+      'apps._default.default_tools_approval_mode="prompt"',
+      '-c',
+      'web_search="disabled"',
+      ...toolArgs({ ...agent, profileDir }, false, cwd)
+    ];
+    let result: unknown;
+    const out = await runCli({
+      cli: 'codex',
+      agent,
+      args: args(agent.profileDir),
+      argsForCodexHome: args,
+      cwd,
+      input: '',
+      ms: 30000,
+      codexKeychain: keychain,
+      driver: codexApp({
+        cwd,
+        images: [],
+        schema: null,
+        system: '',
+        prompt: '',
+        servers: {
+          [server]: {
+            url: 'https://mcp.linear.app/mcp',
+            enabled: true,
+            default_tools_approval_mode: 'prompt'
+          }
+        },
+        linearList: { server, receive: (value) => (result = value) }
+      })
+    });
+    if (out.code !== 0 || !result) throw Error();
+    return result;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
 
 const NATIVE_DEV_SERVER_RULE =
   'After building or changing runnable browser UI in this worktree, start a managed preview unless the user opted out. Skip backend, library, CLI, config and docs-only edits unless asked to run or preview the app. ' +
@@ -517,7 +585,15 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   )
     segments.fill('', 1);
   // Both compact Developer Mode and standard native turns need the same preview workflow.
-  if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
+  const workerTurn = live?.chat && (await import('../workflows/active.ts')).workers.get(live.chat);
+  if (workerTurn) {
+    segments.push(
+      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. Use escalate_to_user for decisions. Never publish, push, commit, merge, fetch or launch servers. Inspect existing previews only.' +
+        (workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate'
+          ? ' Use propose_stage_complete to submit a specification for user approval.'
+          : '')
+    );
+  } else if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
     segments.push(NATIVE_DEV_SERVER_RULE);
   const system = segments.filter(Boolean).join('\n\n');
   const schema = asked.schema
@@ -706,8 +782,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
             const { workers } = await import('../workflows/active.ts');
             const worker = workers.get(live.chat);
             if (worker && Object.values(worker.run.artifacts).some((a) => a.alignedByUser)) {
-              const { triage } = await import('../workflows/triage.ts');
-              const answer = await triage(
+              const { askAligned } = await import('../workflows/triage.ts');
+              const answer = await askAligned(
                 worker,
                 questions[0].question,
                 AbortSignal.any([signal, ...(asked.signal ? [asked.signal] : [])])

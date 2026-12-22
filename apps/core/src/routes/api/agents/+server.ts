@@ -6,9 +6,13 @@ import {
   compile,
   starters
 } from '#lib/server/workflows/library.ts';
+import { workers } from '#lib/server/workflows/active.ts';
+import { permitAsks } from '#lib/server/ai/permits.ts';
 import { decide } from '#lib/server/workflows/engine.ts';
 import { drain, resume, cancelRun, requestChanges } from '#lib/server/workflows/runtime.ts';
-import { folderDefaults, resolvedFolder } from '#lib/server/folder-defaults.ts';
+import { addable } from '#lib/server/live/write-scope.ts';
+import type { AccessChoice } from '@uuli/contract';
+import { developerIdentity, folderDefaults, resolvedFolder } from '#lib/server/folder-defaults.ts';
 import { branchChoices } from '#lib/server/live/worktree.ts';
 import { randomUUID } from 'node:crypto';
 import { error, json } from '@sveltejs/kit';
@@ -40,7 +44,26 @@ export async function GET({ url }) {
       profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
     );
     const workflows = await library(db, folder);
-    const project = folder ? (await resolvedFolder(db, folder)).defaults.project : undefined;
+    const resolved = folder ? await resolvedFolder(db, folder) : undefined;
+    const project = resolved?.defaults.project;
+    const grant = resolved?.defaults.developer;
+    const access =
+      project && grant ? await (await memory()).getSetting<AccessChoice>('access') : undefined;
+    const root =
+      project &&
+      access?.liveReads &&
+      access.liveWrites &&
+      !access.privateMode &&
+      addable(project, access);
+    const canElevate = !!(
+      root &&
+      root.ok &&
+      root.kind === 'code' &&
+      resolved?.defaults.isolated === true &&
+      grant?.scope === 'folder' &&
+      grant.identity &&
+      grant.identity === developerIdentity(resolved.id, root.path)
+    );
     const defaults = folder ? await folderDefaults(folder) : {};
     const branches =
       project && url.searchParams.has('branches') ? await branchChoices(project) : [];
@@ -53,6 +76,7 @@ export async function GET({ url }) {
           revision: launchRevision(w.stages, agents, defaults.agentNotes)
         })),
         project,
+        canElevate,
         branches,
         maxWorkers: (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3,
         notes: defaults.agentNotes,
@@ -82,9 +106,10 @@ export async function GET({ url }) {
         run_id: string;
         parent_chat_id: string;
         receipt: unknown;
+        profile: string;
         version: number;
       }>(
-        'select t.child_chat_id,t.run_id,r.parent_chat_id,t.receipt,r.version from workflow_tasks t join workflow_runs r on t.run_id=r.id where t.id=$1',
+        `select t.child_chat_id,t.run_id,r.parent_chat_id,t.receipt,r.version,t.target->>'profileId' as profile from workflow_tasks t join workflow_runs r on t.run_id=r.id where t.id=$1`,
         [task]
       )
     ).rows[0];
@@ -164,7 +189,7 @@ export async function GET({ url }) {
     return json(
       {
         pull,
-        profiles,
+        profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
         folder: source.folder_id,
         steps: [...steps.rows, ...orchestrator.rows],
@@ -217,7 +242,10 @@ export async function GET({ url }) {
       (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
      join chats c on c.id=coalesce(t.child_chat_id,r.parent_chat_id) join chats p on p.id=r.parent_chat_id
-     where t.stage_id=r.stages->r.current_stage_index->>'id'
+     where p.archived_at is null and c.archived_at is null
+       and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
+       and (t.child_chat_id is null or c.context='handoff:'||p.id)
+       and t.stage_id=r.stages->r.current_stage_index->>'id'
        and t.stage_attempt=(select max(w.stage_attempt) from workflow_tasks w
          where w.run_id=r.id and w.stage_id=t.stage_id)
        and ($1::text is null or (r.folder_id=$1 and p.folder_id=$1 and c.folder_id=$1))
@@ -231,9 +259,19 @@ export async function GET({ url }) {
     [ids]
   );
   const hidden = await markedPrivate(chats.rows);
+  const questions = new Set(
+    permitAsks()
+      .filter((a) => a.questions)
+      .map((a) => a.chat)
+  );
   const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
   return json(
     rows.rows.map((r) => {
+      const worker = workers.get(r.child);
+      if (worker?.task.id === r.task && r.status === 'running') {
+        if (questions.has(r.child)) r.status = 'waiting_user';
+        else if (worker.answerQuestion) r.status = 'waiting_orchestrator';
+      }
       const show = visible.has(r.parent) && visible.has(r.child);
       return {
         ...r,

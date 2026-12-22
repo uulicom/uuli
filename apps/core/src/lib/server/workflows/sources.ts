@@ -1,14 +1,11 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { dirname, join } from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
 import { z } from 'zod';
 import { memory } from '@uuli/memory';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
-import { chatServers, CODEX_BUILTINS_OFF, CODEX_MEMORY_OFF, toolArgs } from '../agent-tools.ts';
+import { chatServers } from '../agent-tools.ts';
 import { chatPreview } from '../ai/chat-driver.ts';
-import { codexApp } from '../ai/codex-app.ts';
-import { runCli } from '../ai/run.ts';
+import { listLinearIssues } from '../ai/call.ts';
 import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import { hasToken } from '../gate/stand-ins.ts';
@@ -114,63 +111,8 @@ async function linear(agent: AgentChoice, server: string, keychain: boolean) {
   const row = await recorded(
     { gate, to: 'Linear', profile: null, model: null, tools: false, bytes: 0, pieces: 0 },
     async () => {
-      const cwd = await mkdtemp(join(tmpdir(), 'uuli-picker-'));
-      try {
-        const args = (profileDir?: string) => [
-          'app-server',
-          '--listen',
-          'stdio://',
-          ...CODEX_BUILTINS_OFF,
-          ...CODEX_MEMORY_OFF,
-          '--disable',
-          'hooks',
-          '--disable',
-          'plugins',
-          '--disable',
-          'multi_agent',
-          '--disable',
-          'goals',
-          '--enable',
-          'tool_call_mcp_elicitation',
-          '--enable',
-          'apps',
-          '-c',
-          'apps._default.default_tools_approval_mode="prompt"',
-          '-c',
-          'web_search="disabled"',
-          ...toolArgs({ ...agent, profileDir }, false, cwd)
-        ];
-        let result: unknown;
-        const out = await runCli({
-          cli: 'codex',
-          agent,
-          args: args(agent.profileDir),
-          argsForCodexHome: args,
-          cwd,
-          input: '',
-          ms: 30000,
-          codexKeychain: keychain,
-          driver: codexApp({
-            cwd,
-            images: [],
-            schema: null,
-            system: '',
-            prompt: '',
-            servers: {
-              [server]: {
-                url: 'https://mcp.linear.app/mcp',
-                enabled: true,
-                default_tools_approval_mode: 'prompt'
-              }
-            },
-            linearList: { server, receive: (value) => (result = value) }
-          })
-        });
-        if (out.code !== 0 || !result) throw Error();
-        return { ok: true, tokens: null, value: linearTickets(result) };
-      } finally {
-        await rm(cwd, { recursive: true, force: true });
-      }
+      const result = await listLinearIssues(agent, server, keychain);
+      return { ok: true, tokens: null, value: linearTickets(result) };
     }
   );
   if (!('out' in row)) throw Error();

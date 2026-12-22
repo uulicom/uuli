@@ -1,29 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import { workers, type Worker } from '../workflows/active.ts';
-import { receipt } from '../workflows/receipt.ts';
-import { track, finish, roster, trackedWorker } from '../workflows/store.ts';
-import { workflowUsage } from '../ai/ledger.ts';
+import { track, roster } from '../workflows/store.ts';
 import { folderDefaults } from '../folder-defaults.ts';
 import { catalog, checkedChoice } from '../chat-models.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import type { AgentDefinition, AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { ChatChoice } from '../../chats/models.ts';
-import { HANDOFF_REQUEST, type ChatBatch } from '../../permits/types.ts';
+import { type ChatBatch } from '../../permits/types.ts';
 import { askChats } from '../ai/permits.ts';
 import { sameProfile } from '../chat-context.ts';
 import { chatTarget, chatChoiceKey, idOf } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
-import { createChat, type Chat, say } from '../chats.ts';
+import { createChat, type Chat } from '../chats.ts';
 import { record } from '../diagnostics.ts';
 import { developerChat } from './developer-chat.ts';
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
 import { said, type LiveRead } from './lines.ts';
-import { setPreset, sessionOf, setSessionSaving, setCommandsFine } from './session.ts';
+import { sessionOf } from './session.ts';
 import type { LiveTurn } from './turn.ts';
-import { beginWork, preferredBase } from './worktree.ts';
+import { preferredBase } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
 // Resolve the destination here. The model can supply only text, never a profile, path or grant.
@@ -72,6 +69,7 @@ async function destination(parent: string, turn: LiveTurn) {
         : undefined,
     connectors,
     folder: source.folder_id ?? undefined,
+    folderProject: source.folder_id ? (await folderDefaults(source.folder_id)).project : undefined,
     hidden,
     target: { ...target, mode: undefined, autoProject: undefined },
     choice: { profile: choice.profile, override: choice.override },
@@ -125,7 +123,7 @@ async function startOne(
           ?.identity !== developer.identity)
     )
       throw Error();
-    const mode = developer && project ? { mode: 'auto' as const, autoProject: project.shown } : {};
+    const mode = developer && project ? { mode: 'ask' as const } : {};
     const requested = pick?.mode ?? 'ask';
     if (pick && !['ask', 'plan'].includes(requested) && !developer) throw Error();
     const selected = pick
@@ -146,122 +144,45 @@ async function startOne(
       if (developer || where.project.kind === 'code')
         await mem.setSetting(isolationKey(id), developer ? developer.isolated : true);
     } else await mem.db.query('delete from settings where key=$1', [projectKey(id)]);
-    if (developer && project) {
-      const { prepareAutoProject } = await import('./mode.ts');
-      const limitedPreset = selected.mode === 'edits' || selected.mode === 'approve';
-      if (limitedPreset) await mem.setSetting(chatChoiceKey(id), { ...selected, mode: 'ask' });
-      const session = await prepareAutoProject(
-        id,
-        HANDOFF_REQUEST,
-        resolved.agent,
-        project.shown,
-        signal,
-        selected.mode === 'auto' ? undefined : selected.mode === 'plan' ? 'plan' : 'ask'
-      );
-      if (
-        !session ||
-        !!session.worktree !== developer.isolated ||
-        (selected.mode === 'auto' && !(await developerChat(id, resolved.agent))) ||
-        (await developerFolder(id, selected.profile, project.path))?.saved?.identity !==
-          developer.identity
-      )
-        throw Error();
-      if (limitedPreset) {
-        if (!setPreset(id, session.id, selected.profile, selected.mode, false)) throw Error();
-        await mem.setSetting(chatChoiceKey(id), selected);
-      }
-    }
+    if (signal.aborted) throw Error();
     await note('Handoff from the source chat\n\n' + task.title + '\n\n' + task.brief, !!developer);
-    if (choice.worktrees) {
-      if (!where.project || !where.base) throw Error();
-      const session = await beginWork(
-        id,
-        where.project.path,
-        where.base,
-        undefined,
-        choice.commands === true,
-        signal
-      );
-      if (!session.ok) {
-        await note('Work did not start. ' + session.message);
-        return false;
-      }
-      const sid = session.session.id;
-      if (
-        !setSessionSaving(id, sid, choice.autoSave ? 'auto' : 'review') ||
-        (choice.commands && !setCommandsFine(id, sid, true))
-      )
-        throw Error();
-    }
-    // Wait for the normal chat queue to accept the line, not for the worker to finish.
-    // Each new chat owns its own cancellation and approval state.
-    const ids = await track(mem.db, {
-      parent,
-      child: id,
-      batch,
-      folder: where.folder,
-      project: where.project?.shown,
-      title: task.title,
-      brief: task.brief,
-      isolated: choice.worktrees || !!(developer && developer.isolated),
-      gate,
-      agentId: specialist?.id.startsWith('inline-') ? undefined : specialist?.id,
-      target: {
-        profileId: selected.profile,
-        cli: resolved.agent.cli,
-        model: resolved.model,
-        effort: resolved.effort,
-        mode: selected.mode ?? 'ask'
-      }
-    });
-    const worker: Worker = await trackedWorker(mem.db, ids);
-    worker.controller = new AbortController();
-    workers.set(id, worker);
-    const checkout = sessionOf(id);
-    const accepted = await new Promise<boolean>((resolve) => {
-      void workflowUsage
-        .run(ids, () =>
-          say(id, HANDOFF_REQUEST, {
-            target: resolved,
-            signal: worker.controller?.signal,
-            onAccepted: () => resolve(true)
-          })
-        )
-        .then(
-          async (answer) => {
-            const result = receipt(
-              answer?.reply.text ?? 'Interrupted',
-              worker.report,
-              checkout?.worktree?.branch
-            );
-            result.checks = worker.checks ?? [];
-            if (checkout?.worktree) {
-              const { collectReceipt } = await import('../workflows/runtime.ts');
-              await collectReceipt(id, checkout, result).catch(() => undefined);
-            }
-            await finish(
-              mem.db,
-              ids,
-              !answer
-                ? 'interrupted'
-                : answer.reply.trail?.stopped
-                  ? 'cancelled'
-                  : answer.reply.failed
-                    ? 'failed'
-                    : 'completed',
-              result
-            );
+    const { scheduleHandoff } = await import('../workflows/runtime.ts');
+    return await scheduleHandoff((taskId) =>
+      track(
+        mem.db,
+        {
+          parent,
+          handoff: {
+            choice: selected,
+            parentProfile: where.choice.profile,
+            path: project?.path,
+            folderProject: where.folderProject,
+            developer: developer || undefined,
+            base: choice.worktrees ? where.base : undefined,
+            commands: choice.commands,
+            autoSave: choice.autoSave,
+            connectors: where.connectors
           },
-          () => finish(mem.db, ids, 'failed')
-        )
-        .catch(() => console.error('uuli: could not record handoff outcome'))
-        .finally(() => {
-          if (workers.get(id) === worker) workers.delete(id);
-          resolve(false);
-        });
-    });
-    if (!accepted) throw Error();
-    return true;
+          child: id,
+          batch,
+          folder: where.folder,
+          project: where.project?.shown,
+          title: task.title,
+          brief: task.brief,
+          isolated: choice.worktrees || !!(developer && developer.isolated),
+          gate,
+          agentId: specialist?.id.startsWith('inline-') ? undefined : specialist?.id,
+          target: {
+            profileId: selected.profile,
+            cli: resolved.agent.cli,
+            model: resolved.model,
+            effort: resolved.effort,
+            mode: selected.mode ?? 'ask'
+          }
+        },
+        taskId
+      )
+    );
   } catch {
     await note('The chat could not start. Check the project and AI settings before retrying.');
     return false;
@@ -363,6 +284,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   }
   const batchId = randomUUID();
   const started: number[] = [];
+  const queued: number[] = [];
   // Serialise only setup (Git shares repository metadata). Accepted turns run concurrently.
   for (const i of choice.selected) {
     const current = await destination(parent, turn).catch(() => undefined);
@@ -370,34 +292,40 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     const key = choice.specialists?.[i];
     const saved = agents.find((a) => a.id === key);
     const specialist = saved
-      ? { ...saved, target: { ...saved.target, mode: choice.modes?.[i] ?? saved.target.mode } }
+      ? {
+          ...saved,
+          target: {
+            ...saved.target,
+            mode: choice.modes?.[i] ?? (saved.target.mode === 'plan' ? 'plan' : 'ask')
+          }
+        }
       : undefined;
     const instructions = batch.specialists?.find((a) => a.id === key)?.instructions;
     if (key && (!specialist || instructions === undefined)) break;
     const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief].filter(Boolean).join('\n\n');
     if (hasToken(brief)) break;
     const reviewed = { title: tasks[i].title, brief };
-    if (
-      await startOne(
-        parent,
-        where,
-        reviewed,
-        choice,
-        turn.signal,
-        batchId,
-        specialist,
-        choice.gates?.[i]
-      ).catch(() => false)
-    )
-      started.push(i + 1);
+    const status = await startOne(
+      parent,
+      where,
+      reviewed,
+      choice,
+      turn.signal,
+      batchId,
+      specialist,
+      choice.gates?.[i]
+    ).catch(() => false);
+    if (status === 'queued') queued.push(i + 1);
+    else if (status) started.push(i + 1);
   }
-  const outcome = !started.length
+  const accepted = started.length + queued.length;
+  const outcome = !accepted
     ? 'failed'
-    : started.length === choice.selected.length
+    : accepted === choice.selected.length
       ? 'started'
       : 'partial';
   record('chat.handoff', { outcome });
-  if (!started.length)
+  if (!accepted)
     return {
       ...said(
         'No chats started. Check the project, current AI and sidebar for setup errors. Do not retry automatically.'
@@ -416,7 +344,8 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
           choice.selected.length +
           ' selected chats. Started task numbers (in original order): ' +
           started.join(', ') +
-          '.'
+          '.' +
+          (queued.length ? ' Queued task numbers: ' + queued.join(', ') + '.' : '')
       }
     ],
     notes: [

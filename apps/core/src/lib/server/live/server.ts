@@ -770,7 +770,11 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   const worker = turn.chat && workflowWorkers.get(turn.chat);
   if (worker && turn.chat) {
     const chat = turn.chat;
-    const current = () => workflowWorkers.get(chat) === worker && !turn.closed;
+    const current = () =>
+      workflowWorkers.get(chat) === worker &&
+      !turn.closed &&
+      !turn.signal.aborted &&
+      !worker.controller?.signal.aborted;
     const summary = z.string().trim().min(1).max(4000);
     if (worker.run.stages[worker.run.current_stage_index].interaction === 'collaborate')
       server.registerTool(
@@ -860,25 +864,14 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         (input) =>
           answer(turn, tool, async () => {
             if (!current()) return said(ENDED);
-            if (tool === 'report_blocker' && input.kind === 'question') {
-              const { triage } = await import('../workflows/triage.ts');
-              const stop = new AbortController();
-              const signal = AbortSignal.any([turn.signal, stop.signal]);
-              const direct = new Promise<string>((resolve) => {
-                worker.answerQuestion = (words) => {
-                  if (!current() || signal.aborted) return false;
-                  delete worker.answerQuestion;
-                  resolve(words);
-                  return true;
-                };
-              });
-              const quote = await Promise.race([
-                direct,
-                triage(worker, input.summary + '\n' + input.detail, signal).catch(() => undefined)
-              ]).finally(() => {
-                delete worker.answerQuestion;
-                stop.abort();
-              });
+            if (tool === 'report_blocker' && input.kind === 'question' && !input.options?.length) {
+              const { askAligned } = await import('../workflows/triage.ts');
+              const quote = await askAligned(
+                worker,
+                input.summary + '\n' + input.detail,
+                turn.signal
+              ).catch(() => undefined);
+              if (!current()) return said(ENDED);
               if (quote && current())
                 return {
                   heading: 'Approved specification',
@@ -917,7 +910,9 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
                 ],
                 turn.signal
               );
+              if (!current()) return said(ENDED);
               if (!response) {
+                worker.blocked = input.summary;
                 worker.report = { outcome: 'blocked', summary: input.summary };
                 return said('No answer. Stop and wait for the user.');
               }
@@ -940,7 +935,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           })
       );
   }
-  if (turn.chat && turn.canStartChats && !worker) {
+  if (turn.canStartChats) turn.handoffParent = true;
+  if (turn.chat && (turn.canStartChats || turn.handoffParent) && !worker) {
     const chat = turn.chat;
     server.registerTool(
       'reply_to_worker',
@@ -2127,9 +2123,15 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         },
         (input) =>
           answer(turn, 'dev_server', () =>
-            input.action === 'open'
-              ? requestBrowser(turn, input.port, input.browser, input.configuration)
-              : manageServer(turn, { ...input, action: input.action })
+            turn.chat &&
+            workflowWorkers.has(turn.chat) &&
+            !['status', 'logs'].includes(input.action)
+              ? Promise.resolve(
+                  said('Only inspect existing previews. Ask the user to manage servers separately.')
+                )
+              : input.action === 'open'
+                ? requestBrowser(turn, input.port, input.browser, input.configuration)
+                : manageServer(turn, { ...input, action: input.action })
           )
       );
     if (turn.write.session?.worktree || turn.native)

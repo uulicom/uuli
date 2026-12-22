@@ -20,7 +20,20 @@ export async function roster(db: Db, folder: string | undefined, targets: Specia
   ];
 }
 
+export interface Handoff {
+  choice: import('../../chats/models.ts').ChatChoice;
+  parentProfile: string;
+  path?: string;
+  folderProject?: string;
+  developer?: { identity: string; isolated: boolean };
+  base?: 'head' | 'local' | 'main';
+  commands: boolean;
+  autoSave: boolean;
+  connectors?: boolean | null;
+}
+
 export interface Dispatch {
+  handoff?: Handoff;
   parent: string;
   child: string;
   folder?: string;
@@ -34,9 +47,9 @@ export interface Dispatch {
   project?: string;
 }
 
-export async function track(db: Db, d: Dispatch) {
+export async function track(db: Db, d: Dispatch, taskId: string = randomUUID()) {
   const runId = randomUUID();
-  const taskId = randomUUID();
+
   const stage: StageDefinition = {
     id: 'handoff',
     name: 'Hand off',
@@ -53,10 +66,11 @@ export async function track(db: Db, d: Dispatch) {
       : { mode: 'shared_worktree', fromStageId: 'parent' }
   };
   const snapshot =
-    d.isolated && d.folder && d.project
+    d.handoff || (d.isolated && d.folder && d.project)
       ? {
           ...stage,
           project: d.project,
+          handoff: d.handoff,
           workers: [{ id: d.agentId ?? 'inline-handoff', target: d.target, instructions: '' }]
         }
       : stage;
@@ -69,7 +83,7 @@ export async function track(db: Db, d: Dispatch) {
     await tx.query(
       `insert into workflow_tasks(id,run_id,stage_id,agent_id,child_chat_id,title,brief,goal,
         target,workspace,status,started_at)
-       values($1,$2,$3,$4,$5,$6,$7,$6,$8,$9,'running',now())`,
+       values($1,$2,$3,$4,$5,$6,$7,$6,$8,$9,$10,case when $10='running' then now() end)`,
       [
         taskId,
         runId,
@@ -79,7 +93,8 @@ export async function track(db: Db, d: Dispatch) {
         d.title,
         d.brief,
         JSON.stringify(d.target),
-        JSON.stringify(d.isolated ? stage.workspace : null)
+        JSON.stringify(d.isolated ? stage.workspace : null),
+        d.handoff ? 'queued' : 'running'
       ]
     );
   });

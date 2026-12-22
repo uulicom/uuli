@@ -105,12 +105,11 @@ export async function matchingPairs(
 }
 
 export async function triage(worker: Worker, question: string, signal: AbortSignal) {
-  const { run, task } = worker;
+  const { run } = worker;
   const sources = Object.values(run.artifacts)
     .filter((a) => a.alignedByUser)
     .map((a) => a.content);
   if (!sources.length || signal.aborted) return;
-  const db = (await memory()).db;
   const response = await judge(
     worker,
     signal,
@@ -118,7 +117,46 @@ export async function triage(worker: Worker, question: string, signal: AbortSign
     [question, ...sources]
   );
   if (!response?.ok || signal.aborted) return;
-  const quote = verifiedAnswer(response.value?.quote, sources);
-  if (quote) await event(db, run.id, 'orchestrator_answer', { quote }, task.id);
-  return quote;
+  return verifiedAnswer(response.value?.quote, sources);
+}
+
+// Provider questions and workflow tools share the same single-use reply channel.
+export async function askAligned(worker: Worker, question: string, signal: AbortSignal) {
+  if (
+    worker.answerQuestion ||
+    signal.aborted ||
+    !Object.values(worker.run.artifacts).some((a) => a.alignedByUser)
+  )
+    return;
+  const stop = new AbortController();
+  const combined = AbortSignal.any([
+    signal,
+    stop.signal,
+    ...(worker.controller ? [worker.controller.signal] : [])
+  ]);
+  if (combined.aborted) return;
+  const direct = Promise.withResolvers<string | undefined>();
+  combined.addEventListener('abort', () => direct.resolve(undefined), { once: true });
+  worker.answerQuestion = (words) => {
+    if (combined.aborted) return false;
+    delete worker.answerQuestion;
+    direct.resolve(words);
+    return true;
+  };
+  try {
+    const result = await Promise.race([direct.promise, triage(worker, question, combined)]);
+    if (combined.aborted) return;
+    if (result)
+      await event(
+        (await memory()).db,
+        worker.run.id,
+        'orchestrator_answer',
+        { quote: result },
+        worker.task.id
+      );
+    return result;
+  } finally {
+    delete worker.answerQuestion;
+    stop.abort();
+  }
 }

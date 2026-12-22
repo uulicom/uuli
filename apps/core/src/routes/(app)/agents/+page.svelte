@@ -1,5 +1,7 @@
 <script lang="ts">
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { folders } from '#lib/chats/folders.svelte.ts';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { get, send } from '#lib/api.ts';
   import Page from '#lib/ui/Page.svelte';
@@ -119,14 +121,22 @@
   width="wide"
   lede={library
     ? library.agents.length +
-      ' agents · ' +
+      (library.agents.length === 1 ? ' agent · ' : ' agents · ') +
       library.workflows.length +
       (library.workflows.length === 1 ? ' workflow' : ' workflows')
     : undefined}
 >
   <div class="flex flex-wrap items-center justify-between gap-3">
     <Segmented label="Agents view" {options} bind:value={tab} />
-    {#if folder}<a class="text-content-link" href="/agents">All folders</a>{/if}
+    <Dropdown
+      label="Pipeline folder"
+      value={folder}
+      options={[
+        { value: '', label: 'All folders' },
+        ...folders.list.map((f) => ({ value: f.id, label: f.name }))
+      ]}
+      onchange={(v) => void goto(v ? '/agents?folder=' + encodeURIComponent(v) : '/agents')}
+    />
     {#if tab === 'Pipelines' && library?.project && !launching}
       <Button
         onclick={() => {
@@ -164,13 +174,16 @@
           revision++;
         }}
       />
-    {:else if !library?.project}
+    {:else if library && !library.project}
       <p class="text-small text-content-secondary">
-        Open Pipeline in a project folder to launch a batch.
+        {folder
+          ? 'Choose a folder with a project to launch a batch.'
+          : 'Select a project folder above to launch a batch.'}
       </p>
     {/if}
-    {#key revision}<MissionControl {folder} />{/key}
+    {#if !launching}{#key revision}<MissionControl {folder} />{/key}{/if}
   {:else if library && tab === 'Agents'}
+    <a class="text-content-link text-small" href="/settings#profiles">Manage provider profiles</a>
     <details class="py-3 text-small">
       <summary class="cursor-pointer">
         Worker limit · {library.maxWorkers} across all folders
@@ -211,6 +224,7 @@
           aria-label="Instructions"
           placeholder="What should this agent do and check?"
           bind:value={instructions}></textarea>
+        <h3 class="font-semibold">Provider, model and effort</h3>
         <div class="flex flex-wrap gap-3">
           <Dropdown
             label="Profile"
@@ -256,11 +270,13 @@
             ]}
           />
         </label>
-        <p class="text-small text-content-secondary">Each stage keeps its own permission checks.</p>
+        <p class="text-small text-content-secondary">
+          Review permissions before launch. Auto starts at Ask me until you select Auto for a stage.
+        </p>
         {#if folder && !current}<label>
             <input type="checkbox" bind:checked={local} /> Only in this folder
           </label>{/if}
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <Button {busy} disabled={!profile || !name.trim() || !instructions.trim()} onclick={save}>
             Save agent
           </Button>
@@ -269,12 +285,17 @@
       </div>
     {/if}
     {#each library.agents as agent (agent.id)}
-      <article class="border-b border-border-subtle py-4">
+      <article class="border-b border-border-subtle py-4 wrap-anywhere">
         <h2 class="font-display text-heading">{agent.name}</h2>
         <p class="text-small text-content-secondary">
-          {agent.target.cli} · {agent.target.model || 'Default model'}
+          {agent.target.cli} · {library.profiles.find((p) => p.id === agent.target.profileId)
+            ?.label ?? 'Unavailable'} · {agent.target.model || 'Default model'} · {agent.target
+            .effort || 'Default effort'} · Prefers {agent.target.mode}
         </p>
-        <p class="copyable mt-2 whitespace-pre-wrap">{agent.instructions}</p>
+        <details class="text-small">
+          <summary class="cursor-pointer">Instructions</summary>
+          <p class="copyable mt-2 whitespace-pre-wrap wrap-anywhere">{agent.instructions}</p>
+        </details>
         {#if !creating}
           <Button variant="quiet" onclick={() => openAgent(agent)}>Edit</Button>
           <Button variant="quiet" onclick={() => openAgent(agent, true)}>Duplicate</Button>
@@ -297,7 +318,7 @@
     {#each library.workflows as flow (flow.id)}
       <h2 class="font-display text-heading">{flow.name} · /{flow.slug}</h2>
       <p>{flow.stages.map((s) => s.name).join(' → ')}</p>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         {#if library.project}<Button
             variant="secondary"
             onclick={() => {

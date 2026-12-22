@@ -113,6 +113,41 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
     return JSON.stringify(await res.json());
   }
   try {
+    const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
+    for (const mode of ['sandbox', 'native', 'compact']) {
+      turn.native = mode === 'native' ? ({ trusted: true } as typeof turn.native) : undefined;
+      const catalog = await localCatalog(turn, mode === 'compact');
+      const tools = catalog!.spec.tools;
+      for (const name of [
+        'report_handoff',
+        'report_blocker',
+        'escalate_to_user',
+        'propose_stage_complete'
+      ]) {
+        assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, mode + ' ' + name);
+      }
+      assert.ok(!tools.some((t) => t.name === 'handoff_work'));
+    }
+    const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+    const pending = invoke('report_blocker', {
+      kind: 'decision',
+      summary: 'Spacing',
+      detail: 'Choose a distance',
+      options: [{ label: 'Three rows' }]
+    });
+    for (let i = 0; i < 100 && !permitAsks().some((a) => a.chat === child); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const card = permitAsks().find((a) => a.chat === child)!;
+    assert.equal(card.questions?.[0].id, ids.taskId);
+    const { hudChat, hudCounts } = await import('../src/lib/chats/hud.ts');
+    const row = hudChat(child, 'Worker', true, false, [], null, true)!;
+    assert.equal(hudCounts([row], [card]).waiting, 1);
+    const reply = () =>
+      answerPermit(card.id, card.code, true, undefined, undefined, [['Three rows']]);
+    assert.equal(reply(), true);
+    assert.equal(reply(), false);
+    assert.match(await pending, /Three rows/);
+    assert.ok(!permitAsks().some((a) => a.id === card.id));
     assert.match(
       await invoke('propose_stage_complete', {
         summary: 'First draft',

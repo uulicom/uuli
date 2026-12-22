@@ -29,7 +29,7 @@ const agents = starterAgents(
   ],
   '2026-01-01'
 );
-const queue = Promise.withResolvers<void>();
+let queue = Promise.withResolvers<void>();
 let missingProfile = false;
 const openings: { chat: string; mode: string }[] = [];
 const paths = new Map<
@@ -43,6 +43,19 @@ function session(chat: string, folder: string) {
   return { ok: true, session: s };
 }
 
+const previews = await import('../src/lib/server/live/dev-server.ts');
+mock.module('../src/lib/server/live/dev-server.ts', {
+  exports: {
+    ...previews,
+    previewRows: () =>
+      [...paths.keys()].flatMap((chat) => [
+        { session: chat, chat, port: 4602, ready: true, service: 'Ready', launchUrl: '/fixture' },
+        { session: chat, chat, port: 4603, ready: false },
+        { session: 'expired', chat, port: 4604, ready: true },
+        { session: chat, chat, port: 4605, ready: true, launchUrl: 'https://outside.example' }
+      ])
+  }
+});
 mock.module('../src/lib/server/live/session.ts', {
   exports: {
     ...sessions,
@@ -100,7 +113,7 @@ mock.module('../src/lib/server/chats.ts', {
         run: usage.runId!,
         stage: usage.stageId!,
         cli: task.task.target.cli,
-        folder: paths.get(id)!.folder
+        folder: paths.get(id)?.folder ?? 'none'
       });
       if (usage.stageId === 'review') task.report = { outcome: 'completed', findings: [] };
       await queue.promise;
@@ -161,6 +174,19 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
   }
   await until(async () => queueIdle());
   assert.equal(calls.length, 15);
+  const previews = await mem.db.query<{ urls: { url: string }[] }>(
+    "select receipt->'previewUrls' as urls from workflow_tasks where run_id=$1 and stage_id='review'",
+    [builds[0].run]
+  );
+  assert.deepEqual(previews.rows[0].urls, [
+    { name: 'Ready', url: 'http://127.0.0.1:4602/fixture' }
+  ]);
+  const tree = { folder: builds[0].folder, common: 'fixture/.git' };
+  assert.equal(await work.workflowUsesCheckout('another-owner', tree), true);
+  assert.equal(
+    await work.workflowUsesCheckout('another-owner', { ...tree, folder: 'unrelated' }),
+    false
+  );
 });
 
 test('the agents API edits saved defaults, refuses a stale launch and preserves previous run snapshots', async () => {
@@ -434,4 +460,90 @@ test('missing profile and absent Developer Mode have separate safe reasons befor
       missingProfile = false;
     }
   }
+});
+
+test('ad hoc read-only workers share both limits, keep parent boundaries and recover without creating checkouts', async () => {
+  const { track } = await import('../src/lib/server/workflows/store.ts');
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  const { recover } = await import('../src/lib/server/workflows/engine.ts');
+  const { trackRequest, recovered, providerHealth } =
+    await import('../src/lib/server/ai/health.ts');
+  const agent = { cli: 'codex' as const };
+  const parentProfile = models.idOf(agent);
+  const start = calls.length;
+  const trees = openings.length;
+  await mem.setSetting('access', { ...access, liveWrites: false });
+  await mem.setSetting('maxConcurrentWorkers', 2);
+  await mem.db.exec("insert into chat_folders(id,name) values('pear','Pear'),('apple','Apple')");
+  await mem.setSetting('folder-defaults:pear', { maxConcurrentWorkers: 1 });
+  async function add(folder: string | null) {
+    const parent = crypto.randomUUID(),
+      child = crypto.randomUUID();
+    await mem.db.query(
+      "insert into chats(id,title,folder_id,context) values ($1,'Parent',$3,null),($2,'Child',$3,$4)",
+      [parent, child, folder, 'handoff:' + parent]
+    );
+    const choice = { profile: 'a' };
+    for (const chat of [parent, child]) await mem.setSetting(models.chatChoiceKey(chat), choice);
+    const ids = await track(mem.db, {
+      parent,
+      child,
+      folder: folder ?? undefined,
+      batch: crypto.randomUUID(),
+      target: { cli: 'codex', profileId: 'a', mode: 'ask' },
+      title: 'Test',
+      brief: 'Review',
+      isolated: false,
+      handoff: { choice, parentProfile, commands: false, autoSave: false }
+    });
+    return { ...ids, parent, child };
+  }
+  const first = await add('pear'),
+    second = await add('pear'),
+    third = await add('apple'),
+    loose = await add(null);
+  const state = async (run: string) =>
+    (
+      await mem.db.query<{ status: string; version: number }>(
+        'select status,version from workflow_runs where id=$1',
+        [run]
+      )
+    ).rows[0];
+  queue = Promise.withResolvers<void>();
+  try {
+    await drain();
+    await until(async () => calls.length === start + 2);
+    assert.deepEqual(
+      calls.slice(start).map((c) => c.run),
+      [first.runId, third.runId]
+    );
+    assert.equal(workers.get(first.child)?.run.parent_chat_id, first.parent);
+    await mem.db.query('update chats set context=$2 where id=$1', [
+      second.child,
+      'handoff:' + first.parent
+    ]);
+    await recover(mem.db, [first.child, third.child]);
+  } finally {
+    queue.resolve();
+  }
+  await until(async () => queueIdle());
+  assert.equal((await state(loose.runId)).status, 'interrupted');
+  for (const task of [loose, second])
+    assert.ok(await resume(task.runId, (await state(task.runId)).version, 'Continue'));
+  trackRequest(agent)({ ok: false, why: 'limit' });
+  try {
+    await drain();
+    await until(async () => queueIdle());
+    assert.equal((await state(second.runId)).status, 'interrupted');
+    assert.equal((await state(loose.runId)).status, 'paused_quota');
+    assert.equal(calls.length, start + 2);
+  } finally {
+    recovered(agent, providerHealth(agent)!.id);
+  }
+  assert.ok(await resume(loose.runId, (await state(loose.runId)).version, 'Continue'));
+  await drain();
+  await until(async () => queueIdle());
+  assert.equal((await state(loose.runId)).status, 'completed');
+  assert.equal(calls.at(-1)?.run, loose.runId);
+  assert.equal(openings.length, trees);
 });

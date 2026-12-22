@@ -413,10 +413,13 @@ function setupDirectory(root: string, name: string, missing = false) {
 export async function prepareTree(
   chat: string,
   tree: Worktree,
-  signal = new AbortController().signal
+  signal = new AbortController().signal,
+  linksOnly = false
 ) {
   const setup = await checkoutSettings(chat, tree.source);
-  if (!setup || !(setup.links.length || setup.cargoTarget || setup.command)) return true;
+  if (!setup || !(setup.links.length || setup.cargoTarget || (!linksOnly && setup.command)))
+    return true;
+  if (signal.aborted) return false;
   const { macCommandEnv, macCommandsAvailable } = await import('./mac-command.ts');
   if (!macCommandsAvailable() || !linked(tree)) return false;
   const same = async () =>
@@ -438,7 +441,7 @@ export async function prepareTree(
     );
     if (!ignored || !setupDirectory(tree.source, setup.cargoTarget, true)) return false;
   }
-  if (!(await same())) return false;
+  if (!(await same()) || signal.aborted) return false;
   const pairs = setup.links.map((name) => ({
     from: setupDirectory(tree.source, name),
     to: setupDirectory(tree.folder, name, true)
@@ -453,7 +456,7 @@ export async function prepareTree(
   }
   if (setup.cargoTarget) tree.cargoTarget = join(tree.source, setup.cargoTarget);
   const command = setup.command;
-  if (!command) return true;
+  if (!command || linksOnly) return true;
   const { openGate } = await import('../gate/index.ts');
   const { recorded } = await import('../ai/ledger.ts');
   const gate = await openGate('live:request_mac_command');
@@ -738,17 +741,27 @@ function removable(session: Checkout, tree: Worktree) {
 }
 
 type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+export async function workflowUsesCheckout(
+  chat: string,
+  tree: Pick<Worktree, 'folder' | 'common'>
+) {
+  const mem = await memory();
+  const activeRun = await mem.db.query(
+    `select 1 from workflow_tasks t join workflow_runs r on r.id=t.run_id
+        left join settings s on s.key='chat-worktree:'||t.child_chat_id
+        where (t.child_chat_id=$1 or t.workspace->>'checkout'=$2 or (s.value->>'folder'=$2 and s.value->>'common'=$3))
+          and r.status not in ('completed','cancelled','failed') limit 1`,
+    [chat, tree.folder, tree.common]
+  );
+  return activeRun.rows.length > 0;
+}
+
 export async function reviewRemoval(session: Checkout): Promise<Removal> {
   const tree = session.worktree;
   try {
     if (!tree || !removable(session, tree)) return { reason: unsafe };
     const mem = await memory();
-    const activeRun = await mem.db.query(
-      `select 1 from workflow_tasks t join workflow_runs r on r.id=t.run_id
-        where t.child_chat_id=$1 and r.status not in ('completed','cancelled','failed') limit 1`,
-      [session.chat]
-    );
-    if (activeRun.rows.length) return { reason: inUse };
+    if (await workflowUsesCheckout(session.chat, tree)) return { reason: inUse };
     let saved =
       session.id !== null
         ? await mem.getSetting<Worktree>(treeKey(session.chat))
@@ -951,7 +964,7 @@ export async function beginWork(
   path: string,
   mode: StartMode,
   expectedBranch?: string,
-  setup = true,
+  setup: boolean | 'links' = true,
   signal?: AbortSignal
 ) {
   if (starting.has(chat) || sessionOf(chat))
@@ -994,7 +1007,7 @@ export async function beginWork(
       if (
         setup &&
         purposeOf(chat, path) !== 'checkout-pr' &&
-        !(await prepareTree(chat, tree, signal).catch(() => false))
+        !(await prepareTree(chat, tree, signal, setup === 'links').catch(() => false))
       )
         return failure(
           'Worktree setup failed. The new checkout was kept. Check ignored folders, access and the setup command before trying again.'

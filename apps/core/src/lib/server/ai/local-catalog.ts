@@ -5,6 +5,12 @@ type Block = { type: string; text?: string; mimeType?: string; data?: string };
 type Reply = { tools?: Tool[]; isError?: boolean; content?: Block[] };
 
 // The compact view narrows the same authenticated tools and never grants permission.
+const workerTools = new Set([
+  'propose_stage_complete',
+  'report_handoff',
+  'report_blocker',
+  'escalate_to_user'
+]);
 const codingActions = ['inspect', 'lookup_cli', 'run_cli'];
 const codingDescriptions: Record<string, string> = {
   list_folder: 'List a folder.',
@@ -17,6 +23,7 @@ const codingDescriptions: Record<string, string> = {
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {
+  if (workerTools.has(tool.name)) return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
   const inputSchema = JSON.parse(
     JSON.stringify(tool.inputSchema, (key, value) =>
@@ -65,7 +72,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const tools = coding ? listed.tools?.flatMap(codingTool) : listed.tools;
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
-  const ready = new Set(['search_memory', 'read_file', 'write_file']);
+  const ready = new Set([...workerTools, 'search_memory', 'read_file', 'write_file']);
   if (turn.write?.session?.worktree) {
     ready.add('folder_settings');
     ready.add('dev_server');

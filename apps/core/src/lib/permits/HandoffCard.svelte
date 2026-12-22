@@ -1,5 +1,6 @@
 <script lang="ts">
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { reviewedMode } from '../chats/workflow-ui.ts';
   import { modes, type ChatMode } from '../chats/models.ts';
   import { untrack } from 'svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -16,7 +17,7 @@
   let developer = $state(untrack(() => !!batch.developer));
   function preferred(id: string): ChatMode {
     const m = batch.specialists?.find((a) => a.id === id)?.preferred;
-    return m && (developer || m === 'plan' || m === 'ask') ? m : 'ask';
+    return reviewedMode([m], developer);
   }
   let stageModes = $state(untrack(() => specialists.map(preferred)));
   let worktrees = $state(false);
@@ -92,9 +93,15 @@
           <details class="min-w-0 flex-1">
             <summary class="cursor-pointer font-semibold wrap-anywhere">
               {task.title}
-              {#if specialists[i]}<span class="block text-small">
-                  {batch.specialists?.find((a) => a.id === specialists[i])?.label} · {stageModes[i]}
-                </span>{/if}
+              <span class="block text-small">
+                {batch.specialists?.find((a) => a.id === specialists[i])?.label ?? batch.provider} · {batch.specialists?.some(
+                  (a) => a.id === specialists[i] && !a.preferred
+                )
+                  ? 'Provider defaults'
+                  : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
+                  ? 'Pause for me'
+                  : 'Auto-advance'}
+              </span>
             </summary>
             <textarea
               class="mt-2 w-full rounded-8 bg-surface-inset p-2"
@@ -156,8 +163,9 @@
         <input
           class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
           type="checkbox"
-          bind:checked={developer}
-          onchange={() => {
+          checked={developer}
+          onchange={(event) => {
+            developer = event.currentTarget.checked;
             worktrees = commands = autoSave = false;
             stageModes = specialists.map(preferred);
           }}

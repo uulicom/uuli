@@ -1,6 +1,7 @@
 import type { HandoffReceipt } from '@uuli/contract';
 import type { Task, Run } from './engine.ts';
 export interface Worker {
+  blocked?: string;
   checks?: HandoffReceipt['checks'];
   controller?: AbortController;
   answerQuestion?: (quote: string) => boolean;

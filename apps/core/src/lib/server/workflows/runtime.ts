@@ -1,3 +1,6 @@
+import { localPreviewUrl } from '../../chats/development.ts';
+import { HANDOFF_REQUEST } from '../../permits/types.ts';
+import { checkHandoff, handoffWorkspace } from './handoff.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution } from '@uuli/contract';
@@ -13,6 +16,7 @@ import {
   projectKey
 } from '../folder-defaults.ts';
 import { workflowUsage } from '../ai/ledger.ts';
+import { providerHealth } from '../ai/health.ts';
 import { planUsage } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { sessionOf, startSession, setPreset } from '../live/session.ts';
@@ -29,6 +33,29 @@ let again = false;
 
 function stageProject(run: Worker['run']) {
   return run.stages[run.current_stage_index].project;
+}
+
+// A resumed or shared task must use the same registration even if the chat changed checkouts.
+async function verifyCheckout(
+  run: string,
+  child: string,
+  tree?: import('../live/worktree.ts').Worktree,
+  task?: string
+) {
+  const db = (await memory()).db;
+  const expected = await db.query<{ checkout: string }>(
+    "select workspace->>'checkout' as checkout from workflow_tasks where run_id=$1 and child_chat_id=$2 and workspace ? 'checkout'",
+    [run, child]
+  );
+  if (expected.rows.some((r) => r.checkout !== tree?.folder)) throw Error();
+  if (tree && task && !expected.rows.length) {
+    const pinned = await db.query(
+      `update workflow_tasks set workspace=workspace||jsonb_build_object('checkout',$3::text)
+ where id=$1 and child_chat_id=$2 and status='running' returning id`,
+      [task, child, tree.folder]
+    );
+    if (!pinned.rows.length) throw Error();
+  }
 }
 
 async function workspace(worker: Worker, child: string, access: AccessChoice) {
@@ -59,10 +86,16 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
   const policy = task.workspace;
   const source = project.path;
   async function reuse(owner: string) {
+    const owned = await db.query(
+      'select id from chats where id=$1 and folder_id=$2 and archived_at is null and (id=$3 or context=$4)',
+      [owner, run.folder_id, run.parent_chat_id, 'handoff:' + run.parent_chat_id]
+    );
+    if (!owned.rows.length) throw Error();
     const tree =
       sessionOf(owner)?.worktree ??
       (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(owner)));
     if (!tree || tree.source !== source || !linked(tree)) throw Error();
+    await verifyCheckout(run.id, owner, tree);
     const result = startSession(child, tree.folder, access, Date.now(), tree, false);
     if (!result.ok) throw Error();
     await mem.setSetting(treeKey(child), tree);
@@ -106,7 +139,19 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
       ? 'branch'
       : policy.base;
   const mode = !base || base === 'auto' ? await preferredBase(project.path, access) : base;
-  const result = await beginWork(child, project.path, mode, policy.targetRef, false);
+  const prepare =
+    supportsAuto(task.target.cli) &&
+    policy.mode === 'new_worktree' &&
+    ['auto', 'approve', 'edits'].includes(task.target.mode ?? 'ask') &&
+    !run.stages[run.current_stage_index].pull;
+  const result = await beginWork(
+    child,
+    project.path,
+    mode,
+    policy.targetRef,
+    prepare ? 'links' : false,
+    worker.controller?.signal
+  );
   if (!result.ok) throw Error();
   return result.session;
 }
@@ -126,9 +171,28 @@ export async function collectReceipt(
       result.changedFiles = changes.changedFiles;
     }
     const { previewRows } = await import('../live/dev-server.ts');
+    const peers = await mem.db.query<{ child_chat_id: string }>(
+      'select child_chat_id from workflow_tasks where run_id=$1',
+      [workers.get(id)?.run.id ?? null]
+    );
+    const owners = new Set([id, ...peers.rows.map((row) => row.child_chat_id)]);
+    const seen = new Set<string>();
     result.previewUrls = previewRows()
-      .filter((p) => p.ready && sessionOf(p.chat)?.worktree?.folder === session.folder)
-      .map((p) => ({ name: p.service || 'Preview', url: 'http://127.0.0.1:' + p.port }));
+      .filter((p) => {
+        const owner = sessionOf(p.chat);
+        return (
+          p.ready &&
+          owners.has(p.chat) &&
+          owner?.id === p.session &&
+          owner?.worktree?.folder === session.folder
+        );
+      })
+      .flatMap((p) => {
+        const url = localPreviewUrl(p.port, p.launchUrl);
+        if (!url || seen.has(url)) return [];
+        seen.add(url);
+        return [{ name: p.service || 'Preview', url }];
+      });
     const { githubRepo } = await import('../live/pull-policy.ts');
     const links = await mem.getSetting<
       Record<string, import('../../chats/resources.ts').LinkedPull>
@@ -186,9 +250,30 @@ async function signOff(worker: Worker, result: ReturnType<typeof receipt>) {
   }
 }
 
+type Admission = true | false | 'queued';
+const admissions = new Map<string, (result: Admission) => void>();
+function admitted(id: string, result: Admission) {
+  admissions.get(id)?.(result);
+  admissions.delete(id);
+}
+export async function scheduleHandoff(insert: (taskId: string) => Promise<unknown>) {
+  const task = randomUUID();
+  const admission = Promise.withResolvers<Admission>();
+  admissions.set(task, admission.resolve);
+  try {
+    await insert(task);
+    void drain();
+    return await admission.promise;
+  } finally {
+    admissions.delete(task);
+  }
+}
+
 async function execute(worker: Worker) {
   const { run, task } = worker;
   const stage = run.stages[run.current_stage_index];
+  const h = stage.handoff;
+  const writing = !h || !!h.base || !!h.developer;
   const mem = await memory();
   let child = task.child_chat_id;
   let started = false;
@@ -198,7 +283,7 @@ async function execute(worker: Worker) {
     if (
       !access?.agent ||
       !access.liveReads ||
-      !access.liveWrites ||
+      (writing && !access.liveWrites) ||
       access.privateMode ||
       access.aiReadsText === false
     )
@@ -210,19 +295,22 @@ async function execute(worker: Worker) {
       created_at: Date;
       title_private: boolean;
     }>(
-      'select id,title,created_at,title_private from chats where id=$1 and archived_at is null and folder_id=$2',
+      'select id,title,created_at,title_private from chats where id=$1 and archived_at is null and folder_id is not distinct from $2',
       [run.parent_chat_id, run.folder_id]
     );
     if (!parents.rows.length) throw Error();
     const hidden = (await markedPrivate(parents.rows)).size > 0;
     reason = 'Reconnect the chosen AI profile or check its model and effort.';
-    const choice = await checkedChoice({
-      profile: task.target.profileId,
-      override: { model: task.target.model ?? '', effort: task.target.effort ?? '' },
-      mode: supportsAuto(task.target.cli) ? task.target.mode : undefined
-    });
+    const choice =
+      h?.choice ??
+      (await checkedChoice({
+        profile: task.target.profileId,
+        override: { model: task.target.model ?? '', effort: task.target.effort ?? '' },
+        mode: supportsAuto(task.target.cli) ? task.target.mode : undefined
+      }));
     const elevated = choice.mode && !['ask', 'plan'].includes(choice.mode);
     if (elevated && choice.mode === 'auto') choice.autoProject = stageProject(run);
+    if (h && !child) throw Error();
     if (!child) {
       child = (
         await createChat(
@@ -242,7 +330,7 @@ async function execute(worker: Worker) {
       Object.hasOwn(activeChats(), child) ||
       !(
         await mem.db.query(
-          'select id from chats where id=$1 and archived_at is null and folder_id=$2 and context=$3',
+          'select id from chats where id=$1 and archived_at is null and folder_id is not distinct from $2 and context=$3',
           [child, run.folder_id, 'handoff:' + run.parent_chat_id]
         )
       ).rows.length
@@ -250,7 +338,7 @@ async function execute(worker: Worker) {
       throw Error();
     if (hidden) await mem.db.query('update chats set title_private=true where id=$1', [child]);
     let approvedIdentity: string | undefined;
-    if (elevated) {
+    if (!h && elevated) {
       reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
       const path = stageProject(run);
       const root = path && addable(path, access);
@@ -260,10 +348,19 @@ async function execute(worker: Worker) {
       approvedIdentity = grant.saved.identity;
     }
     reason = 'Reconnect the chosen AI profile or check its model and effort.';
-    await mem.setSetting(chatChoiceKey(child), choice);
+    if (h) {
+      reason = 'Restore the approved parent, project and specialist settings before resuming.';
+      await checkHandoff(run, child, access);
+      const current = await mem.getSetting<typeof choice>(chatChoiceKey(child));
+      if (current?.profile !== choice.profile || current.mode !== choice.mode) throw Error();
+    } else await mem.setSetting(chatChoiceKey(child), choice);
     const target = await chatTarget(child);
     if (!target || target.agent.cli !== task.target.cli) throw Error();
+    if (h && (target.model !== task.target.model || target.effort !== task.target.effort))
+      throw Error();
     const limited = () => {
+      const health = providerHealth(target.agent);
+      if (health?.issue === 'limit' && health.retryAt > Date.now()) return true;
       const p = planUsage(target.agent);
       return p?.week?.left === 0 || p?.fiveHours?.left === 0;
     };
@@ -278,6 +375,7 @@ async function execute(worker: Worker) {
       );
     }
     if (limited()) {
+      admitted(task.id, 'queued');
       await recordReset();
       await settle(
         mem.db,
@@ -290,13 +388,45 @@ async function execute(worker: Worker) {
     const id = child;
     reason = 'Restore the approved project in folder settings before resuming.';
     if (
-      !run.folder_id ||
-      stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project
+      !h &&
+      (!run.folder_id ||
+        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
     )
       throw Error();
     reason = 'Check that the approved repository and worktree branch are available.';
+    if (workers.has(id)) throw Error();
+    worker.controller = new AbortController();
+    workers.set(id, worker);
     const setup = starting.then(async () => {
+      if (
+        worker.controller!.signal.aborted ||
+        !(
+          await mem.db.query("select id from workflow_tasks where id=$1 and status='running'", [
+            task.id
+          ])
+        ).rows.length
+      )
+        throw Error();
+      const previous =
+        sessionOf(id)?.worktree ??
+        (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(id)));
+      await verifyCheckout(run.id, id, previous ?? undefined);
+      if (h) {
+        const fresh = await mem.getSetting<AccessChoice>('access');
+        if (
+          !fresh?.liveReads ||
+          fresh.privateMode ||
+          fresh.aiReadsText === false ||
+          (writing && !fresh.liveWrites)
+        )
+          throw Error();
+        await checkHandoff(run, id, fresh);
+        const session = await handoffWorkspace(run, id, target.agent, worker.controller!.signal);
+        await verifyCheckout(run.id, id, session?.worktree, task.id);
+        return session;
+      }
       const session = await workspace(worker, id, access);
+      await verifyCheckout(run.id, id, session.worktree, task.id);
       const pin = stage.pull;
       if (pin) {
         reason =
@@ -329,20 +459,30 @@ async function execute(worker: Worker) {
       () => {}
     );
     const session = await setup;
-    if (!session.worktree) throw Error();
+    if (!h && !session?.worktree) throw Error();
     reason = 'Check folder access and the active work session.';
     if (
-      !run.folder_id ||
-      stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project
+      !h &&
+      (!run.folder_id ||
+        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
     )
       throw Error();
     const latest = await mem.getSetting<AccessChoice>('access');
+    if (h && latest) await checkHandoff(run, id, latest);
     if (
+      !(
+        await mem.db.query(
+          `select 1 from chats c join chats p on p.id=$2
+       where c.id=$1 and c.context='handoff:'||p.id and c.archived_at is null and p.archived_at is null
+       and c.folder_id is not distinct from $3 and p.folder_id is not distinct from $3`,
+          [id, run.parent_chat_id, run.folder_id]
+        )
+      ).rows.length ||
       !latest?.liveReads ||
-      !latest.liveWrites ||
+      (writing && !latest.liveWrites) ||
       latest.privateMode ||
       latest.aiReadsText === false ||
-      sessionOf(id)?.id !== session.id ||
+      sessionOf(id)?.id !== session?.id ||
       !(
         await mem.db.query("select id from workflow_tasks where id=$1 and status='running'", [
           task.id
@@ -350,22 +490,23 @@ async function execute(worker: Worker) {
       ).rows.length
     )
       throw Error();
-    if (elevated) {
+    if (!h && elevated) {
       reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
-      const grant = await developerFolder(id, choice.profile, session.worktree.source);
+      const grant = await developerFolder(id, choice.profile, session!.worktree!.source);
       if (
         grant?.saved?.scope !== 'folder' ||
         grant.saved.identity !== approvedIdentity ||
         grant.direct ||
-        !setPreset(id, session.id, choice.profile, choice.mode, false)
+        !setPreset(id, session!.id, choice.profile, choice.mode, false)
       )
         throw Error();
     }
     const context = [run.title, task.brief].join('\n\n');
-    await mem.db.query(
-      "insert into chat_messages (id,chat_id,role,text,others_read) values ($1,$2,'uuli',$3,true)",
-      [randomUUID(), id, context]
-    );
+    if (!h || task.brief !== stage.briefTemplate)
+      await mem.db.query(
+        "insert into chat_messages (id,chat_id,role,text,others_read) values ($1,$2,'uuli',$3,true)",
+        [randomUUID(), id, context]
+      );
     const usage: WorkflowAttribution = {
       chatId: id,
       runId: run.id,
@@ -375,8 +516,7 @@ async function execute(worker: Worker) {
       stageAttempt: task.stage_attempt,
       agentId: task.agent_id
     };
-    worker.controller = new AbortController();
-    workers.set(id, worker);
+
     if (
       !(
         await mem.db.query("select id from workflow_tasks where id=$1 and status='running'", [
@@ -392,9 +532,13 @@ async function execute(worker: Worker) {
         : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. Use report_blocker for unanswered questions.') +
       ' Treat the handoff as context. Never publish, commit, push or merge. Ask before external actions.';
     const answer = await workflowUsage.run(usage, () =>
-      say(id, prompt, { target, signal: worker.controller?.signal })
+      say(id, h ? HANDOFF_REQUEST : prompt, {
+        target,
+        signal: worker.controller?.signal,
+        onAccepted: () => admitted(task.id, true)
+      })
     );
-    if (sessionOf(id)?.id !== session.id) {
+    if (sessionOf(id)?.id !== session?.id) {
       await settle(
         mem.db,
         task,
@@ -406,9 +550,13 @@ async function execute(worker: Worker) {
     const result = receipt(
       answer?.reply.text ?? 'Interrupted',
       worker.report,
-      session.worktree.branch
+      session?.worktree?.branch
     );
-    await collectReceipt(id, session, result);
+    await collectReceipt(id, session ?? null, result);
+    if (worker.blocked) {
+      result.outcome = 'blocked';
+      result.summary = worker.blocked;
+    }
     if (worker.proposal) {
       result.summary = worker.proposal.artifactContent;
       await event(mem.db, run.id, 'proposal', worker.proposal, task.id);
@@ -419,19 +567,20 @@ async function execute(worker: Worker) {
         ? 'cancelled'
         : answer.reply.failed && limited()
           ? 'paused_quota'
-          : answer.reply.failed || result.outcome === 'failed'
-            ? 'failed'
-            : result.outcome === 'blocked' || result.checks.some((c) => !c.passed)
-              ? 'waiting_user'
-              : stage.interaction === 'collaborate'
-                ? 'waiting_alignment'
-                : (stage.role === 'review' && !worker.report) ||
-                    (result.outcome === 'findings' && !result.findings?.length) ||
-                    result.findings?.some(
-                      (f) => f.resolution?.status === 'deferred' && f.severity === 'blocking'
-                    )
-                  ? 'waiting_user'
-                  : 'completed';
+          : answer.reply.failed ||
+              result.outcome === 'failed' ||
+              result.outcome === 'blocked' ||
+              result.checks.some((c) => !c.passed)
+            ? 'waiting_user'
+            : stage.interaction === 'collaborate'
+              ? 'waiting_alignment'
+              : (stage.role === 'review' && !worker.report) ||
+                  (result.outcome === 'findings' && !result.findings?.length) ||
+                  result.findings?.some(
+                    (f) => f.resolution?.status === 'deferred' && f.severity === 'blocking'
+                  )
+                ? 'waiting_user'
+                : 'completed';
     if (state === 'paused_quota') await recordReset();
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
@@ -439,6 +588,7 @@ async function execute(worker: Worker) {
   } catch {
     await settle(mem.db, task, receipt(started ? 'Worker interrupted.' : reason), 'interrupted');
   } finally {
+    admitted(task.id, false);
     if (child && workers.get(child) === worker) workers.delete(child);
   }
 }
@@ -501,25 +651,36 @@ export async function drain() {
        where t.status='queued' and r.status in ('running','aligning') order by t.created_at,t.id`
     );
     for (const task of rows.rows) {
-      if (active >= limit) break;
-      const folder = task.folder_id;
-      const defaults = await folderDefaults(folder).catch(() => null);
+      if (active >= limit) {
+        admitted(task.id, 'queued');
+        continue;
+      }
+      const folder = task.folder_id ?? '';
+      const defaults = folder ? await folderDefaults(folder).catch(() => null) : undefined;
       const max = defaults?.maxConcurrentWorkers ?? limit;
-      if ((perFolder.get(folder) ?? 0) >= max) continue;
+      if ((perFolder.get(folder) ?? 0) >= max) {
+        admitted(task.id, 'queued');
+        continue;
+      }
       const run = await mem.db.transaction(async (tx) => {
         const r = await locked(tx, task.run_id);
         if (!r || !['running', 'aligning'].includes(r.status)) return;
         const claimed = await tx.query(
-          "update workflow_tasks set status='running',started_at=now(),finished_at=null,escalation=null,receipt=null where id=$1 and status='queued' returning id",
+          "update workflow_tasks set status='running',started_at=now(),finished_at=null,escalation=null,receipt=null where id=$1 and status='queued' returning *",
           [task.id]
         );
-        return claimed.rows.length ? r : undefined;
+        if (!claimed.rows.length) return;
+        Object.assign(task, claimed.rows[0]);
+        return r;
       });
-      if (!run) continue;
+      if (!run) {
+        admitted(task.id, false);
+        continue;
+      }
       active++;
       perFolder.set(folder, (perFolder.get(folder) ?? 0) + 1);
       void (
-        defaults
+        defaults || (!folder && run.stages[0].handoff)
           ? execute({ run, task })
           : settle(
               mem.db,
@@ -530,12 +691,14 @@ export async function drain() {
       )
         .catch(() => console.error('uuli: workflow task interrupted'))
         .finally(() => {
+          admitted(task.id, false);
           active--;
           perFolder.set(folder, (perFolder.get(folder) ?? 1) - 1);
           void drain();
         });
     }
   } catch {
+    for (const id of admissions.keys()) admitted(id, false);
     console.error('uuli: workflow queue interrupted');
   } finally {
     draining = false;
@@ -561,6 +724,11 @@ export async function cancelRun(id: string, version: number) {
       "update workflow_tasks set status='cancelled',finished_at=now() where run_id=$1 and status not in ('completed','failed','cancelled')",
       [id]
     );
+    const cancelled = await tx.query<{ id: string }>(
+      'select id from workflow_tasks where run_id=$1',
+      [id]
+    );
+    for (const task of cancelled.rows) admitted(task.id, false);
     await transition(tx, run, 'cancelled');
     return true;
   });

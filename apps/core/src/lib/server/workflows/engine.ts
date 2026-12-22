@@ -12,6 +12,7 @@ import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
   project?: string;
+  handoff?: import('./store.ts').Handoff;
   pull?: import('./sources.ts').Pin;
   workers: { id: string; target: SpecialistTarget; instructions: string }[];
 }
