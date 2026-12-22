@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { chatStatus } from '../src/lib/chats/activity.ts';
 import { useThrowawayHome } from './home.ts';
 import {
+  folderItemCount,
   groupRuns,
   inputFirst,
   layers,
@@ -68,6 +69,15 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   const { parents, children } = groupRuns(runs);
   assert.equal(parents.get('parent')?.length, 5);
   assert.equal(children.size, 15);
+  const count = (ids: string[]) =>
+    folderItemCount(
+      ids.map((id) => ({ id })),
+      (id) => parents.get(id) ?? [],
+      (id) => children.get(id)
+    );
+  assert.equal(count(['parent', 'single', ...children.keys()]), 7);
+  assert.equal(count(['parent']), 6);
+  assert.equal(count(['chat00', 'chat01', 'chat02']), 1);
   assert.equal(children.has('single'), false);
   assert.doesNotMatch(JSON.stringify(runs), /private|secret/);
   const { archiveChats, unarchiveChats } = await import('../src/lib/server/chat-folders.ts');
