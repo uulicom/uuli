@@ -93,9 +93,18 @@ import {
   type PermitScope
 } from './permits.ts';
 import { AI_PURPOSES, LIVE_PURPOSES, type AiPurpose } from './purposes.ts';
-import { NoAiInSandbox, runCli, type CliOut } from './run.ts';
+import { deleteCodexRollout, NoAiInSandbox, runCli, type CliOut } from './run.ts';
 import { claudeToolsUsed, codexToolsUsed, jsonEvents, parseObject } from './tools-used.ts';
 import { readableTurn, turnSteps, turnText } from './turn-text.ts';
+
+// A deleted chat can refer to a different login from the current default.
+export async function removeDeveloperThread(profile: string, id: string) {
+  const { agentProfile, idOf } = await import('../chat-models.ts');
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!access?.agent || access.privateMode || access.aiReadsText === false) return;
+  const agent = idOf(access.agent) === profile ? access.agent : await agentProfile(profile);
+  if (agent.cli === 'codex' && idOf(agent) === profile) await deleteCodexRollout(agent, id);
+}
 
 // The workflow picker gates and records this prompt-free list request.
 export async function listLinearIssues(

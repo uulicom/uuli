@@ -33,6 +33,7 @@
     raw = $state('');
   let adding = $state(false),
     custom = $state(false),
+    assisted = $state(false),
     review = $state<Draft>(),
     slug = $state(''),
     reconnect = $state(''),
@@ -100,6 +101,7 @@
   function edit(d: Draft, id = '', values: Record<string, string> = {}) {
     const { kind, label, description, config } = d;
     review = { kind, label, description, config: $state.snapshot(config) };
+    assisted = false;
     reconnect = id;
     slug = slugFor(label);
     secrets = values;
@@ -148,6 +150,7 @@
     busy = true;
     try {
       edit(await send<Draft>(api + '/assist', 'POST', { question }));
+      assisted = true;
     } catch {
       problem = 'No verified setup found. Try the directory or enter the details yourself.';
     } finally {
@@ -266,7 +269,8 @@
         {#if review}
           {@const c = review.config}
           <p>
-            Check the publisher and destination before connecting. AI suggestions may be unofficial.
+            Check the publisher and destination before connecting.
+            {#if assisted}AI suggestions may be unofficial.{/if}
             {#if c.docsUrl}<a
                 class="text-accent-label"
                 href={c.docsUrl}

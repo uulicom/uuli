@@ -153,6 +153,15 @@ test('the chat gate carries a selected agent on follow-ups with only names and s
   assert.match(prompt.text, /Warm, curious and direct/);
   assert.match(prompt.text, /Scout/);
   assert.match(prompt.text, /@ask/);
+  assert.match(
+    prompt.text,
+    /Do hands-on work directly in this chat whenever your current mode and permissions allow it/
+  );
+  assert.match(
+    prompt.text,
+    /Only when delegating hands-on work to another teammate or launching a workflow or batch, use handoff_work instead of @ask/
+  );
+  assert.doesNotMatch(prompt.text, /For requested hands-on work use handoff_work directly/);
   assert.doesNotMatch(prompt.text, /portrait:|candid and constructive|Check correctness/);
   assert.doesNotMatch(
     (await chatPrompt({ ...ask, context: undefined })).text,

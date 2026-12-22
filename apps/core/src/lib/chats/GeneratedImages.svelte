@@ -71,7 +71,7 @@
           <div class="flex min-h-0 flex-1 overflow-auto bg-surface-inset">
             <img
               src={url}
-              alt={label}
+              alt={image.alt || label}
               class={actual.has(image.id)
                 ? 'm-auto w-auto max-w-none shrink-0'
                 : 'h-full w-full object-contain'}
@@ -100,7 +100,7 @@
               width={image.width}
               height={image.height}
               src={url}
-              alt={label}
+              alt={image.alt || label}
               loading="lazy"
               onerror={() => missing.add(image.id)}
             />

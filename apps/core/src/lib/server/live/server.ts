@@ -191,6 +191,7 @@ export const TOOL_MS = {
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
   capability_help: 5_000,
   ask_question: PERMIT_WAIT_MS,
+  show_image: 10_000,
   share_update: 5_000,
   scam_steps: 5_000,
   // What the user told Uuli: kept on the turn, a relation or a style written at once.
@@ -1311,6 +1312,49 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       }
     );
   }
+  const showImage = turn.showImage;
+  const session = turn.write?.session;
+  const native = turn.native?.trusted ? turn.native : undefined;
+  const folder = session?.worktree?.folder ?? session?.folder ?? native?.folder;
+  if (turn.chat && folder && showImage) {
+    server.registerTool(
+      'show_image' satisfies LiveTool,
+      {
+        title: 'Show an image in chat',
+        description:
+          'Display a local PNG, JPEG or WebP screenshot or mockup from this checkout or temporary storage in the reply. Up to eight images, 20 MB each.',
+        inputSchema: {
+          path: z.string().min(1).max(4096),
+          alt: z.string().trim().max(500).optional()
+        }
+      },
+      ({ path, alt }) =>
+        answer(turn, 'show_image', async (_gate, signal) => {
+          const { sessionOf } = await import('./session.ts');
+          const current = () =>
+            !signal.aborted &&
+            !turn.closed &&
+            !turn.signal.aborted &&
+            (!native || native.current()) &&
+            (!session || sessionOf(session.chat)?.id === session.id);
+          const refused: LiveRead = {
+            ...said(
+              'Use a PNG, JPEG or WebP in the active checkout or temporary folder, up to 20 MB and eight images per reply.'
+            ),
+            refused: true
+          };
+          const { MAX_IMAGES, localChatImage } = await import('../chat-media.ts');
+          // Reserve before reading, including simultaneous calls on separate MCP requests.
+          turn.imageSlots ??= MAX_IMAGES;
+          if (!current() || turn.imageSlots <= 0) return refused;
+          turn.imageSlots--;
+          const bytes = await localChatImage(folder, path).catch(() => undefined);
+          if (bytes && current() && showImage(bytes, alt)) return said('Image added to the reply.');
+          turn.imageSlots++;
+          return refused;
+        })
+    );
+  }
   const share = turn.shareUpdate;
   if (share)
     server.registerTool(
@@ -1651,6 +1695,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
           !debug ||
           [
             'read_attachment',
+            'show_image',
             'folder_settings',
             'handoff_work',
             'handoff_status',

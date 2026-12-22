@@ -159,6 +159,7 @@ export type HandoffCardMeta = {
 };
 
 export interface GeneratedImage {
+  alt?: string;
   id: string;
   mime: 'image/png' | 'image/jpeg' | 'image/webp';
   width?: number;

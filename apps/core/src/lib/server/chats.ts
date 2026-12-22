@@ -1,3 +1,4 @@
+import { forgetDeveloperThreads } from './ai/developer-thread.ts';
 import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
@@ -304,7 +305,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8)', [
       chatChoiceKey(id),
       projectKey(id),
       isolationKey(id),
@@ -312,8 +313,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
       previousTreesKey(id),
       treeKey(id),
       'github-watch:' + id,
-      'linked-pulls:' + id,
-      'developer-thread:' + id
+      'linked-pulls:' + id
     ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
@@ -392,6 +392,7 @@ export async function finishDeletedChats(ids: readonly string[]) {
   }
   const stopped = stopSessions(new Set(ids));
   await Promise.all([
+    forgetDeveloperThreads(ids).catch(() => {}),
     removeChatTraces(ids),
     ...ids.map(deleteChatMedia),
     ...stopped.map((session) => stopPreview(session))
@@ -880,9 +881,7 @@ export async function compactContext(
     );
     if (!updated.rows.length) return stale();
     retireThread(id);
-    await (
-      await memory()
-    ).db.query('delete from settings where key = $1', ['developer-thread:' + id]);
+    await forgetDeveloperThreads([id]).catch(() => {});
     record('chat.context', { outcome: 'fresh' });
     return true;
   } finally {
@@ -901,7 +900,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   try {
     while (!l.deleted && l.asking.length) {
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
-        const generated: Buffer[] = [];
+        const generated: { bytes: Buffer; alt?: string }[] = [];
         const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
@@ -1006,9 +1005,11 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             a = await withChatTarget(l.asking[0].target, () =>
               answerQuestion({
                 answerId,
-                onGeneratedImage: (bytes) => {
-                  if (!stop.signal.aborted && !l.deleted && generated.length < MAX_IMAGES)
-                    generated.push(bytes);
+                onGeneratedImage: (bytes, alt) => {
+                  if (stop.signal.aborted || l.deleted || generated.length >= MAX_IMAGES)
+                    return false;
+                  generated.push({ bytes, alt });
+                  return true;
                 },
                 snapshots,
                 attachments,
@@ -1120,9 +1121,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         // Only persist once the turn survives steering. Never put bytes in a trail.
         if (generated.length && !stopped) {
-          for (const bytes of generated) {
+          for (const { bytes, alt } of generated) {
             try {
               const image = await saveGeneratedImage(id, bytes);
+              if (alt) image.alt = alt;
               (trail.images ??= []).push(image);
             } catch {
               (trail.asides ??= []).push({ text: 'An image could not be saved on this Mac.' });

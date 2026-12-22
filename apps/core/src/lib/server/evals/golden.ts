@@ -337,6 +337,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:ask_question': {
     unitOnly: 'test/chat-list-tools.test.ts covers in-chat provider questions.'
   },
+  'live:show_image': { unitOnly: 'test/live-writes.test.ts covers local screenshot display.' },
   'live:share_update': {
     unitOnly: 'a running chat can show an interim message, covered by test/chat-list-tools.test.ts'
   },
