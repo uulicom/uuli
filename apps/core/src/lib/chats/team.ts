@@ -19,6 +19,10 @@ export type TeamLibrary = {
 
 export function roleLabel(a: AgentDefinition) {
   if (a.summary && a.summary !== a.instructions) return a.summary;
+  return agentRole(a.role);
+}
+
+export function agentRole(role: AgentDefinition['role']) {
   return {
     pm: 'Product Manager',
     build: 'Builder',
@@ -27,7 +31,7 @@ export function roleLabel(a: AgentDefinition) {
     verify: 'Verifier',
     research: 'Researcher',
     custom: 'Agent'
-  }[a.role];
+  }[role];
 }
 
 export const displayName = (a: AgentDefinition) => a.name;

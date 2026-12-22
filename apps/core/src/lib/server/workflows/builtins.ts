@@ -35,6 +35,10 @@ const starters: [string, string, StageRole, string][] = [
   ]
 ];
 
+export function starterNames() {
+  return starters.map(([slug, role]) => ({ id: 'builtin-' + slug, name: names[slug], role }));
+}
+
 export function starterFaces() {
   return starters.map(([slug]) => ({
     id: 'builtin-' + slug,

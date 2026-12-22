@@ -292,7 +292,8 @@ export const aiEvents = {
       'consult',
       'summary',
       'worker-limit',
-      'mode'
+      'mode',
+      'rework'
     ]),
     outcome: z.enum(['completed', 'failed'])
   }),

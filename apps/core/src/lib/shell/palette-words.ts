@@ -82,3 +82,47 @@ export function findQuestion(h: FindHit): string {
       return `Tell me about ${h.title}.`;
   }
 }
+
+type Chat = import('#lib/chats/thread.ts').ChatRow;
+export type PaletteAgent = { id: string; name: string; role: string; folderId?: string | null };
+
+function rank(lower: string, q: string) {
+  if (lower === q) return 0;
+  if (lower.startsWith(q)) return 1;
+  for (let i = lower.indexOf(q); i > 0; i = lower.indexOf(q, i + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(lower[i - 1])) return 2;
+  }
+  return 3;
+}
+
+export function paletteChats(
+  chats: Chat[],
+  q: string,
+  snippets: ReadonlyMap<string, string | undefined>
+) {
+  const titles: Chat[] = [];
+  const body: Chat[] = [];
+  const seen = new Set<string>();
+  const matches = chats.flatMap((chat) => {
+    const name = chat.title.toLowerCase();
+    const titleMatch = name.includes(q);
+    if (!titleMatch && !snippets.has(chat.id)) return [];
+    return [{ chat, name, score: titleMatch ? rank(name, q) : 4 }];
+  });
+  matches.sort(
+    (a, b) =>
+      Number(!!a.chat.archived_at) - Number(!!b.chat.archived_at) ||
+      a.score - b.score ||
+      Date.parse(b.chat.updated_at) - Date.parse(a.chat.updated_at)
+  );
+  for (const { chat, name, score } of matches) {
+    if (chat.context?.startsWith('handoff:')) {
+      const key = chat.context + '\n' + name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    if (score === 4) body.push(chat);
+    else titles.push(chat);
+  }
+  return { titles: titles.slice(0, 5), body: body.slice(0, 4) };
+}

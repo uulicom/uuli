@@ -291,7 +291,7 @@ export async function GET({ url }) {
       artifactName: s.artifactName,
       targetOverride: s.targetOverride
     }));
-    const steps = await db.query(
+    const steps = await db.query<{ agent: string | null; specialist: string | null }>(
       `select t.stage_id as stage,t.agent_id as agent,t.stage_attempt as attempt,t.status,
         t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
         (select a.name from agents a where a.id=t.agent_id) as specialist,
@@ -313,7 +313,7 @@ export async function GET({ url }) {
       (kind in ('review','orchestrator_answer') or
        (kind='proposal' and task_id=$2 and created_at >=
           (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
-       order by created_at`,
+       order by created_at,id`,
       [row.run_id, task]
     );
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
@@ -343,7 +343,13 @@ export async function GET({ url }) {
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
         folder: source.folder_id,
-        steps: [...steps.rows, ...orchestrator.rows],
+        steps: [
+          ...steps.rows.map((step) => ({
+            ...step,
+            specialist: step.specialist ?? starterName(step.agent)
+          })),
+          ...orchestrator.rows
+        ],
         receipt: row.receipt,
         events: events.rows,
         version: row.version
@@ -598,7 +604,10 @@ export async function POST({ request }) {
       decision === 'cancel'
         ? await cancelRun(id, version)
         : decision === 'changes'
-          ? await requestChanges(id, version, content)
+          ? await teamRequest(
+              'rework',
+              async () => (await requestChanges(id, version, content)) || error(409)
+            )
           : decision === 'resume'
             ? await resume(id, version, content, body.switchTo)
             : await decide(db, id, version, decision, content, builds, choices?.choices);

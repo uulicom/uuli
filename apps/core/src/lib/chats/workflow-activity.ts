@@ -93,6 +93,8 @@ export type Details = {
   events: {
     kind: string;
     payload: {
+      stage?: string;
+      attempt?: number;
       quote?: string;
       criteriaMet?: string[];
       builds?: (string | import('@uuli/contract').BuildSlice)[];
@@ -156,6 +158,11 @@ export function actionLabel(t: Ticket, pending: ReadonlySet<string>) {
   if (needsChat(t, pending)) return 'Review in chat';
   if (t.runstate === 'waiting_alignment') return 'Review plan';
   if (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1) return 'Review task';
+  return reviewAction(t);
+}
+
+export function reviewAction(t: Ticket) {
+  if (t.runstate === 'needs_user' && pausedReview(t)) return 'Review findings';
   return reviewLabel(t.runstate);
 }
 
@@ -219,4 +226,65 @@ export function initiatives(tickets: Ticket[]) {
       ].join(' · ')
     };
   });
+}
+
+export function replyLabel(ticket: Ticket, peers: Ticket[]) {
+  const waiting = peers.filter(
+    (p) => p.id === ticket.id && p.status === 'waiting_user' && !p.private
+  );
+  const names = (waiting.length ? waiting : [ticket]).map((p) => p.specialist || 'the worker');
+  // A handoff can name a stage after the worker, for example Scout.
+  const stage = names.includes(ticket.stage)
+    ? ticket.role || 'this step'
+    : ticket.stage.toLowerCase();
+  return 'Reply to ' + new Intl.ListFormat('en').format(names) + ' (re-runs ' + stage + ')';
+}
+
+export function pausedReview(ticket: Ticket) {
+  return (
+    !ticket.private &&
+    ticket.built &&
+    ticket.role === 'review' &&
+    (ticket.runstate === 'needs_user' || ticket.runstate === 'waiting_gate')
+  );
+}
+
+export function builderName(ticket: Ticket, details: Details) {
+  const stage = details.stages.slice(0, ticket.idx + 1).findLast((s) => s.role === 'build');
+  return (
+    details.steps.findLast((step) => step.stage === stage?.id)?.specialist ||
+    stage?.name ||
+    'the builder'
+  );
+}
+
+export function latestReview(ticket: Ticket, details: Details) {
+  const stage = details.stages[ticket.idx];
+  if (stage?.role !== 'review') return details.events.findLast((e) => e.kind === 'review')?.payload;
+  const attempt = details.steps.find((step) => step.task === ticket.task)?.attempt;
+  const review = details.events.findLast(
+    (event) => event.kind === 'review' && event.payload.stage === stage.id
+  )?.payload;
+  if (attempt && (review?.attempt === undefined || review.attempt === attempt)) return review;
+}
+
+export function reviewChanges(ticket: Ticket, details?: Details) {
+  if (
+    !pausedReview(ticket) ||
+    details?.version !== ticket.version ||
+    details.stages[ticket.idx]?.role !== 'review' ||
+    !details.stages.slice(0, ticket.idx).some((s) => s.role === 'build')
+  )
+    return;
+  const review = latestReview(ticket, details);
+  if (!review) return;
+  const names = new Map(details.steps.map((step) => [step.agent, step.specialist]));
+  const blockers = [...(review.agreed ?? []), ...(review.single ?? [])].map((finding) => ({
+    summary: finding.summary,
+    reviewers: finding.raisedBy
+      .map((id) => names.get(id))
+      .filter(Boolean)
+      .join(', ')
+  }));
+  if (blockers.length) return { builder: builderName(ticket, details), blockers };
 }

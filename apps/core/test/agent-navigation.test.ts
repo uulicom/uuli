@@ -76,3 +76,19 @@ test('sidebar avatars follow saved identities and guests, respecting private cha
     []
   );
 });
+
+test('the palette lists active names and roles without agent instructions or portraits', async () => {
+  const mem = await memory();
+  await mem.db
+    .exec(`insert into agents(id,name,slug,role,scope,icon,target,instructions,deleted_at) values
+    ('builtin-reviewer','Scout','reviewer','review','global','initials','{}','Private style',now())`);
+  const rows = await (
+    await GET({ url: new URL('http://localhost/api/agents/faces?palette') })
+  ).json();
+  assert.ok(!rows.some((a: { id: string }) => a.id === 'builtin-reviewer'));
+  assert.deepEqual(
+    rows.find((a: { name: string }) => a.name === 'Byte'),
+    { id: 'builtin-builder', name: 'Byte', role: 'Builder' }
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /Private style|Private notes|initials|portrait/);
+});

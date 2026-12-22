@@ -8,6 +8,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { elapsed } from './activity.ts';
   import RunMode from './RunMode.svelte';
+  import RunGuidance from './RunGuidance.svelte';
   import WaitInfo from './WaitInfo.svelte';
   import Advance from './Advance.svelte';
   import AgentFace from './AgentFace.svelte';
@@ -15,6 +16,7 @@
   import { chats, followAnswer } from './store.svelte.ts';
   import {
     actionLabel,
+    reviewChanges,
     needsChat,
     statusLabel,
     ticketLabel,
@@ -70,6 +72,8 @@
   const hidden = $derived(peers.some((t) => t.private));
   const details = $derived(!hidden && data?.version === ticket.version ? data : undefined);
   const steps = $derived(details?.steps.filter((s) => s.task) ?? []);
+  const rework = $derived(reviewChanges(ticket, details));
+  const guidance = $derived(!inChat && (ticket.runstate === 'needs_user' || !!rework));
   const active = $derived(
     !finished && details && ticket.status === 'running' && ticket.child !== ticket.parent
       ? ticket.child
@@ -308,13 +312,24 @@
             >
               <div class="flex flex-wrap gap-2 justify-between items-center">
                 <h3 class="font-display text-heading font-semibold">
-                  {finalGate ? 'Review ' + ticket.title : label}
+                  {guidance
+                    ? rework
+                      ? 'Review blockers'
+                      : 'Needs your input'
+                    : finalGate
+                      ? 'Review ' + ticket.title
+                      : label}
                 </h3>
                 <span class="text-small text-accent-label bg-accent-surface rounded-8 px-2 py-1">
                   Your turn
                 </span>
               </div>
-              {#if finalGate}<p class="text-content-secondary">
+              {#if guidance}
+                {#key ticket.version}
+                  <RunGuidance {ticket} {details} requests={peers} />
+                {/key}
+              {/if}
+              {#if finalGate && !rework}<p class="text-content-secondary">
                   Check the results before finishing. Finishing won’t publish or merge anything.
                 </p>{/if}
               {#if details.previews?.length || details.receipt?.changedFiles?.length}
@@ -342,7 +357,7 @@
                 {#if inChat}
                   <a class="text-content-link" href={chat(ticket.child)}>Review in chat</a>
                 {:else}
-                  {#if ticket.built && ['waiting_gate', 'needs_user'].includes(ticket.runstate)}
+                  {#if !rework && ticket.built && ['waiting_gate', 'needs_user'].includes(ticket.runstate)}
                     <button
                       type="button"
                       class="text-content-link font-medium hover:underline"
@@ -352,8 +367,15 @@
                     </button>
                   {/if}
                   <Advance {ticket} disabled={busy} />
-                  <Button class="ms-auto" onclick={(e) => open(ticket, e)}>
-                    {finalGate ? 'Review and finish' : label}<Icon name="chevron-right" size={16} />
+                  <Button
+                    variant={guidance ? 'secondary' : 'primary'}
+                    class="ms-auto"
+                    onclick={(e) => open(ticket, e)}
+                  >
+                    {guidance ? 'View details' : finalGate ? 'Review and finish' : label}<Icon
+                      name="chevron-right"
+                      size={16}
+                    />
                   </Button>
                 {/if}
               </div>
