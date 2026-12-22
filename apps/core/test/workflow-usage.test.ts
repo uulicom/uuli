@@ -7,7 +7,7 @@ useThrowawayHome('workflow-usage', { scan: true });
 const { memory } = await import('@uuli/memory');
 const { GET } = await import('../src/routes/api/agents/+server.ts');
 const { tokenCounts } = await import('../src/lib/server/ai/call-log.ts');
-const { usageBreakdown } = await import('../src/lib/chats/workflow-activity.ts');
+const { runTotals } = await import('../src/lib/chats/token-mix.ts');
 
 async function board(query: string) {
   const url = new URL('http://localhost/api/agents?' + query);
@@ -85,27 +85,41 @@ test('the board shows the latest task while usage counts every pass in a shared 
       ['Orchestrator', 15, 12, 3, 6, 0, 7]
     ]
   );
-  assert.equal(usageBreakdown(steps), '306 cached · 30 cache write · 33 fresh · 6 out');
-  assert.equal(usageBreakdown(steps[0]), '200 cached · 20 cache write · 2 out');
-  assert.equal(usageBreakdown(steps[2]), '6 cached · 3 out');
+  assert.equal(runTotals(steps).tokens, 375);
+  assert.deepEqual(
+    runTotals(steps).parts.map((p) => p.count),
+    [306, 30, 33, 6]
+  );
+  assert.deepEqual(
+    runTotals([steps[0]]).parts.map((p) => p.count),
+    [200, 20, 18, 2]
+  );
+  assert.deepEqual(
+    runTotals([steps[2]]).parts.map((p) => p.count),
+    [6, 0, 6, 3]
+  );
 });
 
-test('usage keeps the exact total separate from compact segments and omits empty counts', () => {
+test('usage keeps the exact total separate from compact segments and distinguishes unreported counts', () => {
   const base = { stage: 'review', agent: 'reviewer', attempt: 1, tokens: 100, ms: 7 };
-  assert.equal(usageBreakdown([base]), '');
-  assert.equal(usageBreakdown({ ...base, inputTokens: 100, outputTokens: 0 }), '');
-  assert.equal(usageBreakdown([{ ...base, inputTokens: 100 }]), '100 fresh');
-  assert.equal(
-    usageBreakdown([
-      {
-        ...base,
-        tokens: 32_542_000,
-        inputTokens: 32_290_000,
-        cacheReadTokens: 29_700_000,
-        cacheWriteTokens: 1_490_000,
-        outputTokens: 252_000
-      }
-    ]),
-    '29.7M cached · 1.5M cache write · 1.1M fresh · 252K out'
+  assert.equal(runTotals([base]).parts.at(-1)?.label, 'Unspecified');
+  assert.deepEqual(
+    runTotals([{ ...base, inputTokens: 100, outputTokens: 0 }]).parts.map((p) => p.count),
+    [0, 0, 100, 0]
+  );
+  const large = runTotals([
+    {
+      ...base,
+      tokens: 32_542_000,
+      inputTokens: 32_290_000,
+      cacheReadTokens: 29_700_000,
+      cacheWriteTokens: 1_490_000,
+      outputTokens: 252_000
+    }
+  ]);
+  assert.equal(large.tokens, 32_542_000);
+  assert.deepEqual(
+    large.parts.map((p) => p.count),
+    [29_700_000, 1_490_000, 1_100_000, 252_000]
   );
 });

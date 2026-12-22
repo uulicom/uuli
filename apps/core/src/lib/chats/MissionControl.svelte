@@ -194,6 +194,7 @@
     });
   }
   let feedback = $state<HTMLTextAreaElement>();
+  let activityHeading = $state<HTMLHeadingElement>();
   let boardHeading = $state<HTMLParagraphElement>();
   let trigger: HTMLElement | undefined;
   let changes = $state('');
@@ -223,7 +224,7 @@
     selected = undefined;
     details = undefined;
     if (trigger?.isConnected) trigger.focus();
-    else boardHeading?.focus();
+    else (activityHeading ?? boardHeading)?.focus();
     trigger = undefined;
   }
   async function open(t: Ticket, event?: MouseEvent, section?: ReviewSection) {
@@ -742,6 +743,7 @@
     {open}
     {loading}
     {fault}
+    bind:heading={activityHeading}
     bind:view
   >
     {#snippet layout(items)}

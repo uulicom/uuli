@@ -30,6 +30,7 @@
     open,
     loading,
     fault,
+    heading = $bindable(),
     view = $bindable(),
     layout
   }: {
@@ -42,6 +43,7 @@
     open: Review;
     loading: boolean;
     fault: boolean;
+    heading?: HTMLHeadingElement;
     view: string;
     layout: import('svelte').Snippet<[Ticket[]]>;
   } = $props();
@@ -263,7 +265,9 @@
 <section aria-label="Activity" class="activity mx-auto grid gap-6 px-5 sm:px-8 py-10 tabular-nums">
   <header class="flex items-center justify-between flex-wrap gap-4">
     <div>
-      <h1 class="font-display font-bold text-display">Activity</h1>
+      <h1 bind:this={heading} tabindex="-1" class="font-display font-bold text-display">
+        Activity
+      </h1>
       <p class="text-content-secondary text-reading mt-1">
         {#if loading}Loading tasks…
         {:else if waiting}{waiting}

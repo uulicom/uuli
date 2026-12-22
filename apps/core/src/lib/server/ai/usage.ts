@@ -191,6 +191,7 @@ export function byWorkflow(rows: UsageRow[]) {
           rework,
           runs,
           tasks,
+          taskTokens: sum((r) => (r.task ? r.tokens : 0)),
           requests: lines.length,
           models: [...new Set(lines.map((r) => [r.provider, r.model].filter(Boolean).join(' · ')))],
           input: sum((r) => r.input),

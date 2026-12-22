@@ -102,7 +102,7 @@
             </p>
             <p>{@render amount(Math.round(group.tokens / group.runs))} per run</p>
             {#if group.tasks}<p>
-                {@render amount(Math.round(group.tokens / group.tasks))} per task
+                {@render amount(Math.round(group.taskTokens / group.tasks))} per task
               </p>{/if}
           </div>
           <div class="space-y-1">

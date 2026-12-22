@@ -20,6 +20,16 @@ const board = async (query = '') => {
   return (await GET({ url } as Parameters<typeof GET>[0])).json();
 };
 
+test('workflow totals include orchestration but task averages only include workers', () => {
+  const [group] = byWorkflow([
+    { run: 'one', task: 'item', tokens: 120 },
+    { run: 'one', task: null, tokens: 15 }
+  ] as Parameters<typeof byWorkflow>[0])['By Workflow'];
+  assert.equal(group.tokens, 135);
+  assert.equal(group.taskTokens, 120);
+  assert.equal(group.tasks, 1);
+});
+
 test('usage keeps identical names in different workflows separate', () => {
   const usage = byWorkflow(
     ['one', 'two'].map((workflow_id) => ({
