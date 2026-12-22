@@ -6,10 +6,10 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, isRunnableDevEnvironment, type Plugin } from 'vite';
 
 // Uuli's core: the UI, the funnel's server side, memory and the MCP server, in
-// one SvelteKit app on 127.0.0.1. Port 4600 unless UULI_PORT says otherwise.
+// one SvelteKit app on 127.0.0.1. Port 4600 unless UULI_PORT or PORT says otherwise.
 // A build leaves the workspace packages out, so they ship whole beside the
 // server and find their own files (the models, the migrations).
-const port = Number(process.env.UULI_PORT) || 4600;
+const port = Number(process.env.UULI_PORT || process.env.PORT) || 4600;
 
 // `vite dev`: the sign-in link, printed as the server starts, not at the first request. The key
 // is made in the same module the hooks use (src/lib/server/sign-in.ts), through SvelteKit's runner.

@@ -135,3 +135,26 @@ test('only a ready service in this Mac chat opens and access is checked again af
   assert.deepEqual(await open(), { ok: false });
   assert.deepEqual(opened, ['http://127.0.0.1:4321/']);
 });
+
+test('log tabs follow fresh launch tokens, scoped to a chat, session and service', async () => {
+  const { logId, logService } = await import('../src/lib/chats/resources.ts');
+  const task = {
+    chat: 'one',
+    session: 'test',
+    configuration: 'Guide',
+    service: 'Site',
+    token: 'starting',
+    port: 0
+  };
+  const id = logId(task);
+  const site = { ...task, port: 4700, token: 'listener', launchId: 'new-launch', ready: true };
+  const resources = { links: {}, servers: [site], activity: [task] };
+  assert.equal(logService(resources, id)?.token, 'new-launch');
+  assert.equal(logService({ ...resources, servers: [] }, id)?.token, 'starting');
+  for (const other of [{ chat: 'two' }, { session: 'other' }, { service: 'API' }])
+    assert.equal(logService(resources, logId({ ...task, ...other })), undefined);
+  assert.notEqual(
+    logId({ ...task, configuration: undefined, port: 4700 }),
+    logId({ ...task, configuration: undefined, port: 4800 })
+  );
+});

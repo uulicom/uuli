@@ -33,7 +33,7 @@ export type PreviewNotice = {
 export type PreviewActivity = Pick<
   Preview,
   'chat' | 'session' | 'configuration' | 'service' | 'token'
-> & { exit?: string };
+> & { exit?: string; port?: number };
 export type ChatResources = {
   activity?: PreviewActivity[];
   notices?: PreviewNotice[];
@@ -71,4 +71,22 @@ export function byService(rows: Preview[]) {
     );
     return { ...group[0], endpoints: group.slice(1) };
   });
+}
+
+// Dynamic services can acquire new ports on restart. Attach by launch name, within one session.
+export function logId(row: PreviewActivity) {
+  return JSON.stringify([
+    row.chat,
+    row.session,
+    row.configuration,
+    row.service,
+    row.configuration ? null : row.port
+  ]);
+}
+
+export function logService(resources: ChatResources, id: string): PreviewActivity | undefined {
+  const server = resources.servers.find((s) => logId(s) === id);
+  return server
+    ? { ...server, token: serviceId(server) }
+    : resources.activity?.find((s) => logId(s) === id);
 }

@@ -161,7 +161,8 @@ const { memory } = await import('@uuli/memory');
 const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
 const { createChat } = await import('../src/lib/server/chats.ts');
 const { checkoutPull } = await import('../src/lib/server/live/checkout-pull.ts');
-const { manageServer, stopPreview } = await import('../src/lib/server/live/dev-server.ts');
+const { manageServer, stopPreview, previewOutput, previewActivity, restartFromLogs } =
+  await import('../src/lib/server/live/dev-server.ts');
 const { requestBrowser } = await import('../src/lib/server/live/preview-browser.ts');
 const { approvePreview, previewAllowed } =
   await import('../src/lib/server/live/preview-approval.ts');
@@ -585,6 +586,9 @@ test('private folder setup needs review in Auto and launches only the approved s
     assert.equal(existsSync(join(session.folder, '.dev.vars')), true);
     assert.ok(!JSON.stringify(result).includes(token));
     assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+    const repeated = await manageServer(turn, { action: 'start' });
+    assert.equal(repeated.actionOutcome, 'read');
+    assert.match(repeated.notes.join(' '), /already running.*4321/);
     assert.deepEqual(calls, ['npm ci', 'server', 'com.microsoft.edgemac http://127.0.0.1:4321/']);
     await stopPreview(session.id, 4321);
     assert.equal(existsSync(join(session.folder, '.dev.vars')), false);
@@ -626,6 +630,19 @@ test('private folder setup needs review in Auto and launches only the approved s
       for (let i = 0; i < 2; i++) {
         const attempt = await manageServer(turn, { action: 'start' });
         assert.match(attempt.notes.join(' '), /required dependency is missing/);
+        const activity = previewActivity().filter((a) => a.session === session.id);
+        assert.equal(activity.length, 1);
+        const key = activity[0].token;
+        assert.ok(activity[0].exit);
+        assert.doesNotMatch(JSON.stringify(activity), /SyntaxError/);
+        assert.equal(previewOutput('other', session.id, key), undefined);
+        assert.equal(previewOutput(chat, 'other', key), undefined);
+        const tail = previewOutput(chat, session.id, key, 'tail');
+        assert.match(tail?.text ?? '', /SyntaxError.*\[private\]/);
+        const view = previewOutput(chat, session.id, key);
+        assert.ok(view && 'revision' in view && view.revision);
+        assert.ok(previewOutput(chat, session.id, key, undefined, view.revision)?.unchanged);
+        assert.match((await restartFromLogs(turn, 'stale')).notes.join(' '), /changed/);
         assert.match(attempt.lines[0].passage!.passage, /SyntaxError/);
         assert.equal(attempt.lines[0].passage!.mine, false);
         const recent = await manageServer(turn, { action: 'logs' });
@@ -1105,13 +1122,13 @@ test('a settings change explains the stop and an older branch can omit only miss
       }
     }
   });
-  async function click(token: string, id = session.id) {
+  async function click(token: string, id = session.id, action = 'previewNotice') {
     const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
     const response = await POST({
       params: { id: chat },
       request: new Request('http://localhost/api/chats/' + chat + '/work', {
         method: 'POST',
-        body: JSON.stringify({ session: id, previewNotice: token })
+        body: JSON.stringify({ session: id, [action]: token })
       })
     } as Parameters<typeof POST>[0]);
     const { ok, message } = await response.json();
@@ -1202,6 +1219,13 @@ test('a settings change explains the stop and an older branch can omit only miss
     await review(click(settings.token));
     assert.equal(notice(), undefined);
     assert.equal(previewRows().find((r) => r.chat === chat)?.browser, 'Safari');
+    const initial = previewRows().find((r) => r.chat === chat)!;
+    const logKey = initial.launchId ?? initial.token;
+    await review(click(logKey, session.id, 'restartPreview'));
+    const replacement = previewRows().find((r) => r.chat === chat)!;
+    assert.notEqual(replacement.launchId ?? replacement.token, logKey);
+    assert.equal(previewOutput(chat, session.id, logKey), undefined);
+    assert.equal((await click(logKey, session.id, 'restartPreview')).actionOutcome, undefined);
     await saveDefaults(folder, config('Safari', files, true));
     const next = await stopped();
     assert.match(

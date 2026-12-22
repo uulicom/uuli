@@ -1,3 +1,4 @@
+import { previewProcess } from './preview-process.ts';
 import { captureSize } from '../credential-output.ts';
 // The box a work session's checks and commands run in: macOS's sandbox-exec with a profile made
 // for the one folder. Writes only in the folder (never a .git, an AI app's folder, an editor's
@@ -734,6 +735,10 @@ export async function runBoxed(opts: {
       npm_config_audit: 'false',
       ...(proxy ? fetchEnv(proxy) : {})
     };
+    const managed =
+      opts.preview && !net
+        ? previewProcess(folder, opts.argv, opts.preview.onGroup, opts.signal)
+        : undefined;
     const args = [
       '-p',
       profile(scratch || internet, {
@@ -750,7 +755,7 @@ export async function runBoxed(opts: {
         git: !!git
       }),
       ...Object.entries(params).flatMap(([k, v]) => ['-D', `${k}=${v}`]),
-      ...(net ? net.argv : opts.argv)
+      ...(net ? net.argv : (managed?.argv ?? opts.argv))
     ];
     const preview = opts.preview;
     const ms = preview ? preview.remaining() : (opts.ms ?? null);
@@ -788,10 +793,10 @@ export async function runBoxed(opts: {
       keep: captureSize(HOLD_BYTES, connectedValues),
       observe: evidence?.observe,
       onOutput: live?.push,
-      onGroup: preview?.onGroup,
+      onGroup: managed?.onGroup,
       renewFor: preview?.remaining,
-      signal: opts.signal ?? new AbortController().signal
-    });
+      signal: managed?.signal ?? opts.signal ?? new AbortController().signal
+    }).finally(managed?.finish);
     live?.finish();
     if (!r.started) return none("This Mac's sandbox could not start, so nothing ran.");
     const refused = door?.refused ?? [];

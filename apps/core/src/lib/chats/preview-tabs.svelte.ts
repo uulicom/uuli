@@ -1,6 +1,8 @@
 import { getContext, setContext, type Snippet } from 'svelte';
 
-type Preview = { id: string; name: string; web: boolean; body: Snippet<[boolean]> };
+type Preview = { id: string; name: string } & (
+  { log?: false; web: boolean; body: Snippet<[boolean]> } | { log: true }
+);
 
 export class PreviewTabs {
   answering = $state(false);

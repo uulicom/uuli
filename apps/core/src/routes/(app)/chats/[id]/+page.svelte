@@ -153,6 +153,7 @@
    * turn at a time: what you send while it answers waits under
    * the thinking line. Send now restarts the reply with all queued messages.
    */
+  import ServerLogSession from '#lib/chats/ServerLogSession.svelte';
   import PreviewStrip from '#lib/chats/PreviewStrip.svelte';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
@@ -161,7 +162,7 @@
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
-    const shown = id;
+    const shown = previews.current?.log ? null : id;
     permits.shownIn = shown;
     return () => {
       if (permits.shownIn === shown) permits.shownIn = null;
@@ -1626,7 +1627,17 @@
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
   <PreviewStrip />
   <div class="relative min-h-0 flex-1">
-    {#if previews.current}
+    {#each previews.tabs as tab (tab.id)}
+      {#if tab.log}
+        <div
+          class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
+          class:hidden={previews.active !== tab.id}
+        >
+          <ServerLogSession id={tab.id} active={previews.active === tab.id} />
+        </div>
+      {/if}
+    {/each}
+    {#if previews.current && !previews.current.log}
       <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
         {#key previews.current.id}{@render previews.current.body(true)}{/key}
       </div>

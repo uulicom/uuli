@@ -1,10 +1,22 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { send } from '../api.ts';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { getPreviewTabs } from './preview-tabs.svelte.ts';
+  import ServerLogSession from './ServerLogSession.svelte';
+  import StartupLog from './StartupLog.svelte';
+  import { readLog } from './server-output.ts';
+  import { toast } from '../ui/toast.svelte.ts';
   import ToolbarMenu from './ToolbarMenu.svelte';
   import { pullLabels, watching } from './pull-status.ts';
 
-  import { serviceId, type LinkedPull, type PreviewActivity } from './resources.ts';
+  import {
+    logId,
+    serviceLabel,
+    serviceId,
+    type Preview,
+    type PreviewNotice,
+    type LinkedPull,
+    type PreviewActivity
+  } from './resources.ts';
   import Icon from '../ui/Icon.svelte';
   import {
     resources,
@@ -14,7 +26,12 @@
     pulls,
     refresh
   } from './pulls.svelte.ts';
-  import { serviceLabel, type PreviewNotice, type Preview } from './resources.ts';
+  const tabs = getPreviewTabs();
+  onDestroy(() =>
+    untrack(() => {
+      if (tabs) for (const tab of tabs.tabs) if (tab.log) tabs.close(tab.id);
+    })
+  );
   let { chat }: { chat: string } = $props();
   const links = $derived(resources.links[chat] ?? []);
   const servers = $derived(resources.servers.filter((s) => s.chat === chat));
@@ -32,70 +49,35 @@
   const uid = $props.id();
   let viewer = $state<HTMLDialogElement>();
   let selected = $state<PreviewActivity>();
-  let output = $state('');
-  let follow = $state(true);
-  let pane = $state<HTMLElement>();
-  const readLog = (s: PreviewActivity, action?: 'stop' | 'dismiss') =>
-    send<{ text?: string; exit?: string }>(
-      '/api/chats/' + encodeURIComponent(s.chat) + '/work',
-      'POST',
-      { session: s.session, previewOutput: s.token, action }
-    );
   async function end(s: PreviewActivity) {
     if (busy) return;
     busy = s.token;
     try {
       await readLog(s, s.exit ? 'dismiss' : 'stop');
       if (selected?.token === s.token) viewer?.close();
+      if (s.exit) tabs?.close(logId(s));
       await refresh();
     } catch {
-      output = 'The service list changed. Check the latest status.';
+      toast('The service list changed. Check the latest status.');
     } finally {
       busy = '';
     }
   }
   function inspect(row: PreviewActivity) {
     expanded = false;
-    output = '';
-    follow = true;
+    if (tabs) {
+      tabs.show({
+        id: logId(row),
+        name: (serviceLabel(row) || 'Server' + (row.port ? ' :' + row.port : '')) + ' · Logs',
+        log: true
+      });
+      return;
+    }
     selected = row;
     void tick().then(() => viewer?.showModal());
   }
   $effect(() => {
-    const row = selected;
-    if (!row) return;
-    if (chat !== row.chat) {
-      viewer?.close();
-      return;
-    }
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function loadLog(target: PreviewActivity) {
-      try {
-        const result = await readLog(target);
-        if (stopped) return;
-        if (result.text === undefined) {
-          output = 'This service has stopped.';
-          return;
-        }
-        output = result.text;
-        await tick();
-        if (stopped) return;
-        if (follow && pane) pane.scrollTop = pane.scrollHeight;
-        if (result.exit) {
-          if (!target.exit) selected = { ...target, exit: result.exit };
-          return;
-        }
-      } catch {
-        if (!stopped) output = 'Waiting for the service…';
-      }
-      if (!stopped) timer = setTimeout(() => void loadLog(target), 600);
-    }
-    void loadLog(row);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    if (selected && selected.chat !== chat) viewer?.close();
   });
   let expanded = $state(false);
   $effect(() => {
@@ -146,73 +128,48 @@
     'inline-flex items-center gap-1.5 rounded-6 px-1.5 py-0.5 hover:bg-surface-card-hover';
 </script>
 
-<dialog
-  bind:this={viewer}
-  aria-labelledby={uid + '-title'}
-  onclose={() => {
-    selected = undefined;
-    output = '';
-  }}
-  class="m-auto w-[calc(100%-2rem)] max-w-3xl rounded-16 border border-border-control bg-surface-card text-content-primary shadow-3 backdrop:bg-surface-window/70"
->
-  {#if selected}
-    <header class="flex items-center gap-3 px-4 py-3">
-      <Icon name="server" size={16} />
-      <h2 id={uid + '-title'} class="min-w-0 flex-1 truncate text-body font-semibold">
-        {serviceLabel(selected) || 'Development server'} · Logs
-      </h2>
-      <button type="button" class={chip} aria-label="Close logs" onclick={() => viewer?.close()}>
-        <Icon name="x" size={16} />
-      </button>
-    </header>
-    <pre
-      bind:this={pane}
-      role="region"
-      aria-label="Server output"
-      class="copyable h-[min(54dvh,34rem)] overflow-auto bg-surface-inset p-4 font-mono text-caption whitespace-pre-wrap break-all"
-      onscroll={() => {
-        if (pane) follow = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8;
-      }}>{output || 'Waiting for output…'}</pre>
-    <footer class="flex items-center gap-3 px-4 py-3 text-caption text-content-secondary">
-      <span class="flex-1">{selected.exit || 'Live · Last 300 lines'}</span>
-      {#if !follow}
-        <button
-          type="button"
-          class="{chip} text-accent-label"
-          onclick={() => {
-            follow = true;
-            if (pane) pane.scrollTop = pane.scrollHeight;
-          }}
-        >
-          Jump to latest
-        </button>
-      {/if}
-      {#if !selected.exit}<button
-          type="button"
-          disabled={!!busy}
-          class="{chip} text-status-danger-label"
-          onclick={() => selected && end(selected)}
-        >
-          Stop
-        </button>{/if}
-    </footer>
-  {/if}
-</dialog>
-{#each tasks as task (task.token)}
-  <div
-    data-development-row
-    class="mt-1 flex items-center gap-2 text-caption text-content-secondary"
+{#if !tabs}
+  <dialog
+    bind:this={viewer}
+    aria-labelledby={uid + '-title'}
+    onclose={() => (selected = undefined)}
+    class="m-auto w-[calc(100%-2rem)] max-w-4xl rounded-16 border border-border-control bg-surface-card text-content-primary shadow-3 backdrop:bg-surface-window/70"
   >
-    <Icon name="server" size={14} />
-    <span class="min-w-0 truncate">
-      {serviceLabel(task) || 'Development server'} · {task.exit || 'Starting…'}
-    </span>
-    <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
-      Logs
-    </button>
-    <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
-      {task.exit ? 'Dismiss' : 'Stop'}
-    </button>
+    {#if selected}
+      <div class="flex h-[min(80dvh,42rem)] flex-col">
+        <header class="flex items-center justify-between border-b border-border-subtle px-4 py-2">
+          <h2 id={uid + '-title'} class="text-small font-semibold">Server logs</h2>
+          <button
+            type="button"
+            class={chip}
+            aria-label="Close logs"
+            onclick={() => viewer?.close()}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </header>
+        <ServerLogSession id={logId(selected)} active modal />
+      </div>
+    {/if}
+  </dialog>
+{/if}
+{#each tasks as task (task.token)}
+  {@const failed =
+    task.exit && task.exit !== 'Stopped' && !task.exit.startsWith('Server exited with code 0.')}
+  <div data-development-row class="mt-1 text-caption text-content-secondary" class:failure={failed}>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <Icon name="server" size={14} class={failed ? 'text-status-danger-label' : ''} />
+      <span class="min-w-0 flex-1 basis-36 break-words">
+        <strong>{serviceLabel(task) || 'Development server'}</strong> · {task.exit || 'Starting…'}
+      </span>
+      <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
+        Logs
+      </button>
+      <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
+        {task.exit ? 'Dismiss' : 'Stop'}
+      </button>
+    </div>
+    {#if failed}<StartupLog {task} />{/if}
   </div>
 {/each}
 {#each notices as n (n.token)}
@@ -416,3 +373,12 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .failure {
+    background: var(--color-status-danger-surface);
+    border-radius: var(--radius-8);
+    padding-block: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+</style>

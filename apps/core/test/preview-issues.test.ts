@@ -27,6 +27,9 @@ test('bind, port, permissions and missing dependency failures have distinct advi
   for (const [message, issue] of [
     ['listen EPERM', 'bind'],
     ['EADDRINUSE', 'occupied'],
+    ['Plugin: vite:command-lock', 'lock'],
+    ['Found another Vite dev process for this project at http://127.0.0.1:4638/', 'lock'],
+    ['Port \x1b[31m4620\x1b[0m is already in use', 'occupied'],
     ['EACCES', 'access'],
     ['MODULE_NOT_FOUND', 'missing-command']
   ]) {
@@ -48,4 +51,21 @@ test('server tails withhold partial matches, mask across chunks and trim long bu
   assert.match(log.read(), /Earlier output trimmed/);
   log.observe('\n'.repeat(500) + 'last');
   assert.ok(log.read().split('\n').length <= 301);
+});
+
+test('local output retains 2000 colored lines, with secrets masked and tool context bounded', async () => {
+  const { previewLog } = await import('../src/lib/server/live/preview-log.ts');
+  const log = previewLog(['sample-secret']);
+  for (let i = 0; i < 2050; i++) log.observe('line ' + i + '\n');
+  log.observe('\x1b[31mfailed sample-');
+  assert.doesNotMatch(log.snapshot().text, /sample-/);
+  log.observe('secret\x1b[0m\x1b[2J\n');
+  log.finish();
+  const { text, offset } = log.snapshot();
+  assert.equal(offset, 51);
+  assert.equal(text.split('\n').length, 2000);
+  assert.ok(text.startsWith('line 51\n'));
+  assert.ok(text.endsWith('\x1b[31mfailed [private]\x1b[0m'));
+  assert.doesNotMatch(log.read(), /\x1b|secret/);
+  assert.ok(log.read().length < 33 * 1024);
 });
