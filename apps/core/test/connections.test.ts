@@ -245,6 +245,12 @@ test('isolated accounts and inherited grants reach only authorized provider turn
         );
         const read = await rpc(turn, 'connection_call', { connection: 'personal', tool: 'list' });
         assert.match(JSON.stringify(read), /their_words_.*hello/);
+        const rows = await mem.egress({ limit: 5 });
+        for (const purpose of ['live:connection_tools', 'live:connection_call'])
+          assert.ok(
+            rows.some((row) => row.purpose === purpose),
+            purpose
+          );
         turn.mode = 'plan';
         assert.match(
           JSON.stringify(
