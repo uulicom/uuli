@@ -1,3 +1,4 @@
+import { decisionText } from '../src/lib/chats/progress.ts';
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { PassThrough } from 'node:stream';
@@ -1470,7 +1471,7 @@ for (const cli of ['claude', 'codex'] as const)
       await say(chat.id, question);
       const provider = cli === 'codex' ? 'Codex' : 'Claude';
       const answer = (await getChat(chat.id))!.messages.at(-1)!;
-      assert.deepEqual(answer.trail?.decisions, [
+      assert.deepEqual(answer.trail?.decisions?.map(decisionText), [
         'You enabled connected tools for ' + provider + '.'
       ]);
       assert.ok(!answer.text.includes('You enabled'));
@@ -1589,8 +1590,8 @@ for (const cli of ['codex', 'claude'] as const)
         'You declined “read” on Other.',
         'You allowed “get issue” on Other once.'
       ];
-      assert.deepEqual(progress.view().decisions, receipts);
-      assert.deepEqual(progress.finish().decisions, receipts);
+      assert.deepEqual(progress.view().decisions?.map(decisionText), receipts);
+      assert.deepEqual(progress.finish().decisions?.map(decisionText), receipts);
       const next = reviewTool(two, ai, undefined, servers);
       const edit = next('tracker', 'edit', { id: 'TEST-123' });
       await new Promise((r) => setTimeout(r, 80));
@@ -2090,7 +2091,9 @@ test('a multipart chat exposes only checked files to the dynamic tool and keeps 
   assert.ok(checked);
   const chat = await getChat(id);
   assert.ok(
-    chat?.messages.at(-1)?.trail?.decisions?.some((s) => s.includes('declined the upload'))
+    chat?.messages
+      .at(-1)
+      ?.trail?.decisions?.some((s) => decisionText(s).includes('declined the upload'))
   );
   assert.doesNotMatch(JSON.stringify(chat), /Garden beds|flowers/);
 });
@@ -2548,7 +2551,7 @@ test(
     assert.equal(messages[1].trail?.posts?.[0].text, 'Starting verification.');
     assert.equal(messages[1].trail?.posts?.[0].after, messages[1].id);
     assert.deepEqual(
-      messages[4].trail?.followUps,
+      messages[4].trail?.followUps?.map(({ line, delivery }) => ({ line, delivery })),
       messages.slice(1, 4).map((m) => ({ line: m.id, delivery: 'sent' }))
     );
     assert.equal(messages[4].trail?.decisions, undefined);

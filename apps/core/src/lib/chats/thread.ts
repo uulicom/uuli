@@ -149,7 +149,13 @@ export type Progress = ProgressView & { heard: number };
 
 /** A displayed post keeps a reference to the saved message that owns it. */
 export type ThreadLine = Line & {
-  post?: { line: string; update: string; provider: ChatUpdate['provider']; at: number };
+  post?: {
+    line: string;
+    update: string;
+    provider: ChatUpdate['provider'];
+    at: number;
+    seq?: number;
+  };
 };
 
 export function sentTime(line: Line) {
@@ -162,17 +168,19 @@ export const FOLLOW_UP = {
 };
 
 export function followUpReceipts(lines: Line[], live: FollowUp[] = []) {
-  const delivery = new Map(live.map((f) => [f.line, f.delivery]));
+  const delivery = new Map(live.filter((f) => f.at === undefined).map((f) => [f.line, f.delivery]));
   const decisions = new Map<string, string[]>();
   let start = 0;
   for (const [i, line] of lines.entries()) {
     if (line.role !== 'uuli') continue;
     const trail = line.trail;
-    for (const f of trail?.followUps ?? []) delivery.set(f.line, f.delivery);
+    for (const f of trail?.followUps ?? [])
+      if (f.at === undefined) delivery.set(f.line, f.delivery);
     // Old answers saved only text. Leave ambiguous receipts in their original place.
     if (!trail?.followUps && trail?.decisions?.length) {
       const isReceipt = (text: string) => text === FOLLOW_UP.sent || text === FOLLOW_UP.unknown;
-      const old = trail.decisions.filter(isReceipt);
+      const legacy = trail.decisions.filter((d) => typeof d === 'string');
+      const old = legacy.filter(isReceipt);
       if (old.length) {
         const sent = lines
           .slice(start, i)
@@ -183,7 +191,7 @@ export function followUpReceipts(lines: Line[], live: FollowUp[] = []) {
           );
           decisions.set(
             line.id,
-            trail.decisions.filter((text) => !isReceipt(text))
+            legacy.filter((text) => !isReceipt(text))
           );
         }
       }
@@ -209,7 +217,7 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
       id,
       role: 'uuli',
       text: post.text,
-      post: { line: owner, update, provider: post.provider, at: post.at },
+      post: { line: owner, update, provider: post.provider, at: post.at, seq: post.seq },
       trail: {
         steps: [],
         ms: 0,

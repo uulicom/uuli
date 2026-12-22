@@ -394,6 +394,7 @@ export async function finishDeletedChats(ids: readonly string[]) {
 }
 
 /** Only this answer's work, including changes made before it restarted. */
+export const cardActionTime = (id: string) => live.get(id)?.progress?.stamp() ?? { at: Date.now() };
 export const liveFileSets = (id: string) => live.get(id)?.progress?.fileSets() ?? [];
 
 /** A single lightweight snapshot for the sidebar, without any answer or tool contents. */
