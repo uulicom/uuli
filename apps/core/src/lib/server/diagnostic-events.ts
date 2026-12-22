@@ -96,6 +96,9 @@ export const events = {
     scope: z.enum(['chat', 'always']),
     outcome: z.enum(['saved', 'revoked', 'missed'])
   }),
+  'chat.move': z.strictObject({
+    outcome: z.enum(['moved', 'active', 'separate-worker', 'missing-folder'])
+  }),
   'chat.worktreeOpen': z.strictObject({ outcome: z.enum(['opened', 'failed', 'stale']) }),
   'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),

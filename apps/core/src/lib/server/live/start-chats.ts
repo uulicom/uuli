@@ -39,11 +39,18 @@ async function destination(parent: string, turn: LiveTurn) {
   ).rows[0];
   if (!source) return;
   const target = await chatTarget(parent);
-  if (!target || !sameProfile(turn.agent, target.agent)) return;
+  if (!target) return;
+  if (turn.guest) {
+    // A different provider can propose work. The saved parent profile still owns dispatch.
+    if (idOf(target.agent) !== turn.guest.parentProfile || source.context?.startsWith('handoff:'))
+      return;
+    await turn.guest.check();
+  } else if (!sameProfile(turn.agent, target.agent)) return;
   const choice = (await mem.getSetting<ChatChoice>(chatChoiceKey(parent))) ?? {
     profile: idOf(target.agent)
   };
   const hidden = (await markedPrivate([source])).has(parent);
+  if (turn.guest && hidden) return;
   const session = sessionOf(parent);
   const path =
     session?.worktree?.source ??
@@ -88,7 +95,8 @@ async function startOne(
   signal: AbortSignal,
   batch: string,
   specialist?: AgentDefinition,
-  gate?: 'pause' | 'auto'
+  gate?: 'pause' | 'auto',
+  shared?: import('../workflows/store.ts').Handoff['shared']
 ) {
   const mem = await memory();
   const child = await createChat(
@@ -155,6 +163,8 @@ async function startOne(
           parent,
           handoff: {
             choice: selected,
+            shared,
+            preview: task.preview && (!!(developer && developer.isolated) || choice.worktrees),
             parentProfile: where.choice.profile,
             path: project?.path,
             folderProject: where.folderProject,
@@ -259,6 +269,24 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   const where = await destination(parent, turn);
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
+  if (tasks.some((t) => t.chain && (t.preview || t.sourceTask)))
+    return said(
+      'Use one specialist task without a chain to continue a checkout or start a preview.'
+    );
+  let shared: import('../workflows/store.ts').Handoff['shared'];
+  if (tasks.some((t) => t.sourceTask)) {
+    const task = tasks[0].sourceTask;
+    if (tasks.length !== 1 || !task || !where.developer?.isolated || !where.project || where.hidden)
+      return said('Continuing a checkout needs one task in an isolated Developer Mode project.');
+    const { shareableCheckout } = await import('../workflows/handoff.ts');
+    const tree = await shareableCheckout(parent, task, where.project.path);
+    if (!tree || hasToken(tree.branch))
+      return said(
+        'That task has no available completed checkout here. Check handoff_status before proposing work.'
+      );
+    shared = { task, folder: tree.folder, branch: tree.branch };
+    tasks = [{ ...tasks[0], sharedBranch: tree.branch }];
+  }
   const { profiles, agents } = await availableAgents(where.folder);
   if (tasks.some((t) => t.chain)) {
     if (
@@ -364,6 +392,8 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     record('chat.handoff', { outcome: 'declined' });
     return said('No chats started. The request was declined or expired.');
   }
+  if (shared && !choice.developer)
+    return said('The approved worktree is required. No work started.');
   const batchId = randomUUID();
   const started: number[] = [];
   const queued: number[] = [];
@@ -423,7 +453,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     if (key && (!specialist || instructions === undefined)) break;
     const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief].filter(Boolean).join('\n\n');
     if (hasToken(brief)) break;
-    const reviewed = { title: tasks[i].title, brief };
+    const reviewed = { title: tasks[i].title, brief, preview: tasks[i].preview };
     const status = await startOne(
       parent,
       where,
@@ -432,7 +462,8 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
       turn.signal,
       batchId,
       specialist,
-      choice.gates?.[i]
+      choice.gates?.[i],
+      shared
     ).catch(() => false);
     if (status === 'queued') queued.push(i + 1);
     else if (status) started.push(i + 1);

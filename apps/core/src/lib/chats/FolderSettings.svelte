@@ -260,11 +260,15 @@
             ...(useMode && mode ? { mode } : {}),
             ...(useModel && model ? { override: { model, effort: useEffort ? effort : '' } } : {})
           };
-        if (!(await moveChats(ids, folder.id, apply ? selected : undefined))) {
-          failure =
-            'Couldn’t move. Wait for any answers to finish and check the folder settings, or move without changes.';
+        if (
+          !(await moveChats(
+            ids,
+            folder.id,
+            apply ? selected : undefined,
+            (message) => (failure = message)
+          ))
+        )
           return;
-        }
         done?.();
       } else {
         const next: FolderDefaults = {};

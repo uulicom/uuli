@@ -961,6 +961,84 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
   const LIVE_ACCESS = { liveReads: true } as const;
   const { openTurn, openTurns } = await_turn;
 
+  test('joined guests use only the turn server even when the login allows its own setup', async () => {
+    const access = {
+      ...LIVE_ACCESS,
+      aiReadsText: true,
+      agentOwnSetup: true,
+      sources: {},
+      folders: []
+    };
+    await setAccess(access);
+    const profileDir = join(home, '.grok-guest');
+    mkdirSync(profileDir);
+    writeFileSync(
+      join(profileDir, 'auth.json'),
+      JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+    );
+    const agents: AgentChoice[] = [
+      claudeWithServers(),
+      login('codex', { 'config.toml': '[mcp_servers.cal]\ncommand = "true"\n' }),
+      { cli: 'grok', profileDir },
+      login('agy')
+    ];
+    const fake = install((run) => {
+      const { args, cli } = run;
+      if (args[0] === '--version') return { stdout: 'grok 1.0.77 (build)' };
+      assert.ok(!run.driver && !run.native && !run.ownSetup);
+      if (cli === 'claude') {
+        assert.deepEqual(Object.keys(seeFile(run).body.mcpServers), ['uuli-local']);
+        assert.ok(holds(args, [...CLAUDE_NO_USER_SETTINGS]));
+        assert.ok(holds(args, ['--tools', '']));
+        assert.equal(after1(args, '--system-prompt'), 'You sort.');
+        assert.equal(run.env?.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+      } else if (cli === 'codex') {
+        assert.ok(holds(args, ['--sandbox', 'read-only']));
+        assert.ok(holds(args, CODEX_BUILTINS_OFF));
+        for (const feature of ['apps', 'multi_agent', 'goals', 'hooks', 'plugins'])
+          assert.ok(holds(args, ['--disable', feature]));
+        assert.ok(holds(args, ['-c', 'agents.enabled=false']));
+        assert.match(after1(args, '-c')!, /"cal"=\{enabled=false\}/);
+        assert.equal(run.input, 'You sort.\n\nSort this.');
+      } else if (cli === 'grok') {
+        assert.ok(holds(args, ['--sandbox', 'uuli']));
+        assert.ok(holds(args, ['--tools', 'todo_write']));
+        assert.ok(args.includes('--no-subagents') && args.includes('--disable-web-search'));
+        assert.ok(holds(args, ['--allow', 'MCPTool(uuli-local__*)']));
+      } else {
+        assert.equal(cli, 'agy');
+        assert.ok(args.includes('--sandbox') && !args.includes('--dangerously-skip-permissions'));
+        const settings = JSON.parse(readFileSync(after1(args, '--settings')!, 'utf8'));
+        assert.deepEqual(settings.permissions.allow, ['mcp(uuli-local/*)']);
+        assert.ok(settings.permissions.deny.includes('read_file(*)'));
+        return {
+          stdout: JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } })
+        };
+      }
+      return { text: 'ok' };
+    });
+    const guest = (agent: AgentChoice) => {
+      const live = openTurn({ agent, access, mode: 'plan', firstLine: 1, now: new Date() })!;
+      live.guest = { id: 'scout', parentProfile: 'main', check: async () => access };
+      return live;
+    };
+    for (const agent of agents) {
+      const live = guest(agent);
+      const result = await callAi({ ...(await ask('chat')), agent, tools: false, live });
+      assert.equal(result.ok && result.value, 'ok', agent.cli);
+      assert.equal(live.closed, true);
+    }
+    const count = fake.all.length;
+    for (const extra of [{ tools: true }, ASKS]) {
+      const agent = agents[0],
+        live = guest(agent);
+      const blocked = await callAi({ ...(await ask('chat')), agent, live, ...extra });
+      assert.equal(blocked.ok, false);
+      assert.equal(live.closed, true);
+    }
+    assert.equal(fake.all.length, count);
+  });
+
   test("a Claude chat gets only Uuli's own server: its token in a 0600 file, never in argv, and no connector", async () => {
     await setAccess(LIVE_ACCESS);
     let seen: SeenFile | undefined;

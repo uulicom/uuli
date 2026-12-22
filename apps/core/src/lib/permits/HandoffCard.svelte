@@ -153,6 +153,14 @@
           <details class="min-w-0 flex-1">
             <summary class="cursor-pointer font-semibold wrap-anywhere">
               {task.title}
+              {#if task.sharedBranch}<span class="block text-small">
+                  Continue on {task.sharedBranch}, including local changes
+                </span>{/if}
+              {#if task.preview}<span class="block text-small">
+                  {(developer && batch.developer === 'isolated') || worktrees
+                    ? 'Start a managed preview'
+                    : 'Preview needs an isolated worktree'}
+                </span>{/if}
               <span class="block text-small">
                 {#if task.chain}{summary(chains[i])}{:else}
                   {chosen && target && overrides[i]
@@ -251,7 +259,7 @@
           class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
           type="checkbox"
           checked={developer}
-          disabled={ordered && !batch.base}
+          disabled={(ordered && !batch.base) || !!batch.tasks[0].sharedBranch}
           onchange={(event) => {
             developer = event.currentTarget.checked;
             worktrees = commands = autoSave = false;
@@ -262,9 +270,11 @@
         />
         <span>
           Approve the selected briefs with this folder’s Developer Mode.
-          {batch.developer === 'isolated'
-            ? 'Each chat can run commands and edit its own worktree.'
-            : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
+          {batch.tasks[0].sharedBranch
+            ? 'The agent can edit the selected worktree.'
+            : batch.developer === 'isolated'
+              ? 'Each chat can run commands and edit its own worktree.'
+              : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
           {#if developer && selected.some((i) => chains[i].some((s) => s.mode === 'auto') || stageModes[i] === 'auto')}
             Auto lets your provider make changes without asking.
           {/if}

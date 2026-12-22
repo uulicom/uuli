@@ -506,6 +506,61 @@ test(
         assert.equal(calls, 12);
       });
       await t.test(
+        'a reviewed preview can continue only a finished checkout in this chat',
+        async () => {
+          const { shareableCheckout } = await import('#lib/server/workflows/handoff.ts');
+          const row = (
+            await mem.db.query<{ id: string; child_chat_id: string }>(
+              "select t.id,t.child_chat_id from workflow_tasks t join workflow_runs r on r.id=t.run_id where r.parent_chat_id=$1 and t.status='completed' and t.workspace ? 'checkout' order by t.started_at limit 1",
+              [id]
+            )
+          ).rows[0];
+          assert.ok(row);
+          const tree = sessionOf(row.child_chat_id)!.worktree!;
+          assert.equal(await shareableCheckout('another', row.id, repo), undefined);
+          assert.equal(await shareableCheckout(id, row.id, home), undefined);
+          assert.equal((await shareableCheckout(id, row.id, repo))?.folder, tree.folder);
+          let instructions = '';
+          useCliRunner(
+            fakeCli((run) => {
+              if (workflowUsage.getStore()?.taskId)
+                instructions = JSON.stringify([run.input, run.args, run.chatInput?.system]);
+              return { text: 'Ready.' };
+            }).runner
+          );
+          turn.canStartChats = true;
+          const launch = startChats(turn, [
+            {
+              title: 'Review orchard',
+              brief: 'Prepare the orchard preview.',
+              agentId: 'builtin-builder',
+              sourceTask: row.id,
+              preview: true
+            }
+          ]);
+          await until(() => permitAsks().some((a) => !!a.chats));
+          const card = permitAsks().find((a) => a.chats)!;
+          assert.equal(card.chats!.tasks[0].sharedBranch, tree.branch);
+          assert.equal(card.chats!.tasks[0].preview, true);
+          assert.equal(instructions, '');
+          assert.ok(
+            answerPermit(card.id, card.code, true, undefined, undefined, {
+              ...choice,
+              selected: [0],
+              developer: true,
+              specialists: ['builtin-builder'],
+              modes: ['auto']
+            })
+          );
+          assert.match(JSON.stringify(await launch), /Started 1 of 1/);
+          await until(() => !!instructions);
+          const next = (await listChats()).find((c) => c.title === 'Review orchard')!;
+          assert.equal(sessionOf(next.id)?.worktree?.folder, tree.folder);
+          assert.match(instructions, /Use dev_server start/);
+          assert.doesNotMatch(instructions, /Inspect existing previews only/);
+        }
+      );
+      await t.test(
         'a Plan parent can propose a named Developer Mode worker, and declining runs only the parent',
         async () => {
           const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');

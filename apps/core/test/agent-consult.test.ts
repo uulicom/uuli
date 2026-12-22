@@ -309,3 +309,118 @@ test('stream acknowledges the message and identifies the finished guest without 
   ]);
   assert.doesNotMatch(fake.runs.at(-1)!.input, /Green map|Map legend/);
 });
+
+test('a joined builder sees project evidence and can only propose work for review', async () => {
+  const { createFolder } = await import('#lib/server/chat-folders.ts');
+  const { handleLocalMcp } = await import('#lib/server/live/server.ts');
+  const { permitAsks, answerPermit } = await import('#lib/server/ai/permits.ts');
+  const folder = (await createFolder('Studio'))!.id;
+  mkdirSync(join(home, 'studio'));
+  writeFileSync(join(home, 'studio', 'index.ts'), 'const painting = "kingfisher";');
+  const enabled = { ...access, liveReads: true, liveWrites: true };
+  await mem.setSetting('access', enabled);
+  await mem.setSetting('folder-defaults:' + folder, { project: '~/studio' });
+  await mem.db.query(
+    `insert into chats(id,folder_id,context,title) values ('gallery',$1,'agent:builtin-pm','Gallery'),('art',$1,'handoff:gallery','Review')`,
+    [folder]
+  );
+  await mem.db.query(
+    `insert into workflow_runs(id,parent_chat_id,folder_id,title,status,stages)
+    values ('gallery-run','gallery',$1,'Artwork','waiting_gate','[{"id":"stage","name":"Review"}]')`,
+    [folder]
+  );
+  await mem.db
+    .exec(`insert into workflow_tasks(id,run_id,stage_id,agent_id,child_chat_id,title,brief,target,workspace,status,receipt)
+    values ('art','gallery-run','stage','scout','art','Review','private worker brief','{}','{}','completed',
+    '{"branch":"feature/art","findings":[{"severity":"blocking","summary":"Missing frame"}]}')`);
+  const team = await (
+    await GET({
+      url: new URL('http://localhost/api/agents?library&folder=' + folder)
+    } as Parameters<typeof GET>[0])
+  ).json();
+  let failure: unknown;
+  let calls = 0;
+  const runner = fakeCli(async (run) => {
+    try {
+      calls++;
+      const rpc = async (name?: string, args: object = {}, scope = 'other') => {
+        const result = await handleLocalMcp(
+          new Request('http://127.0.0.1/mcp/local?scope=' + scope, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              authorization: 'Bearer ' + run.env?.UULI_LOCAL_TOKEN,
+              'mcp-protocol-version': '2025-06-18'
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: name ? 'tools/call' : 'tools/list',
+              params: name ? { name, arguments: args } : {}
+            })
+          })
+        );
+        assert.equal(result.status, 200);
+        return result.json();
+      };
+      const names = (await rpc()).result.tools.map((t: { name: string }) => t.name).sort();
+      const reads = ['handoff_status', 'list_folder', 'read_file', 'repo_history', 'search_files'];
+      assert.deepEqual(names, calls === 1 ? [...reads, 'handoff_work'].sort() : reads);
+      assert.equal((await rpc(undefined, {}, 'lookups')).result?.tools?.length ?? 0, 0);
+      assert.match(run.input, /Missing frame/);
+      assert.doesNotMatch(run.input, /private worker brief/);
+      assert.match(JSON.stringify(await rpc('read_file', { path: 'index.ts' })), /kingfisher/);
+      assert.match(JSON.stringify(await rpc('handoff_status')), /feature\/art/);
+      const denied = await rpc('run_command', { command: 'echo unexpected' });
+      assert.ok(denied.error || denied.result?.isError, JSON.stringify(denied));
+      if (calls === 1) {
+        const proposal = rpc('handoff_work', {
+          tasks: [{ title: 'Frame', brief: 'Add the frame.' }]
+        });
+        for (let i = 0; i < 150 && !permitAsks().length; i++)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        const card = permitAsks()[0];
+        assert.ok(card?.chats);
+        assert.equal(card.chats.tasks[0].agentId, 'builtin-builder');
+        assert.ok(answerPermit(card.id, card.code, false));
+        assert.match(JSON.stringify(await proposal), /declined/);
+      } else {
+        await mem.setSetting('access', access);
+        assert.doesNotMatch(
+          JSON.stringify(await rpc('read_file', { path: 'index.ts' })),
+          /kingfisher/
+        );
+      }
+    } catch (e) {
+      failure = e;
+    }
+    return { text: 'Done reviewing.' };
+  });
+  useCliRunner(runner.runner);
+  try {
+    const base = { folder, revision: team.teamRevision, brief: 'Please fix the frame.' };
+    await consult(
+      'gallery',
+      { ...base, action: 'mention', after: null, recipients: ['builtin-builder'] },
+      new AbortController().signal
+    );
+    if (failure) throw failure;
+    const answer = (await getChat('gallery'))!.messages.at(-1)!;
+    assert.equal(answer.text, 'Done reviewing.');
+    await consult(
+      'gallery',
+      { ...base, action: 'invite', to: 'builtin-reviewer', after: answer.id },
+      new AbortController().signal
+    );
+    if (failure) throw failure;
+    assert.equal(calls, 2);
+    assert.deepEqual(
+      (await listChats()).filter((c) => c.context === 'handoff:gallery').map((c) => c.id),
+      ['art']
+    );
+  } finally {
+    await mem.setSetting('access', access);
+    useCliRunner(fake.runner);
+  }
+});

@@ -2644,7 +2644,7 @@
                   if (room) room.selected = a.id;
                 }}
               />
-              {#if guest}{AI_NAME[guest.target.cli]} · Text only{/if}
+              {#if guest}{AI_NAME[guest.target.cli]} · Guest{/if}
             </div>
           {/if}
           {#if (guest || addressed.length) && !discussion.busy}

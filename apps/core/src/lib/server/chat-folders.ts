@@ -21,7 +21,9 @@ import { sessionOf, setPreset, revokeMoved, revokeInherited } from './live/sessi
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import { finishDeletedChats } from './chats.ts';
+import { finishDeletedChats, waiting } from './chats.ts';
+import { ACTIVE_MOVE, hasSeparateWorker, WORKER_MOVE } from '../chats/chat-move.ts';
+import { record } from './diagnostics.ts';
 
 export interface ChatFolder {
   id: string;
@@ -218,6 +220,7 @@ export async function moveChats(
   const selected = apply === undefined ? undefined : await checkDefaults(apply);
   if (selected && !folder) error(400);
   const changes = new Map<string, ChatChoice | null>();
+  const relocated: string[] = [];
   const count = await db.transaction(async (tx) => {
     if (folder !== null) {
       const f = await tx.query<{ matches: boolean }>(
@@ -234,12 +237,52 @@ export async function moveChats(
       if (selected && !f.rows[0].matches) error(409, 'The folder settings changed.');
     }
     if (!list.length) return 0;
-    const r = await tx.query<{ id: string }>(
-      `update chats set folder_id = $2, archived_at = null where id = any($1::text[]) returning id`,
-      [list, folder]
+    // Lock parents before looking for workers. A launch checks the same rows before attaching.
+    const { rows } = await tx.query<{ id: string; context: string | null }>(
+      'select id,context from chats where id=any($1::text[]) order by id for update',
+      [list]
+    );
+    if (hasSeparateWorker(rows)) {
+      record('chat.move', { outcome: 'separate-worker' });
+      error(409, WORKER_MOVE);
+    }
+    const moved = rows.map((c) => c.id);
+    const family = await tx.query<{ id: string; context: string | null }>(
+      `with recursive family(id) as (
+         select id from chats where id=any($1::text[])
+         union
+         select c.id from chats c join family f on c.context='handoff:'||f.id
+       )
+       select id,context from chats where id in (select id from family)
+         and folder_id is distinct from $2 order by id for update`,
+      [moved, folder]
+    );
+    relocated.push(...family.rows.map((c) => c.id));
+    if (relocated.length) {
+      const active = await tx.query(
+        `select 1 from workflow_runs where parent_chat_id=any($1::text[])
+           and status not in ('completed','failed','cancelled') limit 1`,
+        [relocated]
+      );
+      if (
+        active.rows.length ||
+        family.rows.some((c) => c.context?.startsWith('handoff:') && waiting(c.id).thinking)
+      ) {
+        record('chat.move', { outcome: 'active' });
+        error(409, ACTIVE_MOVE);
+      }
+      await tx.query('update workflow_runs set folder_id=$2 where parent_chat_id=any($1::text[])', [
+        relocated,
+        folder
+      ]);
+      await tx.query('update chats set folder_id=$2 where id=any($1::text[])', [relocated, folder]);
+    }
+    // Only explicitly selected chats leave the archive or adopt new folder settings.
+    await tx.query(
+      'update chats set archived_at=null where id=any($1::text[]) and archived_at is not null',
+      [moved]
     );
     if (selected) {
-      const moved = r.rows.map((c) => c.id);
       if (selected.choice) {
         const old = await tx.query<{ id: string; choice: ChatChoice | null }>(
           "select id, value as choice from unnest($1::text[]) as ids(id) left join settings on key='chat-model:' || id",
@@ -251,9 +294,11 @@ export async function moveChats(
       }
       await tx.query(APPLY_DEFAULTS, [moved, JSON.stringify(chatDefaults(selected))]);
     }
-    return r.rows.length;
+    return new Set([...moved, ...relocated]).size;
   });
-  if (count) revokeMoved(list);
+  if (count && (selected || relocated.length))
+    revokeMoved(selected ? [...list, ...relocated] : relocated);
+  record('chat.move', { outcome: count === null ? 'missing-folder' : 'moved' });
   // A folder move never grants permissions to an already open checkout.
   const next = selected?.choice;
   for (const id of changes.keys()) {

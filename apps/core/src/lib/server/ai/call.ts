@@ -379,7 +379,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const capabilities = providers[req.agent.cli];
   if (
     (!capabilities.isLocal && (access?.privateMode || typeof access?.aiReadsText !== 'boolean')) ||
-    (req.schema && !capabilities.supportsStructuredOutput)
+    (req.schema && !capabilities.supportsStructuredOutput) ||
+    (req.live?.guest &&
+      (req.live.mode !== 'plan' || req.permit || req.tools || req.live.native || req.live.write))
   ) {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
@@ -579,9 +581,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     // The only place this rule is added: a scratch copy runs on the developer's login.
     borrowed && (!asked.preview || isLiveScratchCopy()) ? notTheirLoginRule(await ownName()) : ''
   ];
-  // Trusted Markdown turns already carry a compact, sealed developer instruction.
+  // Guests and trusted Markdown turns already carry their own sealed instructions.
   // Keep diagnostic component sizes aligned with the text actually sent.
   if (
+    live?.guest ||
     (live?.native?.trusted && !asked.schema) ||
     (asked.purpose === 'chat' &&
       live?.localCoding &&
@@ -589,10 +592,14 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   )
     segments.fill('', 1);
   // Both compact Developer Mode and standard native turns need the same preview workflow.
-  const workerTurn = live?.chat && (await import('../workflows/active.ts')).workers.get(live.chat);
+  const activity = live?.chat ? await import('../workflows/active.ts') : undefined;
+  const workerTurn = live?.chat && activity?.workers.get(live.chat);
   if (workerTurn) {
     segments.push(
-      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. For any pause, put the exact decision you need in guidance and give a reason and recommendation in summary. The user may only see this card. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge, fetch or launch servers. Inspect existing previews only.' +
+      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. For any pause, put the exact decision you need in guidance and give a reason and recommendation in summary. The user may only see this card. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge or fetch.' +
+        (activity?.previewWorker(workerTurn)
+          ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Never launch a shell server.'
+          : ' Never launch servers. Inspect existing previews only.') +
         (workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate'
           ? ' Use propose_stage_complete to submit a specification for user approval.'
           : '')
@@ -1342,7 +1349,7 @@ async function send<T>(
       req.agent.cli === 'lmstudio' ||
       req.preview
         ? []
-        : search
+        : search || req.live?.guest
           ? req.agent.cli === 'claude'
             ? claudeNoUserSettings(req.agent, cwd)
             : ['--disable', 'hooks', '--disable', 'plugins']
@@ -1420,6 +1427,7 @@ async function send<T>(
           search,
           live,
           mode: req.live?.mode,
+          guest: !!req.live?.guest,
           bindInput: req.bindInput,
           native,
           schema,
@@ -1760,6 +1768,18 @@ async function send<T>(
               ...CODEX_BUILTINS_OFF,
               ...CODEX_MEMORY_OFF,
               ...toolArgs(agent, tools, cwd, live),
+              ...(req.live?.guest
+                ? [
+                    '--disable',
+                    'apps',
+                    '--disable',
+                    'multi_agent',
+                    '-c',
+                    'agents.enabled=false',
+                    '--disable',
+                    'goals'
+                  ]
+                : []),
               ...own,
               ...reasoning,
               ...(req.model ? ['-m', req.model] : []),

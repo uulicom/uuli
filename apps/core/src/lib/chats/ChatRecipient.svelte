@@ -79,6 +79,7 @@
             class="mt-1 border-t border-border-subtle px-2 pt-2 pb-1 text-caption text-content-secondary"
           >
             Guests receive your message and can search this chat for up to three short excerpts.
+            With live reads on, they can check run results and read project files.
           </p>
         </Select.Viewport>
       </Select.Content>

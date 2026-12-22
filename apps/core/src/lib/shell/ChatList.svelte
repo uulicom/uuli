@@ -7,6 +7,7 @@
     type Layout,
     type Order
   } from '#lib/chats/chat-order.ts';
+  import { hasSeparateWorker, WORKER_MOVE } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
@@ -50,6 +51,7 @@
   import { hasChatActivity } from '#lib/chats/thread.ts';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import type { ChatChoice } from '#lib/chats/models.ts';
+  import FolderPicker from './FolderPicker.svelte';
   import NewChatMenu from './NewChatMenu.svelte';
   import { chatFaces, type SidebarFace } from './chat-agents.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
@@ -190,6 +192,7 @@
         !c.archived_at &&
         (hasChatActivity(chats, c) ||
           runsByParent(c.id).length ||
+          runForChat(c.id) ||
           unfinished('chat:' + c.id).entry ||
           page.url.pathname === `/chats/${c.id}`)
     )
@@ -341,6 +344,10 @@
       [row.kind]: placeAt(all[row.kind], row.id, target, after)
     });
   }
+  function canFile(row: SortRow) {
+    const chat = chats.list.find((c) => c.id === row.id);
+    return chat && !chat.context?.startsWith('handoff:');
+  }
   function sequence(node: HTMLElement, row: SortRow) {
     function start(e: DragEvent) {
       if (!canArrange || !e.dataTransfer) {
@@ -359,6 +366,7 @@
       const src = dragging;
       if (!src || !canArrange || src.id === row.id) return;
       const inside = src.kind === 'chats' && row.kind === 'folders' && src.parent !== row.id;
+      if (inside && !canFile(src)) return;
       if (!inside && (src.kind !== row.kind || (src.parent ?? null) !== (row.parent ?? null)))
         return;
       e.preventDefault();
@@ -378,7 +386,7 @@
       dragging = undefined;
       if (at === 'inside') {
         const f = folders.list.find((f) => f.id === row.id);
-        if (f && src.kind === 'chats') void review(f, [src.id]);
+        if (f && src.kind === 'chats' && canFile(src)) void review(f, [src.id]);
       } else if (src.kind === row.kind && (src.parent ?? null) === (row.parent ?? null))
         position(src, row.id, at === 'after');
     }
@@ -484,6 +492,7 @@
   });
 
   const chosen = $derived(chats.list.filter((c) => picked.has(c.id)));
+  const separateWorker = $derived(hasSeparateWorker(chosen));
   const chosenFolders = $derived(folders.list.filter((f) => pickedFolders.has(f.id)));
   let choosing = $state(false);
   const selecting = $derived(choosing || chosen.length > 0 || chosenFolders.length > 0);
@@ -496,7 +505,8 @@
     chats.list.length >= TOOLS_FROM || folders.list.length > 0 || searching || selecting
   );
   const allArchived = $derived(chosen.length > 0 && chosen.every((c) => c.archived_at));
-  const allOn = $derived(shown.length > 0 && shown.every((c) => picked.has(c.id)));
+  const allPicked = (rows: ChatRow[]) => rows.length > 0 && rows.every((c) => picked.has(c.id));
+  const allOn = $derived(allPicked(shown));
   const foldersWord = (n: number) => `${n} ${n === 1 ? 'folder' : 'folders'}`;
   const said = $derived(
     [
@@ -526,9 +536,12 @@
       for (const c of rows) picked.add(c.id);
     }
   }
-  function toggleAll() {
-    if (allOn) for (const c of shown) picked.delete(c.id);
-    else for (const c of shown) picked.add(c.id);
+  function toggleAll(rows: ChatRow[]) {
+    const all = allPicked(rows);
+    for (const c of rows) {
+      if (all) picked.delete(c.id);
+      else picked.add(c.id);
+    }
   }
   function clear() {
     choosing = false;
@@ -542,12 +555,12 @@
     id: string;
     text: string;
     chat?: boolean;
-    then?: string[];
+    then?: (folder: ChatFolder) => void;
     parent?: string;
   } | null>(null);
   const canArrange = $derived(!searching && !filter && !selecting && !naming);
   let list = $state<HTMLElement | undefined>();
-  function newFolder(then?: string[], parent?: string) {
+  function newFolder(parent?: string, then?: (folder: ChatFolder) => void) {
     if (parent) {
       searching = false;
       query = '';
@@ -565,10 +578,7 @@
     if (n.chat) return void renameChat(n.id, name);
     if (n.id !== 'new') return void renameFolder(n.id, name);
     const f = await createFolder(name, n.parent);
-    if (f && n.then?.length) {
-      await moveChats(n.then, f.id);
-      clear();
-    }
+    if (f) n.then?.(f);
   }
   function nameKey(e: KeyboardEvent) {
     if (e.isComposing) return;
@@ -612,6 +622,7 @@
         label: string;
         icon?: IconName;
         danger?: boolean;
+        picker?: boolean;
         on?: boolean;
         run: () => unknown;
       };
@@ -665,28 +676,37 @@
     const path = tree.find((x) => x.f.id === folder.id)?.path;
     settings = { folder: { ...folder, name: path ?? folder.name }, defaults, ids, done: finish };
   }
-  const moveItems = (ids: string[], at: string | null | undefined, done: () => void): Item[] => [
-    { head: 'Move to' },
-    ...tree.map(({ f, path }): Item => ({
-      label: path,
-      icon: 'folder',
-      on: at === f.id,
-      run: () => review(f, ids, done)
-    })),
-    { label: 'New folder…', icon: 'folder-plus', run: () => newFolder(ids) },
-    ...(at !== null
-      ? [
-          {
-            label: 'No folder',
-            icon: 'x',
-            run: async () => {
-              await moveChats(ids, null);
-              done();
-            }
-          } satisfies Item
-        ]
-      : [])
-  ];
+  const picker = $derived.by(() => {
+    const m = menu;
+    if (m?.kind !== 'move' && m?.kind !== 'parent') return;
+    if (m.kind === 'parent') {
+      const folder = folders.list.find((f) => f.id === m.id);
+      if (!folder) return;
+      return {
+        moving: folder.id,
+        current: folder.parent_id,
+        async move(destination: ChatFolder | null) {
+          const parent = destination?.id ?? null;
+          if (parent === folder.parent_id || !(await moveFolder(folder.id, parent))) return;
+          searching = false;
+          query = '';
+          filter = undefined;
+          if (parent) revealFolder(parent);
+        }
+      };
+    }
+    const rows = m.id ? chats.list.filter((c) => c.id === m.id) : chosen;
+    const ids = rows.map((c) => c.id);
+    const first = rows[0]?.folder_id ?? null;
+    const done = m.id ? undefined : clear;
+    return {
+      current: rows.every((c) => (c.folder_id ?? null) === first) ? first : undefined,
+      async move(destination: ChatFolder | null) {
+        if (destination) await review(destination, ids, done);
+        else if (await moveChats(ids, null)) done?.();
+      }
+    };
+  });
   const items = $derived.by<Item[]>(() => {
     const m = menu;
     if (!m) return [];
@@ -708,57 +728,20 @@
           label: 'Compact rows',
           on: layout.compact,
           run: () => saveLayout({ ...layout, compact: true })
-        },
-        { head: '' },
-        {
-          label: 'Select chats',
-          icon: 'check',
-          run: () => {
-            choosing = true;
-          }
         }
       ];
-    if (m.kind === 'move')
-      return moveItems(
-        chosen.map((c) => c.id),
-        chosen.some((c) => c.folder_id) ? undefined : null,
-        clear
-      );
-    if (m.kind === 'parent') {
-      const folder = folders.list.find((f) => f.id === m.id);
-      if (!folder) return [];
-      const move = async (parent: string | null) => {
-        if (await moveFolder(folder.id, parent)) {
-          searching = false;
-          query = '';
-          filter = undefined;
-          if (parent) revealFolder(parent);
-        }
-      };
-      return [
-        { head: 'Move folder to' },
-        { label: 'Top level', icon: 'folder', on: !folder.parent_id, run: () => move(null) },
-        ...tree
-          .filter(({ f, ancestors }) => f.id !== folder.id && !ancestors.includes(folder.id))
-          .map(({ f, path }): Item => ({
-            label: path,
-            icon: 'folder',
-            on: folder.parent_id === f.id,
-            run: () => move(f.id)
-          }))
-      ];
-    }
     if (m.kind === 'folder') {
       const f = folders.list.find((x) => x.id === m.id);
       if (!f) return [];
       return [
         ...steps({ kind: 'folders', id: f.id, parent: f.parent_id }),
         { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
-        { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(undefined, f.id) },
+        { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
         {
           label: 'Move folder…',
+          picker: true,
           icon: 'folder',
           run: () => {
             menu = { ...m, kind: 'parent' };
@@ -784,7 +767,18 @@
       c.archived_at
         ? { label: 'Bring back', icon: 'undo', run: () => unarchiveChats([c.id]) }
         : { label: 'Archive', icon: 'archive', run: () => archiveChats([c.id]) },
-      ...moveItems([c.id], c.archived_at ? undefined : (c.folder_id ?? null), () => {}),
+      ...(c.context?.startsWith('handoff:')
+        ? []
+        : [
+            {
+              label: 'Move to…',
+              icon: 'folder',
+              picker: true,
+              run: () => {
+                menu = { ...m, kind: 'move' };
+              }
+            } satisfies Item
+          ]),
       { head: '' },
       // A private chat shows "Private chat, <day>" in lists; its title only inside it.
       c.private
@@ -800,14 +794,36 @@
   });
   /** Keeps the menu on screen, and starts the keyboard on its first line. */
   function place(node: HTMLElement) {
-    const r = node.getBoundingClientRect();
-    if (r.right > window.innerWidth - 8 || r.left < 8)
-      node.style.insetInlineStart = Math.max(8, window.innerWidth - r.width - 8) + 'px';
-    const over = r.bottom - (window.innerHeight - 8);
-    if (over > 0) node.style.insetBlockStart = `${Math.max(8, r.top - over)}px`;
-    node.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (!menu) return;
+    const { start, top } = menu;
+    function clamp() {
+      const maxStart = window.innerWidth - node.offsetWidth - 8;
+      const maxTop = window.innerHeight - node.offsetHeight - 8;
+      node.style.insetInlineStart = Math.max(8, Math.min(start, maxStart)) + 'px';
+      node.style.insetBlockStart = Math.max(8, Math.min(top, node.offsetTop, maxTop)) + 'px';
+    }
+    clamp();
+    node.querySelector<HTMLElement>('input, [role="menuitem"]')?.focus();
+    const observer = new ResizeObserver(clamp);
+    observer.observe(node);
+    window.addEventListener('resize', clamp);
+    return {
+      destroy() {
+        observer.disconnect();
+        window.removeEventListener('resize', clamp);
+      }
+    };
   }
   function menuKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+      return;
+    }
+    if (e.key === 'Tab') return closeMenu(false);
+    if (picker) return;
     const rows = [
       ...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="menuitem"]')
     ];
@@ -815,14 +831,13 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       rows[(at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length]?.focus();
+    } else if (e.key === 'ArrowRight' && rows[at]?.getAttribute('aria-haspopup') === 'dialog') {
+      e.preventDefault();
+      rows[at].click();
     } else if (e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
       rows[e.key === 'Home' ? 0 : rows.length - 1]?.focus();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeMenu();
-    } else if (e.key === 'Tab') closeMenu(false);
+    }
   }
 
   // The question before a delete: exactly how many chats, and what happens to a folder's chats.
@@ -955,7 +970,7 @@
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
   {@const agents = chatFaces(c, faces)}
-  {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
+  {@const menuOpen = (menu?.kind === 'chat' || menu?.kind === 'move') && menu.id === c.id}
   {@const said =
     q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
   {#if naming?.chat && naming.id === c.id}
@@ -1100,7 +1115,7 @@
           use:indeterminate={!allOn && chosen.length > 0}
           disabled={!shown.length}
           aria-label={q ? 'Select every chat found' : 'Select all chats'}
-          onchange={toggleAll}
+          onchange={() => toggleAll(shown)}
         />
       </label>
     {/if}
@@ -1108,6 +1123,19 @@
       Chats
     </h2>
     {#if tools}
+      <button
+        type="button"
+        class="{HEAD_BUTTON} aria-pressed:bg-surface-card aria-pressed:text-accent-label"
+        aria-label="Select chats"
+        title="Select chats"
+        aria-pressed={selecting}
+        onclick={() => {
+          if (selecting) clear();
+          else choosing = true;
+        }}
+      >
+        <Icon name="list" size={16} />
+      </button>
       <button
         type="button"
         class={HEAD_BUTTON}
@@ -1254,10 +1282,11 @@
         <button
           type="button"
           class="{BAR_BUTTON} text-content-secondary hover:text-content-primary hover:bg-surface-card-hover"
-          disabled={!chosen.length}
+          disabled={!chosen.length || separateWorker}
+          title={separateWorker ? WORKER_MOVE : undefined}
           aria-label="Move to folder…"
-          aria-haspopup="menu"
-          aria-expanded={menu?.kind === 'move'}
+          aria-haspopup="dialog"
+          aria-expanded={menu?.kind === 'move' && !menu.id}
           onclick={(e) => openMenu(e, 'move')}
         >
           <span class="truncate">Move…</span>
@@ -1294,37 +1323,53 @@
       )}
       {@render row(c)}
       {#if (runs.length || children.length) && !q && !filter}
-        <details
-          open={selecting || runs.length > 0}
-          class="ms-4 border-s border-border-subtle ps-2"
-        >
-          <summary class="cursor-pointer text-caption text-content-secondary">
-            {#if runs.length}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{/if}
-            {#if children.length}{runs.length ? ' · ' : ''}{children.length}
-              {children.length === 1 ? 'worker' : 'workers'}{/if}
-          </summary>
-          <ul>
-            {#each runs as run (run.id)}
-              <li>
-                <RunStack
-                  {run}
-                  {now}
-                  selected={selectedRun === run.id}
-                  pending={!!run.child &&
-                    (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
-                />
-              </li>
-            {/each}
-            {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
-          </ul>
-        </details>
+        <div class="relative ms-4 border-s border-border-subtle ps-2">
+          {#if selecting}
+            {@const all = allPicked(children)}
+            <label class="absolute start-2.5 flex size-6 items-center justify-center">
+              <input
+                type="checkbox"
+                class={BOX}
+                checked={all}
+                use:indeterminate={!all && children.some((child) => picked.has(child.id))}
+                aria-label="Select all workers for {titleOf(c)}"
+                onchange={() => toggleAll(children)}
+              />
+            </label>
+          {/if}
+          <details open={selecting || runs.length > 0}>
+            <summary
+              class="cursor-pointer text-caption text-content-secondary"
+              class:ms-7={selecting}
+              class:leading-6={selecting}
+            >
+              {#if runs.length}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{/if}
+              {#if children.length}{runs.length ? ' · ' : ''}{children.length}
+                {children.length === 1 ? 'worker' : 'workers'}{/if}
+            </summary>
+            <ul>
+              {#each runs as run (run.id)}
+                <li>
+                  <RunStack
+                    {run}
+                    {now}
+                    selected={selectedRun === run.id}
+                    pending={!!run.child &&
+                      (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
+                  />
+                </li>
+              {/each}
+              {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
+            </ul>
+          </details>
+        </div>
       {/if}
     {/snippet}
     {#snippet folderRows(parent: string | null)}
       {#each branches.get(parent) ?? [] as { f, rows, ancestors, path } (f.id)}
         {@const open = isOpen(f.id)}
         {@const count = inside(f.id).length}
-        {@const menuOpen = menu?.kind === 'folder' && menu.id === f.id}
+        {@const menuOpen = (menu?.kind === 'folder' || menu?.kind === 'parent') && menu.id === f.id}
         <li animate:reorderFolder class:ms-4={ancestors.length > 0 && ancestors.length <= 4}>
           {#if naming?.id === f.id}
             {@render nameField(`Rename ${f.name}`)}
@@ -1457,52 +1502,72 @@
         onclick={() => closeMenu()}
       ></button>
       <div
-        role="menu"
+        role={picker ? 'dialog' : 'menu'}
         tabindex="-1"
         aria-label={menu.kind === 'sort'
           ? 'Sort chats and change layout'
-          : menu.kind === 'move'
-            ? 'Move to folder'
+          : picker
+            ? picker.moving
+              ? 'Move folder to'
+              : 'Move to folder'
             : 'More'}
-        class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[60vh] w-64 max-w-[90vw] flex-col overflow-y-auto rounded-10 border p-1"
+        class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[min(85vh,max(60vh,14rem))] w-64 max-w-[90vw] flex-col overflow-y-auto rounded-10 border p-1"
         style:inset-inline-start="{menu.start}px"
         style:inset-block-start="{menu.top}px"
         use:place
         onkeydown={menuKey}
         in:land={{ duration: 120 }}
       >
-        {#each items as it, i (i)}
-          {#if 'head' in it}
-            {#if it.head}
-              <p class="text-content-muted text-caption px-2 pt-1.5 pb-0.5 font-medium">
-                {it.head}
-              </p>
-            {:else}
-              <hr class="border-border-subtle mx-1 my-1" />
-            {/if}
-          {:else}
-            <button
-              type="button"
-              role="menuitem"
-              title={it.label}
-              class="text-small flex min-h-7.5 shrink-0 items-center gap-2 rounded-6 px-2 py-1 text-start outline-none {it.danger
-                ? 'text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface focus-visible:text-status-danger-label focus-visible:bg-status-danger-surface'
-                : 'text-content-secondary hover:text-content-primary hover:bg-surface-card-hover focus-visible:text-content-primary focus-visible:bg-surface-card-hover'}"
-              onclick={() => {
-                closeMenu(false);
-                void it.run();
-              }}
-            >
-              {#if it.icon}<Icon name={it.icon} size={15} />{/if}
-              <span class="min-w-0 flex-1 wrap-anywhere">{it.label}</span>
-              {#if it.on}
-                <Icon name="check" size={14} class="text-accent-label" /><span class="sr-only">
-                  It is here now
-                </span>
+        {#if picker}
+          <FolderPicker
+            {tree}
+            moving={picker.moving}
+            current={picker.current}
+            choose={(destination) => {
+              void picker.move(destination);
+              closeMenu();
+            }}
+            create={(parent) => {
+              newFolder(parent, picker.move);
+              closeMenu(false);
+            }}
+          />
+        {:else}
+          {#each items as it, i (i)}
+            {#if 'head' in it}
+              {#if it.head}
+                <p class="text-content-muted text-caption px-2 pt-1.5 pb-0.5 font-medium">
+                  {it.head}
+                </p>
+              {:else}
+                <hr class="border-border-subtle mx-1 my-1" />
               {/if}
-            </button>
-          {/if}
-        {/each}
+            {:else}
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup={it.picker ? 'dialog' : undefined}
+                title={it.label}
+                class="text-small flex min-h-7.5 shrink-0 items-center gap-2 rounded-6 px-2 py-1 text-start outline-none {it.danger
+                  ? 'text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface focus-visible:text-status-danger-label focus-visible:bg-status-danger-surface'
+                  : 'text-content-secondary hover:text-content-primary hover:bg-surface-card-hover focus-visible:text-content-primary focus-visible:bg-surface-card-hover'}"
+                onclick={() => {
+                  closeMenu(false);
+                  void it.run();
+                }}
+              >
+                {#if it.icon}<Icon name={it.icon} size={15} />{/if}
+                <span class="min-w-0 flex-1 wrap-anywhere">{it.label}</span>
+                {#if it.picker}<Icon name="chevron-right" size={15} class="rtl:rotate-180" />{/if}
+                {#if it.on}
+                  <Icon name="check" size={14} class="text-accent-label" /><span class="sr-only">
+                    It is here now
+                  </span>
+                {/if}
+              </button>
+            {/if}
+          {/each}
+        {/if}
       </div>
     </div>
   {/key}

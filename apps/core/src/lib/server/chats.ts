@@ -172,10 +172,21 @@ export async function createChat(
 ): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
-  if (opts.folder !== undefined) {
+  const parent = opts.context?.startsWith('handoff:')
+    ? opts.context.slice('handoff:'.length)
+    : undefined;
+  if (opts.folder !== undefined || parent !== undefined) {
     // A folder deleted since the menu opened must not leave a loose chat behind.
     const folder = opts.folder;
     return db.transaction(async (tx) => {
+      if (parent !== undefined) {
+        const source = await tx.query(
+          'select id from chats where id=$1 and folder_id is not distinct from $2 for share',
+          [parent, folder ?? null]
+        );
+        if (!source.rows.length) error(409, 'The parent chat moved or was deleted.');
+      }
+      if (folder === undefined) return loose(tx);
       const result = await tx.query<Chat>(
         `insert into chats (id,title,context,folder_id)
      select $1,$2,$3,id from chat_folders where id=$4 returning *`,
@@ -189,11 +200,14 @@ export async function createChat(
       return result.rows[0];
     });
   }
-  const r = await db.query<Chat>(
-    `insert into chats (id, title, context) values ($1, $2, $3) returning *`,
-    [id, titleOf(opts.title ?? ''), opts.context ?? null]
-  );
-  return r.rows[0];
+  return loose(db);
+  async function loose(tx: import('@uuli/memory').Tx) {
+    const r = await tx.query<Chat>(
+      `insert into chats (id, title, context) values ($1, $2, $3) returning *`,
+      [id, titleOf(opts.title ?? ''), opts.context ?? null]
+    );
+    return r.rows[0];
+  }
 }
 
 // Continue a screen conversation without replaying its questions or running tools.

@@ -343,6 +343,7 @@ export interface AgyTurn {
   pictures: { path: string }[];
   search: boolean;
   live?: LiveServer;
+  guest?: boolean;
   bindInput?: import('./steering.ts').BindInput;
   mode?: ChatMode;
   native?: NativeWork;
@@ -382,6 +383,7 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
             deny: [
               'command(*)',
               'write_file(*)',
+              ...(t.guest ? ['read_file(*)'] : []),
               ...(t.search ? [] : ['read_url(*)']),
               'execute_url(*)'
             ]

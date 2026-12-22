@@ -72,8 +72,8 @@
     <p class="mt-1.5 wrap-anywhere">
       {AI_NAME[to.target.cli]} receives your question. If needed, {to.name} can search this chat once
       for up to three short excerpts.
-      {from.name} can see {to.name}’s reply on the next turn. The invitation grants no access to
-      tools or files.
+      {from.name} can see {to.name}’s reply on the next turn. With live reads on, guests can check
+      run results and read project files. Starting work requires your approval.
     </p>
   </details>
   {#if issue}<p role="alert" class="text-small text-status-danger-label wrap-anywhere">

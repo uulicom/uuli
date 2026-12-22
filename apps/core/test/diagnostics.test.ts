@@ -169,3 +169,26 @@ test('awake defaults only record the result, without settings or filenames', asy
   assert.match(strFromU8(files['events.jsonl']), /awake\.defaults/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
+
+test('chat moves keep only the outcome in diagnostics and exports', async () => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'chat-move');
+  const db = openHistory(dir);
+  const secret = 'private-worker@example.invalid';
+  withHistory(db, () => {
+    record('chat.move', { outcome: 'active' });
+    // @ts-expect-error chat titles and folder names stay out
+    record('chat.move', { outcome: 'moved', title: secret, folder: secret });
+    // @ts-expect-error outcomes are closed
+    record('chat.move', { outcome: secret });
+  });
+  assert.equal(db.read(0).length, 1);
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"outcome":"active"/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});

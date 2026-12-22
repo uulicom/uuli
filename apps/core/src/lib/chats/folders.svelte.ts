@@ -1,6 +1,6 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
-// delete. Each acts on the page at once and then takes the server's word for it; each says how
-// many chats it changed, and archiving offers Undo.
+// delete. Each says how many chats it changed, and archiving offers Undo.
+import { ACTIVE_MOVE, WORKER_MOVE } from './chat-move.ts';
 import { reviewTrees } from './cleanup.svelte.ts';
 import type { FolderDefaults } from './models.ts';
 import { dropChatTyping } from '#lib/unfinished.svelte.ts';
@@ -29,25 +29,27 @@ export async function loadFolders() {
 
 const FAILED = 'That did not save. Try again.';
 
-async function call(url: string, method: string, body?: unknown): Promise<unknown> {
-  const r = await fetch(url, {
+function request(url: string, method: string, body?: unknown) {
+  return fetch(url, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body)
   }).catch(() => null);
+}
+
+async function call(url: string, method: string, body?: unknown): Promise<unknown> {
+  const r = await request(url, method, body);
   return r?.ok ? await r.json() : null;
 }
 
 const bulk = (body: {
-  action: 'archive' | 'unarchive' | 'move' | 'delete';
+  action: 'archive' | 'unarchive' | 'delete';
   ids: string[];
-  folder?: string | null;
-  apply?: FolderDefaults;
   folders?: string[];
 }) => call('/api/chats/bulk', 'POST', body) as Promise<{ chats: number; folders?: number } | null>;
 
 /** The page's list changed to match, before the server answers. */
-function patch(ids: string[], change: { archived_at?: string | null; folder_id?: string | null }) {
+function patch(ids: string[], change: { archived_at: string | null }) {
   const set = new Set(ids);
   chats.list = chats.list.map((c) => (set.has(c.id) ? { ...c, ...change } : c));
 }
@@ -79,14 +81,26 @@ export async function unarchiveChats(ids: string[]) {
 }
 
 /** Moves chats into a folder, or out of any folder with null. */
-export async function moveChats(ids: string[], folder: string | null, apply?: FolderDefaults) {
+export async function moveChats(
+  ids: string[],
+  folder: string | null,
+  apply?: FolderDefaults,
+  failed: (reason: string) => void = toast
+) {
   if (!ids.length) return;
   const name = folders.list.find((f) => f.id === folder)?.name;
-  if (!apply) patch(ids, { folder_id: folder, archived_at: null });
-  const r = await bulk({ action: 'move', ids, folder, apply });
+  // Only the server sees all attached workers, including ones beyond the sidebar limit.
+  const response = await request('/api/chats/bulk', 'POST', { action: 'move', ids, folder, apply });
+  const r = await response?.json().catch(() => null);
   await again();
-  if (!r) {
-    if (!apply) toast(FAILED);
+  if (!response?.ok || !r) {
+    if (r?.message === ACTIVE_MOVE || r?.message === WORKER_MOVE) failed(r.message);
+    else
+      failed(
+        apply
+          ? 'Couldn’t move. Wait for any answers to finish and check the folder settings, or move without changes.'
+          : FAILED
+      );
     return false;
   }
   if (apply) window.dispatchEvent(new Event('uuli-chat-models'));

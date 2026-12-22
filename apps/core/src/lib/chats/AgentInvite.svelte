@@ -322,7 +322,7 @@
   {#if asking.length}
     <span class="basis-full text-caption text-content-muted">
       {asking.map((a) => AI_NAME[a.target.cli]).join(' · ')} · Guests can search this chat for up to three
-      excerpts.
+      excerpts. With live reads on, they can check run results and read project files.
     </span>
   {/if}
 {/if}

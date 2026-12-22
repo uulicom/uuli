@@ -6,7 +6,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { gitEnv } from '@uuli/funnel';
-import { os, run } from '@uuli/platform';
+import { cloudOnly, os, run } from '@uuli/platform';
 import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
 
@@ -152,7 +152,8 @@ export async function searchFiles(
   what: What,
   limit: number,
   access: AccessChoice | null,
-  offset = 0
+  offset = 0,
+  walkOnly = false
 ): Promise<LiveRead> {
   const q = query.trim();
   if (q.length < 2) return said('Give at least two letters to search for.');
@@ -176,7 +177,8 @@ export async function searchFiles(
   };
 
   if (what !== 'text') {
-    for (const p of await spotlight(['-onlyin', c.path, '-name', q], until)) add({ path: p });
+    if (!walkOnly)
+      for (const p of await spotlight(['-onlyin', c.path, '-name', q], until)) add({ path: p });
     if (!seen.size)
       await walk(c.path, c.homeReal, until, async (path) => {
         if (nameMatches(basename(path), q)) add({ path });
@@ -184,16 +186,21 @@ export async function searchFiles(
       });
   }
   if (what !== 'names' && hits.length < max) {
-    const repo = repoOf(c.path, c.homeReal);
+    const repo = !walkOnly && repoOf(c.path, c.homeReal);
     if (repo) for (const h of await gitGrep(repo, c.path, q, c.home)) add(h);
     else {
-      for (const p of await spotlight(['-onlyin', c.path, q], until)) {
-        if (hits.length >= max || Date.now() >= until) break;
-        if (titlesOnlyAt(p, access)) continue;
-        for (const l of (await linesWith(p, lower)).slice(0, 3)) add({ path: p, ...l });
-      }
+      if (!walkOnly)
+        for (const p of await spotlight(['-onlyin', c.path, q], until)) {
+          if (hits.length >= max || Date.now() >= until) break;
+          if (titlesOnlyAt(p, access)) continue;
+          for (const l of (await linesWith(p, lower)).slice(0, 3)) add({ path: p, ...l });
+        }
       if (hits.length < max)
         await walk(c.path, c.homeReal, until, async (path, isFile) => {
+          if (walkOnly && isFile) {
+            const file = check(path, access);
+            if (!file.ok || file.path !== path || (await cloudOnly([path])).has(path)) return false;
+          }
           if (isFile && !titlesOnlyAt(path, access))
             for (const l of (await linesWith(path, lower)).slice(0, 3)) add({ path, ...l });
           return hits.length >= max;

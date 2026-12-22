@@ -21,6 +21,11 @@ export interface Worker {
 }
 export const workers = new Map<string, Worker>();
 
+// Only the worker named in a reviewed preview handoff may request a managed start.
+export function previewWorker(worker: Worker) {
+  return worker.run.stages[worker.run.current_stage_index]?.handoff?.preview === true;
+}
+
 export function replyToWorker(parent: string, task: string, quote: string) {
   for (const worker of workers.values()) {
     if (
