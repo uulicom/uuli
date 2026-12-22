@@ -464,6 +464,8 @@ export async function say(
   opts: {
     target?: ChatTarget;
     onAccepted?: (line: string) => void;
+    internalPrompt?: boolean;
+    handoff?: import('../chats/progress.ts').HandoffCardMeta;
     now?: boolean;
     screenContext?: string;
     spoken?: boolean;
@@ -482,6 +484,7 @@ export async function say(
     if (!found || opts.signal?.aborted) return null;
     const target = opts.target ?? (await chatTarget(id));
     const busy = live.get(id);
+    if (opts.internalPrompt && busy) return null;
     const { chat, messages } = found;
     const line = randomUUID();
     const insert = (tx: import('@uuli/memory').Tx) =>
@@ -491,12 +494,13 @@ export async function say(
           line,
           id,
           text,
-          busy || opts.attachments?.length
+          busy || opts.attachments?.length || opts.internalPrompt
             ? JSON.stringify({
                 steps: [],
                 ms: 0,
                 summary: '',
                 sentAt,
+                ...(opts.internalPrompt && { internalPrompt: true, handoff: opts.handoff }),
                 ...(opts.attachments?.length ? { hasFiles: true } : {})
               })
             : null
@@ -795,6 +799,7 @@ function workingHistory(
   summaries: Map<string, Compaction>,
   retry?: ChatMessage
 ) {
+  previous = previous.filter((m) => m.trail?.handoff?.direction !== 'outgoing');
   const boundary = retry ?? previous.findLast((m) => m.trail?.carry !== undefined);
   const compact = boundary && summaries.get(boundary.id);
   const past = retry
@@ -802,8 +807,9 @@ function workingHistory(
     : carried(previous);
   const history: (Turn & { id: string })[] = past.map((m) => ({
     id: m.id,
-    role: m.role,
-    text: m.role === 'uuli' ? answerHistory(m) : m.text,
+    // A cold retry needs the assignment, but must never treat worker evidence as user intent.
+    role: m.trail?.internalPrompt ? ('uuli' as const) : m.role,
+    text: m.trail?.handoff?.prompt ?? (m.role === 'uuli' ? answerHistory(m) : m.text),
     ...(m.role === 'uuli'
       ? {
           provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)?.provider,
@@ -910,7 +916,12 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             ])
           ).rows.length;
         // History leaves out this turn, what waits, and failed lines.
-        const previous = found.messages.filter((m) => !asking.has(m.id) && !waitingLines.has(m.id));
+        const previous = found.messages.filter(
+          (m) =>
+            !asking.has(m.id) &&
+            !waitingLines.has(m.id) &&
+            m.trail?.handoff?.direction !== 'outgoing'
+        );
         const retry = found.messages.find((m) => asking.has(m.id) && m.trail?.carry !== undefined);
         const { past, history, files } = workingHistory(previous, outcomes, summaries, retry);
         const snapshots = await earlierFiles(id, files);

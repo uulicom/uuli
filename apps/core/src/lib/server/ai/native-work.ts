@@ -42,6 +42,7 @@ export interface NativeWork {
   githubUnavailable?: boolean;
   threadScope?: string;
   durableScope?: string;
+  workflowScope?: string;
   thread?: import('./developer-thread.ts').DeveloperThread;
   status?: ReturnType<typeof beginDeveloperStatus>;
   connection: (file: string, row: Credential, pin: string) => boolean;
@@ -509,6 +510,32 @@ export async function offerNativeWork(
     githubUnavailable,
     cargoTarget: session.worktree?.cargoTarget,
     threadScope,
+    // Workflow sessions are re-created between passes. Revalidate the folder
+    // grant on every pass and pin the durable thread to the actual checkout.
+    workflowScope:
+      grant.generation &&
+      grant.developer &&
+      tree &&
+      head &&
+      target?.saved?.scope === 'folder' &&
+      target.saved.identity === grant.developer &&
+      !target.direct
+        ? createHash('sha256')
+            .update(
+              JSON.stringify([
+                target.id,
+                grant.developer,
+                root,
+                tree.source,
+                tree.branch,
+                head,
+                profile,
+                session.connectors,
+                session.preset?.downloads
+              ])
+            )
+            .digest('hex')
+        : undefined,
     durableScope:
       grant.generation && grant.developer
         ? createHash('sha256')

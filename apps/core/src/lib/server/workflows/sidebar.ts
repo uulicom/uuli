@@ -42,6 +42,10 @@ export function waitReason(row: WaitFields, capacity: Capacity): WaitReason | un
 }
 
 type Task = {
+  taskId: string;
+  started: number | null;
+  finished: number | null;
+  lastHandoff: string | null;
   stage: string;
   child?: string;
   agent?: string;
@@ -62,7 +66,7 @@ type Row = {
   waitingWave?: number;
   started: Date;
   updated: Date;
-  stages: { id: string; name: string; agent?: string; specialist?: string }[];
+  stages: { id: string; role?: string; name: string; agent?: string; specialist?: string }[];
   tasks: Task[];
 };
 
@@ -76,11 +80,16 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
     select r.id, r.title, r.status as runstate, r.parent_chat_id as parent, r.folder_id as folder,
       r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
       (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
-      (select jsonb_agg(jsonb_build_object('id',stage->>'id','name',stage->>'name',
+      (select jsonb_agg(jsonb_build_object('id',stage->>'id','role',stage->>'role','name',stage->>'name',
         'agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
         from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
         left join agents a on a.id=stage->'workers'->0->>'id') as stages,
       (select jsonb_agg(jsonb_build_object('stage',t.stage_id,'child',c.id,
+          'taskId',t.id,'started',floor(extract(epoch from t.started_at)*1000),
+          'finished',floor(extract(epoch from t.finished_at)*1000),
+          'lastHandoff',case when c.id=$1 then (
+            select m.id from chat_messages m where m.chat_id=c.id and m.trail ? 'handoff'
+            order by m.created_at desc limit 1) end,
           'agent',t.agent_id,'name',a.name,'status',t.status,'attempt',t.stage_attempt,
           'cli',t.target->>'cli','reset',(t.escalation->>'reset')::float8)
           order by t.created_at desc,t.stage_attempt desc,
@@ -127,7 +136,19 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
         stage.specialist ??
         starterName(stage.agent) ??
         stage.name;
-      return { task, layer: { name: stage.name, agent, children } };
+      const attempts = tasks
+        .map((t) => ({
+          taskId: t.taskId,
+          attempt: t.attempt,
+          child: t.child ?? undefined,
+          status: t.status,
+          agent: t.name ?? starterName(t.agent) ?? agent,
+          started: t.started ?? undefined,
+          finished: t.finished ?? undefined,
+          lastHandoff: t.lastHandoff ?? undefined
+        }))
+        .sort((a, b) => a.attempt - b.attempt);
+      return { task, layer: { name: stage.name, role: stage.role, agent, children, attempts } };
     });
     const task = stages[r.idx]?.task;
     if (!task) continue;

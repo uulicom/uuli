@@ -19,7 +19,8 @@ export function reviewRecords(reviews: Review[]) {
       const key = fingerprint(finding);
       const previous = findings.get(key);
       if (!previous) {
-        findings.set(key, { ...finding, id: reviewer + '/' + finding.id, raisedBy: [reviewer] });
+        const id = finding.id.startsWith(reviewer + '/') ? finding.id : reviewer + '/' + finding.id;
+        findings.set(key, { ...finding, id, raisedBy: [reviewer] });
       } else {
         if (!previous.raisedBy.includes(reviewer)) previous.raisedBy.push(reviewer);
         if (finding.severity === 'blocking') previous.severity = 'blocking';

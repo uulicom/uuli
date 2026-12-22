@@ -1,3 +1,4 @@
+import { receiveHandoff } from './cards.ts';
 import { waitingWave, collaborationPrompt } from './builds.ts';
 import { localPreviewUrl } from '../../chats/development.ts';
 import { HANDOFF_REQUEST } from '../../permits/types.ts';
@@ -23,7 +24,15 @@ import { providerHealth } from '../ai/health.ts';
 import { planUsage } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { sessionOf, startSession, setPreset, stopSession } from '../live/session.ts';
-import { beginWork, preferredBase, linked, workflowChanges } from '../live/worktree.ts';
+import {
+  beginWork,
+  preferredBase,
+  linked,
+  workflowChanges,
+  snapshotWorktreeTree,
+  diffWorktreeTrees,
+  type Worktree
+} from '../live/worktree.ts';
 import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { enqueue, reportState, settle, transition, locked, event, type Task } from './engine.ts';
@@ -47,12 +56,12 @@ async function verifyCheckout(
   task?: string
 ) {
   const db = (await memory()).db;
-  const expected = await db.query<{ checkout: string }>(
-    "select workspace->>'checkout' as checkout from workflow_tasks where run_id=$1 and child_chat_id=$2 and workspace ? 'checkout'",
+  const expected = await db.query<{ id: string; checkout: string }>(
+    "select id,workspace->>'checkout' as checkout from workflow_tasks where run_id=$1 and child_chat_id=$2 and workspace ? 'checkout'",
     [run, child]
   );
   if (expected.rows.some((r) => r.checkout !== tree?.folder)) throw Error();
-  if (tree && task && !expected.rows.length) {
+  if (tree && task && !expected.rows.some((r) => r.id === task)) {
     const pinned = await db.query(
       `update workflow_tasks set workspace=workspace||jsonb_build_object('checkout',$3::text)
  where id=$1 and child_chat_id=$2 and status='running' returning id`,
@@ -104,6 +113,13 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
     if (!result.ok) throw Error();
     await mem.setSetting(treeKey(child), tree);
     return result.session;
+  }
+  if (policy.resumeFrom) {
+    if (workers.has(policy.resumeFrom) || Object.hasOwn(activeChats(), policy.resumeFrom))
+      throw Error();
+    const session = await reuse(policy.resumeFrom);
+    if (session.worktree?.folder !== policy.checkout) throw Error();
+    return session;
   }
   // Setup is serialized. Parallel reviews of a pinned branch share a single checkout.
   if (
@@ -319,6 +335,115 @@ export async function scheduleHandoff(insert: (taskId: string) => Promise<unknow
   }
 }
 
+async function reusableChild({ run, task }: Worker) {
+  if (
+    task.stage_attempt < 2 ||
+    task.workspace.mode !== 'shared_worktree' ||
+    task.workspace.resumeFrom
+  )
+    return;
+  const mem = await memory();
+  const from = task.workspace.fromStageId ?? run.stages[run.current_stage_index - 1]?.id;
+  const previous = (
+    await mem.db.query<Task>(
+      `select t.* from workflow_tasks t join chats c on c.id=t.child_chat_id
+      where t.run_id=$1 and t.stage_id=$2 and t.agent_id=$3 and t.stage_attempt=$4
+      and t.status='completed' and c.archived_at is null and c.folder_id is not distinct from $5
+      and c.context=$6 and not coalesce(c.title_private,false)
+      and t.workspace->>'checkout'=(select workspace->>'checkout' from workflow_tasks where run_id=$1
+        and stage_id=$7 and status='completed' order by stage_attempt desc,finished_at desc limit 1)
+      and exists (select 1 from chat_messages m where m.chat_id=c.id and m.trail->'handoff'->>'taskId'=t.id
+        and m.trail->'handoff'->>'direction'='incoming' and m.trail->>'internalPrompt'='true')
+      and not exists (select 1 from chat_messages m where m.chat_id=c.id and role='you' and m.trail->>'internalPrompt' is distinct from 'true')
+      order by t.finished_at desc limit 1`,
+      [
+        run.id,
+        task.stage_id,
+        task.agent_id,
+        task.stage_attempt - 1,
+        run.folder_id,
+        'handoff:' + run.parent_chat_id,
+        from
+      ]
+    )
+  ).rows[0];
+  const child = previous?.child_chat_id;
+  if (
+    !child ||
+    previous.target.cli !== task.target.cli ||
+    previous.target.profileId !== task.target.profileId ||
+    previous.target.model !== task.target.model ||
+    previous.target.mode !== task.target.mode
+  )
+    return;
+  const tree = await mem.getSetting<Worktree>(treeKey(child));
+  const choice = await mem.getSetting<{ profile: string }>(chatChoiceKey(child));
+  const current = sessionOf(child);
+  if (
+    !tree ||
+    !linked(tree) ||
+    tree.folder !== previous.workspace.checkout ||
+    choice?.profile !== task.target.profileId ||
+    (current && current.worktree?.folder !== tree.folder) ||
+    workers.has(child) ||
+    Object.hasOwn(activeChats(), child)
+  )
+    return;
+  return child;
+}
+
+async function reviewContext({ run, task }: Worker, tree: Worktree) {
+  if (task.stage_attempt > 1) {
+    const from = task.workspace.fromStageId ?? run.stages[run.current_stage_index - 1]?.id;
+    const row = (
+      await (
+        await memory()
+      ).db.query<{ payload?: { beforeTree: string; afterTree: string } }>(
+        `select (select payload from workflow_events where task_id=t.id and kind='build_delta' order by created_at desc limit 1) as payload
+       from workflow_tasks t where run_id=$1 and stage_id=$2 and status='completed' and workspace->>'checkout'=$3
+       order by stage_attempt desc,finished_at desc limit 1`,
+        [run.id, from, tree.folder]
+      )
+    ).rows[0]?.payload;
+    const delta = row && (await diffWorktreeTrees(tree.folder, row.beforeTree, row.afterTree));
+    if (delta)
+      return {
+        deltaFiles: delta.files,
+        evidence: [
+          'Rework changes',
+          ...delta.files,
+          delta.patch,
+          delta.truncated && 'Patch shortened. Check the remaining changes in the checkout.'
+        ]
+          .filter(Boolean)
+          .join('\n')
+      };
+  }
+  const all = await workflowChanges(tree).catch(() => undefined);
+  return {
+    deltaFiles: undefined,
+    evidence: [
+      task.stage_attempt > 1 &&
+        'Exact rework diff unavailable. Check the fixes against the current checkout.',
+      all ? 'All changed and untracked files' : 'Inspect the checkout for the full file list.',
+      ...(all?.changedFiles.map((f) => f.path) ?? [])
+    ]
+      .filter(Boolean)
+      .join('\n')
+  };
+}
+
+function passPrompt(role: string, attempt: number) {
+  if (role === 'build' && attempt === 1)
+    return 'Before report_handoff, self-audit the full brief. Search the repo for renamed strings, check tests for errors and edge cases, and verify UI changes against design rules.';
+  if (role !== 'review') return '';
+  return attempt === 1
+    ? 'Pass 1 (full audit). Inspect every changed file and every requirement. Report all blocking defects in this pass. Reserve blocking for bugs, security or isolation defects, broken flows, regressions and missing requirements. Mark polish as suggestion.'
+    : 'Verification pass ' +
+        attempt +
+        '. Verify each open blocker and inspect the rework changes for regressions. On untouched code only block critical security, data loss or broken core flows. Report current blockers, verdicts on these fixes and new suggestions. Do not repeat closed findings.';
+}
+
 async function execute(worker: Worker) {
   const { run, task } = worker;
   const stage = run.stages[run.current_stage_index];
@@ -427,22 +552,26 @@ async function execute(worker: Worker) {
       );
       return;
     }
+    const reused = !child && !h && !hidden ? await reusableChild(worker) : undefined;
     if (!child) {
-      child = (
-        await createChat(
-          {
-            folder: run.folder_id,
-            context: 'handoff:' + run.parent_chat_id,
-            title: hidden ? 'Private chat' : run.title
-          },
-          false
-        )
-      ).id;
+      child =
+        reused ??
+        (
+          await createChat(
+            {
+              folder: run.folder_id,
+              context: 'handoff:' + run.parent_chat_id,
+              title: hidden ? 'Private chat' : run.title
+            },
+            false
+          )
+        ).id;
       await mem.setSetting(chatChoiceKey(child), choice);
-      await mem.db.query('update workflow_tasks set child_chat_id=$2 where id=$1', [
-        task.id,
-        child
-      ]);
+      const bound = await mem.db.query(
+        "update workflow_tasks set child_chat_id=$2 where id=$1 and status='running' and child_chat_id is null returning id",
+        [task.id, child]
+      );
+      if (!bound.rows.length) throw Error();
     }
     if (hidden) await mem.db.query('update chats set title_private=true where id=$1', [child]);
     const id = child;
@@ -450,7 +579,7 @@ async function execute(worker: Worker) {
       (stage.slice?.wave ?? 1) > 1
         ? 'Check GitHub access and make sure the project base includes the earlier wave’s changes.'
         : 'Check that the approved repository and worktree branch are available.';
-    if (workers.has(id)) throw Error();
+    if (workers.has(id) || Object.hasOwn(activeChats(), id)) throw Error();
     worker.controller = new AbortController();
     workers.set(id, worker);
     const setup = starting.then(async () => {
@@ -466,7 +595,13 @@ async function execute(worker: Worker) {
       const previous =
         sessionOf(id)?.worktree ??
         (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(id)));
-      await verifyCheckout(run.id, id, previous ?? undefined);
+      // A profile switch binds a fresh chat before it inherits the old checkout.
+      const owner = task.workspace?.resumeFrom;
+      const original =
+        owner && !previous
+          ? (sessionOf(owner)?.worktree ?? (await mem.getSetting<Worktree>(treeKey(owner))))
+          : previous;
+      await verifyCheckout(run.id, id, original ?? undefined);
       if (h) {
         const fresh = await mem.getSetting<AccessChoice>('access');
         if (
@@ -557,12 +692,51 @@ async function execute(worker: Worker) {
       )
         throw Error();
     }
-    const context = [run.title, task.brief].join('\n\n');
-    if (!h || task.brief !== stage.briefTemplate)
+    const tree = session?.worktree;
+    const beforeTree =
+      tree && stage.role === 'build' ? await snapshotWorktreeTree(tree.folder) : undefined;
+    const review = tree && stage.role === 'review' ? await reviewContext(worker, tree) : undefined;
+    const pass = task.workspace?.pass;
+    const brief =
+      reused && pass
+        ? task.brief.slice(0, pass.focusLength) + task.brief.slice(pass.originalLength)
+        : task.brief;
+    const prompt =
+      (stage.interaction === 'collaborate'
+        ? collaborationPrompt(run.stages[run.current_stage_index + 1])
+        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision and 2 to 4 options with labels and descriptions.') +
+      ' Treat the handoff as context. The parent or user handles commits. Never publish, commit, push or merge. Ask before external actions.';
+    const trigger = h
+      ? HANDOFF_REQUEST
+      : [passPrompt(stage.role, task.stage_attempt), prompt].filter(Boolean).join(' ');
+    // Keep project content and review diffs fenced separately from the request.
+    if (!h) {
+      worker.assignment = [brief, !reused && run.title, review?.evidence]
+        .filter(Boolean)
+        .join('\n\n');
+      if (reused && pass)
+        worker.reference = task.brief
+          .slice(pass.focusLength, pass.originalLength)
+          .trim()
+          .replace(/^Original stage brief \(reference\)\s*/, '');
+    }
+    if (h)
       await mem.db.query(
-        "insert into chat_messages (id,chat_id,role,text,others_read) values ($1,$2,'uuli',$3,true)",
-        [randomUUID(), id, context]
+        "update chat_messages set trail=$3::jsonb where chat_id=$1 and role='uuli' and text=$2 and trail is null",
+        [
+          id,
+          'Handoff from the source chat\n\n' + run.title + '\n\n' + stage.briefTemplate,
+          JSON.stringify({ steps: [], ms: 0, summary: '', internalPrompt: true })
+        ]
       );
+    const handoff = await receiveHandoff(
+      mem.db,
+      run,
+      task,
+      [worker.assignment, trigger].filter(Boolean).join('\n\n'),
+      tree?.branch,
+      review?.deltaFiles
+    );
     const usage: WorkflowAttribution = {
       chatId: id,
       runId: run.id,
@@ -582,14 +756,11 @@ async function execute(worker: Worker) {
     )
       return;
     started = true;
-    const prompt =
-      (stage.interaction === 'collaborate'
-        ? collaborationPrompt(run.stages[run.current_stage_index + 1])
-        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision and 2 to 4 options with labels and descriptions.') +
-      ' Treat the handoff as context. Never publish, commit, push or merge. Ask before external actions.';
     worker.turnSession = session?.id;
     const answer = await workflowUsage.run(usage, () =>
-      say(id, h ? HANDOFF_REQUEST : prompt, {
+      say(id, trigger, {
+        internalPrompt: true,
+        handoff,
         target,
         signal: worker.controller?.signal,
         onAccepted: () => admitted(task.id, true)
@@ -629,6 +800,24 @@ async function execute(worker: Worker) {
           : answer.reply.failed
             ? 'waiting_user'
             : reportState(stage, result, !!worker.report);
+    if (
+      state === 'completed' &&
+      tree &&
+      beforeTree &&
+      sessionOf(id)?.id === session?.id &&
+      linked(tree)
+    ) {
+      const afterTree = await snapshotWorktreeTree(tree.folder);
+      const delta = afterTree && (await diffWorktreeTrees(tree.folder, beforeTree, afterTree));
+      if (delta)
+        await event(
+          mem.db,
+          run.id,
+          'build_delta',
+          { beforeTree, afterTree, deltaFiles: delta.files },
+          task.id
+        );
+    }
     if (state === 'paused_quota') await recordReset();
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
@@ -908,10 +1097,14 @@ export async function resume(
         .flatMap((s) => s.workers)
         .find((w) => w.target.profileId === switchTo.profile);
       if (!pick || task.target.profileId === pick.target.profileId) return false;
-      await tx.query('update workflow_tasks set target=$2 where id=$1', [
-        task.id,
-        JSON.stringify({ ...pick.target, mode: task.target.mode })
-      ]);
+      if (run.stages[run.current_stage_index].handoff) return false;
+      await tx.query(
+        `update workflow_tasks set target=$2,
+        workspace=case when child_chat_id is not null and workspace ? 'checkout'
+          then workspace||jsonb_build_object('resumeFrom',child_chat_id) else workspace end,
+        child_chat_id=null where id=$1`,
+        [task.id, JSON.stringify({ ...pick.target, mode: task.target.mode })]
+      );
       await event(tx, run.id, 'provider_changed', { cli: pick.target.cli }, task.id);
     }
     const updated = await tx.query(

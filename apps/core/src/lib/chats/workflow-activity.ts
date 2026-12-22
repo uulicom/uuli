@@ -87,6 +87,10 @@ export type Details = {
     agent: string;
     attempt: number;
     tokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     ms: number;
     checks?: HandoffReceipt['checks'];
     findings?: HandoffFinding[];
@@ -290,4 +294,32 @@ export function reviewChanges(ticket: Ticket, details?: Details) {
       .join(', ')
   }));
   if (blockers.length) return { builder: builderName(ticket, details), blockers };
+}
+
+const compactTokens = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumFractionDigits: 1
+});
+export function usageBreakdown(usage: Details['steps'] | Details['steps'][number]) {
+  let read = 0,
+    write = 0,
+    fresh = 0,
+    out = 0;
+  for (const step of Array.isArray(usage) ? usage : [usage]) {
+    const cached = step.cacheReadTokens ?? 0,
+      created = step.cacheWriteTokens ?? 0;
+    read += cached;
+    write += created;
+    // Provider usage is normalized to inclusive input in ai/call-log.
+    fresh += Math.max(0, (step.inputTokens ?? 0) - cached - created);
+    out += step.outputTokens ?? 0;
+  }
+  return [
+    read && compactTokens.format(read) + ' cached',
+    write && compactTokens.format(write) + ' cache write',
+    Array.isArray(usage) && fresh && compactTokens.format(fresh) + ' fresh',
+    out && compactTokens.format(out) + ' out'
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

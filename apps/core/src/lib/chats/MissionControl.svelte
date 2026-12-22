@@ -27,6 +27,7 @@
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
+    usageBreakdown,
     builderName,
     latestReview,
     pausedReview,
@@ -1037,22 +1038,28 @@
             </a>
           {/if}
           {@const total = details.steps.reduce((sum, x) => sum + x.tokens, 0)}
+          {@const breakdown = usageBreakdown(details.steps)}
           <details data-section="usage">
             <summary class="cursor-pointer">
               Checks and usage · {total.toLocaleString()} tokens
             </summary>
+            {#if breakdown}<p class="mt-1 text-caption text-content-secondary tabular-nums">
+                {breakdown}
+              </p>{/if}
             <div class="mt-3 grid gap-1 text-small tabular-nums">
-              {#each details.steps as step, i}
+              {#each details.steps as step, i (step.task ?? 'orchestrator')}
+                {@const usage = usageBreakdown(step)}
                 <div>
                   {details.stages.find((stage) => stage.id === step.stage)?.name ?? step.stage} · {step.agent?.replace(
                     'builtin-',
                     ''
                   ) ?? 'Worker'} · {step.attempt === 1 ? 'Initial pass' : 'Pass ' + step.attempt} · {step.tokens.toLocaleString()}
                   tokens · {Math.round(step.ms / 1000)}s
+                  {#if usage}<p class="text-caption text-content-secondary">{usage}</p>{/if}
                 </div>
                 <div
                   class="h-1 rounded-full"
-                  style:width={(100 * step.tokens) / Math.max(1, total) + '%'}
+                  style:inline-size={(100 * step.tokens) / Math.max(1, total) + '%'}
                   style:background={'var(--color-band-' + ((i % 4) + 1) + ')'}
                 ></div>
                 {#each step.checks ?? [] as check}<p>

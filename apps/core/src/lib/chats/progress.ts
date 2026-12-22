@@ -129,7 +129,37 @@ export interface PageVisit {
   outcome: 'fetched' | 'cached' | 'unavailable';
 }
 
+export type HandoffAgent = { id: string; name: string; icon: string };
+export type HandoffCardMeta = {
+  direction: 'incoming' | 'outgoing';
+  runId: string;
+  taskId: string;
+  stageId: string;
+  stageName: string;
+  role?: string;
+  peerTaskId?: string;
+  deltaFiles?: string[];
+  attempt: number;
+  isRework?: boolean;
+  fromAgent?: HandoffAgent;
+  toAgent: HandoffAgent;
+  peerChatId?: string;
+  peers?: { agent: HandoffAgent; chat: string; taskId?: string }[];
+  branch?: string;
+  goal?: string;
+  summary?: string;
+  blockers?: { id: string; file?: string; line?: number; summary: string }[];
+  artifacts?: { title: string; content: string }[];
+  checks?: { passed: number; failed: number };
+  changedFiles?: number;
+  brief?: string;
+  instructions?: string;
+  prompt?: string;
+};
+
 export interface Trail {
+  handoff?: HandoffCardMeta;
+  internalPrompt?: boolean;
   runs?: { id: string; title: string; status: string }[];
   profileReply?: true;
   invitation?: { slug: string; brief: string };

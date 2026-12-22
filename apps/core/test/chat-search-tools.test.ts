@@ -404,3 +404,21 @@ test('any wording said in an earlier chat is read back whole and in order, and n
     }
   );
 });
+
+test('a worker receipt and its internal trigger are absent from earlier chat reads and search', async () => {
+  const db = (await memory()).db;
+  const before = await call('read_chat', { id: ORCHARD });
+  await db.query(
+    `insert into chat_messages(id,chat_id,role,text,trail) values
+ ('trigger',$1,'you','Hawthorn fixture','{"internalPrompt":true}'),
+ ('receipt',$1,'uuli','Hawthorn fixture','{"handoff":{"direction":"outgoing"}}')`,
+    [ORCHARD]
+  );
+  const read = await call('read_chat', { id: ORCHARD });
+  assert.deepEqual(fencedIn(read), fencedIn(before));
+  assert.doesNotMatch(read, /Hawthorn fixture/);
+  assert.doesNotMatch(
+    await call('search_chats', { query: 'Hawthorn fixture' }),
+    /Hawthorn fixture/
+  );
+});

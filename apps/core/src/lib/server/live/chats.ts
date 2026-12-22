@@ -82,8 +82,12 @@ interface ChatHead {
 
 const ROW_COLUMNS = `m.id, m.chat_id, m.role, m.text, m.created_at, m.noted`;
 
+// Keep line numbers, search and read_chat aligned with the visible conversation.
+const CONVERSATION = `not m.failed and m.trail->'handoff'->>'direction' is distinct from 'outgoing'
+  and m.trail->>'internalPrompt' is distinct from 'true'`;
+
 /** Lines of other chats, never `current`, never a failed turn, since `since` when given. */
-const OTHER_LINES = `not m.failed and m.role in ('you', 'uuli')
+const OTHER_LINES = `${CONVERSATION} and m.role in ('you', 'uuli')
   and ($1::text is null or m.chat_id <> $1)
   and ($2::timestamptz is null or m.created_at >= $2)`;
 
@@ -161,7 +165,7 @@ async function headsOf(ids: string[]): Promise<Map<string, ChatHead>> {
   }>(
     `select c.id, c.title, c.created_at, c.title_private, count(m.id)::int as lines,
        min(m.created_at) as first_at, max(m.created_at) as last_at
-     from chats c left join chat_messages m on m.chat_id = c.id and not m.failed
+     from chats c left join chat_messages m on m.chat_id = c.id and ${CONVERSATION}
      where c.id = any($1::text[]) group by c.id`,
     [ids]
   );
@@ -194,7 +198,7 @@ async function placesOf(rows: Row[]): Promise<Map<string, number>> {
   ).db.query<{ id: string; n: number }>(
     `select id, n from (
        select id, row_number() over (partition by chat_id order by created_at, id)::int as n
-       from chat_messages where chat_id = any($1::text[]) and not failed
+       from chat_messages m where chat_id = any($1::text[]) and ${CONVERSATION}
      ) x where id = any($2::text[])`,
     [[...new Set(rows.map((x) => x.chat_id))], rows.map((x) => x.id)]
   );
@@ -369,7 +373,7 @@ export async function readChat(
     await (
       await memory()
     ).db.query<Row & { drafts: unknown }>(
-      `select ${ROW_COLUMNS}, m.trail->'drafts' as drafts from chat_messages m where m.chat_id = $1 and not m.failed
+      `select ${ROW_COLUMNS}, m.trail->'drafts' as drafts from chat_messages m where m.chat_id = $1 and ${CONVERSATION}
        and m.role in ('you', 'uuli') order by m.created_at, m.id`,
       [id]
     )
