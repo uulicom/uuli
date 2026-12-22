@@ -417,21 +417,31 @@ function stageCalendarHelper(): void {
 }
 
 /**
+ * Preview inspection uses a separate offscreen WebKit helper without Screen Recording.
  * The screen helper, at <resources>/server/bin/uuli-screen, on the Mac only: one picture of a
  * window or a region when the user asks the pill about it, and the words in it, read offline
  * (`helpers/screen.swift`). Run by the core from inside Uuli.app, so macOS asks for Screen
  * Recording for Uuli itself. Computer Use also requires this helper.
  * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
  */
-function stageScreenHelper(): void {
+function stageCaptureHelpers(): void {
   if (process.platform !== 'darwin') return;
-  const to = join(STAGE, 'bin', 'uuli-screen');
-  mkdirSync(dirname(to), { recursive: true });
-  execFileSync(
-    'swiftc',
-    ['-O', '-target', 'arm64-apple-macos13.0', '-o', to, join(DESKTOP, 'helpers', 'screen.swift')],
-    { stdio: 'inherit' }
-  );
+  for (const name of ['screen', 'preview-inspect']) {
+    const to = join(STAGE, 'bin', 'uuli-' + name);
+    mkdirSync(dirname(to), { recursive: true });
+    execFileSync(
+      'swiftc',
+      [
+        '-O',
+        '-target',
+        'arm64-apple-macos13.0',
+        '-o',
+        to,
+        join(DESKTOP, 'helpers', name + '.swift')
+      ],
+      { stdio: 'inherit' }
+    );
+  }
 }
 
 /**
@@ -666,7 +676,7 @@ if (import.meta.main) {
     );
   }
   stageScanHelper();
-  stageScreenHelper();
+  stageCaptureHelpers();
   stageNode();
   console.log(
     `Staged the server in ${STAGE}: ${size(STAGE)}, ${copied.size} packages, ${ws.size} workspace packages.`

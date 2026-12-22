@@ -250,3 +250,55 @@ export async function approvePreview(
     closePermitCall(call);
   }
 }
+
+// A restart or a different listener in the same process needs a new decision.
+const inspections = new WeakMap<AbortSignal, Set<string>>();
+export async function approveInspection(
+  turn: LiveTurn,
+  info: { signal: AbortSignal; token: string },
+  address: string,
+  actions: string,
+  show: boolean
+) {
+  const w = turn.write;
+  if (!w?.macCommand || !w.session || !(await previewAllowed(turn))) return false;
+  const signal = AbortSignal.any([info.signal, w.macCommand.signal, turn.signal]);
+  if (signal.aborted) return false;
+  if (inspections.get(info.signal)?.has(info.token)) return true;
+  const fields = { Address: address, Actions: actions, Folder: w.session.folder };
+  const title = 'Let your AI inspect this preview?';
+  if (
+    !reviewableFields({
+      command: Object.values(fields).join('\n'),
+      cwd: w.session.folder,
+      reason: title,
+      ms: 0
+    })
+  )
+    return false;
+  const call = openPermitCall({ scope: 'chat:' + w.chat, chat: w.chat, where: 'A chat' }, [], true);
+  const choice: { revisionOnly: true; selected?: 'session' | 'always' } = { revisionOnly: true };
+  try {
+    const yes = await withPausedIdle(turn, () =>
+      askLocal(
+        call,
+        {
+          preview: 'inspect-preview',
+          title,
+          detail:
+            'This service has extra access. Page actions can change data. Your AI will receive the page report and a screenshot that may show private information.' +
+            (show ? ' The screenshot will also appear in the reply.' : ''),
+          privatePreview: choice
+        },
+        fields,
+        signal
+      )
+    );
+    if (!yes || signal.aborted || !(await previewAllowed(turn))) return false;
+    if (choice.selected === 'session')
+      inspections.set(info.signal, (inspections.get(info.signal) ?? new Set()).add(info.token));
+    return true;
+  } finally {
+    closePermitCall(call);
+  }
+}

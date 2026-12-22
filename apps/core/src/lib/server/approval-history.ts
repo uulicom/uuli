@@ -150,13 +150,16 @@ function categoryOf(view: PermitAsk): Category {
 export function permitAudit(view: PermitAsk) {
   const agent = currentTarget()?.agent;
   const category = categoryOf(view);
-  const usualScope: Scope = view.local?.setting
-    ? 'always'
-    : view.once
+  const usualScope: Scope =
+    view.local?.preview === 'inspect-preview'
       ? 'once'
-      : view.chat
-        ? 'chat'
-        : 'request';
+      : view.local?.setting
+        ? 'always'
+        : view.once
+          ? 'once'
+          : view.chat
+            ? 'chat'
+            : 'request';
   return async (decision: Decision, scope?: Scope) => {
     const log = (c: Category, s: Scope) => logApproval(view.chat, c, decision, s, agent);
     const recorded = await log(

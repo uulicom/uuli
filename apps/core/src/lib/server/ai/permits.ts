@@ -754,7 +754,9 @@ export function answerPermit(
   } else if (
     allow &&
     p.view.local?.privatePreview &&
-    (p.view.local.connectionWrite || p.view.local.preview === 'dev-server')
+    (p.view.local.connectionWrite ||
+      p.view.local.preview === 'dev-server' ||
+      p.view.local.preview === 'inspect-preview')
   ) {
     if (selection !== undefined && selection !== 'session' && selection !== 'always') return false;
     if (selection === 'always' && p.view.local.privatePreview.revisionOnly) return false;

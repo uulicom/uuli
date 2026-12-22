@@ -18,6 +18,28 @@ const bundle: Record<Exclude<Browser, 'Default'>, string> = {
   Arc: 'company.thebrowser.Browser'
 };
 
+export function previewTarget(turn: LiveTurn, port?: number, configuration?: string) {
+  const s = turn.write?.session;
+  const rows = previewRows().filter(
+    (r) =>
+      r.session === s?.id &&
+      (!configuration || r.configuration?.toLowerCase() === configuration.toLowerCase())
+  );
+  const intent = turn.write?.previewIntent;
+  if (intent?.declined) return;
+  if (intent?.app && intent.startedToken && !port)
+    port = rows.find((r) => r.token === intent.startedToken)?.port;
+  const targets = rows.filter((r) => r.primary);
+  port ??=
+    targets.length === 1
+      ? targets[0].port
+      : !rows.some((r) => r.target) && rows.filter((r) => r.ready).length === 1
+        ? rows.find((r) => r.ready)?.port
+        : rows.length === 1 && !rows[0].target
+          ? rows[0].port
+          : undefined;
+  return rows.find((r) => r.port === port);
+}
 export async function openPreview(
   id: string,
   port: number,
@@ -51,26 +73,11 @@ export async function requestBrowser(
   browser?: Browser,
   configuration?: string
 ) {
-  const s = turn.write?.session;
-  const rows = previewRows().filter(
-    (r) =>
-      r.session === s?.id &&
-      (!configuration || r.configuration?.toLowerCase() === configuration.toLowerCase())
-  );
-  const intent = turn.write?.previewIntent;
+  const s = turn.write?.session,
+    intent = turn.write?.previewIntent;
   if (intent?.declined) return said('Preview cancelled. Do not retry.');
-  if (intent?.app && intent.startedToken && !port)
-    port = rows.find((r) => r.token === intent.startedToken)?.port;
-  const targets = rows.filter((r) => r.primary);
-  port ??=
-    targets.length === 1
-      ? targets[0].port
-      : !rows.some((r) => r.target) && rows.filter((r) => r.ready).length === 1
-        ? rows.find((r) => r.ready)?.port
-        : rows.length === 1 && !rows[0].target
-          ? rows[0].port
-          : undefined;
-  const config = rows.find((r) => r.port === port);
+  const config = previewTarget(turn, port, configuration);
+  port = config?.port;
   if (!config) return said('Choose a running preview by port. Use status to see available ports.');
   browser ??=
     (intent?.browser && !intent.implicitBrowser

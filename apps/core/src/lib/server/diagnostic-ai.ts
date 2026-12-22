@@ -328,6 +328,7 @@ export const aiEvents = {
   'chat.packagePermission': z.strictObject({
     outcome: z.enum(['allowed', 'declined', 'unavailable'])
   }),
+  'preview.inspect': z.strictObject({ outcome: z.enum(['captured', 'blocked', 'failed']) }),
   'chat.preview': z.strictObject({
     step: z.enum([
       'checkout-pr',

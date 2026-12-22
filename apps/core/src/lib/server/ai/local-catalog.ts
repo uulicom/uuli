@@ -25,7 +25,8 @@ const codingDescriptions: Record<string, string> = {
   write_file: 'Create a file.',
   edit_file: 'Replace exact text in a file.',
   run_command: 'Run a foreground shell command in this checkout. Never push or start a server.',
-  dev_server: 'Check status or manage a loopback preview. Only open the browser when asked.',
+  dev_server:
+    'Check status, manage or visually inspect a loopback preview. Only open the browser when asked.',
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {

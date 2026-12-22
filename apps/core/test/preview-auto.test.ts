@@ -22,6 +22,19 @@ import {
 import { join } from 'node:path';
 const root = useThrowawayHome('auto-local-preview', { scan: true });
 let seen: Record<string, string> | undefined;
+let holdReport = false;
+const match = await import('../src/lib/server/gate/match.ts');
+mock.module('../src/lib/server/gate/match.ts', {
+  exports: {
+    ...match,
+    openMatcher: async (): Promise<import('../src/lib/server/gate/match.ts').Matcher> => {
+      const matcher = await match.openMatcher();
+      if (holdReport)
+        matcher.holds = async (inputs) => inputs.map(() => ({ category: 'test', rule: null }));
+      return matcher;
+    }
+  }
+});
 const platform = await import('@uuli/platform');
 let running = false;
 let cold = false;
@@ -530,6 +543,7 @@ test('private folder setup needs review in Auto and launches only the approved s
   assert.ok(!JSON.stringify(options).includes(token));
   mock.module('../src/lib/server/live/writes.ts', {
     exports: {
+      ...(await import('../src/lib/server/live/writes.ts')),
       runCommand: async (_turn: LiveTurn, cmd: string) => {
         calls.push(cmd);
         return { commandSucceeded: true };
@@ -1296,4 +1310,169 @@ test('older preview approvals appear only on matching turns and never duplicate 
   assert.equal(old.trail.decisions[2], 'Auto approved opening the local preview in Safari.');
   assert.deepEqual(earlier.trail.decisions, []);
   assert.equal(recent.trail.decisions.length, 1);
+});
+
+test('inspection approval covers only this running preview and has no permanent grant', async () => {
+  const { turn } = await setup('codex');
+  const { approveInspection } = await import('../src/lib/server/live/preview-approval.ts');
+  const service = new AbortController();
+  const inspect = (token = 'one') =>
+    approveInspection(
+      turn,
+      { token, signal: service.signal },
+      'http://127.0.0.1:4321/',
+      'click Gallery',
+      false
+    );
+  for (const selection of [undefined, 'session'] as const) {
+    const pending = inspect();
+    for (let n = 0; n < 120 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.equal(card.local?.preview, 'inspect-preview');
+    assert.match(JSON.stringify(card.fields), /click Gallery/);
+    assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, 'always'), false);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, selection));
+    assert.ok(await pending);
+  }
+  assert.ok(await inspect());
+  await decline(inspect('two'), 'inspect-preview');
+  service.abort();
+  assert.equal(await inspect(), false);
+});
+
+test('supervision requires inspection review for each private setting', async () => {
+  await setup('claude');
+  const { supervise, previewInspectInfo } = await import('../src/lib/server/live/dev-server.ts');
+  const secret = 'fixture' + '-value';
+  for (const settings of [
+    {},
+    { trusted: true },
+    { internet: true },
+    { files: ['private.txt'] },
+    { variables: { KEY: secret, OTHER: 'short' + 'er' } }
+  ]) {
+    const run = supervise(session, { command, port: 4321 }, async () => true, {
+      workerBindings: false,
+      variables: {},
+      ...settings
+    });
+    try {
+      const info = previewInspectInfo(session.id, 4321);
+      assert.equal(info?.review, !!Object.keys(settings).length);
+      assert.equal(info?.overlap, settings.variables ? secret.length : 0);
+      assert.equal(info?.mask(secret), settings.variables ? '[private]' : secret);
+      assert.equal(previewInspectInfo('other', 4321), undefined);
+    } finally {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      run.controller.abort();
+      await run.done;
+    }
+    assert.equal(previewInspectInfo(session.id, 4321), undefined);
+  }
+});
+
+test('preview MCP images follow the read gate and share reply slots only on request', async () => {
+  const { turn: base, chat, mem } = await setup('claude');
+  const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+  const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+  const { usePreviewInspectRunner } = await import('../src/lib/server/live/preview-inspect.ts');
+  const access = {
+    agent: base.agent,
+    sources: {},
+    folders: [],
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true
+  };
+  const turn = openTurn({
+    agent: base.agent,
+    chat,
+    access,
+    firstLine: 1,
+    now: new Date(),
+    question: prompt
+  })!;
+  turn.write = base.write;
+  turn.mode = base.mode;
+  let shown = 0,
+    captured = 0;
+  turn.imageSlots = 1;
+  turn.showImage = () => {
+    shown++;
+    return true;
+  };
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  usePreviewInspectRunner(async (req) => {
+    captured++;
+    writeFileSync(req.output, Buffer.from(png, 'base64'));
+    return '{"path":"/","title":"Invented title"}';
+  });
+  const inspect = async (show = false) => {
+    const response = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'dev_server', arguments: { action: 'inspect', port: 4321, show } }
+        })
+      })
+    );
+    return (await response.json()).result;
+  };
+  try {
+    revision = 'a'.repeat(40);
+    await checkoutPull(base, 829);
+    const started = await manageServer(base, { action: 'start', command, port: 4321 });
+    assert.equal(started.actionOutcome, 'changed', started.notes.join(' '));
+    const result = await inspect();
+    assert.equal(result._meta?.['uuli/outcome'], 'read', JSON.stringify(result));
+    assert.match(result.content[0].text, /their_words/);
+    assert.equal(result.content[1].data, png);
+    assert.equal(result.content[1].mimeType, 'image/png');
+    assert.ok(!turn.made?.length);
+    assert.equal(shown, 0);
+    await inspect(true);
+    await inspect(true);
+    assert.equal(shown, 1);
+    await mem.setSetting('access', { ...access, aiReadsText: false });
+    assert.ok((await inspect(true)).isError);
+    assert.equal(captured, 3);
+    await mem.setSetting('access', access);
+    turn.imageSlots = 8;
+    for (const failure of ['withheld', 'ledger']) {
+      holdReport = failure === 'withheld';
+      const broken =
+        failure === 'ledger'
+          ? mock.method(Object.getPrototypeOf(mem), 'startEgress', async () => {
+              throw Error('test');
+            })
+          : undefined;
+      try {
+        const refused = await inspect(true);
+        assert.ok(refused.isError, failure);
+        assert.doesNotMatch(JSON.stringify(refused), /Invented title|image\/png/);
+        assert.ok(!JSON.stringify(refused).includes(png));
+        assert.equal(shown, 1);
+      } finally {
+        holdReport = false;
+        broken?.mock.restore();
+      }
+    }
+    assert.equal(captured, 5);
+  } finally {
+    revision = 'b'.repeat(40);
+    usePreviewInspectRunner();
+    closeTurn(turn);
+    await stopPreview(session.id);
+  }
 });

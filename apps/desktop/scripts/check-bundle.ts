@@ -70,6 +70,7 @@ export const NEEDED = [
   `${MODELS}/pocket-tts/${SHIP_TARGET}/pocket-tts`,
   `${MODELS}/pocket-tts/voices/uuli.safetensors`,
   'bin/uuli-calendar',
+  'bin/uuli-preview-inspect',
   'bin/uuli-read-scan',
   'licenses/LICENSE',
   'licenses/NOTICE'

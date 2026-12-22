@@ -1,0 +1,7 @@
+Decision (2026-12-22, @joshxpierce): A chat or workflow may inspect a running managed preview in its own work session. A sandboxed offline service with no selected private files or credentials needs no extra prompt. Otherwise ask once or for this running preview in this work session. Show the address and requested actions. A page can change data and show private information.
+
+Check permission, process ownership and HTTP readiness before and after capture. Use one offscreen, temporary WebKit view restricted to the verified loopback port. Never open a browser, take focus or play media. Allow up to five clicks, fills, scrolls or waits. The initial delay and explicit waits together can take up to eight seconds. Navigation does not repeat the initial delay. This lets the AI check a layout without using the person's browser or its cookies.
+
+Treat the report and screenshot as untrusted. Mask exact injected Keychain values of six characters or more in report text. Pixels can still contain private information. Send the bounded report fenced and the PNG only with full text enabled, nothing withheld and the ledger row recorded first. Remove temporary files after capture. Only an explicit show request also adds the picture to the reply, within the eight-image limit. Diagnostics keep only the outcome.
+
+See `apps/core/src/lib/server/live/preview-inspect.ts` and `apps/desktop/helpers/preview-inspect.swift`.

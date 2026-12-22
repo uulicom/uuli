@@ -295,6 +295,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   compiles the shell and bundles nothing; `--bundle` signs if asked, bundles the compiled shell and
   checks the signatures without running the app's Node; `--verify <app> --expect notarized|adhoc`
   checks any Uuli.app, the Node run included. Tests in `test/sign.test.ts`.
+- `helpers/preview-inspect.swift` builds as `server/bin/uuli-preview-inspect` for offscreen WebKit capture. See `docs/decisions/2026-12-22_managed-preview-visual-inspection.md`.
 - `scripts/check-bundle.ts`. What a release must not carry, checked before anything is signed:
   `--server <stage>` or `--app <Uuli.app> [--version x.y.z]`. It fails on a voice, audio or
   `.safetensors` file missing from the approved voice hashes or the fixed setup clip inventory,
