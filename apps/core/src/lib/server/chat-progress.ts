@@ -31,6 +31,14 @@ import { LIVE_TOOLS, type LiveTool } from './ai/purposes.ts';
 import { TOOL_TAG } from './recall/used.ts';
 import { SHAPED_TOOL, answerSoFar, turnSteps, turnText } from './ai/turn-text.ts';
 
+const codexSteps = new Map([
+  ['image_generation', ['Generating an image', 'Generated an image']],
+  ['image_view', ['Viewing an image', 'Viewed an image']],
+  ['sleep', ['Waiting', 'Waited']],
+  ['sub_agent', ['Working with a helper agent', 'Helper agent finished']],
+  ['plan', ['Drafting a plan', 'Drafted a plan']]
+]);
+
 /** How often the page hears of a change at most, so a fast stream is not one message per word. */
 const EVERY_MS = 80;
 const FILE_CHANGES = new Set([
@@ -592,17 +600,26 @@ export class AnswerProgress {
   private codex(type: string, value: unknown): void {
     const item = obj(value);
     const id = str(item.id);
-    if (item.type === 'image_generation') {
-      const key = 'image:' + id;
-      if (!this.calls.has(key)) {
-        const step = this.begin('tool', 'Generating an image', false);
-        step.done = 'generated an image';
-        this.calls.set(key, { step, name: 'image_generation', json: '', verb: 'use' });
+    const activity = str(item.type);
+    const labels = codexSteps.get(activity);
+    if (labels) {
+      const key = activity + ':' + id;
+      let call = this.calls.get(key);
+      if (!call) {
+        const step = this.begin('tool', labels[0], false);
+        call = { step, name: activity, json: '', verb: 'use' };
+        this.calls.set(key, call);
       }
-      if (type === 'item.completed') {
-        const step = this.calls.get(key)!.step;
-        step.text = item.status === 'completed' ? 'Generated an image' : 'Could not load the image';
-        this.toolEnd(key, undefined, item.status !== 'completed');
+      if (type === 'item.completed' && call.step.end === undefined) {
+        const failed = item.status === 'failed' || item.status === 'interrupted';
+        const finished = failed
+          ? activity === 'image_generation'
+            ? 'Could not load the image'
+            : 'Helper agent stopped'
+          : labels[1];
+        call.step.text = finished;
+        if (!failed && activity !== 'sleep') call.step.done = finished.toLowerCase();
+        this.toolEnd(key, undefined, failed);
       }
       return;
     }

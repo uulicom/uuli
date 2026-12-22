@@ -1879,8 +1879,8 @@ async function send<T>(
           ? turnText(turnSteps(events))
           : null;
     const exit = exited(out, req);
-    // A generated image can be the entire answer. A message without an image is a failure.
-    let result = turn;
+    // A generated image or a plan can be the entire answer.
+    let result = interactiveChat(req) ? includeCodexPlans(events, turn, schema !== null) : turn;
     if (!result && generatedImage && !exit && !req.signal?.aborted)
       result = schema
         ? JSON.stringify({ answer: 'Generated an image.', sources: [] })
@@ -2065,6 +2065,34 @@ function exited(out: CliOut, req: Asked): Answer<never> | null {
     return { ok: false, why: 'failed' };
   }
   return null;
+}
+
+// Codex can send a plan on its own or alongside the final chat answer.
+// Keep sources and other declared fields intact. A malformed answer still fails validation.
+function includeCodexPlans(
+  events: Record<string, unknown>[],
+  reply: string | null,
+  structured: boolean
+) {
+  const plans = new Set<string>();
+  for (const e of events) {
+    const item = e.item as { type?: unknown; text?: unknown } | undefined;
+    if (
+      e.type === 'item.completed' &&
+      item?.type === 'plan' &&
+      typeof item.text === 'string' &&
+      item.text.trim()
+    )
+      plans.add(item.text.trim());
+  }
+  if (!plans.size) return reply;
+  const shape = structured && reply ? parseObject(reply) : { answer: reply ?? '', sources: [] };
+  if (!shape || typeof shape.answer !== 'string') return reply;
+  const answer = shape.answer;
+  const text = [...Array.from(plans).filter((plan) => !answer.includes(plan)), answer]
+    .filter(Boolean)
+    .join('\n\n');
+  return structured ? JSON.stringify({ ...shape, answer: text }) : text;
 }
 
 /** Codex's answer: the turn's text when it printed one, else the file its `-o` names. */
