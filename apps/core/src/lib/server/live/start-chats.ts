@@ -209,7 +209,7 @@ async function availableAgents(folder?: string) {
 }
 
 // Never expose profile names, instructions or other folders to a planning agent.
-export async function handoffRoster(chat: string) {
+export async function handoffRoster(chat: string, question = '') {
   const { rows } = await (
     await memory()
   ).db.query<{ folder_id: string | null }>(
@@ -218,10 +218,15 @@ export async function handoffRoster(chat: string) {
   );
   if (!rows.length) return;
   const { agents } = await availableAgents(rows[0].folder_id ?? undefined);
-  return agents
-    .filter((a) => !aimedAtAi(a.name))
+  const { recipients } = await import('../../chats/mentions.ts');
+  const safe = agents.filter((a) => !aimedAtAi(a.name));
+  const refs = Array.from(new Set(recipients(question, safe).map((t) => t.agent))).map(
+    ({ id, name, slug, role }) => ({ id, name, slug, role })
+  );
+  const roster = safe
     .map((a) => a.name.replace(/\s+/g, ' ') + ' (' + a.id + ', ' + a.role + ')')
     .join(', ');
+  return refs.length ? roster + '\nReferenced in this message: ' + JSON.stringify(refs) : roster;
 }
 
 // A dispatch freezes the reviewed assignment. Later profile or folder edits must
@@ -236,7 +241,7 @@ export async function handoffBrief(chat: string, parent: string) {
     where t.child_chat_id=$1 and r.parent_chat_id=$2 and c.context=$3
       and c.folder_id is not distinct from r.folder_id and c.archived_at is null
       and t.agent_id is not null and t.agent_id not like 'inline-%'
-      and t.stage_id in ('parallel','handoff') order by t.stage_attempt desc limit 1`,
+      and (t.stage_id in ('parallel','handoff') or t.stage_id like 'chain-%') order by t.stage_attempt desc limit 1`,
     [chat, parent, 'handoff:' + parent]
   );
   return rows[0]?.brief;
@@ -255,6 +260,30 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
   const { profiles, agents } = await availableAgents(where.folder);
+  if (tasks.some((t) => t.chain)) {
+    if (
+      where.hidden ||
+      !where.folder ||
+      !where.folderProject ||
+      where.project?.kind !== 'code' ||
+      where.project.shown !== where.folderProject ||
+      (!where.base && !where.developer?.isolated)
+    )
+      return said(
+        'Choose a shared chat in a code folder with isolated worktrees to propose ordered handoffs.'
+      );
+    if (
+      tasks.some(
+        (t) =>
+          t.chain &&
+          (t.agentId ||
+            !t.chain.length ||
+            t.chain[0].workspace === 'shared_worktree' ||
+            t.chain.some((s) => hasToken(s.goal) || !agents.some((a) => a.id === s.agentId)))
+      )
+    )
+      return said('Use saved agents in each chain, omit task agentId and start in a new worktree.');
+  }
   if (tasks.some((t) => t.agentId && !agents.some((a) => a.id === t.agentId)))
     return said(
       'Choose a saved agent available in this folder or omit agentId for user selection.'
@@ -286,12 +315,14 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   if (tasks.some((t) => hasToken(t.brief)))
     return said('Omit sensitive or withheld details from the goal.');
   const batch: ChatBatch = {
+    folder: where.folder,
     specialists: agents.flatMap((a) => {
       const profile = profiles.find((p) => p.id === a.target.profileId && p.cli === a.target.cli);
       return profile
         ? [
             {
               id: a.id,
+              role: a.role,
               preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
               label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
                 .filter(Boolean)
@@ -336,8 +367,37 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   const batchId = randomUUID();
   const started: number[] = [];
   const queued: number[] = [];
+  const indices = choice.selected.filter((i) => tasks[i].chain);
+  if (indices.length) {
+    const current = await destination(parent, turn);
+    const items = indices.map((i) => ({
+      title: tasks[i].title,
+      brief: choice.briefs?.[i] ?? tasks[i].brief,
+      chain: choice.chains![i]
+    }));
+    if (
+      !where.folder ||
+      !where.folderProject ||
+      JSON.stringify(current) !== JSON.stringify(where) ||
+      items.some((item) => hasToken(item.brief))
+    )
+      return said('The destination or brief changed. No runs started.');
+    const { launchChains } = await import('../workflows/chains.ts');
+    await launchChains(
+      parent,
+      where.folder,
+      where.folderProject,
+      batchId,
+      items,
+      agents,
+      notes,
+      turn.signal
+    );
+    started.push(...indices.map((i) => i + 1));
+  }
   // Serialise only setup (Git shares repository metadata). Accepted turns run concurrently.
   for (const i of choice.selected) {
+    if (tasks[i].chain) continue;
     const current = await destination(parent, turn).catch(() => undefined);
     if (turn.signal.aborted || JSON.stringify(current) !== JSON.stringify(where)) break;
     const key = choice.specialists?.[i];

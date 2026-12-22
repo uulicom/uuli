@@ -1,3 +1,4 @@
+import { proposedChain } from '../workflows/chain-schema.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
@@ -1037,13 +1038,14 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         {
           title: 'Start separate chats',
           description:
-            'Only on explicit user request. Start independent background chats after one review. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+            'Only on explicit user request. Start independent runs after one review. For ordered delegation give each task a chain of stages with agentId and goal instead of a single agentId. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
           inputSchema: {
             tasks: z
               .array(
                 z.object({
                   title: z.string().trim().min(1).max(48),
                   brief: z.string().trim().min(1).max(3000),
+                  chain: proposedChain.optional(),
                   agentId: z.string().min(1).max(100).optional(),
                   goal: z.string().trim().min(1).max(2000).optional(),
                   gate: z.enum(['pause', 'auto']).optional()

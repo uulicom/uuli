@@ -35,3 +35,16 @@ export function recipients(text: string, agents: AgentDefinition[]) {
   }
   return found;
 }
+
+// Address only the initial list. A later mention can be the subject of a question.
+export function routing(text: string, tokens: ReturnType<typeof recipients>) {
+  const leading: AgentDefinition[] = [];
+  let offset = 0;
+  for (const token of tokens) {
+    const between = text.slice(offset, token.start);
+    if (!(offset ? /^\s*,?\s*$/u : /^\s*$/u).test(between)) break;
+    if (!leading.includes(token.agent)) leading.push(token.agent);
+    offset = token.end;
+  }
+  return leading;
+}

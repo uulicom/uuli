@@ -120,7 +120,7 @@ test('remembered approval is scoped by pair, chat and current configuration and 
   assert.equal(fake.runs.length, count + 2);
 });
 
-test('mentions request only matching excerpts from the current chat and post in order', async () => {
+test('mentions request only matching excerpts from the current chat and post each reply', async () => {
   await mem.setSetting('access', access);
   await mem.db.exec(
     "insert into chat_messages(id,chat_id,role,text) values ('opal','ordinary','you','The opal label is red.'),('other-opal','star','you','opal elsewhere')"
@@ -149,8 +149,11 @@ test('mentions request only matching excerpts from the current chat and post in 
     const rows = (await getChat('ordinary'))!.messages;
     assert.equal(rows.length, 4);
     assert.deepEqual(
-      rows.slice(-2).map((m) => m.trail?.guest?.id),
-      request.recipients
+      rows
+        .slice(-2)
+        .map((m) => m.trail?.guest?.id)
+        .sort(),
+      request.recipients.slice().sort()
     );
     assert.ok(rows.slice(-2).every((m) => m.trail?.guest?.excerpts === 1 && m.text === 'Red.'));
     await assert.rejects(post(request, 'ordinary'), { status: 409 });
@@ -160,7 +163,7 @@ test('mentions request only matching excerpts from the current chat and post in 
 });
 
 test('inline addressing matches a whole name, slug or role, anywhere in a draft', async () => {
-  const { atCursor, recipients } = await import('../src/lib/chats/mentions.ts');
+  const { atCursor, recipients, routing } = await import('../src/lib/chats/mentions.ts');
   const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
   const agents = starterAgents([{ cli: 'codex', mode: 'plan' }], 'now');
   assert.deepEqual(atCursor('Please @Scout help', 10, 10), { start: 7, end: 13, query: 'sc' });
@@ -170,5 +173,133 @@ test('inline addressing matches a whole name, slug or role, anywhere in a draft'
     recipients('Please @Reviewer @Leo @PM, check @Leonard.', agents).map((t) => t.agent.id),
     ['builtin-reviewer', 'builtin-architect', 'builtin-pm']
   );
+  const route = (text: string) => routing(text, recipients(text, agents)).map((a) => a.name);
+  assert.deepEqual(route(' @Byte what about @Leo?'), ['Byte']);
+  assert.deepEqual(route('@Leo @Byte thoughts?'), ['Leo', 'Byte']);
+  assert.deepEqual(route('Have @Leo plan and @Byte build.'), []);
   assert.equal(recipients('@Leo', [...agents, { ...agents[0], name: 'Leo' }]).length, 0);
+});
+
+test(
+  'one bounded round, visible question and replies in completion order',
+  { timeout: 12000 },
+  async () => {
+    await mem.db.exec(`insert into chats(id,title) values('park','Park');
+  insert into chat_messages(id,chat_id,role,text,trail) values('summary','park','uuli','Summary','{"compaction":{"text":"Green map"}}');
+  insert into chat_messages(id,chat_id,role,text) values ('large','park','you','Map legend '||repeat('x',8000)||'beyond-limit');
+  insert into chat_messages(id,chat_id,role,text,failed) values ('bad','park','uuli','skip-failed',true)`);
+    const wait = Promise.withResolvers<void>();
+    const fast = Promise.withResolvers<void>();
+    const runner = fakeCli(async (run) => {
+      if (run.input.includes('Scout')) await wait.promise;
+      const text = 'Green map';
+      return run.driver ? { stream: codexStream({ text }) } : { text };
+    });
+    useCliRunner(runner.runner);
+    try {
+      const events: string[] = [];
+      const running = consult(
+        'park',
+        {
+          action: 'mention',
+          after: 'bad',
+          folder: '',
+          revision,
+          brief: 'What color?',
+          recent: true,
+          recipients: ['builtin-reviewer', 'builtin-architect']
+        },
+        new AbortController().signal,
+        (e) => {
+          events.push(e.guest ?? 'you');
+          if (e.guest === 'builtin-architect') fast.resolve();
+        }
+      );
+      await fast.promise;
+      assert.deepEqual(events, ['you', 'builtin-architect']);
+      assert.deepEqual(
+        (await getChat('park'))!.messages.slice(-2).map((m) => m.text),
+        ['What color?', 'Green map']
+      );
+      wait.resolve();
+      await running;
+      assert.equal(runner.runs.length, 2);
+      for (const r of runner.runs) {
+        assert.match(r.input, /Green map/);
+        assert.match(r.input, /Map legend/);
+        assert.doesNotMatch(r.input, /beyond-limit|skip-failed|opal elsewhere/);
+      }
+    } finally {
+      wait.resolve();
+      useCliRunner(fake.runner);
+    }
+  }
+);
+test('repeated directives preserve prose and failed guests have complete trails', async () => {
+  const guest = async (text: string) => {
+    const first = (await getChat('park'))!.messages.at(-1)!;
+    let n = 0;
+    useCliRunner(
+      fakeCli((run) => {
+        if (!text) throw Error('offline');
+        const value = ++n === 1 ? '@search-chat map' : text;
+        return run.driver ? { stream: codexStream({ text: value }) } : { text: value };
+      }).runner
+    );
+    await consult(
+      'park',
+      {
+        action: 'mention',
+        after: first.id,
+        folder: '',
+        revision,
+        brief: 'Why?',
+        recipients: ['builtin-architect']
+      },
+      new AbortController().signal
+    );
+    return (await getChat('park'))!.messages.at(-1)!;
+  };
+  try {
+    assert.equal((await guest('@search-chat map\nKeep green.')).text, 'Keep green.');
+    assert.match((await guest('@search-chat map')).text, /more context/);
+    const failed = await guest('');
+    assert.ok(failed.failed);
+    assert.equal(failed.trail?.guest?.name, 'Leo');
+    assert.deepEqual(failed.trail?.steps, []);
+    assert.equal(failed.trail?.summary, '');
+    assert.equal(typeof failed.trail?.ms, 'number');
+  } finally {
+    useCliRunner(fake.runner);
+  }
+});
+
+test('stream acknowledges the message and identifies the finished guest without returning chat content', async () => {
+  const after = (await getChat('park'))!.messages.at(-1)!.id;
+  const response = await POST({
+    params: { id: 'park' },
+    request: new Request('http://localhost/api/chats/park/participants', {
+      method: 'POST',
+      headers: { accept: 'application/x-ndjson' },
+      body: JSON.stringify({
+        action: 'mention',
+        folder: '',
+        after,
+        revision,
+        recipients: ['builtin-architect'],
+        brief: 'What next?'
+      })
+    })
+  } as Parameters<typeof POST>[0]);
+  const rows = (await response.text())
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const [question, answer] = (await getChat('park'))!.messages.slice(-2);
+  assert.deepEqual(rows, [
+    { saved: question.id },
+    { saved: answer.id, guest: 'builtin-architect' },
+    { done: true }
+  ]);
+  assert.doesNotMatch(fake.runs.at(-1)!.input, /Green map|Map legend/);
 });
