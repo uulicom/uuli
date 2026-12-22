@@ -481,6 +481,8 @@ async function answer(
     if (got.actionOutcome === 'changed') (turn.made ??= []).push(tool);
     return { ...text(out), _meta: { 'uuli/outcome': got.actionOutcome } };
   }
+  if (tool === 'dev_server' && got.launchPrecondition)
+    return { ...text(out), isError: true, _meta: { 'uuli/launchPrecondition': true } };
   if (WRITES.has(tool) && !got.lines.length)
     return { ...text(out || 'Nothing changed.'), isError: true };
   if (WRITES.has(tool)) (turn.made ??= []).push(tool);

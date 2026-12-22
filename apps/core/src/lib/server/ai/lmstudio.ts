@@ -150,7 +150,10 @@ export async function streamLmStudio(
       if (delta.content || delta.reasoning_content)
         emit({ message: { content: delta.content, thinking: delta.reasoning_content } });
       for (const part of delta.tool_calls ?? []) {
-        if (!Number.isInteger(part.index)) throw Error('Invalid tool index.');
+        if (!Number.isInteger(part?.index) || part.index < 0) {
+          emit({ invalidCall: true });
+          continue;
+        }
         const call = calls.get(part.index) ?? {
           id: '',
           type: 'function',
@@ -166,12 +169,13 @@ export async function streamLmStudio(
     'sse'
   );
   signal.throwIfAborted();
-  if (!reason || !['length', 'stop', 'tool_calls'].includes(reason))
-    throw Error('Incomplete LM Studio turn.');
+  if (!reason || !['length', 'stop', 'tool_calls'].includes(reason)) return;
   const tool_calls = [...calls.values()];
-  if (tool_calls.some((c) => !c.id || !c.function.name)) throw Error('Incomplete tool call.');
   emit({
     done: true,
+    invalidCall:
+      (reason === 'tool_calls' && !tool_calls.length) ||
+      tool_calls.some((c) => !c.id || !c.function.name),
     done_reason: reason,
     prompt_eval_count: usage?.prompt_tokens,
     eval_count: usage?.completion_tokens,

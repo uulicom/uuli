@@ -8,7 +8,15 @@ import type { ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER } from '../agent-tools.ts';
 import type { LiveTurn } from '../live/turn.ts';
 import { listLmStudioModels, streamLmStudio } from './lmstudio.ts';
-import { localCatalog } from './local-catalog.ts';
+import { compactSchema } from '../tool-schema.ts';
+import { localStops, type LocalStop } from './local-stop.ts';
+import { LIVE_TOOLS, type LiveTool } from './purposes.ts';
+import {
+  localCatalog,
+  matchingTools,
+  type LocalCatalog,
+  type LocalReply
+} from './local-catalog.ts';
 import {
   isEmbeddingModelName,
   localFetch,
@@ -286,8 +294,55 @@ export interface LocalTurn {
   onEvent?: (event: Record<string, unknown>) => void;
 }
 
+const loader = 'load_uuli_tools';
+// A successful call can change the state behind a read or fix a precondition.
+// Never replay an uncertain change or a declined request.
+function canRetryAfterProgress(
+  live: LiveTurn | undefined,
+  name: string,
+  args: Record<string, unknown>,
+  text: string,
+  meta: LocalReply['_meta']
+) {
+  if (/declined|do not retry|do not ask again/i.test(text)) return false;
+  if (name === 'folder_settings') return args.action === 'inspect' || args.action === 'lookup_cli';
+  if (name === 'dev_server')
+    return (
+      args.action === 'logs' ||
+      args.action === 'status' ||
+      ((args.action === 'start' || args.action === 'restart') &&
+        meta?.['uuli/launchPrecondition'] === true)
+    );
+  if (name === 'connection_call') {
+    const tool = live?.connections
+      ?.find((a) => a.slug === args.connection)
+      ?.tools.find((t) => t.name === args.tool);
+    return (tool?.accessOverride ?? tool?.access) === 'read';
+  }
+  // Only these edit preconditions fail before a change can be applied.
+  if (name === 'edit_file')
+    return /^(old_text is (not )?in the file|There is no file there\.)/.test(text);
+  return (
+    name === loader ||
+    (name !== 'run_command' &&
+      name !== 'run_check' &&
+      Object.hasOwn(LIVE_TOOLS, name) &&
+      LIVE_TOOLS[name as LiveTool].does === 'read')
+  );
+}
+function localFunction(tool: LocalCatalog['spec']['tools'][number]) {
+  return {
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: compactSchema(tool.inputSchema)
+    }
+  };
+}
+
 export type LocalTurnResult<T> = (
-  { ok: true; value: T } | { ok: false; why: 'failed' | 'timeout' | 'unreadable' }
+  { ok: true; value: T } | { ok: false; why: LocalStop | 'failed' | 'timeout' | 'unreadable' }
 ) &
   TokenCounts & { toolsUsed?: ToolUse[] | null; modelUsed?: string };
 
@@ -382,22 +437,6 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
     if (!model || (studio && !selected)) return { ok: false, why: 'failed', tokens: null };
     const numCtx =
       selected?.contextLength ?? (studio ? undefined : await resolveOllamaContext(model, signal));
-    const catalog =
-      t.live && selected?.supportsTools !== false
-        ? await localCatalog(t.live, t.live.localCoding).catch(() => undefined)
-        : undefined;
-    const functions = catalog
-      ? catalog.spec.tools.map((tool) => ({
-          type: 'function',
-          function: {
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.inputSchema
-          }
-        }))
-      : [];
-    const hasTools = functions.length > 0;
-
     const images = t.pictures.length
       ? t.pictures.map((p) => readFileSync(p.path).toString('base64'))
       : undefined;
@@ -419,13 +458,13 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       t.onEvent?.(ev);
     };
 
-    const failures = new Set<string>();
+    const failures = new Map<string, { count: number; retryAfterProgress: boolean }>();
     let attempts = 0;
-    const stopped = (message: string): LocalTurnResult<T> => {
-      emit({ type: 'result', is_error: true, result: message });
+    const stopped = (why: LocalStop): LocalTurnResult<T> => {
+      emit({ type: 'result', is_error: true, result: localStops[why] });
       return {
         ok: false,
-        why: 'failed',
+        why,
         tokens: sawTokens ? totalInput + totalOutput : null,
         inputTokens: totalInput,
         outputTokens: totalOutput,
@@ -433,6 +472,55 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
         modelUsed: model
       };
     };
+    let catalog: LocalCatalog | undefined;
+    if (t.live && selected?.supportsTools !== false) {
+      try {
+        catalog = await localCatalog(t.live, t.live.localCoding);
+      } catch {
+        signal.throwIfAborted();
+        return stopped('local-catalog');
+      }
+    }
+    const tools = catalog?.spec.tools ?? [];
+    const deferred = tools.filter((tool) => tool.deferLoading);
+    const functions = tools.filter((tool) => !tool.deferLoading).map(localFunction);
+    const loaded = new Set(functions.map((entry) => entry.function.name));
+    if (deferred.length)
+      functions.push({
+        type: 'function',
+        function: {
+          name: loader,
+          description:
+            'Load tools by name or keyword before calling them. Available: ' +
+            deferred.map((t) => t.name).join(', '),
+          parameters: {
+            type: 'object',
+            properties: { query: { type: 'string' } },
+            required: ['query'],
+            additionalProperties: false
+          }
+        }
+      });
+    function load(query: unknown) {
+      // Match eager names too, so "read a file" cannot load unrelated read tools.
+      const matches = matchingTools(tools, query);
+      for (const tool of matches) {
+        if (!loaded.has(tool.name)) functions.push(localFunction(tool));
+        loaded.add(tool.name);
+      }
+      return {
+        isError: !matches.length,
+        content: [
+          {
+            type: 'text',
+            text: matches.length
+              ? 'Available: ' + matches.map((t) => t.name).join(', ')
+              : 'Choose a name listed by load_uuli_tools.'
+          }
+        ]
+      };
+    }
+    const hasTools = functions.length > 0;
     for (let round = 0; ; round++) {
       if (signal.aborted) break;
       const body: Record<string, unknown> = {
@@ -448,9 +536,11 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
 
       let roundText = '';
       let complete = false;
+      let invalidCall = false;
       let exhausted = false;
       const roundToolCalls: LocalToolCall[] = [];
       const accept = (chunk: Record<string, unknown>) => {
+        if (chunk.invalidCall) invalidCall = true;
         if (chunk.error) throw Error('Local model reported an error.');
         if (!started) {
           started = true;
@@ -481,6 +571,7 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
         if (Array.isArray(msg.tool_calls)) {
           for (const tc of msg.tool_calls) {
             if (tc && typeof tc === 'object') roundToolCalls.push(tc as LocalToolCall);
+            else invalidCall = true;
           }
         }
         if (chunk.done === true) {
@@ -519,41 +610,71 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       }
 
       if (signal.aborted) break;
-      if (!complete) return stopped('The local response ended early.');
-      if (exhausted) return stopped('The local model reached its context or output limit.');
-      if (roundToolCalls.length && !catalog)
-        return stopped('This local model has no available tools.');
+      if (!complete) return stopped('local-incomplete');
+      if (exhausted) return stopped('local-limit');
+      if (invalidCall) return stopped('local-invalid-call');
+      if (roundToolCalls.length && !catalog) return stopped('local-no-tools');
 
       if (roundToolCalls.length > 0 && catalog) {
+        // Validate the whole batch before the first call can change anything.
+        const calls = [];
+        for (const tc of roundToolCalls) {
+          const fn = tc.function;
+          const args = parseToolArgs(fn?.arguments);
+          if (typeof fn?.name !== 'string' || !fn.name || !args)
+            return stopped('local-invalid-call');
+          calls.push({ id: tc.id, toolName: fn.name, args });
+        }
         messages.push({
           role: 'assistant',
           content: roundText,
           tool_calls: roundToolCalls
         });
-        for (const tc of roundToolCalls) {
+        for (const { id: callId, toolName, args } of calls) {
           if (signal.aborted) break;
-          const fn = tc.function ?? {};
-          const toolName = typeof fn.name === 'string' ? fn.name : '';
-          const args = parseToolArgs(fn.arguments);
-          if (!toolName || !args)
-            return stopped('The local model sent an incomplete tool request.');
           const keyForCall = callKey(toolName, args);
-          if (failures.has(keyForCall))
-            return stopped('The local model repeated a failed tool request.');
-          if (++attempts > EMERGENCY_TOOL_CALLS)
-            return stopped('The local model exceeded the emergency tool limit.');
-          const id = tc.id || `ollama-call-${++callSeq}`;
+          const previous = failures.get(keyForCall);
+          if (previous && previous.count >= 3) return stopped('local-repeat');
+          if (++attempts > EMERGENCY_TOOL_CALLS) return stopped('local-tool-limit');
+          const id = callId || `ollama-call-${++callSeq}`;
           const mcpName = `mcp__${LIVE_SERVER}__${toolName}`;
           emit({
             type: 'assistant',
             message: { content: [{ type: 'tool_use', id, name: mcpName, input: args }] }
           });
           t.turnTime?.activity('tool');
-          const reply = await catalog.call(toolName, args, signal);
+          const reply: LocalReply = previous
+            ? {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: 'This request already failed. Inspect the schema with connection_tools and change the arguments. Never retry a declined or uncertain write.'
+                  }
+                ]
+              }
+            : toolName === loader && deferred.length
+              ? load(args.query)
+              : await catalog.call(toolName, args, signal);
           const replyText = resultBlocksToText(reply.content);
           const failed = reply.isError === true;
-          if (failed) failures.add(keyForCall);
-          else failures.clear();
+          if (failed) {
+            if (previous) previous.count++;
+            else
+              failures.set(keyForCall, {
+                count: 1,
+                retryAfterProgress: canRetryAfterProgress(
+                  t.live,
+                  toolName,
+                  args,
+                  replyText,
+                  reply._meta
+                )
+              });
+          } else if (toolName !== loader) {
+            for (const [key, failure] of failures)
+              if (failure.retryAfterProgress) failures.delete(key);
+          }
           emit({
             type: 'user',
             message: {

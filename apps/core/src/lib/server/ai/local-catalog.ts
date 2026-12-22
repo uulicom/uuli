@@ -1,9 +1,16 @@
+import { toolTokens } from '../tool-tokens.ts';
+import { compactSchema } from '../tool-schema.ts';
 import { sessionOf } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 
 type Tool = { name: string; description?: string; inputSchema: Record<string, unknown> };
 type Block = { type: string; text?: string; mimeType?: string; data?: string };
-type Reply = { tools?: Tool[]; isError?: boolean; content?: Block[] };
+export type LocalReply = {
+  tools?: Tool[];
+  isError?: boolean;
+  content?: Block[];
+  _meta?: { 'uuli/launchPrecondition'?: true };
+};
 
 // The compact view narrows the same authenticated tools and never grants permission.
 const handoffTools = new Set(['handoff_work', 'handoff_status']);
@@ -32,11 +39,7 @@ const codingDescriptions: Record<string, string> = {
 function codingTool(tool: Tool): Tool[] {
   if (workerTools.has(tool.name) || handoffTools.has(tool.name)) return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
-  const inputSchema = JSON.parse(
-    JSON.stringify(tool.inputSchema, (key, value) =>
-      key === 'description' || key === '$schema' ? undefined : value
-    )
-  );
+  const inputSchema = compactSchema(tool.inputSchema) as { properties: Record<string, object> };
   if (tool.name === 'folder_settings') {
     const { action, cli, args, outputPage, changedPaths } = inputSchema.properties;
     inputSchema.properties = {
@@ -55,7 +58,7 @@ function codingTool(tool: Tool): Tool[] {
 export async function localCatalog(turn: LiveTurn, coding = false) {
   const { handleLocalMcp } = await import('../live/server.ts');
   let id = 0;
-  async function rpc(method: string, params: object, signal?: AbortSignal): Promise<Reply> {
+  async function rpc(method: string, params: object, signal?: AbortSignal): Promise<LocalReply> {
     if (turn.closed || turn.signal?.aborted) throw Error('Turn ended');
     const response = await handleLocalMcp(
       new Request('http://127.0.0.1/mcp/local', {
@@ -108,7 +111,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
         deferLoading: !ready.has(name)
       }))
     },
-    async call(tool: string, args: unknown, signal: AbortSignal): Promise<Reply> {
+    async call(tool: string, args: unknown, signal: AbortSignal): Promise<LocalReply> {
       const action =
         tool === 'folder_settings' && coding ? (args as { action?: unknown })?.action : 'inspect';
       if (
@@ -133,3 +136,43 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
 }
 
 export type LocalCatalog = NonNullable<Awaited<ReturnType<typeof localCatalog>>>;
+
+const common = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'please',
+  'tool',
+  'tools',
+  'can',
+  'could',
+  'you',
+  'look'
+]);
+export function matchingTools<T extends { name: string }>(tools: T[], query: unknown): T[] {
+  if (typeof query !== 'string') return [];
+  const identifiers = query.match(/[\p{L}\p{N}_-]+/gu) ?? [];
+  const explicit = new Set(identifiers.map((word) => toolTokens(word).join('')));
+  const candidates = tools.map((tool) => ({ tool, name: toolTokens(tool.name) }));
+  const exact = candidates.filter(({ name }) => explicit.has(name.join('')));
+  // An unavailable tool name should not load unrelated tools sharing a word.
+  if (exact.length || /_|[a-z][A-Z]|\w-\w/.test(query)) return exact.map(({ tool }) => tool);
+  const words = [...new Set(toolTokens(query).filter((w) => w.length >= 3 && !common.has(w)))];
+  if (!words.length) return [];
+  const phrase = candidates.filter(({ name }) => name.join('') === words.join(''));
+  if (phrase.length) return phrase.map(({ tool }) => tool);
+  return candidates
+    .map(({ tool, name }) => {
+      const score = words.reduce(
+        (sum, w) => sum + (name.includes(w) ? 2 : name.some((n) => n.startsWith(w)) ? 1 : 0),
+        0
+      );
+      return { tool, score };
+    })
+    .filter((hit) => hit.score)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map((hit) => hit.tool);
+}

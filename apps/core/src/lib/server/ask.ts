@@ -7,6 +7,7 @@ import { fitHistory, coverage, historyBudget } from './chat-window.ts';
 import { hasIdleThread, plainHistory } from './ai/continuity.ts';
 import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
+import { isLocalStop } from './ai/local-stop.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
@@ -2039,7 +2040,10 @@ async function answerTurn(
                   : UNREACHABLE
               );
   const report = writes.summary();
-  const answer = report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
+  const answer =
+    !r.ok && isLocalStop(r.why)
+      ? [report, shown(failure)].filter(Boolean).join('\n\n')
+      : report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
   const scamSteps = body ? scamStepsOf(turn) : null;
   // A folder a read tool could not open, offered with one press when the answer came.

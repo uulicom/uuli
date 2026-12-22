@@ -12,7 +12,7 @@ import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { withPausedIdle, type LiveTurn } from '../live/turn.ts';
 import { said, type LiveRead } from '../live/lines.ts';
 import { accounts } from './store.ts';
-import { discover } from './catalog.ts';
+import { discover, resultLimit } from './catalog.ts';
 import { run, ToolFailure } from './hub.ts';
 
 export type Scope = Account & { folder: string; access: 'read' | 'write' };
@@ -163,7 +163,10 @@ export async function dispatch(
       }
     }
     const raw = JSON.stringify(value);
-    const text = raw.length > 50000 ? raw.slice(0, 49960) + '\n[Result truncated]' : raw;
+    const text =
+      input.tool !== undefined && raw.length > resultLimit
+        ? raw.slice(0, resultLimit - 40) + '\n[Result truncated]'
+        : raw;
     return {
       heading: 'Connected app',
       failed: failed || undefined,

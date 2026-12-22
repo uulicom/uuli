@@ -1,4 +1,5 @@
 // Daily and fresh Dev only. Never keep event bodies, provider ids or arbitrary names.
+import { isLocalStop } from './local-stop.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '@uuli/memory';
@@ -355,7 +356,8 @@ export class DevCall {
       failure:
         failure === null
           ? null
-          : ['no-ledger', 'timeout', 'sign-in', 'unreadable', 'limit', 'cancelled'].includes(
+          : isLocalStop(failure) ||
+              ['no-ledger', 'timeout', 'sign-in', 'unreadable', 'limit', 'cancelled'].includes(
                 failure
               )
             ? failure

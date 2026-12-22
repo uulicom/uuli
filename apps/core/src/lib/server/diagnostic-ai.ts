@@ -1,3 +1,4 @@
+import { localStops } from './ai/local-stop.ts';
 import { issueKinds } from './live/preview-issues.ts';
 import { z } from 'zod';
 import {
@@ -110,6 +111,7 @@ export const aiEvents = {
       'sign-in',
       'limit',
       'unreadable',
+      ...(Object.keys(localStops) as (keyof typeof localStops)[]),
       'permission_denied',
       'canceled',
       'no-ledger',

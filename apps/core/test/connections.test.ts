@@ -618,3 +618,121 @@ test('Connections follows Agents on the rail and is searchable while provider se
   assert.equal(sections.find((s) => s[0] === 'connect')?.[1], 'AI providers');
   assert.ok(findSettings('AI connections', false).length);
 });
+
+test('discovery ranks names and read overrides before descriptions and packs whole schemas', () => {
+  const view = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', pattern: 'a'.repeat(5000) },
+      state: { enum: ['open', 'closed'], description: 'Choose the issue state' }
+    },
+    required: ['id'],
+    additionalProperties: false
+  };
+  const inputSchema = {
+    $schema: 'draft',
+    type: 'object',
+    properties: { view: { $ref: '#/$defs/view' } },
+    $defs: { view: { ...view, description: 'verbose'.repeat(10000) } },
+    required: ['view'],
+    additionalProperties: false
+  };
+  const tools = classify(
+    [
+      'other',
+      'save_issue_view',
+      'getIssueView',
+      'get_issue_view',
+      ...Array.from({ length: 169 }, (_, i) => 'issueView' + i)
+    ].map((name) => ({ name, inputSchema, description: 'get issue view' })),
+    []
+  );
+  tools[3].accessOverride = 'read';
+  const hits = discover(tools, true, 'get issue view');
+  assert.ok(Array.isArray(hits));
+  assert.deepEqual(
+    hits.slice(0, 2).map((t) => t.name),
+    ['get_issue_view', 'getIssueView']
+  );
+  assert.ok(hits.length > 2 && hits.length < 12);
+  assert.ok(JSON.stringify(hits).length <= 50000);
+  for (const hit of hits)
+    assert.deepEqual(hit.inputSchema, {
+      type: 'object',
+      properties: inputSchema.properties,
+      $defs: {
+        view: { ...view, description: inputSchema.$defs.view.description.slice(0, 511) + '…' }
+      },
+      required: ['view'],
+      additionalProperties: false
+    });
+  const exact = discover(tools, true, 'getIssueView');
+  assert.ok(Array.isArray(exact));
+  assert.equal(exact[0].name, 'getIssueView');
+  const read = discover(tools, false, 'getIssueView');
+  assert.ok(Array.isArray(read));
+  assert.deepEqual(
+    read.map((t) => t.name),
+    ['get_issue_view']
+  );
+  assert.ok(inputSchema.$defs.view.description);
+  const large = discover(
+    tools.map((t) => ({ ...t, name: t.name.repeat(100) })),
+    true
+  );
+  assert.ok('total' in large && large.total === 173);
+  assert.ok(JSON.stringify(large).length <= 50000);
+});
+
+test('a single oversized schema retains its shape or explicitly reports the limit', () => {
+  const inputSchema = {
+    type: 'object',
+    properties: {
+      view: { type: 'string', description: 'The view ID', pattern: 'a'.repeat(51000) }
+    },
+    required: ['view'],
+    additionalProperties: false
+  };
+  const tools = classify([{ name: 'findView', inputSchema }], []);
+  const hit = discover(tools, true, 'find_view');
+  assert.ok(Array.isArray(hit));
+  assert.match(hit[0].description, /Patterns omitted/);
+  assert.deepEqual(hit[0].inputSchema, {
+    ...inputSchema,
+    properties: { view: { type: 'string', description: 'The view ID' } }
+  });
+  tools[0].inputSchema = { enum: ['x'.repeat(51000)] };
+  const huge = discover(tools, true, 'findView');
+  assert.ok(Array.isArray(huge));
+  assert.equal(huge[0].inputSchema, null);
+  assert.match(huge[0].description, /too large/);
+  assert.ok(JSON.stringify(huge).length <= 50000);
+});
+
+test('discovery shortens long prose first and keeps short parameter hints', () => {
+  const pattern = 'x'.repeat(49500);
+  const priority = { type: 'integer', description: '0=None, 1=Urgent', enum: [0, 1] };
+  const inputSchema = {
+    properties: { priority, id: { pattern, description: 'Long explanation. '.repeat(50) } }
+  };
+  const result = discover(classify([{ name: 'priority', inputSchema }], []), true, 'priority');
+  assert.ok(Array.isArray(result));
+  assert.deepEqual(result[0].inputSchema, {
+    properties: {
+      priority,
+      id: { pattern, description: inputSchema.properties.id.description.slice(0, 127) + '…' }
+    }
+  });
+  assert.ok(JSON.stringify(result).length <= 50000);
+});
+
+test('discovery drops parameter prose before dropping constraints', () => {
+  const pattern = 'x'.repeat(49800);
+  const inputSchema = {
+    properties: { priority: { pattern, description: '0=None, 1=Urgent. '.repeat(50) } }
+  };
+  const result = discover(classify([{ name: 'priority', inputSchema }], []), true, 'priority');
+  assert.ok(Array.isArray(result));
+  assert.deepEqual(result[0].inputSchema, { properties: { priority: { pattern } } });
+  assert.ok(JSON.stringify(result).length <= 50000);
+});

@@ -6,7 +6,7 @@ const mac = await import('../src/lib/server/live/mac-command.ts');
 mock.module('../src/lib/server/live/mac-command.ts', {
   exports: { ...mac, macCommandsAvailable: () => true }
 });
-const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
+const { localCatalog, matchingTools } = await import('../src/lib/server/ai/local-catalog.ts');
 const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
 const agent = { cli: 'claude' as const };
 test('deferred tools still require the current turn and the approved scope', async () => {
@@ -55,6 +55,13 @@ test('worktrees surface managed previews without adding tools to other chats', a
   })!;
   try {
     const before = await localCatalog(turn);
+    const { compactSchema } = await import('../src/lib/server/tool-schema.ts');
+    const add = before?.spec.tools.find((t) => t.name === 'add_item');
+    assert.ok(add);
+    assert.match(
+      JSON.stringify(compactSchema(add.inputSchema)),
+      /Copy the user's words this turn authorizing this exact change now, exactly/
+    );
     assert.equal(before?.spec.tools.find((t) => t.name === 'folder_settings')?.deferLoading, true);
     assert.ok(!before?.spec.tools.some((t) => t.name === 'dev_server'));
     turn.canStartChats = true;
@@ -65,7 +72,8 @@ test('worktrees surface managed previews without adding tools to other chats', a
     for (const name of ['folder_settings', 'dev_server']) {
       assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, name);
     }
-    const compact = (await localCatalog(turn, true))!.spec.tools;
+    const coding = (await localCatalog(turn, true))!;
+    const compact = coding.spec.tools;
     for (const name of ['handoff_work', 'handoff_status']) {
       for (const list of [tools, compact])
         assert.equal(list.find((t) => t.name === name)?.deferLoading, false, name);
@@ -76,7 +84,64 @@ test('worktrees surface managed previews without adding tools to other chats', a
     );
     assert.match(tools.find((t) => t.name === 'dev_server')!.description, /continue this turn/);
     assert.ok(tools.some((t) => t.deferLoading));
+
+    // This throwaway chat has no project or launch configuration.
+    for (const action of ['start', 'restart']) {
+      const args = { action, configuration: 'Missing' };
+      write.previewIntent = undefined;
+      const missing = await coding.call('dev_server', args, turn.signal);
+      assert.equal(missing.isError, true);
+      assert.match(missing.content![0].text!, /Unknown launch configuration/);
+      assert.equal(missing._meta?.['uuli/launchPrecondition'], true);
+      write.previewIntent = { declined: true };
+      const declined = await coding.call('dev_server', args, turn.signal);
+      assert.equal(declined.isError, true);
+      assert.match(declined.content![0].text!, /declined/);
+      assert.equal(declined._meta?.['uuli/launchPrecondition'], undefined);
+    }
   } finally {
     closeTurn(turn);
   }
+});
+
+test('schema compaction preserves fields named like annotations and literal objects', async () => {
+  const { compactSchema } = await import('../src/lib/server/tool-schema.ts');
+  const literal = { description: 'literal', title: 'title' };
+  const schema = {
+    type: 'object',
+    required: ['description'],
+    additionalProperties: false,
+    properties: {
+      description: { type: 'string', enum: ['one', 'two'], description: 'verbose' },
+      title: { const: literal },
+      items: { type: 'array', items: { enum: [literal] } }
+    }
+  };
+  const result = compactSchema({ ...schema, $schema: 'draft', description: 'verbose' });
+  assert.deepEqual(result, { ...schema, description: 'verbose' });
+  assert.equal(schema.properties.description.description, 'verbose');
+});
+
+test('keyword loading is selective while explicit tool lists are complete', () => {
+  const names = [
+    'read_file',
+    'list_items',
+    'read_calendar',
+    'make_document',
+    'install_tool',
+    ...Array.from({ length: 77 }, (_, i) => 'read_data_' + i)
+  ];
+  const tools = names.map((name) => ({ name }));
+  const match = (q: unknown) => matchingTools(tools, q).map((t) => t.name);
+  assert.deepEqual(match('read a file'), ['read_file']);
+  assert.deepEqual(match('listItems'), ['list_items']);
+  assert.deepEqual(match('read-calendar'), ['read_calendar']);
+  assert.deepEqual(match('listItems;read-calendar'), ['list_items', 'read_calendar']);
+  assert.deepEqual(match('could you please look at my list items'), ['list_items']);
+  assert.deepEqual(match('a the and to do'), []);
+  assert.deepEqual(match('write-file'), []);
+  assert.deepEqual(match(null), []);
+  assert.equal(match('read').length, 5);
+  assert.equal(match('read cal')[0], 'read_calendar');
+  assert.deepEqual(match(names.join(', ')), names);
 });
