@@ -806,10 +806,19 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'report_handoff',
       {
         description:
-          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings.',
+          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, ask one specific question in guidance. Name the decision, what you tried and what you recommend.',
         inputSchema: {
           summary,
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
+          guidance: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .describe(
+              'The exact question the user can answer from a small notification without opening this chat.'
+            )
+            .optional(),
           checks: z
             .array(z.object({ name: summary, passed: z.boolean(), detail: summary.optional() }))
             .max(100)
@@ -843,6 +852,10 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             ...report,
             findings: report.findings?.map((f) => ({ ...f, raisedBy: [worker.task.agent_id] }))
           };
+          if ((report.outcome === 'blocked' || report.outcome === 'failed') && !report.guidance)
+            return said(
+              'This stage will pause for the user. Report again with guidance asking the exact question they need to answer. Put the reason and your recommendation in summary.'
+            );
           const { memory } = await import('@uuli/memory');
           const { handoffPreview } = await import('../workflows/engine.ts');
           const { receipt } = await import('../workflows/receipt.ts');
@@ -863,7 +876,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         tool,
         {
           description:
-            'Ask about a human choice. For a decision, give 2 to 4 distinct options with labels and descriptions. This never grants tool access.',
+            'Ask a self-contained question in summary. Explain what is blocked and recommend a next step in detail. For a decision, give 2 to 4 distinct options with labels and descriptions. This never grants tool access.',
           inputSchema: {
             kind: z.enum(['blocker', 'decision', 'approval', 'question']),
             summary,
@@ -934,8 +947,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               );
               if (!current()) return said(ENDED);
               if (!response) {
-                worker.blocked = input.summary;
-                worker.report = { outcome: 'blocked', summary: input.summary };
+                worker.blocked = input.detail;
+                worker.report = {
+                  outcome: 'blocked',
+                  summary: input.detail,
+                  guidance: input.summary
+                };
                 return said('No answer. Stop and wait for the user.');
               }
               const words = response.flat().join('\n');

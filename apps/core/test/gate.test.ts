@@ -171,6 +171,16 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       }),
       /Only the user/
     );
+    assert.match(
+      await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked' }),
+      /exact question/
+    );
+    const guidance = 'Should I add a sample entry?';
+    assert.match(
+      await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked', guidance }),
+      /pause for user input/
+    );
+    assert.equal(worker.report?.guidance, guidance);
     assert.equal(worker.proposal?.artifactContent, 'A small design');
     assert.equal(worker.proposal?.builds?.[1].wave, 2);
     assert.deepEqual(worker.proposal?.builds?.[1].scopePaths, ['src/ui']);

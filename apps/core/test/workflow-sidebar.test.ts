@@ -95,6 +95,21 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   const banner = async () => (await read('parent=parent&workerRun=run2'))[0];
   assert.equal((await banner()).summary, 'A rework blocker was deferred.');
   assert.ok((await read('parent=parent')).every((r: { summary: string | null }) => !r.summary));
+  const hud = async () =>
+    (await read('parent=parent&guidance=1')).find((r: SidebarRun) => r.id === paused.id);
+  assert.match((await hud()).guidance.question, /blocker/);
+  const guidance = 'Which starting state should I show?';
+  const summary = 'The empty view needs a default. I suggest an empty basket.';
+  await db.query("update workflow_tasks set receipt=$1 where id='chat21'", [
+    JSON.stringify({ guidance, summary, worktreePath: 'private checkout' })
+  ]);
+  const card = await hud();
+  assert.deepEqual(card.guidance, { question: guidance, detail: summary, explicit: true });
+  assert.doesNotMatch(JSON.stringify(card), /private checkout|private brief/);
+  assert.deepEqual((await banner()).guidance, card.guidance);
+  assert.doesNotMatch(JSON.stringify(await read('parent=parent')), /starting state/);
+  assert.doesNotMatch(JSON.stringify(await read('guidance=1')), /starting state/);
+  assert.doesNotMatch(JSON.stringify(await snapshot()), /starting state/);
   for (const unread of [true, false]) {
     const status = chatStatus(false, false, unread, [], false, false, undefined, paused);
     assert.equal(status?.label, 'Needs input');
@@ -120,6 +135,7 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
     update chats set title_private=true where id='chat20'`);
   const hidden = await snapshot();
   assert.equal((await banner()).summary, null);
+  assert.equal((await hud()).guidance, undefined);
   assert.deepEqual(hidden.find((r) => r.id === 'run4')?.waitReason, {
     kind: 'quota',
     provider: 'Codex',

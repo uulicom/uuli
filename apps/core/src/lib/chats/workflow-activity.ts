@@ -12,6 +12,7 @@ export type WaitReason =
   | { kind: 'starting' };
 
 export type Ticket = {
+  guidance?: { question: string; detail?: string; explicit: boolean };
   icon?: string;
   batchId?: string;
   mode?: import('./models.ts').ChatMode;

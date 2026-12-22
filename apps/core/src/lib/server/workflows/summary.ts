@@ -31,6 +31,7 @@ function compact(r: HandoffReceipt) {
       .map((c) => c.name.slice(0, 100))
       .slice(0, 8),
     summary: r.summary.slice(0, 480),
+    guidance: r.guidance?.slice(0, 500),
     blockers: blocking.slice(0, 5).map((f) => f.summary.slice(0, 200)),
     pr: r.pullRequest?.number
   };

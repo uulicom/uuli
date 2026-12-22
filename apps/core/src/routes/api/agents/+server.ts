@@ -1,3 +1,4 @@
+import { guidanceFor } from '#lib/server/workflows/receipt.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
 import { setRunMode } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
@@ -352,6 +353,7 @@ export async function GET({ url }) {
   }
   const parent = url.searchParams.get('parent');
   const workerRun = parent ? url.searchParams.get('workerRun') : null;
+  const guidance = !!parent && (url.searchParams.has('guidance') || !!workerRun);
   const slots = await capacity();
   const rows = await db.query<
     WaitFields & {
@@ -365,6 +367,8 @@ export async function GET({ url }) {
       chain: string[];
       idx: number;
       summary: string | null;
+      paused?: import('@uuli/contract').HandoffReceipt;
+      siblings?: string[];
       task: string;
       runstate: string;
       managed: boolean;
@@ -405,6 +409,9 @@ export async function GET({ url }) {
         and b.stage_id in (select s->>'id' from jsonb_array_elements(r.stages) s where s->>'role'='build')) as built,
       array(select s->>'name' from jsonb_array_elements(r.stages) s) as chain,
       (r.stages->r.current_stage_index->'workers') is not null as managed,
+      case when $4 and r.status='needs_user' and t.status='waiting_user' then t.receipt end as paused,
+      case when $4 and r.status='needs_user' then array(select distinct child_chat_id from workflow_tasks
+        where run_id=r.id and child_chat_id is not null) end as siblings,
       case when r.id=$3 and r.status in ('needs_user','waiting_gate','waiting_alignment','paused_quota','interrupted')
         then case when t.stage_attempt>1 and r.status='needs_user'
           and r.stages->r.current_stage_index->>'role'='build'
@@ -429,9 +436,9 @@ export async function GET({ url }) {
        and ($2::text is null or r.parent_chat_id=$2)
        and ($3::text is null or r.id=$3)
      order by (r.status in ('completed','failed','cancelled')),r.updated_at desc,t.id limit 200`,
-    [folder ?? null, parent, workerRun]
+    [folder ?? null, parent, workerRun, guidance]
   );
-  const ids = [...new Set(rows.rows.flatMap((r) => [r.parent, r.child]))];
+  const ids = [...new Set(rows.rows.flatMap((r) => [r.parent, r.child, ...(r.siblings ?? [])]))];
   const chats = await db.query<TitledChat>(
     `select id,title,title_private,created_at from chats where id=any($1::text[])
       or id in (select child_chat_id from workflow_tasks where run_id=$2)`,
@@ -445,22 +452,29 @@ export async function GET({ url }) {
   );
   const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
   return json(
-    rows.rows.map((r) => {
+    rows.rows.map(({ paused, siblings, ...r }) => {
       const worker = workers.get(r.child);
       if (worker?.task.id === r.task && r.status === 'running') {
         if (questions.has(r.child)) r.status = 'waiting_user';
         else if (worker.answerQuestion) r.status = 'waiting_orchestrator';
       }
-      const show = visible.has(r.parent) && visible.has(r.child) && (!workerRun || !hidden.size);
+      const show =
+        visible.has(r.parent) &&
+        visible.has(r.child) &&
+        (!workerRun || !hidden.size) &&
+        (!siblings || siblings.every((id) => visible.has(id)));
+      const nextAgent =
+        show && r.nextId ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1]) : undefined;
       return {
         ...r,
         folder: undefined,
         folderLimit: undefined,
         nextId: undefined,
         nextName: undefined,
-        nextAgent:
-          show && r.nextId
-            ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1])
+        nextAgent,
+        guidance:
+          show && guidance && r.runstate === 'needs_user' && r.status === 'waiting_user'
+            ? guidanceFor(paused ?? null, nextAgent)
             : undefined,
         waitReason: show ? waitReason(r, slots) : undefined,
         canRestart: show && !!worker?.turnSession && !sessionOf(r.child)?.preset?.native,

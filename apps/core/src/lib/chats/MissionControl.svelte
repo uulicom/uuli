@@ -6,6 +6,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import WaitInfo from './WaitInfo.svelte';
   import Advance from './Advance.svelte';
+  import RunGuidance from './RunGuidance.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
@@ -404,6 +405,7 @@
       new URLSearchParams({
         folder,
         ...(parent ? { parent } : {}),
+        ...(openChat ? { guidance: '1' } : {}),
         ...(workerRun ? { workerRun } : {})
       });
     let stale = false;
@@ -476,6 +478,10 @@
 
 {#snippet ticket(t: Ticket)}
   {@const reviewing = needsReview(t)}
+  {@const requests =
+    t.runstate === 'needs_user' && !t.private && !reviewing
+      ? tickets.filter((p) => p.id === t.id && p.guidance && !p.private)
+      : []}
   {@const seconds = Math.max(
     0,
     Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
@@ -554,7 +560,9 @@
     {#if !workerRun && (view === 'Flow' || parent)}
       {@render progress(t)}
     {/if}
-    {#if workerRun && t.summary && !t.private}<p class="line-clamp-3 text-content-secondary">
+    {#if requests.length}
+      {#key t.id + ':' + t.version}<RunGuidance {requests} inline={!!openChat} />{/key}
+    {:else if workerRun && t.summary && !t.private}<p class="line-clamp-3 text-content-secondary">
         {t.summary}
       </p>{/if}
     {#if !workerRun}<div
@@ -566,11 +574,19 @@
     <footer class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
       {#if !reviewing && !t.private && reviewLabel(t.runstate)}
         <Button
-          variant={t.runstate === 'completed' ? 'secondary' : 'primary'}
+          variant={openChat && requests.length
+            ? 'quiet'
+            : t.runstate === 'completed'
+              ? 'secondary'
+              : 'primary'}
           size="sm"
           onclick={(e) => open(t, e)}
         >
-          {t.runstate === 'waiting_gate' && ready(t) ? 'Review & finish' : reviewLabel(t.runstate)}
+          {openChat && requests.length
+            ? 'View details'
+            : t.runstate === 'waiting_gate' && ready(t)
+              ? 'Review & finish'
+              : reviewLabel(t.runstate)}
         </Button>
         <Advance ticket={t} disabled={busy} />
       {/if}
@@ -778,6 +794,9 @@
               />
             {/if}
           {:else}
+            {#if s === 'needs_user' && details.receipt?.guidance}<p class="font-semibold copyable">
+                {details.receipt.guidance}
+              </p>{/if}
             <p class="copyable whitespace-pre-wrap wrap-anywhere">
               {details.receipt?.summary ?? ''}
             </p>

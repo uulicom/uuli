@@ -177,10 +177,16 @@ async function reworkTarget(tx: Tx, run: Run, task: Task, findings: ReturnType<t
 export async function handoffPreview(tx: Tx, run: Run, task: Task, result: HandoffReceipt) {
   const stage = run.stages[run.current_stage_index];
   const state = reportState(stage, result, true);
+  const pause = (reason = '') =>
+    (reason ? reason + ' ' : '') +
+    'Finishing this turn will pause for user input.' +
+    (result.guidance
+      ? ''
+      : ' Report again with guidance asking one specific question. Give your recommendation in summary.');
   if (state === 'waiting_alignment') return 'Finishing this turn will wait for user alignment.';
-  if (state === 'waiting_user') return 'Finishing this turn will pause for user input.';
+  if (state === 'waiting_user') return pause();
   const reason = await unresolved(tx, stage, task, result);
-  if (reason) return reason + ' Finishing this turn will pause for user input.';
+  if (reason) return pause(reason);
   const reviews = [{ reviewer: task.agent_id, receipt: result }];
   if (stage.workers?.length > 1 && stage.role !== 'build') {
     const peers = await tx.query<Task>(
@@ -194,7 +200,7 @@ export async function handoffPreview(tx: Tx, run: Run, task: Task, result: Hando
     }
   }
   const index = await reworkTarget(tx, run, task, reconcile(reviews));
-  if (index === null) return 'Blocking findings will pause this run for user input.';
+  if (index === null) return pause('Blocking findings remain.');
   if (index !== undefined)
     return (
       'Finishing this turn will send the blockers back to ' +

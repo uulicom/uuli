@@ -592,7 +592,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const workerTurn = live?.chat && (await import('../workflows/active.ts')).workers.get(live.chat);
   if (workerTurn) {
     segments.push(
-      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge, fetch or launch servers. Inspect existing previews only.' +
+      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. For any pause, put the exact decision you need in guidance and give a reason and recommendation in summary. The user may only see this card. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge, fetch or launch servers. Inspect existing previews only.' +
         (workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate'
           ? ' Use propose_stage_complete to submit a specification for user approval.'
           : '')

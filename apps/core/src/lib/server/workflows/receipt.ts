@@ -77,11 +77,45 @@ export function receipt(
   return {
     outcome: report?.outcome ?? 'completed',
     summary: report?.summary || summary,
+    ...(report?.guidance && { guidance: report.guidance }),
     checks: report?.checks ?? [],
     findings: report?.findings ?? [],
     commits: [],
     changedFiles: [],
     previewUrls: [],
     branch
+  };
+}
+
+// Older workers only returned a summary. Keep their wording separate from
+// questions that Uuli can ask about a check or an unresolved finding.
+export function guidanceFor(result: Partial<HandoffReceipt> | null, next?: string) {
+  const request = result?.guidance?.trim();
+  const blocker = result?.findings?.find(
+    (f) => f.severity === 'blocking' && f.resolution?.status !== 'fixed'
+  );
+  const failed = result?.checks?.find((c) => !c.passed);
+  const summary = result?.summary?.trim();
+  const evidence =
+    request && summary && summary !== request
+      ? summary
+      : blocker?.summary
+        ? [blocker.summary, blocker.resolution?.note].filter(Boolean).join(' ')
+        : failed
+          ? 'Failed check: ' + failed.name + (failed.detail ? ' (' + failed.detail + ')' : '')
+          : summary;
+  const question =
+    request ||
+    (blocker
+      ? 'How should the worker resolve this blocker?'
+      : failed
+        ? 'What should the worker try before rerunning this check?'
+        : next
+          ? 'What should change before the handoff to ' + next + '?'
+          : 'What should the worker do next?');
+  return {
+    question: question.slice(0, 800),
+    detail: evidence && evidence !== question ? evidence.slice(0, 600) : undefined,
+    explicit: !!request
   };
 }
