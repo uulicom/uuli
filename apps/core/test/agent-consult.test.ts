@@ -158,3 +158,17 @@ test('mentions request only matching excerpts from the current chat and post in 
     useCliRunner(fake.runner);
   }
 });
+
+test('inline addressing matches a whole name, slug or role, anywhere in a draft', async () => {
+  const { atCursor, recipients } = await import('../src/lib/chats/mentions.ts');
+  const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
+  const agents = starterAgents([{ cli: 'codex', mode: 'plan' }], 'now');
+  assert.deepEqual(atCursor('Please @Scout help', 10, 10), { start: 7, end: 13, query: 'sc' });
+  assert.equal(atCursor('contact@example', 10, 10), undefined);
+  assert.equal(atCursor('Hi @Leo', 4, 5), undefined);
+  assert.deepEqual(
+    recipients('Please @Reviewer @Leo @PM, check @Leonard.', agents).map((t) => t.agent.id),
+    ['builtin-reviewer', 'builtin-architect', 'builtin-pm']
+  );
+  assert.equal(recipients('@Leo', [...agents, { ...agents[0], name: 'Leo' }]).length, 0);
+});

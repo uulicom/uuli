@@ -14,7 +14,6 @@ export class Participants {
   unavailable = $state(false);
   editing = $state.raw<AgentDefinition>();
   selected = $state('');
-  manual = $state<{ to: string; brief: string; after: string | null }>();
   busy = $state('');
   issue = $state('');
   generation = 0;
@@ -74,20 +73,11 @@ export class Participants {
   }
   get invitation() {
     const last = this.last;
-    const manual = this.manual;
-    if (manual && manual.after === (last?.id ?? null)) {
-      const to = this.library?.agents.find((a) => a.id === manual.to);
-      if (to) return { to, brief: manual.brief, manual: true };
-    }
     const proposal = last?.trail?.invitation;
     if (!proposal) return;
     const matches = this.library?.agents.filter((a) => a.slug === proposal.slug);
     if (matches?.length === 1 && matches[0].id !== this.hostId)
-      return { to: matches[0], brief: proposal.brief, manual: false };
-  }
-  propose(to: string, brief: string) {
-    this.issue = '';
-    this.manual = { to, brief, after: this.last?.id ?? null };
+      return { to: matches[0], brief: proposal.brief };
   }
   async request(
     action: 'mention' | 'invite' | 'message' | 'revoke' | 'decline',
@@ -118,7 +108,7 @@ export class Participants {
                 always
               }
       );
-      this.manual = undefined;
+
       await refresh(chats, this.chat);
       void loadChats();
       if (chats.open !== this.chat) chats.unread[this.chat] = true;

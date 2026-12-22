@@ -380,20 +380,12 @@
   function visibleDraft(draft: string) {
     return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
   }
-  let inviteCard = $state<HTMLElement>();
+  const addressed = $derived(invite?.addresses().agents ?? []);
   async function approveGuest(always: boolean, brief: string) {
     const current = room;
     const proposal = invitation;
     if (!current || !proposal) return;
-    const draft = text;
     if ((await current.request('invite', proposal.to.id, brief, always)) && current === room) {
-      if (
-        proposal.manual &&
-        !composer.files.length &&
-        draft === text &&
-        draft.replace(/(?:^|\s)@[\p{L}\p{N}_-]*$/u, '').trim() === proposal.brief
-      )
-        composer.clear();
       current.selected = '';
       box?.focus();
     }
@@ -453,7 +445,13 @@
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? all.findLast((l) => l.blocked)?.failed
   );
-  const sendLabel = $derived(thinking ? 'Send after this answer' : 'Send');
+  const sendLabel = $derived(
+    addressed.length
+      ? 'Send to ' + addressed.map((a) => a.name).join(', ')
+      : thinking
+        ? 'Send after this answer'
+        : 'Send'
+  );
   let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
@@ -797,6 +795,10 @@
         return;
       }
       if (targets.agents.length && targets.library) {
+        if (files.length || clipForSend) {
+          toast('Guests can answer text questions. Remove the attachments or the mentions first.');
+          return;
+        }
         if (t.length > 3000) {
           toast('Shorten the guest question to 3,000 characters.');
           return;
@@ -2243,7 +2245,7 @@
           {/each}
           {#if room && invitation && specialist && !thinking && !chat?.private}
             {#key id + ':' + invitation.to.id + ':' + room.library?.teamRevision}
-              <div bind:this={inviteCard}>
+              <div>
                 <ChatInvitation
                   from={specialist}
                   to={invitation.to}
@@ -2252,10 +2254,7 @@
                   issue={room.issue}
                   approve={approveGuest}
                   decline={() => {
-                    if (room) {
-                      if (invitation?.manual) room.manual = undefined;
-                      else void room.request('decline', '');
-                    }
+                    if (room) void room.request('decline', '');
                   }}
                 />
               </div>
@@ -2495,7 +2494,7 @@
             </div>
           {/if}
           <div class="flex flex-wrap items-center gap-2">
-            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening && !discussion.busy && !guest}
+            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
               {#key id + ':' + chat.folder_id}
                 {@const original = unfinished('chat:' + id)}
                 <AgentInvite
@@ -2603,7 +2602,7 @@
               {/snippet}
             </Attachments>
           </div>
-          {#if room && specialist && members.length > 1}
+          {#if !addressed.length && room && specialist && members.length > 1}
             <div class="flex items-center gap-2 text-small text-content-secondary">
               <ChatRecipient
                 agents={members}
@@ -2617,7 +2616,7 @@
               {#if guest}{AI_NAME[guest.target.cli]} · Text only{/if}
             </div>
           {/if}
-          <div hidden={!!guest}>
+          <div hidden={!!guest || !!addressed.length}>
             {#key id}<ModelPicker
                 chat={id}
                 disabled={thinking}
