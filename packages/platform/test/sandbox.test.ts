@@ -120,12 +120,16 @@ test('a secret goes to the keychain on stdin, never on the command line', async 
   // TypeScript cannot follow a query string, so the copy is typed from the module itself.
   const fresh = '../src/actions/secrets.ts?stdin';
   const { saveSecret } = (await import(fresh)) as typeof import('../src/actions/secrets.ts');
-  // The sandbox is read from the environment at each call: off for this one save, then back.
+  // The sandbox is read from the environment at each call: off for these saves, then back.
   const saved = { ...process.env };
   delete process.env.NODE_TEST_CONTEXT;
   delete process.env.UULI_SANDBOX;
   try {
-    await saveSecret({ service: 'ai.uuli.elevenlabs', account: 'uuli', label: 'Uuli' }, 'k-test');
+    const id = { service: 'ai.uuli.elevenlabs', account: 'uuli', label: 'Uuli' };
+    await saveSecret(id, 'k-test');
+    assert.equal(await saveSecret(id, '"'.repeat(2048)), false);
+    assert.equal(await saveSecret(id, 'é'.repeat(2048)), false);
+    assert.equal(await saveSecret(id, 'x'.repeat(4070)), false);
   } finally {
     Object.assign(process.env, saved);
   }

@@ -24,7 +24,10 @@
     resolved?: Record<string, string>;
   };
   const api = '/api/connections';
-  let data = $state<{ accounts: Account[]; folders: Folder[] }>({ accounts: [], folders: [] });
+  let data = $state<{ redirectUrl?: string; accounts: Account[]; folders: Folder[] }>({
+    accounts: [],
+    folders: []
+  });
   let busy = $state(false),
     problem = $state(''),
     link = $state(''),
@@ -36,6 +39,8 @@
     assisted = $state(false),
     review = $state<Draft>(),
     slug = $state(''),
+    clientId = $state(''),
+    clientSecret = $state(''),
     reconnect = $state(''),
     active = $state('');
   let secrets = $state<Record<string, string>>({}),
@@ -113,12 +118,13 @@
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   });
-  function edit(d: Draft, id = '', values: Record<string, string> = {}) {
+  function edit(d: Draft & { slug?: string }, id = '', values: Record<string, string> = {}) {
     const { kind, label, description, config } = d;
     review = { kind, label, description, config: $state.snapshot(config) };
     assisted = false;
     reconnect = id;
-    slug = slugFor(label);
+    slug = id && d.slug ? d.slug : slugFor(label);
+    clientId = clientSecret = '';
     secrets = values;
     names = ('url' in config ? config.headerNames : config.secretEnvKeys)?.join(', ') ?? '';
     env = ('command' in config ? config.envKeys : [])?.join(', ') ?? '';
@@ -134,6 +140,7 @@
     selected = '';
     raw = link = problem = '';
     secrets = {};
+    clientId = clientSecret = '';
     custom = false;
     void focusHeading();
   }
@@ -199,9 +206,17 @@
     try {
       if ('command' in review.config) review.config.args = JSON.parse(args);
       const values = Object.fromEntries(keys(review.config).map((k) => [k, secrets[k]]));
+      const client =
+        'auth' in review.config && review.config.auth === 'oauth' && (clientId || clientSecret)
+          ? { client_id: clientId, client_secret: clientSecret || undefined }
+          : undefined;
+      if (client && !clientId.trim()) {
+        problem = 'Enter the client ID that goes with this secret.';
+        return;
+      }
       void (reconnect
-        ? act('auth', { id: reconnect, values })
-        : act('create', { account: { ...review, slug, secrets: values } }));
+        ? act('auth', { id: reconnect, values, client })
+        : act('create', { account: { ...review, slug, client, secrets: values } }));
     } catch {
       problem = 'Enter arguments as a JSON array.';
     }
@@ -447,12 +462,29 @@
               </label>
             {/if}
           </fieldset>
-          {#if 'url' in c && c.auth === 'oauth' && keys(c).length}
+          {#if 'auth' in c && c.auth === 'oauth'}
             <p>
-              Register an OAuth app with this service. Add <code>
-                {window.location.origin}/api/connections/callback
-              </code> as its redirect URL. Enter its client ID and secret below.
+              {#if reconnect}Leave both fields blank to reuse your saved client.
+              {:else if review.kind === 'gmail'}Create an OAuth client in Google Cloud Console under
+                Google Auth Platform, Clients. Choose Web application.
+              {:else if review.kind === 'slack'}Find the client ID and secret in your Slack app’s
+                Basic Information under App Credentials.
+              {:else}If the service requires a registered client, get its credentials from the
+                service’s developer settings. Otherwise leave both fields blank.{/if}
+              Register this redirect URL <code class="break-all">{data.redirectUrl}</code>. Uuli
+              saves credentials in Keychain.
             </p>
+            <label class="grid gap-1 text-small font-medium">
+              OAuth client ID<input class={field} autocomplete="off" bind:value={clientId} />
+            </label>
+            <label class="grid gap-1 text-small font-medium">
+              Client secret (if issued)<input
+                class={field}
+                type="password"
+                autocomplete="off"
+                bind:value={clientSecret}
+              />
+            </label>
           {/if}
           {#each keys(c) as k}<label class="grid gap-1 text-small font-medium">
               {k} · Keychain<input

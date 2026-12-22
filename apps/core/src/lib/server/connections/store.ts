@@ -5,12 +5,13 @@ import { mkdir, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readSecret, saveSecret, deleteSecret } from '../secrets.ts';
 import type { Account } from '../../connections.ts';
-import { create } from './catalog.ts';
+import { create, oauthClient } from './catalog.ts';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { z } from 'zod';
 export type Vault = {
   values: Record<string, string>;
   client?: Parameters<NonNullable<OAuthClientProvider['saveClientInformation']>>[0];
+  preregistered?: boolean;
   tokens?: Parameters<OAuthClientProvider['saveTokens']>[0];
   expires?: number;
 };
@@ -19,13 +20,89 @@ export const key = (id: string) => ({
   account: z.uuid().parse(id),
   label: 'Uuli connection'
 });
+// Base64 keeps each part ASCII, without quotes or backslashes. Leave room for
+// the Keychain command and names. The account UUID holds the only active pointer.
+const partSize = 3200;
+type Item = ReturnType<typeof key>;
+async function read(item: Item) {
+  const value = await readSecret(item, { strict: true });
+  if (value !== null && typeof value !== 'string') throw Error();
+  return value;
+}
+function parts(root: Item, raw: string | null) {
+  if (!raw?.startsWith('parts:')) return [];
+  const [, generation, count] = raw.split(':');
+  z.uuid().parse(generation);
+  const length = z.coerce.number().int().positive().max(10000).parse(count);
+  return Array.from({ length }, (_, i) => ({
+    ...root,
+    account: root.account + ':' + generation + ':' + i
+  }));
+}
+async function erase(items: Item[]) {
+  for (const item of items)
+    if ((await deleteSecret(item)) !== true && (await read(item)) !== null) throw Error();
+}
+async function clearVault(id: string) {
+  const root = key(id);
+  const raw = await read(root);
+  // Keep the pointer until deletion finishes so removal can be retried.
+  if (raw !== null) await erase([...parts(root, raw), root]);
+}
 export async function vault(id: string): Promise<Vault> {
-  const raw = await readSecret(key(id), { strict: true });
-  if (typeof raw !== 'string') throw Error();
-  return JSON.parse(raw);
+  const root = key(id);
+  const raw = await read(root);
+  if (!raw) throw Error();
+  if (raw.startsWith('{')) {
+    // Older Gmail and Slack accounts stored their registered client in values.
+    const data: Vault = JSON.parse(raw);
+    if (data.values.client_id && data.values.client_secret) {
+      data.client = oauthClient.parse({
+        client_id: data.values.client_id,
+        client_secret: data.values.client_secret
+      });
+      data.preregistered = true;
+    }
+    return data;
+  }
+  let encoded = '';
+  if (raw.startsWith('data:')) encoded = raw.slice(5);
+  else {
+    for (const item of parts(root, raw)) {
+      const chunk = await read(item);
+      if (!chunk) throw Error();
+      encoded += chunk;
+    }
+  }
+  return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
 }
 export async function save(id: string, data: Vault) {
-  if ((await saveSecret(key(id), JSON.stringify(data))) !== true) throw Error();
+  const root = key(id);
+  const old = parts(root, await read(root));
+  const encoded = Buffer.from(JSON.stringify(data)).toString('base64');
+  const next =
+    encoded.length <= partSize
+      ? 'data:' + encoded
+      : `parts:${randomUUID()}:${Math.ceil(encoded.length / partSize)}`;
+  const staged: Item[] = [];
+  let switching = false;
+  try {
+    for (const item of parts(root, next)) {
+      const offset = staged.length * partSize;
+      staged.push(item);
+      if ((await saveSecret(item, encoded.slice(offset, offset + partSize))) !== true)
+        throw Error();
+    }
+    switching = true;
+    if ((await saveSecret(root, next)) !== true) throw Error();
+  } catch (cause) {
+    // A timeout can follow a successful switch. Never erase the active parts.
+    if (!switching || (await read(root)) !== next) {
+      await erase(staged);
+      throw cause;
+    }
+  }
+  await erase(old);
 }
 const path = (id: string) => join(uuliHome(), 'connections', key(id).account);
 export async function environment(id: string, values: Record<string, string>) {
@@ -41,21 +118,22 @@ export async function environment(id: string, values: Record<string, string>) {
     XDG_CACHE_HOME: home
   };
 }
+export type StoredAccount = Account & { last_synced_at: string | null };
 export async function accounts(id?: string) {
   return (
     await (
       await memory()
-    ).db.query<Account>(
+    ).db.query<StoredAccount>(
       'select * from mcp_connections ' + (id ? 'where id=$1' : 'order by kind,label'),
       id ? [id] : []
     )
   ).rows;
 }
 export async function add(input: unknown) {
-  const { slug, kind, label, description, config, secrets } = create.parse(input);
+  const { slug, kind, label, description, config, secrets, client } = create.parse(input);
   const id = randomUUID();
-  await save(id, { values: secrets });
   try {
+    await save(id, { values: secrets, client, preregistered: !!client });
     await (
       await memory()
     ).db.query(
@@ -72,18 +150,14 @@ export async function add(input: unknown) {
     );
     return id;
   } catch (cause) {
-    await deleteSecret(key(id));
+    await clearVault(id);
     throw cause;
   }
 }
 export async function remove(id: string) {
   const db = (await memory()).db;
   await db.query("update mcp_connections set status='disabled' where id=$1", [id]);
-  if (
-    (await readSecret(key(id), { strict: true })) !== null &&
-    (await deleteSecret(key(id))) !== true
-  )
-    throw Error();
+  await clearVault(id);
   await rm(path(id), { recursive: true, force: true });
   await db.transaction(async (tx) => {
     await tx.query(

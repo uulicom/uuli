@@ -4,7 +4,11 @@ import { localUrl } from '../live/turn.ts';
 import { checkedFetch } from '../ai/connection-request.ts';
 import { save, type Vault } from './store.ts';
 
-const pending = new Map<string, { id: string; expires: number; verifier: string }>();
+const pending = new Map<string, { id: string; expires: number; verifier: string; link: string }>();
+export function pendingLink(id: string) {
+  for (const item of pending.values())
+    if (item.id === id && item.expires > Date.now()) return item.link;
+}
 export function cancelAuth(id: string) {
   for (const [state, item] of pending)
     if (item.id === id || item.expires < Date.now()) pending.delete(state);
@@ -32,7 +36,6 @@ export async function oauth(
   const redirectUrl = new URL('/api/connections/callback', localUrl()).href;
   let verifier = callback?.verifier ?? '';
   const state = randomBytes(32).toString('base64url');
-  let link: string | undefined;
   const provider: OAuthClientProvider = {
     redirectUrl,
     clientMetadata: {
@@ -40,15 +43,20 @@ export async function oauth(
       redirect_uris: [redirectUrl],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
-      token_endpoint_auth_method: 'none'
+      token_endpoint_auth_method: data.client?.client_secret ? 'client_secret_post' : 'none'
     },
     state: () => state,
-    clientInformation: () =>
-      data.values.client_id && data.values.client_secret
-        ? { client_id: data.values.client_id, client_secret: data.values.client_secret }
-        : data.client,
+    clientInformation: () => data.client,
     saveClientInformation: async (client) => {
       data.client = client;
+      await save(id, data);
+    },
+    invalidateCredentials: async (scope) => {
+      if (scope === 'verifier' || scope === 'all') verifier = '';
+      if (scope === 'discovery' || scope === 'verifier') return;
+      if (scope !== 'tokens' && !data.preregistered) delete data.client;
+      delete data.tokens;
+      delete data.expires;
       await save(id, data);
     },
     tokens: () => data.tokens,
@@ -61,11 +69,16 @@ export async function oauth(
     saveCodeVerifier: (v) => {
       verifier = v;
     },
-    redirectToAuthorization: (u) => {
+    redirectToAuthorization: async (u) => {
+      if (data.tokens && !data.tokens.refresh_token)
+        await provider.invalidateCredentials?.('tokens');
       if (!interactive || u.protocol !== 'https:' || !verifier) throw new SignIn();
       cancelAuth(id);
-      pending.set(state, { id, verifier, expires: Date.now() + 600000 });
-      link = u.href;
+      if (u.origin === 'https://accounts.google.com') {
+        u.searchParams.set('access_type', 'offline');
+        u.searchParams.set('prompt', 'consent');
+      }
+      pending.set(state, { id, verifier, expires: Date.now() + 600000, link: u.href });
     }
   };
   if (callback || !data.tokens || (data.expires && data.expires < Date.now() + 60000)) {
@@ -75,7 +88,7 @@ export async function oauth(
       authorizationCode: callback?.code,
       fetchFn
     });
-    if (result !== 'AUTHORIZED') throw new SignIn(link);
+    if (result !== 'AUTHORIZED') throw new SignIn(pendingLink(id));
   }
   return provider;
 }

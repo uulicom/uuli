@@ -95,8 +95,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           error: {
             code: -32000,
             message: legacy
-              ? 'This session uses an older Uuli connection. Reconnect in Uuli Settings under AI connections, then reload tools or start a new session.'
-              : 'Open Uuli, check this profile under AI connections, then reload tools or start a new session.'
+              ? 'This session uses an older Uuli connection. Reconnect in Uuli Settings under AI providers, then reload tools or start a new session.'
+              : 'Open Uuli, check this profile under AI providers, then reload tools or start a new session.'
           }
         })
       );

@@ -2,9 +2,25 @@ import { toolTokens } from '../tool-tokens.ts';
 import { compactSchema } from '../tool-schema.ts';
 import { z } from 'zod';
 import { draft, slug, keys, type Tool } from '../../connections.ts';
+const credential = z
+  .string()
+  .trim()
+  .min(1)
+  .max(8192)
+  .regex(/^[^\r\n\0]*$/);
+export const oauthClient = z
+  .strictObject({
+    client_id: credential,
+    client_secret: credential.optional()
+  })
+  .transform((client) => ({
+    ...client,
+    token_endpoint_auth_method: client.client_secret ? 'client_secret_post' : 'none'
+  }));
 export const create = draft
   .extend({
     slug,
+    client: oauthClient.optional(),
     secrets: z.record(
       z.string(),
       z
@@ -15,7 +31,8 @@ export const create = draft
     )
   })
   .refine(
-    ({ config, secrets }) =>
+    ({ config, secrets, client }) =>
+      (!client || ('auth' in config && config.auth === 'oauth')) &&
       (!('auth' in config) || config.auth !== 'headers' || !!config.headerNames?.length) &&
       keys(config).every((k) => Object.hasOwn(secrets, k)) &&
       Object.keys(secrets).length === keys(config).length

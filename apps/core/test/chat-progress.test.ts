@@ -85,6 +85,19 @@ test('the answer shows as written, as it is kept, but a tool name', () => {
   assert.equal(shownDraft('Use the side gate'), 'Use the side gate');
 });
 
+test('connected app tool lookups and calls have distinct progress and completion text', () => {
+  const lookup = toolWords('mcp__uuli-local__connection_tools', {}, () => null);
+  assert.equal(lookup.text, 'Looking up tools in a connected app');
+  assert.equal(lookup.done, 'looked up tools in a connected app');
+
+  for (const tool of ['list_issues', 'create_issue']) {
+    const call = toolWords('mcp__uuli-local__connection_call', { tool }, () => null);
+    assert.equal(call.text, 'Using a connected app');
+    assert.equal(call.done, 'used a connected app');
+    assert.equal(call.verb, 'use');
+  }
+});
+
 test('a tool call is said in plain words: its service, plain dates and only the user’s own words', () => {
   const question = 'Put guest post authoring on my calendar Friday';
   const say = rulesFor('say', []);

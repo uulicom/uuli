@@ -1192,7 +1192,19 @@ function liveWords(
     case 'load_uuli_tools':
       return { kind, verb: 'use', text: 'Finding the right tool', done: 'found the right tool' };
     case 'connection_tools':
+      return {
+        kind,
+        verb: 'check',
+        text: 'Looking up tools in a connected app',
+        done: 'looked up tools in a connected app'
+      };
     case 'connection_call':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Using a connected app',
+        done: 'used a connected app'
+      };
     case 'read_service':
       return {
         kind,

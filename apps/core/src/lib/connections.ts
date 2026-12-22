@@ -113,6 +113,49 @@ const header = z
   .string()
   .regex(/^[A-Za-z][\w-]{0,79}$/)
   .refine((s) => !/^(host|connection|content-length|transfer-encoding|proxy-.*|mcp-.*)$/i.test(s));
+const tokenPrefix =
+  /\b(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|sk[-_]|rk_(?:live|test)_|lin_api_|sntry[su]_|sbp_|sup_secret_|ph[xc]_|npm_|AIza|ya29\.|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.)/;
+const credentialName =
+  /token|password|secret|api[-_]?key|bearer|(?:^|[-_])(?:pat|auth(?:orization)?|credentials?|cookies?|headers?|key|passwd|pwd|dsn|private[-_]?key|access[-_]?key|connection[-_]?string)$/i;
+function safeArguments({ command, args }: { command: string; args: string[] }) {
+  const executable = command.split('/').at(-1);
+  const python = /^python(?:\d+(?:\.\d+)?)?$/.test(executable ?? '');
+  let launcher = python || executable === 'npx';
+  return args.every((value, index) => {
+    if (tokenPrefix.test(value) || /:\/\/.*[@?]/.test(value)) return false;
+    // After the launcher hands off, the same flags can carry credentials.
+    if (launcher) {
+      const packageName = !python && args[index - 1] === '-p';
+      if (value === '-' || value === '--' || (!value.startsWith('-') && !packageName))
+        launcher = false;
+      else if (python && /^-[bBdEhiIOPqRsSuvVx]*[mc]/.test(value)) launcher = false;
+      else if (python && value === '-u') return true;
+      else if (!python && value === '-p')
+        return !!args[index + 1] && !args[index + 1].startsWith('-');
+    }
+    if (['-e', '--env'].includes(args[index - 1]) && key.safeParse(value).success) return true;
+    if (/^-[Hup]/.test(value) || /^(?:bearer|basic|token)\s/i.test(value)) return false;
+    if (value.startsWith('-') && credentialName.test(value.split(/[=:\s]/, 1)[0])) return false;
+    // Check each assignment, including nested ones like --env=NAME=value.
+    for (const [, name] of value.matchAll(/([\w-]+)\s*[=:]/g)) {
+      if (credentialName.test(name)) return false;
+    }
+    return true;
+  });
+}
+
+export function sensitiveEnv(name: string, value: string) {
+  return (
+    /key|auth|token|secret|password|cookie|credential|passwd|(?:^|_)(?:pat|pwd|dsn|(?:database|db)_url|connection_?string)$/i.test(
+      name
+    ) ||
+    tokenPrefix.test(value) ||
+    /:\/\/[^/?#\s]*@|(?:password|pwd|accesskey|accountkey|api[-_]?key|token|secret)\s*=/i.test(
+      value
+    )
+  );
+}
+
 export const draft = z.strictObject({
   kind: slug,
   label: line,
@@ -124,17 +167,18 @@ export const draft = z.strictObject({
       auth: z.enum(['none', 'oauth', 'bearer', 'headers']),
       headerNames: z.array(header).optional()
     }),
-    z.strictObject({
-      command: z.string().regex(/^[\w./+-]+$/),
-      args: z
-        .array(
-          line.refine((s) => !/(token|password|secret|api[-_]?key|bearer|:\/\/.*[@?])/i.test(s))
-        )
-        .max(48),
-      envKeys: z.array(key).optional(),
-      secretEnvKeys: z.array(key).optional(),
-      docsUrl
-    })
+    z
+      .strictObject({
+        command: z.string().regex(/^[\w./+-]+$/),
+        args: z.array(line).max(48),
+        envKeys: z.array(key).optional(),
+        secretEnvKeys: z.array(key).optional(),
+        docsUrl
+      })
+      .refine(safeArguments, {
+        path: ['args'],
+        message: 'Put credentials in secret environment variables instead of command arguments.'
+      })
   ])
 });
 export type Draft = z.infer<typeof draft>;
@@ -153,12 +197,6 @@ export type Account = Draft & {
   updated_at: string;
 };
 export function keys(c: Draft['config']) {
-  if (
-    'url' in c &&
-    c.auth === 'oauth' &&
-    directory.some((d) => (d.kind === 'gmail' || d.kind === 'slack') && d.config.url === c.url)
-  )
-    return ['client_id', 'client_secret'];
   return 'url' in c
     ? c.auth === 'bearer'
       ? ['token']
@@ -199,7 +237,7 @@ export function importServer(raw: string, selected?: string) {
   const kind = slugFor(name);
   const secrets = s.url ? s.headers : s.env;
   const names = Object.keys(secrets);
-  const sensitive = (k: string) => /key|auth|token|secret|password|cookie|credential/i.test(k);
+  const sensitive = (k: string) => sensitiveEnv(k, secrets[k]);
   return {
     secrets,
     draft: draft.parse({
