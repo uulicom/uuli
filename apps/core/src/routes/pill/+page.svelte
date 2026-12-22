@@ -3169,7 +3169,7 @@
                           .toLowerCase()
                           .includes(appFilter.trim().toLowerCase())) as app (app.bundle)}
                       <button
-                        class="block w-full text-left rounded-lg px-2 py-1.5 hover:bg-black/10 focus-visible:outline"
+                        class="block w-full text-start rounded-lg px-2 py-1.5 hover:bg-black/10 focus-visible:-outline-offset-2"
                         onclick={() => acceptSuggestion(app.index)}
                       >
                         <span class="block text-body font-medium truncate">{app.name}</span>

@@ -281,10 +281,3 @@
     </div>
   </form>
 </dialog>
-
-<style>
-  dialog :global(button:focus-visible) {
-    outline: 2px solid var(--color-accent-label);
-    outline-offset: 2px;
-  }
-</style>

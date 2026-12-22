@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { get, send } from '#lib/api.ts';
+  import { get } from '#lib/api.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { agentsLink, type TeamLibrary } from '#lib/chats/team.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
@@ -44,8 +44,6 @@
   );
   let library = $state<TeamLibrary>();
   let problem = $state('');
-  let busy = $state(false);
-  let limit = $state(3);
   let generation = 0;
   async function refresh() {
     const request = ++generation;
@@ -56,7 +54,6 @@
       );
       if (request !== generation) return;
       library = data;
-      limit = data.maxWorkers;
     } catch {
       if (request === generation) problem = 'Couldn’t load your team.';
     }
@@ -69,19 +66,6 @@
       generation++;
     };
   });
-  async function save() {
-    busy = true;
-    problem = '';
-    const next = limit;
-    try {
-      await send('/api/agents', 'POST', { action: 'worker-limit', limit: next });
-      if (library) library.maxWorkers = next;
-    } catch {
-      problem = 'Choose a worker limit from 1 to 16.';
-    } finally {
-      busy = false;
-    }
-  }
 </script>
 
 <svelte:head><title>Agents · Uuli</title></svelte:head>
@@ -151,37 +135,6 @@
               {refresh}
               initial={params.get('agent') ?? undefined}
             />{/key}
-        {/if}
-        {#if !params.has('run') && initial === undefined}
-          <details
-            class="mx-auto max-w-[59rem] px-5 pb-8 text-small text-content-secondary sm:px-8"
-          >
-            <summary class="w-fit cursor-pointer hover:text-content-primary">Team settings</summary>
-            <div class="mt-4 flex flex-wrap items-center gap-3">
-              <label>
-                Simultaneous workers across all folders <input
-                  class="ms-2 w-16 rounded-8 border border-border-control p-2"
-                  type="number"
-                  min="1"
-                  max="16"
-                  bind:value={limit}
-                />
-              </label>
-              <Button
-                size="sm"
-                variant="secondary"
-                {busy}
-                disabled={library.maxWorkers === limit ||
-                  !(limit >= 1 && limit <= 16 && Number.isInteger(limit))}
-                onclick={save}
-              >
-                Save limit
-              </Button>
-              <a href="/settings#profiles" class="text-accent-label hover:underline">
-                Manage profiles
-              </a>
-            </div>
-          </details>
         {/if}
       {:else if !problem}
         <div class="grid min-h-64 place-items-center" role="status">

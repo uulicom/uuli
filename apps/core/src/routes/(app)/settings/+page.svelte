@@ -39,6 +39,7 @@
   import ChatPreview from '#lib/settings/ChatPreview.svelte';
   import AppPermissions from '#lib/settings/AppPermissions.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
+  import AgentConcurrency from '#lib/settings/AgentConcurrency.svelte';
   import DeveloperTools from '#lib/settings/DeveloperTools.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
   import Credentials from '#lib/settings/Credentials.svelte';
@@ -813,6 +814,10 @@
             </div>
           </section>
         {/if}
+        <section class="grid gap-3" id="agent-concurrency" tabindex="-1">
+          <h2 class="text-heading font-semibold">Agents &amp; workflows</h2>
+          <AgentConcurrency />
+        </section>
         {#key profileRevision}<ProfileGrants {fullText} {privateMode} refresh={loadClients} />{/key}
       {:else if section === 'actions'}
         <section class="grid gap-3">

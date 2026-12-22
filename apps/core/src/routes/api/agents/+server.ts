@@ -136,8 +136,11 @@ async function buildChoices(id: string) {
 
 export async function GET({ url }) {
   const db = (await memory()).db;
+  const globalLimit = async () =>
+    (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3;
+  if (url.searchParams.has('worker-limit')) return json(await globalLimit(), { headers });
   const capacity = async () => ({
-    limit: (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3,
+    limit: await globalLimit(),
     ...workerCapacity()
   });
   const folder = url.searchParams.get('folder') || undefined;
@@ -197,7 +200,7 @@ export async function GET({ url }) {
         project,
         canElevate,
         branches,
-        maxWorkers: (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3,
+        maxWorkers: await globalLimit(),
         notes: defaults.agentNotes,
         defaultWorkflowId: defaults.defaultWorkflowId
       },
@@ -395,6 +398,7 @@ export async function GET({ url }) {
       model?: string;
       effort?: string;
       cli: string;
+      folderName?: string;
       title: string;
       status: TaskStatus;
       started: Date;
@@ -403,7 +407,7 @@ export async function GET({ url }) {
     }
   >(
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
-      r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
+      (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
       case when r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
         r.stages->(r.current_stage_index+1)->'workers'->0->>'id' end as "nextId",
       (select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id') as "nextName",
@@ -480,6 +484,7 @@ export async function GET({ url }) {
       return {
         ...r,
         folder: undefined,
+        folderName: show && !folder && !parent ? r.folderName : undefined,
         folderLimit: undefined,
         nextId: undefined,
         nextName: undefined,

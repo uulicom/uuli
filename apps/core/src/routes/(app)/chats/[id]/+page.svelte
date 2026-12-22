@@ -1807,7 +1807,7 @@
                 <div
                   data-approval={l.id}
                   tabindex="-1"
-                  class="max-w-[85%] rounded-16 focus:outline-accent focus:outline-2"
+                  class="max-w-[85%] rounded-16"
                   in:land={{ duration: 200 }}
                 >
                   <PermitCard ask={l.permit} />

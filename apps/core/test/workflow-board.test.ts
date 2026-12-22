@@ -20,11 +20,23 @@ const board = async (query = '') => {
   return (await GET({ url } as Parameters<typeof GET>[0])).json();
 };
 
+test('workflow totals include orchestration but task averages only include workers', () => {
+  const [group] = byWorkflow([
+    { run: 'one', task: 'item', tokens: 120 },
+    { run: 'one', task: null, tokens: 15 }
+  ] as Parameters<typeof byWorkflow>[0])['By Workflow'];
+  assert.equal(group.tokens, 135);
+  assert.equal(group.taskTokens, 120);
+  assert.equal(group.tasks, 1);
+});
+
 test('usage keeps identical names in different workflows separate', () => {
   const usage = byWorkflow(
     ['one', 'two'].map((workflow_id) => ({
       workflow_id,
       run: workflow_id,
+      folder_id: workflow_id,
+      folder: 'Garden',
       workflow: 'Ship',
       stage: 'Build',
       agent: 'Reviewer',
@@ -85,6 +97,8 @@ test('five independent starts, folder notes, private titles and exact workflow u
   await launchBatch(input, agents);
   const cards = await board('folder=orchard');
   assert.equal(cards.length, 5);
+  assert.equal(cards[0].folderName, undefined);
+  assert.equal((await board())[0].folderName, 'Orchard');
   assert.equal(new Set(cards.map((c: { parent: string }) => c.parent)).size, 5);
   assert.equal(cards.filter((c: { stage: string }) => c.stage === 'Build').length, 2);
   assert.deepEqual(await board('folder=elsewhere'), []);
@@ -119,6 +133,7 @@ test('five independent starts, folder notes, private titles and exact workflow u
     await mem.finishEgress(id, { ok: true, ...counts, ms: 7 });
   }
   const usage = (await tokenReport('24h', new Date(Date.now() + 1000))).workflowUsage;
+  assert.equal(usage['By Folder'][0].name, 'Orchard');
   assert.equal(usage['By Workflow'][0].tokens, 45);
   assert.equal(usage['By Workflow'][0].rework, 15);
   assert.equal(usage['By Workflow'][0].cacheRead, 18);

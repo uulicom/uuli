@@ -5,7 +5,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { modes, faster, type ChatMode } from './models.ts';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
-  import type { Ticket } from './workflow-activity.ts';
+  import { canChangeRunMode, type Ticket } from './workflow-activity.ts';
 
   let { ticket, batch = false }: { ticket: Ticket; batch?: boolean } = $props();
   let pending = $state<{ mode: ChatMode; ticket: Ticket }>();
@@ -52,7 +52,7 @@
   }
 </script>
 
-{#if ticket.managed && !ticket.private && (!batch || ticket.batchId) && !['completed', 'failed', 'cancelled'].includes(ticket.runstate) && !(ticket.runstate === 'waiting_gate' && ticket.idx === ticket.chain.length - 1)}
+{#if canChangeRunMode(ticket) && (!batch || ticket.batchId)}
   <Dropdown
     size="sm"
     label={batch ? 'Change mode for this batch' : label}

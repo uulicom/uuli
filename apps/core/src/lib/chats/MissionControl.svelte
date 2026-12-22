@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Drawer from '#lib/ui/Drawer.svelte';
+  import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
+  import RunUsage from './RunUsage.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
   import { inputFirst, runBadge } from './sidebar-runs.ts';
@@ -23,12 +26,10 @@
   import { reviewsIn } from './hud.ts';
   import Button from '#lib/ui/Button.svelte';
   import { get, send } from '#lib/api.ts';
-  import Segmented from '#lib/ui/Segmented.svelte';
 
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
-    usageBreakdown,
     builderName,
     latestReview,
     pausedReview,
@@ -38,7 +39,6 @@
     workerFace,
     initiatives,
     needsChat,
-    ticketState,
     statusLabel,
     type ReviewSection,
     type Ticket,
@@ -104,8 +104,6 @@
   let fault = $state(false);
   let now = $state(Date.now());
   let view = $state('List');
-  let filter = $state('All');
-  const options = (values: string[]) => values.map((id) => ({ id, label: id }));
   let selected = $state<Ticket>();
   let dialog = $state<HTMLDialogElement>();
   let content = $state('');
@@ -126,7 +124,7 @@
         task: selected.task,
         pull: details.pull
       });
-      if (result.finished) dialog?.close();
+      if (result.finished) void drawer?.close();
       else issue = 'Approval recorded. Check the PR status in the worker chat.';
     } catch {
       issue = 'Merge unconfirmed. Check the PR before taking another action.';
@@ -174,12 +172,33 @@
   let details = $state<Details>();
   let patch = $state('');
   let request = 0;
-  const titleId = $props.id();
-  let focusTitle = $state<HTMLHeadingElement>();
+  let drawer = $state<ReturnType<typeof Drawer>>();
+  let panel = $state<'overview' | 'save' | 'diff' | 'usage'>('overview');
+  let filePath = $state('');
+  let nameField = $state<HTMLInputElement>();
+  const tabs = $derived([
+    { id: 'overview', label: 'Overview' },
+    { id: 'usage', label: 'Time & tokens' },
+    ...(details?.receipt?.changedFiles?.length ? [{ id: 'diff' as const, label: 'Diff' }] : [])
+  ] as const);
+  function visit(next: typeof panel) {
+    if (busy || next === panel) return;
+    panel = next;
+    drawer?.resetScroll();
+    void tick().then(() => {
+      if (next === 'save') nameField?.focus();
+      else
+        dialog
+          ?.querySelector<HTMLButtonElement>('nav button[aria-current]')
+          ?.focus({ preventScroll: true });
+    });
+  }
   let feedback = $state<HTMLTextAreaElement>();
+  let activityHeading = $state<HTMLHeadingElement>();
   let boardHeading = $state<HTMLParagraphElement>();
   let trigger: HTMLElement | undefined;
   let changes = $state('');
+  let blockerNote = $state('');
   let stopError = $state('');
   async function stop(t: Ticket) {
     if (busy) return;
@@ -205,7 +224,7 @@
     selected = undefined;
     details = undefined;
     if (trigger?.isConnected) trigger.focus();
-    else boardHeading?.focus();
+    else (activityHeading ?? boardHeading)?.focus();
     trigger = undefined;
   }
   async function open(t: Ticket, event?: MouseEvent, section?: ReviewSection) {
@@ -216,6 +235,7 @@
     }
     trigger = event?.currentTarget as HTMLElement;
     changes = '';
+    blockerNote = '';
     const token = ++request;
     switchProfile = '';
     refining = false;
@@ -223,6 +243,8 @@
     mergeAttempt = false;
     saved = false;
     saveName = '';
+    panel = section === 'changes' ? 'overview' : (section ?? 'overview');
+    filePath = '';
     selected = t;
     slices = [];
     content = '';
@@ -231,8 +253,6 @@
     details = undefined;
     await tick();
     if (token !== request || !dialog) return;
-    if (!dialog.open) dialog.showModal();
-    focusTitle?.focus({ preventScroll: true });
     try {
       const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task));
       if (token !== request) return;
@@ -244,15 +264,17 @@
         if (data.buildPlan && builds)
           slices = normalizeSlices(builds).map((b) => ({ ...b, included: true }));
       }
-      if (section) {
+      if (section === 'changes') {
         await tick();
         if (token !== request) return;
-        const target = dialog.querySelector<HTMLDetailsElement>('[data-section="' + section + '"]');
+        const target = dialog?.querySelector<HTMLDetailsElement>('[data-section="changes"]');
         if (target) {
           target.open = true;
-          (target.querySelector('textarea') ?? target.querySelector('summary'))?.focus();
-          target.scrollIntoView({ block: 'nearest' });
+          target.querySelector('textarea')?.focus();
         }
+      } else if (section === 'save') {
+        await tick();
+        if (token === request) nameField?.focus();
       }
     } catch {
       if (token === request) issue = 'Review this task in its chat.';
@@ -261,6 +283,7 @@
   async function diff(path: string) {
     if (staleReview || !selected) return;
     const token = ++request;
+    filePath = path;
     patch = 'Loading diff…';
     try {
       const data = await get<{ patch: string }>(
@@ -269,7 +292,7 @@
           '&path=' +
           encodeURIComponent(path)
       );
-      if (token === request) patch = path + '\n' + data.patch;
+      if (token === request) patch = data.patch || 'No tracked changes in this file.';
     } catch {
       if (token === request) patch = 'No tracked diff available. Check the worker chat.';
     }
@@ -293,7 +316,7 @@
               : content,
         switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
       });
-      dialog?.close();
+      void drawer?.close();
       void refreshRuns();
     } catch {
       issue = 'This run may have changed. Close and reopen it before continuing.';
@@ -320,16 +343,6 @@
     tickets.some((peer) => peer.id === t.id && pending.has(peer.child));
   const column = (t: Ticket) => (ready(t) && !needsReview(t) ? 'Ready' : t.stage);
   const columns = $derived([...new Set([...tickets.flatMap((t) => t.chain), 'Ready'])]);
-  const lane = (t: Ticket) =>
-    needsReview(t)
-      ? 'Needs me'
-      : ready(t)
-        ? 'Ready'
-        : ['cancelled', 'failed'].includes(ticketState(t))
-          ? 'Stopped'
-          : ['running', 'queued', 'aligning', 'waiting_orchestrator'].includes(ticketState(t))
-            ? 'Running'
-            : 'Needs me';
   const runs = $derived.by(() => {
     const unique = new Map<string, Ticket>();
     for (const t of tickets) {
@@ -380,7 +393,7 @@
         'Then commit the reviewed changes and open a draft PR through the existing review flow. ' +
         'Ask for approval before starting, committing or publishing. Never auto-approve or merge.'
     );
-    dialog?.close();
+    void drawer?.close();
     await goto('/chats/' + encodeURIComponent(child));
     if (!added) toast('The composer was left unchanged. No request was added.');
   }
@@ -415,11 +428,7 @@
         n + ' ' + (label === 'Needs input' && n > 1 ? 'need input' : label.toLowerCase())
     ).join(' · ');
   });
-  const shown = $derived(
-    openChat
-      ? inputFirst(runs, needsReview)
-      : runs.filter((t) => filter === 'All' || lane(t) === filter)
-  );
+  const shown = $derived(openChat ? inputFirst(runs, needsReview) : runs);
   $effect(() => {
     const only = onlyRun;
     const ids: string[] = JSON.parse(sources);
@@ -440,8 +449,7 @@
       tickets.filter((t) => ids.includes(t.parent) && (!only || t.id === only))
     );
     loading = true;
-    filter = 'All';
-    dialog?.close();
+    untrack(() => void drawer?.close());
     async function refresh() {
       try {
         const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
@@ -513,10 +521,7 @@
       : []}
   {@const guidance = !reviewing && (openChat || workerRun) && (requests.length || pausedReview(t))}
   {@const primary = !reviewing && !t.private && !(openChat && requests.length) && reviewAction(t)}
-  {@const seconds = Math.max(
-    0,
-    Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
-  )}
+  {@const duration = (t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)}
   {@const agent = workerFace(library?.agents ?? [], t.agent, t.specialist ?? 'Worker')}
   {@const badge = runBadge(t, reviewing)}
   {@const provider = AI_NAME[t.cli as keyof typeof AI_NAME] ?? t.cli}
@@ -584,7 +589,11 @@
             : 'bg-surface-page'}"
       >
         {badge.label === 'Ready' ? 'Ready for review' : badge.label}
-        {#if t.waitReason}<WaitInfo ticket={t} onSwitch={(event) => open(t, event)} />{/if}
+        {#if t.waitReason}<WaitInfo
+            hud={!!openChat}
+            ticket={t}
+            onSwitch={(event) => open(t, event)}
+          />{/if}
       </span>
     </div>
     {#if t.branch && !parent}<span class="copyable wrap-anywhere text-small">{t.branch}</span>{/if}
@@ -620,17 +629,21 @@
       >
         {t.summary}
       </p>{/if}
-    {#if !parent}
+    {#if !parent && !t.private}
       <div
         class="flex flex-wrap items-center gap-2 text-content-secondary text-caption tabular-nums"
       >
-        {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
-        {#if !t.private}<RunMode ticket={t} />{/if}
+        <span title={Number(t.tokens).toLocaleString() + ' tokens'}>
+          {formatCompactTokens(Number(t.tokens))} tokens
+        </span>
+        · {formatDuration(duration)}
+        <RunMode ticket={t} />
       </div>
     {/if}
 
     {#if primary || !openChat}
       <footer
+        class:actions={!parent}
         class="flex flex-wrap items-center gap-2 {openChat
           ? ''
           : 'border-t border-border-subtle pt-2'}"
@@ -719,124 +732,191 @@
       </p>
     </div>
   {/if}
-{:else if !parent && view === 'List'}
+{:else if !parent}
   <TeamActivity
     {groups}
     {pending}
     {library}
     {startTask}
     {now}
-    {activity}
+    {folder}
     {open}
     {loading}
     {fault}
-    board={() => {
-      filter = 'All';
-      view = 'Board';
-    }}
-  />
+    bind:heading={activityHeading}
+    bind:view
+  >
+    {#snippet layout(items)}
+      {#if view === 'Flow'}
+        {#each items as t (t.task)}{@render ticket(t)}{/each}
+      {:else}
+        {#each initiatives(items) as group (group.id)}
+          {#if group.id}
+            <details open class="grid min-w-0 gap-3">
+              <summary class="cursor-pointer text-small text-content-secondary">
+                <strong class="text-body text-content-primary">{group.title}</strong> · {group.summary}
+                ·
+                <span class="tabular-nums" title={group.tokens.toLocaleString() + ' tokens'}>
+                  {formatCompactTokens(group.tokens)} tokens
+                </span>
+              </summary>
+              {@render pipeline(group.branches)}
+            </details>
+          {:else}
+            {@render pipeline(group.branches)}
+          {/if}
+        {/each}
+      {/if}
+    {/snippet}
+  </TeamActivity>
 {:else if tickets.length}
   <section
     use:hudLinks
-    class="grid min-w-0 gap-3 wrap-anywhere {workerRun ? '' : parent ? 'px-3 py-2.5' : 'p-6'}"
+    class="grid min-w-0 gap-3 wrap-anywhere {workerRun ? '' : 'px-3 py-2.5'}"
     aria-label="Mission Control"
   >
     {#if !workerRun}<p tabindex="-1" bind:this={boardHeading} class="text-small tabular-nums">
-        {#if parent}<a href={activity} class="text-content-link">
-            Activity
-          </a>{' · '}{/if}{runs.length}
+        <a href={activity} class="text-content-link">Activity</a> · {runs.length}
         {runs.length === 1 ? 'run' : 'runs'} · {counts}
       </p>{/if}
-    {#if !parent}
-      <div class="filters flex flex-wrap justify-between gap-3">
-        <Segmented
-          label="Show runs"
-          options={options(['Needs me', 'Running', 'Ready', 'All'])}
-          bind:value={filter}
-        />
-        <Segmented label="Layout" options={options(['List', 'Board', 'Flow'])} bind:value={view} />
-      </div>
-    {/if}
-    {#if !shown.length}<p class="text-small text-content-secondary">
-        No runs match this filter.
-      </p>{:else if parent || view === 'Flow'}
-      {#each shown as t, i (t.task)}
-        {#if hudSource && t.parent !== shown[i - 1]?.parent}{@render hudSource(t.parent)}{/if}
-        {@render ticket(t)}
-      {/each}
-    {:else}
-      {#each initiatives(shown) as group (group.id)}
-        {#if group.id}
-          <details open class="grid min-w-0 gap-3 border-t border-border-subtle py-3">
-            <summary class="cursor-pointer text-small text-content-secondary">
-              <strong class="text-body text-content-primary">{group.title}</strong> · {group.summary}
-              · {group.tokens.toLocaleString()} tokens
-            </summary>
-            {@render pipeline(group.branches)}
-          </details>
-        {:else}
-          {@render pipeline(group.branches)}
-        {/if}
-      {/each}
-    {/if}
+    {#each shown as t, i (t.task)}
+      {#if hudSource && t.parent !== shown[i - 1]?.parent}{@render hudSource(t.parent)}{/if}
+      {@render ticket(t)}
+    {/each}
   </section>
-{:else if !parent && !fault}
-  <p class="py-4 text-content-secondary">
-    {loading ? 'Loading runs…' : 'Launch a batch or approve a handoff in chat to see runs here.'}
-  </p>
 {/if}
 
-<dialog
-  use:hudLinks
-  bind:this={dialog}
-  class="rounded-14 bg-surface-page text-content-primary shadow-xl wrap-anywhere"
-  aria-labelledby={titleId}
-  onclose={closed}
-  oncancel={(event) => {
-    if (busy) event.preventDefault();
-  }}
->
-  {#if selected}
-    {@const s = selected.runstate}
-    {@const rework = reviewChanges(selected, details)}
-    {@const reply = replyLabel(selected, tickets)}
-    <header class="flex items-start justify-between gap-3 p-4 border-b border-border-subtle">
-      <div class="min-w-0">
-        <p class="text-small text-content-secondary truncate">
-          {selected.stage} · {statusLabel(s)}
-        </p>
-        <h2
-          class="font-display text-heading font-semibold line-clamp-2 focus-visible:outline-transparent"
-          tabindex="-1"
-          id={titleId}
-          bind:this={focusTitle}
-        >
-          {selected.title}
-        </h2>
-      </div>
-      <Button variant="quiet" disabled={busy} onclick={() => dialog?.close()}>Close</Button>
-    </header>
-    <div class="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
-      <div class="grid grid-cols-1 gap-3 min-w-0">
-        {#if rework && !staleReview}
-          <ReviewChanges {rework} {busy} submit={(note) => decide('changes', note)} />
+{#if selected}
+  {@const s = selected.runstate}
+  {@const rework = reviewChanges(selected, details)}
+  {@const reply = replyLabel(selected, tickets)}
+  <div class="contents" use:hudLinks>
+    <Drawer
+      bind:this={drawer}
+      bind:element={dialog}
+      locked={busy}
+      onclose={closed}
+      title={panel === 'save' ? 'Save as workflow' : selected.title}
+      eyebrow={panel === 'save' ? selected.title : selected.stage + ' · ' + statusLabel(s)}
+    >
+      {#snippet navigation()}
+        {#if !staleReview && panel !== 'save'}
+          <nav aria-label="Run details" class="flex gap-4 sm:gap-6 overflow-x-auto">
+            {#each tabs as tab}
+              <button
+                type="button"
+                disabled={busy}
+                aria-current={panel === tab.id ? 'page' : undefined}
+                onclick={() => visit(tab.id)}
+                class="border-b-2 pt-1 pb-3 text-body font-semibold whitespace-nowrap focus-visible:-outline-offset-2 {panel ===
+                tab.id
+                  ? 'border-accent text-accent-label'
+                  : 'border-transparent text-content-secondary hover:text-content-primary'}"
+              >
+                {tab.label}
+              </button>
+            {/each}
+          </nav>
         {/if}
-        {@render progress(selected)}
-        <details class="text-small">
-          <summary class="cursor-pointer">Ticket and stage goal</summary>
-          <p class="whitespace-pre-wrap copyable">{selected.title} · {selected.goal}</p>
-          {#if details?.slice}
-            <p class="mt-2 whitespace-pre-wrap copyable">{sliceText(details.slice)}</p>
-          {/if}
-        </details>
-        {#if staleReview}
-          <p>Results are out of date.</p>
-        {:else if !details}
-          <p role="status">{issue || 'Loading results…'}</p>
-          {#if issue}<a class="text-content-link" href={'/chats/' + selected.child}>
-              Open chat
-            </a>{/if}
+      {/snippet}
+      {#if staleReview}
+        <p role="status">This run changed. Close and reopen it to review the latest step.</p>
+      {:else if !details}
+        <p role="status">{issue || 'Loading results…'}</p>
+        {#if issue}<a class="text-content-link" href={'/chats/' + selected.child}>Open chat</a>{/if}
+      {:else if panel === 'usage'}
+        <RunUsage {details} ticket={selected} {library} {now} />
+      {:else if panel === 'save'}
+        {#if saved}
+          <p
+            role="status"
+            class="rounded-10 bg-status-success-surface p-4 text-status-success-label"
+          >
+            Workflow saved.
+          </p>
         {:else}
+          <label class="grid gap-2 text-body font-semibold">
+            Workflow name
+            <input
+              class="field p-2 font-normal"
+              bind:this={nameField}
+              bind:value={saveName}
+              disabled={busy}
+            />
+          </label>
+          <p class="mt-4 mb-3 text-small text-content-secondary">
+            Review the goals and briefs. Any ticket details in a brief will also be saved.
+          </p>
+          <ol class="grid gap-3">
+            {#each details.stages as stage, i}
+              <li class="rounded-12 border border-border-subtle bg-surface-card p-4">
+                <h3 class="font-semibold">{i + 1}. {stage.name}</h3>
+                <p class="copyable mt-2 whitespace-pre-wrap">{stage.goal}</p>
+                {#if stage.briefTemplate}<p
+                    class="copyable mt-2 whitespace-pre-wrap text-small text-content-secondary"
+                  >
+                    {stage.briefTemplate}
+                  </p>{/if}
+              </li>
+            {/each}
+          </ol>
+        {/if}
+      {:else if panel === 'diff'}
+        {@const files = details.receipt?.changedFiles ?? []}
+        <h3 class="mb-3 font-semibold tabular-nums">
+          {files.length} changed {files.length === 1 ? 'file' : 'files'}
+        </h3>
+        <ul
+          class="divide-y divide-border-subtle rounded-10 border border-border-subtle bg-surface-card"
+        >
+          {#each files as file}
+            <li>
+              <button
+                type="button"
+                aria-expanded={filePath === file.path}
+                onclick={() => (filePath === file.path ? (filePath = '') : diff(file.path))}
+                class="flex w-full items-center gap-2 rounded-8 px-3 py-2.5 text-start hover:bg-surface-card-hover"
+              >
+                <Icon
+                  name="chevron-right"
+                  size={14}
+                  class={filePath === file.path ? 'rotate-90' : ''}
+                />
+                <span class="flex-1 font-mono text-small">{file.path}</span>
+                {#if file.added != null}<span class="tabular-nums text-status-success-label">
+                    +{file.added}
+                  </span>{/if}
+                {#if file.removed != null}<span class="tabular-nums text-status-danger-label">
+                    −{file.removed}
+                  </span>{/if}
+              </button>
+              {#if filePath === file.path}
+                <pre
+                  class="max-w-full overflow-x-auto bg-surface-sunken p-3 text-caption copyable">{#each patch.split('\n') as line}<span
+                      class:text-status-success-label={line.startsWith('+')}
+                      class:text-status-danger-label={line.startsWith('-')}>{line + '\n'}</span
+                    >{/each}</pre>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        {@const review = latestReview(selected, details)}
+        <div class="overview grid grid-cols-1 gap-4 min-w-0">
+          {#if rework}<ReviewChanges
+              bind:note={blockerNote}
+              {rework}
+              {busy}
+              submit={(note) => decide('changes', note)}
+            />{/if}
+          {@render progress(selected)}
+          <details class="text-small">
+            <summary class="cursor-pointer">Ticket and stage goal</summary>
+            <p class="whitespace-pre-wrap copyable">{selected.title} · {selected.goal}</p>
+            {#if details.slice}<p class="mt-2 whitespace-pre-wrap copyable">
+                {sliceText(details.slice)}
+              </p>{/if}
+          </details>
           {#if s === 'waiting_alignment'}
             {#each details.events
               .filter((e) => e.kind === 'proposal')
@@ -910,7 +990,6 @@
               </Button>
             </details>
           {/if}
-          {@const review = latestReview(selected, details)}
           {#if review}
             {#each [['Agreed blockers', !rework && review.agreed], ['Single-reviewer blockers', !rework && review.single], ['Suggestions', review.suggestions]] as pair}
               {#if Array.isArray(pair[1]) && pair[1].length}
@@ -924,31 +1003,16 @@
             {/each}
           {/if}
           {#if details.receipt?.changedFiles?.length}
-            <details data-section="diff">
-              <summary class="cursor-pointer">
-                Review diff · {details.receipt.changedFiles.length}
-                {details.receipt.changedFiles.length === 1 ? 'file' : 'files'}
-              </summary>
-              {#each details.receipt?.changedFiles ?? [] as file}
-                <button
-                  type="button"
-                  class="block text-content-link wrap-anywhere"
-                  onclick={() => diff(file.path)}
-                >
-                  {file.path}
-                  {file.added == null
-                    ? ''
-                    : '+' + file.added + (file.removed == null ? '' : ' −' + file.removed)}
-                </button>
-              {/each}
-              {#if patch}
-                <pre
-                  class="max-h-64 max-w-full overflow-auto bg-surface-inset text-caption p-2 copyable">{#each patch.split('\n') as line}<span
-                      class:text-status-success-label={line.startsWith('+')}
-                      class:text-status-danger-label={line.startsWith('-')}>{line + '\n'}</span
-                    >{/each}</pre>
-              {/if}
-            </details>{/if}
+            <button
+              type="button"
+              class="flex gap-2 items-center justify-between rounded-10 border border-border-subtle bg-surface-card p-3 text-body hover:bg-surface-card-hover"
+              onclick={() => visit('diff')}
+            >
+              Review diff · {details.receipt.changedFiles.length}
+              {details.receipt.changedFiles.length === 1 ? 'file' : 'files'}
+              <Icon name="chevron-right" size={14} />
+            </button>
+          {/if}
           {#if s === 'paused_quota'}
             <fieldset class="grid gap-2">
               <legend>Provider for this task</legend>
@@ -1037,193 +1101,124 @@
               PR #{details.receipt.pullRequest.number}
             </a>
           {/if}
-          {@const total = details.steps.reduce((sum, x) => sum + x.tokens, 0)}
-          {@const breakdown = usageBreakdown(details.steps)}
-          <details data-section="usage">
-            <summary class="cursor-pointer">
-              Checks and usage · {total.toLocaleString()} tokens
-            </summary>
-            {#if breakdown}<p class="mt-1 text-caption text-content-secondary tabular-nums">
-                {breakdown}
-              </p>{/if}
-            <div class="mt-3 grid gap-1 text-small tabular-nums">
-              {#each details.steps as step, i (step.task ?? 'orchestrator')}
-                {@const usage = usageBreakdown(step)}
-                <div>
-                  {details.stages.find((stage) => stage.id === step.stage)?.name ?? step.stage} · {step.agent?.replace(
-                    'builtin-',
-                    ''
-                  ) ?? 'Worker'} · {step.attempt === 1 ? 'Initial pass' : 'Pass ' + step.attempt} · {step.tokens.toLocaleString()}
-                  tokens · {Math.round(step.ms / 1000)}s
-                  {#if usage}<p class="text-caption text-content-secondary">{usage}</p>{/if}
-                </div>
-                <div
-                  class="h-1 rounded-full"
-                  style:inline-size={(100 * step.tokens) / Math.max(1, total) + '%'}
-                  style:background={'var(--color-band-' + ((i % 4) + 1) + ')'}
-                ></div>
-                {#if step.checks?.length}<WorkflowChecks
-                    checks={step.checks}
-                    agent={workerFace(library?.agents ?? [], step.agent, step.specialist).name}
-                  />{/if}
-                {#each step.findings ?? [] as finding}
-                  {#if finding.resolution}<p>
-                      {finding.id} · {finding.resolution.status}
-                      {finding.resolution.note ?? ''}
-                    </p>{/if}
-                {/each}
-              {/each}
-            </div>
-          </details>
-          <details data-section="save" class="mt-3">
-            <summary class="cursor-pointer">Save as workflow</summary>
-            {#if saved}<p role="status">Workflow saved.</p>{:else}
-              <p>
-                Review the reusable goals and briefs. Ticket details in a brief will be saved too.
-              </p>
-              {#each details.stages as stage}
-                <p class="copyable whitespace-pre-wrap">
-                  {stage.name} · {stage.goal}
-                  {stage.briefTemplate}
-                </p>
-              {/each}
-              <input
-                class="field my-2 p-2"
-                aria-label="Workflow name"
-                placeholder="Workflow name"
-                bind:value={saveName}
-              />
-              <Button variant="secondary" disabled={!saveName.trim() || busy} onclick={promote}>
-                Save workflow
-              </Button>
-            {/if}
-          </details>
-        {/if}
-      </div>
-    </div>
-    {#if staleReview}
-      <footer class="p-4" role="status">
-        This run changed. Close and reopen it to review the latest step.
-      </footer>
-    {:else if details}
-      <footer class="border-t border-border-subtle p-4 overflow-auto">
-        {#if issue}<p role="alert">{issue}</p>{/if}
-        <div class="flex flex-wrap gap-2">
-          {#if s === 'waiting_alignment'}
-            {#if refining}
-              <Button
-                {busy}
-                disabled={!guidance.trim() || content.length + guidance.length > 39980}
-                onclick={() => decide('refine')}
-              >
-                Send feedback
-              </Button>
-              <Button variant="secondary" disabled={busy} onclick={() => (refining = false)}>
-                Back
-              </Button>
-            {:else}
-              <Button
-                {busy}
-                disabled={!content.trim() || !!invalidSplit}
-                onclick={() => decide('align')}
-              >
-                {split ? 'We’re aligned, launch ' + builds.length + ' builders' : 'Approve spec'}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={busy}
-                onclick={async () => {
-                  refining = true;
-                  await tick();
-                  feedback?.focus();
-                }}
-              >
-                Keep refining
-              </Button>{/if}
-          {:else if s === 'waiting_gate'}
-            <Button
-              {busy}
-              variant={rework ? 'secondary' : 'primary'}
-              onclick={() => decide('advance')}
-            >
-              {selected.idx === selected.chain.length - 1 ? 'Finish task' : 'Approve and continue'}
-            </Button>
-          {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
-            <Advance
-              ticket={selected}
-              disabled={busy || staleReview}
-              refresh={() => dialog?.close()}
-            />
-            <Button
-              {busy}
-              variant={rework ? 'secondary' : 'primary'}
-              disabled={!!rework && !content.trim()}
-              onclick={() => decide('resume')}
-            >
-              {switchProfile
-                ? 'Switch and resume'
-                : s === 'needs_user'
-                  ? rework || content.trim()
-                    ? 'Send reply'
-                    : 'Re-run ' + (selected.role ?? selected.stage)
-                  : 'Resume'}
-            </Button>
-          {/if}
-
-          <a class="text-content-link text-small self-center" href={'/chats/' + selected.child}>
-            Open chat
-          </a>
+          <button
+            type="button"
+            class="justify-self-start text-small text-content-link hover:underline"
+            disabled={busy}
+            onclick={() => visit('save')}
+          >
+            Save as workflow
+          </button>
         </div>
-      </footer>
-    {/if}
-  {/if}
-</dialog>
+      {/if}
+      {#snippet footer()}
+        {#if selected && details && !staleReview && (panel === 'overview' || panel === 'save')}
+          {#if issue}<p role="alert" class="mb-2 text-small">{issue}</p>{/if}
+          <div class="flex flex-wrap items-center gap-3">
+            {#if panel !== 'overview'}
+              <Button variant="secondary" disabled={busy} onclick={() => visit('overview')}>
+                Back to overview
+              </Button>
+              {#if panel === 'save' && !saved}
+                <Button class="ms-auto" {busy} disabled={!saveName.trim()} onclick={promote}>
+                  Save workflow
+                </Button>
+              {/if}
+            {:else}
+              {#if s === 'waiting_alignment'}
+                {#if refining}
+                  <Button
+                    {busy}
+                    disabled={!guidance.trim() || content.length + guidance.length > 39980}
+                    onclick={() => decide('refine')}
+                  >
+                    Send feedback
+                  </Button>
+                  <Button variant="secondary" disabled={busy} onclick={() => (refining = false)}>
+                    Back
+                  </Button>
+                {:else}
+                  <Button
+                    {busy}
+                    disabled={!content.trim() || !!invalidSplit}
+                    onclick={() => decide('align')}
+                  >
+                    {split
+                      ? 'We’re aligned, launch ' + builds.length + ' builders'
+                      : 'Approve spec'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onclick={async () => {
+                      refining = true;
+                      await tick();
+                      feedback?.focus();
+                    }}
+                  >
+                    Keep refining
+                  </Button>{/if}
+              {:else if s === 'waiting_gate'}
+                <Button
+                  {busy}
+                  variant={rework ? 'secondary' : 'primary'}
+                  onclick={() => decide('advance')}
+                >
+                  {selected.idx === selected.chain.length - 1
+                    ? 'Finish task'
+                    : 'Approve and continue'}
+                </Button>
+              {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
+                <Advance
+                  ticket={selected}
+                  disabled={busy || staleReview}
+                  refresh={() => void drawer?.close()}
+                />
+                <Button
+                  {busy}
+                  variant={rework ? 'secondary' : 'primary'}
+                  disabled={!!rework && !content.trim()}
+                  onclick={() => decide('resume')}
+                >
+                  {switchProfile
+                    ? 'Switch and resume'
+                    : s === 'needs_user'
+                      ? rework || content.trim()
+                        ? 'Send reply'
+                        : 'Re-run ' + (selected.role ?? selected.stage)
+                      : 'Resume'}
+                </Button>
+              {/if}
+
+              <a class="text-content-link text-small self-center" href={'/chats/' + selected.child}>
+                Open chat
+              </a>
+            {/if}
+          </div>
+        {/if}
+      {/snippet}
+    </Drawer>
+  </div>
+{/if}
 
 <style>
-  .filters {
-    container-type: inline-size;
-  }
-  @container (max-width: 22rem) {
-    .filters :global([role='radiogroup'] button) {
-      padding-inline: 0.375rem;
-    }
-  }
   .board {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   }
-  dialog {
-    --edge: clamp(1rem, 4vi, 2rem);
-    position: fixed;
-    inset-block: 0;
-    inset-inline: auto var(--edge);
-    margin-block: auto;
-    margin-inline: 0;
-    padding: 0;
-    box-sizing: border-box;
-    inline-size: min(40rem, calc(100% - 2 * var(--edge)));
-    block-size: calc(100dvh - 2 * var(--edge));
-    max-block-size: calc(100dvh - 2 * var(--edge));
-    overflow: hidden;
+  .actions a {
+    padding-block: 0.25rem;
+    padding-inline: 0.375rem;
+    border-radius: var(--radius-6);
+    font-weight: 500;
   }
-  dialog[open] {
-    display: flex;
-    flex-direction: column;
+  .actions a:hover {
+    background: var(--color-accent-surface);
   }
-  dialog::backdrop {
-    background: rgb(0 0 0 / 35%);
-  }
-  dialog header,
-  dialog footer {
-    flex: none;
-    max-block-size: 30%;
-    overflow: auto;
-  }
-  dialog textarea,
-  dialog input {
+  .overview :is(textarea, input) {
     min-inline-size: 0;
     max-inline-size: 100%;
   }
-  dialog textarea {
+  .overview textarea {
     inline-size: 100%;
   }
 </style>

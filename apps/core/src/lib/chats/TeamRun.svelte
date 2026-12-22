@@ -7,7 +7,7 @@
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { elapsed } from './activity.ts';
+  import { formatCompactTokens, formatDuration, exactTokens } from '#lib/ui/format.ts';
   import { attemptLink } from './sidebar-runs.ts';
   import RunMode from './RunMode.svelte';
   import RunGuidance from './RunGuidance.svelte';
@@ -55,6 +55,12 @@
   let expanded = $state(false);
   let retry = $state(0);
   const status = $derived(ticketState(ticket));
+  const duration = $derived(
+    formatDuration(
+      (ticket.finished ? Date.parse(ticket.finished) : now) - Date.parse(ticket.started)
+    )
+  );
+  const tokens = $derived(Number(ticket.tokens));
   const finished = $derived(['completed', 'cancelled', 'failed'].includes(ticket.runstate));
   const label = $derived(actionLabel(ticket, pending));
   const inChat = $derived(needsChat(ticket, pending));
@@ -170,7 +176,9 @@
 </script>
 
 <div class="run min-h-full h-full min-w-0 flex flex-col">
-  <header class="flex items-center gap-2 px-6 py-4 border-b border-border-subtle text-body">
+  <header
+    class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border-subtle text-body"
+  >
     <a
       href={activity}
       class="inline-flex items-center gap-2 text-content-secondary hover:underline"
@@ -178,9 +186,37 @@
       <Icon name="arrow-right" class="rotate-180" />Activity
     </a>
     <Icon name="chevron-right" size={15} />
-    <h1 class="truncate font-semibold" title={ticket.title}>{ticket.title}</h1>
+    <h1 class="min-w-0 flex-1 basis-32 truncate font-semibold" title={ticket.title}>
+      {ticket.title}
+    </h1>
+    {#if !hidden}
+      <span
+        class="status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 {label &&
+        !finished
+          ? 'bg-status-caution-surface text-status-caution-label'
+          : ticket.runstate === 'completed'
+            ? 'bg-status-success-surface text-status-success-label'
+            : 'bg-surface-inset text-content-secondary'}"
+      >
+        {#if active}<span
+            class="rounded-full size-3 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
+          ></span>{/if}
+        {headline}
+        <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        class="pressable inline-flex items-center gap-1.5 rounded-full border border-border-subtle px-2.5 py-1 text-caption text-content-secondary hover:bg-surface-card-hover tabular-nums"
+        title={'Time & tokens · ' + exactTokens(tokens)}
+        aria-label={'Time and tokens, ' + duration + ', ' + exactTokens(tokens)}
+        onclick={(e) => open(ticket, e, 'usage')}
+      >
+        <Icon name="usage" size={14} />{duration} · {formatCompactTokens(tokens)} tokens
+      </button>
+    {/if}
     {#if !hidden && !finished}
-      <div class="ms-auto shrink-0"><RunMode {ticket} /></div>
+      <div class="shrink-0"><RunMode {ticket} /></div>
     {/if}
   </header>
   <div class="compact hidden items-center bg-surface-window border-b border-border-subtle pe-3">
@@ -208,17 +244,6 @@
     <section class="min-h-0 min-w-0 flex flex-col" aria-label="Team chat">
       <div class="feed-title inset flex items-center gap-3 justify-between pt-6 pb-3">
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
-        <span
-          class="rounded-8 px-2 py-1 {ticket.waitReason
-            ? 'text-content-secondary bg-surface-inset'
-            : 'bg-accent-surface text-accent-label'} text-small font-medium inline-flex items-center gap-1.5"
-        >
-          {#if active}<span
-              class="rounded-full size-3 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
-            ></span>{/if}
-          {headline}
-          <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
-        </span>
       </div>
       <div
         class="feed inset min-h-0 flex-1 overflow-auto wrap-anywhere pb-5 pt-2"
@@ -250,11 +275,16 @@
                 : undefined}
             {@const update = live?.updates?.at(-1)?.text || live?.steps.at(-1)?.text}
             {#if prior && prior.stage !== step.stage}
-              <p class="flex items-center gap-2 text-small text-content-secondary my-4 ms-11">
-                <Icon name="arrow-right" size={16} />
-                {workerFace(agents, prior.agent, prior.specialist).name}
-                {prior.status === 'completed' ? 'handed off to' : 'followed by'}
-                {agent.name}
+              <p class="flex items-center gap-3 text-caption text-content-secondary my-5">
+                <span class="grow border-t border-border-subtle"></span>
+                <span
+                  class="inline-flex items-center gap-2 rounded-full bg-surface-inset px-3 py-1.5"
+                >
+                  <Icon name="arrow-right" size={16} />
+                  {workerFace(agents, prior.agent, prior.specialist).name}
+                  {prior.status === 'completed' ? 'handed off to' : 'followed by'}
+                  {agent.name}
+                </span>
                 <span class="grow border-t border-border-subtle"></span>
               </p>
             {:else if prior}<div class="h-5"></div>{/if}
@@ -281,7 +311,9 @@
                       {clock(new Date(time))}
                     </time>{/if}
                 </div>
-                <p class="mt-2 text-reading copyable whitespace-pre-wrap">
+                <p
+                  class="mt-2 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere"
+                >
                   {step.summary ||
                     update ||
                     (peer?.status === 'running' && peer.goal
@@ -289,11 +321,15 @@
                       : statusLabel(peer?.status ?? step.status ?? ''))}
                 </p>
                 {#if step.checks?.length}
-                  <div class="mt-2"><WorkflowChecks checks={step.checks} agent={agent.name} /></div>
+                  <div
+                    class="mt-3 rounded-10 border border-border-subtle bg-surface-card px-3 py-2"
+                  >
+                    <WorkflowChecks checks={step.checks} agent={agent.name} />
+                  </div>
                 {/if}
                 {#if step.child}
                   <a
-                    class="mt-3 rounded-10 flex items-center gap-2.5 border border-border-subtle hover:border-accent-line hover:bg-surface-card text-body px-3 py-2.5"
+                    class="mt-2 rounded-10 flex flex-wrap items-center gap-2.5 border border-border-subtle bg-surface-card hover:border-accent-line hover:bg-surface-card-hover text-body px-3 py-2.5"
                     href={attemptLink(step, steps)}
                   >
                     <Icon
@@ -511,30 +547,30 @@
           />
         </a>
         {#if ticket.branch}
-          <details>
-            <summary class="option cursor-pointer">
+          <details class="group">
+            <summary class="option cursor-pointer list-none">
               <Icon name="branch" size={16} />Workspace<Icon
-                name="chevron-down"
+                name="chevron-right"
                 size={14}
-                class="ms-auto"
+                class="ms-auto group-open:rotate-90"
               />
             </summary>
             <p class="text-small copyable wrap-anywhere p-2">{ticket.branch}</p>
           </details>
         {/if}
         {#if details}
-          <button type="button" class="option" onclick={(e) => open(ticket, e, 'usage')}>
-            <Icon name="usage" size={16} />Time and tokens<Icon
-              name="chevron-right"
-              size={14}
-              class="ms-auto"
-            />
+          <button
+            type="button"
+            class="option text-start"
+            onclick={(e) => open(ticket, e, 'usage')}
+            title={exactTokens(tokens)}
+          >
+            <Icon name="usage" size={16} /><span>
+              Time &amp; tokens<span class="block mt-0.5 text-caption tabular-nums">
+                {duration} · {formatCompactTokens(tokens)} tokens
+              </span>
+            </span><Icon name="chevron-right" size={14} class="ms-auto" />
           </button>
-          <p class="text-caption tabular-nums ms-9">
-            {elapsed(
-              (ticket.finished ? Date.parse(ticket.finished) : now) - Date.parse(ticket.started)
-            )} · {Number(ticket.tokens).toLocaleString()} tokens
-          </p>
           <button type="button" class="option mt-1" onclick={(e) => open(ticket, e, 'save')}>
             <Icon name="flow" size={16} />Save as workflow<Icon
               name="chevron-right"
@@ -544,8 +580,14 @@
           </button>
         {/if}
         {#if ticket.managed && !finished}
-          <details class="mt-5">
-            <summary class="option cursor-pointer"><Icon name="stop" size={16} />Stop task</summary>
+          <details class="group mt-5">
+            <summary class="option cursor-pointer list-none">
+              <Icon name="stop" size={16} />Stop task<Icon
+                name="chevron-right"
+                size={14}
+                class="ms-auto group-open:rotate-90"
+              />
+            </summary>
             <Button variant="danger" disabled={busy} onclick={() => stop(ticket)}>
               Stop this task
             </Button>
@@ -557,6 +599,9 @@
 </div>
 
 <style>
+  summary::-webkit-details-marker {
+    display: none;
+  }
   .run {
     container-type: inline-size;
   }
@@ -590,6 +635,9 @@
     border-inline-start: 1px solid var(--color-border-control);
   }
   @container (max-width:49rem) {
+    .status {
+      display: none;
+    }
     .body {
       grid-template-columns: minmax(0, 1fr);
     }

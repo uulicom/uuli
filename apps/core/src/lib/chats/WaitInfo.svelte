@@ -9,8 +9,13 @@
 
   let {
     ticket,
+    hud = false,
     onSwitch
-  }: { ticket: { waitReason?: WaitReason }; onSwitch: (event: MouseEvent) => void } = $props();
+  }: {
+    ticket: { waitReason?: WaitReason };
+    hud?: boolean;
+    onSwitch: (event: MouseEvent) => void;
+  } = $props();
   const reason = $derived(ticket.waitReason);
   let open = $state(false);
   let busy = $state(false);
@@ -120,6 +125,17 @@
         >
           Save limit
         </Button>
+        {#if !hud}
+          <a
+            class="justify-self-start text-small text-content-link hover:underline"
+            onclick={() => (open = false)}
+            href={reason.kind === 'concurrency_folder'
+              ? '/folders/' + encodeURIComponent(reason.folderId)
+              : '/settings#agent-concurrency'}
+          >
+            {reason.kind === 'concurrency_folder' ? 'Open Folder Settings' : 'Open in Settings'}
+          </a>
+        {/if}
         {#if problem}<p role="alert">Couldn’t change the worker limit. Try again.</p>{/if}
       {/if}
     </div>
