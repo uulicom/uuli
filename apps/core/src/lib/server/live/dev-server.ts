@@ -1,3 +1,4 @@
+import { captureSize, credentialOutput } from '../credential-output.ts';
 import { onSessionChange } from './session-events.ts';
 import { logPassage, plainOutput, previewLog, withLogs } from './preview-log.ts';
 import { followsLocal } from './preview-access.ts';
@@ -67,6 +68,7 @@ type Server = Spec & {
   evidence: ReturnType<typeof previewLog>;
   trusted: boolean;
   online: boolean;
+  inspect: { review: boolean; overlap: number; mask: ReturnType<typeof credentialOutput>['mask'] };
   failure?: Issue;
 };
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
@@ -400,6 +402,11 @@ export function previewRows() {
       })
     );
 }
+export function previewInspectInfo(id: string, port: number) {
+  const s = servers.get(port);
+  if (s && active(s) && s.session === id)
+    return { ...s.inspect, token: s.token, signal: s.controller.signal };
+}
 export function previewToken(id: string, port: number) {
   const s = servers.get(port);
   return s && active(s) && s.session === id ? s.token : undefined;
@@ -604,11 +611,22 @@ export function supervise(
   )
     throw new Error('Unavailable preview');
   const controller = new AbortController();
+  const values = Object.values(settings?.variables ?? {});
   const s: Server = {
     ...spec,
     folder: session.folder,
-    evidence: previewLog(Object.values(settings?.variables ?? {})),
+    evidence: previewLog(values),
     trusted: settings?.trusted === true,
+    inspect: {
+      review: !!(
+        settings?.trusted ||
+        settings?.internet ||
+        settings?.files?.length ||
+        values.length
+      ),
+      overlap: captureSize(0, values),
+      mask: credentialOutput(values).mask
+    },
     online: settings?.internet === true,
     chat: session.chat,
     session: session.id,

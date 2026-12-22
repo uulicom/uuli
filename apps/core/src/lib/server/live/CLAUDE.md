@@ -90,6 +90,7 @@ Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstal
 
 ## Local project previews on the Mac
 
+- `preview-inspect.ts` handles `dev_server inspect`, verifies the running target and returns a gated report and image. See `docs/decisions/2026-12-22_managed-preview-visual-inspection.md`.
 - `preview-process.ts` tracks private process-group receipts for verified orphan recovery. Test with disposable groups in `test/preview-process.test.ts`.
 - `preview-files.ts` owns temporary ignored links, sandbox read paths and recovery. `preview-access.ts` checks revision trust and scoped permissions.
 - `development.ts` validates folder preview settings, discovers project files by name and resolves approved server variables at launch. See `docs/decisions/2026-12-18_folder-development-environment.md`.

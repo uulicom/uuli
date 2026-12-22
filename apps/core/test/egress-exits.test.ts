@@ -326,6 +326,8 @@ describe('what may start a process or fetch', () => {
     'apps/core/src/lib/server/overlay.ts': 'pastes a draft into the app the user came from',
     'apps/core/src/lib/server/screen/look.ts':
       "runs uuli-screen for the pill's picture or a held text field on this Mac. In development, swiftc builds it once",
+    'apps/core/src/lib/server/live/preview-inspect.ts':
+      'Runs the fixed offscreen WebKit helper with one JSON request over stdin. Dev compiles it with swiftc.',
     'apps/core/src/lib/server/live/calendar-store.ts':
       "runs the app's own calendar helper (uuli-calendar, EventKit) for one change the user asked for",
     'packages/platform/src/exec.ts':
@@ -401,6 +403,8 @@ describe('what may start a process or fetch', () => {
       'the same fixed uuli-screen helper holds a field for dictation or form confirmation, with two JSON requests on stdin and a three-minute timeout',
     'apps/core/src/lib/server/screen/look.ts#runHelper':
       "the app's own uuli-screen helper at its fixed path in the app's resources (in development, the copy built from this checkout), with one JSON request on stdin (docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md)",
+    'apps/core/src/lib/server/live/preview-inspect.ts#run':
+      'Runs the fixed offscreen WebKit helper with one JSON request over stdin. Dev compiles it with swiftc.',
     'apps/core/src/lib/server/live/calendar-store.ts#runHelper':
       "the app's own uuli-calendar helper at its fixed path in the app's resources, with one JSON request on stdin (docs/decisions/2026-12-08_uuli-changes-your-calendar-when-you-ask.md)",
     'apps/core/src/lib/server/live/installs.ts#realRun':

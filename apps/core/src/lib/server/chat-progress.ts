@@ -1199,6 +1199,13 @@ function liveWords(
         done: 'checked a connected service'
       };
     case 'dev_server':
+      if (input.action === 'inspect')
+        return {
+          kind,
+          verb: 'use',
+          text: 'Inspecting the local preview',
+          done: 'inspected the local preview'
+        };
       return {
         kind,
         verb: 'use',

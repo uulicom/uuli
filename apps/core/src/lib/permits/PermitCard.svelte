@@ -655,13 +655,15 @@
           ? 'Development server'
           : ask.local?.connectionWrite
             ? 'Connected tool'
-            : ask.local?.privatePreview
-              ? 'Private access in Auto'
-              : ask.connection
-                ? 'Connected tool'
-                : ask.chat && !ask.once
-                  ? 'Permission for this chat'
-                  : 'One-time permission'}
+            : ask.local?.preview === 'inspect-preview'
+              ? 'Preview inspection'
+              : ask.local?.privatePreview
+                ? 'Private access in Auto'
+                : ask.connection
+                  ? 'Connected tool'
+                  : ask.chat && !ask.once
+                    ? 'Permission for this chat'
+                    : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
@@ -722,7 +724,10 @@
           Saving adds this configuration to the folder. Private access is for this run only.
         {:else if ask.local?.connectionWrite}Saved access applies to this tool and account,
           including different arguments.{:else if ask.local?.privatePreview}
-          {#if ask.local.privatePreview.revisionOnly}This permission ends when the revision,
+          {#if ask.local.preview === 'inspect-preview'}Session access includes later clicks and form
+            entries on this running preview. It ends when the preview stops or the work session
+            ends.
+          {:else if ask.local.privatePreview.revisionOnly}This permission ends when the revision,
             configuration or session changes.
           {:else}Always allow saves access for this configuration across this folder’s chats.
             External or unverified pull requests still ask.{/if}

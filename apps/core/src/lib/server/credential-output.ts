@@ -9,8 +9,8 @@ export function credentialOutput(values: readonly string[]) {
 
   // Find matches in the original output. Merge overlaps so that one replacement cannot
   // hide another match or change ordinary text that happens to resemble the placeholder.
-  function mask(text: string, start = 0) {
-    if (!contains(text)) return text.slice(start);
+  function mask(text: string, start = 0, stop = text.length) {
+    if (!contains(text)) return text.slice(start, stop);
     const ends = new Uint32Array(text.length);
     for (const literal of literals) {
       for (let i = text.indexOf(literal); i >= 0; i = text.indexOf(literal, i + 1)) {
@@ -19,7 +19,7 @@ export function credentialOutput(values: readonly string[]) {
     }
     let out = '',
       cursor = start;
-    for (let i = 0; i < ends.length; i++) {
+    for (let i = 0; i < Math.min(stop, ends.length); i++) {
       if (!ends[i]) continue;
       const first = i;
       let end = ends[i];
@@ -28,7 +28,7 @@ export function credentialOutput(values: readonly string[]) {
       out += text.slice(cursor, first) + '[private]';
       cursor = end;
     }
-    return out + text.slice(cursor);
+    return out + text.slice(cursor, stop);
   }
   return { contains, mask };
 }

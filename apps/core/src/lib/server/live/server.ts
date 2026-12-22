@@ -61,6 +61,7 @@ import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
+import { inspectFields, inspectPreview } from './preview-inspect.ts';
 import { browsers, requestBrowser } from './preview-browser.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
@@ -402,7 +403,7 @@ async function answer(
       };
   }
   const image =
-    tool === 'read_attachment' &&
+    (tool === 'read_attachment' || (tool === 'dev_server' && got.actionOutcome === 'read')) &&
     gate.fullText &&
     numbered.length &&
     !gate.withheld().length &&
@@ -456,6 +457,12 @@ async function answer(
     };
   if (tool === 'connection_call' && got.actionOutcome && !got.refused)
     return { ...text(out || 'Nothing to give.'), _meta: { 'uuli/outcome': got.actionOutcome } };
+  if (tool === 'dev_server' && got.actionOutcome === 'read' && got.attachmentPng) {
+    if (!image || turn.closed || turn.signal.aborted)
+      return { ...text('Preview withheld.'), isError: true };
+    emitImage?.(image);
+    return { ...text(out), _meta: { 'uuli/outcome': 'read' } };
+  }
   // Inspecting a folder can return gated passages. It never mutates the folder.
   if (
     (tool === 'folder_settings' || tool === 'run_command') &&
@@ -2348,17 +2355,62 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a local development server',
           description:
-            'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
+            'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
           inputSchema: {
-            action: z.enum(['start', 'status', 'logs', 'stop', 'restart', 'open']),
+            ...inspectFields,
+            action: z.enum(['start', 'status', 'logs', 'stop', 'restart', 'open', 'inspect']),
             command: z.string().trim().min(1).max(500).optional(),
             configuration: z.string().trim().min(1).max(48).optional(),
             browser: z.enum(browsers).optional(),
             port: z.number().int().min(1024).max(65535).optional()
           }
         },
-        (input) =>
-          answer(turn, 'dev_server', () =>
+        async (input) => {
+          if (input.action === 'inspect') {
+            let png: Uint8Array | undefined;
+            const result = await answer(
+              turn,
+              'dev_server',
+              async (gate) =>
+                gate.fullText
+                  ? inspectPreview(turn, input)
+                  : { ...said('Full text access required.'), refused: true },
+              undefined,
+              (bytes) => {
+                png = bytes;
+              }
+            );
+            if (!png) return result;
+            const bytes = Buffer.from(png);
+            let missed = false;
+            if (input.show) {
+              const { MAX_IMAGES } = await import('../chat-media.ts');
+              turn.imageSlots ??= MAX_IMAGES;
+              missed =
+                turn.closed ||
+                turn.signal.aborted ||
+                turn.imageSlots <= 0 ||
+                !turn.showImage?.(bytes, 'Local preview');
+              if (!missed) turn.imageSlots--;
+            }
+            return {
+              ...result,
+              content: [
+                ...result.content,
+                ...(missed
+                  ? [
+                      {
+                        type: 'text' as const,
+                        text: 'Could not add the image to the reply. Check the eight-image limit.'
+                      }
+                    ]
+                  : []),
+                { type: 'image' as const, mimeType: 'image/png', data: bytes.toString('base64') }
+              ]
+            };
+          }
+          const action = input.action;
+          return answer(turn, 'dev_server', () =>
             turn.chat &&
             workflowWorkers.has(turn.chat) &&
             !['status', 'logs'].includes(input.action) &&
@@ -2370,10 +2422,11 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
               ? Promise.resolve(
                   said('Only inspect existing previews. Ask the user to manage servers separately.')
                 )
-              : input.action === 'open'
+              : action === 'open'
                 ? requestBrowser(turn, input.port, input.browser, input.configuration)
-                : manageServer(turn, { ...input, action: input.action })
-          )
+                : manageServer(turn, { ...input, action })
+          );
+        }
       );
     if (turn.write.session?.worktree || turn.native)
       server.registerTool(

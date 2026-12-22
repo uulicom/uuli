@@ -239,3 +239,8 @@ test('voice intent downloads and local experiments stay out of the installer', a
     assert.ok((await check()).includes('Unexpected local model data: ' + dir));
   }
 });
+
+test('the preview inspector is required', async () => {
+  rmSync(join(server, 'bin/uuli-preview-inspect'));
+  assert.match((await check()).join(' '), /uuli-preview-inspect/);
+});
