@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { PNG } from 'pngjs';
+import { fakeCli, codexStream } from './fake-cli.ts';
+import { useThrowawayHome } from './home.ts';
+
+useThrowawayHome('agent-identity', { scan: true, tmp: true });
+const home = process.env.UULI_SCAN_HOME!;
+const bin = join(home, 'bin');
+const profileDir = join(home, '.codex');
+mkdirSync(bin);
+mkdirSync(profileDir);
+writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+writeFileSync(join(profileDir, 'config.toml'), 'model = "example"');
+process.env.PATH = bin + delimiter + process.env.PATH;
+process.env.UULI_APP = '1';
+process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+
+const { identityRequest, identityPrompt, normalizeAvatar } =
+  await import('../src/lib/server/workflows/identity.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { idOf } = await import('../src/lib/server/chat-models.ts');
+const { memory } = await import('@uuli/memory');
+const { GET, POST } = await import('../src/routes/api/agents/identity/+server.ts');
+const { POST: saveAgent } = await import('../src/routes/api/agents/+server.ts');
+const agent = { cli: 'codex' as const, profileDir };
+const profile = idOf(agent);
+const access = { agent, sources: {}, folders: [], aiReadsText: true };
+const mem = await memory();
+await mem.setSetting('access', access);
+const png = PNG.sync.write(new PNG({ width: 256, height: 256, fill: true }));
+const request = (body: unknown) => ({
+  request: new Request('http://localhost/api/agents/identity', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  })
+});
+const generate = (body: unknown) => POST(request(body) as Parameters<typeof POST>[0]);
+const save = (body: unknown) => saveAgent(request(body) as Parameters<typeof saveAgent>[0]);
+const read = (icon: string) =>
+  GET({
+    url: new URL('http://localhost/api/agents/identity?avatar=' + icon.slice(7))
+  } as Parameters<typeof GET>[0]);
+const portrait = { action: 'portrait', profile, style: 'uuli', description: 'A starry owl' };
+const fake = fakeCli((run) => {
+  if (!run.driver) return { text: 'Iris' };
+  if (run.input.includes('starry owl')) {
+    const path = join(run.cwd, '.codex', 'generated_images', 'fixture');
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, 'portrait.png'), png);
+    return { stream: [{ type: 'turn.completed' }] };
+  }
+  return { stream: codexStream({ text: 'Done' }) };
+});
+useCliRunner(fake.runner);
+after(() => useCliRunner(null));
+
+test('avatar style stays opt-in and no agent context is accepted', () => {
+  const style = (style: string) =>
+    identityPrompt(identityRequest.parse({ ...portrait, style })).system.join(' ');
+  assert.match(style('uuli'), /clay/);
+  assert.doesNotMatch(style('custom'), /clay|pastel/);
+  for (const extra of [
+    { instructions: 'private instructions' },
+    { url: 'https://example.org' },
+    { style: 'other' },
+    { description: '' }
+  ]) {
+    assert.equal(identityRequest.safeParse({ ...portrait, ...extra }).success, false);
+  }
+  assert.equal(normalizeAvatar(Buffer.from('not an image').toString('base64')), undefined);
+  assert.equal(
+    normalizeAvatar(
+      PNG.sync.write(new PNG({ width: 32, height: 32, fill: true })).toString('base64')
+    ),
+    undefined
+  );
+});
+
+test('generation uses only disposable output and logs each explicit request with tools off', async () => {
+  const result = await generate(portrait);
+  assert.equal(result.headers.get('content-type'), 'image/png');
+  assert.equal(PNG.sync.read(Buffer.from(await result.arrayBuffer())).width, 256);
+  assert.equal(fake.runs.length, 1);
+  assert.equal(fake.runs[0].ownSetup, false);
+  assert.equal(existsSync(fake.runs[0].cwd), false);
+  assert.match(fake.runs[0].input, /starry owl/);
+  assert.match(fake.runs[0].input, /clay/);
+  const [row] = await mem.egress({ limit: 1 });
+  assert.equal(row.purpose, 'chat');
+  assert.equal(row.tools, false);
+  assert.equal(row.ok, true);
+  await assert.rejects(generate({ ...portrait, description: 'missing output' }), { status: 502 });
+  const name = await generate({ action: 'name', profile, role: 'Designer' });
+  assert.deepEqual(await name.json(), { name: 'Iris' });
+  assert.match(fake.runs.at(-1)!.input, /Designer/);
+  assert.doesNotMatch(fake.runs.at(-1)!.input, /starry owl/);
+  const count = fake.runs.length;
+  await assert.rejects(generate({ ...portrait, profile: 'missing' }), { status: 409 });
+  await mem.setSetting('access', { ...access, privateMode: true });
+  await assert.rejects(generate(portrait), { status: 403 });
+  await mem.setSetting('access', access);
+  assert.equal(fake.runs.length, count);
+});
+
+test('saving stores only the PNG reference, preserves built-in role, and collects unreferenced images', async () => {
+  const body = {
+    name: 'Rin',
+    slug: 'pm',
+    summary: 'Designer',
+    instructions: 'Check the design.',
+    profileId: profile,
+    model: '',
+    effort: '',
+    mode: 'ask'
+  };
+  const agentId = 'builtin-pm';
+  const original = { ...body, agentId };
+  await assert.rejects(save({ ...original, icon: 'https://example.org' }), { status: 400 });
+  await assert.rejects(save({ ...original, portrait: 'invalid' }), { status: 400 });
+  await save({ ...original, portrait: png.toString('base64') });
+  const {
+    rows: [record]
+  } = await mem.db.query<{ icon: string; role: string; summary: string }>(
+    'select icon,role,summary from agents where id=$1',
+    [agentId]
+  );
+  assert.equal(record.role, 'pm');
+  assert.equal(record.summary, 'Designer');
+  assert.match(record.icon, /^avatar:[0-9a-f]{64}$/);
+  const copied = { ...body, slug: 'rin-copy', name: 'Rin copy', icon: record.icon };
+  const copy = await (await save(copied)).json();
+  await save({ ...original, icon: 'initials' });
+  assert.equal((await read(record.icon)).status, 200);
+  await save({ ...copied, agentId: copy.id, icon: 'initials' });
+  await assert.rejects(read(record.icon), { status: 404 });
+});

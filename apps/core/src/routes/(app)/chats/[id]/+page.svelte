@@ -16,6 +16,9 @@
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
+  import AgentInvite from '#lib/chats/AgentInvite.svelte';
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import { roleLabel, agentsLink } from '#lib/chats/team.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
@@ -353,6 +356,11 @@
   /** The chat whose answer was showing as it was written: that answer is already there, so it does not rise in. */
   const written = { chat: '' };
 
+  let invite = $state<AgentInvite>();
+  let directAgent = $state<import('@uuli/contract').AgentDefinition>();
+  const specialist = $derived(
+    chat?.context === 'agent:' + directAgent?.id ? directAgent : undefined
+  );
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
   type WorkerContext = {
@@ -802,6 +810,7 @@
   }
 
   function typing(e: KeyboardEvent) {
+    if (invite?.keydown(e)) return;
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     submit(undefined, e.metaKey || e.ctrlKey);
@@ -1424,11 +1433,7 @@
               .join(' · ')}
           </span>
         {/if}
-        <a
-          href={chat.folder_id ? '/agents?folder=' + encodeURIComponent(chat.folder_id) : '/agents'}
-        >
-          Pipeline board
-        </a>
+        <a href={agentsLink(chat.folder_id ?? '', 'activity')}> Team activity </a>
       </nav>
     {/if}
     {#key id}
@@ -1725,6 +1730,19 @@
                   aria-label="Uuli's answer"
                   in:land={{ duration: landFor(l) }}
                 >
+                  {#if specialist}
+                    <a
+                      href={agentsLink(chat?.folder_id ?? '')}
+                      class="flex w-fit items-center gap-2 text-small text-content-secondary hover:text-accent-label"
+                    >
+                      <AgentFace agent={specialist} size={32} /><strong
+                        class="text-body text-content-primary"
+                      >
+                        {specialist.name}
+                      </strong>
+                      {roleLabel(specialist)}
+                    </a>
+                  {/if}
                   {#if l.text === NO_AI}
                     <p class="text-reading"><LinkLine line={NO_AI_LINE} /></p>
                   {:else}
@@ -2295,44 +2313,59 @@
               {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
             </div>
           {/if}
-          {#if chat?.folder_id && !text && !composer.files.length && !thinking}
-            <button
-              type="button"
-              class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
-              onclick={async () => {
-                composer.text = '/';
-                await tick();
-                box?.focus();
-              }}
-            >
-              / Workflow
-            </button>
-          {:else if chat?.folder_id && workflowPrefix !== undefined}
-            <div
-              role="group"
-              aria-label="Review a workflow"
-              class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
-            >
-              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
-                <a
-                  class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
-                  href={'/agents?folder=' +
-                    encodeURIComponent(chat.folder_id) +
-                    '&workflow=' +
-                    encodeURIComponent(w.id)}
-                >
-                  /{w.slug} · Review {w.name} →
-                </a>
-              {:else}
-                <a
-                  class="text-content-link"
-                  href={'/agents?folder=' + encodeURIComponent(chat.folder_id)}
-                >
-                  View pipelines
-                </a>
-              {/each}
-            </div>
-          {/if}
+          <div class="flex flex-wrap items-center gap-2">
+            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening}
+              {#key id + ':' + chat.folder_id}
+                {@const original = unfinished('chat:' + id)}
+                <AgentInvite
+                  bind:this={invite}
+                  bind:direct={directAgent}
+                  parent={id}
+                  folder={chat.folder_id ?? ''}
+                  context={chat.context}
+                  {box}
+                  {text}
+                  answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
+                  clear={() => original.clear()}
+                />
+              {/key}
+            {/if}
+            {#if chat?.folder_id && !text && !composer.files.length && !thinking}
+              <button
+                type="button"
+                class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
+                onclick={async () => {
+                  composer.text = '/';
+                  await tick();
+                  box?.focus();
+                }}
+              >
+                / Workflow
+              </button>
+            {:else if chat?.folder_id && workflowPrefix !== undefined}
+              <div
+                role="group"
+                aria-label="Review a workflow"
+                class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
+              >
+                {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
+                  <a
+                    class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
+                    href={'/agents?folder=' +
+                      encodeURIComponent(chat.folder_id) +
+                      '&workflow=' +
+                      encodeURIComponent(w.id)}
+                  >
+                    /{w.slug} · Review {w.name} →
+                  </a>
+                {:else}
+                  <a class="text-content-link" href={agentsLink(chat.folder_id, 'workflows')}>
+                    View workflows
+                  </a>
+                {/each}
+              </div>
+            {/if}
+          </div>
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
           <div class="flex min-w-0 gap-2">
             <Attachments {composer} {box} onremove={clearWarning}>
@@ -2341,7 +2374,11 @@
                 bind:value={composer.text}
                 oninput={prepareReply}
                 rows="1"
-                placeholder={listening ? 'Listening…' : 'Message Uuli'}
+                placeholder={listening
+                  ? 'Listening…'
+                  : specialist
+                    ? 'Message ' + specialist.name + '…'
+                    : 'Message Uuli'}
                 aria-label="Message Uuli"
                 class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
                 onkeydown={typing}></textarea>

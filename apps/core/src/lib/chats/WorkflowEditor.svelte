@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AgentFace from './AgentFace.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { roleLabel } from './team.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { untrack } from 'svelte';
   import { send } from '#lib/api.ts';
@@ -10,6 +13,7 @@
     updating = false,
     folder,
     template,
+    draft,
     close,
     done
   }: {
@@ -17,31 +21,44 @@
     updating?: boolean;
     folder: string;
     template?: WorkflowDefinition;
+    draft?: Pick<WorkflowDefinition, 'name' | 'stages'>;
     close: () => void;
-    done: () => void;
+    done: () => Promise<void>;
   } = $props();
-  let name = $state(untrack(() => (updating ? (template?.name ?? '') : '')));
+  let name = $state(
+    untrack(
+      () =>
+        draft?.name ??
+        (template ? (updating ? template.name : (template.name + ' copy').slice(0, 100)) : '')
+    )
+  );
   let softTokenAlert = $state<number | undefined>(
     untrack(() => template?.softTokenAlert ?? undefined)
   );
   let busy = $state(false);
   let problem = $state('');
-  function blank(): StageDefinition {
+  function blank(first = true): StageDefinition {
     return {
       id: crypto.randomUUID(),
       name: '',
-      role: 'custom',
+      role: agents[0]?.role ?? 'custom',
       agentId: agents[0]?.id,
       interaction: 'autonomous',
       goal: '',
       parallelism: 'single',
-      workspace: { mode: 'new_worktree' },
+      workspace: { mode: first ? 'new_worktree' : 'shared_worktree' },
       gate: 'pause',
       briefTemplate: ''
     };
   }
   let stages = $state<StageDefinition[]>(
-    untrack(() => (template ? structuredClone($state.snapshot(template.stages)) : [blank()]))
+    untrack(() =>
+      draft
+        ? $state.snapshot(draft.stages)
+        : template
+          ? $state.snapshot(template.stages)
+          : [blank()]
+    )
   );
   async function save() {
     if (busy) return;
@@ -57,12 +74,14 @@
             : name
                 .trim()
                 .toLowerCase()
-                .replace(/[^a-z0-9]+/g, '-'),
+                .replace(/[^a-z0-9]+/g, '-')
+                .slice(0, 80)
+                .replace(/^-|-$/g, '') || crypto.randomUUID(),
         stages,
         folder: folder || null,
         softTokenAlert
       });
-      done();
+      await done();
     } catch {
       problem = 'Check the name, goals, agents and review steps.';
     } finally {
@@ -70,221 +89,85 @@
     }
   }
   const workspaces = [
-    [
-      'new_worktree',
-      'New isolated worktree',
-      "Gives this agent its own clean copy of the repo on a new branch. Use this for independent tasks or parallel work so agents never step on each other's files."
-    ],
+    ['new_worktree', 'New isolated worktree', 'Work in a fresh copy on a separate branch.'],
     [
       'shared_worktree',
       'Share this worktree',
-      'Runs this agent inside the exact worktree and branch from the previous step. Use this for follow-up chains like Builder to Reviewer or UI fixes, where the next agent needs to inspect, test, or polish the same code and running server.'
+      'Continue in the previous step’s copy to inspect or build on its changes.'
     ],
     [
       'attach_pr_or_branch',
       'Attach to existing PR or branch',
-      "Checks out an existing GitHub pull request or local branch into a worktree for this agent. Use this to review a teammate's PR, fix failing CI on an open PR, or continue work already in flight."
+      'Choose a GitHub pull request or local branch when you start the workflow.'
     ]
   ];
+
+  let expanded = $state(untrack(() => stages[0]?.id));
+  let title = $state<HTMLInputElement>();
+  const pauses = $derived(
+    stages.filter((s) => s.gate === 'pause' || s.interaction === 'collaborate').length
+  );
+  function reorder(index: number, delta: number) {
+    const next = [...stages];
+    const [item] = next.splice(index, 1);
+    if (delta) next.splice(index + delta, 0, item);
+    if (
+      next.some((step, i) =>
+        [step.workspace.fromStageId, step.loop?.backToStageId].some(
+          (id) => id && !next.slice(0, i).some((prev) => prev.id === id)
+        )
+      )
+    ) {
+      problem = 'Another step needs this one first. Check its workspace or review settings.';
+      return;
+    }
+    if (next[0].workspace.mode === 'shared_worktree') {
+      next[0].workspace = { mode: 'new_worktree' };
+      const previous = stages[0];
+      if (delta && previous.workspace.mode === 'new_worktree' && !previous.workspace.base)
+        previous.workspace = { mode: 'shared_worktree' };
+    }
+    problem = '';
+    stages = next;
+    if (!delta) expanded = next[Math.min(index, next.length - 1)].id;
+  }
 </script>
 
-<section class="card grid gap-4 p-4" aria-label="New workflow">
-  <input
-    class="rounded-8 bg-surface-inset p-2"
-    aria-label="Workflow name"
-    placeholder="Workflow name"
-    bind:value={name}
-  />
-  {#each stages as step, i (step.id)}
-    <div class="grid gap-3 border-t border-border-subtle pt-4">
-      <div class="flex flex-wrap items-center gap-3">
-        <span class="tabular-nums text-accent-label">{i + 1}</span>
-        <input
-          class="flex-1 min-w-0 bg-surface-inset rounded-8 p-2"
-          aria-label="Step name"
-          placeholder="Step name"
-          bind:value={step.name}
-        />
-        {#if step.agentIds}
-          <span>{step.agentIds.length} reviewers</span>
-        {:else}
-          <Dropdown
-            label="Agent"
-            value={step.agentId ?? ''}
-            onchange={(v) => {
-              step.agentId = v;
-              step.targetOverride = undefined;
-            }}
-            options={[
-              ...(step.targetOverride
-                ? [
-                    {
-                      value: step.agentId ?? '',
-                      label: 'Saved profile · ' + step.targetOverride.cli
-                    }
-                  ]
-                : []),
-              ...agents.map((a) => ({ value: a.id, label: a.name }))
-            ]}
-          />
-        {/if}
-        <Button variant="quiet" disabled={stages.length === 1} onclick={() => stages.splice(i, 1)}>
-          Remove
-        </Button>
-      </div>
-      <textarea
-        rows="2"
-        aria-label="Goal"
-        class="bg-surface-inset rounded-8 p-2"
-        placeholder="What should this step accomplish?"
-        bind:value={step.goal}></textarea>
-      <div class="flex flex-wrap gap-3 text-small">
-        <Dropdown
-          label="Interaction"
-          bind:value={step.interaction}
-          options={[
-            { value: 'collaborate', label: 'Collaborate until aligned' },
-            { value: 'autonomous', label: 'Run autonomously' }
-          ]}
-        />
-        <Dropdown
-          label="Workspace"
-          bind:value={step.workspace.mode}
-          options={workspaces.map((item) => ({
-            value: item[0],
-            label: item[1],
-            disabled: i === 0 && item[0] === 'shared_worktree'
-          }))}
-        />
-        <Dropdown
-          label="Gate"
-          bind:value={step.gate}
-          options={[
-            { value: 'pause', label: 'Pause for me' },
-            { value: 'auto', label: 'Auto-advance' }
-          ]}
-        />
-      </div>
-      <details class="text-small text-content-secondary">
-        <summary class="cursor-pointer">Advanced</summary>
-        <div class="grid gap-2 pt-2">
-          <p>{workspaces.find((w) => w[0] === step.workspace.mode)?.[2]}</p>
-          <p>
-            {step.interaction === 'collaborate'
-              ? "This agent works back and forth with you until its goal is met. Nothing downstream starts until you say you're aligned."
-              : "This agent works toward its goal without waiting for back-and-forth, and only pings you if it hits a decision it can't make."}
-          </p>
-          <p>
-            {step.gate === 'pause'
-              ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
-              : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
-          </p>
-          <label>
-            Role <Dropdown
-              bind:value={step.role}
-              label="Role"
-              options={['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom'].map(
-                (label) => ({ value: label, label })
-              )}
-            />
-          </label>
-          {#if step.role === 'review' && step.interaction === 'autonomous' && !step.targetOverride}
-            <fieldset>
-              <legend>Reviewers</legend>
-              {#each agents as reviewer (reviewer.id)}
-                <label class="block">
-                  <input
-                    type="checkbox"
-                    checked={step.agentIds?.includes(reviewer.id) ?? step.agentId === reviewer.id}
-                    onchange={(e) => {
-                      const ids = new Set(step.agentIds ?? (step.agentId ? [step.agentId] : []));
-                      if (e.currentTarget.checked) ids.add(reviewer.id);
-                      else ids.delete(reviewer.id);
-                      if (!ids.size || ids.size > 6) {
-                        e.currentTarget.checked = !e.currentTarget.checked;
-                        return;
-                      }
-                      step.agentIds = ids.size > 1 ? [...ids] : undefined;
-                      step.agentId = ids.size === 1 ? [...ids][0] : undefined;
-                      step.parallelism = ids.size > 1 ? 'fan_out' : 'single';
-                    }}
-                  />
-                  {reviewer.name} · {reviewer.target.cli}
-                </label>
-              {/each}
-            </fieldset>
-          {/if}
-          {#if step.interaction === 'collaborate'}
-            <label>
-              Spec name <input
-                placeholder="Optional"
-                value={step.artifactName ?? ''}
-                oninput={(e) => (step.artifactName = e.currentTarget.value || undefined)}
-              />
-            </label>
-          {/if}
-          {#if step.workspace.mode === 'new_worktree'}
-            <label>
-              Start from <Dropdown
-                value={step.workspace.base ?? 'auto'}
-                onchange={(e) => (step.workspace.base = e as typeof step.workspace.base)}
-                label="Start from"
-                options={[
-                  { value: 'auto', label: 'Latest main' },
-                  { value: 'local', label: 'Local main' },
-                  { value: 'main', label: 'Origin main' },
-                  { value: 'head', label: 'Current commit' }
-                ]}
-              />
-            </label>
-          {/if}
-          {#if step.role === 'review' && i > 0}
-            <label>
-              Return blockers to
-              <Dropdown
-                value={step.loop?.backToStageId ?? ''}
-                onchange={(e) =>
-                  (step.loop = e ? { on: 'blocking_findings', backToStageId: e } : undefined)}
-                label="Send blockers to"
-                options={[
-                  { value: '', label: 'Me' },
-                  ...stages
-                    .slice(0, i)
-                    .filter((s) => s.role === 'build')
-                    .map((s) => ({ value: s.id, label: s.name }))
-                ]}
-              />
-            </label>
-            {#if step.loop}<label>
-                Maximum rework passes <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  placeholder="3"
-                  bind:value={step.loop.maxLoops}
-                />
-              </label>{/if}
-          {/if}
-          <textarea
-            rows="4"
-            class="bg-surface-inset p-2 rounded-8"
-            aria-label="Brief"
-            placeholder="Brief"
-            bind:value={step.briefTemplate}></textarea>
-        </div>
-      </details>
+<section aria-label="Workflow editor" class="mx-auto grid max-w-[54rem] gap-4 px-5 py-8 sm:px-8">
+  <button
+    class="inline-flex items-center gap-2 justify-self-start text-small text-content-secondary hover:text-accent-label"
+    onclick={close}
+    disabled={busy}
+  >
+    <Icon name="arrow-right" size={16} class="rotate-180" /> Workflows
+  </button>
+  <div class="flex flex-wrap items-center gap-3">
+    <div class="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
+      <input
+        bind:this={title}
+        class="min-w-0 rounded-8 font-display text-title font-semibold"
+        style:inline-size={Math.max(14, name.length + 1) + 'ch'}
+        aria-label="Workflow name"
+        maxlength="100"
+        placeholder="Workflow name"
+        bind:value={name}
+      />
+      <button
+        aria-label="Rename workflow"
+        class="rounded-8 p-1 text-content-secondary hover:bg-surface-inset"
+        onclick={() => {
+          title?.focus();
+          title?.select();
+        }}
+      >
+        <Icon name="pencil" size={16} />
+      </button>
+      {#if !updating}<span
+          class="rounded-full bg-surface-inset px-2 py-1 text-caption text-content-secondary"
+        >
+          Draft
+        </span>{/if}
     </div>
-  {/each}
-  <label class="text-small">
-    Alert me after <input
-      type="number"
-      min="1"
-      bind:value={softTokenAlert}
-      placeholder="Optional"
-    /> tokens
-  </label>
-  {#if problem}<p role="alert">{problem}</p>{/if}
-  <div class="flex flex-wrap gap-2">
     <Button
       {busy}
       disabled={!name.trim() || !stages.every((s) => s.name.trim() && s.goal.trim())}
@@ -292,7 +175,305 @@
     >
       Save workflow
     </Button>
-    <Button variant="secondary" onclick={() => stages.push(blank())}>Add step</Button>
-    <Button variant="quiet" onclick={close}>Cancel</Button>
   </div>
+  <p class="text-content-secondary">
+    {stages.length}
+    {stages.length === 1 ? 'step' : 'steps'} · {pauses === 0
+      ? 'Runs without scheduled pauses'
+      : pauses === 1
+        ? 'One stop for your review'
+        : pauses + ' stops for your review'}
+  </p>
+  {#if problem}<p role="alert">{problem}</p>{/if}
+  {#each stages as step, i (step.id)}
+    {@const open = expanded === step.id}
+    {@const members = agents.filter((a) => (step.agentIds ?? [step.agentId]).includes(a.id))}
+    {@const person = members[0]}
+    {@const names =
+      step.targetOverride?.cli ?? (members.map((a) => a.name).join(' + ') || 'Choose an agent')}
+    <article
+      class="rounded-16 border bg-surface-card p-5 {open
+        ? 'border-accent-line'
+        : 'border-border-subtle'}"
+    >
+      <div class="flex items-center gap-3">
+        <span class="text-small text-content-muted">{i + 1}</span>
+        {#if person && !step.targetOverride}<AgentFace agent={person} size={40} />{:else}<Icon
+            name="people"
+          />{/if}
+        {#if open}
+          <div class="min-w-0 grow grid gap-2">
+            <input
+              class="min-w-0 rounded-8 text-heading font-semibold"
+              maxlength="100"
+              aria-label="Step name"
+              placeholder="Step name"
+              bind:value={step.name}
+            />
+            {#if step.agentIds}<span class="text-small text-content-secondary">{names}</span>
+            {:else}
+              <Dropdown
+                label="Agent"
+                size="sm"
+                class="justify-self-start"
+                value={step.targetOverride ? '' : (step.agentId ?? '')}
+                onchange={(v) => {
+                  step.agentId = v;
+                  step.targetOverride = undefined;
+                  step.role = agents.find((a) => a.id === v)?.role ?? 'custom';
+                  if (step.role !== 'review') step.loop = undefined;
+                }}
+                options={[
+                  ...(step.targetOverride
+                    ? [{ value: '', label: 'Saved profile · ' + step.targetOverride.cli }]
+                    : []),
+                  ...agents.map((a) => ({ value: a.id, label: a.name + ' · ' + roleLabel(a) }))
+                ]}
+              />
+            {/if}
+          </div>
+          <button
+            aria-expanded="true"
+            aria-label="Collapse step"
+            class="rounded-8 p-2 hover:bg-surface-inset"
+            onclick={() => (expanded = '')}
+          >
+            <Icon name="chevron-down" />
+          </button>
+        {:else}
+          <button
+            aria-expanded="false"
+            class="flex min-w-0 flex-1 items-center gap-2 text-start"
+            onclick={() => (expanded = step.id)}
+          >
+            <span class="grow min-w-0 wrap-anywhere">
+              <strong class="text-heading">{step.name || 'Untitled step'}</strong><span
+                class="mt-1 block text-small text-content-secondary"
+              >
+                {names}{person && !step.agentIds && !step.targetOverride
+                  ? ' · ' + roleLabel(person)
+                  : ''}
+              </span>
+            </span>
+            {#if step.gate === 'pause' || step.interaction === 'collaborate'}
+              <span
+                class="inline-flex items-center gap-1 rounded-full bg-accent-surface px-2 py-1 text-caption text-accent-label"
+              >
+                <Icon name="pause" size={14} />Wait for me
+              </span>
+            {:else}<span class="text-small text-content-secondary">
+                {i === stages.length - 1 ? 'Finish automatically' : 'Continue automatically'}
+              </span>{/if}
+            <Icon name="chevron-right" />
+          </button>
+        {/if}
+      </div>
+      {#if open}
+        <div class="mt-4 grid gap-4 sm:ps-16">
+          <label class="grid gap-2">
+            <span class="text-small font-semibold">What should {names} do?</span>
+            <textarea
+              class="field w-full resize-y p-3"
+              rows="3"
+              maxlength="3000"
+              placeholder="Describe a specific outcome for this step."
+              bind:value={step.goal}></textarea>
+          </label>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-small">
+            <strong>When finished</strong>
+            <Dropdown
+              label="When finished"
+              bind:value={step.gate}
+              options={[
+                { value: 'pause', label: 'Wait for my approval' },
+                {
+                  value: 'auto',
+                  label: i === stages.length - 1 ? 'Finish automatically' : 'Continue automatically'
+                }
+              ]}
+            />
+          </div>
+          <details class="text-small text-content-secondary">
+            <summary class="cursor-pointer">Advanced options</summary>
+            <div class="grid min-w-0 gap-3 pt-3">
+              <Dropdown
+                label="Interaction"
+                disabled={!!step.agentIds}
+                bind:value={step.interaction}
+                options={[
+                  { value: 'collaborate', label: 'Collaborate until aligned' },
+                  { value: 'autonomous', label: 'Run autonomously' }
+                ]}
+              />
+              <Dropdown
+                label="Workspace"
+                value={step.workspace.mode}
+                onchange={(mode) =>
+                  (step.workspace = { mode: mode as StageDefinition['workspace']['mode'] })}
+                options={workspaces.map((item) => ({
+                  value: item[0],
+                  label: item[1],
+                  disabled: i === 0 && item[0] === 'shared_worktree'
+                }))}
+              />
+              <p>{workspaces.find((w) => w[0] === step.workspace.mode)?.[2]}</p>
+              <p>
+                {step.interaction === 'collaborate'
+                  ? 'This agent will wait for you to agree on a plan.'
+                  : 'This agent works independently and asks for help if blocked.'}
+              </p>
+              <label>
+                Role <Dropdown
+                  value={step.role}
+                  onchange={(role) => {
+                    step.role = role as StageDefinition['role'];
+                    if (role !== 'review') step.loop = undefined;
+                  }}
+                  label="Role"
+                  disabled={!!step.agentIds}
+                  options={['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom'].map(
+                    (label) => ({ value: label, label })
+                  )}
+                />
+              </label>
+              {#if step.role === 'review' && step.interaction === 'autonomous' && !step.targetOverride}
+                <fieldset>
+                  <legend>Reviewers</legend>
+                  {#each agents as reviewer (reviewer.id)}
+                    <label class="block">
+                      <input
+                        type="checkbox"
+                        checked={step.agentIds?.includes(reviewer.id) ??
+                          step.agentId === reviewer.id}
+                        onchange={(e) => {
+                          const ids = new Set(
+                            step.agentIds ?? (step.agentId ? [step.agentId] : [])
+                          );
+                          if (e.currentTarget.checked) ids.add(reviewer.id);
+                          else ids.delete(reviewer.id);
+                          if (!ids.size || ids.size > 6) {
+                            e.currentTarget.checked = !e.currentTarget.checked;
+                            return;
+                          }
+                          step.agentIds = ids.size > 1 ? [...ids] : undefined;
+                          step.agentId = ids.size === 1 ? [...ids][0] : undefined;
+                          step.parallelism = ids.size > 1 ? 'fan_out' : 'single';
+                        }}
+                      />
+                      {reviewer.name} · {reviewer.target.cli}
+                    </label>
+                  {/each}
+                </fieldset>
+              {/if}
+              {#if step.interaction === 'collaborate'}
+                <label>
+                  Spec name <input
+                    placeholder="Optional"
+                    value={step.artifactName ?? ''}
+                    oninput={(e) => (step.artifactName = e.currentTarget.value || undefined)}
+                  />
+                </label>
+              {/if}
+              {#if step.workspace.mode === 'new_worktree'}
+                <label>
+                  Start from <Dropdown
+                    value={step.workspace.base ?? 'auto'}
+                    onchange={(e) => (step.workspace.base = e as typeof step.workspace.base)}
+                    label="Start from"
+                    options={[
+                      { value: 'auto', label: 'Latest main' },
+                      { value: 'local', label: 'Local main' },
+                      { value: 'main', label: 'Origin main' },
+                      { value: 'head', label: 'Current commit' }
+                    ]}
+                  />
+                </label>
+              {/if}
+              {#if step.role === 'review' && i > 0}
+                <label>
+                  Return blockers to
+                  <Dropdown
+                    value={step.loop?.backToStageId ?? ''}
+                    onchange={(e) =>
+                      (step.loop = e ? { on: 'blocking_findings', backToStageId: e } : undefined)}
+                    label="Send blockers to"
+                    options={[
+                      { value: '', label: 'Me' },
+                      ...stages
+                        .slice(0, i)
+                        .filter((s) => s.role === 'build')
+                        .map((s) => ({ value: s.id, label: s.name }))
+                    ]}
+                  />
+                </label>
+                {#if step.loop}<label>
+                    Maximum rework passes <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      placeholder="3"
+                      bind:value={step.loop.maxLoops}
+                    />
+                  </label>{/if}
+              {/if}
+              <textarea
+                rows="4"
+                class="bg-surface-inset p-2 rounded-8"
+                aria-label="Brief"
+                placeholder="Brief"
+                bind:value={step.briefTemplate}></textarea>
+            </div>
+            <div class="flex flex-wrap justify-end gap-1 border-t border-border-subtle pt-3">
+              <Button size="sm" variant="quiet" disabled={!i} onclick={() => reorder(i, -1)}>
+                Move up
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                disabled={i + 1 === stages.length}
+                onclick={() => reorder(i, 1)}
+              >
+                Move down
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={stages.length === 1}
+                onclick={() => reorder(i, 0)}
+              >
+                Remove
+              </Button>
+            </div>
+          </details>
+        </div>
+      {/if}
+    </article>
+  {/each}
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <Button
+      variant="quiet"
+      class="text-accent-label"
+      disabled={stages.length >= 20}
+      onclick={() => {
+        const step = blank(false);
+        stages.push(step);
+        expanded = step.id;
+      }}
+    >
+      <Icon name="plus" size={16} />Add step
+    </Button>
+    <p class="text-small text-content-secondary">Saving won’t start a task.</p>
+  </div>
+  <details class="text-small text-content-secondary">
+    <summary class="cursor-pointer">Token alert</summary>
+    <label class="mt-2 flex items-center gap-2">
+      Alert me after <input
+        class="field p-2"
+        type="number"
+        min="1"
+        bind:value={softTokenAlert}
+        placeholder="Optional"
+      /> tokens
+    </label>
+  </details>
 </section>

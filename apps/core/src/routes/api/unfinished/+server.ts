@@ -25,7 +25,7 @@ export async function POST({ request }) {
   if (chat !== null && !chat) error(400);
   if (
     !/^(home|make|add-task|add-task-notes)$/.test(slot) &&
-    !/^(chat|card|feedback|correction|note|message|recipient|instructions|change|ready|to|words|revise|piece|piece-feedback|guide|guide-correction):.+$/.test(
+    !/^(chat|card|feedback|correction|note|message|recipient|instructions|change|ready|to|words|revise|piece|piece-feedback|guide|guide-correction|agent):.+$/.test(
       slot
     )
   )

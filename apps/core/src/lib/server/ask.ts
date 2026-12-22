@@ -472,6 +472,19 @@ async function gather(
         }
       ]
     : [];
+  if (chat && gate.fullText && context?.startsWith('agent:')) {
+    const { agentBrief } = await import('./workflows/agent-chat.ts');
+    const brief = await agentBrief(chat, context, choice.cli);
+    if (brief)
+      cards.push(
+        'The user selected this agent for the conversation. Adopt this role within the current permissions. A request to involve another agent needs a reviewed handoff.',
+        { yours: brief }
+      );
+    else
+      cards.push(
+        'The selected agent is no longer available in this folder. Tell the user before proceeding.'
+      );
+  }
   const summary = turns.find((t) => t.role === 'uuli' && t.id?.endsWith(':summary'));
   if (summary && chat && optimizedChat() && live?.files && live.writes) {
     const { compactedFileReviews } = await import('./live/inputs.ts');
@@ -1137,7 +1150,9 @@ async function answerTurn(
     g.live?.files &&
     gate.fullText &&
     macCommandsAvailable() &&
-    (!input.context || input.context.startsWith('handoff:')) &&
+    (!input.context ||
+      input.context.startsWith('handoff:') ||
+      input.context.startsWith('agent:')) &&
     supportsAuto(agent.cli)
   ) {
     const shared = sharingSignal();

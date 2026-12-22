@@ -769,3 +769,26 @@ test('generated file diagnostics keep paths and content out of history and expor
   assert.match(strFromU8(files['events.jsonl']), /file.preview/);
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
+test('team diagnostics omit prompts and portraits from storage and export', async (t) => {
+  const db = openHistory(join(root, 'team'));
+  t.after(() => db.close());
+  const { teamRequest } = await import('../src/lib/server/workflows/observe.ts');
+  await withHistory(db, async () => {
+    await teamRequest('portrait', async () => secret);
+    await assert.rejects(
+      teamRequest('draft', async () => {
+        throw new Error(secret);
+      })
+    );
+    record('team.request', { action: 'name', outcome: 'completed', name: secret } as {
+      action: 'name';
+      outcome: 'completed';
+    });
+    record('team.request', { action: secret as 'name', outcome: 'failed' });
+  });
+  assert.equal(db.read(0).length, 2);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /team.request/);
+});

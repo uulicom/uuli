@@ -28,13 +28,14 @@ export function privateTitle(at: string | Date, now = new Date()): string {
  * The chats private now: marked so from their menu, or one of their answers made a rule that
  * covers its thing on the user's screens. Their words are never read for it.
  */
-export async function markedPrivate(rows: TitledChat[]): Promise<Set<string>> {
+export async function markedPrivate(
+  rows: TitledChat[],
+  db?: Pick<import('@uuli/memory').Db, 'query'>
+): Promise<Set<string>> {
   const out = new Set(rows.filter((c) => c.title_private === true).map((c) => c.id));
   const ids = rows.filter((c) => c.title_private == null).map((c) => c.id);
   if (!ids.length) return out;
-  const made = await (
-    await memory()
-  ).db.query<{
+  const made = await (db ?? (await memory()).db).query<{
     chat_id: string;
     rules: Partial<Guardrail & { offer: true; act: string; left: unknown }>[];
   }>(

@@ -32,6 +32,8 @@ import type { ChatActivity, ProgressView } from './progress.ts';
 export type { ChatRow, Line, Progress };
 
 export const updateReads = $state<Record<string, import('./activity.ts').UpdateRead>>({});
+export const workflowReviews = $state<{ parents: string[] }>({ parents: [] });
+
 export const chats = $state<
   Thread & {
     list: ChatRow[];
@@ -208,10 +210,15 @@ export async function sendNow(id: string) {
 export async function startChat(
   text: string,
   context?: string,
-  from?: 'home' | 'make' | { folder: string },
+  from?: 'home' | 'make' | { folder?: string; agentSlot?: string },
   choice?: import('./models.ts').ChatChoice | null
 ) {
-  const home = from === 'home' ? unfinished('home') : undefined;
+  const home =
+    from === 'home'
+      ? unfinished('home')
+      : typeof from === 'object' && from.agentSlot
+        ? unfinished(from.agentSlot)
+        : undefined;
   const files = home?.files ?? [];
   if (files.length) text = withMarkers(text, files);
   const moveDraft = files.length > 0;
@@ -231,7 +238,7 @@ export async function startChat(
   chats.lines[chat.id] = [];
   await goto(`/chats/${chat.id}`);
   if (text.trim()) {
-    const draft = typeof from === 'string' ? unfinished(from) : undefined;
+    const draft = typeof from === 'string' ? unfinished(from) : home;
     const done =
       draft && withMarkers(draft.text, draft.files) === text.trim() ? draft.submit() : undefined;
     // Move attachments into the opened chat so a refusal restores them where the user is.

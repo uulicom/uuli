@@ -1,3 +1,5 @@
+import { handoffStages } from '../../chats/handoff-plan.ts';
+import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { selection, reviewedTicket } from './sources.ts';
 import { chatChoiceKey } from '../chat-models.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -117,13 +119,13 @@ export function starters() {
     return { id: 'builtin-' + slug, name, slug, stages };
   }
   return [
-    flow('Product to Ship', 'product-ship', [
+    flow('Build from an idea', 'product-ship', [
       { ...pm, interaction: 'collaborate', artifactName: 'requirements_spec' },
       { ...build, workspace: { mode: 'new_worktree' } },
       sharedReview,
       verify
     ]),
-    flow('Ship Feature', 'ship', [
+    flow('Build from a spec', 'ship', [
       { ...architect, interaction: 'collaborate' },
       { ...build, workspace: { mode: 'new_worktree' } },
       sharedReview,
@@ -165,7 +167,18 @@ export async function library(db: Db, folder?: string) {
     [folder ?? null]
   );
   return [
-    ...starters().map((s) => saved.rows.find((row) => row.id === s.id) ?? s),
+    ...starters().map((s) => {
+      const existing = saved.rows.find((row) => row.id === s.id);
+      if (!existing) return s;
+      // First use persists starters. Keep personal names and steps intact.
+      const original =
+        s.slug === 'product-ship'
+          ? 'Product to Ship'
+          : s.slug === 'ship'
+            ? 'Ship Feature'
+            : undefined;
+      return existing.name === original ? { ...existing, name: s.name } : existing;
+    }),
     ...saved.rows.filter((f) => !f.id.startsWith('builtin-'))
   ];
 }
@@ -258,7 +271,7 @@ export function launchRevision(
       JSON.stringify([
         stages,
         agents
-          .map((a) => [a.id, a.target, a.instructions, notes[a.id]])
+          .map((a) => [a.id, a.target, a.instructions, notes[a.id], a.name, a.role])
           .sort(([a], [b]) => String(a).localeCompare(String(b)))
       ])
     )
@@ -297,14 +310,62 @@ const launch = z.object({
   branch: z.string().max(500).optional()
 });
 
-export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
+const handoff = z.object({
+  parent: key,
+  folder: key,
+  project: z.string().min(1),
+  revision: z.string(),
+  title: z.string().trim().min(1).max(3000),
+  tasks: z
+    .array(z.object({ agentId: key, goal: z.string().trim().min(1).max(3000) }))
+    .min(1)
+    .max(20)
+});
+
+// Keep an ad hoc plan attached to its chat. Only the server chooses workspace,
+// worker modes and the final pause. Saving a reusable definition is independent.
+export async function launchHandoff(input: unknown, agents: AgentDefinition[], profiles: string[]) {
+  const checked = handoff.safeParse(input);
+  if (!checked.success) error(400);
+  const { parent, folder, project, revision, title, tasks } = checked.data;
+  if (
+    tasks.some(
+      (t) =>
+        !agents.some(
+          (a) => a.id === t.agentId && a.target.profileId && profiles.includes(a.target.profileId)
+        )
+    )
+  )
+    error(409);
+  const stages = handoffStages(tasks, agents);
+  return launchBatch(
+    {
+      folder,
+      project,
+      revision,
+      workflowId: 'chat-plan',
+      items: [{ title, start: 0 }],
+      agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId ?? '' }))
+    },
+    agents,
+    { parent, stages }
+  );
+}
+
+export async function launchBatch(
+  input: unknown,
+  agents: AgentDefinition[],
+  plan?: { parent: string; stages: StageDefinition[] }
+) {
   const parsed = launch.safeParse(input);
   if (!parsed.success) error(400);
   const { folder, workflowId, items, project, branch } = parsed.data;
   const mem = await memory();
   const db = mem.db;
   const access = await mem.getSetting<AccessChoice>('access');
-  const flow = (await library(db, folder)).find((w) => w.id === workflowId);
+  const flow = plan
+    ? { id: workflowId, name: 'Hand off the plan', slug: 'chat-plan', stages: plan.stages }
+    : (await library(db, folder)).find((w) => w.id === workflowId);
   if (
     !flow ||
     !access?.agent ||
@@ -318,7 +379,7 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
   const notes = (await folderDefaults(folder)).agentNotes;
   if (
     parsed.data.revision !== undefined &&
-    launchRevision(flow.stages, agents, notes) !== parsed.data.revision
+    launchRevision(plan ? [] : flow.stages, agents, notes) !== parsed.data.revision
   )
     error(409);
   const controls = parsed.data.controls;
@@ -413,6 +474,19 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
         else if (snapshot[start].workspace.mode === 'shared_worktree')
           snapshot[start].workspace = { mode: 'new_worktree' };
         if (base) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: base };
+      }
+      if (plan) {
+        const chats = await tx.query<TitledChat>(
+          'select id,title,created_at,title_private from chats where id=$1 and folder_id=$2 and archived_at is null for update',
+          [plan.parent, folder]
+        );
+        if (!chats.rows.length || (await markedPrivate(chats.rows, tx)).size) error(409);
+        await tx.query(
+          "insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages) values($1,$2,$3,$4,$5,'draft',$6)",
+          [id, batch, folder, plan.parent, title, JSON.stringify(snapshot)]
+        );
+        await enqueue(tx, (await locked(tx, id))!, start);
+        continue;
       }
       await tx.query('insert into chats(id,title,folder_id) values($1,$2,$3)', [
         parent,

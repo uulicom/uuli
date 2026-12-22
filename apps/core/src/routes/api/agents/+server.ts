@@ -1,6 +1,8 @@
+import { teamRequest } from '#lib/server/workflows/observe.ts';
 import {
   library,
   launchBatch,
+  launchHandoff,
   launchRevision,
   definition,
   compile,
@@ -19,6 +21,7 @@ import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { catalog, validChoice } from '#lib/server/chat-models.ts';
 import { roster } from '#lib/server/workflows/store.ts';
+import { agentIcon, avatarIcon, normalizeAvatar } from '#lib/server/workflows/identity.ts';
 import { markedPrivate, type TitledChat } from '#lib/server/chat-privacy.ts';
 import { sessionOf } from '#lib/server/live/session.ts';
 import { hasToken } from '#lib/server/gate/stand-ins.ts';
@@ -71,6 +74,7 @@ export async function GET({ url }) {
       {
         agents,
         profiles,
+        teamRevision: launchRevision([], agents, defaults.agentNotes),
         workflows: workflows.map((w) => ({
           ...w,
           revision: launchRevision(w.stages, agents, defaults.agentNotes)
@@ -168,6 +172,9 @@ export async function GET({ url }) {
     }));
     const steps = await db.query(
       `select t.stage_id as stage,t.agent_id as agent,t.stage_attempt as attempt,t.status,
+        t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
+        (select a.name from agents a where a.id=t.agent_id) as specialist,
+        left(t.receipt->>'summary',2000) as summary,jsonb_array_length(t.receipt->'changedFiles') as files,
         t.receipt->'findings' as findings,t.receipt->'checks' as checks,
         coalesce(sum(e.tokens),0)::float8 as tokens,coalesce(sum(e.ms),0)::float8 as ms
        from workflow_tasks t left join egress e on e.task_id=t.id and e.run_id=t.run_id
@@ -255,7 +262,7 @@ export async function GET({ url }) {
       r.soft_token_alert is not null and
         (select coalesce(sum(e.tokens),0) from egress e where e.run_id=r.id)>=r.soft_token_alert as alert,
       t.target->>'cli' as cli,t.target->>'model' as model,t.target->>'effort' as effort,
-      (select a.name from agents a where a.id=t.agent_id) as specialist,t.title,t.status,r.created_at as started,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
+      (select a.name from agents a where a.id=t.agent_id) as specialist,t.title,t.status,r.created_at as started,r.updated_at as updated,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
       (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
      join chats c on c.id=coalesce(t.child_chat_id,r.parent_chat_id) join chats p on p.id=r.parent_chat_id
@@ -376,7 +383,7 @@ export async function POST({ request }) {
     void drain();
     return json({ ok });
   }
-  if (body?.action === 'launch' || body?.action === 'save') {
+  if (body?.action === 'handoff' || body?.action === 'launch' || body?.action === 'save') {
     if (body.folder != null && typeof body.folder !== 'string') error(400);
     const profiles = await available();
     const agents = await roster(
@@ -384,6 +391,17 @@ export async function POST({ request }) {
       body.folder,
       profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
     );
+    if (body.action === 'handoff') {
+      const batch = await teamRequest('handoff', () =>
+        launchHandoff(
+          body,
+          agents,
+          profiles.map((p) => p.id)
+        )
+      );
+      void drain();
+      return json({ batch });
+    }
     if (body.action === 'launch') {
       if (typeof body.revision !== 'string') error(409);
       const batch = await launchBatch(body, agents);
@@ -454,45 +472,68 @@ export async function POST({ request }) {
   const mode = body.mode ?? 'plan';
   if (!['plan', 'ask', 'auto'].includes(mode)) error(400);
   const target = { profileId, cli: profile.cli, model, effort, mode };
-  if (body.agentId) {
-    if (typeof body.agentId !== 'string') error(400);
-    const old = (await roster(db, folder, [target])).find((a) => a.id === body.agentId);
-    if (!old || (old.folderId ?? null) !== (folder ?? null)) error(409);
-    const changed = await db.query(
-      `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions,target=excluded.target,updated_at=now()
+  const agents = await roster(db, folder, [target]);
+  const old = agents.find((a) => a.id === body.agentId);
+  if (body.agentId != null && (!old || (old.folderId ?? null) !== (folder ?? null))) error(409);
+  const summary = body.summary ?? old?.summary ?? '';
+  if (typeof summary !== 'string' || summary.length > 100 || hasToken(summary)) error(400);
+  const avatar = normalizeAvatar(body.portrait);
+  if (body.portrait != null && !avatar) error(400);
+  const icon = avatar?.icon ?? body.icon ?? old?.icon ?? 'initials';
+  if (
+    typeof icon !== 'string' ||
+    (!avatar &&
+      !agentIcon.test(icon) &&
+      icon !== old?.icon &&
+      !(avatarIcon.test(icon) && agents.some((a) => a.icon === icon)))
+  )
+    error(400);
+  const id = old?.id ?? randomUUID();
+  await db
+    .transaction(async (tx) => {
+      if (avatar) {
+        await tx.query('insert into settings(key,value) values($1,$2) on conflict do nothing', [
+          'agent-' + icon,
+          JSON.stringify(avatar.png)
+        ]);
+      } else if (avatarIcon.test(icon)) {
+        if (
+          !(await tx.query('select key from settings where key=$1 for update', ['agent-' + icon]))
+            .rows.length
+        )
+          error(409);
+      }
+      const changed = await tx.query(
+        `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin,summary)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions,
+        target=excluded.target, icon=excluded.icon, summary=excluded.summary, updated_at=now()
       where agents.folder_id is not distinct from excluded.folder_id returning id`,
-      [
-        old.id,
-        name.trim(),
-        slug,
-        instructions,
-        JSON.stringify(target),
-        old.icon,
-        old.role,
-        old.scope,
-        folder ?? null,
-        !!old.builtin
-      ]
-    );
-    if (!changed.rows.length) error(409);
-    return json({ id: old.id });
-  }
-  const id = randomUUID();
-  const inserted = await db.query(
-    `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id)
-     values($1,$2,$3,$4,$5,'layers','custom',$6,$7) on conflict do nothing returning id`,
-    [
-      id,
-      name.trim(),
-      slug,
-      instructions,
-      JSON.stringify(target),
-      folder ? 'folder' : 'global',
-      folder ?? null
-    ]
-  );
-  if (!inserted.rows.length) error(409);
+        [
+          id,
+          name.trim(),
+          slug,
+          instructions,
+          JSON.stringify(target),
+          icon,
+          old?.role ?? 'custom',
+          folder ? 'folder' : 'global',
+          folder ?? null,
+          !!old?.builtin,
+          summary.trim()
+        ]
+      );
+      if (!changed.rows.length) error(409);
+      if (old && old.icon !== icon && avatarIcon.test(old.icon)) {
+        await tx.query(
+          'delete from settings where key=$1 and not exists (select 1 from agents where icon=$2)',
+          ['agent-' + old.icon, old.icon]
+        );
+      }
+    })
+    .catch((failure) => {
+      if (failure?.code === '23505') error(409);
+      throw failure;
+    });
   return json({ id });
 }

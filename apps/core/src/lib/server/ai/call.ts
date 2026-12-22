@@ -181,6 +181,8 @@ export interface BuiltPrompt {
 
 /** What every request names beside its words. */
 interface CallOptions {
+  /** One agent avatar, from this disposable Codex home only. */
+  onPortrait?: (bytes: Buffer) => void;
   backgroundBytes?: number;
   onThreadReuse?: () => void;
   resumeTurns?: import('../chat/history.ts').HeardTurn[];
@@ -1682,7 +1684,7 @@ async function send<T>(
     if (req.live?.write) req.live.write.imageHome = cwd;
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
-    const app = interactiveChat(req);
+    const app = interactiveChat(req) || !!req.onPortrait;
     if (schema && !app) writeFileSync(schemaPath, schema);
     const reasoning = req.effort
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
@@ -1840,11 +1842,21 @@ async function send<T>(
         : schema === null && readableTurn(events)
           ? turnText(turnSteps(events))
           : null;
+    const exit = exited(out, req);
+    // A generated image can be the entire answer. A message without an image is a failure.
+    let result = turn;
+    if (req.onPortrait && !exit && !req.signal?.aborted) {
+      const { picturesFor } = await import('../live/visuals.ts');
+      const images = await picturesFor('![Avatar](generated:1)', { imageHome: cwd });
+      const first = typeof images === 'string' ? undefined : images.get('generated:1');
+      if (first) req.onPortrait(first.bytes);
+      result = first ? 'Done' : null;
+    }
     const answer: Answer<T> =
-      exited(out, req) ??
-      (app && !turn
+      exit ??
+      (app && !result
         ? { ok: false, why: 'unreadable' }
-        : codexAnswer<T>(outPath, turn, schema !== null));
+        : codexAnswer<T>(outPath, result, schema !== null));
     const final = events.findLast((e) => e.type === 'turn.completed');
     if (clock.metrics) clock.result = { usage: final?.usage };
     if (!answer.ok && !out.timedOut) {

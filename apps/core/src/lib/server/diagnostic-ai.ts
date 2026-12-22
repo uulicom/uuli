@@ -283,6 +283,10 @@ export const aiEvents = {
   }),
   'chat.excerpt': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
+  'team.request': z.strictObject({
+    action: z.enum(['name', 'portrait', 'draft', 'handoff']),
+    outcome: z.enum(['completed', 'failed'])
+  }),
   'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
   'chat.developer': z.strictObject({
     provider,

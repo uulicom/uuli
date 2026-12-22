@@ -189,17 +189,17 @@
     );
   });
   // Publish on change and when the pill starts after the dashboard.
-  let workflowReviews = $state<string[]>([]);
+  import { workflowReviews } from '#lib/chats/store.svelte.ts';
   $effect(() => {
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refreshWorkflows() {
       try {
         const data = await get<string[]>('/api/agents?waiting');
-        if (!stale && JSON.stringify(workflowReviews) !== JSON.stringify(data))
-          workflowReviews = data;
+        if (!stale && JSON.stringify(workflowReviews.parents) !== JSON.stringify(data))
+          workflowReviews.parents = data;
       } catch {
-        if (!stale) workflowReviews = [];
+        if (!stale) workflowReviews.parents = [];
       }
       if (!stale) timer = setTimeout(refreshWorkflows, 4000);
     }
@@ -219,10 +219,10 @@
         !!chats.unread[id],
         chats.lines[id],
         chats.active[id],
-        pending.has(id) || workflowReviews.includes(id),
+        pending.has(id) || workflowReviews.parents.includes(id),
         pulls.rows[id]?.state
       );
-      if (row && workflowReviews.includes(id)) {
+      if (row && workflowReviews.parents.includes(id)) {
         row.reviews++;
         row.workflow = true;
       }
@@ -1356,7 +1356,7 @@
                 class="block px-3 py-1 text-small text-content-link"
                 href={'/agents?folder=' + encodeURIComponent(f.id)}
               >
-                Pipeline
+                Agents
               </a>
               {#if branches.has(f.id)}
                 <ul class="flex flex-col gap-0.5">{@render folderRows(f.id)}</ul>
