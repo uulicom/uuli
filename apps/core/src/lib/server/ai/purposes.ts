@@ -260,6 +260,13 @@ export const LIVE_TOOLS = {
   // The urgent steps after a scam (docs/decisions/2026-12-09_uuli-speaks-only-from-state-or-stays-silent.md):
   // the AI names known steps; what goes back is Uuli's own line, never the user's words.
   folder_settings: { label: 'Your chat requested folder settings', does: 'change' },
+  handoff_work: { label: 'Your chat requested a handoff', does: 'offer' },
+  handoff_status: { label: 'Your chat checked workflow status', does: 'read' },
+  report_handoff: { label: 'Your chat reported a result', does: 'change' },
+  report_blocker: { label: 'Your chat reported a blocker', does: 'change' },
+  propose_stage_complete: { label: 'Your chat proposed a stage result', does: 'offer' },
+  reply_to_worker: { label: 'Your chat suggested worker guidance', does: 'offer' },
+  escalate_to_user: { label: 'Your chat asked for your decision', does: 'offer' },
   start_chats: { label: 'Your chat requested separate chats', does: 'change' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },
   ask_question: { label: 'Your chat asked for a decision', does: 'keep' },

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import { ownAxes } from './fake-embed.ts';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const dir = useThrowawayHome('chat-handoff', { scan: true, closeMemory: true });
 const home = join(dir, 'home');
@@ -48,6 +48,21 @@ async function until(check: () => boolean) {
   }
   assert.fail('Expected state was never reached');
 }
+async function settled(parent: string) {
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  await until(() => ![...workers.values()].some((w) => w.run.parent_chat_id === parent));
+  const result = await (
+    await memory()
+  ).db.query<{ status: string; receipt: unknown }>(
+    'select t.status,t.receipt from workflow_tasks t join workflow_runs r on r.id=t.run_id where r.parent_chat_id=$1',
+    [parent]
+  );
+  assert.equal(result.rows.length, 2);
+  for (const task of result.rows) {
+    assert.equal(task.status, 'completed');
+    assert.ok(task.receipt);
+  }
+}
 const choice = { selected: [0, 2], worktrees: false, commands: false, autoSave: false };
 test('one review starts just the chosen items concurrently, with separate context and no shared approvals', async () => {
   const folder = await createFolder('Growing season');
@@ -85,6 +100,8 @@ test('one review starts just the chosen items concurrently, with separate contex
     for (const invalid of [
       undefined,
       { ...choice, selected: [] },
+      { ...choice, modes: ['auto', 'ask', 'ask'] },
+      { ...choice, specialists: ['unavailable', '', ''] },
       { ...choice, developer: true },
       { ...choice, selected: [1, 1] },
       { ...choice, selected: [3] },
@@ -119,6 +136,7 @@ test('one review starts just the chosen items concurrently, with separate contex
   } finally {
     finish.resolve();
     await until(() => !Object.keys(activeChats()).length);
+    await settled(id);
   }
 });
 test('declining or changing access during review starts nothing', async () => {
@@ -227,6 +245,7 @@ test(
     await first;
     assert.match(response, /Started 2 of 2/);
     await until(() => !Object.keys(activeChats()).length);
+    await settled(id);
     const children = (await listChats()).filter((row) => row.context === 'handoff:' + id);
     assert.equal(children.length, 2);
     const paths = new Set<string>();
@@ -254,5 +273,125 @@ test(
     assert.equal(paths.size, 2);
     assert.ok(!sessionOf(id));
     assert.equal(calls, 3);
+  }
+);
+
+test(
+  'reviewed Developer Mode specialists keep Ask and Plan on separate real worktrees',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { sessionOf, setPreset } = await import('../src/lib/server/live/session.ts');
+    const { developerIdentity, folderKey } = await import('../src/lib/server/folder-defaults.ts');
+    const { startChats } = await import('../src/lib/server/live/start-chats.ts');
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const { chatChoiceKey, idOf } = await import('../src/lib/server/chat-models.ts');
+    const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+    const repo = join(realpathSync(home), 'Code', 'reviewed');
+    mkdirSync(repo, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-C',
+          repo,
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          ...args
+        ],
+        { env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } }
+      );
+    git('init', '-qb', 'main');
+    git('commit', '--allow-empty', '-qm', 'Fixture');
+    const mem = await memory();
+    const bin = join(home, '.local', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = bin + ':' + oldPath;
+    const agent = { cli: 'codex' as const, profileDir: join(home, '.codex') };
+    mkdirSync(agent.profileDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(agent.profileDir, 'config.toml'), '');
+    const profile = idOf(agent);
+    const settings = { ...access, agent, liveWrites: true };
+    await mem.setSetting('access', settings);
+    const folder = (await createFolder('Reviewed'))!.id;
+    const project = '~/Code/reviewed';
+    await mem.setSetting(folderKey(folder), {
+      project,
+      isolated: true,
+      choice: { profile, mode: 'auto' },
+      developer: { scope: 'folder', identity: developerIdentity(folder, repo), connections: [] }
+    });
+    const { id } = await createChat({ folder, title: 'Parent' });
+    await mem.setSetting(chatChoiceKey(id), { profile, mode: 'auto', autoProject: project });
+    const source = await beginWork(id, repo, 'local', undefined, false);
+    assert.ok(source.ok);
+    assert.ok(setPreset(id, source.session.id, profile, 'auto'));
+    const line = crypto.randomUUID();
+    await mem.db.query(
+      "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Start both chats')",
+      [line, id]
+    );
+    const turn = openTurn({ agent, chat: id, access: settings, firstLine: 1, now: new Date() })!;
+    Object.assign(turn, {
+      list: { chat: id, line },
+      native: { trusted: true },
+      canStartChats: true
+    });
+    let calls = 0;
+    useCliRunner(
+      fakeCli(() => {
+        calls++;
+        return { text: 'Ready.' };
+      }).runner
+    );
+    try {
+      const run = startChats(turn, tasks.slice(0, 2));
+      await until(() => permitAsks().some((a) => !!a.chats));
+      const ask = permitAsks().find((a) => a.chats)!;
+      assert.equal(ask.chats!.developer, 'isolated');
+      assert.ok(
+        ask.chats!.specialists?.some((a) => a.id === 'builtin-builder'),
+        'fixture roster includes builder'
+      );
+      assert.ok(
+        answerPermit(ask.id, ask.code, true, undefined, undefined, {
+          ...choice,
+          selected: [0, 1],
+          developer: true,
+          specialists: ['builtin-architect', 'builtin-builder'],
+          modes: ['plan', 'ask']
+        })
+      );
+      const response = await run;
+      assert.match(JSON.stringify(response), /Started 2 of 2/);
+      await settled(id);
+      const children = (await listChats()).filter((c) => c.context === 'handoff:' + id);
+      assert.equal(children.length, 2);
+      const checkouts = new Set([source.session.folder]);
+      for (const child of children) {
+        const session = sessionOf(child.id);
+        assert.equal(session?.worktree?.source, repo);
+        assert.ok(session && !session.preset && !session.commitsFine && !session.fetchesFine);
+        checkouts.add(session.folder);
+        const selected = await mem.getSetting<{ mode: string; profile: string }>(
+          chatChoiceKey(child.id)
+        );
+        assert.equal(selected?.profile, profile);
+        assert.equal(selected.mode, child.title === tasks[0].title ? 'plan' : 'ask');
+      }
+      assert.equal(checkouts.size, 3);
+      assert.equal(calls, 2);
+    } finally {
+      process.env.PATH = oldPath;
+      closeTurn(turn);
+      await mem.setSetting('access', access);
+    }
   }
 );

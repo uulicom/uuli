@@ -27,6 +27,18 @@ const features = {
 
 export type Period = '24h' | '7d' | '30d';
 type UsageRow = {
+  workflow_id?: string | null;
+  stage_id?: string | null;
+  agent_id?: string | null;
+  workflow: string | null;
+  run: string | null;
+  stage: string | null;
+  task: string | null;
+  agent: string | null;
+  attempt: number | null;
+  cached: number | null;
+  written: number | null;
+  ms: number | null;
   at: Date;
   provider: keyof typeof providers;
   purpose: keyof typeof features;
@@ -130,13 +142,86 @@ function summarize(rows: UsageRow[], starts: number[]) {
   };
 }
 
+export function byWorkflow(rows: UsageRow[]) {
+  const relevant = rows.filter((r) => r.run);
+  function group(identity: (r: UsageRow) => unknown, label: (r: UsageRow) => string) {
+    const data = new Map<string, UsageRow[]>();
+    for (const r of relevant) {
+      const name = JSON.stringify(identity(r));
+      const g = data.get(name) ?? [];
+      g.push(r);
+      data.set(name, g);
+    }
+    return [...data]
+      .map(([key, lines]) => {
+        const name = label(lines[0]);
+        const sum = (read: (row: UsageRow) => number | null) =>
+          lines.reduce((s, x) => s + (read(x) ?? 0), 0);
+        const tokens = sum((r) => r.tokens);
+        const rework = sum((r) => ((r.attempt ?? 1) > 1 ? r.tokens : 0));
+        const runs = new Set(lines.map((r) => r.run)).size;
+        const tasks = new Set(lines.map((r) => r.task).filter(Boolean)).size;
+        const stages = new Map<string, number>();
+        for (const r of lines) {
+          const step = JSON.stringify([r.workflow_id ?? r.workflow, r.stage_id ?? r.stage]);
+          stages.set(step, (stages.get(step) ?? 0) + (r.tokens ?? 0));
+        }
+        const top = [...stages].sort((a, b) => b[1] - a[1])[0]?.[0];
+        return {
+          name,
+          key,
+          tokens,
+          rework,
+          runs,
+          tasks,
+          requests: lines.length,
+          models: [...new Set(lines.map((r) => [r.provider, r.model].filter(Boolean).join(' · ')))],
+          input: sum((r) => r.input),
+          output: sum((r) => r.output),
+          cacheRead: sum((r) => r.cached),
+          cacheWrite: sum((r) => r.written),
+          duration: sum((r) => r.ms),
+          top:
+            lines.find(
+              (r) => JSON.stringify([r.workflow_id ?? r.workflow, r.stage_id ?? r.stage]) === top
+            )?.stage ?? 'Orchestrator'
+        };
+      })
+      .sort((a, b) => b.tokens - a.tokens);
+  }
+  return {
+    'By Workflow': group(
+      (r) => [r.workflow_id ?? r.workflow],
+      (r) => r.workflow ?? 'Handoffs'
+    ),
+    'By Stage / Step': group(
+      (r) => [r.workflow_id ?? r.workflow, r.stage_id ?? r.stage, r.attempt ?? 1],
+      (r) =>
+        [
+          r.workflow ?? 'Handoffs',
+          r.stage ?? 'Orchestrator',
+          (r.attempt ?? 1) > 1 ? 'Rework ' + r.attempt : 'Initial'
+        ].join(' · ')
+    ),
+    'By Agent': group(
+      (r) => [r.agent_id ?? r.agent, !r.agent && !!r.task],
+      (r) => r.agent ?? (r.task ? 'Ad hoc' : 'Orchestrator')
+    )
+  };
+}
+
 export async function tokenReport(period: Period, now = new Date()) {
   const starts = bucketStarts(period, now);
   // Exclude MCP, local tools, voice, installs and sign-ins even when they name the same provider.
   const mem = await memory();
   const { rows } = await mem.db.query<UsageRow>(
     `select at, purpose, to_ai as provider, model, ok, tokens, input_tokens as input, output_tokens as output
-       from egress
+       ,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
+        e.cache_read_tokens as cached,e.cache_write_tokens as written,
+        coalesce(w.name,e.workflow_id) as workflow,coalesce(a.name,case e.agent_id when 'builtin-pm' then 'Product Manager' when 'builtin-architect' then 'Architect' when 'builtin-builder' then 'Builder' when 'builtin-reviewer' then 'Reviewer' else e.agent_id end) as agent,
+        coalesce((select s->>'name' from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1),e.stage_id) as stage
+       from egress e left join agents a on a.id=e.agent_id left join workflows w on w.id=e.workflow_id
+       left join workflow_runs r on r.id=e.run_id
       where at >= $1 and at <= $2 and ok is not null
         and to_ai = any($3::text[]) and purpose = any($4::text[])
       order by at desc, seq desc`,
@@ -152,6 +237,6 @@ export async function tokenReport(period: Period, now = new Date()) {
     const group = rows.filter((r) => r.provider === id);
     views.push({ name, ...summarize(group, starts) });
   }
-  return { period, until: +now, views };
+  return { period, until: +now, views, workflowUsage: byWorkflow(rows) };
 }
 export type TokenReport = Awaited<ReturnType<typeof tokenReport>>;

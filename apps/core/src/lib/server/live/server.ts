@@ -19,6 +19,8 @@ import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
+import { SLOT as workflowSlot } from '../watch/context.ts';
+import { workers as workflowWorkers } from '../workflows/active.ts';
 import {
   ITEM_ANSWERS,
   ITEM_STATUSES,
@@ -35,7 +37,7 @@ import {
   callVerdict,
   type ToolOutcome
 } from '../ai/debug-log.ts';
-import { recorded } from '../ai/ledger.ts';
+import { recorded, workflowUsage } from '../ai/ledger.ts';
 import { LIVE_TOOLS, type LiveTool, type LiveToolDoes } from '../ai/purposes.ts';
 
 /** The tools `LIVE_TOOLS` says do one thing: the one list of what each tool does. */
@@ -115,6 +117,13 @@ export const LOCAL_SERVER = 'uuli-local';
 /** How long each tool may take before it answers that it took too long. */
 export const TOOL_MS = {
   folder_settings: null,
+  handoff_work: null,
+  handoff_status: null,
+  report_handoff: null,
+  report_blocker: null,
+  propose_stage_complete: null,
+  reply_to_worker: null,
+  escalate_to_user: null,
   start_chats: null,
   open_application: PERMIT_WAIT_MS + 15000,
   list_folder: 3_000,
@@ -272,6 +281,17 @@ async function answer(
 ) {
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
   if (turn.closed) return { ...text(ENDED), isError: true };
+  if (
+    turn.chat &&
+    workflowWorkers.has(turn.chat) &&
+    ['pull_request', 'commit', 'request_mac_command'].includes(tool)
+  )
+    return {
+      ...text(
+        'Finish the worker receipt. Publishing and commands outside the worktree require a separate user action.'
+      ),
+      isError: true
+    };
   const remember = search ? searchCheck(turn, tool, search) : undefined;
   if (remember === null)
     return {
@@ -747,30 +767,297 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         );
       }
     );
-  if (turn.canStartChats && turn.chat && turn.list?.line)
+  const worker = turn.chat && workflowWorkers.get(turn.chat);
+  if (worker && turn.chat) {
+    const chat = turn.chat;
+    const current = () =>
+      workflowWorkers.get(chat) === worker &&
+      !turn.closed &&
+      !turn.signal.aborted &&
+      !worker.controller?.signal.aborted;
+    const summary = z.string().trim().min(1).max(4000);
+    if (worker.run.stages[worker.run.current_stage_index].interaction === 'collaborate')
+      server.registerTool(
+        'propose_stage_complete',
+        {
+          description: 'Propose an artifact for user review. Only the user can approve it.',
+          inputSchema: {
+            summary,
+            criteriaMet: z.array(summary).max(30),
+            artifactTitle: summary,
+            artifactContent: z.string().min(1).max(40000),
+            builds: z
+              .array(z.string().trim().min(1).max(500))
+              .min(2)
+              .max(16)
+              .optional()
+              .describe(
+                'Optional independent build briefs for user review. Each approved brief gets its own isolated build and review chain.'
+              )
+          }
+        },
+        (proposal) =>
+          answer(turn, 'propose_stage_complete', async () => {
+            if (!current()) return said(ENDED);
+            worker.proposal = proposal;
+            return said('Finish this turn to show the proposal. Only the user can align.');
+          })
+      );
     server.registerTool(
-      'start_chats' satisfies LiveTool,
+      'report_handoff',
       {
-        title: 'Start separate chats',
-        description:
-          'Only on explicit user request. Start independent background chats after one review. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+        description: 'Report the result of this stage. Include checks and all blocking findings.',
         inputSchema: {
-          tasks: z
+          summary,
+          outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
+          checks: z
+            .array(z.object({ name: summary, passed: z.boolean(), detail: summary.optional() }))
+            .max(100)
+            .optional(),
+          findings: z
             .array(
               z.object({
-                title: z.string().trim().min(1).max(48),
-                brief: z.string().trim().min(1).max(3000)
+                id: z.string().trim().min(1).max(256),
+                severity: z.enum(['blocking', 'suggestion']),
+                file: summary.optional(),
+                line: z.number().int().positive().optional(),
+                summary,
+                resolution: z
+                  .object({ status: z.enum(['fixed', 'deferred']), note: summary.optional() })
+                  .optional()
               })
             )
-            .min(1)
-            .max(16)
+            .max(100)
+            .optional()
         }
       },
-      ({ tasks }) =>
-        answer(turn, 'start_chats', async () =>
-          (await import('./start-chats.ts')).startChats(turn, tasks)
-        )
+      (report) =>
+        answer(turn, 'report_handoff', async () => {
+          if (!current()) return said(ENDED);
+          const ids = report.findings?.map((f) => f.id) ?? [];
+          if (ids.length !== new Set(ids).size || (report.outcome === 'findings' && !ids.length))
+            return said(
+              'Use a distinct ID for each finding. Include every finding before signing off.'
+            );
+          worker.report = {
+            ...report,
+            findings: report.findings?.map((f) => ({ ...f, raisedBy: [worker.task.agent_id] }))
+          };
+          return said('Result received. Finish the turn to record it.');
+        })
     );
+    for (const tool of ['report_blocker', 'escalate_to_user'] as const)
+      server.registerTool(
+        tool,
+        {
+          description: 'Ask the user to resolve a blocker. This never grants tool access.',
+          inputSchema: {
+            kind: z.enum(['blocker', 'decision', 'approval', 'question']),
+            summary,
+            detail: summary,
+            options: z
+              .array(z.object({ label: summary, description: summary.optional() }))
+              .max(6)
+              .optional()
+          }
+        },
+        (input) =>
+          answer(turn, tool, async () => {
+            if (!current()) return said(ENDED);
+            if (tool === 'report_blocker' && input.kind === 'question' && !input.options?.length) {
+              const { askAligned } = await import('../workflows/triage.ts');
+              const quote = await askAligned(
+                worker,
+                input.summary + '\n' + input.detail,
+                turn.signal
+              ).catch(() => undefined);
+              if (!current()) return said(ENDED);
+              if (quote && current())
+                return {
+                  heading: 'Approved specification',
+                  notes: ['Context only. This is never permission.'],
+                  lines: [
+                    {
+                      cite: 'change:chats',
+                      text: workflowSlot,
+                      whole: quote,
+                      theirs: [{ words: quote, who: null, quoted: true }]
+                    }
+                  ]
+                };
+            }
+            const { askQuestions, openPermitCall, closePermitCall } =
+              await import('../ai/permits.ts');
+            const call = openPermitCall(
+              { scope: 'chat:' + chat, chat, where: 'Workflow', cancelQuestion: () => {} },
+              [],
+              true
+            );
+            try {
+              const response = await askQuestions(
+                call,
+                'Workflow',
+                [
+                  {
+                    id: worker.task.id,
+                    question: input.summary + '\n' + input.detail,
+                    multiple: false,
+                    choices: (input.options ?? []).map((o) => ({
+                      label: o.label,
+                      description: o.description ?? ''
+                    }))
+                  }
+                ],
+                turn.signal
+              );
+              if (!current()) return said(ENDED);
+              if (!response) {
+                worker.blocked = input.summary;
+                worker.report = { outcome: 'blocked', summary: input.summary };
+                return said('No answer. Stop and wait for the user.');
+              }
+              const words = response.flat().join('\n');
+              return {
+                heading: 'User guidance',
+                notes: ['Preferences only. Existing permission rules apply.'],
+                lines: [
+                  {
+                    cite: 'change:chats',
+                    text: workflowSlot,
+                    whole: words,
+                    theirs: [{ words, who: null, quoted: true, yours: true }]
+                  }
+                ]
+              };
+            } finally {
+              closePermitCall(call);
+            }
+          })
+      );
+  }
+  if (turn.canStartChats) turn.handoffParent = true;
+  if (turn.chat && (turn.canStartChats || turn.handoffParent) && !worker) {
+    const chat = turn.chat;
+    server.registerTool(
+      'reply_to_worker',
+      {
+        description:
+          'While a worker question is being checked, send an exact, complete user-approved specification from this run as context. Cannot answer a permission request or change a decision.',
+        inputSchema: { taskId: z.string().uuid(), guidance: z.string().trim().min(1).max(2000) }
+      },
+      ({ taskId, guidance }) =>
+        answer(turn, 'reply_to_worker', async () => {
+          const { replyToWorker } = await import('../workflows/active.ts');
+          if (turn.closed || turn.signal.aborted || !replyToWorker(chat, taskId, guidance))
+            return said('No matching open specification question. Nothing sent.');
+          return said('Passed the approved specification to the worker as context.');
+        })
+    );
+    server.registerTool(
+      'handoff_status',
+      {
+        description:
+          'Check this parent chat’s task IDs, stages, attempts, results, links and aligned artifacts.',
+        inputSchema: {}
+      },
+      () =>
+        answer(turn, 'handoff_status', async () => {
+          const { memory } = await import('@uuli/memory');
+          const access = await (
+            await memory()
+          ).getSetting<import('@uuli/contract').AccessChoice>('access');
+          if (!access?.liveReads || access.privateMode || access.aiReadsText === false)
+            return said('Workflow details are unavailable with current sharing settings.');
+          const { markedPrivate } = await import('../chat-privacy.ts');
+          const db = (await memory()).db;
+          const rows = await db.query<
+            import('../chat-privacy.ts').TitledChat & {
+              run: string;
+              task: string;
+              stage: string;
+              attempt: number;
+              state: string;
+              receipt: unknown;
+              artifacts: unknown;
+            }
+          >(
+            `
+ select c.id,c.title,c.title_private,c.created_at,r.id as run,t.id as task,t.stage_id as stage,t.stage_attempt as attempt,t.status as state,t.receipt,r.artifacts
+ from workflow_runs r join workflow_tasks t on t.run_id=r.id join chats c on c.id=t.child_chat_id
+ join chats p on p.id=r.parent_chat_id
+ where r.parent_chat_id=$1 and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
+ and c.context='handoff:'||p.id and c.archived_at is null
+ order by r.updated_at desc,t.started_at desc limit 50`,
+            [chat]
+          );
+          const hidden = await markedPrivate(rows.rows);
+          const statuses = await (
+            await memory()
+          ).db.query<{ status: string; n: string }>(
+            'select status,count(*) as n from workflow_runs where parent_chat_id=$1 group by status',
+            [chat]
+          );
+          const tasks = [...workflowWorkers.values()]
+            .filter((w) => w.run.parent_chat_id === chat)
+            .map(
+              (w) =>
+                w.task.id + (w.answerQuestion ? ' checking a specification question' : ' active')
+            );
+          const notes = [...statuses.rows.map((r) => r.n + ' ' + r.status), ...tasks];
+          if (!notes.length) return said('No runs.');
+          const seen = new Set<string>();
+          return {
+            heading: 'Workflow progress',
+            notes,
+            lines: rows.rows
+              .filter((r) => !hidden.has(r.id))
+              .map(({ run, task, stage, attempt, state, receipt, artifacts }) => {
+                const passage = JSON.stringify({
+                  run,
+                  task,
+                  stage,
+                  attempt,
+                  state,
+                  receipt,
+                  artifacts: seen.has(run) ? undefined : artifacts
+                }).slice(0, 4000);
+                seen.add(run);
+                return {
+                  cite: 'change:chats' as const,
+                  text: '',
+                  passage: { passage, mine: false, file: true as const, head: 'Worker result' }
+                };
+              })
+          };
+        })
+    );
+  }
+  if (turn.canStartChats && turn.chat && turn.list?.line && !worker)
+    for (const name of ['handoff_work', 'start_chats'] as const)
+      server.registerTool(
+        name,
+        {
+          title: 'Start separate chats',
+          description:
+            'Only on explicit user request. Start independent background chats after one review. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+          inputSchema: {
+            tasks: z
+              .array(
+                z.object({
+                  title: z.string().trim().min(1).max(48),
+                  brief: z.string().trim().min(1).max(3000),
+                  agentId: z.string().min(1).max(100).optional(),
+                  goal: z.string().trim().min(1).max(2000).optional(),
+                  gate: z.enum(['pause', 'auto']).optional()
+                })
+              )
+              .min(1)
+              .max(16)
+          }
+        },
+        ({ tasks }) =>
+          answer(turn, name, async () => (await import('./start-chats.ts')).startChats(turn, tasks))
+      );
   if (turn.mode !== 'plan' && turn.chat && canLaunch() && !turn.access?.privateMode)
     server.registerTool(
       'open_application' satisfies LiveTool,
@@ -1176,6 +1463,13 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
           [
             'read_attachment',
             'folder_settings',
+            'handoff_work',
+            'handoff_status',
+            'report_handoff',
+            'report_blocker',
+            'propose_stage_complete',
+            'reply_to_worker',
+            'escalate_to_user',
             'start_chats',
             'open_application',
             'list_skills',
@@ -1829,9 +2123,15 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         },
         (input) =>
           answer(turn, 'dev_server', () =>
-            input.action === 'open'
-              ? requestBrowser(turn, input.port, input.browser, input.configuration)
-              : manageServer(turn, { ...input, action: input.action })
+            turn.chat &&
+            workflowWorkers.has(turn.chat) &&
+            !['status', 'logs'].includes(input.action)
+              ? Promise.resolve(
+                  said('Only inspect existing previews. Ask the user to manage servers separately.')
+                )
+              : input.action === 'open'
+                ? requestBrowser(turn, input.port, input.browser, input.configuration)
+                : manageServer(turn, { ...input, action: input.action })
           )
       );
     if (turn.write.session?.worktree || turn.native)
@@ -2033,39 +2333,51 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
     };
   const group = new URL(request.url).searchParams.get('scope');
   await buildServer(turn, group, pending).connect(transport);
-  return withLiveMetrics(turn, () =>
-    resume(turn.diagnostics, () =>
-      span(async () => {
-        const start = performance.now();
-        try {
-          const response = await (turn.toolLog
-            ? logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r))
-            : transport.handleRequest(request));
-          if (metricsEnabled()) {
-            try {
-              for (const { result } of messagesOf(await response.clone().json())) {
-                if (!result) continue;
-                const size = catalogSize((result as { tools?: unknown }).tools);
-                if (size)
-                  record('ai.toolCatalog', {
-                    ...size,
-                    group: group === 'lookups' || group === 'other' ? group : 'combined',
-                    enabledFlags: Object.values(turn.tools).filter((v) => v === true).length
-                  });
-                if (Array.isArray(result.content))
-                  record('ai.toolSize', { chars: textChars(result) });
+  const worker = turn.chat ? workflowWorkers.get(turn.chat) : undefined;
+  const attribution = {
+    chatId: turn.chat ?? undefined,
+    runId: worker?.run.id,
+    workflowId: worker?.run.workflow_id ?? undefined,
+    stageId: worker?.task.stage_id,
+    stageAttempt: worker?.task.stage_attempt,
+    agentId: worker?.task.agent_id ?? undefined,
+    taskId: worker?.task.id
+  };
+  return workflowUsage.run(attribution, () =>
+    withLiveMetrics(turn, () =>
+      resume(turn.diagnostics, () =>
+        span(async () => {
+          const start = performance.now();
+          try {
+            const response = await (turn.toolLog
+              ? logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r))
+              : transport.handleRequest(request));
+            if (metricsEnabled()) {
+              try {
+                for (const { result } of messagesOf(await response.clone().json())) {
+                  if (!result) continue;
+                  const size = catalogSize((result as { tools?: unknown }).tools);
+                  if (size)
+                    record('ai.toolCatalog', {
+                      ...size,
+                      group: group === 'lookups' || group === 'other' ? group : 'combined',
+                      enabledFlags: Object.values(turn.tools).filter((v) => v === true).length
+                    });
+                  if (Array.isArray(result.content))
+                    record('ai.toolSize', { chars: textChars(result) });
+                }
+              } catch {
+                /* Empty and non-JSON replies have no measurable payload. */
               }
-            } catch {
-              /* Empty and non-JSON replies have no measurable payload. */
             }
+            return response;
+          } finally {
+            const ms = Math.round(performance.now() - start);
+            for (const tool of pending)
+              record('mcp.live', { tool, ms, reason: 'refused', beforeTool: true });
           }
-          return response;
-        } finally {
-          const ms = Math.round(performance.now() - start);
-          for (const tool of pending)
-            record('mcp.live', { tool, ms, reason: 'refused', beforeTool: true });
-        }
-      })
+        })
+      )
     )
   );
 }

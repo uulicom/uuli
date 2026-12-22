@@ -104,6 +104,17 @@ export async function verifiedPull(repo: string, number: number, sha: string) {
   ]);
   return trustedPull(JSON.parse(result), repo, sha);
 }
+export async function openTickets(repo: string, pulls: boolean): Promise<unknown> {
+  if (githubRepo('https://github.com/' + repo) !== repo) throw Error();
+  const endpoint = pulls ? 'pulls' : 'issues';
+  return api(
+    'repos/' + repo + '/' + endpoint + '?state=open&per_page=100',
+    '--jq',
+    pulls
+      ? '[.[] | {number,title,body,html_url,author_association,head:{sha:.head.sha,repo:{full_name:.head.repo.full_name}}}]'
+      : '[.[] | select(.pull_request == null) | {number,title,body,html_url}]'
+  );
+}
 export async function destination(repo: string) {
   const info = await api('repos/' + repo);
   if (

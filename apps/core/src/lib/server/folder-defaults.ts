@@ -206,6 +206,9 @@ export async function checkDefaults(
     Array.isArray(raw) ||
     Object.keys(raw).some(
       (k) =>
+        k !== 'agentNotes' &&
+        k !== 'defaultWorkflowId' &&
+        k !== 'maxConcurrentWorkers' &&
         k !== 'choice' &&
         k !== 'project' &&
         k !== 'isolated' &&
@@ -230,6 +233,28 @@ export async function checkDefaults(
     checkoutSetup
   } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
+  const { agentNotes, defaultWorkflowId, maxConcurrentWorkers } = raw as FolderDefaults;
+  if (agentNotes !== undefined) {
+    if (
+      !agentNotes ||
+      typeof agentNotes !== 'object' ||
+      Array.isArray(agentNotes) ||
+      Object.entries(agentNotes).some(
+        ([k, v]) => !/^[a-z0-9-]{1,80}$/.test(k) || typeof v !== 'string' || v.length > 8000
+      )
+    )
+      error(400);
+    defaults.agentNotes = agentNotes;
+  }
+  if (defaultWorkflowId !== undefined) {
+    if (typeof defaultWorkflowId !== 'string' || !/^[a-z0-9-]{1,80}$/.test(defaultWorkflowId))
+      error(400);
+    defaults.defaultWorkflowId = defaultWorkflowId;
+  }
+  if (maxConcurrentWorkers !== undefined) {
+    if (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1) error(400);
+    defaults.maxConcurrentWorkers = maxConcurrentWorkers;
+  }
   if (inheritDeveloper !== undefined) {
     if (inheritDeveloper !== false || !folder) error(400);
     defaults.inheritDeveloper = false;

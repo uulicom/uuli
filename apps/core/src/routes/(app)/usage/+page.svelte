@@ -29,6 +29,7 @@
   const parts = ['input', 'output', 'unsplit'] as const;
   let period = $state<Period>('7d');
   let provider = $state('All providers');
+  let lens = $state<keyof TokenReport['workflowUsage']>('By Workflow');
   let report = $state<TokenReport>();
   let failed = $state(false);
   let width = $state(700);
@@ -150,6 +151,46 @@
   {/if}
   {#if view && report}
     {@const totals = view.totals}
+    {#if report.workflowUsage?.[lens]?.length && provider === 'All providers'}
+      <section class="grid gap-3 py-4 tabular-nums" aria-label="Workflow usage">
+        <label class="font-display text-heading">
+          Workflow usage
+          <Dropdown
+            class="ms-2 text-small"
+            bind:value={lens}
+            label="Group usage by"
+            options={Object.keys(report.workflowUsage).map((label) => ({ value: label, label }))}
+          />
+        </label>
+        {#each report.workflowUsage[lens] as group (group.key)}
+          <details class="border-b border-border-subtle py-2 text-small">
+            <summary class="cursor-pointer">
+              {group.name} · {fmt(group.tokens)} tokens · {Math.round(
+                (group.rework * 100) / Math.max(1, group.tokens)
+              )}% rework
+            </summary>
+            <p>
+              {group.runs} runs · {group.tasks} tasks · {fmt(
+                Math.round(
+                  group.tokens / Math.max(1, lens === 'By Agent' ? group.tasks : group.runs)
+                )
+              )} tokens per {lens === 'By Agent' ? 'task' : 'run'}
+            </p>
+            <p>
+              {fmt(group.input)} in · {fmt(group.output)} out · {fmt(group.cacheRead)} cache reads · {fmt(
+                group.cacheWrite
+              )} cache writes
+            </p>
+            <p>
+              {fmt(group.tokens - group.rework)} initial · {fmt(group.rework)} rework · {fmt(
+                Math.round(group.duration / 1000)
+              )}s · Most tokens in {group.top}
+            </p>
+            <p class="text-content-secondary">{group.models.join(', ')}</p>
+          </details>
+        {/each}
+      </section>
+    {/if}
     <div data-usage class="grid gap-5 tabular-nums">
       <section class="card hero grid gap-5 p-5 md:p-6" aria-label="Tokens over time">
         <div class="flex flex-wrap items-start justify-between gap-4">

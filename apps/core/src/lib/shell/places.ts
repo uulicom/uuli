@@ -44,6 +44,14 @@ export const PLACES: Place[] = [
     words: ['list', 'requests', 'archive', 'asks', 'promises', 'to do', 'todo', 'dates', 'waiting']
   },
   {
+    href: '/agents',
+    label: 'Agents',
+    help: 'manage agents, workflows and live runs',
+    icon: 'layers',
+    group: 'you',
+    words: ['pipeline', 'workflows', 'handoff', 'workers']
+  },
+  {
     href: '/today',
     label: 'Your day',
     help: 'review activity by time',

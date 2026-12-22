@@ -16,6 +16,7 @@
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
+  import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
@@ -354,6 +355,55 @@
 
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
+  type WorkerContext = {
+    child: string;
+    private: boolean;
+    idx: number;
+    chain: string[];
+    stage: string;
+    specialist?: string;
+    agent?: string;
+    cli: string;
+    effort?: string;
+  };
+  let workerContext = $state<WorkerContext>();
+  $effect(() => {
+    const parent = chat?.context?.startsWith('handoff:') && chat.context.slice(8);
+    const child = id;
+    workerContext = undefined;
+    if (!parent || chat?.private) return;
+    let stale = false;
+    void get<WorkerContext[]>('/api/agents?parent=' + encodeURIComponent(parent))
+      .then((rows) => {
+        if (!stale) workerContext = rows.find((r) => !r.private && r.child === child);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
+  let workflowChoices = $state<{ id: string; slug: string; name: string }[]>([]);
+  const workflowPrefix = $derived(/^\/([a-z0-9-]*)$/i.exec(text)?.[1]);
+  $effect(() => {
+    const folder = chat?.folder_id;
+    if (!folder || workflowPrefix === undefined) {
+      workflowChoices = [];
+      return;
+    }
+    let stale = false;
+    get<{ workflows: typeof workflowChoices }>(
+      '/api/agents?library&folder=' + encodeURIComponent(folder)
+    )
+      .then((value) => {
+        if (!stale) workflowChoices = value.workflows;
+      })
+      .catch(() => {
+        if (!stale) workflowChoices = [];
+      });
+    return () => {
+      stale = true;
+    };
+  });
   // File errors stay with the attachment even when the user edits the message.
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? all.findLast((l) => l.blocked)?.failed
@@ -1357,6 +1407,30 @@
   <header
     class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
   >
+    {#if chat?.context?.startsWith('handoff:')}
+      <nav
+        aria-label="Worker navigation"
+        class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
+      >
+        <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        {#if workerContext && workerContext.child === id && !chat.private}
+          <span class="text-content-secondary truncate">
+            Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
+              workerContext.specialist ?? workerContext.stage,
+              workerContext.cli,
+              workerContext.effort
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        {/if}
+        <a
+          href={chat.folder_id ? '/agents?folder=' + encodeURIComponent(chat.folder_id) : '/agents'}
+        >
+          Pipeline board
+        </a>
+      </nav>
+    {/if}
     {#key id}
       <div class="chat-bar">
         <h1
@@ -1429,9 +1503,10 @@
         {#key id}
           <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
             <summary class="cursor-pointer text-content-secondary">
-              {delegated.length}
+              Mission Control · {delegated.length}
               {delegated.length === 1 ? 'chat' : 'chats'} started here
             </summary>
+            <div class="max-h-64 overflow-auto"><MissionControl parent={id} /></div>
             <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
               {#each delegated as child (child.id)}
                 <a
@@ -2218,6 +2293,44 @@
                 </label>
               {/each}
               {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
+            </div>
+          {/if}
+          {#if chat?.folder_id && !text && !composer.files.length && !thinking}
+            <button
+              type="button"
+              class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
+              onclick={async () => {
+                composer.text = '/';
+                await tick();
+                box?.focus();
+              }}
+            >
+              / Workflow
+            </button>
+          {:else if chat?.folder_id && workflowPrefix !== undefined}
+            <div
+              role="group"
+              aria-label="Review a workflow"
+              class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
+            >
+              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
+                <a
+                  class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
+                  href={'/agents?folder=' +
+                    encodeURIComponent(chat.folder_id) +
+                    '&workflow=' +
+                    encodeURIComponent(w.id)}
+                >
+                  /{w.slug} · Review {w.name} →
+                </a>
+              {:else}
+                <a
+                  class="text-content-link"
+                  href={'/agents?folder=' + encodeURIComponent(chat.folder_id)}
+                >
+                  View pipelines
+                </a>
+              {/each}
             </div>
           {/if}
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->

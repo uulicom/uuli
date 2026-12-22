@@ -1,0 +1,912 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
+  import { pullLabels, type PullStatus } from './pull-status.ts';
+  import { permits } from '#lib/permits/permits.svelte.ts';
+  import PermitCard from '#lib/permits/PermitCard.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import { reviewLabel } from './workflow-ui.ts';
+  import { get, send } from '#lib/api.ts';
+  import Segmented from '#lib/ui/Segmented.svelte';
+
+  let { folder = '', parent = '' }: { folder?: string; parent?: string } = $props();
+  type Ticket = {
+    source?: string;
+    reset?: number;
+    built: boolean;
+    task: string;
+    version: number;
+    stage: string;
+    chain: string[];
+    idx: number;
+    managed: boolean;
+    runstate: string;
+    goal: string;
+    summary?: string;
+    alert: boolean;
+    private: boolean;
+    id: string;
+    title: string;
+    child: string;
+    parent: string;
+    cli: string;
+    agent?: string;
+    specialist?: string;
+    model?: string;
+    effort?: string;
+    status: string;
+    tokens: string;
+    started: string;
+    finished?: string;
+    branch?: string;
+  };
+  let tickets = $state<Ticket[]>([]);
+  let loading = $state(true);
+  let fault = $state(false);
+  let now = $state(Date.now());
+  let view = $state('Board');
+  let filter = $state('All');
+  const options = (values: string[]) => values.map((id) => ({ id, label: id }));
+  let selected = $state<Ticket>();
+  let dialog = $state<HTMLDialogElement>();
+  let content = $state('');
+  let refining = $state(false);
+  let guidance = $state('');
+  let busy = $state(false);
+  let issue = $state('');
+  let mergeAttempt = $state(false);
+  async function merge() {
+    if (staleReview || !selected || !details?.pull || busy || mergeAttempt) return;
+    busy = true;
+    mergeAttempt = true;
+    try {
+      await send('/api/agents', 'POST', {
+        action: 'merge',
+        version: selected.version,
+        task: selected.task,
+        pull: details.pull
+      });
+      issue = 'Approval recorded. Check the PR status in the worker chat.';
+    } catch {
+      issue = 'Merge unconfirmed. Check the PR before taking another action.';
+    } finally {
+      busy = false;
+    }
+  }
+  let saveName = $state('');
+  let saved = $state(false);
+  async function promote() {
+    if (staleReview || !details || busy) return;
+    busy = true;
+    try {
+      await send('/api/agents', 'POST', {
+        action: 'save',
+        name: saveName,
+        slug: saveName
+          .toLowerCase()
+          .trim()
+          .replace(/[^a-z0-9]+/g, '-'),
+        folder: details.folder,
+        stages: details.stages
+      });
+      saved = true;
+    } catch {
+      issue = 'Check the name and agent profiles before saving.';
+    } finally {
+      busy = false;
+    }
+  }
+  let split = $state(false);
+  let buildText = $state('');
+  const briefs = $derived(
+    buildText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const invalidSplit = $derived(
+    split &&
+      (briefs.length < 2 ||
+        briefs.length > 16 ||
+        briefs.some((s) => s.length > 500) ||
+        new Set(briefs).size !== briefs.length)
+  );
+  let switchProfile = $state('');
+  type Details = {
+    profiles: { id: string; label: string }[];
+    pull?: PullStatus;
+    stages: import('@uuli/contract').StageDefinition[];
+    folder?: string;
+    version: number;
+    receipt?: HandoffReceipt;
+    steps: {
+      stage: string;
+      agent: string;
+      attempt: number;
+      tokens: number;
+      ms: number;
+      checks?: HandoffReceipt['checks'];
+      findings?: HandoffFinding[];
+    }[];
+    events: {
+      kind: string;
+      payload: {
+        quote?: string;
+        criteriaMet?: string[];
+        builds?: string[];
+        agreed?: HandoffFinding[];
+        single?: HandoffFinding[];
+        suggestions?: HandoffFinding[];
+      };
+    }[];
+  };
+  let details = $state<Details>();
+  let patch = $state('');
+  let request = 0;
+  const titleId = $props.id();
+  let focusTitle = $state<HTMLHeadingElement>();
+  let feedback = $state<HTMLTextAreaElement>();
+  let boardHeading = $state<HTMLParagraphElement>();
+  let trigger: HTMLElement | undefined;
+  let changes = $state('');
+  let stopError = $state('');
+  async function stop(t: Ticket) {
+    if (busy) return;
+    busy = true;
+    stopError = '';
+    try {
+      await send('/api/agents', 'POST', {
+        action: 'decide',
+        id: t.id,
+        version: t.version,
+        decision: 'cancel',
+        content: ''
+      });
+    } catch {
+      stopError = 'Couldn’t stop the run. Check its current status.';
+    } finally {
+      busy = false;
+    }
+  }
+  function closed() {
+    request++;
+    selected = undefined;
+    details = undefined;
+    if (trigger?.isConnected) trigger.focus();
+    else boardHeading?.focus();
+    trigger = undefined;
+  }
+  async function open(t: Ticket, event: MouseEvent) {
+    if (busy) return;
+    trigger = event.currentTarget as HTMLElement;
+    changes = '';
+    const token = ++request;
+    switchProfile = '';
+    refining = false;
+    guidance = '';
+    mergeAttempt = false;
+    saved = false;
+    saveName = '';
+    selected = t;
+    split = false;
+    buildText = '';
+    content = '';
+    issue = '';
+    patch = '';
+    details = undefined;
+    await tick();
+    if (token !== request || !dialog) return;
+    dialog.showModal();
+    focusTitle?.focus({ preventScroll: true });
+    try {
+      const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task));
+      if (token !== request) return;
+      if (data.version !== t.version) throw Error();
+      details = data;
+      buildText =
+        data.events
+          .filter((e) => e.kind === 'proposal')
+          .at(-1)
+          ?.payload.builds?.join('\n') ?? '';
+      if (t.runstate === 'waiting_alignment') content = data.receipt?.summary ?? '';
+    } catch {
+      if (token === request) issue = 'Review this run in its chat.';
+    }
+  }
+  async function diff(path: string) {
+    if (staleReview || !selected) return;
+    const token = ++request;
+    patch = 'Loading diff…';
+    try {
+      const data = await get<{ patch: string }>(
+        '/api/agents?details=' +
+          encodeURIComponent(selected.task) +
+          '&path=' +
+          encodeURIComponent(path)
+      );
+      if (token === request) patch = path + '\n' + data.patch;
+    } catch {
+      if (token === request) patch = 'No tracked diff available. Check the worker chat.';
+    }
+  }
+  async function decide(decision: string) {
+    if (staleReview || !selected || busy) return;
+    busy = true;
+    try {
+      await send('/api/agents', 'POST', {
+        action: 'decide',
+        id: selected.id,
+        version: selected.version,
+        decision,
+        builds:
+          decision === 'align' && split
+            ? buildText
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+        content:
+          decision === 'changes'
+            ? changes
+            : decision === 'refine'
+              ? content + '\n\nFeedback\n' + guidance
+              : content,
+        switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
+      });
+      dialog?.close();
+    } catch {
+      issue = 'This run may have changed. Close and reopen it before continuing.';
+    } finally {
+      busy = false;
+    }
+  }
+  const statusLabel = (s: string) =>
+    (
+      ({
+        needs_user: 'Needs your input',
+        waiting_gate: 'Ready for review',
+        paused_quota: 'Waiting for quota',
+        waiting_alignment: 'Ready to align',
+        waiting_user: 'Needs your input',
+        waiting_orchestrator: 'Checking the approved spec',
+        aligning: 'Preparing a proposal',
+        interrupted: 'Interrupted',
+        queued: 'Queued',
+        running: 'Running',
+        completed: 'Complete'
+      }) as Record<string, string>
+    )[s] ?? s.replaceAll('_', ' ');
+  const ticketState = (t: Ticket) =>
+    (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running'
+      ? t.runstate
+      : t.status;
+  const ready = (t: Ticket) =>
+    t.runstate === 'completed' || (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1);
+  const column = (t: Ticket) => (ready(t) ? 'Ready' : t.stage);
+  const columns = $derived([...new Set([...tickets.flatMap((t) => t.chain), 'Ready'])]);
+  const lane = (t: Ticket) =>
+    permits.asks.some((a) => tickets.some((peer) => peer.id === t.id && peer.child === a.chat))
+      ? 'Needs me'
+      : ready(t)
+        ? 'Ready'
+        : ['cancelled', 'failed'].includes(ticketState(t))
+          ? 'Stopped'
+          : ['running', 'queued', 'aligning', 'waiting_orchestrator'].includes(ticketState(t))
+            ? 'Running'
+            : 'Needs me';
+  const runs = $derived.by(() => {
+    const unique = new Map<string, Ticket>();
+    for (const t of tickets) {
+      const prev = unique.get(t.id);
+      if (
+        !prev ||
+        (prev.private && !t.private) ||
+        (!t.private &&
+          (permits.asks.some((a) => a.chat === t.child) ||
+            (prev.status === 'completed' && t.status !== 'completed')))
+      )
+        unique.set(t.id, t);
+    }
+    return [...unique.values()];
+  });
+  const staleReview = $derived(
+    !!selected &&
+      !tickets.some(
+        (t) =>
+          t.task === selected?.task &&
+          t.version === selected.version &&
+          t.runstate === selected.runstate &&
+          !t.private
+      )
+  );
+  const waiting = $derived(runs.filter((t) => lane(t) === 'Needs me').length);
+  const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
+  $effect(() => {
+    const path = '/api/agents?' + new URLSearchParams({ folder, ...(parent ? { parent } : {}) });
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    tickets = [];
+    loading = true;
+    filter = 'All';
+    dialog?.close();
+    async function refresh() {
+      try {
+        const data = await get<Ticket[]>(path);
+        if (!stale) {
+          tickets = data;
+          fault = false;
+          now = Date.now();
+        }
+      } catch {
+        if (!stale) fault = true;
+      }
+      if (!stale) loading = false;
+      if (!stale) timer = setTimeout(refresh, 3000);
+    }
+    void refresh();
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
+</script>
+
+{#snippet progress(t: Ticket)}
+  <ol
+    aria-label="Stage progress"
+    class="flex flex-wrap gap-x-3 gap-y-1 text-small text-content-secondary"
+  >
+    {#each t.chain as name, i}
+      {@const done = i < t.idx || t.runstate === 'completed'}
+      <li
+        class="min-w-0"
+        class:text-accent-label={!done && i === t.idx}
+        aria-current={!done && i === t.idx ? 'step' : undefined}
+      >
+        {#if done}<span class="text-status-success-label">✓</span>
+        {:else if i === t.idx && ['running', 'aligning'].includes(t.runstate)}<span
+            aria-hidden="true"
+            class="inline-block think-dot size-1.5 rounded-full bg-accent"
+          ></span>
+        {:else}{i === t.idx ? '●' : '○'}{/if}
+        {name}
+      </li>
+    {/each}
+  </ol>
+{/snippet}
+
+{#snippet ticket(t: Ticket)}
+  {@const seconds = Math.max(
+    0,
+    Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
+  )}
+  <article
+    class="rounded-14 border border-border-control bg-surface-card min-w-0 wrap-anywhere grid gap-2 {parent
+      ? 'p-3 text-small'
+      : 'p-4'}"
+  >
+    {#if t.source}<span class="text-caption text-content-secondary">{t.source}</span>{/if}
+    {#if !t.private && ready(t)}
+      <button
+        type="button"
+        class="font-semibold text-start line-clamp-2 wrap-anywhere hover:underline"
+        onclick={(e) => open(t, e)}
+      >
+        {t.title}
+      </button>
+    {:else}
+      <a
+        class="font-semibold line-clamp-2 wrap-anywhere hover:underline"
+        href={'/chats/' + t.child}
+      >
+        {t.title}
+      </a>{/if}
+    <p class="text-small text-content-secondary">
+      {t.specialist ?? t.agent?.replace('builtin-', '') ?? 'Worker'} · {(parent
+        ? [t.cli]
+        : [t.cli, t.model, t.effort]
+      )
+        .filter(Boolean)
+        .join(' · ')} · {statusLabel(ticketState(t))}
+      {#if t.branch && !parent}<span class="copyable wrap-anywhere"> · {t.branch}</span>{/if}
+    </p>
+    {#if t.status === 'paused_quota' && t.reset}<p>
+        Quota reset · {new Date(t.reset).toLocaleString()}
+      </p>{/if}
+    {#each tickets.filter((other) => other.id === t.id && other.task !== t.task) as sibling (sibling.task)}
+      <a class="text-small text-content-link" href={'/chats/' + sibling.child}>
+        {sibling.private ? 'Private chat' : sibling.cli} · {statusLabel(sibling.status)}
+      </a>
+    {/each}
+    {#if !t.private && t.runstate === 'running' && t.status === 'running'}<a
+        class="text-content-link"
+        href={'/chats/' + t.child}
+      >
+        Steer
+      </a>{/if}
+    {#if t.alert}<p class="text-status-caution-label">This run reached your token alert.</p>{/if}
+    {#if view === 'Flow' || parent}
+      {@render progress(t)}
+    {/if}
+    {#each permits.asks.filter((a) => tickets.some((other) => other.id === t.id && a.chat === other.child && !other.private) && a.questions) as ask (ask.id)}
+      <PermitCard {ask} />
+    {/each}
+    {#if !t.private && reviewLabel(t.runstate)}
+      <div
+        class={[
+          'waiting_alignment',
+          'needs_user',
+          'interrupted',
+          'waiting_gate',
+          'paused_quota'
+        ].includes(t.runstate)
+          ? 'rounded-8 bg-accent-surface p-2'
+          : ' '}
+      >
+        <Button variant="secondary" size="sm" onclick={(e) => open(t, e)}>
+          {t.runstate === 'waiting_gate' && ready(t)
+            ? 'Review and finish'
+            : reviewLabel(t.runstate)}
+        </Button>
+      </div>
+    {/if}
+    {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
+      <details class="text-small">
+        <summary class="cursor-pointer text-content-secondary">Run controls</summary>
+        <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>Stop run</Button>
+      </details>
+    {/if}
+    <div class="flex flex-wrap justify-between gap-2 text-caption">
+      <span class="tabular-nums">
+        {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
+      </span>
+      {#if t.runstate !== 'running' || t.status !== 'running'}<a
+          class="text-content-link"
+          href={'/chats/' + t.child}
+        >
+          Open worker
+        </a>{/if}
+      {#if !parent}<a class="text-content-link" href={'/chats/' + t.parent}>Parent chat</a>{/if}
+    </div>
+  </article>
+{/snippet}
+
+{#if stopError}<p role="alert">{stopError}</p>{/if}
+{#if fault}<p role="alert">
+    Couldn’t refresh the pipeline. The last update may be out of date.
+  </p>{/if}
+{#if tickets.length}
+  <section class="grid min-w-0 gap-3 py-3 wrap-anywhere" aria-label="Mission Control">
+    <p tabindex="-1" bind:this={boardHeading} class="text-small tabular-nums">
+      {#if parent}<a href="/agents" class="text-content-link">Mission Control</a> ·
+      {/if}{runs.length}
+      {runs.length === 1 ? 'run' : 'runs'} · {waiting} awaiting input · {runs.filter(
+        (t) => lane(t) === 'Running'
+      ).length} running · {runs.filter((t) => lane(t) === 'Ready').length} ready
+    </p>
+    {#if !parent}
+      <div class="filters flex flex-wrap justify-between gap-3">
+        <Segmented
+          label="Show runs"
+          options={options(['Needs me', 'Running', 'Ready', 'All'])}
+          bind:value={filter}
+        />
+        <Segmented label="Layout" options={options(['Board', 'Flow'])} bind:value={view} />
+      </div>
+    {/if}
+    {#if !shown.length}<p class="text-small text-content-secondary">
+        No runs match this filter.
+      </p>{:else if parent || view === 'Flow'}
+      {#each shown as t (t.task)}{@render ticket(t)}{/each}
+    {:else}
+      <div class="board grid gap-4">
+        {#each columns as track (track)}
+          {@const group = shown.filter((t) => column(t) === track)}
+          {#if group.length}
+            <div class="grid min-w-0 content-start gap-3">
+              <h2 class="font-display text-heading">
+                {track} <span class="text-accent-label">{group.length}</span>
+              </h2>
+              {#each group as t (t.task)}{@render ticket(t)}{/each}
+            </div>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+  </section>
+{:else if !parent && !fault}
+  <p class="py-4 text-content-secondary">
+    {loading ? 'Loading runs…' : 'Launch a batch or approve a handoff in chat to see runs here.'}
+  </p>
+{/if}
+
+<dialog
+  bind:this={dialog}
+  class="rounded-14 bg-surface-page text-content-primary shadow-xl wrap-anywhere"
+  aria-labelledby={titleId}
+  onclose={closed}
+  oncancel={(event) => {
+    if (busy) event.preventDefault();
+  }}
+>
+  {#if selected}
+    {@const s = selected.runstate}
+    <header class="flex items-start justify-between gap-3 p-4 border-b border-border-subtle">
+      <div class="min-w-0">
+        <p class="text-small text-content-secondary truncate">
+          {selected.stage} · {statusLabel(s)}
+        </p>
+        <h2
+          class="font-display text-heading line-clamp-2"
+          tabindex="-1"
+          id={titleId}
+          bind:this={focusTitle}
+        >
+          {selected.title}
+        </h2>
+      </div>
+      <Button variant="quiet" disabled={busy} onclick={() => dialog?.close()}>Close</Button>
+    </header>
+    <div class="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
+      <div class="grid grid-cols-1 gap-3 min-w-0">
+        {@render progress(selected)}
+        <details class="text-small">
+          <summary class="cursor-pointer">Ticket and stage goal</summary>
+          <p class="whitespace-pre-wrap copyable">{selected.title} · {selected.goal}</p>
+        </details>
+        {#if staleReview}
+          <p>Results are out of date.</p>
+        {:else if !details}
+          <p role="status">{issue || 'Loading results…'}</p>
+          {#if issue}<a class="text-content-link" href={'/chats/' + selected.child}>
+              Open chat
+            </a>{/if}
+        {:else}
+          {#if s === 'waiting_alignment'}
+            {#each details.events
+              .filter((e) => e.kind === 'proposal')
+              .at(-1)?.payload.criteriaMet ?? [] as criterion}
+              <p>✓ {criterion}</p>
+            {/each}
+            {#if refining}
+              <label class="grid gap-2">
+                What should change?
+                <textarea
+                  class="bg-surface-inset rounded-8 p-3"
+                  rows="3"
+                  bind:this={feedback}
+                  bind:value={guidance}></textarea>
+              </label>
+            {/if}
+            <label class="grid gap-2">
+              Edit spec
+              <textarea
+                class="bg-surface-inset rounded-8 p-3 copyable"
+                rows="8"
+                bind:value={content}></textarea>
+            </label>
+            {#if !refining && details.stages[selected.idx]?.gate === 'auto' && details.stages[selected.idx + 1]?.role === 'build' && details.stages[selected.idx + 1]?.workspace.mode === 'new_worktree'}
+              <label class="flex gap-2">
+                <input type="checkbox" bind:checked={split} /> Split into independent builds {buildText
+                  ? '(suggested tasks available)'
+                  : ''}
+              </label>
+              {#if invalidSplit}<p role="alert">
+                  Enter 2 to 16 unique tasks, up to 500 characters each.
+                </p>{/if}
+              {#if split}
+                <label class="grid gap-2">
+                  Review 2 to 16 tasks, one per line. Each gets a worktree, review and sign-off.
+                  <textarea class="bg-surface-inset rounded-8 p-3" rows="5" bind:value={buildText}
+                  ></textarea>
+                </label>
+              {/if}
+            {/if}
+          {:else}
+            <p class="copyable whitespace-pre-wrap wrap-anywhere">
+              {details.receipt?.summary ?? ''}
+            </p>
+            {#if s === 'needs_user'}
+              <textarea
+                class="bg-surface-inset w-full p-3 rounded-8"
+                aria-label="Guidance"
+                placeholder="Your guidance"
+                bind:value={content}></textarea>
+            {/if}
+          {/if}
+          {#each details.events.filter((e) => e.kind === 'orchestrator_answer') as answer}
+            <details>
+              <summary class="cursor-pointer">Orchestrator answered a worker</summary>
+              <p class="copyable">{answer.payload.quote}</p>
+            </details>
+          {/each}
+          {#if selected.built && (s === 'waiting_gate' || s === 'needs_user')}
+            <details>
+              <summary class="cursor-pointer">Request changes</summary>
+              <textarea
+                aria-label="Changes for Builder"
+                bind:value={changes}
+                rows="3"
+                class="bg-surface-inset rounded-8 w-full p-2"></textarea>
+              <Button
+                disabled={!changes.trim() || busy}
+                variant="secondary"
+                onclick={() => decide('changes')}
+              >
+                Send to Builder
+              </Button>
+            </details>
+          {/if}
+          {#each details.events.filter((e) => e.kind === 'review').slice(-1) as entry}
+            {#each [['Agreed blockers', entry.payload.agreed], ['Single-reviewer blockers', entry.payload.single], ['Suggestions', entry.payload.suggestions]] as pair}
+              {#if Array.isArray(pair[1]) && pair[1].length}
+                <h3 class="mt-3 font-semibold">{pair[0]}</h3>
+                {#each pair[1] as finding}
+                  <p class="copyable wrap-anywhere">
+                    {finding.summary} · {finding.raisedBy.join(', ')}
+                  </p>
+                {/each}
+              {/if}
+            {/each}
+          {/each}
+          {#if details.receipt?.changedFiles?.length}
+            <details>
+              <summary class="cursor-pointer">
+                Review diff · {details.receipt.changedFiles.length}
+                {details.receipt.changedFiles.length === 1 ? 'file' : 'files'}
+              </summary>
+              {#each details.receipt?.changedFiles ?? [] as file}
+                <button
+                  type="button"
+                  class="block text-content-link wrap-anywhere"
+                  onclick={() => diff(file.path)}
+                >
+                  {file.path}
+                  {file.added == null
+                    ? ''
+                    : '+' + file.added + (file.removed == null ? '' : ' −' + file.removed)}
+                </button>
+              {/each}
+              {#if patch}
+                <pre
+                  class="max-h-64 max-w-full overflow-auto bg-surface-inset text-caption p-2 copyable">{#each patch.split('\n') as line}<span
+                      class:text-status-success-label={line.startsWith('+')}
+                      class:text-status-danger-label={line.startsWith('-')}>{line + '\n'}</span
+                    >{/each}</pre>
+              {/if}
+            </details>{/if}
+          {#if s === 'paused_quota'}
+            <fieldset class="grid gap-2">
+              <legend>Provider for this task</legend>
+              <label>
+                <input type="radio" value="" bind:group={switchProfile} /> Keep current profile
+              </label>
+              {#each details.profiles as profile}
+                <label>
+                  <input type="radio" value={profile.id} bind:group={switchProfile} />
+                  {profile.label} · {profile.id.slice(-6)}
+                </label>
+              {/each}
+            </fieldset>
+            {#if switchProfile}<p>Resuming sends this worker’s history to the selected profile.</p>
+            {:else if selected.reset}<p>
+                Quota reset · {new Date(selected.reset).toLocaleString()}
+              </p>{/if}
+          {/if}
+          {#each details.receipt?.checks ?? [] as check}
+            <p class="text-small" class:text-status-danger-label={!check.passed}>
+              {check.passed ? 'Passed' : 'Failed'} · {check.name}
+            </p>
+          {/each}
+          {#if details.pull}
+            {@const pull = details.pull}
+            <p class="copyable wrap-anywhere">
+              {pull.repo} #{pull.number} · {pullLabels[pull.state]} · {pull.sha.slice(0, 10)} → {pull.base}
+            </p>
+            <a
+              href={'https://github.com/' + pull.repo + '/pull/' + pull.number + '/checks'}
+              class="text-content-link"
+              target="_blank"
+              rel="noreferrer"
+            >
+              View PR checks
+            </a>
+            {#if pull.runId}<a
+                href={'https://github.com/' + pull.repo + '/actions/runs/' + pull.runId}
+                class="text-content-link"
+                target="_blank"
+                rel="noreferrer"
+              >
+                View CI run
+              </a>{/if}
+            {#if pull.state === 'green' && !pull.merge && s === 'waiting_gate' && selected.idx === selected.chain.length - 1}
+              <details>
+                <summary class="cursor-pointer">Merge PR separately</summary>
+                <p>
+                  Finishing the run leaves the PR open. This action requests a merge of #{pull.number}
+                  into {pull.base}.
+                </p>
+                <Button variant="secondary" {busy} disabled={mergeAttempt} onclick={merge}>
+                  Approve & Merge PR
+                </Button>
+              </details>
+            {/if}
+          {/if}
+          {#each details.receipt?.previewUrls ?? [] as preview}
+            <a class="text-content-link" href={preview.url} target="_blank" rel="noreferrer">
+              Open preview · {preview.name}
+            </a>
+          {/each}
+          {#if details.receipt?.pullRequest}
+            <a
+              class="text-content-link"
+              href={details.receipt.pullRequest.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              PR #{details.receipt.pullRequest.number}
+            </a>
+          {/if}
+          {@const total = details.steps.reduce((sum, x) => sum + x.tokens, 0)}
+          <details>
+            <summary class="cursor-pointer">
+              Checks and usage · {total.toLocaleString()} tokens
+            </summary>
+            <div class="mt-3 grid gap-1 text-small tabular-nums">
+              {#each details.steps as step, i}
+                <div>
+                  {details.stages.find((stage) => stage.id === step.stage)?.name ?? step.stage} · {step.agent?.replace(
+                    'builtin-',
+                    ''
+                  ) ?? 'Worker'} · {step.attempt === 1 ? 'Initial pass' : 'Pass ' + step.attempt} · {step.tokens.toLocaleString()}
+                  tokens · {Math.round(step.ms / 1000)}s
+                </div>
+                <div
+                  class="h-1 rounded-full"
+                  style:width={(100 * step.tokens) / Math.max(1, total) + '%'}
+                  style:background={'var(--color-band-' + ((i % 4) + 1) + ')'}
+                ></div>
+                {#each step.checks ?? [] as check}<p>
+                    {check.passed ? 'Passed' : 'Failed'} · {check.name}
+                  </p>{/each}
+                {#each step.findings ?? [] as finding}
+                  {#if finding.resolution}<p>
+                      {finding.id} · {finding.resolution.status}
+                      {finding.resolution.note ?? ''}
+                    </p>{/if}
+                {/each}
+              {/each}
+            </div>
+          </details>
+          <details class="mt-3">
+            <summary class="cursor-pointer">Save as Workflow...</summary>
+            {#if saved}<p role="status">Workflow saved.</p>{:else}
+              <p>
+                Review the reusable goals and briefs. Ticket details in a brief will be saved too.
+              </p>
+              {#each details.stages as stage}
+                <p class="copyable whitespace-pre-wrap">
+                  {stage.name} · {stage.goal}
+                  {stage.briefTemplate}
+                </p>
+              {/each}
+              <input
+                class="bg-surface-inset rounded-8 p-2"
+                aria-label="Workflow name"
+                placeholder="Workflow name"
+                bind:value={saveName}
+              />
+              <Button variant="secondary" disabled={!saveName.trim() || busy} onclick={promote}>
+                Save workflow
+              </Button>
+            {/if}
+          </details>
+        {/if}
+      </div>
+    </div>
+    {#if staleReview}
+      <footer class="p-4" role="status">
+        This run changed. Close and reopen it to review the latest step.
+      </footer>
+    {:else if details}
+      <footer class="border-t border-border-subtle p-4 overflow-auto">
+        {#if issue}<p role="alert">{issue}</p>{/if}
+        <div class="flex flex-wrap gap-2">
+          {#if s === 'waiting_alignment'}
+            {#if refining}
+              <Button
+                {busy}
+                disabled={!guidance.trim() || content.length + guidance.length > 39980}
+                onclick={() => decide('refine')}
+              >
+                Send feedback
+              </Button>
+              <Button variant="secondary" disabled={busy} onclick={() => (refining = false)}>
+                Back
+              </Button>
+            {:else}
+              <Button
+                {busy}
+                disabled={!content.trim() || invalidSplit}
+                onclick={() => decide('align')}
+              >
+                {split ? 'Approve ' + briefs.length + ' builds' : 'Approve spec'}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onclick={async () => {
+                  refining = true;
+                  await tick();
+                  feedback?.focus();
+                }}
+              >
+                Keep refining
+              </Button>{/if}
+          {:else if s === 'waiting_gate'}
+            <Button {busy} onclick={() => decide('advance')}>
+              {selected.idx === selected.chain.length - 1 ? 'Finish run' : 'Approve and continue'}
+            </Button>
+          {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
+            <Button {busy} onclick={() => decide('resume')}>
+              {switchProfile ? 'Switch and resume' : content.trim() ? 'Send and resume' : 'Resume'}
+            </Button>
+          {/if}
+
+          <a class="text-content-link text-small self-center" href={'/chats/' + selected.child}>
+            Open chat
+          </a>
+        </div>
+      </footer>
+    {/if}
+  {/if}
+</dialog>
+
+<style>
+  .filters {
+    container-type: inline-size;
+  }
+  @container (max-width: 22rem) {
+    .filters :global([role='radiogroup'] button) {
+      padding-inline: 0.375rem;
+    }
+  }
+  .board {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+  dialog {
+    --edge: clamp(1rem, 4vi, 2rem);
+    position: fixed;
+    inset-block: 0;
+    inset-inline: auto var(--edge);
+    margin-block: auto;
+    margin-inline: 0;
+    padding: 0;
+    box-sizing: border-box;
+    inline-size: min(40rem, calc(100% - 2 * var(--edge)));
+    block-size: calc(100dvh - 2 * var(--edge));
+    max-block-size: calc(100dvh - 2 * var(--edge));
+    overflow: hidden;
+  }
+  dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 35%);
+  }
+  dialog header,
+  dialog footer {
+    flex: none;
+    max-block-size: 30%;
+    overflow: auto;
+  }
+  dialog textarea,
+  dialog input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  dialog textarea {
+    inline-size: 100%;
+  }
+</style>

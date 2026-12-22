@@ -1326,6 +1326,12 @@ async function boxed(
     steps: changed.length ? [step.id] : []
   };
   addItem(set, item);
+  if (turn.chat && c.kind === 'check') {
+    const { workers } = await import('../workflows/active.ts');
+    const worker = workers.get(turn.chat);
+    if (worker && !turn.closed)
+      (worker.checks ??= []).push({ name: c.label, passed: r.code === 0 && !r.timedOut });
+  }
   const ended = r.timedOut
     ? `stopped after ${seconds} s, its time limit`
     : `ended with exit code ${r.code ?? 'none'} after ${seconds} s`;

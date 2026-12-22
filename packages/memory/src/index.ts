@@ -1291,6 +1291,8 @@ export class Memory {
       if (options.personal) {
         await tx.query('delete from unfinished');
         await tx.query('delete from approval_history');
+        await tx.query('delete from workflows');
+        await tx.query('delete from agents');
         await tx.query('delete from chats');
         await tx.query('delete from chat_folders');
         await tx.query('delete from lessons');

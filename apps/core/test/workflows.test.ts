@@ -1,0 +1,272 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Memory } from '@uuli/memory';
+import {
+  enqueue,
+  locked,
+  settle,
+  decide,
+  recover,
+  type Step,
+  type Task
+} from '../src/lib/server/workflows/engine.ts';
+import { receipt, reconcile } from '../src/lib/server/workflows/receipt.ts';
+import { starterAgents } from '../src/lib/server/workflows/builtins.ts';
+import { track, finish } from '../src/lib/server/workflows/store.ts';
+
+const specialists = starterAgents(
+  [
+    { cli: 'claude', mode: 'plan' },
+    { cli: 'codex', mode: 'plan' }
+  ],
+  '2026-01-01'
+);
+const finding = { id: 'a', summary: 'Missing check', severity: 'blocking' as const, raisedBy: [] };
+const review = receipt('Check the boundary', { outcome: 'findings', findings: [finding] });
+const step = (id: string, role: Step['role']): Step => ({
+  name: id,
+  id,
+  role,
+  interaction: 'autonomous',
+  goal: 'Check the fixture',
+  gate: 'auto',
+  workspace: { mode: 'new_worktree' },
+  parallelism: 'single',
+  briefTemplate: '',
+  workers: [specialists[0]]
+});
+
+test('only the parent can relay a complete aligned artifact to its active worker', async () => {
+  const { workers, replyToWorker } = await import('../src/lib/server/workflows/active.ts');
+  const received: string[] = [];
+  const controller = new AbortController();
+  const approved = 'Do not delete the example';
+  const worker = {
+    controller,
+    task: { id: 'task' },
+    run: {
+      parent_chat_id: 'parent',
+      artifacts: { spec: { content: approved, alignedByUser: true } }
+    },
+    answerQuestion: (s: string) => {
+      received.push(s);
+      return true;
+    }
+  } as unknown as import('../src/lib/server/workflows/active.ts').Worker;
+  workers.set('child', worker);
+  try {
+    assert.equal(replyToWorker('other', 'task', approved), false);
+    assert.equal(replyToWorker('parent', 'other', approved), false);
+    assert.equal(replyToWorker('parent', 'task', 'delete the example'), false);
+    assert.equal(replyToWorker('parent', 'task', approved), true);
+    controller.abort();
+    assert.equal(replyToWorker('parent', 'task', approved), false);
+    assert.deepEqual(received, [approved]);
+  } finally {
+    workers.delete('child');
+  }
+});
+
+test('semantic pairs preserve both reports and cannot erase a blocker', () => {
+  const other = { ...finding, id: 'b', summary: 'Guard is absent' };
+  const reviews = [
+    { reviewer: 'one', receipt: review },
+    {
+      reviewer: 'two',
+      receipt: receipt('second', {
+        findings: [other, { ...other, id: 'c', severity: 'suggestion', summary: 'Optional change' }]
+      })
+    }
+  ];
+  const merged = reconcile(reviews, [[0, 2], [0, 1], [0, 1], null, [9, 9]]);
+  assert.equal(merged.agreed.length, 1);
+  assert.deepEqual(merged.agreed[0].raisedBy, ['one', 'two']);
+  assert.match(merged.agreed[0].summary, /Missing check/);
+  assert.match(merged.agreed[0].summary, /Guard is absent/);
+  assert.equal(merged.suggestions.length, 1);
+  assert.equal(merged.signature, reconcile(reviews).signature);
+});
+
+test('portable targets and reviewer attribution', () => {
+  assert.equal(specialists[3].target.cli, 'codex');
+  const result = reconcile([
+    { reviewer: 'one', receipt: review },
+    { reviewer: 'two', receipt: review }
+  ]);
+  assert.deepEqual(result.agreed[0].raisedBy, ['one', 'two']);
+  assert.equal(result.single.length, 0);
+  assert.deepEqual(finding.raisedBy, []);
+});
+
+test('PGlite locks alignment, serializes reviewers and stops repeated rework', async (t) => {
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const db = mem.db;
+  await db.exec("insert into chats(id,title) values ('parent','Orchard'),('child','Map')");
+  const stages: Step[] = [
+    { ...step('align', 'pm'), interaction: 'collaborate' },
+    step('build', 'build'),
+    {
+      ...step('review', 'review'),
+      workers: specialists.slice(2),
+      parallelism: 'fan_out',
+      loop: { on: 'blocking_findings', backToStageId: 'build' }
+    }
+  ];
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values('r','parent','Map','draft',$1)",
+    [JSON.stringify(stages)]
+  );
+  await db.transaction(async (tx) => enqueue(tx, (await locked(tx, 'r'))!, 0));
+  const take = async () =>
+    (
+      await db.query<Task>(
+        "update workflow_tasks set status='running' where run_id='r' and status='queued' returning *"
+      )
+    ).rows;
+  await settle(db, (await take())[0], receipt('Draft'), 'waiting_alignment');
+  assert.equal((await take()).length, 0);
+  const firstVersion = (await locked(db, 'r'))!.version;
+  assert.equal(await decide(db, 'r', firstVersion, 'refine', 'Check pear trees too'), true);
+  const [refinement] = await take();
+  assert.equal(refinement.stage_id, 'align');
+  assert.match(refinement.brief, /Check pear trees too/);
+  assert.deepEqual((await locked(db, 'r'))!.artifacts, {});
+  await settle(db, refinement, receipt('Updated draft'), 'waiting_alignment');
+  const version = (await locked(db, 'r'))!.version;
+  assert.equal(await decide(db, 'r', version, 'align', 'Keep the orchard'), true);
+  assert.equal(await decide(db, 'r', version, 'align', 'Stale'), false);
+  for (const pass of [1, 2]) {
+    const builders = await take();
+    assert.equal(builders.length, 1);
+    assert.match(builders[0].brief, /Keep the orchard/);
+    assert.equal(builders[0].stage_attempt, pass);
+    if (pass === 2) {
+      assert.equal(builders[0].workspace.mode, 'shared_worktree');
+      assert.match(builders[0].brief, /Missing check/);
+    }
+    const rework =
+      pass === 2
+        ? {
+            findings: [
+              {
+                ...finding,
+                id:
+                  [...specialists.slice(2)].find((a) => builders[0].brief.includes(a.id + '/a'))!
+                    .id + '/a',
+                resolution: { status: 'fixed' as const }
+              }
+            ]
+          }
+        : {};
+    await settle(db, builders[0], receipt('Done', rework), 'completed');
+    const reviewers = await take();
+    assert.equal(reviewers.length, 2);
+    await Promise.all(
+      [...reviewers, reviewers[0]].map((worker) => settle(db, worker, review, 'completed'))
+    );
+  }
+  assert.equal((await locked(db, 'r'))!.status, 'needs_user');
+  assert.equal((await take()).length, 0);
+
+  const ids = await track(db, {
+    parent: 'parent',
+    child: 'child',
+    batch: 'batch',
+    title: 'Map',
+    brief: 'Check',
+    target: specialists[0].target,
+    isolated: true
+  });
+  const ledger = await mem.startEgress({
+    ...ids,
+    purpose: 'chat',
+    to: 'codex',
+    profile: null,
+    model: null,
+    tools: false,
+    bytes: 12,
+    withheld: [],
+    pieces: null
+  });
+  await mem.finishEgress(ledger, {
+    ok: true,
+    tokens: 17,
+    inputTokens: 12,
+    outputTokens: 5,
+    cacheReadTokens: 8,
+    cacheWriteTokens: 2,
+    ms: 40
+  });
+  const row = (await mem.egress({ limit: 1 }))[0];
+  assert.equal(row.taskId, ids.taskId);
+  assert.equal(row.cacheReadTokens, 8);
+  assert.equal(row.tokens, 17);
+  await recover(db, ['child']);
+  assert.equal((await locked(db, ids.runId))!.status, 'running');
+  await recover(db, []);
+  await finish(db, ids, 'completed');
+  assert.equal((await locked(db, ids.runId))!.status, 'interrupted');
+  const paused = await track(db, {
+    parent: 'parent',
+    child: 'child',
+    batch: 'batch',
+    title: 'Inspect',
+    brief: 'Review the orchard',
+    target: specialists[0].target,
+    isolated: true,
+    gate: 'pause'
+  });
+  await finish(db, paused, 'completed', receipt('Checked the map'));
+  const gate = (await locked(db, paused.runId))!;
+  assert.equal(gate.status, 'waiting_gate');
+  assert.equal(await decide(db, gate.id, gate.version, 'advance', ''), true);
+  assert.equal((await locked(db, gate.id))!.status, 'completed');
+  await db.exec("delete from chats where id='parent'");
+  assert.equal(await locked(db, 'r'), undefined);
+});
+
+test('one reviewed split locks the spec and gives each build an independent review path', async (t) => {
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const { db } = mem;
+  await db.exec("insert into chats(id,title) values ('parent','Orchard')");
+  const stages = [
+    { ...step('align', 'plan'), interaction: 'collaborate' },
+    step('build', 'build'),
+    { ...step('review', 'review'), workspace: { mode: 'shared_worktree' } }
+  ];
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values('source','parent','Orchard','draft',$1)",
+    [JSON.stringify(stages)]
+  );
+  await db.transaction(async (tx) => enqueue(tx, (await locked(tx, 'source'))!, 0));
+  const task = (await db.query<Task>("update workflow_tasks set status='running' returning *"))
+    .rows[0];
+  await settle(db, task, receipt('Draft'), 'waiting_alignment');
+  const version = (await locked(db, 'source'))!.version;
+  const split = (briefs: string[]) =>
+    decide(db, 'source', version, 'align', 'Approved orchard', briefs);
+  assert.equal(await split(['Repeat', 'Repeat']), false);
+  assert.equal(await split(['North', 'South']), true);
+  assert.equal(await split(['East', 'West']), false);
+  const builders = (
+    await db.query<Task>(
+      "update workflow_tasks set status='running' where stage_id='build' returning *"
+    )
+  ).rows;
+  assert.equal(new Set(builders.map((t) => t.run_id)).size, 2);
+  for (const builder of builders) {
+    assert.match(builder.brief, /Approved orchard/);
+    assert.match(builder.brief, builder.run_id === 'source' ? /North/ : /South/);
+    await settle(db, builder, receipt('Built'), 'completed');
+  }
+  assert.equal(
+    (
+      await db.query(
+        "select distinct run_id from workflow_tasks where stage_id='review' and status='queued'"
+      )
+    ).rows.length,
+    2
+  );
+});

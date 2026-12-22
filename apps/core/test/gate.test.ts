@@ -41,6 +41,142 @@ const { closeTurn, openTurn } = await import('../src/lib/server/live/turn.ts');
 const { FINE, HELD, access, install, mem, sayRule } = core;
 
 const builders = { ...core.BUILDERS };
+test('handoff tools seal file passages and record only the gated result', async () => {
+  await sayRule('garden fence');
+  for (const name of [
+    'handoff_work',
+    'handoff_status',
+    'report_handoff',
+    'report_blocker',
+    'propose_stage_complete',
+    'reply_to_worker',
+    'escalate_to_user'
+  ] as const) {
+    const exit = ('live:' + name) as Exit;
+    const { row, sent } = await builders[exit]([FINE]);
+    assert.equal(row.purpose, exit);
+    assert.match(sent, /their_words_/);
+    assert.ok(sent.includes(FINE));
+    assert.ok(!JSON.stringify(row).includes(FINE));
+  }
+});
+test('local handoff endpoint scopes proposals and reports to the active child', async () => {
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+  const parent = crypto.randomUUID(),
+    child = crypto.randomUUID();
+  await mem.db.query("insert into chats(id,title) values($1,'Parent'),($2,'Worker')", [
+    parent,
+    child
+  ]);
+  const ids = await track(mem.db, {
+    parent,
+    child,
+    batch: crypto.randomUUID(),
+    target: { cli: 'claude', profileId: 'fixture', mode: 'plan' },
+    title: 'Fixture',
+    brief: 'Design',
+    isolated: false
+  });
+  const worker: import('../src/lib/server/workflows/active.ts').Worker = await trackedWorker(
+    mem.db,
+    ids
+  );
+  worker.run.stages[0].interaction = 'collaborate';
+  workers.set(child, worker);
+  const agent = { cli: 'claude' as const };
+  const turn = openTurn({
+    agent,
+    chat: child,
+    access: { sources: {}, folders: [], agent, liveReads: true },
+    firstLine: 1,
+    now: new Date()
+  })!;
+  async function invoke(name: string, args: object) {
+    const res = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args }
+        })
+      })
+    );
+    return JSON.stringify(await res.json());
+  }
+  try {
+    const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
+    for (const mode of ['sandbox', 'native', 'compact']) {
+      turn.native = mode === 'native' ? ({ trusted: true } as typeof turn.native) : undefined;
+      const catalog = await localCatalog(turn, mode === 'compact');
+      const tools = catalog!.spec.tools;
+      for (const name of [
+        'report_handoff',
+        'report_blocker',
+        'escalate_to_user',
+        'propose_stage_complete'
+      ]) {
+        assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, mode + ' ' + name);
+      }
+      assert.ok(!tools.some((t) => t.name === 'handoff_work'));
+    }
+    const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+    const pending = invoke('report_blocker', {
+      kind: 'decision',
+      summary: 'Spacing',
+      detail: 'Choose a distance',
+      options: [{ label: 'Three rows' }]
+    });
+    for (let i = 0; i < 100 && !permitAsks().some((a) => a.chat === child); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const card = permitAsks().find((a) => a.chat === child)!;
+    assert.equal(card.questions?.[0].id, ids.taskId);
+    const { hudChat, hudCounts } = await import('../src/lib/chats/hud.ts');
+    const row = hudChat(child, 'Worker', true, false, [], null, true)!;
+    assert.equal(hudCounts([row], [card]).waiting, 1);
+    const reply = () =>
+      answerPermit(card.id, card.code, true, undefined, undefined, [['Three rows']]);
+    assert.equal(reply(), true);
+    assert.equal(reply(), false);
+    assert.match(await pending, /Three rows/);
+    assert.ok(!permitAsks().some((a) => a.id === card.id));
+    assert.match(
+      await invoke('propose_stage_complete', {
+        summary: 'First draft',
+        artifactTitle: 'Spec',
+        criteriaMet: ['Fit'],
+        artifactContent: 'A small design'
+      }),
+      /Only the user/
+    );
+    assert.equal(worker.proposal?.artifactContent, 'A small design');
+    assert.deepEqual(worker.run.artifacts, {});
+    assert.match(
+      await invoke('report_handoff', { summary: 'Done', outcome: 'completed' }),
+      /Result received/
+    );
+    assert.equal(worker.report?.summary, 'Done');
+    workers.delete(child);
+    assert.doesNotMatch(
+      await invoke('report_handoff', { summary: 'Too late', outcome: 'completed' }),
+      /Result received/
+    );
+    assert.equal(worker.report?.summary, 'Done');
+  } finally {
+    closeTurn(turn);
+    workers.delete(child);
+    await mem.db.query('delete from workflow_runs where id=$1', [ids.runId]);
+    await mem.db.query('delete from chats where id in ($1,$2)', [parent, child]);
+  }
+});
 const overriddenBy = new Map<string, string>();
 for (const [group, own] of groups)
   for (const [exit, build] of Object.entries(own)) {

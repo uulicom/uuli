@@ -130,6 +130,7 @@ export interface LiveTurn {
   decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   canStartChats?: boolean;
+  handoffParent?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;

@@ -178,7 +178,11 @@ export interface ToolUse {
   done?: number;
 }
 
+import type { WorkflowAttribution } from './workflows.ts';
+
 export interface TokenCounts {
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   /** Total reported, including input served from cache. Missing is different from zero. */
   tokens: number | null;
   inputTokens?: number;
@@ -192,7 +196,7 @@ export interface EgressFinish extends TokenCounts {
 }
 
 /** One request that left the Mac for an AI: how much, never the words. */
-export interface EgressEntry extends TokenCounts {
+export interface EgressEntry extends TokenCounts, WorkflowAttribution {
   id: string;
   /** When it was sent, ISO 8601. */
   at: string;

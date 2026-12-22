@@ -38,6 +38,9 @@ export type CheckoutSetup = {
   identity?: string;
 };
 export type FolderDefaults = {
+  defaultWorkflowId?: string;
+  agentNotes?: Record<string, string>;
+  maxConcurrentWorkers?: number;
   /** Explicit opt-in for individual ignored files during trusted worktree turns. */
   nativeFiles?: string[];
   checkoutSetup?: CheckoutSetup;

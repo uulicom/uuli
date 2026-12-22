@@ -147,8 +147,9 @@ export async function startAuto(
   approved: string | undefined,
   signal: AbortSignal,
   beforeOffer = false,
-  setup = true,
-  reviewMode?: 'plan' | 'ask'
+  setup: boolean | 'links' = true,
+  reviewMode?: 'plan' | 'ask',
+  downloads = true
 ) {
   const intended = () => (beforeOffer ? !offersOf(chat).length : offersOf(chat).includes(path));
   if (!approved || signal.aborted || !intended()) return;
@@ -190,9 +191,9 @@ export async function startAuto(
   if (
     !reviewMode &&
     !signal.aborted &&
-    setPreset(chat, r.session.id, choice.profile, 'auto', scope.downloads)
+    setPreset(chat, r.session.id, choice.profile, 'auto', downloads && scope.downloads)
   )
-    await logPreset(chat, choice, scope.downloads);
+    await logPreset(chat, choice, downloads && scope.downloads);
   return r.session;
 }
 

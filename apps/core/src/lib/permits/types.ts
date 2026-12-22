@@ -24,6 +24,10 @@ export type ChatSetup = {
 export const HANDOFF_REQUEST =
   'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
 export interface ChatSelection {
+  briefs?: string[];
+  specialists?: string[];
+  modes?: import('../chats/models.ts').ChatMode[];
+  gates?: ('pause' | 'auto')[];
   developer?: boolean;
   selected: number[];
   worktrees: boolean;
@@ -31,8 +35,20 @@ export interface ChatSelection {
   autoSave: boolean;
 }
 export interface ChatBatch {
+  specialists?: {
+    id: string;
+    label: string;
+    instructions: string;
+    preferred?: import('../chats/models.ts').ChatMode;
+  }[];
   developer?: 'direct' | 'isolated';
-  tasks: { title: string; brief: string }[];
+  tasks: {
+    title: string;
+    brief: string;
+    agentId?: string;
+    goal?: string;
+    gate?: 'pause' | 'auto';
+  }[];
   provider: string;
   project?: string;
   base?: string;

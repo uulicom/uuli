@@ -306,6 +306,17 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:folder_settings': {
     unitOnly: 'test/folder-settings.test.ts covers folder inspection and approval.'
   },
+  'live:handoff_work': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:handoff_status': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:report_handoff': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:report_blocker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:propose_stage_complete': {
+    unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
+  },
+  'live:reply_to_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:escalate_to_user': {
+    unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
+  },
   'live:start_chats': {
     unitOnly: 'test/chat-handoff.test.ts covers selecting and starting separate chats.'
   },

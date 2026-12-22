@@ -85,6 +85,60 @@ async function change(chat: string, job: Job, state: Job['state'], extra: Partia
   if (rows.length) record('chat.pull', { outcome: state });
   return rows.length === 1;
 }
+// A board click covers only a previously checked pull and that exact revision.
+export async function approveReviewedPull(
+  chat: string,
+  expected: { repo: string; number: number; sha: string; base: string }
+) {
+  const job = await load(chat);
+  if (
+    !job ||
+    job.state !== 'green' ||
+    job.merge ||
+    job.repo !== expected.repo ||
+    job.number !== expected.number ||
+    job.base !== expected.base ||
+    job.sha !== expected.sha ||
+    !macCommandsAvailable() ||
+    !(await allowed(chat, job))
+  )
+    return false;
+  const { sessionOf } = await import('./session.ts');
+  const { previewHead, worktreeDirty } = await import('./worktree.ts');
+  const session = sessionOf(chat);
+  if (
+    !session?.worktree ||
+    session.worktree.branch !== job.branch ||
+    (await previewHead(session.worktree)) !== job.sha ||
+    (await worktreeDirty(session.worktree)) !== false
+  )
+    return false;
+  const approved = {
+    ...job,
+    merge: true,
+    step: 'merge' as const,
+    state: 'confirming' as const,
+    until: Date.now() + 120000
+  };
+  const green = await githubCall(
+    chat,
+    0,
+    async () =>
+      (await github.account()) === job.account &&
+      nextState(approved, await github.viewPull(job)) === 'merge'
+  );
+  if (
+    !green ||
+    sessionOf(chat)?.id !== session.id ||
+    !(await allowed(chat, job)) ||
+    !(await logApproval(chat, 'pull-request:merge', 'allowed', 'once'))
+  )
+    return false;
+  if (!(await change(chat, job, 'confirming', approved))) return false;
+  await poll(chat, approved);
+  return true;
+}
+
 export async function stopWatch(chat: string, number: number, sha: string, expected: string) {
   const job = await load(chat);
   if (!job || job.number !== number || job.sha !== sha) return false;

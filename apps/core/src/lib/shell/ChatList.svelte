@@ -189,6 +189,26 @@
     );
   });
   // Publish on change and when the pill starts after the dashboard.
+  let workflowReviews = $state<string[]>([]);
+  $effect(() => {
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refreshWorkflows() {
+      try {
+        const data = await get<string[]>('/api/agents?waiting');
+        if (!stale && JSON.stringify(workflowReviews) !== JSON.stringify(data))
+          workflowReviews = data;
+      } catch {
+        if (!stale) workflowReviews = [];
+      }
+      if (!stale) timer = setTimeout(refreshWorkflows, 4000);
+    }
+    void refreshWorkflows();
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
   const hudRows = $derived.by(() => {
     const pending = new Set(permits.asks.map((a) => a.chat));
     return current.flatMap(({ id, title }) => {
@@ -199,9 +219,13 @@
         !!chats.unread[id],
         chats.lines[id],
         chats.active[id],
-        pending.has(id),
+        pending.has(id) || workflowReviews.includes(id),
         pulls.rows[id]?.state
       );
+      if (row && workflowReviews.includes(id)) {
+        row.reviews++;
+        row.workflow = true;
+      }
       return row ? [row] : [];
     });
   });
@@ -1234,6 +1258,21 @@
     {#if naming?.id === 'new' && !naming.parent}
       <li>{@render nameField('Name the new folder')}</li>
     {/if}
+    {#snippet nested(c: ChatRow, rows: ChatRow[])}
+      {@const children = rows.filter((r) => r.context === 'handoff:' + c.id)}
+      {@render row(c)}
+      {#if children.length && !q && !filter}
+        <details class="ms-4 border-s border-border-subtle ps-2">
+          <summary class="cursor-pointer text-caption text-content-secondary">
+            {children.length}
+            {children.length === 1 ? 'worker' : 'workers'}
+          </summary>
+          <ul>
+            {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
+          </ul>
+        </details>
+      {/if}
+    {/snippet}
     {#snippet folderRows(parent: string | null)}
       {#each branches.get(parent) ?? [] as { f, rows, ancestors, path } (f.id)}
         {@const open = isOpen(f.id)}
@@ -1304,15 +1343,21 @@
           {#if naming?.parent === f.id}
             <div class="ms-4">{@render nameField('Name the new subfolder')}</div>
           {/if}
-          {#if open && (rows.length || branches.has(f.id))}
+          {#if open}
             <div transition:slide={{ duration: ms(180) }} class="mt-0.5 flex flex-col gap-0.5">
               {#if rows.length}
                 <ul class="border-border-subtle ms-3.5 flex flex-col gap-0.5 border-s ps-1">
-                  {#each rows as c (c.id)}
-                    <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+                  {#each rows.filter((r) => q || filter || !rows.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
+                    <li animate:flip={FLIP} in:land>{@render nested(c, rows)}</li>
                   {/each}
                 </ul>
               {/if}
+              <a
+                class="block px-3 py-1 text-small text-content-link"
+                href={'/agents?folder=' + encodeURIComponent(f.id)}
+              >
+                Pipeline
+              </a>
               {#if branches.has(f.id)}
                 <ul class="flex flex-col gap-0.5">{@render folderRows(f.id)}</ul>
               {/if}
@@ -1322,8 +1367,8 @@
       {/each}
     {/snippet}
     {@render folderRows(null)}
-    {#each loose as c (c.id)}
-      <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+    {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
+      <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
     {/each}
     {#if q && !visible.length}
       <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>

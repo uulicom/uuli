@@ -120,6 +120,27 @@ async function load() {
 // resets the grace period or interrupts a countdown.
 export function watchAwake() {
   const policy = workPolicy();
+  let workflowRunning = $state(false);
+  $effect(() => {
+    if (!awake.loaded || !awake.defaults.autoWhileWorking) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const value = await get<boolean>('/api/agents?working');
+        if (!stale) workflowRunning = value;
+      } catch {
+        if (!stale) workflowRunning = false;
+      }
+      if (!stale) timer = setTimeout(refresh, 10000);
+    }
+    void refresh();
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+      workflowRunning = false;
+    };
+  });
   onMount(() => {
     const bridge = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
     if (bridge?.metadata.currentWindow.label !== 'main') return;
@@ -151,7 +172,9 @@ export function watchAwake() {
   $effect(() => {
     if (!awake.status || awake.busy) return;
     const working =
-      Object.keys(chats.active).length > 0 || Object.values(chats.thinking).some(Boolean);
+      workflowRunning ||
+      Object.keys(chats.active).length > 0 ||
+      Object.values(chats.thinking).some(Boolean);
     const action = policy(
       awake.now,
       working,

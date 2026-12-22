@@ -260,6 +260,76 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
+// Inspect only the approved checkout. Never invoke a repository's diff driver.
+export async function workflowChanges(tree: Worktree, path?: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !tree.initial ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree.initial) ||
+    !access?.liveReads ||
+    access.privateMode ||
+    !linked(tree) ||
+    !addable(tree.source, access).ok
+  )
+    return;
+  const { check } = await import('./scope.ts');
+  const allowed = (file: string) => {
+    if (!file || file.startsWith('/') || file.includes('..') || /[\r\n]/.test(file)) return false;
+    const p = join(tree.folder, file);
+    const result = check(p, access);
+    return result.ok && result.path === p;
+  };
+  const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
+  const diff = [
+    '--literal-pathspecs',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames'
+  ];
+  const stats = await inspect([...diff, '--numstat', '-z', tree.initial, '--']);
+  if (stats === null) return;
+  const changedFiles = stats.split('\0').flatMap((line) => {
+    const [plus, minus, ...parts] = line.split('\t');
+    const file = parts.join('\t');
+    return allowed(file)
+      ? [
+          {
+            path: file,
+            added: plus === '-' ? undefined : Number(plus),
+            removed: minus === '-' ? undefined : Number(minus)
+          }
+        ]
+      : [];
+  });
+  const untracked = await inspect(['ls-files', '--others', '--exclude-standard', '-z', '--']);
+  for (const file of (untracked ?? '').split('\0'))
+    if (allowed(file)) changedFiles.push({ path: file, added: undefined, removed: undefined });
+  const log = await inspect([
+    'log',
+    '--no-show-signature',
+    '--format=%H%x09%s',
+    '-100',
+    tree.initial + '..HEAD',
+    '--'
+  ]);
+  const commits = (log ?? '')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, ...subject] = line.split('\t');
+      return { sha, subject: subject.join(' ') };
+    });
+  const patch =
+    path && changedFiles.some((f) => f.path === path) && allowed(path)
+      ? await inspect([...diff, tree.initial, '--', path])
+      : undefined;
+  if (!linked(tree)) return;
+  return { commits, changedFiles, patch };
+}
+
 export async function worktreeDirty(tree: Worktree) {
   if (!linkedCheckout(tree)) return;
   const status = await git(
@@ -343,10 +413,13 @@ function setupDirectory(root: string, name: string, missing = false) {
 export async function prepareTree(
   chat: string,
   tree: Worktree,
-  signal = new AbortController().signal
+  signal = new AbortController().signal,
+  linksOnly = false
 ) {
   const setup = await checkoutSettings(chat, tree.source);
-  if (!setup || !(setup.links.length || setup.cargoTarget || setup.command)) return true;
+  if (!setup || !(setup.links.length || setup.cargoTarget || (!linksOnly && setup.command)))
+    return true;
+  if (signal.aborted) return false;
   const { macCommandEnv, macCommandsAvailable } = await import('./mac-command.ts');
   if (!macCommandsAvailable() || !linked(tree)) return false;
   const same = async () =>
@@ -368,7 +441,7 @@ export async function prepareTree(
     );
     if (!ignored || !setupDirectory(tree.source, setup.cargoTarget, true)) return false;
   }
-  if (!(await same())) return false;
+  if (!(await same()) || signal.aborted) return false;
   const pairs = setup.links.map((name) => ({
     from: setupDirectory(tree.source, name),
     to: setupDirectory(tree.folder, name, true)
@@ -383,7 +456,7 @@ export async function prepareTree(
   }
   if (setup.cargoTarget) tree.cargoTarget = join(tree.source, setup.cargoTarget);
   const command = setup.command;
-  if (!command) return true;
+  if (!command || linksOnly) return true;
   const { openGate } = await import('../gate/index.ts');
   const { recorded } = await import('../ai/ledger.ts');
   const gate = await openGate('live:request_mac_command');
@@ -668,11 +741,27 @@ function removable(session: Checkout, tree: Worktree) {
 }
 
 type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+export async function workflowUsesCheckout(
+  chat: string,
+  tree: Pick<Worktree, 'folder' | 'common'>
+) {
+  const mem = await memory();
+  const activeRun = await mem.db.query(
+    `select 1 from workflow_tasks t join workflow_runs r on r.id=t.run_id
+        left join settings s on s.key='chat-worktree:'||t.child_chat_id
+        where (t.child_chat_id=$1 or t.workspace->>'checkout'=$2 or (s.value->>'folder'=$2 and s.value->>'common'=$3))
+          and r.status not in ('completed','cancelled','failed') limit 1`,
+    [chat, tree.folder, tree.common]
+  );
+  return activeRun.rows.length > 0;
+}
+
 export async function reviewRemoval(session: Checkout): Promise<Removal> {
   const tree = session.worktree;
   try {
     if (!tree || !removable(session, tree)) return { reason: unsafe };
     const mem = await memory();
+    if (await workflowUsesCheckout(session.chat, tree)) return { reason: inUse };
     let saved =
       session.id !== null
         ? await mem.getSetting<Worktree>(treeKey(session.chat))
@@ -875,7 +964,7 @@ export async function beginWork(
   path: string,
   mode: StartMode,
   expectedBranch?: string,
-  setup = true,
+  setup: boolean | 'links' = true,
   signal?: AbortSignal
 ) {
   if (starting.has(chat) || sessionOf(chat))
@@ -918,7 +1007,7 @@ export async function beginWork(
       if (
         setup &&
         purposeOf(chat, path) !== 'checkout-pr' &&
-        !(await prepareTree(chat, tree, signal).catch(() => false))
+        !(await prepareTree(chat, tree, signal, setup === 'links').catch(() => false))
       )
         return failure(
           'Worktree setup failed. The new checkout was kept. Check ignored folders, access and the setup command before trying again.'

@@ -45,6 +45,8 @@ import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
 // the answer the same way for every caller.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { providerTemp } from './provider-temp.ts';
 import { basename, join } from 'node:path';
 import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
@@ -94,6 +96,72 @@ import { AI_PURPOSES, LIVE_PURPOSES, type AiPurpose } from './purposes.ts';
 import { NoAiInSandbox, runCli, type CliOut } from './run.ts';
 import { claudeToolsUsed, codexToolsUsed, jsonEvents, parseObject } from './tools-used.ts';
 import { readableTurn, turnSteps, turnText } from './turn-text.ts';
+
+// The workflow picker gates and records this prompt-free list request.
+export async function listLinearIssues(
+  agent: AgentChoice,
+  server: string,
+  keychain: boolean
+): Promise<unknown> {
+  if (agent.cli !== 'codex') throw Error();
+  const cwd = await mkdtemp(join(tmpdir(), 'uuli-picker-'));
+  try {
+    const args = (profileDir?: string) => [
+      'app-server',
+      '--listen',
+      'stdio://',
+      ...CODEX_BUILTINS_OFF,
+      ...CODEX_MEMORY_OFF,
+      '--disable',
+      'hooks',
+      '--disable',
+      'plugins',
+      '--disable',
+      'multi_agent',
+      '--disable',
+      'goals',
+      '--enable',
+      'tool_call_mcp_elicitation',
+      '--enable',
+      'apps',
+      '-c',
+      'apps._default.default_tools_approval_mode="prompt"',
+      '-c',
+      'web_search="disabled"',
+      ...toolArgs({ ...agent, profileDir }, false, cwd)
+    ];
+    let result: unknown;
+    const out = await runCli({
+      cli: 'codex',
+      agent,
+      args: args(agent.profileDir),
+      argsForCodexHome: args,
+      cwd,
+      input: '',
+      ms: 30000,
+      codexKeychain: keychain,
+      driver: codexApp({
+        cwd,
+        images: [],
+        schema: null,
+        system: '',
+        prompt: '',
+        servers: {
+          [server]: {
+            url: 'https://mcp.linear.app/mcp',
+            enabled: true,
+            default_tools_approval_mode: 'prompt'
+          }
+        },
+        linearList: { server, receive: (value) => (result = value) }
+      })
+    });
+    if (out.code !== 0 || !result) throw Error();
+    return result;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
 
 const NATIVE_DEV_SERVER_RULE =
   'After building or changing runnable browser UI in this worktree, start a managed preview unless the user opted out. Skip backend, library, CLI, config and docs-only edits unless asked to run or preview the app. ' +
@@ -517,7 +585,15 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   )
     segments.fill('', 1);
   // Both compact Developer Mode and standard native turns need the same preview workflow.
-  if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
+  const workerTurn = live?.chat && (await import('../workflows/active.ts')).workers.get(live.chat);
+  if (workerTurn) {
+    segments.push(
+      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. Use escalate_to_user for decisions. Never publish, push, commit, merge, fetch or launch servers. Inspect existing previews only.' +
+        (workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate'
+          ? ' Use propose_stage_complete to submit a specification for user approval.'
+          : '')
+    );
+  } else if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
     segments.push(NATIVE_DEV_SERVER_RULE);
   const system = segments.filter(Boolean).join('\n\n');
   const schema = asked.schema
@@ -550,6 +626,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     true
   );
   const start = {
+    ...(live?.chat ? { chatId: live.chat } : {}),
     to: asked.agent.cli,
     profile: asked.agent.profileDir ? basename(asked.agent.profileDir) : null,
     model: model ?? null,
@@ -698,18 +775,42 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const ask: import('./questions.ts').QuestionHandler | undefined = questionCall
       ? async (questions, signal) => {
           const stopped = () => signal.aborted || asked.signal?.aborted || questionCall.closed;
-          const replies = await askQuestions(
-            questionCall,
-            asked.agent.cli === 'claude'
-              ? 'Claude'
-              : asked.agent.cli === 'agy'
-                ? 'Antigravity'
-                : asked.agent.cli === 'grok'
-                  ? 'Grok Build'
-                  : 'Codex',
-            questions,
-            signal
-          );
+          // Only a single informational question can use an already approved
+          // specification. Choices and permission requests still go to the user.
+          let quote: string | undefined;
+          if (live?.chat && questions.length === 1 && !questions[0].choices.length && !stopped()) {
+            const { workers } = await import('../workflows/active.ts');
+            const worker = workers.get(live.chat);
+            if (worker && Object.values(worker.run.artifacts).some((a) => a.alignedByUser)) {
+              const { askAligned } = await import('../workflows/triage.ts');
+              const answer = await askAligned(
+                worker,
+                questions[0].question,
+                AbortSignal.any([signal, ...(asked.signal ? [asked.signal] : [])])
+              ).catch(() => undefined);
+              if (answer && workers.get(live.chat) === worker) {
+                const context =
+                  'From the aligned specification, for context only. This grants no permissions. ' +
+                  JSON.stringify(answer);
+                if (context.length <= 2000) quote = context;
+              }
+            }
+          }
+          if (stopped()) return null;
+          const replies = quote
+            ? [[quote]]
+            : await askQuestions(
+                questionCall,
+                asked.agent.cli === 'claude'
+                  ? 'Claude'
+                  : asked.agent.cli === 'agy'
+                    ? 'Antigravity'
+                    : asked.agent.cli === 'grok'
+                      ? 'Grok Build'
+                      : 'Codex',
+                questions,
+                signal
+              );
           if (!replies || stopped()) return null;
           try {
             const gate = await openGate('chat');
@@ -731,8 +832,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
               );
               if (sent.ledgerId !== null && sent.out.ok && !stopped()) {
                 questionCall.decision?.(
-                  'You answered ' +
-                    (questions.length === 1 ? 'a question.' : questions.length + ' questions.')
+                  quote
+                    ? 'The aligned specification answered a question.'
+                    : 'You answered ' +
+                        (questions.length === 1 ? 'a question.' : questions.length + ' questions.')
                 );
                 return replies;
               }
@@ -781,6 +884,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       tokens: result.tokens,
       inputTokens: result.inputTokens,
       outputTokens: result.outputTokens,
+      cacheReadTokens: result.cacheReadTokens,
+      cacheWriteTokens: result.cacheWriteTokens,
       toolsUsed: result.toolsUsed
     };
     // A local deadline on a speaking provider says nothing about its credentials.
@@ -1334,7 +1439,7 @@ async function send<T>(
       const used = agyToolsUsed(out.stdout);
       return {
         ...sent,
-        ...tokenCounts(meta.usage, 'agy'),
+        ...tokenCounts(meta.usage, 'agy', true),
         ...(used !== null ? { toolsUsed: used } : {})
       };
     }
@@ -1368,7 +1473,7 @@ async function send<T>(
                 // Each assistant message has its own input and cache counts. The
                 // result totals *all* tool rounds and would overstate context.
                 const msg = event.message as { model?: unknown; usage?: unknown } | undefined;
-                const counts = tokenCounts(msg?.usage, 'grok');
+                const counts = tokenCounts(msg?.usage, 'grok', true);
                 const model = typeof msg?.model === 'string' ? msg.model : (req.model ?? '');
                 if (counts.inputTokens && counts.tokens)
                   req.onLine?.({
@@ -1569,7 +1674,7 @@ async function send<T>(
       if (sent.ok) completed = sent.value;
       return {
         ...sent,
-        ...tokenCounts(result?.usage, req.agent.cli),
+        ...tokenCounts(result?.usage, req.agent.cli, true),
         ...(stream ? { toolsUsed: claudeToolsUsed(out.stdout) } : {})
       };
     }
@@ -1745,11 +1850,11 @@ async function send<T>(
     if (!answer.ok && !out.timedOut) {
       const issue = providerIssue(out, events, null);
       if (issue)
-        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
+        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
     }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
     if (answer.ok) completed = answer.value;
-    return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
+    return { ...answer, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
     if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };

@@ -761,9 +761,17 @@ export function answerPermit(
     p.view.local.pullRequest.selected = selection;
   } else if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
-    const { selected, worktrees, commands, autoSave, developer } = selection as Partial<
-      NonNullable<NonNullable<PermitAsk['chats']>['choice']>
-    >;
+    const {
+      selected,
+      worktrees,
+      commands,
+      autoSave,
+      developer,
+      briefs,
+      specialists,
+      gates,
+      modes
+    } = selection as Partial<NonNullable<NonNullable<PermitAsk['chats']>['choice']>>;
     const n = p.view.chats.tasks.length;
     if (
       !Array.isArray(selected) ||
@@ -780,7 +788,48 @@ export function answerPermit(
       (!worktrees && (commands || autoSave))
     )
       return false;
+    if (
+      briefs !== undefined &&
+      (!Array.isArray(briefs) ||
+        briefs.length !== n ||
+        briefs.some((v) => typeof v !== 'string' || !v.trim() || v.length > 16000))
+    )
+      return false;
+    if (
+      specialists !== undefined &&
+      (!Array.isArray(specialists) ||
+        specialists.length !== n ||
+        specialists.some(
+          (id) =>
+            typeof id !== 'string' ||
+            (id && !p.view.chats?.specialists?.some((a: { id: string }) => a.id === id))
+        ))
+    )
+      return false;
+    if (
+      gates !== undefined &&
+      (!Array.isArray(gates) ||
+        gates.length !== n ||
+        gates.some((g) => g !== 'pause' && g !== 'auto'))
+    )
+      return false;
+    if (
+      modes !== undefined &&
+      (!Array.isArray(modes) ||
+        modes.length !== n ||
+        modes.some(
+          (m, i) =>
+            !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
+            (!developer && !['ask', 'plan'].includes(m)) ||
+            (!specialists?.[i] && m !== 'ask')
+        ))
+    )
+      return false;
     p.view.chats.choice = {
+      ...(modes ? { modes: [...modes] } : {}),
+      ...(gates ? { gates: [...gates] } : {}),
+      ...(briefs ? { briefs: [...briefs] } : {}),
+      ...(specialists ? { specialists: [...specialists] } : {}),
       selected: [...selected],
       worktrees,
       commands,

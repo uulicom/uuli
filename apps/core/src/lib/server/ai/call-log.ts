@@ -78,7 +78,8 @@ export interface Heard {
 // inside input_tokens. Claude reports cache writes and reads separately.
 export function tokenCounts(
   usage: unknown,
-  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama' | 'lmstudio'
+  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama' | 'lmstudio',
+  includeCache = false
 ): TokenCounts {
   if (!usage || typeof usage !== 'object') return { tokens: null };
   const u = usage as Record<string, unknown>;
@@ -90,6 +91,9 @@ export function tokenCounts(
     cli === 'codex' || cli === 'agy'
       ? 0
       : (count(u.cache_creation_input_tokens) ?? 0) + (count(u.cache_read_input_tokens) ?? 0);
+  const read =
+    count(u.cached_input_tokens) ?? count(u.cache_read_input_tokens) ?? count(u.cache_read_tokens);
+  const write = count(u.cache_creation_input_tokens) ?? count(u.cache_write_tokens);
   const known = (input ?? 0) + cache + (output ?? 0);
   const total = count(u.total_tokens);
   if (known > 2147483647) return { tokens: null };
@@ -98,6 +102,8 @@ export function tokenCounts(
       total === undefined && input === undefined && output === undefined && !cache
         ? null
         : Math.max(known, total ?? 0),
+    ...(!includeCache || read === undefined ? {} : { cacheReadTokens: read }),
+    ...(!includeCache || write === undefined ? {} : { cacheWriteTokens: write }),
     ...(input === undefined && !cache ? {} : { inputTokens: (input ?? 0) + cache }),
     ...(output === undefined ? {} : { outputTokens: output })
   };
