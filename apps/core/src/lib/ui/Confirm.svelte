@@ -14,7 +14,7 @@
     title,
     confirm,
     wide = false,
-    scrollBody = false,
+    contained = false,
     busy = false,
     danger = true,
     onconfirm,
@@ -26,7 +26,8 @@
     /** The danger button's words: "Delete 7 chats". */
     confirm: string;
     wide?: boolean;
-    scrollBody?: boolean;
+    /** Keep the header and actions fixed when a child owns the scroll area. */
+    contained?: boolean;
     busy?: boolean;
     danger?: boolean;
     onconfirm: () => void | Promise<void>;
@@ -87,8 +88,8 @@
     aria-labelledby="{uid}-title"
     aria-describedby={children ? `${uid}-body` : undefined}
     tabindex="-1"
-    class="bg-surface-card border-border-control shadow-3 relative flex w-full {scrollBody
-      ? 'max-h-full overflow-y-auto'
+    class="bg-surface-card border-border-control shadow-3 relative flex w-full {contained
+      ? 'max-h-full'
       : ''} {wide
       ? 'max-w-[32rem]'
       : 'max-w-[26rem]'} flex-col gap-3 rounded-16 border p-5 outline-none"
@@ -100,9 +101,7 @@
     {#if children}
       <div
         id="{uid}-body"
-        class="text-content-secondary text-body flex flex-col gap-2 {scrollBody
-          ? 'min-h-0 overflow-y-auto'
-          : ''}"
+        class="text-content-secondary text-body flex flex-col gap-2 {contained ? 'min-h-0' : ''}"
       >
         {@render children()}
       </div>

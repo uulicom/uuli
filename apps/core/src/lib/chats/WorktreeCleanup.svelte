@@ -48,7 +48,7 @@
 {#if review}
   <Confirm
     wide
-    scrollBody
+    contained
     title={review.action + ' ' + review.count + (review.count === 1 ? ' chat?' : ' chats?')}
     confirm={permanent
       ? review.action === 'Archive'
@@ -69,19 +69,27 @@
       {#if !review.trees.some((t) => t.orphan)}Git keeps branches and commits.{/if}
     </p>
     {#if available.length >= 2}
-      <fieldset class="mt-2 min-w-0 shrink-0" disabled={cleanup.busy}>
-        <legend class="text-content-primary text-small mb-1.5 font-semibold">
-          Set all {#if available.length < review.trees.length}<span
-              class="text-content-muted font-normal"
-            >
-              · {available.length} available
-            </span>{/if}
-        </legend>
-        {@render choices(all, setAllChoice)}
-      </fieldset>
+      <div
+        class="bg-accent-surface border-accent-line mt-1 shrink-0 rounded-12 border p-3 max-[430px]:p-2"
+      >
+        <fieldset class="min-w-0" disabled={cleanup.busy}>
+          <legend class="mb-2 w-full">
+            <span class="flex items-center gap-2">
+              <Icon name="layers" size={18} class="text-accent-label" />
+              <span class="text-accent-label font-semibold">Set all</span>
+              <span class="text-content-secondary text-small ms-auto">
+                {available.length === review.trees.length
+                  ? available.length + ' worktrees'
+                  : available.length + ' of ' + review.trees.length + ' available'}
+              </span>
+            </span>
+          </legend>
+          {@render choices(all, setAllChoice)}
+        </fieldset>
+      </div>
     {/if}
     <div
-      class="mt-1 max-h-[min(56vh,34rem)] min-h-24 overflow-y-auto overscroll-contain border-y border-border-subtle divide-y divide-border-subtle"
+      class="max-h-[min(56vh,34rem)] min-h-0 overflow-y-auto overscroll-contain border-b border-border-subtle divide-y divide-border-subtle"
     >
       {#each review.trees as tree (tree.name)}
         {@const title = chats.list.find((c) => c.id === tree.chat)?.title || 'New chat'}
