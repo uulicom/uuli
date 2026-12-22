@@ -19,6 +19,19 @@ type SelectableChat = {
 
 /** Expand a click or range only through worker links in this view. */
 export function familyIds(rows: SelectableChat[], roots: string[]) {
+  return descendants(rows, roots, true);
+}
+
+// A parent can leave the tree while its workers still have active chat records.
+export function archivedFamilies(rows: SelectableChat[]) {
+  return descendants(
+    rows,
+    rows.filter((row) => row.archived_at).map((row) => row.id),
+    false
+  );
+}
+
+function descendants(rows: SelectableChat[], roots: string[], sameArchive: boolean) {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const children = new Map<string, string[]>();
   for (const row of rows) {
@@ -27,7 +40,7 @@ export function familyIds(rows: SelectableChat[], roots: string[]) {
     if (
       !parent ||
       (parent.folder_id ?? null) !== (row.folder_id ?? null) ||
-      !!parent.archived_at !== !!row.archived_at
+      (sameArchive && !!parent.archived_at !== !!row.archived_at)
     )
       continue;
     const group = children.get(parent.id) ?? [];

@@ -7,7 +7,12 @@
     type Layout,
     type Order
   } from '#lib/chats/chat-order.ts';
-  import { familyIds, hasSeparateWorker, WORKER_MOVE } from '#lib/chats/chat-move.ts';
+  import {
+    archivedFamilies,
+    familyIds,
+    hasSeparateWorker,
+    WORKER_MOVE
+  } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
@@ -186,10 +191,12 @@
   const known = $derived(new Set(folders.list.map((f) => f.id)));
   // A new row still has count 0 until the first answer finishes. Keep it
   // reachable while sending, between the reply and list refresh, and for drafts.
+  const hiddenFamilies = $derived(archivedFamilies(chats.list));
   const current = $derived(
     chats.list.filter(
       (c) =>
         !c.archived_at &&
+        (q || !hiddenFamilies.has(c.id)) &&
         (hasChatActivity(chats, c) ||
           runsByParent(c.id).length ||
           runForChat(c.id) ||
