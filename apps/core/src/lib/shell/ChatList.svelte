@@ -80,27 +80,8 @@
    * the Archive sits at the end, closed, and the search field finds what is in it. Delete always
    * asks first and says exactly how many chats will go.
    */
-  let { hereMark }: { hereMark: Snippet } = $props();
-
-  const hasAgents = $derived(
-    chats.list.some((c) => !c.private && (c.agentId || c.context?.startsWith('agent:')))
-  );
-  let faces = $state.raw(new Map<string, SidebarFace>());
-  $effect(() => {
-    if (!hasAgents) return;
-    let revision = 0;
-    async function refresh() {
-      const request = ++revision;
-      const data = await get<SidebarFace[]>('/api/agents/faces').catch(() => null);
-      if (request === revision && data) faces = new Map(data.map((face) => [face.id, face]));
-    }
-    void refresh();
-    window.addEventListener('uuli:agents-changed', refresh);
-    return () => {
-      revision++;
-      window.removeEventListener('uuli:agents-changed', refresh);
-    };
-  });
+  let { hereMark, faces }: { hereMark: Snippet; faces: ReadonlyMap<string, SidebarFace> } =
+    $props();
 
   let now = $state(Date.now());
   const ticking = $derived(

@@ -44,7 +44,7 @@ export const PLACES: Place[] = [
     href: '/agents?tab=connections',
     label: 'Connections',
     group: 'you',
-    icon: 'key',
+    icon: 'plug',
     help: 'Connect apps and tools',
     words: [
       'mcp',

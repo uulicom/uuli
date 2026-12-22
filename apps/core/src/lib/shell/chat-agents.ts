@@ -3,6 +3,7 @@ import { starterIds } from '#lib/chats/team.ts';
 import type { ChatRow } from '#lib/chats/thread.ts';
 
 export type SidebarFace = Pick<AgentDefinition, 'id' | 'name' | 'icon'> & {
+  removed?: boolean;
   folderId?: string | null;
 };
 

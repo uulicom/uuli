@@ -31,7 +31,7 @@
     : ''}"
   style:inline-size={size + 'px'}
   style:block-size={size + 'px'}
-  style:font-size={Math.max(12, size * 0.34) + 'px'}
+  style:font-size={Math.max(10, size * 0.34) + 'px'}
 >
   {#if custom && broken !== agent.icon}
     {#key agent.icon}<img
