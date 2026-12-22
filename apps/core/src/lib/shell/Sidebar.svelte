@@ -8,6 +8,9 @@
   import { glideFrom, glideTo, settle } from '#lib/ui/motion.ts';
   import KeepAwake from './KeepAwake.svelte';
   import Breather from './Breather.svelte';
+  import { get } from '#lib/api.ts';
+  import AgentShortcut from './AgentShortcut.svelte';
+  import type { SidebarFace } from './chat-agents.ts';
   import ChatList from './ChatList.svelte';
   import {
     groupCount,
@@ -18,6 +21,23 @@
     type Place
   } from './places.ts';
 
+  let faces = $state.raw(new Map<string, SidebarFace>());
+  $effect(() => {
+    let revision = 0;
+    async function refresh() {
+      const request = ++revision;
+      const data = await get<SidebarFace[]>('/api/agents/faces?rail').catch(() => null);
+      if (request === revision && data) faces = new Map(data.map((face) => [face.id, face]));
+    }
+    void refresh();
+    window.addEventListener('uuli:agents-changed', refresh);
+    return () => {
+      revision++;
+      window.removeEventListener('uuli:agents-changed', refresh);
+    };
+  });
+
+  const portraits = $derived([...faces.values()].filter((face) => !face.removed));
   /** At phone width, whether the menu button has opened the sidebar over the page. */
   let { open = false }: { open?: boolean } = $props();
 
@@ -137,7 +157,9 @@
     aria-label={name + (notices[p.href] ? ' · ' + notices[p.href]?.count : '')}
     aria-current={here(p.href) ? 'page' : undefined}
   >
-    <Icon name={p.icon} size={19} stroke={1.85} />
+    {#if p.href === '/agents'}
+      <AgentShortcut agents={portraits} active={here(p.href)} />
+    {:else}<Icon name={p.icon} size={19} stroke={1.85} />{/if}
     {#if notices[p.href]}<span
         class="absolute -end-1 -top-1 grid rounded-full border-2 border-surface-window"
       >
@@ -250,7 +272,7 @@
     <div class="relative z-40"><KeepAwake /></div>
     {#each PLACES.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
-  <ChatList hereMark={here_mark} />
+  <ChatList {faces} hereMark={here_mark} />
 </aside>
 
 <style>

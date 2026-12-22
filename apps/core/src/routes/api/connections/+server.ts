@@ -21,7 +21,7 @@ export async function GET() {
       parent_id: string | null;
       mcp: FolderDefaults['mcp'];
     }>(
-      "select f.id,f.name,f.parent_id,s.value->'mcp' as mcp from chat_folders f left join settings s on s.key='folder-defaults:'||f.id order by f.name"
+      "select f.id,f.name,f.parent_id,f.position,f.created_at,s.value->'mcp' as mcp from chat_folders f left join settings s on s.key='folder-defaults:'||f.id order by f.position, f.created_at"
     )
   ).rows;
   return json(

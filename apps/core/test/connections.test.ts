@@ -1013,3 +1013,65 @@ test('discovery drops parameter prose before dropping constraints', () => {
   assert.deepEqual(result[0].inputSchema, { properties: { priority: { pattern } } });
   assert.ok(JSON.stringify(result).length <= 50000);
 });
+
+test('directory OAuth uses the service client only when supplied', async () => {
+  const { registeredClient, connectionClient, directoryMatch } =
+    await import('#lib/connections.ts');
+  for (const service of directory) {
+    assert.equal(registeredClient(service.kind), ['gmail', 'slack'].includes(service.kind));
+    assert.equal(directoryMatch(service), service);
+    assert.equal(
+      directoryMatch({
+        ...service,
+        config: { ...service.config, url: 'https://example.invalid/mcp' }
+      }),
+      undefined
+    );
+  }
+  assert.equal(connectionClient('', ''), undefined);
+  assert.throws(() => connectionClient('', token));
+  assert.deepEqual(connectionClient(' account ', token), {
+    client_id: 'account',
+    client_secret: token
+  });
+  assert.equal(JSON.stringify({ client: connectionClient('', '') }), '{}');
+});
+
+test('folder access keeps sibling position and creation order, including disconnected trees', async () => {
+  const { folderTree } = await import('#lib/connections.ts');
+  const { GET } = await import('../src/routes/api/connections/+server.ts');
+  const { db } = await memory();
+  await db.query(`insert into chat_folders(id,name,parent_id,position,created_at) values
+ ('tree-1','Zulu',null,2,'2026-01-01'),('tree-2','Alpha',null,2,'2026-01-02'),
+ ('tree-3','Last','tree-1',4,'2026-01-02'),('tree-4','Zoo','tree-1',2,'2026-01-03'),
+ ('tree-5','Child','tree-4',1,'2026-01-01')`);
+  try {
+    const rows = (await (await GET()).json()).folders as { id: string; parent_id: string | null }[];
+    const tree = folderTree(rows.filter((f) => f.id.startsWith('tree-')));
+    assert.deepEqual(
+      tree.map(({ folder, depth }) => [folder.id, depth]),
+      [
+        ['tree-1', 0],
+        ['tree-4', 1],
+        ['tree-5', 2],
+        ['tree-3', 1],
+        ['tree-2', 0]
+      ]
+    );
+  } finally {
+    await db.query("delete from chat_folders where id like 'tree-%'");
+  }
+  const odd = folderTree([
+    { id: 'c', parent_id: 'd' },
+    { id: 'd', parent_id: 'c' },
+    { id: 'orphan', parent_id: 'missing' }
+  ]);
+  assert.deepEqual(
+    odd.map((r) => [r.folder.id, r.depth]),
+    [
+      ['orphan', 0],
+      ['c', 0],
+      ['d', 1]
+    ]
+  );
+});

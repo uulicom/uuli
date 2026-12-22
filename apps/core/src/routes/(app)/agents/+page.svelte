@@ -16,7 +16,7 @@
     ['team', 'people', 'My agents'],
     ['workflows', 'flow', 'Workflows'],
     ['activity', 'activity', 'Activity'],
-    ['connections', 'key', 'Connections']
+    ['connections', 'plug', 'Connections']
   ] as const;
   const params = $derived(page.url.searchParams);
   const folder = $derived(params.get('folder') || '');
@@ -71,9 +71,9 @@
 <svelte:head><title>Agents · Uuli</title></svelte:head>
 <div class="flex h-full min-h-0 flex-col">
   <header
-    class="flex flex-wrap-reverse items-center justify-between gap-x-5 border-b border-border-subtle px-4 sm:px-8"
+    class="@container flex flex-wrap-reverse items-center justify-between gap-x-5 border-b border-border-subtle px-4 sm:px-8"
   >
-    <nav aria-label="Agents" class="flex items-stretch gap-4 overflow-auto sm:gap-7">
+    <nav aria-label="Agents" class="flex items-stretch gap-4 overflow-auto @lg:gap-7">
       {#each tabs as [value, icon, label]}
         <a
           href={agentsLink(folder, value)}
@@ -83,7 +83,7 @@
             ? 'border-accent text-accent-label'
             : 'border-transparent text-content-secondary'}"
         >
-          <span class="hidden sm:inline-flex"><Icon name={icon} /></span>{label}
+          <span class="hidden @lg:inline-flex"><Icon name={icon} /></span>{label}
           {#if value === 'activity' && waiting}<span
               class="rounded-full bg-accent-surface px-2 text-accent-label"
               title="Waiting for you"

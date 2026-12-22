@@ -37,7 +37,10 @@ export async function GET(event?: { url: URL }) {
     );
   }
   const { rows } = await db.query<SidebarFace>(
-    'select id, name, icon, folder_id as "folderId" from agents'
+    'select id, name, icon, folder_id as "folderId", deleted_at is not null as removed from agents order by name'
   );
-  return json([...starterFaces(), ...rows], { headers: { 'cache-control': 'no-store' } });
+  const faces = event?.url.searchParams.has('rail')
+    ? rows
+    : rows.map(({ id, name, icon, folderId }) => ({ id, name, icon, folderId }));
+  return json([...starterFaces(), ...faces], { headers: { 'cache-control': 'no-store' } });
 }

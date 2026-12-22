@@ -276,3 +276,44 @@ export function connectionSummary(
     agentBrief: true as const
   };
 }
+
+// Only an exact directory destination may use the short review. Imported
+// drafts still need a full review, even if their service name looks familiar.
+export function directoryMatch(d: Draft) {
+  const config = d.config;
+  if (!('url' in config)) return;
+  return directory.find(
+    (p) => p.kind === d.kind && p.config.url === config.url && p.config.auth === config.auth
+  );
+}
+export function registeredClient(kind: string) {
+  return kind === 'gmail' || kind === 'slack';
+}
+export function connectionClient(id: string, secret: string) {
+  if (!id.trim() && !secret) return;
+  if (!id.trim()) throw Error('Missing client ID');
+  return { client_id: id.trim(), client_secret: secret || undefined };
+}
+
+// Input follows the sidebar's sibling order. Keep every row reachable even
+// after an interrupted move leaves an orphan or cycle.
+export function folderTree<T extends { id: string; parent_id: string | null }>(folders: T[]) {
+  const ids = new Set(folders.map((f) => f.id));
+  const children = new Map<string | null, T[]>();
+  for (const f of folders) {
+    const key = f.parent_id && ids.has(f.parent_id) ? f.parent_id : null;
+    if (!children.has(key)) children.set(key, []);
+    children.get(key)!.push(f);
+  }
+  const seen = new Set<string>();
+  const rows: { folder: T; depth: number }[] = [];
+  function visit(folder: T, depth: number) {
+    if (seen.has(folder.id)) return;
+    seen.add(folder.id);
+    rows.push({ folder, depth });
+    for (const child of children.get(folder.id) ?? []) visit(child, depth + 1);
+  }
+  for (const root of children.get(null) ?? []) visit(root, 0);
+  for (const f of folders) visit(f, 0);
+  return rows;
+}

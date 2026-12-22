@@ -3,6 +3,10 @@
   import { get, send, Refused } from '../api.ts';
   import {
     directory,
+    folderTree,
+    directoryMatch,
+    registeredClient,
+    connectionClient,
     slugFor,
     importServer,
     serverNames,
@@ -47,6 +51,25 @@
     args = $state(''),
     names = $state(''),
     env = $state('');
+  const tree = $derived(folderTree(data.folders));
+  let preset = $state(false);
+  let copied = $state('');
+  let signIn = $state<HTMLAnchorElement>();
+  async function copyRedirect() {
+    if (!data.redirectUrl) return;
+    try {
+      await navigator.clipboard.writeText(data.redirectUrl);
+      copied = 'Copied';
+    } catch {
+      copied = 'Select the URL to copy it';
+    }
+  }
+  function reconnectAccount(a: Account) {
+    const match = directoryMatch(a);
+    if (match?.config.auth === 'oauth' && !registeredClient(a.kind))
+      void act('auth', { id: a.id, values: {} });
+    else edit(a, a.id);
+  }
   const field = 'field min-w-0 w-full px-3 py-2 text-body font-normal';
   const icons = new Map<string, IconName>([
     ['linear', 'list'],
@@ -121,6 +144,8 @@
   function edit(d: Draft & { slug?: string }, id = '', values: Record<string, string> = {}) {
     const { kind, label, description, config } = d;
     review = { kind, label, description, config: $state.snapshot(config) };
+    preset = directory.some((item) => item === d) || (!!id && !!directoryMatch(d));
+    copied = '';
     assisted = false;
     reconnect = id;
     slug = id && d.slug ? d.slug : slugFor(label);
@@ -134,6 +159,8 @@
     problem = link = '';
   }
   function reset() {
+    reconnect = '';
+    preset = false;
     review = undefined;
     adding = false;
     choices = [];
@@ -153,13 +180,17 @@
       if (action === 'create') filter = '';
       active = result.id;
       link = result.link ?? '';
+      if (link) {
+        await tick();
+        signIn?.focus();
+      }
     } catch (cause) {
       const status = cause instanceof Refused ? cause.status : 0;
       problem =
         status === 403
           ? 'Open Uuli for Mac or daily Dev to manage connections.'
           : status === 409
-            ? 'Another account uses that slug. Choose a different slug.'
+            ? 'That name is taken. Change the account name or its slug in Advanced settings.'
             : status === 502
               ? 'The connection test failed. Check the server and sign-in details, then try again.'
               : status === 400
@@ -206,14 +237,22 @@
     try {
       if ('command' in review.config) review.config.args = JSON.parse(args);
       const values = Object.fromEntries(keys(review.config).map((k) => [k, secrets[k]]));
-      const client =
-        'auth' in review.config && review.config.auth === 'oauth' && (clientId || clientSecret)
-          ? { client_id: clientId, client_secret: clientSecret || undefined }
-          : undefined;
-      if (client && !clientId.trim()) {
+      const oauth = 'auth' in review.config && review.config.auth === 'oauth';
+      if (oauth && clientSecret && !clientId.trim()) {
         problem = 'Enter the client ID that goes with this secret.';
         return;
       }
+      if (
+        oauth &&
+        preset &&
+        !reconnect &&
+        registeredClient(review.kind) &&
+        (!clientId.trim() || !clientSecret)
+      ) {
+        problem = 'Enter the client ID and secret from your app settings.';
+        return;
+      }
+      const client = oauth ? connectionClient(clientId, clientSecret) : undefined;
       void (reconnect
         ? act('auth', { id: reconnect, values, client })
         : act('create', { account: { ...review, slug, client, secrets: values } }));
@@ -249,10 +288,15 @@
   </span>
 {/snippet}
 
-{#snippet binding(a: Account, f: Folder)}
+{#snippet binding(a: Account, f: Folder, depth = 0)}
   {@const name = folder ? a.label : f.name}
   {@const inherited = accessOptions.find((o) => o.value === f.resolved?.[a.id])?.label ?? 'Off'}
-  <div class="row flex flex-wrap items-center justify-between gap-2 p-2 text-body">
+  {@const enabled = inherited !== 'Off'}
+  <div
+    class="row flex flex-wrap items-center justify-between gap-2 p-2 text-body"
+    style:margin-inline-start={depth ? Math.min(depth, 5) * 1.15 + 'rem' : undefined}
+    class:branch={depth > 0}
+  >
     <span class="min-w-0 flex-1 basis-32">
       {#if folder}
         <span class="flex flex-wrap items-center gap-2">
@@ -260,7 +304,17 @@
           {@render status(a)}
         </span>
         <span class="copyable block text-small text-content-secondary">{a.slug}</span>
-      {:else}{name}{/if}
+      {:else}<span
+          class="flex items-center gap-2 {enabled ? 'text-accent-label' : 'text-content-secondary'}"
+        >
+          <Icon name="folder" size={16} /><span
+            class="{depth ? 'font-medium' : 'font-semibold'} {enabled
+              ? 'text-content-primary'
+              : ''}"
+          >
+            {name}
+          </span>
+        </span>{/if}
     </span>
     <Dropdown
       size="sm"
@@ -358,136 +412,178 @@
     {/each}
   {:else}
     {#if adding}
-      <section class="card grid gap-4 p-4">
-        <div class="flex flex-wrap gap-2 text-small">
-          <Button
-            aria-pressed={!custom && !review}
-            class={!custom && !review ? 'bg-accent-surface text-accent-label' : ''}
-            variant="quiet"
-            size="sm"
-            onclick={() => {
-              reset();
-              adding = true;
-            }}
-          >
-            Directory
-          </Button><Button
-            aria-pressed={custom && !review}
-            class={custom && !review ? 'bg-accent-surface text-accent-label' : ''}
-            variant="quiet"
-            size="sm"
-            onclick={() => {
-              reset();
-              adding = custom = true;
-            }}
-          >
-            Custom MCP or JSON
-          </Button>
-        </div>
+      <section class="card grid gap-4 p-5 {preset && review ? 'mx-auto max-w-[38rem]' : ''}">
+        {#if !review}<div class="flex flex-wrap gap-2 text-small">
+            <Button
+              aria-pressed={!custom && !review}
+              class={!custom && !review ? 'bg-accent-surface text-accent-label' : ''}
+              variant="quiet"
+              size="sm"
+              onclick={() => {
+                reset();
+                adding = true;
+              }}
+            >
+              Directory
+            </Button><Button
+              aria-pressed={custom && !review}
+              class={custom && !review ? 'bg-accent-surface text-accent-label' : ''}
+              variant="quiet"
+              size="sm"
+              onclick={() => {
+                reset();
+                adding = custom = true;
+              }}
+            >
+              Custom MCP or JSON
+            </Button>
+          </div>{/if}
         {#if review}
           {@const c = review.config}
-          <p>
-            Check the publisher and destination before connecting.
-            {#if assisted}AI suggestions may be unofficial.{/if}
-            {#if c.docsUrl}<a
-                class="text-accent-label"
-                href={c.docsUrl}
+          {@const known = preset && directoryMatch(review)}
+          {@const registered = registeredClient(review.kind)}
+          {@const oauth = 'auth' in c && c.auth === 'oauth'}
+          {#if known}
+            <div class="flex flex-wrap items-center gap-3">
+              <span
+                class="grid size-11 place-items-center rounded-12 bg-accent-surface text-accent-label"
+              >
+                <Icon name={icons.get(review.kind) ?? 'app'} size={23} />
+              </span>
+              <div class="min-w-0 flex-1">
+                <h3 class="text-heading font-semibold">{serviceName(review.kind)}</h3>
+                <p class="text-small text-content-secondary">{review.description}</p>
+              </div>
+              <a
+                class="inline-flex items-center gap-1 text-small text-accent-label hover:underline"
+                href={known.config.docsUrl}
                 target="_blank"
                 rel="noreferrer"
               >
-                Check documentation · {new URL(c.docsUrl).hostname}
-              </a>{/if}
-          </p>
-          <fieldset disabled={!!reconnect} class="grid min-w-0 gap-3 @lg:grid-cols-2">
-            <label class="grid gap-1 text-small font-medium">
-              Account label<input
-                class={field}
-                bind:value={review.label}
-                oninput={(e) => (slug = slugFor(e.currentTarget.value))}
-              />
-            </label>
-            <label class="grid gap-1 text-small font-medium">
-              Slug<input class={field} bind:value={slug} />
-            </label>
-            <label class="grid gap-1 text-small font-medium">
-              Service kind<input class={field} bind:value={review.kind} />
-            </label>
-            <label class="grid gap-1 text-small font-medium">
-              Description<input class={field} bind:value={review.description} />
-            </label>
-            {#if 'url' in c}
+                Publisher docs <Icon name="external" size={14} />
+              </a>
+            </div>
+          {:else}
+            <p>
+              Check the publisher and destination before connecting.
+              {#if assisted}AI suggestions may be unofficial.{/if}
+              {#if c.docsUrl}<a
+                  class="text-accent-label"
+                  href={c.docsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Check documentation · {new URL(c.docsUrl).hostname}
+                </a>{/if}
+            </p>
+          {/if}
+          <label class="grid gap-1 text-small font-medium">
+            Account name<input
+              disabled={!!reconnect}
+              class={field}
+              bind:value={review.label}
+              oninput={(e) => (slug = slugFor(e.currentTarget.value))}
+            />
+          </label>
+          {#snippet technical(item: Draft)}
+            <fieldset disabled={!!reconnect} class="grid min-w-0 gap-3 @lg:grid-cols-2">
               <label class="grid gap-1 text-small font-medium">
-                Remote HTTPS URL<input class={field} bind:value={c.url} />
+                Slug<input class={field} bind:value={slug} />
               </label>
-              <div class="grid gap-1 text-small font-medium">
-                Authentication
-                <Dropdown
-                  label="Authentication"
-                  disabled={!!reconnect}
-                  bind:value={c.auth}
-                  options={authOptions}
-                />
-              </div>
-              {#if c.auth === 'headers'}<label class="grid gap-1 text-small font-medium">
-                  Header names, comma separated<input
+              <label class="grid gap-1 text-small font-medium">
+                Service kind<input class={field} bind:value={item.kind} />
+              </label>
+              <label class="grid gap-1 text-small font-medium">
+                Description<input class={field} bind:value={item.description} />
+              </label>
+              {#if 'url' in c}
+                <label class="grid gap-1 text-small font-medium">
+                  Remote HTTPS URL<input class={field} bind:value={c.url} />
+                </label>
+                <div class="grid gap-1 text-small font-medium">
+                  Authentication
+                  <Dropdown
+                    label="Authentication"
+                    disabled={!!reconnect}
+                    bind:value={c.auth}
+                    options={authOptions}
+                  />
+                </div>
+                {#if c.auth === 'headers'}<label class="grid gap-1 text-small font-medium">
+                    Header names, comma separated<input
+                      class={field}
+                      bind:value={names}
+                      oninput={(e) => (c.headerNames = split(e.currentTarget.value))}
+                    />
+                  </label>{/if}
+              {:else}
+                <p class="@lg:col-span-2">
+                  Local commands run as you with Mac and network access. They can install software.
+                  Only use a publisher you trust. Keep secrets out of arguments.
+                </p>
+                <label class="grid gap-1 text-small font-medium">
+                  Command<input class={field} bind:value={c.command} />
+                </label>
+                <label class="grid gap-1 text-small font-medium">
+                  Arguments as JSON<input class={field} bind:value={args} />
+                </label>
+                <label class="grid gap-1 text-small font-medium">
+                  Environment names<input
+                    class={field}
+                    bind:value={env}
+                    oninput={(e) => (c.envKeys = split(e.currentTarget.value))}
+                  />
+                </label>
+                <label class="grid gap-1 text-small font-medium">
+                  Secret names<input
                     class={field}
                     bind:value={names}
-                    oninput={(e) => (c.headerNames = split(e.currentTarget.value))}
+                    oninput={(e) => (c.secretEnvKeys = split(e.currentTarget.value))}
                   />
-                </label>{/if}
-            {:else}
-              <p class="@lg:col-span-2">
-                Local commands run as you with Mac and network access. They can install software.
-                Only use a publisher you trust. Keep secrets out of arguments.
+                </label>
+              {/if}
+            </fieldset>
+          {/snippet}
+          {#snippet credentials()}
+            <div class="grid gap-3 rounded-12 bg-surface-inset p-4 text-small">
+              <p>
+                {#if reconnect}Leave both fields blank to reuse your saved client.
+                {:else if review?.kind === 'gmail'}In Google Cloud Console, open Google Auth
+                  Platform, then Clients. Create a Web application client.
+                {:else if review?.kind === 'slack'}Open Basic Information in your Slack app and find
+                  App Credentials.
+                {:else}Only enter credentials if your service requires a registered OAuth client.{/if}
+                Credentials are stored in Keychain.
               </p>
-              <label class="grid gap-1 text-small font-medium">
-                Command<input class={field} bind:value={c.command} />
+              {#if data.redirectUrl}
+                <div>Register this redirect URL</div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <code class="copyable min-w-0 flex-1 break-all">{data.redirectUrl}</code><Button
+                    variant="secondary"
+                    size="sm"
+                    onclick={copyRedirect}
+                  >
+                    <Icon name="copy" size={14} />{copied || 'Copy URL'}
+                  </Button>
+                </div>
+              {/if}
+              <label class="grid gap-1 font-medium">
+                OAuth client ID<input class={field} autocomplete="off" bind:value={clientId} />
               </label>
-              <label class="grid gap-1 text-small font-medium">
-                Arguments as JSON<input class={field} bind:value={args} />
-              </label>
-              <label class="grid gap-1 text-small font-medium">
-                Environment names<input
+              <label class="grid gap-1 font-medium">
+                Client secret{registered ? '' : ' (if issued)'}<input
                   class={field}
-                  bind:value={env}
-                  oninput={(e) => (c.envKeys = split(e.currentTarget.value))}
+                  type="password"
+                  autocomplete="off"
+                  bind:value={clientSecret}
                 />
               </label>
-              <label class="grid gap-1 text-small font-medium">
-                Secret names<input
-                  class={field}
-                  bind:value={names}
-                  oninput={(e) => (c.secretEnvKeys = split(e.currentTarget.value))}
-                />
-              </label>
-            {/if}
-          </fieldset>
-          {#if 'auth' in c && c.auth === 'oauth'}
-            <p>
-              {#if reconnect}Leave both fields blank to reuse your saved client.
-              {:else if review.kind === 'gmail'}Create an OAuth client in Google Cloud Console under
-                Google Auth Platform, Clients. Choose Web application.
-              {:else if review.kind === 'slack'}Find the client ID and secret in your Slack app’s
-                Basic Information under App Credentials.
-              {:else}If the service requires a registered client, get its credentials from the
-                service’s developer settings. Otherwise leave both fields blank.{/if}
-              Register this redirect URL <code class="break-all">{data.redirectUrl}</code>. Uuli
-              saves credentials in Keychain.
-            </p>
-            <label class="grid gap-1 text-small font-medium">
-              OAuth client ID<input class={field} autocomplete="off" bind:value={clientId} />
-            </label>
-            <label class="grid gap-1 text-small font-medium">
-              Client secret (if issued)<input
-                class={field}
-                type="password"
-                autocomplete="off"
-                bind:value={clientSecret}
-              />
-            </label>
-          {/if}
+            </div>
+          {/snippet}
+          {#if !preset}{@render technical(review)}{/if}
+          {#if oauth && (!preset || registered)}{@render credentials()}{/if}
           {#each keys(c) as k}<label class="grid gap-1 text-small font-medium">
-              {k} · Keychain<input
+              {known && review.kind === 'github' ? 'Personal access token' : k} · Keychain<input
                 class={field}
                 type="password"
                 autocomplete="off"
@@ -498,7 +594,38 @@
               Get credentials from the service’s developer settings. Use only the permissions you
               need.
             </p>{/if}
-          <Button disabled={busy} onclick={connect}>Connect &amp; test</Button>
+          {#if preset && (!reconnect || (oauth && !registered))}
+            <details class="open:space-y-3">
+              <summary>
+                <Icon name="settings" size={16} />{reconnect && oauth && !registered
+                  ? 'Custom OAuth client'
+                  : 'Advanced settings'}<Icon name="chevron-right" size={15} />
+              </summary>
+              {#if !reconnect}{@render technical(review)}{/if}
+              {#if oauth && !registered}{@render credentials()}{/if}
+            </details>
+          {/if}
+          {#if known && oauth}<p class="text-small text-content-secondary">
+              Sign in through your browser. Folder access stays {reconnect
+                ? 'unchanged'
+                : 'off until you choose which folders to allow'}.
+            </p>{/if}
+          <div class="flex flex-wrap items-center gap-2">
+            <Button disabled={busy} onclick={connect}>
+              {known
+                ? (reconnect ? 'Reconnect ' : 'Connect ') + serviceName(review.kind)
+                : 'Connect & test'}
+            </Button>
+            {#if !reconnect}<Button
+                variant="quiet"
+                onclick={() => {
+                  reset();
+                  adding = true;
+                }}
+              >
+                Back to directory
+              </Button>{/if}
+          </div>
         {:else if custom}
           <Button
             variant="secondary"
@@ -586,14 +713,27 @@
         {/if}
       </section>
     {:else}
-      {#if link}<a
-          class="block rounded-10 bg-accent-surface p-3 font-medium text-accent-label hover:underline"
-          href={link}
-          target="_blank"
-          rel="noreferrer"
+      {#if link}
+        <div
+          class="flex flex-wrap items-center gap-3 rounded-12 border border-accent-line bg-accent-surface p-4"
         >
-          Continue sign-in at {new URL(link).hostname} ↗
-        </a>{/if}
+          <div class="min-w-0 flex-1 basis-56" role="status">
+            <strong>Finish signing in at {new URL(link).hostname}</strong>
+            <p class="text-small text-content-secondary">
+              Return here when you’re done. Uuli refreshes automatically.
+            </p>
+          </div>
+          <a
+            bind:this={signIn}
+            class="inline-flex items-center gap-2 rounded-10 bg-action-primary px-4 py-2 font-semibold text-action-primary-label"
+            href={link}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Continue sign-in in browser <Icon name="external" size={15} />
+          </a>
+        </div>
+      {/if}
       {#if loaded && !data.accounts.length}
         <div class="card grid justify-items-center gap-2 px-4 py-9 text-center">
           <Icon name="app" size={28} />
@@ -652,7 +792,7 @@
                       variant="secondary"
                       size="sm"
                       disabled={busy}
-                      onclick={() => edit(a, a.id)}
+                      onclick={() => reconnectAccount(a)}
                     >
                       {a.status === 'needs_auth' ? 'Sign in again' : 'Reconnect'}
                     </Button>
@@ -685,7 +825,11 @@
                   </p>
                   {#if !data.folders.length}<p>
                       Create a chat folder to enable this account.
-                    </p>{/if}{#each data.folders as f}{@render binding(a, f)}{/each}
+                    </p>{/if}{#each tree as row (row.folder.id)}{@render binding(
+                      a,
+                      row.folder,
+                      row.depth
+                    )}{/each}
                 </details>
                 <details class="open:space-y-2">
                   <summary>
@@ -747,10 +891,20 @@
                       variant="secondary"
                       size="sm"
                       disabled={busy}
-                      onclick={() => edit(a, a.id)}
+                      onclick={() => reconnectAccount(a)}
                     >
                       Reconnect
                     </Button>
+                    {#if directoryMatch(a)?.config.auth === 'oauth' && !registeredClient(a.kind)}
+                      <Button
+                        variant="quiet"
+                        size="sm"
+                        disabled={busy}
+                        onclick={() => edit(a, a.id)}
+                      >
+                        Custom OAuth client
+                      </Button>
+                    {/if}
                     <Button
                       variant="secondary"
                       size="sm"
@@ -820,6 +974,10 @@
 {/if}
 
 <style>
+  .branch {
+    border-inline-start: 1px solid var(--color-border-subtle);
+    padding-inline-start: 1rem;
+  }
   summary {
     display: grid;
     grid-template-columns: 1rem auto 1fr 1rem;
@@ -840,11 +998,11 @@
   details[open] > summary {
     background: var(--color-surface-card-hover);
   }
-  summary :global(svg:last-child) {
+  summary > :global(svg:last-child) {
     grid-column: 4;
     grid-row: 1;
   }
-  details[open] > summary :global(svg:last-child) {
+  details[open] > summary > :global(svg:last-child) {
     transform: rotate(90deg);
   }
   details[open] {
