@@ -156,21 +156,24 @@
 {#each tasks as task (task.token)}
   {@const failed =
     task.exit && task.exit !== 'Stopped' && !task.exit.startsWith('Server exited with code 0.')}
-  <div data-development-row class="mt-1 text-caption text-content-secondary" class:failure={failed}>
-    <div class="flex flex-wrap items-center gap-1.5">
-      <Icon name="server" size={14} class={failed ? 'text-status-danger-label' : ''} />
-      <span class="min-w-0 flex-1 basis-36 break-words">
-        <strong>{serviceLabel(task) || 'Development server'}</strong> · {task.exit || 'Starting…'}
-      </span>
-      <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
-        Logs
-      </button>
-      <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
-        {task.exit ? 'Dismiss' : 'Stop'}
-      </button>
+  {#if failed}
+    <StartupLog {task} disabled={!!busy} dismiss={() => end(task)} inspect={() => inspect(task)} />
+  {:else}
+    <div data-development-row class="mt-1 text-caption text-content-secondary">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <Icon name="server" size={14} />
+        <span class="min-w-0 flex-1 basis-36 break-words">
+          <strong>{serviceLabel(task) || 'Development server'}</strong> · {task.exit || 'Starting…'}
+        </span>
+        <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
+          Logs
+        </button>
+        <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
+          {task.exit ? 'Dismiss' : 'Stop'}
+        </button>
+      </div>
     </div>
-    {#if failed}<StartupLog {task} />{/if}
-  </div>
+  {/if}
 {/each}
 {#each notices as n (n.token)}
   <div
@@ -373,12 +376,3 @@
     {/if}
   </div>
 {/if}
-
-<style>
-  .failure {
-    background: var(--color-status-danger-surface);
-    border-radius: var(--radius-8);
-    padding-block: 0.5rem;
-    padding-inline: 0.75rem;
-  }
-</style>
