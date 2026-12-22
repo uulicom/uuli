@@ -1,5 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { offerChatDraft } from '#lib/unfinished.svelte.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
   import { pullLabels, type PullStatus } from './pull-status.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -115,6 +119,9 @@
   type Details = {
     profiles: { id: string; label: string }[];
     pull?: PullStatus;
+    linked: boolean;
+    availableChild?: string;
+    previews: { name: string; url: string }[];
     stages: import('@uuli/contract').StageDefinition[];
     folder?: string;
     version: number;
@@ -319,6 +326,36 @@
           !t.private
       )
   );
+  function canDraft(t: Ticket, data: Details) {
+    return (
+      !page.url.pathname.startsWith('/pill') &&
+      !staleReview &&
+      t.runstate === 'waiting_gate' &&
+      t.status === 'completed' &&
+      t.idx === data.stages.length - 1 &&
+      data.stages[t.idx]?.role === 'verify' &&
+      t.child !== t.parent &&
+      data.availableChild === t.child &&
+      !data.linked &&
+      !data.pull &&
+      !data.receipt?.pullRequest
+    );
+  }
+
+  async function draftDelivery() {
+    if (busy || !selected || !details || !canDraft(selected, details)) return;
+    const child = selected.child;
+    const added = offerChatDraft(
+      child,
+      'Review this worktree. For UI changes, prepare and start a managed preview. ' +
+        'Then commit the reviewed changes and open a draft PR through the existing review flow. ' +
+        'Ask for approval before starting, committing or publishing. Never auto-approve or merge.'
+    );
+    dialog?.close();
+    await goto('/chats/' + encodeURIComponent(child));
+    if (!added) toast('The composer was left unchanged. No request was added.');
+  }
+
   const waiting = $derived(runs.filter((t) => lane(t) === 'Needs me').length);
   const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
   $effect(() => {
@@ -732,9 +769,24 @@
               </details>
             {/if}
           {/if}
-          {#each details.receipt?.previewUrls ?? [] as preview}
+          {#if canDraft(selected, details)}
+            <div class="grid justify-items-start gap-1">
+              <Button variant="secondary" disabled={busy} onclick={draftDelivery}>
+                Draft preview and PR request
+              </Button>
+              <p class="text-small">Opens Verify chat for review. Nothing is sent.</p>
+            </div>
+          {:else if details.linked && !details.pull && !details.receipt?.pullRequest}
+            <p>PR linked. Check its status in the worker chat.</p>
+          {/if}
+          {#each details.previews as preview}
             <a class="text-content-link" href={preview.url} target="_blank" rel="noreferrer">
-              Open preview · {preview.name}
+              Preview ready · {preview.name}
+            </a>
+          {/each}
+          {#each (details.receipt?.previewUrls ?? []).filter((p) => !details?.previews.some((live) => live.url === p.url)) as preview}
+            <a class="text-content-link" href={preview.url} target="_blank" rel="noreferrer">
+              Preview at verification · {preview.name}
             </a>
           {/each}
           {#if details.receipt?.pullRequest}
