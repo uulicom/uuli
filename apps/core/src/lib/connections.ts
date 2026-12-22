@@ -217,3 +217,24 @@ export function importServer(raw: string, selected?: string) {
     })
   };
 }
+
+export function connectionSummary(
+  connections: Array<Pick<Account, 'slug' | 'label' | 'description'> & { access: 'read' | 'write' }>
+) {
+  return {
+    who: 'Connected apps',
+    theirs: connections
+      .map(
+        (a) =>
+          a.slug +
+          ' (' +
+          a.label +
+          ', ' +
+          (a.access === 'write' ? 'read & write' : 'read only') +
+          '): ' +
+          a.description
+      )
+      .join('\n'),
+    agentBrief: true as const
+  };
+}

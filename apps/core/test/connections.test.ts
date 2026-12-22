@@ -5,7 +5,7 @@ import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '#lib/server/live/turn.ts';
 useThrowawayHome('connections', { scan: true });
 const { memory } = await import('@uuli/memory');
-const { draft, keys, directory, effective, importServer, serverNames } =
+const { draft, keys, connectionSummary, directory, effective, importServer, serverNames } =
   await import('#lib/connections.ts');
 const { add, accounts, vault, remove, environment } =
   await import('#lib/server/connections/store.ts');
@@ -179,6 +179,11 @@ test('isolated accounts and inherited grants reach only authorized provider turn
     assert.ok(!JSON.stringify(await accounts(a)).includes(token));
     for (const cli of ['claude', 'codex', 'ollama', 'lmstudio', 'agy', 'grok'] as const) {
       const scope = await resolveConnections('one', cli, 'ask');
+      const part = connectionSummary(scope);
+      assert.equal(part.who, 'Connected apps');
+      assert.match(part.theirs, /personal .*Tickets/);
+      assert.ok(!('yours' in part));
+      assert.ok(!part.theirs.includes('work'));
       assert.deepEqual(
         scope.map((x) => [x.slug, x.access]),
         [['personal', 'write']]

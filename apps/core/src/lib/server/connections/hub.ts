@@ -138,7 +138,6 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
     const db = (await memory()).db;
     const start = Date.now();
     let ok = false;
-    let connected = false;
     try {
       if (!call) await stop(id);
       clearTimeout(clients.get(id)?.timer);
@@ -158,7 +157,6 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
           call?.signal.throwIfAborted();
           if (data.expires && data.expires < Date.now() + 60000) await stop(id);
           const client = clients.get(id)?.client ?? (await connect(a, data, !call, callback));
-          connected = true;
           if (call) {
             call.signal.throwIfAborted();
             if (!(await call.allowed())) throw new Denied();
@@ -182,6 +180,12 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
             cursor = page.nextCursor;
             if (tools.length > 1000 || (cursor && !page.tools.length)) throw Error();
           } while (cursor);
+          if (
+            tools.some(
+              (t) => !t.name.trim() || t.name.length > 256 || /[\u0000-\u001f\u007f]/.test(t.name)
+            )
+          )
+            throw Error();
           if (new Set(tools.map((t) => t.name)).size !== tools.length) throw Error();
           const cache = classify(tools, a.tools).map(
             ({ name, access, accessOverride, description, inputSchema }) => ({
@@ -211,7 +215,7 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
       if (!(e instanceof SignIn && e.link)) await stop(id);
       const auth =
         e instanceof SignIn || [401, 403].includes(Number((e as { code?: number })?.code));
-      if (call && connected && !auth) throw new ToolFailure();
+      if (call && !auth) throw new ToolFailure();
       if (!call?.signal.aborted)
         await db.query(
           'update mcp_connections set status=$2,last_error=$3,updated_at=now() where id=$1',
