@@ -50,6 +50,8 @@ async function until(check: () => boolean) {
 }
 async function settled(parent: string) {
   const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { queueIdle } = await import('../src/lib/server/workflows/runtime.ts');
+  await until(queueIdle);
   await until(() => ![...workers.values()].some((w) => w.run.parent_chat_id === parent));
   const result = await (
     await memory()
@@ -349,9 +351,10 @@ test(
     });
     assert.match((await handoffRoster(id))!, /Byte \(builtin-builder, build\)/);
     let calls = 0;
+    const { workflowUsage } = await import('../src/lib/server/ai/ledger.ts');
     useCliRunner(
       fakeCli(() => {
-        calls++;
+        if (workflowUsage.getStore()?.taskId) calls++;
         return { text: 'Ready.' };
       }).runner
     );
@@ -554,11 +557,147 @@ test(
         }
       );
       await t.test(
+        'mode changes cover queued and running builders and keep the reviewed checkout',
+        async () => {
+          const { launchParallel } = await import('../src/lib/server/workflows/parallel.ts');
+          const { launchRevision } = await import('../src/lib/server/workflows/library.ts');
+          const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
+          const { catalog } = await import('../src/lib/server/chat-models.ts');
+          const { drain, queueIdle } = await import('../src/lib/server/workflows/runtime.ts');
+          const { modeScope } = await import('../src/lib/server/live/mode.ts');
+          const { forMode, recheckSession, setNativeWork, watchGrant } =
+            await import('../src/lib/server/live/session.ts');
+          const { POST } = await import('../src/routes/api/agents/+server.ts');
+          const { POST: changeChat } = await import('../src/routes/api/chat-models/+server.ts');
+          const request = <T>(body: unknown) =>
+            ({
+              request: new Request('http://localhost/api/agents', {
+                method: 'POST',
+                body: JSON.stringify(body)
+              })
+            }) as T;
+          const { profiles } = await catalog();
+          const agents = starterAgents([{ profileId: profile, cli: 'codex', mode: 'plan' }], 'now');
+          const revision = launchRevision([], agents, {
+            'builtin-builder': 'Keep the existing tree labels.'
+          });
+          const saved = await mem.getSetting<Record<string, unknown>>(folderKey(folder));
+          const hold = Promise.withResolvers<void>();
+          const restarted = Promise.withResolvers<void>();
+          const active: string[] = [];
+          useCliRunner(
+            fakeCli(async () => {
+              const usage = workflowUsage.getStore();
+              if (usage?.taskId) {
+                active.push(usage.chatId!);
+                if (active.length === 1) await hold.promise;
+                else if (usage.chatId === active[0]) await restarted.promise;
+              }
+              return { text: 'Ready.' };
+            }).runner
+          );
+          try {
+            await mem.setSetting(folderKey(folder), { ...saved, maxConcurrentWorkers: 1 });
+            const { batch } = await launchParallel(
+              {
+                folder,
+                project,
+                revision,
+                tasks: ['Irrigation', 'Labels'].map((goal) => ({
+                  goal,
+                  agentId: 'builtin-builder',
+                  workspace: 'new_worktree',
+                  mode: 'ask'
+                }))
+              },
+              agents,
+              profiles
+            );
+            const update = (mode: string, extra = {}) =>
+              POST(request({ action: 'set_mode', batchId: batch, mode, ...extra }));
+            await assert.rejects(update('other'), { status: 400 });
+            await assert.rejects(update('auto', { runId: 'conflict' }), { status: 400 });
+            await mem.setSetting(folderKey(folder), { ...saved, developer: undefined });
+            await assert.rejects(update('auto'), { status: 409 });
+            await mem.setSetting(folderKey(folder), { ...saved, maxConcurrentWorkers: 1 });
+            await drain();
+            await until(() => active.length === 1);
+            const chat = active[0];
+            const snapshot = forMode(sessionOf(chat), 'ask', profile)!;
+            const reviewed = await modeScope(chat);
+            const pick = (mode: string, scope: unknown) =>
+              changeChat(request({ chat, choice: { profile, mode }, reviewed: scope }));
+            await assert.rejects(pick('auto', { ...reviewed, session: 'unrelated' }), {
+              status: 409
+            });
+            await pick('edits', reviewed);
+            assert.equal(recheckSession(chat, snapshot)?.fileSaving, 'auto');
+            assert.ok(!recheckSession(chat, snapshot)?.commandsFine);
+            assert.equal((await (await update('auto')).json()).count, 2);
+            const targets = await mem.db.query<{
+              run: string;
+              mode: string;
+              stored: string;
+              status: string;
+            }>(
+              `select r.id as run, t.status, t.target->>'mode' as mode, r.stages->0->'workers'->0->'target'->>'mode' as stored
+            from workflow_tasks t join workflow_runs r on r.id=t.run_id where r.batch_id=$1 order by t.status`,
+              [batch]
+            );
+            assert.deepEqual(
+              targets.rows.map((r) => r.status),
+              ['queued', 'running']
+            );
+            assert.ok(targets.rows.every((r) => r.stored === 'auto' && r.mode === 'auto'));
+            assert.ok(recheckSession(chat, snapshot)?.commandsFine);
+            assert.equal(sessionOf(chat)?.id, snapshot.id);
+            await pick('ask', reviewed);
+            assert.ok(!recheckSession(chat, snapshot)?.commandsFine);
+            assert.equal(sessionOf(chat)?.preset, undefined);
+            const runId = targets.rows[1].run;
+            await POST(request({ action: 'set_mode', runId, mode: 'auto', restart: true }));
+            hold.resolve();
+            await until(() => active.filter((id) => id === chat).length === 2);
+            const resumed = sessionOf(chat)!;
+            assert.equal(resumed.id, snapshot.id);
+            assert.equal(resumed.worktree?.folder, snapshot.worktree?.folder);
+            assert.equal(resumed.preset?.mode, 'auto');
+            assert.ok(setNativeWork(resumed, { root: 'fixture', connections: [] }));
+            let revoked = false;
+            const release = watchGrant(
+              chat,
+              () => !!sessionOf(chat)?.preset?.native,
+              () => (revoked = true)
+            );
+            try {
+              await POST(request({ action: 'set_mode', runId, mode: 'ask' }));
+              assert.equal(revoked, true);
+              assert.equal(sessionOf(chat)?.preset, undefined);
+            } finally {
+              release();
+            }
+            restarted.resolve();
+            await until(queueIdle);
+            assert.equal(active.length, 3);
+            assert.equal(sessionOf(active.find((id) => id !== chat)!)?.preset?.mode, 'auto');
+            const stopped = await mem.db.query<{ status: string }>(
+              'select status from workflow_runs where id=$1',
+              [runId]
+            );
+            assert.equal(stopped.rows[0].status, 'interrupted');
+          } finally {
+            hold.resolve();
+            restarted.resolve();
+            await mem.setSetting(folderKey(folder), saved);
+          }
+        }
+      );
+      await t.test(
         'direct launch validates named agents and shares only the selected checkouts',
         async () => {
           useCliRunner(
             fakeCli(() => {
-              calls++;
+              if (workflowUsage.getStore()?.taskId) calls++;
               return { text: 'Ready.' };
             }).runner
           );

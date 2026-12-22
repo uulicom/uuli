@@ -1,4 +1,6 @@
 import { agentInstructions } from '../../chats/agent-personality.ts';
+import { approvedProject } from './modes.ts';
+import { faster } from '../../chats/models.ts';
 import { handoffStages } from '../../chats/handoff-plan.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { selection, reviewedTicket } from './sources.ts';
@@ -330,13 +332,18 @@ const handoff = z.object({
   revision: z.string(),
   title: z.string().trim().min(1).max(3000),
   tasks: z
-    .array(z.object({ agentId: key, goal: z.string().trim().min(1).max(3000) }))
+    .array(
+      z.object({
+        agentId: key,
+        goal: z.string().trim().min(1).max(3000),
+        mode: z.enum(['ask', 'plan', 'edits', 'approve', 'auto']).optional()
+      })
+    )
     .min(1)
     .max(20)
 });
 
-// Keep an ad hoc plan attached to its chat. Only the server chooses workspace,
-// worker modes and the final pause. Saving a reusable definition is independent.
+// Keep launch choices out of saved workflows. The server picks the workspace and final pause.
 export async function launchHandoff(input: unknown, agents: AgentDefinition[], profiles: string[]) {
   const checked = handoff.safeParse(input);
   if (!checked.success) error(400);
@@ -357,6 +364,12 @@ export async function launchHandoff(input: unknown, agents: AgentDefinition[], p
       project,
       revision,
       workflowId: 'chat-plan',
+      controls: stages.map(({ id, gate, interaction, role }, i) => ({
+        id,
+        gate,
+        interaction,
+        mode: tasks[i].mode ?? (role === 'build' || role === 'verify' ? 'ask' : 'plan')
+      })),
       items: [{ title, start: 0 }],
       agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId ?? '' }))
     },
@@ -473,7 +486,10 @@ export async function launchBatch(
       for (const [i, step] of snapshot.entries()) {
         step.project = project;
         if (pin) step.pull = pin;
-        if (controls) for (const worker of step.workers) worker.target.mode = controls[i].mode;
+        if (controls) {
+          if (plan && faster(controls[i].mode)) await approvedProject(tx, folder, step, access);
+          for (const worker of step.workers) worker.target.mode = controls[i].mode;
+        }
       }
       if (pin) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: pin.sha };
       else {

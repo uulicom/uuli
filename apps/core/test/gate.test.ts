@@ -133,7 +133,10 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       kind: 'decision',
       summary: 'Spacing',
       detail: 'Choose a distance',
-      options: [{ label: 'Three rows' }]
+      options: [
+        { label: 'Three rows', description: 'Compact spacing' },
+        { label: 'Five rows', description: 'More space' }
+      ]
     });
     for (let i = 0; i < 100 && !permitAsks().some((a) => a.chat === child); i++)
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -168,13 +171,23 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       }),
       /Only the user/
     );
+    assert.match(
+      await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked' }),
+      /exact question/
+    );
+    const guidance = 'Should I add a sample entry?';
+    assert.match(
+      await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked', guidance }),
+      /pause for user input/
+    );
+    assert.equal(worker.report?.guidance, guidance);
     assert.equal(worker.proposal?.artifactContent, 'A small design');
     assert.equal(worker.proposal?.builds?.[1].wave, 2);
     assert.deepEqual(worker.proposal?.builds?.[1].scopePaths, ['src/ui']);
     assert.deepEqual(worker.run.artifacts, {});
     assert.match(
       await invoke('report_handoff', { summary: 'Done', outcome: 'completed' }),
-      /Result received/
+      /Result received.*user alignment/
     );
     assert.equal(worker.report?.summary, 'Done');
     workers.delete(child);

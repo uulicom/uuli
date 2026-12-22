@@ -122,6 +122,10 @@ mock.module('../src/lib/server/chats.ts', {
     }
   }
 });
+const ai = await import('../src/lib/server/ai/call.ts');
+mock.module('../src/lib/server/ai/call.ts', {
+  exports: { ...ai, callAi: async () => ({ ok: true, value: 'Summary fixture' }) }
+});
 const { launchBatch } = await import('../src/lib/server/workflows/library.ts');
 const { drain, queueIdle } = await import('../src/lib/server/workflows/runtime.ts');
 async function until(ok: () => Promise<boolean>) {
@@ -157,6 +161,49 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
       (await mem.db.query("select id from workflow_tasks where status='queued'")).rows.length,
       3
     );
+    const { GET, POST } = await import('../src/routes/api/agents/+server.ts');
+    const sidebar = async () => {
+      const data = await (
+        await GET({ url: new URL('http://localhost/api/agents?sidebar') } as Parameters<
+          typeof GET
+        >[0])
+      ).json();
+      return data.runs as import('../src/lib/chats/sidebar-runs.ts').SidebarRun[];
+    };
+    const setLimit = (limit: number, folderId?: string) =>
+      POST({
+        request: new Request('http://localhost/api/agents', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'worker-limit', limit, folderId })
+        })
+      } as Parameters<typeof POST>[0]);
+    const initial = await sidebar();
+    assert.equal(initial.length, 5);
+    assert.equal(initial.filter((r) => !r.child).length, 3);
+    for (const run of initial.filter((r) => !r.child))
+      assert.deepEqual(run.waitReason, {
+        kind: 'concurrency_folder',
+        active: 2,
+        limit: 2,
+        folderId: 'orchard'
+      });
+    await assert.rejects(setLimit(17));
+    await assert.rejects(setLimit(0, 'orchard'));
+    await setLimit(5, 'orchard');
+    assert.deepEqual(await mem.getSetting('folder-defaults:orchard'), {
+      project: '~/Orchard',
+      maxConcurrentWorkers: 5
+    });
+    await until(async () => calls.length === 3);
+    const waiting = (await sidebar()).filter((r) => !r.child);
+    assert.equal(waiting.length, 2);
+    for (const run of waiting)
+      assert.deepEqual(run.waitReason, { kind: 'concurrency_global', active: 3, limit: 3 });
+    await setLimit(5);
+    await until(async () => calls.length === 5);
+    assert.ok((await sidebar()).every((r) => r.child && r.status === 'running' && !r.waitReason));
+    await setLimit(3);
+    await setLimit(2, 'orchard');
   } finally {
     queue.resolve();
   }
@@ -175,6 +222,10 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
   }
   await until(async () => queueIdle());
   assert.equal(calls.length, 15);
+  assert.equal(
+    (await mem.db.query("select id from chat_messages where text='Summary fixture'")).rows.length,
+    5
+  );
   const previews = await mem.db.query<{ urls: { url: string }[] }>(
     "select receipt->'previewUrls' as urls from workflow_tasks where run_id=$1 and stage_id='review'",
     [builds[0].run]
@@ -632,7 +683,10 @@ test('a reviewed wave plan waits for sign-off, resolves fresh bases, and isolate
     assert.match(groups[0].summary, /3 parallel branches/);
     const waiting = cards.filter((c: { wave: number }) => c.wave === 2);
     assert.equal(waiting.length, 2);
-    for (const c of waiting) assert.equal(ticketLabel(c), 'Queued (waiting for Wave 1)');
+    for (const c of waiting) {
+      assert.equal(ticketLabel(c), 'Queued (waiting for Wave 1)');
+      assert.deepEqual(c.waitReason, { kind: 'wave', waitingWave: 1 });
+    }
     const tasks = await mem.db.query<{ brief: string }>(
       "select brief from workflow_tasks where run_id='initiative' and stage_id<>'pm'"
     );

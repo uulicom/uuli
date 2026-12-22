@@ -121,6 +121,10 @@
       if (defaults && active && next?.override) active.saved = next.override;
       else {
         data.choice = switchProfile || useFolder ? (result.choice ?? null) : next;
+        if (disabled && reviewed)
+          toast(
+            'Mode updated. Existing prompts still need a response. Native tools use the new mode next turn.'
+          );
         window.dispatchEvent(new Event('uuli-download-access'));
       }
     } catch {
@@ -248,7 +252,8 @@
         {#key (chat ?? 'home') + profile.id}
           <ModePicker
             {chat}
-            locked={locked || disabled}
+            {locked}
+            active={disabled}
             {style}
             value={choice?.mode ?? 'ask'}
             provider={AI_NAME[profile.cli] + ' · ' + profile.label}
@@ -277,7 +282,9 @@
       <span class="text-status-danger-label text-small">Choose an available profile.</span>
     {/if}
     {#if disabled && chat}
-      <span class="text-caption text-content-muted">AI choices apply to the next message.</span>
+      <span class="text-caption text-content-muted">
+        Profile and model changes apply to the next message.
+      </span>
     {/if}
     {#if changed}
       <button

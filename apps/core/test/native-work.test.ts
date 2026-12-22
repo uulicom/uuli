@@ -923,6 +923,14 @@ test('a trusted project can start in Plan, ask for review, then resume the same 
     if (through) assert.match(thread.prompt, /guidance changed/);
     thread.accept(uuid);
     await thread.finish();
+    if (mode === 'ask') {
+      assert.ok(setPreset(chat, session.id, profile, 'auto'));
+      assert.ok(native.current(), 'the original review process keeps its flags');
+      assert.equal(native.reviewMode, 'ask');
+    } else if (mode === 'auto') {
+      assert.ok(setPreset(chat, session.id, ''));
+      assert.equal(native.current(), false, 'a running native Auto grant ends on downgrade');
+    }
     through = mode;
   }
   assert.equal(reused, 2);

@@ -489,6 +489,7 @@ export async function saveDefaults(
       error(409);
     if (
       !defaults.choice &&
+      !defaults.maxConcurrentWorkers &&
       !defaults.project &&
       defaults.isolated === undefined &&
       defaults.connectors === undefined &&

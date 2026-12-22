@@ -10,6 +10,7 @@
     value,
     chat,
     locked,
+    active = false,
     style,
     provider,
     onchange
@@ -17,6 +18,7 @@
     value: ChatMode;
     chat?: string;
     locked: boolean;
+    active?: boolean;
     style: string;
     provider: string;
     onchange: (value: ChatMode, scope?: ModeScope) => void;
@@ -36,7 +38,7 @@
   };
   async function select(mode: ChatMode) {
     if (locked || loading || mode === value) return;
-    if (!faster(mode)) return onchange(mode);
+    if (!faster(mode) && !active) return onchange(mode);
     loading = true;
     try {
       const scope = chat
@@ -136,25 +138,41 @@
           next.scope.project ??
           'Choose a checkout when work starts'}
       </p>
-      <p>
-        Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if next.mode !== 'edits'}{' '}
-          Sandboxed commands can also change files.{/if}
-      </p>
-      {#if next.mode === 'auto'}
-        {#if next.scope.project}<p>
-            {next.scope.direct
-              ? 'Your AI can work directly in this project. Changes affect the files you use.'
-              : 'Uuli can start a new isolated worktree for this project.'}
-          </p>{/if}
+      {#if active && value === 'auto' && next.mode !== 'auto'}
         <p>
-          Allow public page reads in this chat. Sites receive full addresses. Allow package and Git
-          downloads when enabled.
-          {#if platform.macDesktop}When you ask, Uuli can check out a PR, run its code in the
-            sandbox and open the preview in your browser without asking again. The page can make
-            network requests. Uuli can publish commits and merge when green on explicit request.{/if}
+          Switching away from Auto will pause an active native turn so it stops acting without
+          asking.
         </p>
       {/if}
-      <p>Switch back to Ask me to remove these shortcuts.</p>
+      {#if faster(next.mode)}
+        <p>
+          Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if next.mode !== 'edits'}{' '}
+            Sandboxed commands can also change files.{/if}
+        </p>
+        {#if next.mode === 'auto'}
+          {#if next.scope.project}<p>
+              {next.scope.direct
+                ? 'Your AI can work directly in this project. Changes affect the files you use.'
+                : 'Uuli can start a new isolated worktree for this project.'}
+            </p>{/if}
+          <p>
+            Allow public page reads in this chat. Sites receive full addresses. Allow package and
+            Git downloads when enabled.
+            {#if platform.macDesktop}When you ask, Uuli can check out a PR, run its code in the
+              sandbox and open the preview in your browser without asking again. The page can make
+              network requests. Uuli can publish commits and merge when green on explicit request.{/if}
+          </p>
+        {/if}
+        <p>Switch back to Ask me to remove these shortcuts.</p>
+      {:else}
+        <p>{detail[next.mode]} Mode shortcuts end now. Manual approvals stay in place.</p>
+      {/if}
+      {#if active}
+        <p>
+          Uuli checks the new permissions on the next tool call. Existing requests still need a
+          response. Native tools use the new mode on the next turn.
+        </p>
+      {/if}
     </div>
   </Confirm>
 {/if}

@@ -388,3 +388,21 @@ export async function noteCard(chat: string, line: string, kind: Notice, index =
     toast('Your choice took effect, but Uuli couldn’t record it in chat.');
   }
 }
+
+let seenSummaries: Set<string> | undefined;
+export function showSummaries(rows: { id: string; parent: string }[]) {
+  const seen = seenSummaries;
+  seenSummaries = new Set(rows.map((r) => r.id));
+  if (!seen) return;
+  const fresh = rows.filter(
+    (r) => !seen.has(r.id) && !chats.lines[r.parent]?.some((l) => l.id === r.id)
+  );
+  if (!fresh.length) return;
+  for (const parent of new Set(fresh.map((r) => r.parent))) {
+    // The HUD needs the latest line to distinguish a finished answer from a pending request.
+    if (chats.open !== parent) chats.unread[parent] = true;
+    void refresh(chats, parent);
+  }
+  if (fresh.some((r) => r.parent !== chats.open)) toast('Your team posted a run summary.');
+  void loadChats().catch(() => {});
+}

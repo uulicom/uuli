@@ -1,6 +1,8 @@
 import { error, json } from '@sveltejs/kit';
 import { record } from '#lib/server/diagnostics.ts';
 import { memory } from '@uuli/memory';
+import { setRunMode } from '#lib/server/workflows/modes.ts';
+import { workers } from '#lib/server/workflows/active.ts';
 import { catalog, chatChoiceKey, checkedChoice, defaultsKey } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
 import { APPLY_DEFAULTS } from '#lib/server/folder-defaults.ts';
@@ -55,14 +57,40 @@ export async function POST({ request }) {
       let target = choice === null ? null : await checkedChoice(choice);
       if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) error(404);
       const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
-      // A model pick is for future sends. Keep the running turn's grant and
-      // account intact. Mode changes and new permissions still wait for idle.
+      // A profile pick is for future sends. Only an explicit mode change
+      // reviewed for this session can affect the running turn.
       const switching =
         typeof switchProfile === 'string' && (!target || target.profile === switchProfile);
-      if (
+      const liveMode = waiting(chat).thinking && !switching && target?.mode !== old?.mode;
+      if (liveMode) {
+        if (
+          !target?.mode ||
+          target.profile !== (old?.profile ?? (await catalog()).primary) ||
+          !reviewed
+        )
+          error(409);
+        const now = await modeScope(chat);
+        if (
+          reviewed.session !== now.session ||
+          reviewed.project !== now.project ||
+          reviewed.direct !== now.direct ||
+          reviewed.downloads !== now.downloads
+        )
+          error(409);
+        const worker = workers.get(chat);
+        if (worker) {
+          await setRunMode(
+            { runId: worker.run.id, mode: target.mode },
+            { task: worker.task.id, session: now.session, profile: target.profile }
+          );
+          record('chat.modelChoice', { scope, outcome: 'saved' });
+          return json({ ok: true });
+        }
+      } else if (
         waiting(chat).thinking &&
         !switching &&
-        (target?.mode !== old?.mode || (target?.profile !== old?.profile && !!old?.mode))
+        target?.profile !== old?.profile &&
+        old?.mode
       )
         error(409);
       if (useFolder !== undefined) {
@@ -119,7 +147,7 @@ export async function POST({ request }) {
           reviewed.project !== now.project ||
           reviewed.direct !== now.direct ||
           reviewed.downloads !== now.downloads ||
-          waiting(chat).thinking
+          (waiting(chat).thinking && !liveMode)
         )
           error(409);
         if (target.mode === 'auto' && now.project) target.autoProject = now.project;
@@ -128,7 +156,7 @@ export async function POST({ request }) {
           !setPreset(chat, now.session, target.profile, target.mode, now.downloads)
         )
           error(409);
-      } else if (!folder && change && !waiting(chat).thinking) {
+      } else if (!folder && change && (liveMode || !waiting(chat).thinking)) {
         const s = sessionOf(chat);
         if (s?.preset) setPreset(chat, s.id, '');
       }

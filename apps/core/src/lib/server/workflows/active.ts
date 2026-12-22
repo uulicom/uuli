@@ -1,6 +1,9 @@
 import type { HandoffReceipt } from '@uuli/contract';
 import type { Task, Run } from './engine.ts';
 export interface Worker {
+  turnSession?: string;
+  restartSession?: string;
+  modeChange?: 'pause' | 'restart';
   blocked?: string;
   checks?: HandoffReceipt['checks'];
   controller?: AbortController;

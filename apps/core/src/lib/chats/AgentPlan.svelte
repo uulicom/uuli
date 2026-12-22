@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { reviewedMode, reworkNotes } from './workflow-ui.ts';
+  import { modes, supportsAuto, faster } from './models.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
@@ -7,7 +10,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { startChat } from './store.svelte.ts';
-  import { handoffStages, type Assignment } from './handoff-plan.ts';
+  import { handoffStages } from './handoff-plan.ts';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { roleLabel, agentChoice, agentsLink, type TeamLibrary } from './team.ts';
@@ -33,6 +36,7 @@
   const find = (id: string) => library.agents.find((a) => a.id === id)!;
   const assignment = (a: AgentDefinition) => ({
     agentId: a.id,
+    mode: reviewedMode([a.target.mode], !!library.canElevate && supportsAuto(a.target.cli)),
     goal:
       (
         {
@@ -43,7 +47,7 @@
         } as Record<string, string>
       )[a.role] ?? 'Apply your expertise to the plan.'
   });
-  let tasks = $state<Assignment[]>(untrack(() => selected.map(assignment)));
+  let tasks = $state<ReturnType<typeof assignment>[]>(untrack(() => selected.map(assignment)));
   let title = $state(untrack(() => brief));
   let saving = $state(false);
   let name = $state('');
@@ -105,6 +109,7 @@
           title,
           tasks
         });
+        void refreshRuns();
       }
       done();
       if (project) await goto(agentsLink(folder, 'activity'));
@@ -139,14 +144,19 @@
               <strong class="wrap-anywhere">{a.name} · {roleLabel(a)}</strong>
               <span class="text-small text-content-secondary">
                 {AI_NAME[a.target.cli]} · {library.profiles.find((p) => p.id === a.target.profileId)
-                  ?.label || 'Unavailable'} · {project
-                  ? a.role === 'build' || a.role === 'verify'
-                    ? 'Ask me'
-                    : 'Plan'
-                  : a.target.mode === 'plan'
-                    ? 'Plan'
-                    : 'Ask me'}
+                  ?.label || 'Unavailable'}{#if !project}
+                  · {a.target.mode === 'plan' ? 'Plan' : 'Ask me'}{/if}
               </span>
+              {#if project && supportsAuto(a.target.cli)}
+                <Dropdown
+                  label={'Mode for ' + a.name}
+                  options={modes.filter((m) => library.canElevate || !faster(m.value))}
+                  bind:value={t.mode}
+                  disabled={busy}
+                />
+              {:else if project}
+                <span class="text-small text-content-secondary">Provider defaults</span>
+              {/if}
             </div>
             <textarea
               class="field mt-1.5 w-full resize-y px-3 py-2 text-small"
@@ -168,6 +178,17 @@
         </li>
       {/each}
     </ol>
+    {#if project}
+      {#each reworkNotes(handoffStages(tasks, library.agents)) as note}
+        <p class="text-small text-content-secondary">{note}</p>
+      {/each}
+      {#if tasks.some((t) => faster(t.mode))}
+        <p class="text-small text-content-secondary">
+          These steps use Developer Mode. Auto can let your provider edit files and run commands
+          without asking.
+        </p>
+      {/if}
+    {/if}
     {#if project && tasks.length < 20 && !saved && !busy}
       <Dropdown
         label="Next agent"

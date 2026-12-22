@@ -7,6 +7,8 @@
     type Layout,
     type Order
   } from '#lib/chats/chat-order.ts';
+  import RunStack from './RunStack.svelte';
+  import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
@@ -91,7 +93,9 @@
   });
 
   let now = $state(Date.now());
-  const ticking = $derived(Object.keys(chats.thinking).length > 0);
+  const ticking = $derived(
+    Object.keys(chats.thinking).length > 0 || sidebar.runs.some((r) => r.finished === undefined)
+  );
   $effect(() => {
     if (!ticking) return;
     now = Date.now();
@@ -185,6 +189,7 @@
       (c) =>
         !c.archived_at &&
         (hasChatActivity(chats, c) ||
+          runsByParent(c.id).length ||
           unfinished('chat:' + c.id).entry ||
           page.url.pathname === `/chats/${c.id}`)
     )
@@ -204,32 +209,28 @@
           chats.lines[id],
           chats.active[id]?.review,
           chats.active[id]?.blocked,
-          pulls.rows[id]?.state
+          pulls.rows[id]?.state,
+          runForChat(id)?.child === id ? runForChat(id) : undefined
         )
       ])
     );
   });
   // Publish on change and when the pill starts after the dashboard.
   import { workflowReviews } from '#lib/chats/store.svelte.ts';
+  const workerIds = $derived(
+    chats.list
+      .filter((c) => c.context?.startsWith('handoff:'))
+      .map((c) => c.id)
+      .join(',')
+  );
   $effect(() => {
-    let stale = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refreshWorkflows() {
-      try {
-        const data = await get<string[]>('/api/agents?waiting');
-        if (!stale && JSON.stringify(workflowReviews.parents) !== JSON.stringify(data))
-          workflowReviews.parents = data;
-      } catch {
-        if (!stale) workflowReviews.parents = [];
-      }
-      if (!stale) timer = setTimeout(refreshWorkflows, 4000);
-    }
-    void refreshWorkflows();
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
+    void workerIds;
+    return watchRuns(page.params.id ?? '');
   });
+  const pendingWorkers = $derived(new Set(permits.asks.map((a) => a.chat)));
+  const selectedRun = $derived(
+    runForChat(page.params.id ?? '')?.id ?? page.url.searchParams.get('run')
+  );
   const hudRows = $derived.by(() => {
     const pending = new Set(permits.asks.map((a) => a.chat));
     return current.flatMap(({ id, title }) => {
@@ -1287,15 +1288,33 @@
       <li>{@render nameField('Name the new folder')}</li>
     {/if}
     {#snippet nested(c: ChatRow, rows: ChatRow[])}
-      {@const children = rows.filter((r) => r.context === 'handoff:' + c.id)}
+      {@const runs = selecting ? [] : runsByParent(c.id)}
+      {@const children = rows.filter(
+        (r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id))
+      )}
       {@render row(c)}
-      {#if children.length && !q && !filter}
-        <details class="ms-4 border-s border-border-subtle ps-2">
+      {#if (runs.length || children.length) && !q && !filter}
+        <details
+          open={selecting || runs.length > 0}
+          class="ms-4 border-s border-border-subtle ps-2"
+        >
           <summary class="cursor-pointer text-caption text-content-secondary">
-            {children.length}
-            {children.length === 1 ? 'worker' : 'workers'}
+            {#if runs.length}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{/if}
+            {#if children.length}{runs.length ? ' · ' : ''}{children.length}
+              {children.length === 1 ? 'worker' : 'workers'}{/if}
           </summary>
           <ul>
+            {#each runs as run (run.id)}
+              <li>
+                <RunStack
+                  {run}
+                  {now}
+                  selected={selectedRun === run.id}
+                  pending={!!run.child &&
+                    (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
+                />
+              </li>
+            {/each}
             {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
           </ul>
         </details>

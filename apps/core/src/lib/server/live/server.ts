@@ -805,10 +805,20 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
     server.registerTool(
       'report_handoff',
       {
-        description: 'Report the result of this stage. Include checks and all blocking findings.',
+        description:
+          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, ask one specific question in guidance. Name the decision, what you tried and what you recommend.',
         inputSchema: {
           summary,
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
+          guidance: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .describe(
+              'The exact question the user can answer from a small notification without opening this chat.'
+            )
+            .optional(),
           checks: z
             .array(z.object({ name: summary, passed: z.boolean(), detail: summary.optional() }))
             .max(100)
@@ -842,14 +852,31 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             ...report,
             findings: report.findings?.map((f) => ({ ...f, raisedBy: [worker.task.agent_id] }))
           };
-          return said('Result received. Finish the turn to record it.');
+          if ((report.outcome === 'blocked' || report.outcome === 'failed') && !report.guidance)
+            return said(
+              'This stage will pause for the user. Report again with guidance asking the exact question they need to answer. Put the reason and your recommendation in summary.'
+            );
+          const { memory } = await import('@uuli/memory');
+          const { handoffPreview } = await import('../workflows/engine.ts');
+          const { receipt } = await import('../workflows/receipt.ts');
+          const result = receipt(report.summary, worker.report);
+          result.checks = worker.checks ?? [];
+          if (worker.blocked) result.outcome = 'blocked';
+          const preview = await handoffPreview(
+            (await memory()).db,
+            worker.run,
+            worker.task,
+            result
+          );
+          return current() ? said('Result received. ' + preview) : said(ENDED);
         })
     );
     for (const tool of ['report_blocker', 'escalate_to_user'] as const)
       server.registerTool(
         tool,
         {
-          description: 'Ask the user to resolve a blocker. This never grants tool access.',
+          description:
+            'Ask a self-contained question in summary. Explain what is blocked and recommend a next step in detail. For a decision, give 2 to 4 distinct options with labels and descriptions. This never grants tool access.',
           inputSchema: {
             kind: z.enum(['blocker', 'decision', 'approval', 'question']),
             summary,
@@ -863,6 +890,15 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         (input) =>
           answer(turn, tool, async () => {
             if (!current()) return said(ENDED);
+            if (
+              input.kind === 'decision' &&
+              (!input.options ||
+                input.options.length < 2 ||
+                input.options.length > 4 ||
+                input.options.some((o) => !o.description) ||
+                new Set(input.options.map((o) => o.label)).size !== input.options.length)
+            )
+              return said('Provide 2 to 4 distinct choices with a label and description for each.');
             if (tool === 'report_blocker' && input.kind === 'question' && !input.options?.length) {
               const { askAligned } = await import('../workflows/triage.ts');
               const quote = await askAligned(
@@ -911,8 +947,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               );
               if (!current()) return said(ENDED);
               if (!response) {
-                worker.blocked = input.summary;
-                worker.report = { outcome: 'blocked', summary: input.summary };
+                worker.blocked = input.detail;
+                worker.report = {
+                  outcome: 'blocked',
+                  summary: input.detail,
+                  guidance: input.summary
+                };
                 return said('No answer. Stop and wait for the user.');
               }
               const words = response.flat().join('\n');

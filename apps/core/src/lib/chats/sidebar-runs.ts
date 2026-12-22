@@ -1,0 +1,78 @@
+import type { RunStatus, TaskStatus } from '@uuli/contract';
+import type { WaitReason } from './workflow-activity.ts';
+import { agentsLink } from './team.ts';
+
+export type SidebarRun = {
+  id: string;
+  parent: string;
+  title: string;
+  folder: string | null;
+  runstate: RunStatus;
+  status: TaskStatus;
+  idx: number;
+  started: number;
+  finished?: number;
+  waitReason?: WaitReason;
+  child?: string;
+  stages: { name: string; agent: string; children: string[] }[];
+};
+
+export function groupRuns(runs: SidebarRun[]) {
+  const parents = new Map<string, SidebarRun[]>();
+  const children = new Map<string, SidebarRun>();
+  for (const run of runs) {
+    const siblings = parents.get(run.parent) ?? [];
+    siblings.push(run);
+    parents.set(run.parent, siblings);
+    for (const stage of run.stages) for (const id of stage.children) children.set(id, run);
+  }
+  return { parents, children };
+}
+
+export function runLink(run: SidebarRun) {
+  return run.child
+    ? '/chats/' + encodeURIComponent(run.child)
+    : agentsLink(run.folder ?? '', 'activity') + '&run=' + encodeURIComponent(run.id);
+}
+
+export function runBadge(
+  run: { runstate: string; status: string; idx: number; stages?: unknown[]; chain?: string[] },
+  pending = false
+) {
+  const state = run.runstate;
+  const intermediate =
+    state === 'waiting_gate' && run.idx + 1 !== (run.stages ?? run.chain)?.length;
+  if (
+    pending ||
+    intermediate ||
+    ['needs_user', 'waiting_alignment', 'interrupted'].includes(state) ||
+    run.status === 'waiting_user'
+  )
+    return { label: 'Needs input', tone: 'text-status-caution-label', mark: '●' };
+  if (state === 'waiting_gate' || state === 'completed')
+    return {
+      label: state === 'completed' ? 'Completed' : 'Ready',
+      tone: 'text-status-success-label',
+      mark: '✓'
+    };
+  if (state === 'failed' || state === 'cancelled')
+    return { label: 'Stopped', tone: 'text-content-secondary', mark: '■' };
+  if (run.status === 'queued' || state === 'paused_quota')
+    return { label: 'Waiting', tone: 'text-content-secondary', mark: '○' };
+  return { label: 'Running', tone: 'text-accent-label', mark: '●' };
+}
+
+export function layers(run: SidebarRun, badge = runBadge(run)) {
+  return run.stages.map((stage, i) => {
+    const current = i === run.idx;
+    const done = i < run.idx && stage.children.length > 0;
+    const skipped = i < run.idx || ['failed', 'cancelled'].includes(run.runstate);
+    const label = current ? badge.label : done ? 'Completed' : skipped ? 'Skipped' : 'Upcoming';
+    return {
+      ...stage,
+      title: [...new Set([stage.agent, stage.name, label])].join(' · '),
+      mark: current ? badge.mark : done ? '✓' : '○',
+      tone: current ? badge.tone : done ? 'text-status-success-label' : 'text-content-muted'
+    };
+  });
+}

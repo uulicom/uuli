@@ -2,6 +2,7 @@
   import '@fontsource-variable/plus-jakarta-sans';
   import '../app.css';
   import { watchAppearance } from '#lib/settings/appearance.svelte.ts';
+  import { activityTarget } from '#lib/chats/hud.ts';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
@@ -50,6 +51,11 @@
       const id = typeof detail === 'string' ? detail : detail?.id;
       if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) return;
       const target = detail?.target;
+      const destination = activityTarget(target);
+      if (destination) {
+        void goto(destination);
+        return;
+      }
       void goto('/chats/' + id).then(() => {
         if (typeof target === 'string' && /^(review|permit-[A-Za-z0-9_-]+)$/.test(target)) {
           reviewTarget.current = { id, target };

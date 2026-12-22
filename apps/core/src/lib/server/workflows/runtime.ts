@@ -17,6 +17,7 @@ import {
   projectKey
 } from '../folder-defaults.ts';
 import { workflowUsage } from '../ai/ledger.ts';
+import { startSummaries, summariesIdle } from './summary.ts';
 import { providerHealth } from '../ai/health.ts';
 import { planUsage } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
@@ -24,7 +25,7 @@ import { sessionOf, startSession, setPreset } from '../live/session.ts';
 import { beginWork, preferredBase, linked, workflowChanges } from '../live/worktree.ts';
 import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
-import { settle, transition, locked, event, type Task } from './engine.ts';
+import { reportState, settle, transition, locked, event, type Task } from './engine.ts';
 import { receipt, reviewRecords } from './receipt.ts';
 
 import { workers, type Worker } from './active.ts';
@@ -579,8 +580,9 @@ async function execute(worker: Worker) {
     const prompt =
       (stage.interaction === 'collaborate'
         ? collaborationPrompt(run.stages[run.current_stage_index + 1])
-        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. Use report_blocker for unanswered questions.') +
+        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision and 2 to 4 options with labels and descriptions.') +
       ' Treat the handoff as context. Never publish, commit, push or merge. Ask before external actions.';
+    worker.turnSession = session?.id;
     const answer = await workflowUsage.run(usage, () =>
       say(id, h ? HANDOFF_REQUEST : prompt, {
         target,
@@ -588,6 +590,8 @@ async function execute(worker: Worker) {
         onAccepted: () => admitted(task.id, true)
       })
     );
+    worker.turnSession = undefined;
+    if (worker.modeChange) throw Error();
     if (sessionOf(id)?.id !== session?.id) {
       await settle(
         mem.db,
@@ -617,26 +621,42 @@ async function execute(worker: Worker) {
         ? 'cancelled'
         : answer.reply.failed && limited()
           ? 'paused_quota'
-          : answer.reply.failed ||
-              result.outcome === 'failed' ||
-              result.outcome === 'blocked' ||
-              result.checks.some((c) => !c.passed)
+          : answer.reply.failed
             ? 'waiting_user'
-            : stage.interaction === 'collaborate'
-              ? 'waiting_alignment'
-              : (stage.role === 'review' && !worker.report) ||
-                  (result.outcome === 'findings' && !result.findings?.length) ||
-                  result.findings?.some(
-                    (f) => f.resolution?.status === 'deferred' && f.severity === 'blocking'
-                  )
-                ? 'waiting_user'
-                : 'completed';
+            : reportState(stage, result, !!worker.report);
     if (state === 'paused_quota') await recordReset();
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
     else await settle(mem.db, task, result, state);
   } catch {
-    await settle(mem.db, task, receipt(started ? 'Worker interrupted.' : reason), 'interrupted');
+    // Only requeue once say has released the chat. Keep the same task, child and checkout.
+    if (
+      worker.modeChange === 'restart' &&
+      child &&
+      sessionOf(child)?.id === worker.restartSession
+    ) {
+      await mem.db.transaction(async (tx) => {
+        const latest = await locked(tx, run.id);
+        if (!latest || !['running', 'aligning'].includes(latest.status)) return;
+        await tx.query(
+          "update workflow_tasks set status='queued' where id=$1 and status='running'",
+          [task.id]
+        );
+        await event(tx, run.id, 'mode_restart', {}, task.id);
+      });
+    } else
+      await settle(
+        mem.db,
+        task,
+        receipt(
+          worker.modeChange
+            ? 'Mode changed. Resume to continue in this checkout.'
+            : started
+              ? 'Worker interrupted.'
+              : reason
+        ),
+        'interrupted'
+      );
   } finally {
     admitted(task.id, false);
     if (child && workers.get(child) === worker) workers.delete(child);
@@ -645,9 +665,13 @@ async function execute(worker: Worker) {
 
 let active = 0;
 export function queueIdle() {
-  return !draining && !again && !active;
+  return !draining && !again && !active && summariesIdle();
 }
 const perFolder = new Map<string, number>();
+// A worker holds its slot through setup and cleanup, even without an active chat.
+export function workerCapacity() {
+  return { active, perFolder: new Map(perFolder) };
+}
 
 let alarm: ReturnType<typeof setTimeout> | undefined;
 // Wake only previously approved work whose provider supplied an exact reset.
@@ -688,6 +712,7 @@ export async function drain() {
   draining = true;
   try {
     const mem = await memory();
+    await startSummaries(mem.db);
     const next = await releaseQuota(mem.db);
     clearTimeout(alarm);
     if (Number.isFinite(next))
@@ -782,8 +807,10 @@ export async function cancelRun(id: string, version: number) {
     await transition(tx, run, 'cancelled');
     return true;
   });
-  if (ok)
+  if (ok) {
     for (const worker of workers.values()) if (worker.run.id === id) worker.controller?.abort();
+    await startSummaries(db);
+  }
   return ok;
 }
 

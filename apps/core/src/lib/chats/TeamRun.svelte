@@ -7,6 +7,9 @@
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { elapsed } from './activity.ts';
+  import RunMode from './RunMode.svelte';
+  import WaitInfo from './WaitInfo.svelte';
+  import Advance from './Advance.svelte';
   import AgentFace from './AgentFace.svelte';
   import { roleLabel, type TeamLibrary } from './team.ts';
   import { chats, followAnswer } from './store.svelte.ts';
@@ -56,7 +59,9 @@
   );
   const agents = $derived([...(library?.agents ?? []), ...(library?.removed ?? [])]);
   const current = $derived(workerFace(agents, ticket.agent, ticket.specialist));
-  const headline = $derived(inChat ? 'Needs your input' : ticketLabel(ticket));
+  const headline = $derived(
+    inChat ? 'Needs your input' : ticket.waitReason ? 'Waiting' : ticketLabel(ticket)
+  );
   // Fetch receipts on a transition, not on every clock tick or token update.
   const revision = $derived(
     JSON.stringify([ticket.version, ticket.task, peers.map((t) => [t.child, t.status, t.private])])
@@ -162,36 +167,45 @@
     </a>
     <Icon name="chevron-right" size={15} />
     <h1 class="truncate font-semibold" title={ticket.title}>{ticket.title}</h1>
+    {#if !hidden && !finished}
+      <div class="ms-auto shrink-0"><RunMode {ticket} /></div>
+    {/if}
   </header>
-  <button
-    class="compact hidden items-center gap-3 bg-surface-window text-body py-3 px-5 border-b border-border-subtle"
-    type="button"
-    aria-expanded={expanded}
-    onclick={() => (expanded = !expanded)}
-  >
-    <span class="flex -space-x-2">
-      {#each stages.slice(0, 3) as stage}<AgentFace agent={stage.agent} size={28} />{/each}
-    </span>
-    <span class="truncate font-semibold">
-      {current.name}{#if library?.removed?.some((a) => a.id === current.id)}
-        <span class="text-small font-normal text-content-secondary">Removed</span>{/if} · {headline}
-    </span>
-    <span class="ms-auto shrink-0 text-content-secondary text-small">
-      Step {ticket.idx + 1} of {ticket.chain.length}
-    </span>
-    <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
-  </button>
+  <div class="compact hidden items-center bg-surface-window border-b border-border-subtle pe-3">
+    <button
+      class="flex flex-1 min-w-0 items-center gap-3 bg-surface-window text-body py-3 px-5"
+      type="button"
+      aria-expanded={expanded}
+      onclick={() => (expanded = !expanded)}
+    >
+      <span class="flex -space-x-2">
+        {#each stages.slice(0, 3) as stage}<AgentFace agent={stage.agent} size={28} />{/each}
+      </span>
+      <span class="truncate font-semibold">
+        {current.name}{#if library?.removed?.some((a) => a.id === current.id)}
+          <span class="text-small font-normal text-content-secondary">Removed</span>{/if} · {headline}
+      </span>
+      <span class="ms-auto shrink-0 text-content-secondary text-small">
+        Step {ticket.idx + 1} of {ticket.chain.length}
+      </span>
+      <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
+    </button>
+    <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
+  </div>
   <div class="body flex-1 grid min-h-0 min-w-0">
     <section class="min-h-0 min-w-0 flex flex-col" aria-label="Team chat">
       <div class="feed-title inset flex items-center gap-3 justify-between pt-6 pb-3">
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
         <span
-          class="rounded-8 px-2 py-1 bg-accent-surface text-accent-label text-small font-medium inline-flex items-center gap-1.5"
+          class="rounded-8 px-2 py-1 {ticket.waitReason
+            ? 'text-content-secondary bg-surface-inset'
+            : 'bg-accent-surface text-accent-label'} text-small font-medium inline-flex items-center gap-1.5"
         >
           {#if active}<span
               class="rounded-full size-3 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
             ></span>{/if}
           {headline}
+          <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
         </span>
       </div>
       <div
@@ -337,6 +351,7 @@
                       Request changes
                     </button>
                   {/if}
+                  <Advance {ticket} disabled={busy} />
                   <Button class="ms-auto" onclick={(e) => open(ticket, e)}>
                     {finalGate ? 'Review and finish' : label}<Icon name="chevron-right" size={16} />
                   </Button>

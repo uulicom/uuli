@@ -1,3 +1,6 @@
+import { guidanceFor } from '#lib/server/workflows/receipt.ts';
+import { postedSummaries } from '#lib/server/workflows/posted.ts';
+import { setRunMode } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
 import { teamRequest } from '#lib/server/workflows/observe.ts';
@@ -16,10 +19,27 @@ import { decide, type Step, type BuilderChoice } from '#lib/server/workflows/eng
 import { parseBuilds, waitingWave } from '#lib/server/workflows/builds.ts';
 import { agentInstructions } from '#lib/chats/agent-personality.ts';
 import { createHash } from 'node:crypto';
-import { drain, resume, cancelRun, requestChanges } from '#lib/server/workflows/runtime.ts';
+import {
+  waitReason,
+  sidebarRuns,
+  starterName,
+  type WaitFields
+} from '#lib/server/workflows/sidebar.ts';
+import {
+  drain,
+  workerCapacity,
+  resume,
+  cancelRun,
+  requestChanges
+} from '#lib/server/workflows/runtime.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
 import type { AccessChoice } from '@uuli/contract';
-import { developerIdentity, folderDefaults, resolvedFolder } from '#lib/server/folder-defaults.ts';
+import {
+  developerIdentity,
+  folderKey,
+  folderDefaults,
+  resolvedFolder
+} from '#lib/server/folder-defaults.ts';
 import { branchChoices } from '#lib/server/live/worktree.ts';
 import { randomUUID } from 'node:crypto';
 import { error, json } from '@sveltejs/kit';
@@ -116,6 +136,10 @@ async function buildChoices(id: string) {
 
 export async function GET({ url }) {
   const db = (await memory()).db;
+  const capacity = async () => ({
+    limit: (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3,
+    ...workerCapacity()
+  });
   const folder = url.searchParams.get('folder') || undefined;
   const agentId = url.searchParams.get('impact');
   if (agentId)
@@ -184,12 +208,18 @@ export async function GET({ url }) {
     const q = await db.query("select 1 from workflow_tasks where status='running' limit 1");
     return json(!!q.rows.length, { headers });
   }
-  if (url.searchParams.has('waiting')) {
+  if (url.searchParams.has('sidebar') || url.searchParams.has('waiting')) {
     const rows = await db.query<{ id: string }>(
       "select distinct parent_chat_id as id from workflow_runs where status in ('waiting_alignment','waiting_gate','needs_user','paused_quota','interrupted')"
     );
+    const waiting = rows.rows.map((r) => r.id);
+    if (!url.searchParams.has('sidebar')) return json(waiting, { headers });
     return json(
-      rows.rows.map((r) => r.id),
+      {
+        waiting,
+        summaries: await postedSummaries(db),
+        runs: await sidebarRuns(db, await capacity(), url.searchParams.get('child'))
+      },
       { headers }
     );
   }
@@ -322,35 +352,52 @@ export async function GET({ url }) {
     );
   }
   const parent = url.searchParams.get('parent');
-  const rows = await db.query<{
-    source?: string;
-    initiative?: string;
-    initiativeTitle?: string;
-    version: number;
-    stage: string;
-    chain: string[];
-    idx: number;
-    summary: string | null;
-    task: string;
-    runstate: string;
-    managed: boolean;
-    goal: string;
-    alert: boolean;
-    id: string;
-    parent: string;
-    child: string;
-    agent: string | null;
-    specialist?: string;
-    model?: string;
-    effort?: string;
-    cli: string;
-    title: string;
-    status: TaskStatus;
-    started: Date;
-    finished: Date | null;
-    tokens: string;
-  }>(
+  const workerRun = parent ? url.searchParams.get('workerRun') : null;
+  const guidance = !!parent && (url.searchParams.has('guidance') || !!workerRun);
+  const slots = await capacity();
+  const rows = await db.query<
+    WaitFields & {
+      nextId?: string;
+      nextName?: string;
+      source?: string;
+      initiative?: string;
+      initiativeTitle?: string;
+      version: number;
+      stage: string;
+      chain: string[];
+      idx: number;
+      summary: string | null;
+      paused?: import('@uuli/contract').HandoffReceipt;
+      siblings?: string[];
+      task: string;
+      runstate: string;
+      managed: boolean;
+      goal: string;
+      alert: boolean;
+      id: string;
+      parent: string;
+      child: string;
+      agent: string | null;
+      icon?: string;
+      specialist?: string;
+      model?: string;
+      effort?: string;
+      cli: string;
+      title: string;
+      status: TaskStatus;
+      started: Date;
+      finished: Date | null;
+      tokens: string;
+    }
+  >(
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
+      r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
+      case when r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
+        r.stages->(r.current_stage_index+1)->'workers'->0->>'id' end as "nextId",
+      (select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id') as "nextName",
+      r.batch_id as "batchId", t.target->>'mode' as mode,
+      exists(select 1 from jsonb_array_elements(r.stages) with ordinality s(step,n)
+        where n>r.current_stage_index and step->>'role'='build') as "hasBuilder",
       r.initiative_id as initiative,r.initiative_title as "initiativeTitle",
       exists(select 1 from workflow_runs later where later.initiative_id=r.initiative_id
        and later.build_wave>r.build_wave) as "hasDependents",
@@ -362,10 +409,19 @@ export async function GET({ url }) {
         and b.stage_id in (select s->>'id' from jsonb_array_elements(r.stages) s where s->>'role'='build')) as built,
       array(select s->>'name' from jsonb_array_elements(r.stages) s) as chain,
       (r.stages->r.current_stage_index->'workers') is not null as managed,
-      null::text as summary,t.goal,(t.escalation->>'reset')::float8 as reset,
+      case when $4 and r.status='needs_user' and t.status='waiting_user' then t.receipt end as paused,
+      case when $4 and r.status='needs_user' then array(select distinct child_chat_id from workflow_tasks
+        where run_id=r.id and child_chat_id is not null) end as siblings,
+      case when r.id=$3 and r.status in ('needs_user','waiting_gate','waiting_alignment','paused_quota','interrupted')
+        then case when t.stage_attempt>1 and r.status='needs_user'
+          and r.stages->r.current_stage_index->>'role'='build'
+          and t.receipt->'findings' @> '[{"severity":"blocking","resolution":{"status":"deferred"}}]'::jsonb
+          then 'A rework blocker was deferred.'
+          else left(t.receipt->>'summary',400) end end as summary,t.goal,(t.escalation->>'reset')::float8 as reset,
       r.soft_token_alert is not null and
         (select coalesce(sum(e.tokens),0) from egress e where e.run_id=r.id)>=r.soft_token_alert as alert,
       t.target->>'cli' as cli,t.target->>'model' as model,t.target->>'effort' as effort,
+      (select a.icon from agents a where a.id=t.agent_id) as icon,
       (select a.name from agents a where a.id=t.agent_id) as specialist,t.title,t.status,r.created_at as started,r.updated_at as updated,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
       (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
@@ -378,13 +434,15 @@ export async function GET({ url }) {
          where w.run_id=r.id and w.stage_id=t.stage_id)
        and ($1::text is null or (r.folder_id=$1 and p.folder_id=$1 and c.folder_id=$1))
        and ($2::text is null or r.parent_chat_id=$2)
+       and ($3::text is null or r.id=$3)
      order by (r.status in ('completed','failed','cancelled')),r.updated_at desc,t.id limit 200`,
-    [folder ?? null, parent]
+    [folder ?? null, parent, workerRun, guidance]
   );
-  const ids = [...new Set(rows.rows.flatMap((r) => [r.parent, r.child]))];
+  const ids = [...new Set(rows.rows.flatMap((r) => [r.parent, r.child, ...(r.siblings ?? [])]))];
   const chats = await db.query<TitledChat>(
-    'select id,title,title_private,created_at from chats where id=any($1::text[])',
-    [ids]
+    `select id,title,title_private,created_at from chats where id=any($1::text[])
+      or id in (select child_chat_id from workflow_tasks where run_id=$2)`,
+    [ids, workerRun]
   );
   const hidden = await markedPrivate(chats.rows);
   const questions = new Set(
@@ -394,26 +452,47 @@ export async function GET({ url }) {
   );
   const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
   return json(
-    rows.rows.map((r) => {
+    rows.rows.map(({ paused, siblings, ...r }) => {
       const worker = workers.get(r.child);
       if (worker?.task.id === r.task && r.status === 'running') {
         if (questions.has(r.child)) r.status = 'waiting_user';
         else if (worker.answerQuestion) r.status = 'waiting_orchestrator';
       }
-      const show = visible.has(r.parent) && visible.has(r.child);
+      const show =
+        visible.has(r.parent) &&
+        visible.has(r.child) &&
+        (!workerRun || !hidden.size) &&
+        (!siblings || siblings.every((id) => visible.has(id)));
+      const nextAgent =
+        show && r.nextId ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1]) : undefined;
       return {
         ...r,
+        folder: undefined,
+        folderLimit: undefined,
+        nextId: undefined,
+        nextName: undefined,
+        nextAgent,
+        guidance:
+          show && guidance && r.runstate === 'needs_user' && r.status === 'waiting_user'
+            ? guidanceFor(paused ?? null, nextAgent)
+            : undefined,
+        waitReason: show ? waitReason(r, slots) : undefined,
+        canRestart: show && !!worker?.turnSession && !sessionOf(r.child)?.preset?.native,
         source: show ? r.source : undefined,
         initiative: show ? r.initiative : undefined,
         initiativeTitle: show ? r.initiativeTitle : undefined,
         ...(!show && {
+          mode: undefined,
+          batchId: undefined,
+          hasBuilder: undefined,
           role: undefined,
           wave: undefined,
           waitingWave: undefined,
           hasDependents: undefined
         }),
         agent: show ? r.agent : null,
-        specialist: show ? r.specialist : undefined,
+        icon: show ? r.icon : undefined,
+        specialist: show ? (r.specialist ?? starterName(r.agent)) : undefined,
         model: show ? r.model : undefined,
         effort: show ? r.effort : undefined,
         stage: show ? r.stage : 'Private',
@@ -433,6 +512,7 @@ export async function GET({ url }) {
 export async function POST({ request }) {
   const db = (await memory()).db;
   const body = await request.json();
+  if (body?.action === 'set_mode') return json(await teamRequest('mode', () => setRunMode(body)));
   if (['delete', 'undo-delete', 'restore-starters'].includes(body?.action)) {
     const profiles = body.action === 'delete' ? await available() : [];
     return json(
@@ -454,10 +534,24 @@ export async function POST({ request }) {
     }
   }
   if (body?.action === 'worker-limit') {
-    if (!Number.isSafeInteger(body.limit) || body.limit < 1 || body.limit > 16) error(400);
-    await (await memory()).setSetting('maxConcurrentWorkers', body.limit);
-    void drain();
-    return json({ ok: true });
+    return teamRequest('worker-limit', async () => {
+      if (!Number.isSafeInteger(body.limit) || body.limit < 1 || body.limit > 16) error(400);
+      if (body.folderId === undefined)
+        await (await memory()).setSetting('maxConcurrentWorkers', body.limit);
+      else {
+        if (typeof body.folderId !== 'string' || !body.folderId) error(400);
+        // Patch only the limit. Preserve grants and any concurrent edits to other preferences.
+        const saved = await db.query(
+          `insert into settings(key,value)
+           select $1,jsonb_build_object('maxConcurrentWorkers',$2::int) from chat_folders where id=$3
+           on conflict(key) do update set value=settings.value || excluded.value returning key`,
+          [folderKey(body.folderId), body.limit, body.folderId]
+        );
+        if (!saved.rows.length) error(404);
+      }
+      void drain();
+      return json({ ok: true });
+    });
   }
   if (body?.action === 'merge') {
     const r = await db.query<{ child_chat_id: string; run_id: string }>(

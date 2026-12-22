@@ -24,6 +24,8 @@
   import AgentInvite from '#lib/chats/AgentInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { roleLabel, agentsLink } from '#lib/chats/team.ts';
+  import StageStrip from '#lib/chats/StageStrip.svelte';
+  import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
@@ -392,6 +394,9 @@
   }
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
+  const workerRun = $derived(
+    chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
+  );
   type WorkerContext = {
     child: string;
     private: boolean;
@@ -1109,7 +1114,10 @@
       ? chats.list.find((row) => row.id === chat?.context?.slice(8))
       : undefined
   );
-  const delegated = $derived(chats.list.filter((row) => row.context === 'handoff:' + id));
+  const delegated = $derived(
+    chats.list.filter((row) => row.context === 'handoff:' + id && !runForChat(row.id))
+  );
+  const delegatedRuns = $derived(runsByParent(id));
   const day = $derived(chat?.context?.startsWith('day:') ? chat.context.slice(4) : '');
   const SUGGEST =
     new Date().getHours() < 12
@@ -1597,6 +1605,7 @@
       {/if}
     {/key}
   </header>
+  {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
   <PreviewStrip />
   <div class="relative min-h-0 flex-1">
     {#if previews.current}
@@ -1612,12 +1621,16 @@
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
       {/key}
-      {#if delegated.length}
+      {#if delegated.length || delegatedRuns.length}
         {#key id}
           <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
             <summary class="cursor-pointer text-content-secondary">
-              Mission Control · {delegated.length}
-              {delegated.length === 1 ? 'chat' : 'chats'} started here
+              Mission Control ·
+              {#if delegatedRuns.length}{delegatedRuns.length}
+                {delegatedRuns.length === 1 ? 'run' : 'runs'}{/if}
+              {#if delegated.length}{delegatedRuns.length ? ' · ' : ''}{delegated.length}
+                {delegated.length === 1 ? 'chat' : 'chats'}{/if}
+              started here
             </summary>
             <div class="max-h-64 overflow-auto"><MissionControl parent={id} /></div>
             <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
@@ -1880,6 +1893,22 @@
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
                       <AnswerText text={l.text} line={l.id} open={showPassage} />
+                      {#if l.trail?.runs?.length}
+                        <nav aria-label="Run details" class="grid gap-1.5 text-small">
+                          {#each l.trail.runs as run (run.id)}
+                            <a
+                              class="flex items-center gap-2 text-content-link hover:underline w-fit max-w-full"
+                              href={agentsLink(chat?.folder_id ?? '', 'activity') +
+                                '&run=' +
+                                encodeURIComponent(run.id)}
+                            >
+                              <span class="truncate">{run.title}</span>
+                              <span class="shrink-0 text-content-secondary">{run.status}</span>
+                              <Icon name="arrow-right" size={14} />
+                            </a>
+                          {/each}
+                        </nav>
+                      {/if}
                       {#if saveReceipt(l.sets) && /approval|awaiting|pending|not saved|not yet saved|not written|no files were saved/i.test(l.text)}
                         <p
                           class="text-small text-content-secondary flex items-center gap-1.5"

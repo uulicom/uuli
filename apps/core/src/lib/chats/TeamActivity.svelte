@@ -2,6 +2,7 @@
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ago } from '#lib/keepers/types.ts';
+  import RunMode from './RunMode.svelte';
   import AgentFace from './AgentFace.svelte';
   import { elapsed } from './activity.ts';
   import type { TeamLibrary } from './team.ts';
@@ -40,6 +41,23 @@
   } = $props();
   const waiting = $derived(groups.waiting.length);
   const running = $derived(groups.running.length);
+  const batches = $derived.by(() => {
+    const groupsByBatch = new Map<string, Ticket[]>();
+    for (const ticket of [...groups.running, ...groups.waiting]) {
+      if (
+        !ticket.batchId ||
+        ticket.private ||
+        !ticket.managed ||
+        (ticket.runstate === 'waiting_gate' && ticket.idx === ticket.chain.length - 1)
+      )
+        continue;
+      const members = groupsByBatch.get(ticket.batchId) ?? [];
+      if (ticket.hasBuilder && !members[0]?.hasBuilder) members.unshift(ticket);
+      else members.push(ticket);
+      groupsByBatch.set(ticket.batchId, members);
+    }
+    return [...groupsByBatch.values()].filter((group) => group.length > 1);
+  });
   const hasRuns = $derived(waiting || running || groups.stopped.length || groups.completed.length);
   function describe(t: Ticket, name: string) {
     if (t.private) return 'Open the private chat for details.';
@@ -137,6 +155,14 @@
       </Button>
     {/if}
   </header>
+  {#each batches as batch (batch[0].batchId)}
+    <div class="flex items-center gap-3 justify-between">
+      <span class="truncate text-small text-content-secondary">
+        {batch[0].title} and {batch.length - 1} more in this batch
+      </span>
+      <RunMode ticket={batch[0]} batch />
+    </div>
+  {/each}
   {#if waiting}
     <div class="grid gap-3">
       <div class="flex justify-between items-center">
