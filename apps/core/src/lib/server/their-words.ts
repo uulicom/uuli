@@ -39,6 +39,18 @@ const DATE_IN_RUN = /(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/;
 // the Unicode tag characters included.
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f​-‏‪-‮⁠-⁤﻿\u{E0000}-\u{E007F}]/gu;
 
+// Remove control characters and nested fence tags without rewriting patch whitespace.
+export function fenceBody(text: string): string {
+  let t = text.replace(HIDDEN, '');
+  // Taken out until none is left, so a tag split around another ("<their_<their_words>words>")
+  // cannot join up once the inner one goes.
+  for (let prev = ''; prev !== t;) {
+    prev = t;
+    t = t.replace(TAG_LIKE, '');
+  }
+  return t;
+}
+
 /**
  * Text that is not someone else's message (a document, a page, the user's own words) made safe to
  * sit inside a block: hidden characters and anything that looks like a their_words tag taken out,
@@ -47,11 +59,7 @@ const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f​-‏‪-‮⁠-�
  * `keepLines` keeps line breaks and indents, for a file a chat opened.
  */
 export function fenceable(text: string, max: number, keepLines = false): string {
-  let t = text.replace(HIDDEN, '');
-  for (let prev = ''; prev !== t;) {
-    prev = t;
-    t = t.replace(TAG_LIKE, '');
-  }
+  let t = fenceBody(text);
   // A file's text keeps its lines and their indents (code, a list); anything else is one line.
   t = keepLines
     ? t
@@ -90,14 +98,7 @@ export function maskRuns(text: string, mask: Mask, opts: { links?: boolean } = {
  * what a masked run becomes; the gate passes its stand-ins.
  */
 export function scrubWords(text: string, mask: Mask = KEPT_ON_MAC, max = THEIR_WORDS_MAX): string {
-  let t = text.replace(HIDDEN, '');
-  // Taken out until none is left, so a tag split around another ("<their_<their_words>words>")
-  // cannot join up once the inner one goes.
-  for (let prev = ''; prev !== t;) {
-    prev = t;
-    t = t.replace(TAG_LIKE, '');
-  }
-  t = maskRuns(t, mask)
+  let t = maskRuns(fenceBody(text), mask)
     .replace(/\r\n?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')

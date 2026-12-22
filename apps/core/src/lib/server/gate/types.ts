@@ -80,6 +80,7 @@ export interface PassagePart {
  * or page) and is never held as aimed at an AI. `invite`: a calendar title someone else wrote, fenced when the gate
  * carries calendar, else dropped uncounted. `yours`: the user's own words from memory, fenced.
  * `agentBrief`: keep the full bounded chat assignment after masking and fencing.
+ * Combined with `reading` for managed handoffs, retain patch whitespace inside the fence.
  */
 export type Part =
   | string
