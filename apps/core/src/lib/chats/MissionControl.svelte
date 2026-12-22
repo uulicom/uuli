@@ -1,6 +1,6 @@
 <script lang="ts">
   import { refreshRuns } from './sidebar-runs.svelte.ts';
-  import { runBadge } from './sidebar-runs.ts';
+  import { inputFirst, runBadge } from './sidebar-runs.ts';
   import { AI_NAME } from './progress.ts';
   import AgentFace from './AgentFace.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -10,7 +10,7 @@
   import RunGuidance from './RunGuidance.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { goto, replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -43,7 +43,9 @@
 
   let {
     folder = '',
-    parent = '',
+    parent: parentId = '',
+    hudParents,
+    hudSource,
     workerRun,
     openChat,
     library,
@@ -52,12 +54,17 @@
   }: {
     folder?: string;
     parent?: string;
+    hudParents?: { id: string }[];
+    hudSource?: import('svelte').Snippet<[string]>;
     workerRun?: string;
     openChat?: (id: string, target: string) => void;
     library?: TeamLibrary;
     startTask?: () => void;
     onWaiting?: (count: number) => void;
   } = $props();
+  const parent = $derived(hudParents?.[0]?.id ?? parentId);
+  // Ignore unrelated HUD updates while a person is typing.
+  const sources = $derived(JSON.stringify(hudParents?.map((r) => r.id) ?? [parentId]));
   // Only route internal links through the HUD bridge. The browser still handles
   // external preview and PR links, and regular chat windows use SvelteKit.
   function hudLinks(node: HTMLElement) {
@@ -193,6 +200,10 @@
   }
   async function open(t: Ticket, event?: MouseEvent, section?: ReviewSection) {
     if (busy) return;
+    if (openChat) {
+      openChat(t.parent, 'review-run:' + t.id);
+      return;
+    }
     trigger = event?.currentTarget as HTMLElement;
     changes = '';
     const token = ++request;
@@ -372,6 +383,16 @@
   const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
+  // Consume a HUD request once, even when the same run is reopened.
+  $effect(() => {
+    if (page.url.searchParams.get('review') !== '1' || !current || current.private) return;
+    const url = new URL(page.url.href);
+    url.searchParams.delete('review');
+    untrack(() => {
+      replaceState(url, page.state);
+      void open(current!);
+    });
+  });
   let switched = '';
   $effect(() => {
     const id = page.url.searchParams.get('switch') === '1' ? runId : '';
@@ -398,26 +419,33 @@
         n + ' ' + (label === 'Needs input' && n > 1 ? 'need input' : label.toLowerCase())
     ).join(' · ');
   });
-  const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
+  const shown = $derived(
+    openChat
+      ? inputFirst(runs, needsReview)
+      : runs.filter((t) => filter === 'All' || lane(t) === filter)
+  );
   $effect(() => {
     const only = workerRun;
-    const path =
-      '/api/agents?' +
-      new URLSearchParams({
-        folder,
-        ...(parent ? { parent } : {}),
-        ...(openChat ? { guidance: '1' } : {}),
-        ...(workerRun ? { workerRun } : {})
-      });
+    const ids: string[] = JSON.parse(sources);
+    const paths = ids.map(
+      (id) =>
+        '/api/agents?' +
+        new URLSearchParams({
+          folder,
+          ...(id ? { parent: id } : {}),
+          ...(openChat ? { guidance: '1' } : {}),
+          ...(workerRun ? { workerRun } : {})
+        })
+    );
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
-    tickets = [];
+    tickets = openChat ? untrack(() => tickets.filter((t) => ids.includes(t.parent))) : [];
     loading = true;
     filter = 'All';
     dialog?.close();
     async function refresh() {
       try {
-        const data = await get<Ticket[]>(path);
+        const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
         if (!stale) {
           tickets = only ? data.filter((t) => t.id === only) : data;
           fault = false;
@@ -725,7 +753,10 @@
     {#if !shown.length}<p class="text-small text-content-secondary">
         No runs match this filter.
       </p>{:else if parent || view === 'Flow'}
-      {#each shown as t (t.task)}{@render ticket(t)}{/each}
+      {#each shown as t, i (t.task)}
+        {#if hudSource && t.parent !== shown[i - 1]?.parent}{@render hudSource(t.parent)}{/if}
+        {@render ticket(t)}
+      {/each}
     {:else}
       {#each initiatives(shown) as group (group.id)}
         {#if group.id}

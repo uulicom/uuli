@@ -71,17 +71,16 @@
           maxlength="40000"
           disabled={busy}
           onkeydown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {
-              e.preventDefault();
-              void resume();
-            }
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            if (!e.repeat) void resume();
           }}
           bind:value={reply}></textarea>
         <button
           type="button"
           class="pressable absolute end-2 inset-be-2 inline-flex size-7 items-center justify-center rounded-8 bg-action-primary text-action-primary-label hover:bg-action-primary-hover disabled:opacity-40"
           aria-label="Send and resume"
-          title="Send and resume (⌘ Enter)"
+          title="Enter to send, Shift+Enter for a new line"
           aria-busy={busy}
           disabled={busy || !reply.trim()}
           onclick={resume}

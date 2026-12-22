@@ -84,6 +84,8 @@ test('only outstanding actions, once each, survive a file handoff', () => {
 
 test('the main window only accepts known workflow destinations from the HUD', () => {
   const id = '12345678-1234-1234-1234-123456789012';
+  assert.equal(activityTarget('review-run:' + id), '/agents?tab=activity&run=' + id + '&review=1');
+  assert.equal(activityTarget('review-run:' + id + '&folder=unexpected'), undefined);
   assert.equal(activityTarget('activity'), '/agents?tab=activity');
   assert.equal(activityTarget('activity:' + id), '/agents?tab=activity&run=' + id);
   for (const target of [

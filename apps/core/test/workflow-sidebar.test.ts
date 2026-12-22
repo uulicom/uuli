@@ -4,6 +4,7 @@ import { chatStatus } from '../src/lib/chats/activity.ts';
 import { useThrowawayHome } from './home.ts';
 import {
   groupRuns,
+  inputFirst,
   layers,
   runBadge,
   runLink,
@@ -147,4 +148,29 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   );
   await db.exec("update chats set title_private=true where id='parent'");
   assert.deepEqual(await snapshot(), []);
+});
+
+test('HUD keeps input ahead of final reviews across chats without changing sidebar order', () => {
+  const row = (id: string, runstate: string, idx = 1) => ({
+    id,
+    runstate,
+    idx,
+    chain: ['Build', 'Review'],
+    status: 'completed'
+  });
+  const items = [
+    row('first', 'waiting_gate'),
+    row('question', 'needs_user'),
+    row('done', 'completed'),
+    row('second', 'waiting_gate'),
+    row('middle', 'waiting_gate', 0),
+    row('approval', 'running'),
+    row('plan', 'waiting_alignment')
+  ];
+  const ordered = inputFirst(items, (t) => t.id === 'approval');
+  assert.deepEqual(
+    ordered.map((t) => t.id),
+    ['question', 'middle', 'approval', 'plan', 'first', 'done', 'second']
+  );
+  assert.equal(items[0].id, 'first');
 });
