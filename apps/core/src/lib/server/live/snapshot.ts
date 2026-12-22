@@ -146,17 +146,20 @@ async function same(a: string, b: string): Promise<boolean> {
       return (
         x.isSymbolicLink() && y.isSymbolicLink() && (await readlink(a)) === (await readlink(b))
       );
-    if (x.size !== y.size) return false;
+    if (!x.isFile() || !y.isFile() || x.size !== y.size) return false;
     if (x.mtimeMs === y.mtimeMs) return true;
     const left = createReadStream(a),
       right = createReadStream(b);
     try {
-      const next = right[Symbol.asyncIterator]();
-      for await (const chunk of left) {
-        const other = await next.next();
-        if (other.done || !chunk.equals(other.value)) return false;
+      // Start both reads together so each iterator handles open errors immediately.
+      // A command or editor can remove either file after lstat.
+      const l = left[Symbol.asyncIterator](),
+        r = right[Symbol.asyncIterator]();
+      while (true) {
+        const [one, two] = await Promise.all([l.next(), r.next()]);
+        if (one.done || two.done) return !!one.done && !!two.done;
+        if (!one.value.equals(two.value)) return false;
       }
-      return !!(await next.next()).done;
     } finally {
       left.destroy();
       right.destroy();

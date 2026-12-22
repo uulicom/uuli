@@ -30,7 +30,7 @@ function reduced(e: Event): Event | undefined {
     if (!Array.isArray(blocks)) return;
     const content: Event[] = [];
     for (const b of blocks.map(obj)) {
-      if (b.type === 'text') content.push({ type: b.type, text: b.text });
+      if (type === 'assistant' && b.type === 'text') content.push({ type: b.type, text: b.text });
       if (b.type === 'tool_use') content.push({ type: b.type, name: b.name, id: b.id });
       if (b.type === 'tool_result')
         content.push({ type: b.type, tool_use_id: b.tool_use_id, is_error: b.is_error });
@@ -39,25 +39,89 @@ function reduced(e: Event): Event | undefined {
   }
   if (type === 'system' && e.subtype === 'api_retry') return { type, subtype: e.subtype };
   if (type === 'thread.started') return { type };
-  if (type === 'error' || type === 'turn.failed' || e.is_error || e.error) return e;
+  if (type === 'result' || type === 'turn.completed') {
+    const {
+      is_error,
+      error,
+      result,
+      structured_output,
+      duration_ms,
+      duration_api_ms,
+      num_turns,
+      total_cost_usd
+    } = e;
+    // Never keep permission payloads, provider messages or tool data attached to a result.
+    const usage = Object.fromEntries(
+      Object.entries(obj(e.usage)).filter(
+        ([key, n]) => key.endsWith('_tokens') && typeof n === 'number'
+      )
+    );
+    return {
+      type,
+      is_error,
+      error,
+      result,
+      structured_output,
+      duration_ms,
+      duration_api_ms,
+      num_turns,
+      total_cost_usd,
+      usage
+    };
+  }
+  if (type === 'error' || type === 'turn.failed' || e.is_error || e.error) {
+    const { is_error, error, message, result } = e;
+    return { type, is_error, error, message, result };
+  }
 }
 
+const limit = 8 * 1024 * 1024;
 export class DriverSummary {
   private lines: string[] = [];
   private bytes = 0;
-  private final = '';
   private overflow = false;
   private delta = '';
-  private hasCompleteText = false;
-  add(event: Event) {
-    if (event.type === 'result' || event.type === 'turn.completed') {
-      this.final = JSON.stringify(event);
+  private index: unknown;
+  private blocks = 0;
+
+  private retain(event: Event) {
+    const line = JSON.stringify(event);
+    this.bytes += Buffer.byteLength(line);
+    if (this.bytes > limit || this.lines.length >= 32768) {
+      this.overflow = true;
       return;
     }
+    this.lines.push(line);
+  }
+
+  // Coalesce only adjacent pieces of one Claude text block. Retain synthetic indices
+  // across messages so turnSteps can choose deltas over duplicate assistant text.
+  private flush() {
+    if (!this.delta) return;
+    this.retain({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: this.blocks++,
+        delta: { type: 'text_delta', text: this.delta }
+      }
+    });
+    this.delta = '';
+  }
+
+  add(event: Event) {
     if (this.overflow) return;
     if (event.type === 'stream_event') {
-      const delta = obj(obj(event.event).delta);
-      if (!this.hasCompleteText && delta.type === 'text_delta' && typeof delta.text === 'string') {
+      const ev = obj(event.event);
+      if (ev.type === 'message_start') this.flush();
+      const delta = obj(ev.delta);
+      if (
+        ev.type === 'content_block_delta' &&
+        delta.type === 'text_delta' &&
+        typeof delta.text === 'string'
+      ) {
+        if (this.index !== ev.index) this.flush();
+        this.index = ev.index;
         if (this.delta.length + delta.text.length > 2000000) this.overflow = true;
         else this.delta += delta.text;
       }
@@ -65,35 +129,19 @@ export class DriverSummary {
     }
     const compact = reduced(event);
     if (!compact) return;
-    if (
-      compact.type === 'assistant' &&
-      (obj(compact.message).content as Event[]).some((b) => b.type === 'text' && b.text)
-    ) {
-      this.hasCompleteText = true;
-      this.delta = '';
+    if (compact.type === 'assistant' && (this.blocks || this.delta)) {
+      const message = obj(compact.message);
+      message.content = (message.content as Event[]).filter((b) => b.type !== 'text');
+      if (!(message.content as Event[]).length) return;
     }
-    const line = JSON.stringify(compact);
-    this.bytes += Buffer.byteLength(line);
-    if (this.bytes > 8 * 1024 * 1024 || this.lines.length >= 32768) {
-      this.overflow = true;
-      return;
-    }
-    this.lines.push(line);
+    if (compact.type === 'user' || compact.type === 'result') this.flush();
+    this.retain(compact);
   }
+
   stdout() {
+    this.flush();
     // Don't silently turn partial tool accounting or a cut-off answer into success.
     if (this.overflow) throw Error('Provider turn exceeded the retained answer budget.');
-    return [
-      ...this.lines,
-      ...(this.delta
-        ? [
-            JSON.stringify({
-              type: 'assistant',
-              message: { content: [{ type: 'text', text: this.delta }] }
-            })
-          ]
-        : []),
-      this.final
-    ].join('\n');
+    return this.lines.join('\n');
   }
 }

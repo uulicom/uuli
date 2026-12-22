@@ -117,3 +117,116 @@ test('a dozen updates stay attached to the user turn that prompted each one', as
   await p.finishPosts(p.finish());
   assert.deepEqual(anchors, ['0', '0', '0', '1', '1', '1', '2', '2', '2', '3', '3', '3']);
 });
+
+test('the snapshot reports a file removed just after stat as changed', async (t) => {
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const folder = join(home, 'race');
+  const file = join(folder, 'changed');
+  mkdirSync(folder);
+  writeFileSync(file, 'same');
+  const snap = await takeSnapshot(folder);
+  assert.ok(snap);
+  fs.utimesSync(file, new Date(0), new Date(0));
+  const open = fs.createReadStream;
+  let removed = false;
+  const hook = t.mock.method(fs, 'createReadStream', (...args: Parameters<typeof open>) => {
+    if (args[0] === file && !removed) {
+      removed = true;
+      fs.unlinkSync(file);
+    }
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await changedSince(snap.id), ['changed']);
+    assert.ok(removed);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Claude replay keeps distinct text blocks, including partial messages after a complete message', () => {
+  const stream = new DriverSummary();
+  const delta = (text: string, index = 0) => ({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', index, delta: { type: 'text_delta', text } }
+  });
+  const raw = [
+    delta('Fir'),
+    delta('st'),
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'text', text: 'First' },
+          { type: 'tool_use', name: 'Read', id: 'r' }
+        ]
+      }
+    },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r' }] } },
+    { type: 'stream_event', event: { type: 'message_start' } },
+    delta('Next'),
+    delta('Fi', 1),
+    delta('nal', 1),
+    { type: 'result', result: 'Final', usage: { input_tokens: 45, output_tokens: 10 } }
+  ];
+  for (const event of raw) stream.add(event);
+  const saved = jsonEvents(stream.stdout());
+  assert.deepEqual(turnSteps(saved), turnSteps(raw));
+  assert.equal(turnText(turnSteps(saved)), 'First\n\nNext\n\nFinal');
+  assert.equal(claudeToolsUsed(stream.stdout())?.[0].done, 1);
+});
+
+test('the replay budget includes final answers and excludes unrelated result payloads', () => {
+  const stream = new DriverSummary();
+  const huge = 'x'.repeat(9 * 1024 * 1024);
+  stream.add({
+    type: 'result',
+    result: 'ok',
+    structured_output: { answer: 'yes' },
+    permission_denials: [{ input: huge }],
+    usage: { output_tokens: 5, extra: huge },
+    duration_api_ms: 40,
+    num_turns: 2
+  });
+  assert.ok(stream.stdout().length < 512);
+  assert.deepEqual(jsonEvents(stream.stdout())[0], {
+    type: 'result',
+    result: 'ok',
+    structured_output: { answer: 'yes' },
+    usage: { output_tokens: 5 },
+    duration_api_ms: 40,
+    num_turns: 2
+  });
+  stream.add({ type: 'result', result: huge });
+  assert.throws(() => stream.stdout(), /budget/);
+});
+
+test('a low five-hour Codex window defers sorting even with weekly capacity', async () => {
+  const { observePlan, foregroundCall, backgroundPaused, planUsage, clearPlan } =
+    await import('../src/lib/server/ai/plan-usage.ts');
+  const profile = { cli: 'codex' as const, profileDir: 'fictional-short' };
+  const observe = observePlan(profile);
+  const done = foregroundCall(profile);
+  try {
+    observe.codex(
+      { rateLimits: { primary: { windowDurationMins: 300, usedPercent: 95, resetsAt: 10 } } },
+      100
+    );
+    assert.ok(backgroundPaused(profile, 110));
+    observe.codex(
+      { rateLimits: { secondary: { windowDurationMins: 10080, usedPercent: 24 } } },
+      120
+    );
+    assert.ok(backgroundPaused(profile, 130));
+    assert.equal(planUsage(profile, 130)?.week?.left, 76);
+    assert.equal(planUsage(profile, 130)?.fiveHours, undefined);
+    assert.equal(backgroundPaused(profile, 10000), false);
+    assert.equal(planUsage(profile, 10000)?.week?.left, 76);
+  } finally {
+    done();
+    clearPlan(profile);
+  }
+});
