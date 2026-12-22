@@ -589,7 +589,10 @@ for (const cli of ['claude', 'codex'] as const)
     p.update('Running verification.');
     assert.equal(p.view().updates?.length, 1);
     p.finishFollowUp('second', 'sent');
-    assert.deepEqual(p.view().followUps, [{ line: 'second', delivery: 'sent' }]);
+    assert.deepEqual(
+      p.view().followUps?.map(({ line, delivery }) => ({ line, delivery })),
+      [{ line: 'second', delivery: 'sent' }]
+    );
     assert.equal(p.view().decisions, undefined);
     p.beginFollowUp();
     p.update('Another check.');
@@ -605,10 +608,13 @@ for (const cli of ['claude', 'codex'] as const)
     const trail = p.finish();
     await p.finishPosts(trail);
     assert.deepEqual(saved, expected);
-    assert.deepEqual(trail.followUps, [
-      { line: 'second', delivery: 'sent' },
-      { line: 'fourth', delivery: 'unknown' }
-    ]);
+    assert.deepEqual(
+      trail.followUps?.map(({ line, delivery }) => ({ line, delivery })),
+      [
+        { line: 'second', delivery: 'sent' },
+        { line: 'fourth', delivery: 'unknown' }
+      ]
+    );
   });
 
 test('history and questions preserve build IDs and code examples', async () => {
@@ -729,4 +735,24 @@ test('connected CLI work has a safe live preview and fixed saved labels', async 
       /democtl|Worker not found|private-label/
     );
   }
+});
+
+test('the saved trail keeps the live order across receipt types', () => {
+  const p = new AnswerProgress('Run checks', []);
+  p.asking('codex', false);
+  p.decision('Allowed');
+  p.update('Checking.');
+  p.beginFollowUp();
+  p.finishFollowUp('next', 'sent');
+  p.decision('Finished');
+  const live = p.view();
+  const saved = p.finish();
+  assert.deepEqual(saved.decisions, live.decisions);
+  assert.deepEqual(saved.followUps, live.followUps);
+  assert.deepEqual(
+    saved.decisions?.map((d) => (typeof d === 'string' ? 0 : d.seq)),
+    [1, 4]
+  );
+  assert.equal(saved.updates?.[0].seq, 2);
+  assert.equal(saved.followUps?.[0].seq, 3);
 });

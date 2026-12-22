@@ -293,3 +293,82 @@ test('command history keeps its place on both sides of an edit', async () => {
   );
   assert.ok(cards.every((c) => 'change' in c && c.change.partial));
 });
+
+test('receipts keep their place through simultaneous posts, handoff and reload', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const trail = { steps: [], summary: '', ms: 7000 };
+  const q: Line = { id: 'q', role: 'you', text: 'Check', created_at: new Date(100).toISOString() };
+  const decisions = [1, 2, 3, 6].map((seq) => ({
+    id: 'd' + seq,
+    text: 'Allowed',
+    seq,
+    at: seq === 6 ? 6000 : 1000
+  }));
+  const updates = [4, 5].map((seq) => ({
+    id: String(seq),
+    text: 'Update',
+    seq,
+    at: seq === 4 ? 900 : 4900,
+    sentAt: seq === 4 ? 1000 : 5000,
+    provider: 'codex' as const,
+    after: q.id
+  }));
+  const answer: Line = {
+    id: 'a',
+    role: 'uuli',
+    text: 'Done',
+    created_at: new Date(7100).toISOString(),
+    trail: { ...trail, decisions: [...decisions, 'Legacy'] }
+  };
+  const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+  const expected = [
+    'q',
+    'decision-d1',
+    'decision-d2',
+    'decision-d3',
+    'post-4',
+    'post-5',
+    'decision-d6'
+  ];
+  assert.deepEqual(ids(withCards(threadLines([q], updates), [], [], decisions)), expected);
+  q.trail = { ...trail, posts: updates };
+  assert.deepEqual(ids(withCards(threadLines([q], updates), [], [], decisions)), expected);
+  assert.deepEqual(ids(withCards(threadLines([q, answer], updates), [], [], decisions)), [
+    ...expected,
+    'a'
+  ]);
+  assert.deepEqual(ids(withCards(threadLines([q, answer]))), [...expected, 'a']);
+  const followUps = [{ line: 'q', at: 2000, seq: 7, delivery: 'sent' as const }];
+  q.trail.cardActions = [{ key: 'save', text: 'Saved', at: 3000 }];
+  const mixed = [...expected.slice(0, 5), 'delivery-q', 'action-q:save', ...expected.slice(5)];
+  assert.deepEqual(ids(withCards(threadLines([q]), [], [], decisions, followUps)), mixed);
+  answer.trail!.followUps = followUps;
+  assert.deepEqual(ids(withCards(threadLines([q, answer]))), [...mixed, 'a']);
+});
+
+test('a click after a reply stays before the next request', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const answer: Line = {
+    id: 'a',
+    role: 'uuli',
+    text: 'Done',
+    created_at: new Date(1000).toISOString(),
+    trail: {
+      steps: [],
+      summary: '',
+      ms: 100,
+      cardActions: [{ key: 'save', text: 'Saved', at: 1500 }]
+    }
+  };
+  const q: Line = {
+    id: 'q',
+    role: 'you',
+    text: 'Continue',
+    created_at: new Date(2000).toISOString()
+  };
+  assert.deepEqual(
+    withCards([answer, q]).map((r) => r.id),
+    ['a', 'action-a:save', 'q']
+  );
+});

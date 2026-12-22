@@ -1,10 +1,15 @@
+import type { DecisionEntry, DecisionReceipt, FollowUp } from './progress.ts';
 import { commandOnly } from './change-head.ts';
 import { permitWait, type PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
 import type { WorkSet } from './work.svelte.ts';
 
-type Card = { id: string; key?: never; at: number } & (
-  { change: WorkSet; trail?: ThreadLine['trail'] } | { permit: PermitAsk }
+type Card = { id: string; key?: never; at: number; seq?: number } & (
+  | { change: WorkSet; trail?: ThreadLine['trail'] }
+  | { permit: PermitAsk }
+  | { decision: DecisionReceipt }
+  | { action: string }
+  | { delivery: FollowUp['delivery'] }
 );
 
 // Keep command summaries together between updates. Each session review stays in
@@ -34,9 +39,28 @@ function slices(set: WorkSet, boundaries: number[]) {
 
 // A file set starts live and ends attached to an answer. Keep its original time and key
 // throughout, including when a refresh contains both copies. Never reorder the messages.
-export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: PermitAsk[] = []) {
+export function withCards(
+  rows: ThreadLine[],
+  live: WorkSet[] = [],
+  asks: PermitAsk[] = [],
+  liveDecisions: DecisionEntry[] = [],
+  liveFollowUps: FollowUp[] = []
+) {
   const result: (ThreadLine | Card)[] = [];
   const seen = new Set<string>();
+  // Clicks can refer to a much older message. Place them in the turn when clicked.
+  const actions: Card[] = [];
+  for (const row of rows)
+    for (const a of row.trail?.cardActions ?? [])
+      if (a.at !== undefined)
+        actions.push({
+          id: 'action-' + row.id + ':' + a.key,
+          at: a.at,
+          seq: a.seq,
+          action: a.text
+        });
+  actions.sort((a, b) => a.at - b.at);
+  let nextAction = 0;
   let start = 0;
   function insert(
     end: number,
@@ -45,7 +69,27 @@ export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: Permit
     pending: PermitAsk[] = []
   ) {
     const cards: Card[] = [];
+    const active = end === rows.length;
+    const until = active ? Infinity : sentTime(rows[end]);
+    // A click between turns stays before the next request as history grows.
+    if (start < end && !rows[start].post)
+      while (nextAction < actions.length && actions[nextAction].at < sentTime(rows[start]))
+        result.push(actions[nextAction++]);
+    while (nextAction < actions.length && actions[nextAction].at <= until)
+      cards.push(actions[nextAction++]);
+    for (const decision of (active ? liveDecisions : trail?.decisions) ?? []) {
+      if (typeof decision === 'string' || seen.has(decision.id)) continue;
+      seen.add(decision.id);
+      cards.push({ id: 'decision-' + decision.id, at: decision.at, seq: decision.seq, decision });
+    }
+    for (const f of (active ? liveFollowUps : trail?.followUps) ?? []) {
+      const id = 'delivery-' + f.line;
+      if (f.at === undefined || seen.has(id)) continue;
+      seen.add(id);
+      cards.push({ id, at: f.at, seq: f.seq, delivery: f.delivery });
+    }
     const boundaries = [
+      ...cards.map((c) => c.at),
       ...rows.slice(start, end).map(sentTime),
       ...pending.map((p) => p.until - permitWait(p.local))
     ]
@@ -70,16 +114,28 @@ export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: Permit
         at: permit.until - permitWait(permit.local),
         permit
       });
-    cards.sort((a, b) => a.at - b.at);
-    let next = 0;
+    const events: { at: number; seq?: number; entry: ThreadLine | Card }[] = [];
     for (let i = start; i < end; i++) {
       const row = rows[i];
-      // Keep the opening request first, even in old chats with missing timestamps.
-      if (i > start || row.post)
-        while (next < cards.length && cards[next].at < sentTime(row)) result.push(cards[next++]);
-      result.push(row);
+      if (i === start && !row.post) result.push(row);
+      else events.push({ at: sentTime(row), seq: row.post?.seq, entry: row });
     }
-    while (next < cards.length) result.push(cards[next++]);
+    for (const card of cards) events.push({ at: card.at, seq: card.seq, entry: card });
+    // Leave unsequenced items in their stable slots, even between same-time posts.
+    events.sort((a, b) => a.at - b.at);
+    for (let i = 0; i < events.length;) {
+      let end = i + 1;
+      while (end < events.length && events[end].at === events[i].at) end++;
+      if (end === i + 1) result.push(events[i].entry);
+      else {
+        const tied = events.slice(i, end);
+        const ordered = tied.filter((e) => e.seq !== undefined).sort((a, b) => a.seq! - b.seq!);
+        let next = 0;
+        for (const event of tied)
+          result.push((event.seq === undefined ? event : ordered[next++]).entry);
+      }
+      i = end;
+    }
   }
   for (const [i, row] of rows.entries()) {
     if (row.role !== 'uuli' || row.post) continue;

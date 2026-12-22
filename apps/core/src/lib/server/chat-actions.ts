@@ -1,9 +1,11 @@
 import { memory } from '@uuli/memory';
+import { cardActionTime } from './chats.ts';
 import { record } from './diagnostics.ts';
 
 // Append without replacing drafts, simultaneous clicks, or permissions granted during streaming.
 // A stable key makes a repeated delivery of the same card decision harmless.
 export async function keepCardAction(chat: string, line: string, key: string, text: string) {
+  const time = cardActionTime(chat);
   let saved = false;
   try {
     const { rows } = await (
@@ -14,7 +16,7 @@ export async function keepCardAction(chat: string, line: string, key: string, te
         coalesce(trail->'cardActions','[]'::jsonb) || $3::jsonb)
         where chat_id=$1 and id=$2 and not coalesce(trail->'cardActions','[]'::jsonb) @> $4::jsonb
         returning id`,
-      [chat, line, JSON.stringify([{ key, text }]), JSON.stringify([{ key }])]
+      [chat, line, JSON.stringify([{ key, text, ...time }]), JSON.stringify([{ key }])]
     );
     saved = rows.length > 0;
     return saved;

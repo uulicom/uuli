@@ -18,6 +18,7 @@ import {
   WEB_TIMEOUT,
   type ChatActivity,
   type ChatUpdate,
+  type DecisionReceipt,
   type FollowUp,
   type ProgressView,
   type Step,
@@ -61,7 +62,11 @@ export class AnswerProgress {
   /** The stream block that holds it. */
   private shapeBlock = -1;
   private steps: Step[] = [];
-  private decisions: string[] = [];
+  private seq = 0;
+  stamp() {
+    return { at: Date.now(), seq: ++this.seq };
+  }
+  private decisions: DecisionReceipt[] = [];
   private blocked = false;
   private updates: ChatUpdate[] = [];
   private anchor?: string;
@@ -116,7 +121,7 @@ export class AnswerProgress {
   finishFollowUp(line: string, delivery: FollowUp['delivery'] | 'queue') {
     if (delivery !== 'queue') {
       this.anchor = line;
-      this.followUps.push({ line, delivery });
+      this.followUps.push({ line, delivery, ...this.stamp() });
     }
     for (const update of this.pendingUpdates ?? []) this.publish(update);
     this.pendingUpdates = undefined;
@@ -201,6 +206,7 @@ export class AnswerProgress {
       text,
       at: this.now(),
       sentAt: Date.now(),
+      seq: ++this.seq,
       provider: this.provider
     };
     if (this.pendingUpdates) this.pendingUpdates.push(message);
@@ -227,7 +233,7 @@ export class AnswerProgress {
 
   // Uuli's permission receipts stay separate from model text and the folded steps.
   decision(text: string) {
-    this.decisions.push(text);
+    this.decisions.push({ id: crypto.randomUUID(), text, ...this.stamp() });
     this.notify();
   }
   /**

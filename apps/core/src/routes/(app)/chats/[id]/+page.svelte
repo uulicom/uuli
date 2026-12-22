@@ -341,7 +341,13 @@
   });
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
   const timeline = $derived(
-    withCards(messages, thinking ? chats.liveSets?.[id] : undefined, chatAsks)
+    withCards(
+      messages,
+      thinking ? chats.liveSets?.[id] : undefined,
+      chatAsks,
+      thinking ? progress?.decisions : undefined,
+      thinking ? progress?.followUps : undefined
+    )
   );
   const awaitingApproval = $derived(
     chatAsks.length > 0 ||
@@ -1183,6 +1189,18 @@
   {/if}
 {/snippet}
 
+{#snippet deliveryStatus(delivery?: keyof typeof FOLLOW_UP)}
+  {#if delivery}
+    <p
+      role="status"
+      class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
+    >
+      <Icon name={delivery === 'sent' ? 'check' : 'alert'} size={14} class="shrink-0" />
+      {FOLLOW_UP[delivery]}
+    </p>
+  {/if}
+{/snippet}
+
 {#snippet decisions(receipts?: string[], actions = false)}
   <!-- Hide routine approvals and CLI reuse on older turns too. -->
   {@const visible = actions
@@ -1717,7 +1735,18 @@
             <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
             <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-              {#if 'change' in l}
+              {#if 'decision' in l}
+                <div
+                  class="permission-receipt empty:hidden [&+.permission-receipt]:-mt-3.5"
+                  aria-live="polite"
+                >
+                  {@render decisions([l.decision.text])}
+                </div>
+              {:else if 'action' in l}
+                {@render decisions([l.action], true)}
+              {:else if 'delivery' in l}
+                {@render deliveryStatus(l.delivery)}
+              {:else if 'change' in l}
                 <ChangeSummary
                   sets={[l.change]}
                   chat={id}
@@ -1821,19 +1850,7 @@
                     <span class="me-2">{@render timestamp(l)}</span>
                     {@render keepActions(l, lineActions(l))}
                   </div>
-                  {#if delivery}
-                    <p
-                      role="status"
-                      class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
-                    >
-                      <Icon
-                        name={delivery === 'sent' ? 'check' : 'alert'}
-                        size={14}
-                        class="shrink-0"
-                      />
-                      {FOLLOW_UP[delivery]}
-                    </p>
-                  {/if}
+                  {@render deliveryStatus(delivery)}
                 </div>
                 {#if l.failed}
                   <p class="text-status-danger-label text-small ms-auto -mt-3.5" role="status">
@@ -1841,13 +1858,16 @@
                   </p>
                 {/if}
                 {@render decisions(
-                  l.trail?.cardActions?.map((a) => a.text),
+                  l.trail?.cardActions?.filter((a) => a.at === undefined).map((a) => a.text),
                   true
                 )}
               {:else}
                 {@const held = heldLink(l.held)}
                 {@const actions = lineActions(l)}
-                {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
+                {@render decisions(
+                  receipts.decisions.get(l.id) ??
+                    l.trail?.decisions?.filter((d) => typeof d === 'string')
+                )}
                 {@const author = l.trail?.profileReply ? undefined : (specialist ?? room?.retired)}
                 {@const speaker = l.trail?.guest}
                 {#if speaker && !speaker.direct}
@@ -1951,7 +1971,7 @@
                       />
                     {/each}
                     {@render decisions(
-                      l.trail?.cardActions?.map((a) => a.text),
+                      l.trail?.cardActions?.filter((a) => a.at === undefined).map((a) => a.text),
                       true
                     )}
                     {#if l === lastLine && requested.length}
@@ -2224,7 +2244,7 @@
                 </article>
               {/if}
               {#snippet failed()}
-                {#if 'change' in l || 'permit' in l}
+                {#if !('role' in l)}
                   <p class="text-content-secondary text-small">
                     Couldn’t display this card. Reopen the chat to try again.
                   </p>
@@ -2303,9 +2323,6 @@
               {/each}
             </div>
           {/if}
-          <div class="empty:hidden" aria-live="polite">
-            {@render decisions(progress?.decisions)}
-          </div>
           <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
           {#if thinking && specialist}
             <div class="flex items-center gap-2 text-body" role="status">

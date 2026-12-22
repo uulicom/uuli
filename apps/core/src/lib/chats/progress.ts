@@ -56,7 +56,13 @@ export interface Step {
   done?: string;
 }
 
+export type DecisionReceipt = { id: string; text: string; at: number; seq: number };
+export type DecisionEntry = string | DecisionReceipt;
+export const decisionText = (entry: DecisionEntry) =>
+  typeof entry === 'string' ? entry : entry.text;
+
 export interface ChatUpdate {
+  seq?: number;
   /** Older updates only have elapsed time and live on the final answer. */
   id?: string;
   after?: string;
@@ -82,6 +88,8 @@ export interface ChatActivity {
 }
 
 export interface FollowUp {
+  at?: number;
+  seq?: number;
   line: string;
   delivery: 'sent' | 'unknown';
 }
@@ -95,7 +103,7 @@ export interface ProgressView {
   fileRevision?: number;
   updates?: ChatUpdate[];
   lastActivity?: number;
-  decisions?: string[];
+  decisions?: DecisionEntry[];
   stopLine?: string;
   steps: Step[];
   /** The answer so far, as the AI writes it, with Uuli's own control lines held back. */
@@ -153,12 +161,12 @@ export interface Trail {
   postIds?: string[];
   updates?: ChatUpdate[];
   /** Confirmed clicks after a line was saved. Kept out of the words sent to the AI. */
-  cardActions?: { key: string; text: string }[];
+  cardActions?: { key: string; text: string; at?: number; seq?: number }[];
   savedNote?: { id: string; change: number };
   savedTask?: { id: string; version: string };
   reviewed?: boolean;
   hasFiles?: boolean;
-  decisions?: string[];
+  decisions?: DecisionEntry[];
   attachments?: boolean;
   stopped?: boolean;
   signIn?: { cli: AgentCli; id?: string };

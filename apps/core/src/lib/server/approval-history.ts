@@ -1,3 +1,4 @@
+import { decisionText } from '../chats/progress.ts';
 import { randomUUID } from 'node:crypto';
 import { clock, type AccessChoice, type AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -227,15 +228,17 @@ export async function restorePreviewDecisions(
       return [];
     // A saved grant and a manual decision can share a scope. Keep explicit receipts authoritative.
     if (
-      trail.decisions?.some(
-        (d) =>
-          d.startsWith('You approved “') ||
-          d.startsWith('You approved saving “') ||
-          d.startsWith('You approved the preview on port ') ||
-          d.startsWith('You chose Always allow for ') ||
-          d.startsWith('Auto approved the ') ||
-          d.startsWith('Preview approval · ')
-      )
+      trail.decisions
+        ?.map(decisionText)
+        .some(
+          (d) =>
+            d.startsWith('You approved “') ||
+            d.startsWith('You approved saving “') ||
+            d.startsWith('You approved the preview on port ') ||
+            d.startsWith('You chose Always allow for ') ||
+            d.startsWith('Auto approved the ') ||
+            d.startsWith('Preview approval · ')
+        )
     )
       return [];
     const end = new Date(created_at).getTime();
@@ -272,7 +275,9 @@ export async function restorePreviewDecisions(
   for (const { trail, receipts } of missing) {
     if (!receipts.length) continue;
     const lines = (trail.decisions ??= []);
-    const browser = lines.findIndex((d) => d.startsWith('Auto approved opening the local preview'));
+    const browser = lines.findIndex((d) =>
+      decisionText(d).startsWith('Auto approved opening the local preview')
+    );
     lines.splice(browser < 0 ? lines.length : browser, 0, ...receipts);
   }
 }
