@@ -24,7 +24,8 @@ export async function openPreview(
   token: string,
   browser: Browser,
   deps = { readyUrl, previewToken, openApp, openItem },
-  stillAllowed?: () => Promise<boolean>
+  stillAllowed?: () => Promise<boolean>,
+  path?: string
 ) {
   if (!token || !browsers.includes(browser) || deps.previewToken(id, port) !== token) return false;
   const url = await deps.readyUrl(id, port);
@@ -35,9 +36,12 @@ export async function openPreview(
     deps.previewToken(id, port) !== token
   )
     return false;
+  const destination = path === undefined ? url : localPreviewUrl(port, path);
+  if (!destination) return false;
   return (
-    (await (browser === 'Default' ? deps.openItem(url) : deps.openApp(bundle[browser], url))) ===
-    true
+    (await (browser === 'Default'
+      ? deps.openItem(destination)
+      : deps.openApp(bundle[browser], destination))) === true
   );
 }
 

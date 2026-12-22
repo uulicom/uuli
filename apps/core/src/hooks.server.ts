@@ -21,6 +21,7 @@ import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
 import { fromShell, lock, startSignIn } from '#lib/server/sign-in.ts';
 import { restoreDevPage, whileCommandsRun, commandsRunning } from '#lib/server/live/guard.ts';
+import { recoverPreviewProcesses, shutdownPreviews } from '#lib/server/live/preview-process.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
@@ -47,8 +48,19 @@ if (desktopDev() || isScratchCopy()) {
 if (process.env.UULI_APP === '1') {
   // The allocator has read its launch setting. Keep it out of tools the user runs.
   if (process.platform === 'darwin') delete process.env.MallocLargeCache;
-  process.on('sveltekit:shutdown', () => process.exit(0));
-  process.stdin.on('close', () => process.exit(0)).resume();
+  const shell = globalThis as typeof globalThis & { uuliClosingHooks?: boolean };
+  if (!shell.uuliClosingHooks) {
+    shell.uuliClosingHooks = true;
+    const quit = () => void shutdownPreviews().finally(() => process.exit(0));
+    process.once('sveltekit:shutdown', quit);
+    process.stdin.once('close', quit).resume();
+    process.once('beforeExit', () => void shutdownPreviews());
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.prependOnceListener(signal, () => {
+        if (process.listenerCount(signal)) void shutdownPreviews();
+        else quit();
+      });
+  }
 }
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
@@ -86,7 +98,10 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
-  if (macDesktop()) recoverPreviewFiles();
+  if (macDesktop()) {
+    await recoverPreviewProcesses();
+    recoverPreviewFiles();
+  }
   startupStep('memory');
   try {
     await maintainMemory();

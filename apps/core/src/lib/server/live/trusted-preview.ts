@@ -1,3 +1,4 @@
+import { previewProcess } from './preview-process.ts';
 import { runGrouped } from '@uuli/platform';
 import { appVariable, previewCommand, dependencyCommands } from '../../chats/development.ts';
 import { boxRunning } from './guard.ts';
@@ -37,15 +38,21 @@ export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0], in
   const evidence = p.evidence ?? previewEvidence();
   const ended = boxRunning(opts.folder, p.developer);
   try {
-    const r = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', opts.argv[4]], {
+    const managed = previewProcess(
+      opts.folder,
+      ['/bin/bash', '--noprofile', '--norc', '-c', opts.argv[4]],
+      p.onGroup,
+      opts.signal
+    );
+    const r = await runGrouped('/bin/bash', managed.argv.slice(1), {
       cwd: opts.folder,
       env,
       ms,
       observe: evidence.observe,
-      onGroup: p.onGroup,
+      onGroup: managed.onGroup,
       renewFor: p.remaining,
-      signal: opts.signal
-    });
+      signal: managed.signal
+    }).finally(managed.finish);
     return {
       started: r.started,
       code: r.code,

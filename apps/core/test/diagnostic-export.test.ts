@@ -510,14 +510,18 @@ test('model choices omit profile, model and reasoning in history and exports', a
 test('environment events omit commands, paths and values in history and exports', async (t) => {
   const db = openHistory(join(root, 'environment'));
   t.after(() => db.close());
-  const data = { phase: 'launch', outcome: 'failed', issue: 'temporary' } as const;
+  const data = { phase: 'launch', outcome: 'failed', issue: 'lock' } as const;
+  const recovered = { phase: 'recovery', outcome: 'ready' } as const;
   await withHistory(db, async () => {
     trace(() => {
       record('chat.environment', data);
+      record('chat.environment', recovered);
       for (const extra of [
         { phase: secret },
         { outcome: secret },
         { issue: secret },
+        { output: secret },
+        { commandLine: secret },
         { variables: secret },
         { model: secret },
         { command: secret },
@@ -528,10 +532,16 @@ test('environment events omit commands, paths and values in history and exports'
     });
     assert.deepEqual(
       db.read(0).map((r) => r.data),
-      [data]
+      [data, recovered]
     );
     const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
-    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    assert.deepEqual(
+      strFromU8(files['events.jsonl'])
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).data),
+      [data, recovered]
+    );
     for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
   });
 });

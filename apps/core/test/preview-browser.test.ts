@@ -26,6 +26,16 @@ test('open only the verified page in the requested browser, never follow a repla
     await openPreview('session', 4700, 'mine', 'Default', deps, async () => false),
     false
   );
+  const fromLog = (path: string) =>
+    openPreview('session', 4700, 'mine', 'Default', deps, undefined, path);
+  for (const path of [
+    '//outside.invalid',
+    '/../private',
+    '/token?key=demo',
+    'http://127.0.0.1:4701/'
+  ])
+    assert.equal(await fromLog(path), false);
+  assert.equal(await fromLog('/dashboard'), true);
   deps.readyUrl = async () => url + 'app';
   assert.equal(await open(), true);
   for (const other of [
@@ -46,6 +56,7 @@ test('open only the verified page in the requested browser, never follow a repla
   assert.deepEqual(calls, [
     ['com.microsoft.edgemac', url],
     [url],
+    [url + 'dashboard'],
     ['com.microsoft.edgemac', url + 'app']
   ]);
 });
