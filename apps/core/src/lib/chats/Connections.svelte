@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { get, send, Refused } from '../api.ts';
   import {
     directory,
@@ -42,7 +42,7 @@
     args = $state(''),
     names = $state(''),
     env = $state('');
-  const field = 'field w-full px-3 py-2 text-body font-normal';
+  const field = 'field min-w-0 w-full px-3 py-2 text-body font-normal';
   const icons = new Map<string, IconName>([
     ['linear', 'list'],
     ['github', 'pull'],
@@ -70,24 +70,39 @@
   let removing = $state<Account>();
   let choices = $state<string[]>([]);
   let selected = $state('');
-  function statusText(status: string) {
-    switch (status) {
-      case 'connected':
-        return 'This account is connected.';
-      case 'needs_auth':
-        return 'Sign in again to use this account.';
-      case 'disabled':
-        return 'This account is turned off. Reconnect to use it again.';
-      default:
-        return 'Uuli couldn’t reach this account. Check the server and reconnect.';
-    }
+  let loaded = $state(false);
+  let loadFailed = $state(false);
+  let heading: HTMLElement;
+  const connected = $derived(data.accounts.filter((a) => a.status === 'connected').length);
+  const matches = $derived(
+    data.accounts.filter((a) =>
+      [serviceName(a.kind), a.kind, a.label, a.slug]
+        .join(' ')
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase())
+    )
+  );
+
+  function folderNames(folders: Folder[]) {
+    const names = folders
+      .slice(0, 3)
+      .map((f) => f.name)
+      .join(', ');
+    return folders.length > 3 ? names + ' and ' + (folders.length - 3) + ' more' : names;
+  }
+
+  async function focusHeading() {
+    await tick();
+    heading?.focus();
   }
   async function load() {
     try {
       data = await get(api);
+      loaded = true;
+      loadFailed = false;
       if (link && data.accounts.some((a) => a.id === active && a.status === 'connected')) link = '';
     } catch {
-      problem = 'Couldn’t load accounts.';
+      loadFailed = true;
     }
   }
   onMount(() => {
@@ -109,6 +124,7 @@
     env = ('command' in config ? config.envKeys : [])?.join(', ') ?? '';
     args = 'command' in config ? JSON.stringify(config.args) : '[]';
     adding = true;
+    void focusHeading();
     problem = link = '';
   }
   function reset() {
@@ -119,6 +135,7 @@
     raw = link = problem = '';
     secrets = {};
     custom = false;
+    void focusHeading();
   }
   async function act(action: string, body: object) {
     busy = true;
@@ -196,13 +213,39 @@
       .filter(Boolean);
 </script>
 
+{#snippet status(a: Account)}
+  {@const ok = a.status === 'connected'}
+  {@const off = a.status === 'disabled'}
+  <span
+    class="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-caption font-medium {ok
+      ? 'bg-status-success-surface text-status-success-label'
+      : off
+        ? 'bg-surface-inset text-content-secondary'
+        : 'bg-status-caution-surface text-status-caution-label'}"
+  >
+    <span class="size-1.5 rounded-full bg-current"></span>
+    {ok
+      ? 'Connected'
+      : off
+        ? 'Turned off'
+        : a.status === 'needs_auth'
+          ? 'Sign-in required'
+          : 'Unreachable'}
+  </span>
+{/snippet}
+
 {#snippet binding(a: Account, f: Folder)}
   {@const name = folder ? a.label : f.name}
   {@const inherited = accessOptions.find((o) => o.value === f.resolved?.[a.id])?.label ?? 'Off'}
   <div class="row flex flex-wrap items-center justify-between gap-2 p-2 text-body">
-    <span>
-      {name}
-      {#if folder}<span class="text-small text-content-secondary">{a.slug}</span>{/if}
+    <span class="min-w-0 flex-1 basis-32">
+      {#if folder}
+        <span class="flex flex-wrap items-center gap-2">
+          <span class="font-medium">{name}</span>
+          {@render status(a)}
+        </span>
+        <span class="copyable block text-small text-content-secondary">{a.slug}</span>
+      {:else}{name}{/if}
     </span>
     <Dropdown
       size="sm"
@@ -220,17 +263,74 @@
   </div>
 {/snippet}
 <div
-  class={folder ? 'space-y-2 text-body' : 'mx-auto max-w-[60rem] space-y-3 p-6 text-body sm:p-9'}
+  class={folder
+    ? 'space-y-3 text-body wrap-anywhere'
+    : '@container mx-auto max-w-[60rem] space-y-5 p-6 text-body wrap-anywhere sm:p-9'}
 >
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <h2 class={folder ? 'text-heading font-semibold' : 'text-title font-semibold'}>Connections</h2>
-    {#if folder}<a class="text-accent-label" href="/agents?tab=connections">Manage accounts</a>
-    {:else if !adding}<Button onclick={() => (adding = true)}>+ Add connection</Button>{/if}
+    <div class="min-w-0">
+      <h2
+        bind:this={heading}
+        tabindex="-1"
+        class={folder ? 'text-heading font-semibold' : 'text-title font-bold'}
+      >
+        {folder || !adding
+          ? 'Connections'
+          : review
+            ? reconnect
+              ? 'Reconnect account'
+              : 'Review connection'
+            : 'Add connection'}
+      </h2>
+      {#if !folder && !adding && loaded}
+        <p class="mt-1 text-content-secondary">
+          {#if data.accounts.length}
+            <span class="font-semibold text-accent-label">
+              {connected} of {data.accounts.length}
+            </span>
+            {data.accounts.length === 1 ? 'account connected.' : 'accounts connected.'}
+          {:else}
+            Connect an app via MCP, then choose which folders can use it.
+          {/if}
+        </p>
+      {/if}
+    </div>
+    {#if folder}<a class="text-accent-label hover:underline" href="/agents?tab=connections">
+        Manage accounts
+      </a>
+    {:else if !adding}<Button
+        disabled={busy}
+        onclick={() => {
+          adding = true;
+          void focusHeading();
+        }}
+      >
+        <Icon name="plus" size={16} /> Add connection
+      </Button>
+    {:else}
+      <Button variant="quiet" size="sm" onclick={reset}>Cancel</Button>
+    {/if}
   </div>
+  {#if loadFailed}
+    <div class="flex flex-wrap items-center gap-2 text-status-caution-label" role="alert">
+      {loaded
+        ? 'Couldn’t refresh accounts. Details may be out of date.'
+        : 'Couldn’t load accounts.'}
+      <Button variant="secondary" size="sm" onclick={load}>Try again</Button>
+    </div>
+  {:else if !loaded}
+    <p role="status" class="text-content-secondary">Loading accounts…</p>
+  {/if}
   {#if folder}
-    <p>
-      Changes save immediately. Read &amp; write allows automatic changes in Developer Mode Auto.
-    </p>
+    {#if loaded && !data.accounts.length}
+      <p class="text-content-secondary">
+        Add an account in Manage accounts to give this folder access.
+      </p>
+    {:else if data.accounts.length}
+      <p class="text-small text-content-secondary">
+        Changes save immediately. Read &amp; write allows automatic changes in Developer Mode Auto.
+      </p>
+    {/if}
     {#each data.folders.filter((f) => f.id === folder) as f}
       {#each data.accounts as a, i}
         {#if a.kind !== data.accounts[i - 1]?.kind}<h3
@@ -242,12 +342,13 @@
       {/each}
     {/each}
   {:else}
-    <p>Connect apps and tools once (via MCP) so any model or agent you choose can use them.</p>
     {#if adding}
       <section class="card grid gap-4 p-4">
         <div class="flex flex-wrap gap-2 text-small">
           <Button
-            variant="secondary"
+            aria-pressed={!custom && !review}
+            class={!custom && !review ? 'bg-accent-surface text-accent-label' : ''}
+            variant="quiet"
             size="sm"
             onclick={() => {
               reset();
@@ -256,15 +357,17 @@
           >
             Directory
           </Button><Button
-            variant="secondary"
+            aria-pressed={custom && !review}
+            class={custom && !review ? 'bg-accent-surface text-accent-label' : ''}
+            variant="quiet"
             size="sm"
             onclick={() => {
               reset();
               adding = custom = true;
             }}
           >
-            Custom MCP / Paste JSON
-          </Button><Button variant="quiet" size="sm" class="ms-auto" onclick={reset}>Cancel</Button>
+            Custom MCP or JSON
+          </Button>
         </div>
         {#if review}
           {@const c = review.config}
@@ -280,7 +383,7 @@
                 Check documentation · {new URL(c.docsUrl).hostname}
               </a>{/if}
           </p>
-          <fieldset disabled={!!reconnect} class="grid gap-3 sm:grid-cols-2">
+          <fieldset disabled={!!reconnect} class="grid min-w-0 gap-3 @lg:grid-cols-2">
             <label class="grid gap-1 text-small font-medium">
               Account label<input
                 class={field}
@@ -318,7 +421,7 @@
                   />
                 </label>{/if}
             {:else}
-              <p class="sm:col-span-2">
+              <p class="@lg:col-span-2">
                 Local commands run as you with Mac and network access. They can install software.
                 Only use a publisher you trust. Keep secrets out of arguments.
               </p>
@@ -420,15 +523,24 @@
           </p>
           <input
             class={field}
-            placeholder="Describe what you want to connect, like my second Linear workspace"
+            aria-label="Describe what you want to connect"
+            placeholder="My second Linear workspace"
             bind:value={question}
           />
-          <Button disabled={busy || !question.trim()} onclick={build}>Build with AI</Button>
-          <div class="grid gap-3 sm:grid-cols-3">
+          <Button
+            variant="secondary"
+            class="justify-self-start"
+            disabled={busy || !question.trim()}
+            onclick={build}
+          >
+            Build with AI
+          </Button>
+          <h3 class="text-heading font-semibold">Choose an app</h3>
+          <div class="grid gap-3 @md:grid-cols-2 @2xl:grid-cols-3">
             {#each directory as d}
               <button
                 type="button"
-                class="card liftable grid gap-1 p-4 text-start hover:text-accent-label"
+                class="row grid content-start gap-1 border border-border-subtle p-3 text-start hover:text-accent-label"
                 onclick={() => edit(d)}
               >
                 <strong class="flex items-center gap-2 text-body">
@@ -441,130 +553,221 @@
           </div>
         {/if}
       </section>
-    {/if}
-    {#if link}<a class="text-accent-label" href={link} target="_blank" rel="noreferrer">
-        Continue sign-in at {new URL(link).hostname}
-      </a>{/if}
-    <div class="flex gap-4">
-      <input class={field} placeholder="Filter by service or account" bind:value={filter} /><Button
-        variant="secondary"
-        size="sm"
-        onclick={load}
-      >
-        Refresh
-      </Button>
-    </div>
-    {#each data.accounts.filter((a) => (a.kind + ' ' + a.label + ' ' + a.slug)
-        .toLowerCase()
-        .includes(filter.toLowerCase())) as a (a.id)}
-      {@const reads = a.tools.filter((t) => (t.accessOverride ?? t.access) === 'read').length}
-      <section class="card grid gap-3 p-4 wrap-anywhere">
-        <h3 class="flex items-center gap-2 text-heading font-semibold">
-          <Icon name={icons.get(a.kind) ?? 'app'} />{a.label}
-          <span class="rounded-full bg-accent-surface px-2 text-small">
-            {'url' in a.config ? 'Remote' : 'Local'}
-          </span>
-        </h3>
-        <p class="text-small text-content-secondary">
-          {a.slug} · {a.tools.length} tools · {reads} read, {a.tools.length - reads} write
-        </p>
-        <p class="flex items-center gap-2 text-body">
-          <span
-            class={`size-2 shrink-0 rounded-full ${a.status === 'connected' ? 'bg-status-success' : 'bg-status-caution'}`}
-          ></span>{statusText(a.status)}
-        </p>
-        <p>
-          {data.folders
-            .filter((f) => ['read', 'write'].includes(f.resolved?.[a.id] ?? ''))
-            .map((f) => f.name)
-            .join(', ') || 'Off in all folders'}
-        </p>
-        <div class="flex flex-wrap gap-2 text-small">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onclick={() => act('sync', { id: a.id })}
+    {:else}
+      {#if link}<a
+          class="block rounded-10 bg-accent-surface p-3 font-medium text-accent-label hover:underline"
+          href={link}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Continue sign-in at {new URL(link).hostname} ↗
+        </a>{/if}
+      {#if loaded && !data.accounts.length}
+        <div class="card grid justify-items-center gap-2 px-4 py-9 text-center">
+          <Icon name="app" size={28} />
+          <h3 class="text-heading font-semibold">No accounts yet</h3>
+          <p class="max-w-sm text-content-secondary">
+            Choose an app from the directory or add a custom MCP server. Folder access starts off.
+          </p>
+        </div>
+      {:else if data.accounts.length}
+        <div class="flex items-center gap-2">
+          <label
+            class="field flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-content-secondary"
           >
-            Test &amp; refresh tools
-          </Button>
-          <Button variant="secondary" size="sm" onclick={() => edit(a, a.id)}>
-            {a.status === 'needs_auth' ? 'Sign in again' : 'Reconnect'}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onclick={() => edit({ ...a, label: a.label + ' 2' })}
-          >
-            Duplicate for another account
+            <Icon name="search" size={16} />
+            <input
+              class="min-w-0 flex-1 bg-transparent text-content-primary"
+              type="search"
+              aria-label="Filter by service or account"
+              placeholder="Filter accounts"
+              bind:value={filter}
+            />
+          </label>
+          <Button variant="quiet" size="sm" onclick={load} disabled={busy}>
+            <Icon name="refresh" size={15} /> Refresh
           </Button>
         </div>
-        <details open={active === a.id && a.status === 'connected'}>
-          <summary class="row cursor-pointer p-2 text-small font-semibold">
-            Where should this be available?
-          </summary>
-          <p class="text-small text-content-secondary">
-            New accounts start off. Read &amp; write permits automatic changes in Developer Mode
-            Auto. Changes save immediately.
-          </p>
-          {#if !data.folders.length}<p>
-              Create a chat folder to enable this account.
-            </p>{/if}{#each data.folders as f}{@render binding(a, f)}{/each}
-        </details>
-        <details class="space-y-2">
-          <summary class="row cursor-pointer p-2 text-small font-semibold">Inspect tools</summary>
-          <p class="text-small text-content-secondary">
-            Only mark a tool as Read if you trust it to leave the account unchanged. Read tools can
-            run without asking, even in Plan.
-          </p>
-          {#each a.tools as t}
-            <div class="row flex flex-wrap items-center justify-between gap-2 p-2">
-              <div class="min-w-0 flex-1 basis-48">
-                <span class="font-medium">{t.name}</span>
-                <span class="rounded-6 bg-accent-surface px-2 text-caption">
-                  {(t.accessOverride ?? t.access) === 'read' ? 'Read' : 'Write'}
-                </span>
-                <p class="text-small text-content-secondary">{t.description}</p>
+        <div class="space-y-3">
+          {#each matches as a (a.id)}
+            {@const reads = a.tools.filter((t) => (t.accessOverride ?? t.access) === 'read').length}
+            {@const readFolders = data.folders.filter((f) => f.resolved?.[a.id] === 'read')}
+            {@const writeFolders = data.folders.filter((f) => f.resolved?.[a.id] === 'write')}
+            {@const ok = a.status === 'connected'}
+            <section class="card px-4 pt-4 pb-2" aria-label={a.label}>
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex min-w-0 flex-1 basis-56 items-center gap-3">
+                  <span
+                    class="grid size-10 shrink-0 place-items-center rounded-10 bg-surface-inset"
+                  >
+                    <Icon name={icons.get(a.kind) ?? 'app'} size={21} />
+                  </span>
+                  <div class="min-w-0">
+                    <h3 class="text-heading font-semibold">{a.label}</h3>
+                    <p class="text-small text-content-secondary">
+                      {#if a.label !== serviceName(a.kind)}{serviceName(a.kind)} ·
+                      {/if}
+                      <span class="copyable">{a.slug}</span> · {'url' in a.config
+                        ? 'Remote'
+                        : 'Local'}
+                    </p>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  {@render status(a)}
+                  {#if !ok && !(link && active === a.id)}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onclick={() => edit(a, a.id)}
+                    >
+                      {a.status === 'needs_auth' ? 'Sign in again' : 'Reconnect'}
+                    </Button>
+                  {/if}
+                </div>
               </div>
-              <Dropdown
-                label={`Access for ${t.name}`}
-                size="sm"
-                disabled={busy}
-                value={t.accessOverride ?? ''}
-                options={[
-                  { value: '', label: `Default (${t.access === 'read' ? 'Read' : 'Write'})` },
-                  { value: 'read', label: 'Read' },
-                  { value: 'write', label: 'Write' }
-                ]}
-                onchange={(access) => act('override', { id: a.id, tool: t.name, access })}
-              />
+              {#if !ok && !['needs_auth', 'disabled'].includes(a.status)}
+                <p class="mt-2 text-small text-status-caution-label">
+                  Check the server and reconnect to try again.
+                </p>
+              {/if}
+              <div class="mt-3 border-bs border-border-subtle pt-1">
+                <details open={active === a.id && ok}>
+                  <summary>
+                    <Icon name="folder" size={16} /> Folder access
+                    <span class="detail">
+                      {#if !readFolders.length && !writeFolders.length}Off in all folders{/if}
+                      {#if writeFolders.length}<span>
+                          Read &amp; write · {folderNames(writeFolders)}
+                        </span>{/if}
+                      {#if readFolders.length}<span>
+                          Read only · {folderNames(readFolders)}
+                        </span>{/if}
+                    </span>
+                    <Icon name="chevron-right" size={15} />
+                  </summary>
+                  <p class="text-small text-content-secondary">
+                    New accounts start off. Read &amp; write permits automatic changes in Developer
+                    Mode Auto. Changes save immediately.
+                  </p>
+                  {#if !data.folders.length}<p>
+                      Create a chat folder to enable this account.
+                    </p>{/if}{#each data.folders as f}{@render binding(a, f)}{/each}
+                </details>
+                <details class="open:space-y-2">
+                  <summary>
+                    <Icon name="layers" size={16} /> Tools
+                    <span class="detail">{reads} read · {a.tools.length - reads} write</span><Icon
+                      name="chevron-right"
+                      size={15}
+                    />
+                  </summary>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onclick={() => act('sync', { id: a.id })}
+                  >
+                    Test &amp; refresh tools
+                  </Button>
+                  <p class="text-small text-content-secondary">
+                    Only mark a tool as Read if you trust it to leave the account unchanged. Read
+                    tools can run without asking, even in Plan.
+                  </p>
+                  {#each a.tools as t}
+                    <div class="row flex flex-wrap items-center justify-between gap-2 p-2">
+                      <div class="min-w-0 flex-1 basis-48">
+                        <span class="font-medium">{t.name}</span>
+                        <span class="rounded-6 bg-accent-surface px-2 text-caption">
+                          {(t.accessOverride ?? t.access) === 'read' ? 'Read' : 'Write'}
+                        </span>
+                        <p class="text-small text-content-secondary">{t.description}</p>
+                      </div>
+                      <Dropdown
+                        label={`Access for ${t.name}`}
+                        size="sm"
+                        disabled={busy}
+                        value={t.accessOverride ?? ''}
+                        options={[
+                          {
+                            value: '',
+                            label: `Default (${t.access === 'read' ? 'Read' : 'Write'})`
+                          },
+                          { value: 'read', label: 'Read' },
+                          { value: 'write', label: 'Write' }
+                        ]}
+                        onchange={(access) => act('override', { id: a.id, tool: t.name, access })}
+                      />
+                    </div>
+                  {/each}
+                </details>
+                <details class="open:space-y-2">
+                  <summary>
+                    <Icon name="settings" size={16} /> Account settings
+                    <span class="detail">Edit or remove</span><Icon
+                      name="chevron-right"
+                      size={15}
+                    />
+                  </summary>
+                  <div class="flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onclick={() => edit(a, a.id)}
+                    >
+                      Reconnect
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onclick={() => edit({ ...a, label: a.label + ' 2' })}
+                    >
+                      Duplicate account
+                    </Button>
+                  </div>
+                  <label class="grid gap-1 text-small font-medium">
+                    Account label<input class={field} bind:value={a.label} />
+                  </label><label class="grid gap-1 text-small font-medium">
+                    Slug<input class={field} bind:value={a.slug} />
+                  </label>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onclick={() => act('rename', { id: a.id, label: a.label, slug: a.slug })}
+                  >
+                    Save name
+                  </Button>
+                  <Button variant="danger" size="sm" disabled={busy} onclick={() => (removing = a)}>
+                    Remove
+                  </Button>
+                </details>
+              </div>
+            </section>
+          {:else}
+            <div class="flex flex-wrap items-center justify-center gap-2 py-6">
+              <p role="status">No matching accounts.</p>
+              <Button variant="secondary" size="sm" onclick={() => (filter = '')}>
+                Clear filter
+              </Button>
             </div>
           {/each}
-        </details>
-        <details class="space-y-2">
-          <summary class="row cursor-pointer p-2 text-small font-semibold">Edit or remove</summary>
-          <label class="grid gap-1 text-small font-medium">
-            Account label<input class={field} bind:value={a.label} />
-          </label><label class="grid gap-1 text-small font-medium">
-            Slug<input class={field} bind:value={a.slug} />
-          </label>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onclick={() => act('rename', { id: a.id, label: a.label, slug: a.slug })}
-          >
-            Save name
-          </Button>
-          <Button variant="danger" size="sm" disabled={busy} onclick={() => (removing = a)}>
-            Remove
-          </Button>
-        </details>
-      </section>
-    {/each}
+        </div>
+      {/if}
+    {/if}
   {/if}
-  {#if problem}<p class="text-small text-status-danger-label" role="alert">{problem}</p>{/if}
-  {#if busy}<p role="status">Checking connection…</p>{/if}
+  {#if problem || busy}
+    <div
+      class="sticky inset-be-2 flex items-center justify-between gap-2 rounded-10 border border-border-control bg-surface-card px-3 py-2 text-small"
+    >
+      {#if problem}<p class="text-status-caution-label" role="alert">{problem}</p>
+        <Button variant="quiet" size="sm" onclick={() => (problem = '')}>Dismiss</Button>
+      {:else}<p role="status">Checking connection…</p>{/if}
+    </div>
+  {/if}
 </div>
 
 {#if removing}
@@ -583,3 +786,51 @@
     folder. You can’t undo this.
   </Confirm>
 {/if}
+
+<style>
+  summary {
+    display: grid;
+    grid-template-columns: 1rem auto 1fr 1rem;
+    align-items: center;
+    gap: 0.5rem;
+    margin-inline: -0.5rem;
+    padding: 0.5rem;
+    border-radius: var(--radius-10);
+    font-size: var(--text-small);
+    font-weight: 500;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:hover,
+  details[open] > summary {
+    background: var(--color-surface-card-hover);
+  }
+  summary :global(svg:last-child) {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  details[open] > summary :global(svg:last-child) {
+    transform: rotate(90deg);
+  }
+  details[open] {
+    padding-block-end: 0.75rem;
+  }
+  details[open] > summary {
+    margin-block-end: 0.75rem;
+  }
+  .detail {
+    display: grid;
+    text-align: end;
+    color: var(--color-content-secondary);
+    font-weight: 400;
+  }
+  @container (inline-size < 32rem) {
+    .detail {
+      grid-column: 2 / -1;
+      text-align: start;
+    }
+  }
+</style>
