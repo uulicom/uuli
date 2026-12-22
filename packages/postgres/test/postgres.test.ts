@@ -208,27 +208,23 @@ test('a folder too deep for a socket path gets a short private one instead', () 
 
 test('a held background transaction cannot capture a foreground query', { skip }, async () => {
   const db = await openNative({ home: freshHome(), log: () => {} });
-  const waiting = Promise.withResolvers<number>();
-  const release = Promise.withResolvers<void>();
+  let ready!: (pid: number) => void, resume!: () => void;
+  const waiting = new Promise<number>((resolve) => (ready = resolve));
+  const release = new Promise<void>((resolve) => (resume = resolve));
   const query = 'select pg_backend_pid() as pid';
-  const bg = db
-    .background(() =>
-      db.transaction(async (tx) => {
-        const pid = (await tx.query<{ pid: number }>(query)).rows[0].pid;
-        waiting.resolve(pid);
-        await release.promise;
-      })
-    )
-    .catch((e) => {
-      waiting.reject(e);
-      throw e;
-    });
+  const bg = db.background(() =>
+    db.transaction(async (tx) => {
+      const pid = (await tx.query<{ pid: number }>(query)).rows[0].pid;
+      ready(pid);
+      await release;
+    })
+  );
   try {
-    const pid = await waiting.promise;
+    const pid = await Promise.race([waiting, bg]);
     const result = await db.query<{ pid: number }>(query);
     assert.notEqual(result.rows[0].pid, pid);
   } finally {
-    release.resolve();
+    resume();
     await bg;
     await db.close();
   }
