@@ -1,4 +1,5 @@
 import { watching, pullLabels, type PullState } from './pull-status.ts';
+import { runBadge, type SidebarRun } from './sidebar-runs.ts';
 import type { Line } from './thread.ts';
 import type { ChatActivity } from './progress.ts';
 
@@ -19,7 +20,8 @@ export function chatStatus(
   lines: readonly Line[] = [],
   review = false,
   blocked = false,
-  pull?: PullState
+  pull?: PullState,
+  run?: SidebarRun
 ): ChatStatus | undefined {
   if (permission === 'question') return { group: 'Needs you', label: 'Question', icon: 'chat' };
   if (permission) return { group: 'Needs you', label: 'Approval needed', icon: 'key' };
@@ -53,6 +55,14 @@ export function chatStatus(
     )
       return { group: 'Finished', label: pullLabels[pull], icon: 'check' };
     return { group: 'Needs you', label: pullLabels[pull], icon: 'alert' };
+  }
+  // A search or status filter shows the underlying chat instead of the stack.
+  if (run && run.finished !== undefined) {
+    const { label } = runBadge(run);
+    const duration = run.finished - run.started;
+    if (label === 'Completed' || label === 'Stopped')
+      return { group: 'Finished', label, icon: label === 'Stopped' ? 'pause' : 'check', duration };
+    return { group: 'Needs you', label, icon: label === 'Ready' ? 'check' : 'pause', duration };
   }
   if (!unread || last?.role !== 'uuli') return;
   return trail?.stopped

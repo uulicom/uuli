@@ -161,7 +161,12 @@ export async function offerNativeWork(
     !turn.signal.aborted &&
     snapshot?.connectors === session.connectors &&
     (reviewMode
-      ? !!snapshot && snapshot.id === id && snapshot.folder === folder && !snapshot.preset
+      ? !!snapshot &&
+        snapshot.id === id &&
+        snapshot.folder === folder &&
+        // A review process keeps its original flags until the next turn.
+        (!snapshot.preset ||
+          (snapshot.preset.profile === profile && snapshot.preset.native === undefined))
       : eligible(snapshot, profile, id, folder)) &&
     checkoutIdentity(folder) === root;
   if (!unchanged()) {

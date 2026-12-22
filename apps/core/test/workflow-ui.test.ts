@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewedMode, reviewLabel } from '../src/lib/chats/workflow-ui.ts';
 
-test('stage preferences require agreement and never opt into Auto', () => {
+test('stage preferences require agreement and an approved folder for faster modes', () => {
   for (const grant of [true, false]) {
-    assert.equal(reviewedMode(['auto'], grant), 'ask');
+    assert.equal(reviewedMode(['auto'], grant), grant ? 'auto' : 'ask');
+    assert.equal(reviewedMode(['auto', 'ask'], grant), 'plan');
     assert.equal(reviewedMode(['plan', 'plan'], grant), 'plan');
     assert.equal(reviewedMode(['ask', 'plan'], grant), 'plan');
     assert.equal(reviewedMode(['ask'], grant), 'ask');

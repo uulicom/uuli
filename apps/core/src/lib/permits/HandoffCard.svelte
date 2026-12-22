@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import ChainReview from './ChainReview.svelte';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
-  import { reviewedMode } from '../chats/workflow-ui.ts';
+  import { chainStages } from '../chats/handoff-plan.ts';
+  import { reviewedMode, reworkNotes } from '../chats/workflow-ui.ts';
   import { modes, type ChatMode } from '../chats/models.ts';
   import { untrack } from 'svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -20,7 +22,7 @@
   let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map((t) => t.gate ?? 'auto')));
   const ordered = $derived(batch.tasks.some((t) => t.chain));
   let developer = $state(
-    untrack(() => (ordered ? batch.developer === 'isolated' && !batch.base : !!batch.developer))
+    untrack(() => (ordered ? batch.developer === 'isolated' : !!batch.developer))
   );
   let chains = $state<Reviewed[][]>(
     untrack(() =>
@@ -35,28 +37,42 @@
               goal: s.goal,
               gate: s.gate ?? 'auto',
               workspace: s.workspace ?? (j ? 'shared_worktree' : 'new_worktree'),
-              mode: role === 'build' || role === 'verify' ? 'ask' : 'plan'
+              mode: preferred(s.agentId, role)
             };
           }) ?? []
       )
     )
   );
   function summary(steps: Reviewed[]) {
-    const names = steps.map(
-      (s) => batch.specialists?.find((a) => a.id === s.agentId)?.label.split(' · ')[0]
+    const name = (id: string) =>
+      batch.specialists?.find((a) => a.id === id)?.label.split(' · ')[0] ?? 'Agent';
+    const names = steps.map((s) => name(s.agentId));
+    const labels = steps.map(
+      (s, i) =>
+        names[i] +
+        ' · ' +
+        (batch.specialists?.find((a) => a.id === s.agentId)?.preferred
+          ? modes.find((m) => m.value === s.mode)?.label
+          : 'Provider defaults')
     );
     const pauses = steps.flatMap((s, i) => (s.gate === 'pause' ? [names[i]] : []));
     return (
-      names.join(' → ') +
+      labels.join(' → ') +
       ' · ' +
-      (pauses.length ? 'Pause after ' + pauses.join(', ') : 'Auto-advance')
+      (pauses.length ? 'Pause after ' + pauses.join(', ') : 'Auto-advance') +
+      reworkNotes(chainStages(steps, name))
+        .map((note) => ' · ' + note)
+        .join('')
     );
   }
-  function preferred(id: string): ChatMode {
+  function preferred(id: string, role?: string): ChatMode {
     const m = batch.specialists?.find((a) => a.id === id)?.preferred;
-    return reviewedMode([m], developer);
+    return reviewedMode(
+      [m ?? (role && !['build', 'verify'].includes(role) ? 'plan' : 'ask')],
+      developer
+    );
   }
-  let stageModes = $state(untrack(() => specialists.map(preferred)));
+  let stageModes = $state(untrack(() => specialists.map((id) => preferred(id))));
   let worktrees = $state(false);
   let commands = $state(false);
   let autoSave = $state(false);
@@ -90,6 +106,7 @@
             }
           : undefined
       );
+      if (allow) void refreshRuns();
     } catch {
       toast('This request is no longer waiting. Check the sidebar for any chats that started.');
     } finally {
@@ -238,9 +255,8 @@
           onchange={(event) => {
             developer = event.currentTarget.checked;
             worktrees = commands = autoSave = false;
-            if (!developer)
-              for (const steps of chains)
-                for (const step of steps) if (step.mode !== 'plan') step.mode = 'ask';
+            for (const steps of chains)
+              for (const step of steps) step.mode = preferred(step.agentId, step.role);
             stageModes = specialists.map((id, i) => preferred(overrides[i] || id));
           }}
         />
@@ -249,6 +265,9 @@
           {batch.developer === 'isolated'
             ? 'Each chat can run commands and edit its own worktree.'
             : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
+          {#if developer && selected.some((i) => chains[i].some((s) => s.mode === 'auto') || stageModes[i] === 'auto')}
+            Auto lets your provider make changes without asking.
+          {/if}
         </span>
       </label>
     {/if}

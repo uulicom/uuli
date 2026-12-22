@@ -4,7 +4,7 @@
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { toasts, toast } from '#lib/ui/toast.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import type { HudChat } from '#lib/chats/hud.ts';
+  import { activityTarget, type HudChat } from '#lib/chats/hud.ts';
   import HudReviews from './HudReviews.svelte';
   import { shell, inShell } from './shell.ts';
   import { hudEvent } from './notify.ts';
@@ -15,7 +15,12 @@
 
   async function open(id: string, target: string) {
     if (!inShell()) {
-      window.open('/chats/' + encodeURIComponent(id), '_blank', 'noopener');
+      window.open(
+        activityTarget(target) ?? '/chats/' + encodeURIComponent(id),
+        '_blank',
+        'noopener'
+      );
+      close();
       return;
     }
     const shown = await shell<boolean>('pill_chat', { id, target });
@@ -59,7 +64,7 @@
   {#each reviewing as row (row.id)}
     <div class="decision">
       {@render source(row.title || 'Requesting chat', row.id, 'review')}
-      <HudReviews {row} />
+      <HudReviews {row} openChat={open} />
     </div>
   {/each}
   {#if !reviewing.length && !permits.asks.length}

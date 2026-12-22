@@ -11,6 +11,7 @@ import type {
 } from '@uuli/contract';
 import { parseBuilds } from './builds.ts';
 import { sliceText } from '../../chats/build-plan.ts';
+import { queueSummary } from './posted.ts';
 import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
@@ -71,6 +72,7 @@ export async function transition(
   );
   if (!r.rows.length) throw Error('Run changed');
   await event(tx, run.id, status, { index });
+  await queueSummary(tx, run, status);
 }
 
 export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rework = false) {
@@ -122,6 +124,90 @@ export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rewor
   await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
 }
 
+// Report and settlement share the same rules. Re-evaluate under the run lock
+// at settlement because other reviewers may still be working.
+export function reportState(stage: Step, result: HandoffReceipt, reported: boolean): TaskStatus {
+  if (result.outcome === 'failed' || result.outcome === 'blocked') return 'waiting_user';
+  const fixable =
+    stage.role === 'review' && result.findings?.some((f) => f.severity === 'blocking');
+  if (!fixable && result.checks.some((c) => !c.passed)) return 'waiting_user';
+  if (stage.interaction === 'collaborate') return 'waiting_alignment';
+  if (
+    (stage.role === 'review' && !reported) ||
+    (result.outcome === 'findings' && !result.findings?.length)
+  )
+    return 'waiting_user';
+  return 'completed';
+}
+
+async function unresolved(tx: Tx, stage: Step, task: Task, result: HandoffReceipt) {
+  if (stage.role !== 'build' || task.stage_attempt <= 1) return;
+  const checklist = await tx.query<{ payload: { required: string[] } }>(
+    "select payload from workflow_events where run_id=$1 and task_id=$2 and kind='rework_checklist'",
+    [task.run_id, task.id]
+  );
+  const ids = checklist.rows[0]?.payload.required ?? [];
+  const missing = ids.filter(
+    (id) => !result.findings?.some((f) => f.id === id && f.resolution?.status === 'fixed')
+  );
+  if (
+    result.findings?.some((f) => f.resolution?.status === 'deferred' && f.severity === 'blocking')
+  )
+    return 'A rework blocker was deferred.';
+  if (missing.length) return 'Awaiting resolution for ' + missing.join(', ') + '.';
+}
+
+// undefined means clear, null means blocked without a safe loop.
+async function reworkTarget(tx: Tx, run: Run, task: Task, findings: ReturnType<typeof reconcile>) {
+  const stage = run.stages[run.current_stage_index];
+  if (stage.role !== 'review' || !(findings.agreed.length || findings.single.length)) return;
+  const loop = stage.loop;
+  if (!loop || task.stage_attempt > (loop.maxLoops ?? 3)) return null;
+  const index = run.stages.findIndex((s) => s.id === loop.backToStageId && s.role === 'build');
+  if (index < 0 || index >= run.current_stage_index) return null;
+  const eligible = await tx.query(
+    `select 1 from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed'
+       and not exists (select 1 from workflow_events where run_id=$1 and kind='review'
+       and payload->>'signature'=$3 and payload->>'stage'=$4) limit 1`,
+    [run.id, loop.backToStageId, findings.signature, stage.id]
+  );
+  return eligible.rows.length ? index : null;
+}
+
+export async function handoffPreview(tx: Tx, run: Run, task: Task, result: HandoffReceipt) {
+  const stage = run.stages[run.current_stage_index];
+  const state = reportState(stage, result, true);
+  if (state === 'waiting_alignment') return 'Finishing this turn will wait for user alignment.';
+  if (state === 'waiting_user') return 'Finishing this turn will pause for user input.';
+  const reason = await unresolved(tx, stage, task, result);
+  if (reason) return reason + ' Finishing this turn will pause for user input.';
+  const reviews = [{ reviewer: task.agent_id, receipt: result }];
+  if (stage.workers?.length > 1 && stage.role !== 'build') {
+    const peers = await tx.query<Task>(
+      'select * from workflow_tasks where run_id=$1 and stage_id=$2 and stage_attempt=$3 and id<>$4',
+      [run.id, stage.id, task.stage_attempt, task.id]
+    );
+    for (const peer of peers.rows) {
+      if (!peer.receipt || peer.status !== 'completed')
+        return 'The stage must wait for the other workers before it can advance.';
+      reviews.push({ reviewer: peer.agent_id, receipt: peer.receipt });
+    }
+  }
+  const index = await reworkTarget(tx, run, task, reconcile(reviews));
+  if (index === null) return 'Blocking findings will pause this run for user input.';
+  if (index !== undefined)
+    return (
+      'Finishing this turn will send the blockers back to ' +
+      run.stages[index].name +
+      ' for rework.'
+    );
+  if (stage.gate === 'pause') return 'Finishing this turn will pause for user review.';
+  const next = run.stages[run.current_stage_index + 1];
+  return next
+    ? 'Finishing this turn will hand off to ' + next.name + '.'
+    : 'Finishing this turn will complete the run.';
+}
+
 export async function settle(
   db: Db,
   task: Task,
@@ -134,21 +220,11 @@ export async function settle(
     if (!run || !['running', 'aligning'].includes(run.status)) return false;
     const stage = run.stages[run.current_stage_index];
     if (stage.id !== task.stage_id) return false;
-    if (state === 'completed' && stage.role === 'build' && task.stage_attempt > 1) {
-      const checklist = await tx.query<{ payload: { required: string[] } }>(
-        "select payload from workflow_events where run_id=$1 and task_id=$2 and kind='rework_checklist'",
-        [run.id, task.id]
-      );
-      const ids = checklist.rows[0]?.payload.required ?? [];
-      const unresolved = ids.filter(
-        (id) => !result.findings?.some((f) => f.id === id && f.resolution?.status === 'fixed')
-      );
-      if (unresolved.length) {
+    if (state === 'completed') {
+      const reason = await unresolved(tx, stage, task, result);
+      if (reason) {
         state = 'waiting_user';
-        result = {
-          ...result,
-          summary: result.summary + '\nAwaiting resolution for ' + unresolved.join(', ')
-        };
+        result = { ...result, summary: result.summary + '\n' + reason };
       }
     }
     const done = await tx.query(
@@ -189,38 +265,14 @@ export async function settle(
       pairs
     );
     if (stage.role === 'review') {
-      const old = await tx.query(
-        "select 1 from workflow_events where run_id=$1 and kind='review' and payload->>'signature'=$2 and payload->>'stage'=$3",
-        [run.id, findings.signature, stage.id]
-      );
+      const index = await reworkTarget(tx, run, task, findings);
       await event(tx, run.id, 'review', { ...findings, stage: stage.id });
-      if (
-        (findings.agreed.length || findings.single.length) &&
-        (stage.loop || (stage.gate === 'auto' && run.workflow_id !== 'builtin-pr-review'))
-      ) {
-        const index = run.stages.findIndex((s) => s.id === stage.loop?.backToStageId);
-        if (
-          !stage.loop ||
-          index < 0 ||
-          index >= run.current_stage_index ||
-          old.rows.length ||
-          task.stage_attempt > (stage.loop.maxLoops ?? 3)
-        ) {
+      if (index !== undefined) {
+        if (index === null) {
           await tx.query(
             "update workflow_tasks set status='waiting_user' where run_id=$1 and stage_id=$2 and stage_attempt=$3",
             [run.id, stage.id, task.stage_attempt]
           );
-          await transition(tx, run, 'needs_user');
-          return false;
-        }
-        if (
-          !(
-            await tx.query(
-              "select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed'",
-              [run.id, run.stages[index].id]
-            )
-          ).rows.length
-        ) {
           await transition(tx, run, 'needs_user');
           return false;
         }
@@ -256,7 +308,13 @@ export async function settle(
             suggestions: findings.suggestions,
             reviews: peers.map((p) => p.receipt?.summary)
           })
-        : peers.map((p) => p.receipt?.summary).join('\n')
+        : peers
+            .map((p) =>
+              p.receipt?.findings?.length
+                ? JSON.stringify({ summary: p.receipt.summary, findings: p.receipt.findings })
+                : p.receipt?.summary
+            )
+            .join('\n')
     );
     return true;
   });
@@ -302,7 +360,15 @@ export async function decide(
     );
     if (assigned.some((w) => !w)) return false;
     if (action === 'advance') {
-      if (run.status !== 'waiting_gate') return false;
+      if (run.status === 'needs_user' && nextStage && stage.interaction !== 'collaborate') {
+        const accepted = await tx.query(
+          `update workflow_tasks set status='completed' where run_id=$1 and stage_id=$2
+           and status='waiting_user' and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2) returning id`,
+          [run.id, stage.id]
+        );
+        if (!accepted.rows.length) return false;
+        await event(tx, run.id, 'stage_accepted', { stage: stage.id, next: nextStage.id });
+      } else if (run.status !== 'waiting_gate') return false;
     } else {
       if (run.status !== 'waiting_alignment') return false;
       if (action === 'align' && !content.trim()) return false;

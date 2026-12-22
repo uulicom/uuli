@@ -78,6 +78,8 @@ const { memory } = await import('@uuli/memory');
 const { createChat } = await import('../src/lib/server/chats.ts');
 const { idOf } = await import('../src/lib/server/chat-models.ts');
 const { save, pollPulls, load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
+// Complete module loading before the runner can tear down the temporary home.
+const { chatStatus } = await import('../src/lib/chats/activity.ts');
 test('Auto only skips review on an explicit matching request', () => {
   assert.ok(
     directRequest(
@@ -164,7 +166,6 @@ test('never merge without successful checks on the exact approved commit', () =>
     'failed'
   );
 });
-const { chatStatus } = await import('../src/lib/chats/activity.ts');
 test('watch status stays separate from running answers and approvals', () => {
   assert.equal(chatStatus(false, false, false, [], false, false, 'waiting')?.group, 'Running');
   assert.equal(chatStatus(false, false, false, [], false, false, 'failed')?.group, 'Needs you');

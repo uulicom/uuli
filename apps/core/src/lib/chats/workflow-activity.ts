@@ -4,7 +4,21 @@ import { reviewLabel } from './workflow-ui.ts';
 
 export type ReviewSection = 'usage' | 'changes' | 'save' | 'diff';
 export type Review = (t: Ticket, event: MouseEvent, section?: ReviewSection) => void;
+export type WaitReason =
+  | { kind: 'concurrency_global'; active: number; limit: number }
+  | { kind: 'concurrency_folder'; active: number; limit: number; folderId: string }
+  | { kind: 'wave'; waitingWave: number }
+  | { kind: 'quota'; provider: string; resetsAt?: number }
+  | { kind: 'starting' };
+
 export type Ticket = {
+  icon?: string;
+  batchId?: string;
+  mode?: import('./models.ts').ChatMode;
+  hasBuilder?: boolean;
+  canRestart?: boolean;
+  nextAgent?: string;
+  waitReason?: WaitReason;
   source?: string;
   initiative?: string;
   initiativeTitle?: string;
@@ -98,7 +112,7 @@ export const statusLabel = (s: string) =>
       waiting_orchestrator: 'Checking the approved spec',
       aligning: 'Preparing a proposal',
       interrupted: 'Interrupted',
-      queued: 'Queued',
+      queued: 'Waiting',
       running: 'Running',
       cancelled: 'Cancelled',
       failed: 'Failed',

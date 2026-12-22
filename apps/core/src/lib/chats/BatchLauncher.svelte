@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
@@ -266,6 +267,7 @@
         branch: needsBranch ? branch : undefined,
         agents: [...agents, ...inline].map((a) => ({ id: a.id, profile: a.target.profileId }))
       });
+      void refreshRuns();
       started();
     } catch {
       problem = 'Check Activity before trying again. The workflow or its access may have changed.';
@@ -599,7 +601,7 @@
         {/each}
         <h3 class="font-semibold">Steps and permissions</h3>
         <p class="text-small text-content-secondary">
-          Open a step to change its mode or when it pauses. Auto always requires a new selection.{!library.canElevate
+          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!library.canElevate
             ? ' Higher modes need Developer Mode for this isolated folder.'
             : ''}
         </p>

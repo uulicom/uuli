@@ -1,0 +1,55 @@
+import { get } from '#lib/api.ts';
+import { chats, workflowReviews, showSummaries } from './store.svelte.ts';
+import { groupRuns, type SidebarRun } from './sidebar-runs.ts';
+
+export const sidebar = $state<{ runs: SidebarRun[] }>({ runs: [] });
+// Reflect a privacy change immediately, even if the previous snapshot is still in flight.
+const index = $derived.by(() => {
+  const hidden = new Set(chats.list.filter((c) => c.private || c.archived_at).map((c) => c.id));
+  return groupRuns(
+    sidebar.runs.filter(
+      (r) => !hidden.has(r.parent) && !r.stages.some((s) => s.children.some((id) => hidden.has(id)))
+    )
+  );
+});
+export const runsByParent = (parent: string) => index.parents.get(parent) ?? [];
+export const runForChat = (id: string) => index.children.get(id);
+
+let revision = 0;
+let selected = '';
+type Snapshot = {
+  summaries: { id: string; parent: string }[];
+  runs: SidebarRun[];
+  waiting: string[];
+};
+
+// Launch and decision actions refresh immediately. Poll for changes from other windows.
+export async function refreshRuns() {
+  const request = ++revision;
+  const data = await get<Snapshot>(
+    '/api/agents?sidebar&child=' + encodeURIComponent(selected)
+  ).catch(() => null);
+  if (!data || request !== revision) return;
+  sidebar.runs = data.runs;
+  if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
+    workflowReviews.parents = data.waiting;
+  showSummaries(data.summaries);
+}
+
+export function watchRuns(child: string) {
+  selected = child;
+  let stale = false;
+  let timer: ReturnType<typeof setTimeout>;
+  async function poll() {
+    await refreshRuns();
+    if (!stale) timer = setTimeout(poll, 4000);
+  }
+  void poll();
+  window.addEventListener('focus', refreshRuns);
+  return () => {
+    stale = true;
+    revision++;
+    clearTimeout(timer);
+    window.removeEventListener('focus', refreshRuns);
+  };
+}

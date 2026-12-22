@@ -3,6 +3,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { chainStages } from '../chats/handoff-plan.ts';
+  import { reviewedMode } from '../chats/workflow-ui.ts';
   import { modes } from '../chats/models.ts';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
   import type { ChatBatch } from './types.ts';
@@ -48,8 +49,12 @@
           value={step.agentId}
           onchange={(id) => {
             step.agentId = id;
-            step.role = agents.find((a) => a.id === id)?.role ?? 'custom';
-            step.mode = ['build', 'verify'].includes(step.role) ? 'ask' : 'plan';
+            const selected = agents.find((a) => a.id === id);
+            step.role = selected?.role ?? 'custom';
+            step.mode = reviewedMode(
+              [selected?.preferred ?? (['build', 'verify'].includes(step.role) ? 'ask' : 'plan')],
+              developer
+            );
           }}
           options={agents.map((a) => ({ label: a.label, value: a.id }))}
         />

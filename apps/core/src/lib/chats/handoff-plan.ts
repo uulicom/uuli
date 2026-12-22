@@ -3,22 +3,24 @@ import type { AgentDefinition, StageDefinition } from '@uuli/contract';
 
 export type Assignment = { agentId: string; goal: string };
 export function handoffStages(tasks: Assignment[], agents: AgentDefinition[]): StageDefinition[] {
-  return tasks.map(({ agentId, goal }, i) => {
-    const agent = agents.find((a) => a.id === agentId);
-    if (!agent) throw new Error('Agent unavailable');
-    return {
-      id: 'step-' + (i + 1),
-      name: agent.name,
-      agentId,
-      role: agent.role,
-      goal,
-      interaction: 'autonomous',
-      parallelism: 'single',
-      gate: i === tasks.length - 1 ? 'pause' : 'auto',
-      workspace: i ? { mode: 'shared_worktree' } : { mode: 'new_worktree' },
-      briefTemplate: ''
-    };
-  });
+  return withRework(
+    tasks.map(({ agentId, goal }, i) => {
+      const agent = agents.find((a) => a.id === agentId);
+      if (!agent) throw new Error('Agent unavailable');
+      return {
+        id: 'step-' + (i + 1),
+        name: agent.name,
+        agentId,
+        role: agent.role,
+        goal,
+        interaction: 'autonomous',
+        parallelism: 'single',
+        gate: i === tasks.length - 1 ? 'pause' : 'auto',
+        workspace: i ? { mode: 'shared_worktree' } : { mode: 'new_worktree' },
+        briefTemplate: ''
+      };
+    })
+  );
 }
 
 export function chainStages(
@@ -26,16 +28,28 @@ export function chainStages(
   name: (id: string) => string,
   brief = ''
 ): StageDefinition[] {
-  return chain.map(({ agentId, role, goal, workspace, gate }, index) => ({
-    id: 'chain-' + (index + 1),
-    name: name(agentId),
-    agentId,
-    role,
-    goal,
-    gate,
-    workspace: { mode: workspace },
-    interaction: 'autonomous',
-    parallelism: 'single',
-    briefTemplate: brief
-  }));
+  return withRework(
+    chain.map(({ agentId, role, goal, workspace, gate }, index) => ({
+      id: 'chain-' + (index + 1),
+      name: name(agentId),
+      agentId,
+      role,
+      goal,
+      gate,
+      workspace: { mode: workspace },
+      interaction: 'autonomous',
+      parallelism: 'single',
+      briefTemplate: brief
+    }))
+  );
+}
+
+function withRework(stages: StageDefinition[]) {
+  let builder: string | undefined;
+  for (const stage of stages) {
+    if (stage.role === 'build') builder = stage.id;
+    if (stage.role === 'review' && builder)
+      stage.loop = { on: 'blocking_findings', backToStageId: builder, maxLoops: 3 };
+  }
+  return stages;
 }

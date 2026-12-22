@@ -775,6 +775,28 @@ test('team diagnostics omit prompts and portraits from storage and export', asyn
   const { teamRequest } = await import('../src/lib/server/workflows/observe.ts');
   await withHistory(db, async () => {
     await teamRequest('portrait', async () => secret);
+    await teamRequest('worker-limit', async () => ({ folder: secret }));
+    await assert.rejects(
+      teamRequest('worker-limit', async () => {
+        throw Error(secret);
+      })
+    );
+    // @ts-expect-error Folder names must never be logged.
+    record('team.request', { action: 'worker-limit', outcome: 'completed', folder: secret });
+    await teamRequest('mode', async () => ({ runId: secret }));
+    await assert.rejects(
+      teamRequest('mode', async () => {
+        throw Error(secret);
+      })
+    );
+    // @ts-expect-error Never include a run ID in diagnostics.
+    record('team.request', { action: 'mode', outcome: 'completed', runId: secret });
+    await teamRequest('summary', async () => secret);
+    await assert.rejects(
+      teamRequest('summary', async () => {
+        throw Error(secret);
+      })
+    );
     await assert.rejects(
       teamRequest('draft', async () => {
         throw new Error(secret);
@@ -786,9 +808,11 @@ test('team diagnostics omit prompts and portraits from storage and export', asyn
     });
     record('team.request', { action: secret as 'name', outcome: 'failed' });
   });
-  assert.equal(db.read(0).length, 2);
+  assert.equal(db.read(0).length, 8);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /team.request/);
+  assert.match(strFromU8(files['events.jsonl']), /mode/);
+  assert.match(strFromU8(files['events.jsonl']), /worker-limit/);
 });

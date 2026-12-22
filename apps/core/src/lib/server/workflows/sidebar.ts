@@ -1,0 +1,151 @@
+import type { AgentCli, RunStatus, TaskStatus } from '@uuli/contract';
+import type { Db } from '@uuli/memory';
+import { AI_NAME } from '../../chats/progress.ts';
+import type { SidebarRun } from '../../chats/sidebar-runs.ts';
+import type { WaitReason } from '../../chats/workflow-activity.ts';
+import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
+import { starterFaces } from './builtins.ts';
+import { waitingWave } from './builds.ts';
+
+const starters = new Map(starterFaces().map((a) => [a.id, a.name]));
+export function starterName(id?: string | null) {
+  return id ? starters.get(id) : undefined;
+}
+
+type Capacity = { active: number; limit: number; perFolder: ReadonlyMap<string, number> };
+export type WaitFields = {
+  folder: string | null;
+  folderLimit?: number;
+  waitingWave?: number;
+  runstate: string;
+  status: string;
+  cli: string;
+  reset?: number;
+};
+
+export function waitReason(row: WaitFields, capacity: Capacity): WaitReason | undefined {
+  const { folder, folderLimit, waitingWave, cli, reset } = row;
+  if (row.runstate === 'paused_quota')
+    return {
+      kind: 'quota',
+      provider: AI_NAME[cli as AgentCli] ?? cli,
+      resetsAt: reset ?? undefined
+    };
+  if (row.status !== 'queued') return;
+  if (waitingWave) return { kind: 'wave', waitingWave };
+  const { active, limit, perFolder } = capacity;
+  if (active >= limit) return { kind: 'concurrency_global', active, limit };
+  const local = folder ? (perFolder.get(folder) ?? 0) : 0;
+  if (folder && folderLimit && local >= folderLimit)
+    return { kind: 'concurrency_folder', folderId: folder, active: local, limit: folderLimit };
+  return { kind: 'starting' };
+}
+
+type Task = {
+  stage: string;
+  child?: string;
+  agent?: string;
+  name?: string;
+  status: TaskStatus;
+  cli: string;
+  reset?: number;
+  attempt: number;
+};
+type Row = {
+  id: string;
+  parent: string;
+  title: string;
+  runstate: RunStatus;
+  idx: number;
+  folder: string | null;
+  folderLimit?: number;
+  waitingWave?: number;
+  started: Date;
+  updated: Date;
+  stages: { id: string; name: string; agent?: string; specialist?: string }[];
+  tasks: Task[];
+};
+
+// Only read sidebar metadata. Never send instructions, provider profiles or receipts.
+export async function sidebarRuns(db: Db, capacity: Capacity, child: string | null) {
+  const { rows } = await db.query<Row>(
+    `with recent as (
+      select id from workflow_runs where status in ('completed','failed','cancelled')
+      order by updated_at desc limit 200
+    )
+    select r.id, r.title, r.status as runstate, r.parent_chat_id as parent, r.folder_id as folder,
+      r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
+      (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
+      (select jsonb_agg(jsonb_build_object('id',stage->>'id','name',stage->>'name',
+        'agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
+        from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
+        left join agents a on a.id=stage->'workers'->0->>'id') as stages,
+      (select jsonb_agg(jsonb_build_object('stage',t.stage_id,'child',c.id,
+          'agent',t.agent_id,'name',a.name,'status',t.status,'attempt',t.stage_attempt,
+          'cli',t.target->>'cli','reset',(t.escalation->>'reset')::float8)
+          order by t.created_at desc,t.stage_attempt desc,
+            array_position(array(select stage->>'id' from jsonb_array_elements(r.stages) stage),t.stage_id) desc,t.id)
+        from workflow_tasks t
+        left join agents a on a.id=t.agent_id
+        left join chats c on c.id=t.child_chat_id and c.context='handoff:'||p.id
+          and c.archived_at is null and c.folder_id is not distinct from r.folder_id
+        where t.run_id=r.id and (t.child_chat_id is null or c.id is not null)) as tasks
+    from workflow_runs r
+    join chats p on p.id=r.parent_chat_id and p.archived_at is null and p.folder_id is not distinct from r.folder_id
+    left join settings s on s.key='folder-defaults:'||r.folder_id
+    where r.status not in ('completed','failed','cancelled') or r.id in (select id from recent)
+      or r.id in (select run_id from workflow_tasks where child_chat_id=$1)
+    order by r.created_at,r.id`,
+    [child]
+  );
+  const ids = new Set<string>();
+  for (const r of rows) {
+    ids.add(r.parent);
+    for (const task of r.tasks ?? []) if (task.child) ids.add(task.child);
+  }
+  if (!ids.size) return [];
+  const chats = await db.query<TitledChat>(
+    'select id,title,title_private,created_at from chats where id=any($1::text[])',
+    [[...ids]]
+  );
+  const hidden = await markedPrivate(chats.rows, db);
+  const runs: SidebarRun[] = [];
+  for (const r of rows) {
+    if (!r.tasks || hidden.has(r.parent) || r.tasks.some((t) => t.child && hidden.has(t.child)))
+      continue;
+    const stages = r.stages.map((stage) => {
+      const tasks = r.tasks.filter((t) => t.stage === stage.id);
+      const latest = tasks.filter((t) => t.attempt === tasks[0]?.attempt);
+      const task =
+        latest.find((t) => t.status === r.runstate) ??
+        latest.find((t) => t.status !== 'completed') ??
+        latest[0];
+      const children = [...new Set([task, ...tasks].flatMap((t) => (t?.child ? [t.child] : [])))];
+      const agent =
+        task?.name ??
+        starterName(task?.agent) ??
+        stage.specialist ??
+        starterName(stage.agent) ??
+        stage.name;
+      return { task, layer: { name: stage.name, agent, children } };
+    });
+    const task = stages[r.idx]?.task;
+    if (!task) continue;
+    const live = r.runstate === 'running' || r.runstate === 'aligning';
+    runs.push({
+      id: r.id,
+      parent: r.parent,
+      title: r.title,
+      folder: r.folder,
+      idx: r.idx,
+      runstate: r.runstate,
+      status: task.status,
+      started: r.started.getTime(),
+      finished: live ? undefined : r.updated.getTime(),
+      waitReason: waitReason({ ...r, ...task }, capacity),
+      child: task.child ?? r.tasks.find((t) => t.child)?.child,
+      stages: stages.map((s) => s.layer)
+    });
+  }
+  return runs;
+}

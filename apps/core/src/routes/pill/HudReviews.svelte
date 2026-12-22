@@ -13,7 +13,8 @@
   import CommandApproval from '#lib/chats/CommandApproval.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
 
-  let { row }: { row: HudChat } = $props();
+  let { row, openChat }: { row: HudChat; openChat: (id: string, target: string) => void } =
+    $props();
   const chat = $derived(row.id);
   const path = $derived('/api/chats/' + encodeURIComponent(chat) + '/work');
   const reviews = $derived(reviewsIn(chats.lines[chat] ?? [], chats.liveSets?.[chat]));
@@ -69,7 +70,7 @@
   }
 </script>
 
-{#if row.workflow}<MissionControl parent={chat} />{/if}
+{#if row.workflow}<MissionControl parent={chat} {openChat} />{/if}
 {#if error}
   <p role="alert">
     Couldn’t load this review. <button class="text-accent-label" onclick={() => attempt++}>
@@ -107,7 +108,7 @@
       <MoveTooCard {chat} {line} {note} />
     {/if}
   {/each}
-  {#if !reviews.count && !view?.session?.requestId && !view?.offers.some((o) => o.requestId)}
+  {#if !row.workflow && !reviews.count && !view?.session?.requestId && !view?.offers.some((o) => o.requestId)}
     <p class="text-content-secondary">No review pending.</p>
   {/if}
 {/if}

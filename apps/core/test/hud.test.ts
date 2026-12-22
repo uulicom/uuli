@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hudChat, hudCounts, reviewsIn } from '../src/lib/chats/hud.ts';
+import { activityTarget, hudChat, hudCounts, reviewsIn } from '../src/lib/chats/hud.ts';
 import type { Line } from '../src/lib/chats/thread.ts';
 import type { WorkSet } from '../src/lib/chats/work.svelte.ts';
 
@@ -80,4 +80,18 @@ test('only outstanding actions, once each, survive a file handoff', () => {
   assert.equal(row.status, 'waiting');
   assert.ok(!JSON.stringify(row).includes('fictional'));
   assert.equal(reviewsIn([], [{ ...set, asks: [{ path: 'x', shown: 'x' }] }]).count, 1);
+});
+
+test('the main window only accepts known workflow destinations from the HUD', () => {
+  const id = '12345678-1234-1234-1234-123456789012';
+  assert.equal(activityTarget('activity'), '/agents?tab=activity');
+  assert.equal(activityTarget('activity:' + id), '/agents?tab=activity&run=' + id);
+  for (const target of [
+    'review',
+    'permit-42',
+    undefined,
+    'activity:https://example.org',
+    'activity:' + id + '&folder=unexpected'
+  ])
+    assert.equal(activityTarget(target), undefined);
 });

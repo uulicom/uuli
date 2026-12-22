@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { refreshRuns } from './sidebar-runs.svelte.ts';
+  import { runBadge } from './sidebar-runs.ts';
+  import { AI_NAME } from './progress.ts';
+  import AgentFace from './AgentFace.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import WaitInfo from './WaitInfo.svelte';
+  import Advance from './Advance.svelte';
+  import RunMode from './RunMode.svelte';
+  import { tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
@@ -16,7 +24,7 @@
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
-    ticketLabel,
+    workerFace,
     initiatives,
     needsChat,
     ticketState,
@@ -34,16 +42,44 @@
   let {
     folder = '',
     parent = '',
+    workerRun,
+    openChat,
     library,
     startTask,
     onWaiting
   }: {
     folder?: string;
     parent?: string;
+    workerRun?: string;
+    openChat?: (id: string, target: string) => void;
     library?: TeamLibrary;
     startTask?: () => void;
     onWaiting?: (count: number) => void;
   } = $props();
+  // Only route internal links through the HUD bridge. The browser still handles
+  // external preview and PR links, and regular chat windows use SvelteKit.
+  function hudLinks(node: HTMLElement) {
+    function follow(event: MouseEvent) {
+      if (!openChat || !(event.target instanceof Element)) return;
+      const link = event.target.closest('a');
+      if (!link || link.origin !== location.origin) return;
+      const chat = /^\/chats\/([^/]+)$/.exec(link.pathname);
+      if (!chat && link.pathname !== '/agents') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const run = new URL(link.href).searchParams.get('run');
+      if (chat) openChat(chat[1], link.dataset.review ? 'review' : '');
+      else openChat(parent, run ? 'activity:' + run : 'activity');
+    }
+    node.addEventListener('click', follow, true);
+    node.addEventListener('auxclick', follow, true);
+    return {
+      destroy() {
+        node.removeEventListener('click', follow, true);
+        node.removeEventListener('auxclick', follow, true);
+      }
+    };
+  }
   let tickets = $state<Ticket[]>([]);
   let loading = $state(true);
   let fault = $state(false);
@@ -138,6 +174,7 @@
         decision: 'cancel',
         content: ''
       });
+      void refreshRuns();
     } catch {
       stopError = 'Couldn’t stop the run. Check its current status.';
     } finally {
@@ -152,9 +189,9 @@
     else boardHeading?.focus();
     trigger = undefined;
   }
-  async function open(t: Ticket, event: MouseEvent, section?: ReviewSection) {
+  async function open(t: Ticket, event?: MouseEvent, section?: ReviewSection) {
     if (busy) return;
-    trigger = event.currentTarget as HTMLElement;
+    trigger = event?.currentTarget as HTMLElement;
     changes = '';
     const token = ++request;
     switchProfile = '';
@@ -234,6 +271,7 @@
         switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
       });
       dialog?.close();
+      void refreshRuns();
     } catch {
       issue = 'This run may have changed. Close and reopen it before continuing.';
     } finally {
@@ -332,12 +370,42 @@
   const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
-  const queuedCount = $derived(
-    runs.filter((t) => lane(t) === 'Running' && t.status === 'queued').length
-  );
+  let switched = '';
+  $effect(() => {
+    const id = page.url.searchParams.get('switch') === '1' ? runId : '';
+    if (!id) switched = '';
+    else if (
+      current &&
+      !current.private &&
+      current.runstate === 'paused_quota' &&
+      switched !== id
+    ) {
+      switched = id;
+      untrack(() => void open(current!));
+    }
+  });
+  const counts = $derived.by(() => {
+    const totals = new Map<string, number>();
+    for (const t of runs) {
+      const label = runBadge(t, needsReview(t)).label;
+      totals.set(label, (totals.get(label) ?? 0) + 1);
+    }
+    return Array.from(
+      totals,
+      ([label, n]) =>
+        n + ' ' + (label === 'Needs input' && n > 1 ? 'need input' : label.toLowerCase())
+    ).join(' · ');
+  });
   const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
   $effect(() => {
-    const path = '/api/agents?' + new URLSearchParams({ folder, ...(parent ? { parent } : {}) });
+    const only = workerRun;
+    const path =
+      '/api/agents?' +
+      new URLSearchParams({
+        folder,
+        ...(parent ? { parent } : {}),
+        ...(workerRun ? { workerRun } : {})
+      });
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     tickets = [];
@@ -348,7 +416,7 @@
       try {
         const data = await get<Ticket[]>(path);
         if (!stale) {
-          tickets = data;
+          tickets = only ? data.filter((t) => t.id === only) : data;
           fault = false;
           now = Date.now();
         }
@@ -412,101 +480,129 @@
     0,
     Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
   )}
+  {@const agent = workerFace(library?.agents ?? [], t.agent, t.specialist ?? 'Worker')}
+  {@const badge = runBadge(t, reviewing)}
+  {@const provider = AI_NAME[t.cli as keyof typeof AI_NAME] ?? t.cli}
   <article
     class="rounded-14 border border-border-control bg-surface-card min-w-0 wrap-anywhere grid gap-2 {parent
       ? 'p-3 text-small'
       : 'p-4'}"
   >
-    {#if t.source}<span class="text-caption text-content-secondary">{t.source}</span>{/if}
-    {#if !reviewing && !t.private && ready(t)}
-      <button
-        type="button"
-        class="font-semibold text-start line-clamp-2 wrap-anywhere hover:underline"
-        onclick={(e) => open(t, e)}
+    {#if !workerRun}
+      {#if t.source}<span class="text-caption text-content-secondary">{t.source}</span>{/if}
+      {#if !reviewing && !t.private && ready(t)}
+        <button
+          type="button"
+          class="font-semibold text-start line-clamp-2 wrap-anywhere hover:underline"
+          onclick={(e) => open(t, e)}
+        >
+          {t.title}
+        </button>
+      {:else}
+        <a
+          class="font-semibold line-clamp-2 wrap-anywhere hover:underline"
+          href={'/chats/' + t.child}
+        >
+          {t.title}
+        </a>{/if}
+    {/if}
+    <div class="flex flex-wrap items-center gap-2 text-small text-content-secondary">
+      <AgentFace
+        agent={{
+          ...agent,
+          icon: t.icon ?? (agent.icon || agent.id.replace(/^builtin-/, 'portrait:'))
+        }}
+        size={26}
+      />
+      <span class="min-w-0">
+        {agent.name} · {parent
+          ? provider
+          : [provider, t.model, t.effort].filter(Boolean).join(' · ')}
+      </span>
+      <span
+        class="ms-auto flex items-center gap-1 rounded-full px-2 py-1 text-caption font-semibold {badge.tone} {badge.label ===
+        'Needs input'
+          ? 'bg-status-caution-surface'
+          : badge.label === 'Ready' || badge.label === 'Completed'
+            ? 'bg-status-success-surface'
+            : 'bg-surface-page'}"
       >
-        {t.title}
-      </button>
-    {:else}
-      <a
-        class="font-semibold line-clamp-2 wrap-anywhere hover:underline"
-        href={'/chats/' + t.child}
-      >
-        {t.title}
-      </a>{/if}
-    <p class="text-small text-content-secondary">
-      {t.specialist ?? t.agent?.replace('builtin-', '') ?? 'Worker'} · {(parent
-        ? [t.cli]
-        : [t.cli, t.model, t.effort]
-      )
-        .filter(Boolean)
-        .join(' · ')} · {reviewing ? 'Needs me' : ticketLabel(t)}
-      {#if t.branch && !parent}<span class="copyable wrap-anywhere"> · {t.branch}</span>{/if}
-    </p>
+        {badge.label === 'Ready' ? 'Ready for review' : badge.label}
+        {#if t.waitReason}<WaitInfo ticket={t} onSwitch={(event) => open(t, event)} />{/if}
+      </span>
+    </div>
+    {#if t.branch && !parent}<span class="copyable wrap-anywhere text-small">{t.branch}</span>{/if}
     {#if t.status === 'paused_quota' && t.reset}<p>
         Quota reset · {new Date(t.reset).toLocaleString()}
       </p>{/if}
     {#each tickets.filter((other) => other.id === t.id && other.task !== t.task) as sibling (sibling.task)}
-      <a class="text-small text-content-link" href={'/chats/' + sibling.child}>
-        {sibling.private ? 'Private chat' : sibling.cli} · {pending.has(sibling.child)
+      <a
+        class="text-small text-content-link"
+        data-review={pending.has(sibling.child) || undefined}
+        href={'/chats/' + sibling.child}
+      >
+        {sibling.private
+          ? 'Private chat'
+          : (AI_NAME[sibling.cli as keyof typeof AI_NAME] ?? sibling.cli)} · {pending.has(
+          sibling.child
+        )
           ? 'Review in chat'
           : statusLabel(sibling.status)}
       </a>
     {/each}
-    {#if pending.has(t.child)}
-      <a class="text-content-link" href={'/chats/' + t.child}>Review in chat</a>
-    {:else if !reviewing && !t.private && t.runstate === 'running' && t.status === 'running'}<a
-        class="text-content-link"
-        href={'/chats/' + t.child}
-      >
-        Steer
-      </a>{/if}
     {#if t.alert}<p class="text-status-caution-label">This run reached your token alert.</p>{/if}
-    {#if view === 'Flow' || parent}
+    {#if !workerRun && (view === 'Flow' || parent)}
       {@render progress(t)}
     {/if}
-    {#if !reviewing && !t.private && reviewLabel(t.runstate)}
-      <div
-        class={[
-          'waiting_alignment',
-          'needs_user',
-          'interrupted',
-          'waiting_gate',
-          'paused_quota'
-        ].includes(t.runstate)
-          ? 'rounded-8 bg-accent-surface p-2'
-          : ' '}
+    {#if workerRun && t.summary && !t.private}<p class="line-clamp-3 text-content-secondary">
+        {t.summary}
+      </p>{/if}
+    {#if !workerRun}<div
+        class="flex flex-wrap items-center gap-2 text-content-secondary text-caption tabular-nums"
       >
-        <Button variant="secondary" size="sm" onclick={(e) => open(t, e)}>
-          {t.runstate === 'waiting_gate' && ready(t)
-            ? 'Review and finish'
-            : reviewLabel(t.runstate)}
-        </Button>
-      </div>
-    {/if}
-    {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
-      <details class="text-small">
-        <summary class="cursor-pointer text-content-secondary">Run controls</summary>
-        <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>Stop run</Button>
-      </details>
-    {/if}
-    <div class="flex flex-wrap justify-between gap-2 text-caption">
-      <span class="tabular-nums">
         {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
-      </span>
-      {#if t.child !== t.parent && !pending.has(t.child) && (t.runstate !== 'running' || t.status !== 'running')}<a
-          class="text-content-link"
+        {#if !t.private}<RunMode ticket={t} />{/if}
+      </div>{/if}
+    <footer class="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
+      {#if !reviewing && !t.private && reviewLabel(t.runstate)}
+        <Button
+          variant={t.runstate === 'completed' ? 'secondary' : 'primary'}
+          size="sm"
+          onclick={(e) => open(t, e)}
+        >
+          {t.runstate === 'waiting_gate' && ready(t) ? 'Review & finish' : reviewLabel(t.runstate)}
+        </Button>
+        <Advance ticket={t} disabled={busy} />
+      {/if}
+      {#if t.child !== t.parent && !workerRun}
+        <a
+          class="inline-flex items-center gap-1 text-small text-content-link"
+          data-review={pending.has(t.child) || undefined}
           href={'/chats/' + t.child}
         >
-          Open worker
-        </a>{/if}
-      {#if !t.private && !page.url.pathname.startsWith('/pill')}<a
-          class="text-content-link"
+          {pending.has(t.child)
+            ? 'Review in chat'
+            : t.runstate === 'running' && t.status === 'running'
+              ? 'Steer'
+              : 'Open worker'}
+          <Icon name="arrow-right" size={14} />
+        </a>
+      {/if}
+      {#if !t.private && !openChat}<a
+          class="text-small text-content-link"
           href={activity + '&run=' + encodeURIComponent(t.id)}
         >
           Watch team
         </a>{/if}
-      {#if !parent}<a class="text-content-link" href={'/chats/' + t.parent}>Parent chat</a>{/if}
-    </div>
+      {#if !parent || workerRun}<a class="text-small text-content-link" href={'/chats/' + t.parent}>
+          Parent chat
+        </a>{/if}
+      {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
+        <div class="ms-auto">
+          <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>Stop</Button>
+        </div>
+      {/if}
+    </footer>
   </article>
 {/snippet}
 
@@ -559,17 +655,16 @@
   />
 {:else if tickets.length}
   <section
-    class="grid min-w-0 gap-3 py-3 wrap-anywhere {parent ? '' : 'p-6'}"
+    use:hudLinks
+    class="grid min-w-0 gap-3 wrap-anywhere {workerRun ? '' : parent ? 'px-3 py-2.5' : 'p-6'}"
     aria-label="Mission Control"
   >
-    <p tabindex="-1" bind:this={boardHeading} class="text-small tabular-nums">
-      {#if parent}<a href={activity} class="text-content-link">Activity</a> ·
-      {/if}{runs.length}
-      {runs.length === 1 ? 'run' : 'runs'} · {waiting} awaiting input · {runs.filter(
-        (t) => lane(t) === 'Running' && t.status !== 'queued'
-      ).length} running{#if queuedCount}
-        · {queuedCount} queued{/if} · {runs.filter((t) => lane(t) === 'Ready').length} ready
-    </p>
+    {#if !workerRun}<p tabindex="-1" bind:this={boardHeading} class="text-small tabular-nums">
+        {#if parent}<a href={activity} class="text-content-link">
+            Activity
+          </a>{' · '}{/if}{runs.length}
+        {runs.length === 1 ? 'run' : 'runs'} · {counts}
+      </p>{/if}
     {#if !parent}
       <div class="filters flex flex-wrap justify-between gap-3">
         <Segmented
@@ -607,6 +702,7 @@
 {/if}
 
 <dialog
+  use:hudLinks
   bind:this={dialog}
   class="rounded-14 bg-surface-page text-content-primary shadow-xl wrap-anywhere"
   aria-labelledby={titleId}
@@ -944,6 +1040,11 @@
               {selected.idx === selected.chain.length - 1 ? 'Finish task' : 'Approve and continue'}
             </Button>
           {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
+            <Advance
+              ticket={selected}
+              disabled={busy || staleReview}
+              refresh={() => dialog?.close()}
+            />
             <Button {busy} onclick={() => decide('resume')}>
               {switchProfile ? 'Switch and resume' : content.trim() ? 'Send and resume' : 'Resume'}
             </Button>

@@ -379,3 +379,97 @@ test('only a confirmed sign-off on the exact approved PR unblocks a dependent wa
     job.mergeSha
   );
 });
+
+test('ad hoc review loops, deferred rework and versioned acceptance follow the reported transition', async (t) => {
+  const { handoffStages, chainStages } = await import('../src/lib/chats/handoff-plan.ts');
+  const { handoffPreview, reportState } = await import('../src/lib/server/workflows/engine.ts');
+  const agents = [
+    specialists[0],
+    specialists.find((a) => a.role === 'build')!,
+    specialists.find((a) => a.role === 'review')!
+  ];
+  const tasks = agents.map((a) => ({ agentId: a.id, goal: 'Check fixture' }));
+  const handoff = handoffStages(tasks, agents);
+  assert.deepEqual(handoff[2].loop, {
+    on: 'blocking_findings',
+    backToStageId: 'step-2',
+    maxLoops: 3
+  });
+  const chain = chainStages(
+    tasks.map((task, i) => ({
+      ...task,
+      role: agents[i].role,
+      mode: 'ask',
+      workspace: i ? 'shared_worktree' : 'new_worktree',
+      gate: i === 2 ? 'pause' : 'auto'
+    })),
+    (id) => id
+  );
+  assert.deepEqual(chain[2].loop, {
+    on: 'blocking_findings',
+    backToStageId: 'chain-2',
+    maxLoops: 3
+  });
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const db = mem.db;
+  await db.exec("insert into chats(id,title) values ('parent','Tree')");
+  const stages = handoff.map((stage, i) => ({ ...stage, workers: [agents[i]] }));
+  async function launch(id: string, plan: Step[]) {
+    await db.query(
+      "insert into workflow_runs(id,parent_chat_id,title,status,stages) values($1,'parent','Map','draft',$2)",
+      [id, JSON.stringify(plan)]
+    );
+    await db.transaction(async (tx) => enqueue(tx, (await locked(tx, id))!, 0));
+  }
+  const take = async () =>
+    (
+      await db.query<Task>(
+        "update workflow_tasks set status='running' where status='queued' returning *"
+      )
+    ).rows[0];
+  const run = async () => (await locked(db, 'r'))!;
+  await launch('r', stages.slice(1));
+  const first = await take();
+  const deferred = receipt('Built', {
+    findings: [{ ...finding, resolution: { status: 'deferred' } }]
+  });
+  assert.equal(reportState(stages[1], deferred, true), 'completed');
+  assert.ok(
+    (await handoffPreview(db, await run(), first, deferred)).includes(
+      'hand off to ' + agents[2].name
+    )
+  );
+  await settle(db, first, deferred, 'completed');
+  const scout = await take();
+  assert.match(scout.brief, /Missing check/);
+  assert.equal(
+    reportState(stages[2], { ...review, checks: [{ name: 'Lint', passed: false }] }, true),
+    'completed'
+  );
+  assert.match(await handoffPreview(db, await run(), scout, review), /for rework/);
+  await settle(db, scout, review, 'completed');
+  const retry = await take();
+  assert.equal(retry.stage_attempt, 2);
+  assert.equal(retry.workspace.fromStageId, first.stage_id);
+  assert.match(await handoffPreview(db, await run(), retry, deferred), /deferred.*pause/);
+  assert.match(
+    await handoffPreview(db, await run(), retry, receipt('Done')),
+    /Awaiting resolution/
+  );
+  await settle(db, retry, deferred, 'completed');
+  const paused = await run();
+  assert.equal(paused.status, 'needs_user');
+  assert.equal(await decide(db, 'r', paused.version - 1, 'advance', ''), false);
+  assert.equal(await decide(db, 'r', paused.version, 'advance', ''), true);
+  assert.equal(await decide(db, 'r', paused.version, 'advance', ''), false);
+  const next = await take();
+  assert.equal(next.stage_id, scout.stage_id);
+  assert.match(await handoffPreview(db, await run(), next, review), /pause/);
+  await settle(db, next, review, 'completed');
+  assert.equal((await run()).status, 'needs_user');
+  assert.equal(await decide(db, 'r', (await run()).version, 'advance', ''), false);
+  await launch('solo', [{ ...stages[2], loop: undefined }]);
+  await settle(db, await take(), review, 'completed');
+  assert.equal((await locked(db, 'solo'))!.status, 'needs_user');
+});

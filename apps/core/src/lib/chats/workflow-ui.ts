@@ -1,13 +1,29 @@
-import type { SpecialistTarget } from '@uuli/contract';
+import type { SpecialistTarget, StageDefinition } from '@uuli/contract';
 
 type Mode = SpecialistTarget['mode'];
 
-// Auto always needs an explicit choice on this launch, even with a saved grant.
+// A saved preference is shown on the launch card only within its approved scope.
 export function reviewedMode(preferences: (Mode | undefined)[], developer: boolean): Mode {
   const first = preferences[0] ?? 'ask';
   if (preferences.some((mode) => (mode ?? 'ask') !== first)) return 'plan';
-  if (first === 'auto' || (!developer && first !== 'plan')) return 'ask';
+  if (!developer && first !== 'plan') return 'ask';
   return first;
+}
+
+export function reworkNotes(stages: StageDefinition[]) {
+  return stages.flatMap(({ name, loop }) => {
+    const build = loop && stages.find((s) => s.id === loop.backToStageId);
+    return build && loop
+      ? [
+          name +
+            ' sends blockers back to ' +
+            build.name +
+            ' for up to ' +
+            (loop.maxLoops ?? 3) +
+            ' rounds of fixes.'
+        ]
+      : [];
+  });
 }
 
 export function reviewLabel(state: string) {

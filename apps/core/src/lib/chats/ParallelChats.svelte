@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { goto } from '$app/navigation';
   import { tick, untrack } from 'svelte';
   import { get, send } from '#lib/api.ts';
@@ -37,7 +38,13 @@
   function assignment(id?: string) {
     const agent =
       agents.find((a) => a.id === id) ?? agents.find((a) => a.role === 'build') ?? agents[0];
-    return { agentId: agent?.id ?? '', mode: reviewedMode([agent?.target.mode], false) };
+    return {
+      agentId: agent?.id ?? '',
+      mode: reviewedMode(
+        [agent?.target.mode],
+        !!library.canElevate && supportsAuto(agent?.target.cli)
+      )
+    };
   }
   function newTask(id?: string) {
     return { id: ++serial, ...assignment(id), goal: '', workspace: 'new_worktree', ref: '' };
@@ -117,6 +124,7 @@
           return { agentId, mode, workspace, goal, pull, branch: ref && !pull ? ref : undefined };
         })
       });
+      void refreshRuns();
       close();
       void loadChats().catch(() => {});
       await goto('/chats/' + parent);

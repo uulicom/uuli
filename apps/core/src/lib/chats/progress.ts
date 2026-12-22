@@ -122,6 +122,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  runs?: { id: string; title: string; status: string }[];
   profileReply?: true;
   invitation?: { slug: string; brief: string };
   guest?: {

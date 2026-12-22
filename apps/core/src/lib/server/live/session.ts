@@ -448,17 +448,22 @@ export function setPreset(
       mode,
       edits,
       commands,
-      downloads: commands && downloads
+      downloads: mode === 'auto' && commands && downloads
     };
   else delete s.preset;
   save(sessions);
   return true;
 }
 
+// Ask has no preset. Remember its login on the turn snapshot only, never on disk.
+const turnProfiles = new WeakMap<Session, string>();
 export function forMode(s: Session | null, mode?: ChatMode, profile?: string) {
   if (!s) return null;
   const { preset, ...base } = s;
-  if (!preset || preset.mode !== mode || preset.profile !== profile) return base;
+  if (!preset || preset.mode !== mode || preset.profile !== profile) {
+    if (profile && !preset) turnProfiles.set(base, profile);
+    return base;
+  }
   return {
     ...s,
     ...(preset.edits ? { fileSaving: 'auto' as const } : {}),
@@ -470,7 +475,8 @@ export function forMode(s: Session | null, mode?: ChatMode, profile?: string) {
 export function recheckSession(chat: string, snapshot?: Session | null) {
   const current = sessionOf(chat);
   if (!current || current.id !== snapshot?.id) return current;
-  return forMode(current, snapshot.preset?.mode, snapshot.preset?.profile);
+  const profile = snapshot.preset?.profile ?? turnProfiles.get(snapshot);
+  return forMode(current, current.preset?.mode, profile);
 }
 
 export function setSessionSaving(
