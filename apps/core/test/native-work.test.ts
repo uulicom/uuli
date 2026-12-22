@@ -44,6 +44,7 @@ const { sessionOf, setPreset, setCommandsFine, startSession, stopSession } =
   await import('../src/lib/server/live/session.ts');
 const { offerNativeWork, binding } = await import('../src/lib/server/ai/native-work.ts');
 const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
+await import('./no-codex-system-files.ts');
 const mem = await memory();
 
 for (const cli of ['codex', 'claude', 'grok'] as const)
@@ -951,4 +952,112 @@ test('a trusted project can start in Plan, ask for review, then resume the same 
     /private fixture|example/
   );
   stopSession(chat);
+});
+
+test('Antigravity explains an interrupted read and Try again keeps the same research', async (t) => {
+  const { useReactor } = await import('@uuli/models');
+  useReactor(async () => null);
+  t.after(() => useReactor(null));
+  const { say, tryAgain } = await import('../src/lib/server/chats.ts');
+  const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const { prepareAutoProject } = await import('../src/lib/server/live/mode.ts');
+  const home = realpathSync(process.env.UULI_SCAN_HOME!);
+  mkdirSync(join(home, 'Fern'), { recursive: true });
+  // Tool discovery caches PATH before this test. Use a standard install location.
+  const bin = join(home, '.local', 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'agy'), '', { mode: 0o700 });
+  const profileDir = join(home, '.gemini', 'antigravity-cli');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'settings.json'), '{}');
+  const agent = { cli: 'agy' as const, profileDir };
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  });
+  const profile = idOf(agent);
+  const folder = (await createFolder('Fern'))!.id;
+  await saveDefaults(
+    folder,
+    { project: '~/Fern', isolated: false, choice: { profile, mode: 'auto' } },
+    undefined,
+    { connections: [] }
+  );
+
+  const signal = AbortSignal.timeout(10000);
+  const uuid = '12345678-1234-4234-8234-123456789012';
+
+  for (const mode of ['plan', 'ask'] as const) {
+    const chat = (await createChat({ folder })).id;
+    await mem.setSetting('chat-model:' + chat, { profile, mode });
+    const runs: import('../src/lib/server/ai/run.ts').CliRun[] = [];
+    try {
+      assert.ok(
+        await prepareAutoProject(chat, 'Inspect the project', agent, undefined, signal, mode)
+      );
+      useCliRunner(async (run) => {
+        runs.push(run);
+        const denied = runs.length <= 2;
+        const lines = [
+          { event: 'init', conversation_id: uuid },
+          ...(denied
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: {
+                    step_type: 'read_file',
+                    state: 'ERROR',
+                    step_index: 1,
+                    error: 'permission check failed for read_file'
+                  }
+                }
+              ]
+            : []),
+          {
+            event: 'result',
+            result: {
+              status: denied ? 'CANCELED' : 'SUCCESS',
+              response: runs.length === 3 ? 'Recovered' : ''
+            }
+          }
+        ].map((e) => JSON.stringify(e));
+        for (const line of lines) run.onLine?.(line);
+        return { code: 0, stdout: lines.join('\n'), stderr: '', timedOut: false };
+      });
+      const { trace, withHistory } = await import('../src/lib/server/diagnostics.ts');
+      const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
+      const db = openHistory(join(home, 'diagnostics-' + mode));
+      t.after(() => db.close());
+      const failed = await withHistory(db, () => trace(() => say(chat, 'Inspect the project')));
+      assert.ok(failed?.reply.failed, failed?.reply.text);
+      assert.match(failed.reply.text, /Antigravity stopped/);
+      assert.ok(failed.reply.trail?.diagnostic?.reference);
+      const rows = db.read(0);
+      assert.equal(
+        rows.find((row) => row.event === 'chat.failed')?.reference,
+        failed.reply.trail.diagnostic.reference
+      );
+      const ended = rows.find((row) => row.event === 'ai.ended');
+      assert.ok(ended && 'reason' in ended.data);
+      assert.equal(ended.data.reason, 'permission_denied');
+      assert.equal(runs.length, 2);
+      assert.match(String(runs[0].input), /uuli-local read_file, list_folder or search_files/);
+      assert.ok(runs.every((r) => !r.args.includes('--dangerously-skip-permissions')));
+      const retry = await tryAgain(chat, failed.reply.id);
+      assert.ok(retry && retry !== 'busy');
+      assert.equal(retry.reply.text, 'Recovered');
+      assert.equal(runs[2].args[runs[2].args.indexOf('--conversation') + 1], uuid);
+      const empty = await say(chat, 'Explain it');
+      assert.match(empty?.reply.text ?? '', /ended this turn before writing a reply/);
+    } finally {
+      useCliRunner(null);
+      stopSession(chat);
+    }
+  }
 });

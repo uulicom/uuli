@@ -638,6 +638,133 @@ describe('callAi integration with Antigravity', () => {
     assert.equal(existsSync(runCwd), false, 'private call dir removed after call');
   });
 
+  test('a blocked read resumes the same conversation once, without replaying the task', async () => {
+    const id = '12345678-1234-4567-8567-123456789012';
+    for (const kind of [
+      'success',
+      'blocked',
+      'text',
+      'write',
+      'pending',
+      'expired',
+      'auto',
+      'no id',
+      'stopped',
+      'empty'
+    ] as const) {
+      const chat = 'test-' + kind;
+      const controller = new AbortController();
+      let current = true,
+        finished = 0;
+      const mode = kind === 'auto' ? 'auto' : 'ask';
+      const live = openTurn({
+        chat,
+        mode,
+        signal: controller.signal,
+        agent: AGY_AGENT,
+        access: (await (await memory()).getSetting<AccessChoice>('access')) ?? null,
+        firstLine: 1,
+        now: new Date()
+      });
+      assert.ok(live);
+      const runs: CliRun[] = [];
+      const accepted: string[] = [];
+      live.native = {
+        trusted: true,
+        provider: 'agy',
+        reviewMode: mode === 'ask' ? mode : undefined,
+        folder: home,
+        current: () => current,
+        connection: () => false,
+        addConnection: () => false,
+        review: async () => {},
+        command: async () => false,
+        thread: {
+          prompt: 'Original request',
+          accept: (id) => accepted.push(id),
+          finish: async () => {
+            finished++;
+          }
+        }
+      };
+      useCliRunner(async (run) => {
+        runs.push(run);
+        const lines = [
+          { event: 'init', conversation_id: kind === 'no id' ? undefined : id },
+          ...(kind === 'text'
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: { step_type: 'agent_response', text_delta: 'Already speaking' }
+                }
+              ]
+            : []),
+          ...(kind === 'write'
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: { step_type: 'write_file', step_index: 4, state: 'DONE' }
+                }
+              ]
+            : []),
+          ...(runs.length === 1 || kind === 'blocked'
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: {
+                    step_type: 'read_file',
+                    state: 'ERROR',
+                    step_index: 1,
+                    error: 'permission check failed for read_file'
+                  }
+                }
+              ]
+            : []),
+          {
+            event: 'result',
+            result: {
+              status: runs.length === 1 || kind === 'blocked' ? 'CANCELED' : 'SUCCESS',
+              response: runs.length === 2 && kind === 'success' ? 'Recovered' : '',
+              usage: { input_tokens: 40, output_tokens: 2 }
+            }
+          }
+        ].map((e) => JSON.stringify(e));
+        for (const line of lines) run.onLine?.(line);
+        if (kind === 'pending') live.setupBlocked = true;
+        if (kind === 'expired') current = false;
+        if (kind === 'stopped') controller.abort();
+        return { code: 0, stdout: lines.join('\n'), stderr: '', timedOut: false };
+      });
+      const gate = await openGate('chat');
+      const sealed = await gate.seal({ system: ['You are Uuli.'], prompt: ['Original request'] });
+      const res = await callAi<string>({
+        agent: AGY_AGENT,
+        system: sealed.system,
+        prompt: sealed.prompt,
+        signal: controller.signal,
+        permit: { chat, scope: 'chat:' + chat, where: 'A chat' },
+        live,
+        ms: 5000
+      });
+      const resumed = ['success', 'blocked', 'empty'].includes(kind);
+      assert.equal(runs.length, resumed ? 2 : 1, kind);
+      assert.equal(res.ok, kind === 'success', kind);
+      if (resumed) {
+        const second = runs[1];
+        assert.equal(second.args[second.args.indexOf('--conversation') + 1], id);
+        assert.ok(!second.args.includes('--dangerously-skip-permissions'));
+        assert.match(String(second.input), /uuli-local read tools/);
+        assert.doesNotMatch(String(second.input), /Original request/);
+        assert.equal(accepted.at(-1), id);
+        assert.equal(finished, 1, kind);
+        if (res.ok) {
+          assert.equal(res.value, 'Recovered');
+          assert.equal(res.tokens, 84);
+        } else assert.equal(res.why, kind === 'blocked' ? 'permission_denied' : 'unreadable');
+      } else assert.equal(finished, 0, kind);
+    }
+  });
+
   test('maps agy sign-in and quota failures cleanly', async () => {
     useCliRunner(async () => ({
       code: 1,
@@ -714,4 +841,49 @@ test('queued follow-ups count all work and return the final response', () => {
   assert.equal(meta.usage?.output_tokens, 5);
   assert.equal(meta.numTurns, 2);
   assert.equal(meta.durationMs, 4000);
+});
+
+test('permission aborts close sibling steps and never become empty successes', () => {
+  for (const state of ['CANCELED', 'CANCELLED']) {
+    for (const location of [
+      { error: { message: 'permission check failed for read_file' } },
+      { tool_info: { output: 'user denied permission for read_file' } },
+      { output: 'permission check failed' }
+    ]) {
+      const lines = [
+        { event: 'init', conversation_id: 'test' },
+        {
+          event: 'step_update',
+          step_update: { step_type: 'read_file', step_index: 1, state: 'ERROR', ...location }
+        },
+        { event: 'step_update', step_update: { step_type: 'list_dir', step_index: 2, state } },
+        { event: 'result', result: { status: 'SUCCESS', response: '' } }
+      ].map((e) => JSON.stringify(e));
+      const output = lines.join('\n');
+      const meta = agyResultMeta(output);
+      assert.equal(meta.permissionDenied, true);
+      assert.equal(meta.canceled, true);
+      assert.deepEqual(agyAnswer(output, false), { ok: false, why: 'permission_denied' });
+      const events: Record<string, unknown>[] = [];
+      const adapter = agyStreamAdapter((e) => events.push(e), { structured: false });
+      lines.forEach(adapter);
+      const results = events.filter((e) => e.type === 'user');
+      assert.equal(results.length, 2);
+      assert.match(JSON.stringify(results[1]), /"is_error":true/);
+    }
+    assert.deepEqual(
+      agyAnswer(
+        JSON.stringify({ event: 'result', result: { status: state, response: 'partial' } }),
+        false
+      ),
+      { ok: false, why: 'canceled' }
+    );
+  }
+  for (const status of ['FAILED', 'ERROR', 'SUCCESS']) {
+    const out = JSON.stringify({ event: 'result', result: { status, response: '  ' } });
+    assert.deepEqual(agyAnswer(out, false), {
+      ok: false,
+      why: status === 'SUCCESS' ? 'unreadable' : 'failed'
+    });
+  }
 });

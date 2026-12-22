@@ -110,6 +110,8 @@ export const aiEvents = {
       'sign-in',
       'limit',
       'unreadable',
+      'permission_denied',
+      'canceled',
       'no-ledger',
       'blocked',
       'cancelled',

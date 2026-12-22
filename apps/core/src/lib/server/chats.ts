@@ -337,6 +337,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  retryOf?: string;
   /** A grant is anchored to an existing answer. Keep it and its request in history. */
   continuation?: true;
   target: ChatTarget;
@@ -694,6 +695,7 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
   const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
   return new Promise((done) => {
     const asking: Waiting[] = lines.map((m, i) => ({
+      retryOf: answer,
       diagnosticScope: scope(),
       target,
       line: m.id,
@@ -1030,6 +1032,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 history,
                 resumeHistory,
                 through: retry?.id ?? previous.at(-1)?.id,
+                retryOf: l.asking[0].retryOf,
                 context: profileReply ? null : context,
                 signal: stop.signal,
                 cancelQuestion: cancel,

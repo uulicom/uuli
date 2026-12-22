@@ -90,6 +90,7 @@ import {
   closePermitCall,
   openPermitCall,
   permitUrl,
+  permitAsks,
   type PermitScope
 } from './permits.ts';
 import { AI_PURPOSES, LIVE_PURPOSES, type AiPurpose } from './purposes.ts';
@@ -267,7 +268,8 @@ interface Asked extends CallOptions {
 // A chat permit identifies a user turn even with external tools switched off.
 const interactiveChat = (req: Asked) => req.purpose === 'chat' && !!req.permit;
 
-type AiFailure = 'failed' | 'timeout' | 'unreadable' | 'sign-in' | 'limit';
+type AiFailure =
+  'permission_denied' | 'canceled' | 'failed' | 'timeout' | 'unreadable' | 'sign-in' | 'limit';
 export type AiResult<T> =
   | {
       ok: true;
@@ -915,8 +917,14 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       result.why === 'timeout' &&
       (asked.purpose === 'web-search' || interactiveChat(asked));
     // Saving the pointer requires a live grant. closeTurn invalidates it.
-    if (result.ok && !asked.signal?.aborted) await live?.native?.thread?.finish().catch(() => {});
-    if (!asked.signal?.aborted && !localTimeout) finish(result);
+    if ((result.ok || clock.keepReadThread) && !requestSignal?.aborted)
+      await live?.native?.thread?.finish().catch(() => {});
+    if (
+      !asked.signal?.aborted &&
+      !localTimeout &&
+      (result.ok || (result.why !== 'permission_denied' && result.why !== 'canceled'))
+    )
+      finish(result);
     return result;
   }).finally(() => live && closeTurn(live));
   clock.cancelled = asked.signal?.aborted;
@@ -1162,6 +1170,7 @@ interface Clock {
   result?: unknown;
   sent?: TokenCounts & { toolsUsed?: ToolUse[] | null };
   cancelled?: boolean;
+  keepReadThread?: boolean;
   /** In a debug-on copy only: the turn's blocks in order, sizes only (`outlineOf`). */
   outline?: OutlineStep[];
   /** In a traced chat turn only: Claude's messages as they came, for the turn's steps. */
@@ -1347,11 +1356,15 @@ async function send<T>(
         }
       : undefined;
     const search = req.purpose === 'web-search';
-    const turnTime = interactiveChat(req) ? new TurnTime() : undefined;
-    if (turnTime && req.live) {
-      req.live.onTool = () => turnTime.activity('tool');
-      req.live.pauseIdle = () => turnTime.pauseIdle();
+    function startTimer() {
+      const timer = new TurnTime();
+      if (t) {
+        t.onTool = () => timer.activity('tool');
+        t.pauseIdle = () => timer.pauseIdle();
+      }
+      return timer;
     }
+    const turnTime = interactiveChat(req) ? startTimer() : undefined;
     const own =
       req.agent.cli === 'grok' ||
       req.agent.cli === 'agy' ||
@@ -1403,10 +1416,11 @@ async function send<T>(
       return out;
     }
     if (req.agent.cli === 'agy') {
+      let timer = turnTime;
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
       const forwardEvent = (event: Record<string, unknown>) => {
-        turnTime?.event(event);
+        timer?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
           rememberStep(heard, event);
@@ -1427,47 +1441,134 @@ async function send<T>(
         progress: native?.progress,
         onConversationId: (id) => native?.thread?.accept(id)
       });
-      const out = await agyTurn(
-        {
-          agent: req.agent,
-          cwd,
-          system,
-          prompt: req.prompt,
-          pictures: req.pictures,
-          search,
-          live,
-          mode: req.live?.mode,
-          guest: !!req.live?.guest,
-          bindInput: req.bindInput,
-          native,
-          schema,
-          model: req.model,
-          effort: req.effort,
-          ms: req.ms,
-          signal: req.signal,
-          turnTime,
-          onLine
-        },
-        runCli
-      );
-      const meta = agyResultMeta(out.stdout);
-      if (meta.conversationId) native?.thread?.accept(meta.conversationId);
-      clock.result = meta.hasResult
-        ? {
-            duration_api_ms: meta.durationMs,
-            num_turns: meta.numTurns,
-            usage: meta.usage
-          }
+      const options = {
+        agent: req.agent,
+        cwd,
+        system,
+        prompt: req.prompt,
+        pictures: req.pictures,
+        search,
+        live,
+        mode: t?.mode,
+        guest: !!t?.guest,
+        bindInput: req.bindInput,
+        native,
+        schema,
+        model: req.model,
+        effort: req.effort,
+        ms: req.ms,
+        signal: req.signal,
+        turnTime,
+        onLine
+      };
+      let out = await agyTurn(options, runCli);
+      let meta = agyResultMeta(out.stdout);
+      let transcript = out.stdout;
+      const id = meta.conversationId;
+      let used = agyToolsUsed(transcript);
+      const canContinue = () => {
+        if (
+          !native?.trusted ||
+          !native.reviewMode ||
+          !native.thread ||
+          !t ||
+          t.guest ||
+          !interactiveChat(req) ||
+          schema !== null ||
+          !native.current()
+        )
+          return false;
+        if (
+          !id ||
+          !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ||
+          (native.thread.resume && native.thread.resume !== id) ||
+          (meta.conversationId && meta.conversationId !== id)
+        )
+          return false;
+        if (
+          out.timedOut ||
+          out.code !== 0 ||
+          req.signal?.aborted ||
+          t.signal.aborted ||
+          t.closed ||
+          !meta.readOnly ||
+          meta.wroteText ||
+          clock.firstText !== undefined
+        )
+          return false;
+        if (
+          t.setupBlocked ||
+          t.write?.set ||
+          t.write?.files.size ||
+          t.made?.length ||
+          t.write?.offered ||
+          permitAsks().some((a) => a.chat === t.chat)
+        )
+          return false;
+        // Count both processes. A pending local call may have no result yet.
+        const done =
+          used?.reduce((n, tool) => n + (tool.server === 'uuli-local' ? (tool.done ?? 0) : 0), 0) ??
+          0;
+        return done >= t.calls;
+      };
+      if (id) native?.thread?.accept(id);
+      // The first process has exited. Keep its private settings intact and use
+      // a new call directory. Never replay the original request or attachments.
+      if (
+        id &&
+        native?.thread &&
+        meta.nativeReadDenied &&
+        canContinue() &&
+        !providerIssue(out, jsonEvents(out.stdout), null)
+      ) {
+        const prompt =
+          'Antigravity blocked a native file read and stopped the turn. Use uuli-local read tools for files outside this worktree, or answer now using what you already found. Do not repeat earlier actions.';
+        const resumeDir = await mkdtemp(join(cwd, 'resume-'));
+        if (canContinue()) {
+          record('provider.failure', { provider: 'agy', reason: 'permission' }, 'warn');
+          t?.decision?.('Antigravity blocked a file read. Continuing with the same conversation.');
+          timer = startTimer();
+          out = await agyTurn(
+            {
+              ...options,
+              turnTime: timer,
+              cwd: resumeDir,
+              prompt,
+              pictures: [],
+              native: { ...native, thread: { ...native.thread, resume: id, prompt } }
+            },
+            runCli
+          );
+          transcript += '\n' + out.stdout;
+          used = agyToolsUsed(transcript);
+          meta = agyResultMeta(out.stdout);
+          if (meta.conversationId) native.thread.accept(meta.conversationId);
+        }
+      }
+      const totals = transcript === out.stdout ? meta : agyResultMeta(transcript);
+      clock.result = totals.hasResult
+        ? { duration_api_ms: totals.durationMs, num_turns: totals.numTurns, usage: totals.usage }
         : undefined;
-      const events = jsonEvents(out.stdout);
-      const answer = exited(out, req) ?? agyAnswer<T>(out.stdout, schema !== null);
-      const issue = !answer.ok && !out.timedOut ? providerIssue(out, events, null) : undefined;
-      const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
+      const answer = exited(out, req) ?? agyAnswer<T>(meta, schema !== null);
+      const issue =
+        !answer.ok && !out.timedOut ? providerIssue(out, jsonEvents(out.stdout), null) : undefined;
+      let sent: Answer<T> = answer;
+      if (issue) sent = { ok: false, why: issue };
+      else if (!answer.ok && !out.timedOut) {
+        if (meta.permissionDenied) sent = { ok: false, why: 'permission_denied' };
+        else if (meta.canceled) sent = { ok: false, why: 'canceled' };
+        else if (used?.length && !meta.wroteText) sent = { ok: false, why: 'unreadable' };
+      }
       if (sent.ok) completed = sent.value;
-      const used = agyToolsUsed(out.stdout);
+      else if (
+        !issue &&
+        canContinue() &&
+        (meta.permissionDenied || meta.canceled || sent.why === 'unreadable')
+      )
+        clock.keepReadThread = true;
       return {
         ...sent,
-        ...tokenCounts(meta.usage, 'agy', true),
+        ...tokenCounts(totals.usage, 'agy', true),
         ...(used !== null ? { toolsUsed: used } : {})
       };
     }

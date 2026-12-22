@@ -553,6 +553,30 @@ function agyToolDetails(step: Record<string, unknown>): {
   };
 }
 
+const canceled = (state: string) => state === 'CANCELED' || state === 'CANCELLED';
+const failed = (state: string) => state === 'ERROR' || state === 'FAILED';
+
+// A continuation must never repeat a command, write, unknown tool or approval.
+const reads = new Set([
+  'read_file',
+  'view_file',
+  'list_dir',
+  'list_folder',
+  'grep_search',
+  'find_by_name',
+  'search_files',
+  'mcp__uuli-local__read_file',
+  'mcp__uuli-local__list_folder',
+  'mcp__uuli-local__search_files',
+  'mcp__uuli-local__search_memory'
+]);
+
+function denial(value: unknown) {
+  return /permission check failed|user denied permission/i.test(
+    str(value) || str(asObj(value).message)
+  );
+}
+
 const NON_TOOL_STEPS = new Set([
   '',
   'user_input',
@@ -668,7 +692,7 @@ export function agyStreamAdapter(
             ...(output ? { output: outputTail(output) } : {})
           });
         }
-        if (state === 'DONE' || state === 'ERROR' || state === 'FAILED') {
+        if (state === 'DONE' || failed(state) || canceled(state)) {
           onNormalized({
             type: 'user',
             message: {
@@ -676,7 +700,7 @@ export function agyStreamAdapter(
                 {
                   type: 'tool_result',
                   tool_use_id: id,
-                  is_error: state === 'ERROR' || state === 'FAILED' || step.is_error === true,
+                  is_error: state !== 'DONE' || step.is_error === true,
                   content: output
                 }
               ]
@@ -697,7 +721,7 @@ export function agyStreamAdapter(
       latestContextUsed = null;
       onNormalized({
         type: 'result',
-        is_error: status === 'ERROR' || status === 'FAILED',
+        is_error: failed(status) || canceled(status),
         result: str(res.response),
         structured_output: res.structured_output,
         usage: res.usage,
@@ -721,6 +745,11 @@ export function agyResultMeta(stdout: string): {
   numTurns: number | undefined;
   durationMs: number | undefined;
   hasResult: boolean;
+  canceled: boolean;
+  permissionDenied: boolean;
+  nativeReadDenied: boolean;
+  readOnly: boolean;
+  wroteText: boolean;
 } {
   const events = jsonEvents(stdout);
   let conversationId: string | null = null;
@@ -729,18 +758,50 @@ export function agyResultMeta(stdout: string): {
   const usage: Record<string, number> = {};
   let turns: number | undefined, seconds: number | undefined;
   let lastText = '';
+  let stepCanceled = false,
+    permissionDenied = false,
+    nativeReadDenied = false,
+    wroteText = false;
+  let readOnly = true;
+  let multipleInputs = false;
+  let conversationChanged = false;
+  function observeId(id: string) {
+    if (!id) return;
+    if (conversationId && conversationId !== id) conversationChanged = true;
+    conversationId = id;
+  }
   for (const e of events) {
     if (e.event === 'init') {
       const id = str(e.conversation_id) || str(asObj(e.init).conversation_id);
-      if (id) conversationId = id;
+      observeId(id);
     } else if (e.event === 'step_update') {
       const step = asObj(e.step_update);
       const id = str(step.conversation_id);
-      if (id) conversationId = id;
+      observeId(id);
       const piece = str(step.text_delta);
-      if (piece) deltas += piece;
+      if (piece) {
+        deltas += piece;
+        wroteText = true;
+      }
+      const state = str(step.state).toUpperCase();
+      const type = str(step.step_type).toLowerCase();
+      const info = asObj(step.tool_info);
+      const tool = agyToolDetails(step).name;
+      if ((!NON_TOOL_STEPS.has(type) || step.tool_name || step.tool_info) && !reads.has(tool))
+        readOnly = false;
+      if (canceled(state)) stepCanceled = true;
+      if (
+        (failed(state) || canceled(state) || step.is_error === true) &&
+        [step.error, info.output, step.tool_output, step.output].some(denial)
+      ) {
+        permissionDenied = true;
+        if (reads.has(tool) && !tool.startsWith('mcp__')) nativeReadDenied = true;
+      }
     } else if (e.event === 'result') {
+      if (finalResult) multipleInputs = true;
       finalResult = asObj(e.result);
+      if (str(finalResult.response).trim() || finalResult.structured_output != null)
+        wroteText = true;
       lastText = deltas;
       deltas = '';
       for (const [key, n] of Object.entries(asObj(finalResult.usage)))
@@ -750,30 +811,27 @@ export function agyResultMeta(stdout: string): {
       if (typeof finalResult.duration_seconds === 'number')
         seconds = (seconds ?? 0) + finalResult.duration_seconds;
       const id = str(finalResult.conversation_id);
-      if (id) conversationId = id;
+      observeId(id);
     }
   }
-  if (!finalResult) {
-    return {
-      conversationId,
-      status: '',
-      response: deltas,
-      structuredOutput: undefined,
-      usage: undefined,
-      numTurns: undefined,
-      durationMs: undefined,
-      hasResult: false
-    };
-  }
+  const status = str(finalResult?.status).toUpperCase();
+  const response = finalResult ? str(finalResult.response) || lastText : deltas;
   return {
     conversationId,
-    status: str(finalResult.status).toUpperCase(),
-    response: str(finalResult.response) || lastText,
-    structuredOutput: finalResult.structured_output,
+    status,
+    response,
+    canceled:
+      canceled(status) ||
+      (stepCanceled && !response.trim() && finalResult?.structured_output == null),
+    permissionDenied,
+    nativeReadDenied,
+    readOnly: readOnly && !multipleInputs && !conversationChanged,
+    wroteText,
+    structuredOutput: finalResult?.structured_output,
     usage: Object.keys(usage).length ? usage : undefined,
     numTurns: turns,
     durationMs: seconds !== undefined ? Math.round(seconds * 1000) : undefined,
-    hasResult: true
+    hasResult: !!finalResult
   };
 }
 
@@ -781,13 +839,15 @@ export function agyResultMeta(stdout: string): {
 export function agyToolsUsed(stdout: string): ToolUse[] | null {
   const events = jsonEvents(stdout);
   if (!events.some((e) => e.event === 'result' || e.event === 'init')) return null;
-  const seen = new Map<number, { server: string; tool: string; done: boolean }>();
+  const seen = new Map<string, { server: string; tool: string; done: boolean }>();
+  let frame = 0;
   for (const e of events) {
+    if (e.event === 'result') frame++;
     if (e.event !== 'step_update') continue;
     const step = asObj(e.step_update);
     const stepType = str(step.step_type).toLowerCase();
     if (NON_TOOL_STEPS.has(stepType)) continue;
-    const index = typeof step.step_index === 'number' ? step.step_index : seen.size;
+    const index = frame + ':' + (typeof step.step_index === 'number' ? step.step_index : seen.size);
     const fullName = agyToolDetails(step).name;
     let server = 'builtin';
     let tool = fullName;
@@ -817,12 +877,23 @@ export function agyToolsUsed(stdout: string): ToolUse[] | null {
 
 /** Parses an Antigravity turn's final value (structured JSON or plain text). */
 export function agyAnswer<T>(
-  stdout: string,
+  source: string | ReturnType<typeof agyResultMeta>,
   structured: boolean
-): { ok: true; value: T } | { ok: false; why: 'failed' | 'unreadable' } {
-  const meta = agyResultMeta(stdout);
-  if (!meta.hasResult) return { ok: false, why: 'unreadable' };
-  if (meta.status === 'ERROR' || meta.status === 'FAILED') return { ok: false, why: 'failed' };
+):
+  | { ok: true; value: T }
+  | { ok: false; why: 'failed' | 'unreadable' | 'permission_denied' | 'canceled' } {
+  const meta = typeof source === 'string' ? agyResultMeta(source) : source;
+  if (failed(meta.status)) return { ok: false, why: 'failed' };
+  if (
+    meta.canceled ||
+    !meta.hasResult ||
+    (!meta.response.trim() && !(structured && meta.structuredOutput != null))
+  ) {
+    return {
+      ok: false,
+      why: meta.permissionDenied ? 'permission_denied' : meta.canceled ? 'canceled' : 'unreadable'
+    };
+  }
   if (structured) {
     if (meta.structuredOutput !== undefined && meta.structuredOutput !== null)
       return { ok: true, value: meta.structuredOutput as T };

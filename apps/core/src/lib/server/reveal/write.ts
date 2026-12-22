@@ -391,7 +391,8 @@ export async function writeReveal(
     });
     call.doneAt = since();
     call.ok = r.ok;
-    if (!r.ok && id === 'portrait') hooks.onFailure?.(r.why);
+    if (!r.ok && id === 'portrait')
+      hooks.onFailure?.(r.why === 'permission_denied' || r.why === 'canceled' ? 'failed' : r.why);
     call.tokens = r.ok ? (r.tokens ?? null) : null;
     return r.ok ? r.value : null;
   };
