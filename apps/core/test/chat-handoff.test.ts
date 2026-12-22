@@ -419,6 +419,89 @@ test(
           assert.equal(calls, 2);
         }
       );
+      await t.test('one reviewed batch carries five plans into five isolated builds', async () => {
+        turn.canStartChats = true;
+        const roster = await handoffRoster(id, 'Have @Leo plan then @Byte build.');
+        assert.match(roster!, /Referenced in this message: .*builtin-architect.*builtin-builder/);
+        const chain = [
+          {
+            agentId: 'builtin-architect',
+            role: 'plan',
+            goal: 'Plan the label',
+            workspace: 'new_worktree',
+            gate: 'auto',
+            mode: 'plan'
+          },
+          {
+            agentId: 'builtin-builder',
+            role: 'build',
+            goal: 'Make the label',
+            workspace: 'shared_worktree',
+            gate: 'auto',
+            mode: 'ask'
+          }
+        ] as const;
+        const items = Array.from({ length: 5 }, (_, i) => ({
+          title: 'Tree ' + i,
+          brief: 'Label ' + i,
+          chain: [...chain]
+        }));
+        const launch = startChats(turn, items);
+        await until(() => permitAsks().some((a) => !!a.chats));
+        const card = permitAsks().find((a) => a.chats)!;
+        const selected = items.map((_, i) => i);
+        const review = (chains: unknown) =>
+          answerPermit(card.id, card.code, true, undefined, undefined, {
+            ...choice,
+            selected,
+            developer: true,
+            chains
+          });
+        assert.equal(review([]), false);
+        assert.equal(
+          review(items.map(() => [chain[0], { ...chain[1], agentId: 'inline-0' }])),
+          false
+        );
+        assert.equal(review(items.map(() => chain)), true);
+        assert.match(JSON.stringify(await launch), /Started 5 of 5/);
+        const read = async () =>
+          (
+            await mem.db.query<{
+              run_id: string;
+              batch_id: string;
+              status: string;
+              stage_id: string;
+              brief: string;
+              child_chat_id: string;
+            }>(
+              "select t.run_id,r.batch_id,t.status,t.stage_id,t.brief,t.child_chat_id from workflow_tasks t join workflow_runs r on t.run_id=r.id where r.parent_chat_id=$1 and t.stage_id like 'chain-%' order by r.id,t.stage_id",
+              [id]
+            )
+          ).rows;
+        let rows = await read();
+        for (
+          let i = 0;
+          i < 400 && rows.some((r) => ['running', 'queued'].includes(r.status));
+          i++
+        ) {
+          await delay(50);
+          rows = await read();
+        }
+        assert.deepEqual(
+          rows.map((r) => r.status),
+          Array(10).fill('completed')
+        );
+        assert.equal(new Set(rows.map((r) => r.batch_id)).size, 1);
+        assert.equal(new Set(rows.map((r) => r.run_id)).size, 5);
+        const trees = rows.map((r) => sessionOf(r.child_chat_id)?.worktree?.folder);
+        assert.equal(new Set(trees).size, 5);
+        for (let i = 1; i < 10; i += 2) {
+          assert.ok(trees[i]);
+          assert.equal(trees[i], trees[i - 1]);
+          assert.match(rows[i].brief, /Ready/);
+        }
+        assert.equal(calls, 12);
+      });
       await t.test(
         'a Plan parent can propose a named Developer Mode worker, and declining runs only the parent',
         async () => {
@@ -522,7 +605,7 @@ test(
           ])
             await assert.rejects(launchParallel({ ...input, ...invalid }, agents, profiles));
           const { parent } = await launchParallel(input, agents, profiles);
-          assert.equal(calls, 2, 'no planning turn');
+          assert.equal(calls, 12, 'no planning turn');
           await drain();
           const progress = () =>
             mem.db.query<{
@@ -557,7 +640,7 @@ test(
             rows.find((t) => t.goal === 'Check water')!.checkout
           );
           assert.equal(new Set(rows.map((t) => t.checkout)).size, 3);
-          assert.equal(calls, 6);
+          assert.equal(calls, 16);
           const parallel = (await listChats()).filter((c) => c.context === 'handoff:' + parent);
           assert.equal(parallel.length, 4);
           assert.ok(parallel.every((c) => c.agentId === 'builtin-builder'));

@@ -24,6 +24,7 @@ export type ChatSetup = {
 export const HANDOFF_REQUEST =
   'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
 export interface ChatSelection {
+  chains?: import('../server/workflows/chain-schema.ts').Reviewed[][];
   briefs?: string[];
   specialists?: string[];
   overrides?: string[];
@@ -36,17 +37,20 @@ export interface ChatSelection {
   autoSave: boolean;
 }
 export interface ChatBatch {
+  folder?: string;
   specialists?: {
     id: string;
     label: string;
     instructions: string;
     profile?: boolean;
+    role?: import('@uuli/contract').StageDefinition['role'];
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
   developer?: 'direct' | 'isolated';
   tasks: {
     title: string;
     brief: string;
+    chain?: import('../server/workflows/chain-schema.ts').Proposed[];
     agentId?: string;
     goal?: string;
     gate?: 'pause' | 'auto';

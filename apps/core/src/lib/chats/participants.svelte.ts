@@ -2,7 +2,7 @@ import type { AgentDefinition } from '@uuli/contract';
 import { get, send, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { chats, loadChats } from './store.svelte.ts';
-import { refresh } from './thread.ts';
+import { pendingQuestion, refresh } from './thread.ts';
 import type { TeamLibrary } from './team.ts';
 
 // Identity belongs to the open conversation, independent of the composer and its menus.
@@ -15,6 +15,8 @@ export class Participants {
   editing = $state.raw<AgentDefinition>();
   selected = $state('');
   busy = $state('');
+
+  recent = $state(true);
   issue = $state('');
   generation = 0;
 
@@ -90,25 +92,52 @@ export class Participants {
     this.busy = recipients?.join('|') || to || action;
     this.issue = '';
     const after = this.last?.id ?? null;
+    const direct = action === 'mention' || action === 'message';
+    const clear = direct && brief ? pendingQuestion(chats, this.chat, brief) : undefined;
+    let accepted = false;
     try {
-      await send(
-        '/api/chats/' + encodeURIComponent(this.chat) + '/participants',
-        'POST',
-        action === 'decline'
-          ? { action, after }
-          : action === 'revoke'
-            ? { action, to }
-            : {
-                action,
-                ...(action === 'mention' ? { recipients } : { to }),
-                after,
-                folder: this.folder,
-                revision: this.library?.teamRevision,
-                brief,
-                always
-              }
-      );
-
+      const path = '/api/chats/' + encodeURIComponent(this.chat) + '/participants';
+      if (action === 'revoke' || action === 'decline') {
+        await send(path, 'POST', action === 'revoke' ? { action, to } : { action, after });
+      } else {
+        const res = await fetch(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+          body: JSON.stringify({
+            action,
+            ...(action === 'mention' ? { recipients } : { to }),
+            after,
+            folder: this.folder,
+            revision: this.library?.teamRevision,
+            brief,
+            always,
+            recent: direct ? this.recent : undefined
+          })
+        });
+        if (!res.ok || !res.body) throw new Refused(path, res.status);
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += chunk.value;
+          const lines = buffer.split('\n');
+          buffer = lines.pop()!;
+          for (const line of lines) {
+            const event = JSON.parse(line);
+            if (event.error) throw new Refused(path, event.error);
+            if (!event.saved) continue;
+            accepted = true;
+            await refresh(chats, this.chat);
+            if (event.guest)
+              this.busy =
+                this.busy
+                  .split('|')
+                  .filter((id) => id !== event.guest)
+                  .join('|') || 'finishing';
+          }
+        }
+      }
       await refresh(chats, this.chat);
       void loadChats();
       if (chats.open !== this.chat) chats.unread[this.chat] = true;
@@ -124,13 +153,16 @@ export class Participants {
               ? 'Check the chat privacy settings and AI access.'
               : 'Couldn’t reach this agent. Check the connection and try again.';
       if (status === 409) {
+        clear?.();
         await this.load();
         await refresh(chats, this.chat);
       }
       if (action === 'invite') this.issue = msg;
       else toast(msg);
-      return false;
+      return accepted;
     } finally {
+      clear?.();
+
       this.busy = '';
     }
   }

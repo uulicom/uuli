@@ -1,3 +1,4 @@
+import type { Reviewed } from '../server/workflows/chain-schema.ts';
 import type { AgentDefinition, StageDefinition } from '@uuli/contract';
 
 export type Assignment = { agentId: string; goal: string };
@@ -18,4 +19,23 @@ export function handoffStages(tasks: Assignment[], agents: AgentDefinition[]): S
       briefTemplate: ''
     };
   });
+}
+
+export function chainStages(
+  chain: Reviewed[],
+  name: (id: string) => string,
+  brief = ''
+): StageDefinition[] {
+  return chain.map(({ agentId, role, goal, workspace, gate }, index) => ({
+    id: 'chain-' + (index + 1),
+    name: name(agentId),
+    agentId,
+    role,
+    goal,
+    gate,
+    workspace: { mode: workspace },
+    interaction: 'autonomous',
+    parallelism: 'single',
+    briefTemplate: brief
+  }));
 }

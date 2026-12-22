@@ -135,6 +135,7 @@ export interface Trail {
     joined: boolean;
     direct: boolean;
     automatic: boolean;
+    recent?: boolean;
     excerpts?: number;
     always?: boolean;
   };

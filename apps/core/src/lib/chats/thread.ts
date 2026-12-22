@@ -434,6 +434,24 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
  * turn; with `now` it and all that waited join the answer being written. A refused line stays
  * with its failure under it and is never resent on its own. Never throws, so `thinking` clears.
  */
+export function pendingQuestion(state: Thread, id: string, text: string) {
+  const line: Line = {
+    id: 'local-' + crypto.randomUUID(),
+    role: 'you',
+    text,
+    created_at: new Date().toISOString(),
+    queued: false
+  };
+  state.lines[id] = [...(state.lines[id] ?? []), line];
+  if (!sending.has(id)) sending.set(id, new Set());
+  sending.get(id)!.add(line.id);
+  return () => {
+    sending.get(id)?.delete(line.id);
+    if (state.lines[id]?.some((l) => l.id === line.id))
+      state.lines[id] = state.lines[id].filter((l) => l.id !== line.id);
+  };
+}
+
 export async function sendLine(
   state: Thread,
   id: string,

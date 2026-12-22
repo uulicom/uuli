@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ChainReview from './ChainReview.svelte';
+  import type { Reviewed } from '../server/workflows/chain-schema.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { reviewedMode } from '../chats/workflow-ui.ts';
   import { modes, type ChatMode } from '../chats/models.ts';
@@ -16,7 +18,40 @@
   let overrides = $state(untrack(() => batch.tasks.map(() => '')));
   const profiles = $derived(batch.specialists?.filter((a) => a.profile) ?? []);
   let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map((t) => t.gate ?? 'auto')));
-  let developer = $state(untrack(() => !!batch.developer));
+  const ordered = $derived(batch.tasks.some((t) => t.chain));
+  let developer = $state(
+    untrack(() => (ordered ? batch.developer === 'isolated' && !batch.base : !!batch.developer))
+  );
+  let chains = $state<Reviewed[][]>(
+    untrack(() =>
+      batch.tasks.map(
+        (t) =>
+          t.chain?.map((s, j) => {
+            const role =
+              s.role ?? batch.specialists?.find((a) => a.id === s.agentId)?.role ?? 'custom';
+            return {
+              agentId: s.agentId,
+              role,
+              goal: s.goal,
+              gate: s.gate ?? 'auto',
+              workspace: s.workspace ?? (j ? 'shared_worktree' : 'new_worktree'),
+              mode: role === 'build' || role === 'verify' ? 'ask' : 'plan'
+            };
+          }) ?? []
+      )
+    )
+  );
+  function summary(steps: Reviewed[]) {
+    const names = steps.map(
+      (s) => batch.specialists?.find((a) => a.id === s.agentId)?.label.split(' · ')[0]
+    );
+    const pauses = steps.flatMap((s, i) => (s.gate === 'pause' ? [names[i]] : []));
+    return (
+      names.join(' → ') +
+      ' · ' +
+      (pauses.length ? 'Pause after ' + pauses.join(', ') : 'Auto-advance')
+    );
+  }
   function preferred(id: string): ChatMode {
     const m = batch.specialists?.find((a) => a.id === id)?.preferred;
     return reviewedMode([m], developer);
@@ -26,7 +61,9 @@
   let commands = $state(false);
   let autoSave = $state(false);
   let busy = $state(false);
-  const count = $derived(selected.length + ' chat' + (selected.length === 1 ? '' : 's'));
+  const count = $derived(
+    selected.length + (ordered ? ' run' : ' chat') + (selected.length === 1 ? '' : 's')
+  );
   async function reply(allow: boolean) {
     if (busy) return;
     busy = true;
@@ -40,13 +77,14 @@
         allow
           ? {
               selected,
+              ...(ordered ? { chains } : {}),
               briefs,
               gates,
               specialists,
               overrides,
               modes: stageModes,
               developer,
-              worktrees,
+              worktrees: ordered ? !developer : worktrees,
               commands: worktrees && commands,
               autoSave: worktrees && autoSave
             }
@@ -82,7 +120,7 @@
       </div>
     {/if}
     <div
-      class="grid max-h-72 overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
+      class="grid max-h-[min(48vh,30rem)] overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
     >
       {#each batch.tasks as task, i (task.title)}
         {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
@@ -99,13 +137,14 @@
             <summary class="cursor-pointer font-semibold wrap-anywhere">
               {task.title}
               <span class="block text-small">
-                {chosen && target && overrides[i]
-                  ? chosen.label.split(' · ')[0] + ' · ' + target.label
-                  : (chosen?.label ?? batch.provider)} · {target && !target.preferred
-                  ? 'Provider defaults'
-                  : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
-                  ? 'Pause for me'
-                  : 'Auto-advance'}
+                {#if task.chain}{summary(chains[i])}{:else}
+                  {chosen && target && overrides[i]
+                    ? chosen.label.split(' · ')[0] + ' · ' + target.label
+                    : (chosen?.label ?? batch.provider)} · {target && !target.preferred
+                    ? 'Provider defaults'
+                    : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
+                    ? 'Pause for me'
+                    : 'Auto-advance'}{/if}
               </span>
             </summary>
             <textarea
@@ -113,80 +152,95 @@
               rows="5"
               aria-label={'Brief for ' + task.title}
               bind:value={briefs[i]}></textarea>
-            <Dropdown
-              label={'Gate for ' + task.title}
-              bind:value={gates[i]}
-              options={[
-                { value: 'pause', label: 'Pause for me' },
-                { value: 'auto', label: 'Auto-advance' }
-              ]}
-            />
-            <p class="text-small text-content-secondary">
-              {gates[i] === 'pause'
-                ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
-                : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
-            </p>
-            {#if batch.specialists?.length}
+            {#if task.chain}
+              <ChainReview {batch} {developer} title={task.title} bind:steps={chains[i]} />
+            {:else}
               <Dropdown
-                label={'Agent for ' + task.title}
-                value={specialists[i]}
-                onchange={(id) => {
-                  specialists[i] = id;
-                  overrides[i] = '';
-                  stageModes[i] = preferred(id);
-                }}
+                label={'Gate for ' + task.title}
+                bind:value={gates[i]}
                 options={[
-                  { value: '', label: batch.provider },
-                  ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
+                  { value: 'pause', label: 'Pause for me' },
+                  { value: 'auto', label: 'Auto-advance' }
                 ]}
               />
-              {#if chosen && !chosen.profile && profiles.length}
+              <p class="text-small text-content-secondary">
+                {gates[i] === 'pause'
+                  ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
+                  : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
+              </p>
+              {#if batch.specialists?.length}
                 <Dropdown
-                  label={'Provider for ' + task.title}
-                  value={overrides[i]}
+                  label={'Agent for ' + task.title}
+                  value={specialists[i]}
                   onchange={(id) => {
-                    overrides[i] = id;
-                    stageModes[i] = preferred(id || specialists[i]);
+                    specialists[i] = id;
+                    overrides[i] = '';
+                    stageModes[i] = preferred(id);
                   }}
                   options={[
-                    { value: '', label: 'Use agent settings' },
-                    ...profiles.map((a) => ({ value: a.id, label: a.label }))
+                    { value: '', label: batch.provider },
+                    ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
                   ]}
                 />
+                {#if chosen && !chosen.profile && profiles.length}
+                  <Dropdown
+                    label={'Provider for ' + task.title}
+                    value={overrides[i]}
+                    onchange={(id) => {
+                      overrides[i] = id;
+                      stageModes[i] = preferred(id || specialists[i]);
+                    }}
+                    options={[
+                      { value: '', label: 'Use agent settings' },
+                      ...profiles.map((a) => ({ value: a.id, label: a.label }))
+                    ]}
+                  />
+                {/if}
+                {#if target?.preferred}
+                  <Dropdown
+                    label={'Mode for ' + task.title}
+                    options={modes.filter(
+                      (m) => developer || m.value === 'ask' || m.value === 'plan'
+                    )}
+                    bind:value={stageModes[i]}
+                  />
+                {/if}
+                <p class="mt-1 whitespace-pre-wrap text-content-secondary">
+                  {batch.specialists.find((a) => a.id === specialists[i])?.instructions ?? ''}
+                </p>
               {/if}
-              {#if target?.preferred}
-                <Dropdown
-                  label={'Mode for ' + task.title}
-                  options={modes.filter(
-                    (m) => developer || m.value === 'ask' || m.value === 'plan'
-                  )}
-                  bind:value={stageModes[i]}
-                />
-              {/if}
-              <p class="mt-1 whitespace-pre-wrap text-content-secondary">
-                {batch.specialists.find((a) => a.id === specialists[i])?.instructions ?? ''}
-              </p>
             {/if}
           </details>
         </div>
       {/each}
     </div>
-    <details class="text-content-secondary">
-      <summary class="cursor-pointer">First message for each chat</summary>
-      <p class="mt-1">{HANDOFF_REQUEST}</p>
-    </details>
+    {#if ordered}
+      <p class="text-content-secondary">
+        Each run starts in its own worktree. Agents receive the brief and the previous step’s
+        result.
+      </p>
+    {:else}
+      <details class="text-content-secondary">
+        <summary class="cursor-pointer">First message for each chat</summary>
+        <p class="mt-1">{HANDOFF_REQUEST}</p>
+      </details>
+    {/if}
     {#if batch.project}
       <p class="text-content-secondary wrap-anywhere">Project · {batch.project}</p>
     {/if}
-    {#if batch.developer}
+    {#if batch.developer && (!ordered || batch.developer === 'isolated')}
       <label class="flex items-start gap-2">
         <input
           class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
           type="checkbox"
           checked={developer}
+          disabled={ordered && !batch.base}
           onchange={(event) => {
             developer = event.currentTarget.checked;
             worktrees = commands = autoSave = false;
+            if (!developer)
+              for (const steps of chains)
+                for (const step of steps) if (step.mode !== 'plan') step.mode = 'ask';
             stageModes = specialists.map((id, i) => preferred(overrides[i] || id));
           }}
         />
@@ -198,7 +252,7 @@
         </span>
       </label>
     {/if}
-    {#if batch.base && !developer}
+    {#if batch.base && !developer && !ordered}
       <label class="flex items-start gap-2">
         <input
           class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
@@ -240,7 +294,14 @@
       {/if}
     {/if}
     <div class="action-footer">
-      <Button size="sm" disabled={busy || !selected.length} onclick={() => void reply(true)}>
+      <Button
+        size="sm"
+        disabled={busy ||
+          !selected.length ||
+          briefs.some((b) => !b.trim() || b.length > 16000) ||
+          chains.some((steps) => steps.some((s) => !s.goal.trim()))}
+        onclick={() => void reply(true)}
+      >
         Launch {count}
       </Button>
       <Button size="sm" variant="secondary" disabled={busy} onclick={() => void reply(false)}>

@@ -1,3 +1,4 @@
+import { reviewedChains } from '../workflows/chain-schema.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
 import { validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
@@ -762,6 +763,7 @@ export function answerPermit(
   } else if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
     const {
+      chains,
       selected,
       worktrees,
       commands,
@@ -843,7 +845,21 @@ export function answerPermit(
         ))
     )
       return false;
+    const batch: NonNullable<PermitAsk['chats']> = p.view.chats;
+    const hasChains = batch.tasks.some((t) => t.chain);
+    const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
+    if (
+      hasChains &&
+      (!steps ||
+        (!worktrees && !developer) ||
+        (developer && batch.developer !== 'isolated') ||
+        commands ||
+        autoSave)
+    )
+      return false;
+    if (!hasChains && chains !== undefined) return false;
     p.view.chats.choice = {
+      ...(steps ? { chains: steps } : {}),
       ...(modes ? { modes: [...modes] } : {}),
       ...(gates ? { gates: [...gates] } : {}),
       ...(briefs ? { briefs: [...briefs] } : {}),

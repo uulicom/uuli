@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { atCursor, recipients } from './mentions.ts';
+  import { atCursor, recipients, routing } from './mentions.ts';
   import { AI_NAME } from './progress.ts';
   import { tick, untrack } from 'svelte';
   import { get } from '#lib/api.ts';
@@ -68,8 +68,13 @@
   const list = $derived((library?.agents ?? []).filter((a) => a.id !== directId));
   const tokens = $derived(recipients(text, list));
   const tagged = $derived(Array.from(new Map(tokens.map((t) => [t.agent.id, t.agent])).values()));
+  const host = $derived(library?.agents.find((a) => a.id === directId)?.name ?? 'Uuli');
+  const leading = $derived(routing(text, tokens));
+  const routeKey = $derived(JSON.stringify([tagged.map((a) => a.id), leading.map((a) => a.id)]));
+  let override = $state<{ key: string; guests: boolean }>();
+  const asking = $derived(override?.key === routeKey ? (override.guests ? tagged : []) : leading);
   export function addresses() {
-    return { agents: tagged, library, loading: !library && /(?:^|\s)@/u.test(text) };
+    return { agents: asking, library, loading: !library && /(?:^|\s)@/u.test(text) };
   }
   function remove(id: string) {
     let edited = text;
@@ -285,27 +290,41 @@
 </div>
 {#if tagged.length}
   <div
-    class="flex flex-wrap items-center gap-1 text-small"
+    class="flex min-w-0 flex-wrap items-center gap-1.5 rounded-14 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
     role="group"
-    aria-label="Answering this message"
+    aria-label="Message routing"
   >
-    {#each tagged as a (a.id)}
+    <span>{asking.length ? 'Asking' : 'To ' + host + ' · referencing'}</span>
+    {#each asking.length ? asking : tagged as a, i (a.id)}
+      {#if i}{asking.length ? '&' : ','}{/if}
       <button
         type="button"
         aria-label={'Remove ' + a.name}
-        class="flex items-center gap-1 rounded-full bg-accent-surface px-2 py-1 text-accent-label"
+        title={a.name + ' · ' + AI_NAME[a.target.cli]}
+        class="flex items-center gap-1 rounded-full font-semibold hover:bg-surface-card"
         onclick={() => remove(a.id)}
       >
-        <AgentFace agent={a} size={20} />@{a.name}
-        <Icon name="x" size={12} />
+        <AgentFace agent={a} size={20} />@{a.name}<Icon name="x" size={12} />
       </button>
     {/each}
-    <span class="basis-full text-caption text-content-muted">
-      Only this question goes to {tagged
-        .map((a) => a.name + ' (' + AI_NAME[a.target.cli] + ')')
-        .join(', ')}. Each can search this chat for up to three excerpts.
-    </span>
+    {#if asking.length}in chat{/if}
+    <button
+      type="button"
+      class="ms-auto border-s border-border-control ps-2 font-medium hover:underline"
+      onclick={() => {
+        override = { key: routeKey, guests: !asking.length };
+        box?.focus();
+      }}
+    >
+      {asking.length ? 'Send to ' + host + ' instead' : 'Ask them in chat instead'}
+    </button>
   </div>
+  {#if asking.length}
+    <span class="basis-full text-caption text-content-muted">
+      {asking.map((a) => AI_NAME[a.target.cli]).join(' · ')} · Guests can search this chat for up to three
+      excerpts.
+    </span>
+  {/if}
 {/if}
 {#if !open && !tagged.length && suggested.length}<button
     type="button"

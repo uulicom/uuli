@@ -1864,6 +1864,9 @@
                         {speaker?.name ?? author?.name}
                       </strong>
                       {speaker?.role ?? (author ? roleLabel(author) : '')}
+                      {#if speaker?.recent}<span class="text-caption">
+                          · Recent context shared
+                        </span>{/if}
                       {#if speaker?.excerpts !== undefined}<span class="text-caption">
                           · {speaker.excerpts} chat {speaker.excerpts === 1
                             ? 'excerpt'
@@ -2261,14 +2264,13 @@
             {/key}
           {/if}
           {#if discussion.busy}
-            <div
-              role="status"
-              class="flex flex-wrap items-center gap-2 text-small text-content-secondary"
-            >
+            <div role="status" class="flex flex-col gap-2 text-small text-content-secondary">
               {#each discussion.library?.agents.filter((a) => discussion.busy
                   .split('|')
                   .includes(a.id)) ?? [] as working}
-                <AgentFace agent={working} size={30} />{working.name} is thinking…
+                <div class="flex items-center gap-2">
+                  <AgentFace agent={working} size={26} />{working.name} · Thinking…
+                </div>
               {/each}
             </div>
           {/if}
@@ -2615,6 +2617,15 @@
               />
               {#if guest}{AI_NAME[guest.target.cli]} · Text only{/if}
             </div>
+          {/if}
+          {#if (guest || addressed.length) && !discussion.busy}
+            <label class="flex items-center gap-2 text-caption text-content-secondary">
+              <input
+                type="checkbox"
+                class="accent-(--color-accent)"
+                bind:checked={discussion.recent}
+              /> Include summary and up to six recent messages with guest questions
+            </label>
           {/if}
           <div hidden={!!guest || !!addressed.length}>
             {#key id}<ModelPicker
