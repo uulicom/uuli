@@ -1,34 +1,62 @@
 <script lang="ts">
-  import { send } from '#lib/api.ts';
-  import Icon from '#lib/ui/Icon.svelte';
+  import { get, send } from '#lib/api.ts';
+  import Button from '#lib/ui/Button.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
-  import type { Ticket } from './workflow-activity.ts';
+  import ReviewChanges from './ReviewChanges.svelte';
+  import {
+    pausedReview,
+    replyLabel,
+    reviewChanges,
+    type Details,
+    type Ticket
+  } from './workflow-activity.ts';
 
-  let { requests, inline }: { requests: Ticket[]; inline: boolean } = $props();
+  let {
+    ticket,
+    requests,
+    details,
+    inline = false
+  }: {
+    ticket: Ticket;
+    requests: Ticket[];
+    details?: Details;
+    inline?: boolean;
+  } = $props();
   let reply = $state('');
   let busy = $state(false);
-  let sent = $state(false);
+  let sent = $state('');
   let error = $state(false);
-  const label = $derived(
-    requests.length > 1
-      ? 'Reply to these workers'
-      : 'Reply to ' + (requests[0].specialist || 'the worker')
-  );
+  const label = $derived(replyLabel(ticket, requests));
+  // The HUD and worker banner have only a ticket. Read the review once per version.
+  const task = $derived(!details && pausedReview(ticket) ? ticket.task : undefined);
+  let loaded = $state<Details>();
+  $effect(() => {
+    if (!task) return;
+    let stale = false;
+    get<Details>('/api/agents?details=' + encodeURIComponent(task))
+      .then((data) => {
+        if (!stale) loaded = data;
+      })
+      .catch(() => {
+        if (!stale) error = true;
+      });
+    return () => {
+      stale = true;
+    };
+  });
+  const rework = $derived(reviewChanges(ticket, details ?? loaded));
 
-  async function resume() {
-    if (!reply.trim() || busy || sent) return;
+  async function decide(decision: 'resume' | 'changes', content: string) {
+    if (busy || sent || (decision === 'resume' && !content)) return;
     busy = true;
     error = false;
-    const { id, version } = requests[0];
+    const { id, version } = ticket;
     try {
-      await send('/api/agents', 'POST', {
-        action: 'decide',
-        id,
-        version,
-        decision: 'resume',
-        content: reply.trim()
-      });
-      sent = true;
+      await send('/api/agents', 'POST', { action: 'decide', id, version, decision, content });
+      sent =
+        decision === 'changes'
+          ? 'Blockers sent to ' + rework?.builder + '.'
+          : 'Reply sent. Resuming…';
       void refreshRuns();
     } catch {
       error = true;
@@ -38,57 +66,71 @@
   }
 </script>
 
-<div class="grid gap-2 text-small">
-  {#each requests as request (request.task)}
-    {@const need = request.guidance}
-    {#if need}
-      <div class="grid gap-1">
-        {#if requests.length > 1}<span class="text-caption text-content-secondary">
-            {request.specialist || request.stage}
-          </span>{/if}
-        {#if need.explicit}
-          <p class="font-semibold copyable whitespace-pre-wrap">{need.question}</p>
-        {/if}
-        {#if need.detail}
-          <p class="copyable whitespace-pre-wrap text-content-secondary">{need.detail}</p>
-        {/if}
-        {#if !need.explicit}
-          <p class="font-medium">{need.question}</p>
-        {/if}
-      </div>
+<div class="grid gap-2 min-w-0 text-small">
+  {#if sent}
+    <p class="text-status-success-label" role="status">{sent}</p>
+  {:else if task && loaded?.version !== ticket.version}
+    {#if error || loaded}<p role="alert">
+        Couldn’t load the latest review. Open the run to check it.
+      </p>
+    {:else}<p role="status">Loading review…</p>{/if}
+  {:else}
+    {#if rework}
+      <ReviewChanges
+        {rework}
+        {busy}
+        compact={!details}
+        submit={(note) => decide('changes', note)}
+      />
     {/if}
-  {/each}
-  {#if inline}
-    {#if sent}
-      <p class="text-status-success-label" role="status">Guidance sent. Resuming…</p>
-    {:else}
-      <div class="relative">
+    {#if ticket.runstate === 'needs_user'}
+      {#if details?.receipt?.guidance}<p class="font-semibold copyable whitespace-pre-wrap">
+          {details.receipt.guidance}
+        </p>{/if}
+      {#each requests as request (request.task)}
+        {@const need = request.guidance}
+        {#if need && (!rework || need.explicit)}
+          <div class="grid gap-1">
+            {#if requests.length > 1}<span class="text-caption text-content-secondary">
+                {request.specialist || request.stage}
+              </span>{/if}
+            {#if need.explicit}
+              <p class="font-semibold copyable whitespace-pre-wrap">{need.question}</p>
+            {/if}
+            {#if need.detail}
+              <p class="copyable whitespace-pre-wrap text-content-secondary">{need.detail}</p>
+            {/if}
+            {#if !need.explicit}
+              <p class="font-medium">{need.question}</p>
+            {/if}
+          </div>
+        {/if}
+      {/each}
+      <label class="grid gap-1 text-content-secondary">
+        {label}
         <textarea
-          class="field block resize-none w-full p-2 pe-11"
+          class="field w-full p-2 text-content-primary"
           rows="2"
-          aria-label={label}
-          placeholder={label + '…'}
+          title={inline ? 'Enter to send, Shift+Enter for a new line' : undefined}
           maxlength="40000"
           disabled={busy}
           onkeydown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+            if (!inline || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229)
+              return;
             e.preventDefault();
-            if (!e.repeat) void resume();
+            if (!e.repeat) void decide('resume', reply.trim());
           }}
           bind:value={reply}></textarea>
-        <button
-          type="button"
-          class="pressable absolute end-2 inset-be-2 inline-flex size-7 items-center justify-center rounded-8 bg-action-primary text-action-primary-label hover:bg-action-primary-hover disabled:opacity-40"
-          aria-label="Send and resume"
-          title="Enter to send, Shift+Enter for a new line"
-          aria-busy={busy}
-          disabled={busy || !reply.trim()}
-          onclick={resume}
-        >
-          <Icon name="send" size={16} />
-        </button>
-      </div>
-      {#if error}<p role="alert">Couldn’t send guidance. Check the run and try again.</p>{/if}
+      </label>
+      <Button
+        size="sm"
+        variant={rework ? 'secondary' : 'primary'}
+        disabled={busy || !reply.trim()}
+        onclick={() => decide('resume', reply.trim())}
+      >
+        Send reply
+      </Button>
     {/if}
+    {#if error}<p role="alert">Couldn’t send. Check the run and try again.</p>{/if}
   {/if}
 </div>

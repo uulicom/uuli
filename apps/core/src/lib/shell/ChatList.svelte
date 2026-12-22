@@ -16,7 +16,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import type { Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { SvelteSet } from 'svelte/reactivity';
@@ -444,6 +444,25 @@
     const entry = tree.find((x) => x.f.id === id);
     for (const key of [...(entry?.ancestors ?? []), id]) if (closed.has(key)) fold(key);
   }
+  $effect(() => {
+    const folder = palette.folder;
+    if (!folder || !known.has(folder)) return;
+    untrack(() => {
+      searching = false;
+      query = '';
+      filter = undefined;
+      revealFolder(folder);
+      void tick().then(() => {
+        if (palette.folder !== folder) return;
+        const target = document.querySelector<HTMLElement>(
+          `[data-jump-folder="${CSS.escape(folder)}"]`
+        );
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'center' });
+        palette.folder = undefined;
+      });
+    });
+  });
   // Searches open the path to each match without changing saved collapse state.
   const filed = $derived.by(() => {
     if (filter) return [];
@@ -1392,6 +1411,7 @@
                 type="button"
                 class="text-small flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
                 aria-expanded={open}
+                data-jump-folder={f.id}
                 title={path}
                 onclick={() => fold(f.id)}
               >

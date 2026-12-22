@@ -1,8 +1,8 @@
+import type { Fields } from '../diagnostic-events.ts';
 import { record } from '../diagnostics.ts';
 
 export async function teamRequest<T>(
-  action:
-    'name' | 'portrait' | 'draft' | 'handoff' | 'consult' | 'summary' | 'worker-limit' | 'mode',
+  action: Fields<'team.request'>['action'],
   work: () => Promise<T>
 ) {
   try {

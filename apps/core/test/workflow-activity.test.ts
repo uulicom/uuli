@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionLabel, activityGroups, type Ticket } from '../src/lib/chats/workflow-activity.ts';
+import {
+  actionLabel,
+  activityGroups,
+  replyLabel,
+  reviewChanges,
+  type Details,
+  type Ticket
+} from '../src/lib/chats/workflow-activity.ts';
 
 function task(id: string, runstate: string, status = runstate): Ticket {
   return {
@@ -88,4 +95,112 @@ test('an initiative counts each run exactly once even with two review workers', 
   ]);
   assert.equal(g.tokens, 240);
   assert.equal(g.summary, '2 parallel branches · 1 in review · 1 ready');
+});
+
+test('review replies name the workers who will rerun and the step', () => {
+  const scout = {
+    ...task('a', 'needs_user', 'waiting_user'),
+    specialist: 'Scout',
+    stage: 'Scout',
+    role: 'review'
+  };
+  assert.equal(replyLabel(scout, [scout]), 'Reply to Scout (re-runs review)');
+  const peers = [
+    scout,
+    { ...scout, specialist: 'Lark' },
+    { ...scout, specialist: 'Ember', status: 'completed' },
+    { ...scout, specialist: 'Oak', id: 'other' }
+  ];
+  assert.equal(replyLabel(scout, peers), 'Reply to Scout and Lark (re-runs review)');
+});
+
+test('the builder card uses only blockers from the current review and the latest builder', () => {
+  const ticket = {
+    ...task('a', 'needs_user', 'waiting_user'),
+    role: 'review',
+    idx: 2,
+    chain: ['Build', 'Fix', 'Review']
+  };
+  const stage = (id: string, role: 'build' | 'review') => ({
+    id,
+    name: id,
+    role,
+    interaction: 'autonomous' as const,
+    goal: '',
+    parallelism: 'single' as const,
+    workspace: { mode: 'new_worktree' as const },
+    gate: 'pause' as const,
+    briefTemplate: ''
+  });
+  const finding = (summary: string) => ({
+    summary,
+    severity: 'blocking' as const,
+    id: summary,
+    raisedBy: ['agent-review']
+  });
+  const payload = {
+    stage: 'Review',
+    attempt: 2,
+    agreed: [finding('Check file size')],
+    single: [finding('Add alt text')],
+    suggestions: [{ ...finding('Use a tint'), severity: 'suggestion' as const }]
+  };
+  const details: Details = {
+    version: ticket.version,
+    profiles: [],
+    linked: false,
+    previews: [],
+    stages: [stage('Build', 'build'), stage('Fix', 'build'), stage('Review', 'review')],
+    steps: [
+      { stage: 'Build', agent: 'early', specialist: 'Ash', attempt: 1, tokens: 0, ms: 0 },
+      { stage: 'Fix', agent: 'builder', specialist: 'Byte', attempt: 1, tokens: 0, ms: 0 },
+      {
+        stage: 'Review',
+        task: ticket.task,
+        agent: 'agent-review',
+        specialist: 'Scout',
+        attempt: 2,
+        tokens: 0,
+        ms: 0
+      }
+    ],
+    events: [
+      { kind: 'review', payload: { ...payload, agreed: [finding('Obsolete')] } },
+      { kind: 'review', payload }
+    ]
+  };
+  for (const runstate of ['needs_user', 'waiting_gate']) {
+    assert.deepEqual(reviewChanges({ ...ticket, runstate }, details), {
+      builder: 'Byte',
+      blockers: [
+        { summary: 'Check file size', reviewers: 'Scout' },
+        { summary: 'Add alt text', reviewers: 'Scout' }
+      ]
+    });
+  }
+  for (const change of [
+    { private: true },
+    { built: false },
+    { role: 'verify' },
+    { runstate: 'running' },
+    { version: ticket.version + 1 }
+  ]) {
+    assert.equal(reviewChanges({ ...ticket, ...change }, details), undefined);
+  }
+  for (const change of [{ stage: 'Other' }, { attempt: 1 }, { agreed: [], single: [] }]) {
+    assert.equal(
+      reviewChanges(ticket, {
+        ...details,
+        events: [{ kind: 'review', payload: { ...payload, ...change } }]
+      }),
+      undefined
+    );
+  }
+  assert.equal(
+    reviewChanges(ticket, {
+      ...details,
+      events: [{ kind: 'review', payload: { ...payload, attempt: undefined } }]
+    })?.blockers.length,
+    2
+  );
 });

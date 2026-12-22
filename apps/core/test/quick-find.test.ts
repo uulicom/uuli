@@ -383,3 +383,35 @@ test('a saved draft can be found by title, filename stem and exact revision befo
   assert.ok(hits.some((hit) => hit.href === '/make?draft=' + first.batchId));
   assert.ok(!hits.some((hit) => hit.href === '/make?draft=' + revised.batchId));
 });
+
+test('workspace title rank, archives, repeated workers and separate body hits', async () => {
+  const { paletteChats } = await import('../src/lib/shell/palette-words.ts');
+  const row = (
+    id: string,
+    title: string,
+    updated_at = '2026-01-01',
+    context: string | null = null
+  ) => ({ id, title, updated_at, context });
+  const rows = [
+    row('body', 'Unrelated'),
+    { ...row('archive', 'lake'), archived_at: '2026-01-03' },
+    row('middle', 'Snowflake'),
+    row('word', 'The lake'),
+    row('old', 'Lake view', '2026-01-01', 'handoff:parent'),
+    row('new', 'Lake view', '2026-01-04', 'handoff:parent'),
+    row('exact', 'Lake')
+  ];
+  const snippets = new Map([
+    ['body', 'Lake'],
+    ['exact', 'lake']
+  ]);
+  const { titles, body } = paletteChats(rows, 'lake', snippets);
+  assert.deepEqual(
+    titles.map((r) => r.id),
+    ['exact', 'new', 'word', 'middle', 'archive']
+  );
+  assert.deepEqual(
+    body.map((r) => r.id),
+    ['body']
+  );
+});

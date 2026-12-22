@@ -70,6 +70,7 @@
   let menuButton = $state<HTMLButtonElement | undefined>();
   $effect(() => {
     if (!phone.current) menu = false;
+    else if (palette.folder) menu = true;
   });
   async function openMenu() {
     menu = true;
@@ -137,7 +138,7 @@
     transition:fade={{ duration: ms(120) }}
   ></button>
 {/if}
-<div class="flex h-full">
+<div class="flex h-full" inert={palette.open}>
   {#if page.url.pathname === '/settings'}<SettingsNav open={menu} {back} />{:else}<Sidebar
       open={menu}
     />{/if}

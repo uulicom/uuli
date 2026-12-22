@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
 import type {
   BuildSlice,
+  HandoffFinding,
   HandoffReceipt,
   StageDefinition,
   StageArtifact,
@@ -75,7 +76,13 @@ export async function transition(
   await queueSummary(tx, run, status);
 }
 
-export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rework = false) {
+export async function enqueue(
+  tx: Tx,
+  run: Run,
+  index: number,
+  extra = '',
+  rework?: { blockers: HandoffFinding[] }
+) {
   const stage = run.stages[index];
   if (!stage) return transition(tx, run, 'completed');
   if (!stage.workers?.length) throw Error('Missing agent');
@@ -90,12 +97,17 @@ export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rewor
   // first configured builder is the default. Only reviews share a checkout.
   const workers = stage.role === 'build' ? stage.workers.slice(0, 1) : stage.workers;
   const scope = run.stages.slice(0, index + 1).findLast((s) => s.slice)?.slice;
+  const blockers = rework?.blockers ?? [];
   for (const worker of workers) {
+    const task = randomUUID();
     const brief = [
       worker.instructions,
       stage.goal,
       stage.briefTemplate,
       ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
+      blockers.length
+        ? 'Review blockers (use these exact IDs in report_handoff)\n' + JSON.stringify(blockers)
+        : '',
       extra,
       scope &&
         'This branch covers only the following part of the approved spec. Implement or review only this scope and verify its acceptance criteria.\n' +
@@ -107,7 +119,7 @@ export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rewor
       `insert into workflow_tasks(id,run_id,stage_id,agent_id,title,brief,goal,target,workspace,
        status,stage_attempt,loop_count) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)`,
       [
-        randomUUID(),
+        task,
         run.id,
         stage.id,
         worker.id,
@@ -120,6 +132,8 @@ export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rewor
         attempt - 1
       ]
     );
+    if (blockers.length)
+      await event(tx, run.id, 'rework_checklist', { required: blockers.map((f) => f.id) }, task);
   }
   await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
 }
@@ -272,7 +286,11 @@ export async function settle(
     );
     if (stage.role === 'review') {
       const index = await reworkTarget(tx, run, task, findings);
-      await event(tx, run.id, 'review', { ...findings, stage: stage.id });
+      await event(tx, run.id, 'review', {
+        ...findings,
+        stage: stage.id,
+        attempt: task.stage_attempt
+      });
       if (index !== undefined) {
         if (index === null) {
           await tx.query(
@@ -282,20 +300,7 @@ export async function settle(
           await transition(tx, run, 'needs_user');
           return false;
         }
-        await enqueue(
-          tx,
-          run,
-          index,
-          JSON.stringify([...findings.agreed, ...findings.single]),
-          true
-        );
-        const required = [...findings.agreed, ...findings.single].map((f) => f.id);
-        const builders = await tx.query<{ id: string }>(
-          "select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='queued'",
-          [run.id, run.stages[index].id]
-        );
-        for (const builder of builders.rows)
-          await event(tx, run.id, 'rework_checklist', { required }, builder.id);
+        await enqueue(tx, run, index, '', { blockers: [...findings.agreed, ...findings.single] });
         return true;
       }
     }

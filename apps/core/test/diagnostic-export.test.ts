@@ -791,6 +791,14 @@ test('team diagnostics omit prompts and portraits from storage and export', asyn
     );
     // @ts-expect-error Never include a run ID in diagnostics.
     record('team.request', { action: 'mode', outcome: 'completed', runId: secret });
+    await teamRequest('rework', async () => ({ note: secret }));
+    await assert.rejects(
+      teamRequest('rework', async () => {
+        throw Error(secret);
+      })
+    );
+    // @ts-expect-error Never include the note or review findings in diagnostics.
+    record('team.request', { action: 'rework', outcome: 'completed', findings: secret });
     await teamRequest('summary', async () => secret);
     await assert.rejects(
       teamRequest('summary', async () => {
@@ -808,11 +816,12 @@ test('team diagnostics omit prompts and portraits from storage and export', asyn
     });
     record('team.request', { action: secret as 'name', outcome: 'failed' });
   });
-  assert.equal(db.read(0).length, 8);
+  assert.equal(db.read(0).length, 10);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /team.request/);
   assert.match(strFromU8(files['events.jsonl']), /mode/);
+  assert.match(strFromU8(files['events.jsonl']), /rework/);
   assert.match(strFromU8(files['events.jsonl']), /worker-limit/);
 });

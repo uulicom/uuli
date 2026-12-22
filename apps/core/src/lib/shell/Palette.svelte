@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { fade, fly, scale } from 'svelte/transition';
   import { chats, startChat } from '#lib/chats/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -12,7 +12,16 @@
   import { findSettings, sectionFor } from '../settings/catalog.ts';
   import { PLACES } from './places.ts';
   import { palette } from './palette.svelte.ts';
-  import { asksAQuestion, findQuestion, shortWhen } from './palette-words.ts';
+  import { folders } from '#lib/chats/folders.svelte.ts';
+  import { folderTree } from '#lib/chats/folder-tree.ts';
+  import { get } from '#lib/api.ts';
+  import {
+    paletteChats,
+    type PaletteAgent,
+    asksAQuestion,
+    findQuestion,
+    shortWhen
+  } from './palette-words.ts';
   import { setWatch, watch } from './watch.svelte.ts';
 
   /**
@@ -54,9 +63,28 @@
   const REST_MS = 90;
 
   let text = $state('');
-  let at = $state(0);
-  /** The arrow keys or the pointer moved the highlight since the words last changed. */
-  let moved = $state(false);
+  let highlighted = $state<string>();
+  let agents = $state.raw<PaletteAgent[]>([]);
+  onMount(() => {
+    let revision = 0;
+    async function refresh() {
+      const current = ++revision;
+      const list = await get<PaletteAgent[]>('/api/agents/faces?palette').catch(() => null);
+      if (current === revision && list) agents = list;
+    }
+    void refresh();
+    window.addEventListener('uuli:agents-changed', refresh);
+    return () => {
+      revision++;
+      window.removeEventListener('uuli:agents-changed', refresh);
+    };
+  });
+  const tree = $derived(folderTree(folders.list));
+  const paths = $derived(new Map(tree.map(({ f, path }) => [f.id, path])));
+  async function reveal(folder: string) {
+    if (location.pathname === '/settings') await goto('/home');
+    palette.folder = folder;
+  }
   let input = $state<HTMLInputElement | undefined>();
   let found = $state.raw<FindAnswer | null>(null);
   /** A file, page, message or mail opened in the box. */
@@ -104,9 +132,60 @@
     const q = text.trim().toLowerCase();
     const has = (s: string) => !q || s.toLowerCase().includes(q);
     const out: Result[] = [];
+    if (!palette.open) return out;
+    const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
+    const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
+    const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
+    function showChats(rows: typeof chats.list, label?: string) {
+      rows.forEach((c, i) =>
+        out.push({
+          id: 'chat-' + c.id,
+          icon: c.archived_at ? 'archive' : 'chat',
+          label: c.title || 'New chat',
+          heading: i === 0 ? label : undefined,
+          hint:
+            (c.private || !has(c.title) ? saidIn.get(c.id) : null) ??
+            (c.archived_at ? 'Archived chat' : (c.folder_id && paths.get(c.folder_id)) || 'Chat'),
+          run: () => goto('/chats/' + encodeURIComponent(c.id))
+        })
+      );
+    }
+    if (matching) {
+      showChats(matching.titles, 'Chats');
+      tree
+        .filter(({ f }) => has(f.name))
+        .slice(0, 5)
+        .forEach(({ f }, i) =>
+          out.push({
+            id: 'folder-' + f.id,
+            icon: 'folder',
+            label: f.name,
+            heading: i === 0 ? 'Folders' : undefined,
+            hint: f.parent_id ? paths.get(f.parent_id) : undefined,
+            run: () => reveal(f.id)
+          })
+        );
+      agents
+        .filter((a) => has(a.name) || has(a.role))
+        .slice(0, 5)
+        .forEach((a, i) => {
+          const query = new URLSearchParams({ agent: a.id });
+          if (a.folderId) query.set('folder', a.folderId);
+          out.push({
+            id: 'agent-' + a.id,
+            icon: 'people',
+            label: a.name,
+            heading: i === 0 ? 'Agents' : undefined,
+            hint: [a.role, a.folderId && paths.get(a.folderId)].filter(Boolean).join(' · '),
+            run: () => goto('/agents?' + query)
+          });
+        });
+    }
+    const beforePlaces = out.length;
     for (const p of PLACES)
       if (has(p.label) || p.words.some(has))
         out.push({
+          heading: q && out.length === beforePlaces ? 'Places' : undefined,
           id: p.href,
           icon: p.icon,
           label: p.label,
@@ -155,38 +234,14 @@
           return setWatch({ action: 'resume' });
         }
       });
-    // An archived chat is tucked away: it shows only when what was typed finds it. A chat is found
-    // by its title or by what was said in it; a private one keeps its neutral title, with the line
-    // that matched beside it.
-    const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
-    const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
-    const chatRows: Result[] = [];
-    for (const c of chats.list)
-      if (
-        q ? has(c.title) || saidIn.has(c.id) : !c.archived_at && out.length + chatRows.length < 12
-      )
-        chatRows.push({
-          id: c.id,
-          icon: c.archived_at ? 'archive' : 'chat',
-          label: c.title || 'New chat',
-          hint:
-            (c.private || !has(c.title) ? saidIn.get(c.id) : null) ??
-            (c.archived_at ? 'Archived chat' : 'Chat'),
-          run: () => goto(`/chats/${c.id}`)
-        });
-    const shownChats = q ? chatRows.slice(0, 5) : chatRows;
-    let chatsIn = false;
-    const placeChats = () => {
-      if (chatsIn) return;
-      chatsIn = true;
-      shownChats.forEach((r, i) => out.push(i === 0 && q ? { ...r, heading: 'Chats' } : r));
-    };
-    // What was found, group by group; chats sit after people, before Memory.
-    for (const g of answered?.groups ?? []) {
-      if (g.kind === 'memory') placeChats();
-      g.hits.forEach((h, i) => out.push(hitRow(h, i === 0 ? FIND_HEADING[g.kind] : undefined)));
+    if (!matching)
+      showChats(chats.list.filter((c) => !c.archived_at).slice(0, Math.max(0, 12 - out.length)));
+    else showChats(matching.body, 'In chats');
+    for (const group of answered?.groups ?? []) {
+      group.hits
+        .slice(0, 4)
+        .forEach((h, i) => out.push(hitRow(h, i === 0 ? FIND_HEADING[group.kind] : undefined)));
     }
-    placeChats();
     if (q)
       out.push({
         id: 'ask',
@@ -201,18 +256,21 @@
   /** Where the highlight rests: on "Ask Uuli" for a question, else on the first row. */
   const restAt = $derived(asksAQuestion(text) ? Math.max(0, results.length - 1) : 0);
 
-  $effect(() => {
-    void text;
-    moved = false;
-    preview = null;
+  const at = $derived.by(() => {
+    const index = highlighted ? results.findIndex((r) => r.id === highlighted) : -1;
+    return index < 0 ? restAt : index;
   });
-
+  // Pin synchronous matches and deliberate navigation. Let an initial Ask fallback
+  // yield to the first real hit when a search only matches content.
   $effect(() => {
-    if (!moved) at = restAt;
+    if (!palette.open || !text.trim() || highlighted) return;
+    const first = results[restAt];
+    if (first && first.id !== 'ask') highlighted = first.id;
   });
 
   $effect(() => {
     if (palette.open) {
+      highlighted = undefined;
       text = '';
       found = null;
       preview = null;
@@ -273,27 +331,47 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (preview) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        back();
-      }
+    if (!palette.open) return;
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    const editable =
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      (e.target instanceof HTMLElement && e.target.isContentEditable);
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const dialog = e.currentTarget as HTMLElement;
+      const stops = Array.from(
+        dialog.querySelectorAll<HTMLElement>('input, textarea, button, a[href], [tabindex]')
+      ).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+      const from = stops.indexOf(document.activeElement as HTMLElement);
+      const next = from < 0 ? 0 : (from + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      (stops[next] ?? input)?.focus();
       return;
     }
-    if (e.key === 'ArrowDown') {
+    if (
+      e.key === 'Escape' ||
+      (preview && !editable && (e.key === 'Backspace' || e.key === 'ArrowLeft'))
+    ) {
       e.preventDefault();
-      moved = true;
-      at = (at + 1) % Math.max(1, results.length);
-    } else if (e.key === 'ArrowUp') {
+      if (preview) back();
+      else close();
+      return;
+    }
+    if (!editable && e.key === 'Backspace') e.preventDefault();
+    if (platform.shortcut.held(e) && ['k', 'n', '[', ']'].includes(e.key)) {
       e.preventDefault();
-      moved = true;
-      at = (at - 1 + results.length) % Math.max(1, results.length);
+      if (e.key === 'k') close();
+      return;
+    }
+    if (preview) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = results.length;
+      highlighted = results[(at + (e.key === 'ArrowDown' ? 1 : -1) + n) % n]?.id;
     } else if (e.key === 'Enter') {
       e.preventDefault();
       pick(results[at]);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
     }
   }
 </script>
@@ -318,10 +396,7 @@
       class="bg-surface-card border-border-control shadow-3 relative flex w-full max-w-[40rem] flex-col overflow-hidden rounded-16 border"
       in:fly={{ y: -8, duration: ms(140) }}
       out:scale={{ start: 0.98, duration: ms(90) }}
-      onkeydown={(e) => {
-        // Escape on a preview's button goes back to what was found.
-        if (preview && e.key === 'Escape' && e.target !== input) key(e);
-      }}
+      onkeydown={key}
     >
       <div class="border-border-subtle flex items-center gap-3 border-b px-4">
         <Icon name="search" class="text-content-muted" />
@@ -335,7 +410,10 @@
           aria-label="Ask Uuli, find something, or jump to a screen"
           placeholder="Find, ask, or jump to a screen"
           class="text-reading placeholder:text-content-muted h-13 min-w-0 flex-1 bg-transparent outline-none"
-          onkeydown={key}
+          oninput={() => {
+            highlighted = undefined;
+            preview = null;
+          }}
         />
         <kbd
           class="text-content-muted text-caption border-border-subtle rounded-6 border px-1.5 py-0.5"
@@ -433,11 +511,16 @@
                 ? 'text-content-primary'
                 : 'text-content-secondary'}"
               onpointermove={() => {
-                if (at !== i) moved = true;
-                at = i;
+                highlighted = r.id;
               }}
               onclick={() => pick(r)}
-              onkeydown={key}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  pick(r);
+                }
+              }}
             >
               <Icon name={r.icon} size={16} class={i === at ? 'text-accent-label' : ''} />
               <span class="min-w-0 flex-1 truncate">{r.label}</span>

@@ -8,6 +8,7 @@
   import Advance from './Advance.svelte';
   import HudRunMenu from './HudRunMenu.svelte';
   import RunGuidance from './RunGuidance.svelte';
+  import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
   import { goto, replaceState } from '$app/navigation';
@@ -19,13 +20,18 @@
   import { chats } from './store.svelte.ts';
   import { reviewsIn } from './hud.ts';
   import Button from '#lib/ui/Button.svelte';
-  import { reviewLabel } from './workflow-ui.ts';
   import { get, send } from '#lib/api.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
 
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
+    builderName,
+    latestReview,
+    pausedReview,
+    replyLabel,
+    reviewChanges,
+    reviewAction,
     workerFace,
     initiatives,
     needsChat,
@@ -264,7 +270,7 @@
       if (token === request) patch = 'No tracked diff available. Check the worker chat.';
     }
   }
-  async function decide(decision: string) {
+  async function decide(decision: string, note = changes) {
     if (staleReview || !selected || busy) return;
     busy = true;
     try {
@@ -277,7 +283,7 @@
         buildRevision: details?.buildPlan?.revision,
         content:
           decision === 'changes'
-            ? changes
+            ? note
             : decision === 'refine'
               ? content + '\n\nFeedback\n' + guidance
               : content,
@@ -511,8 +517,8 @@
     t.runstate === 'needs_user' && !t.private && !reviewing
       ? tickets.filter((p) => p.id === t.id && p.guidance && !p.private)
       : []}
-  {@const primary =
-    !reviewing && !t.private && !(openChat && requests.length) && reviewLabel(t.runstate)}
+  {@const guidance = !reviewing && (openChat || workerRun) && (requests.length || pausedReview(t))}
+  {@const primary = !reviewing && !t.private && !(openChat && requests.length) && reviewAction(t)}
   {@const seconds = Math.max(
     0,
     Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
@@ -612,9 +618,12 @@
     {#if !workerRun && (view === 'Flow' || parent)}
       {@render progress(t)}
     {/if}
-    {#if requests.length}
-      {#key t.id + ':' + t.version}<RunGuidance {requests} inline={!!openChat} />{/key}
-    {:else if workerRun && t.summary && !t.private}<p class="line-clamp-3 text-content-secondary">
+    {#if guidance}
+      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} inline={!!openChat} />{/key}
+    {/if}
+    {#if workerRun && !requests.length && t.summary && !t.private}<p
+        class="line-clamp-3 text-content-secondary"
+      >
         {t.summary}
       </p>{/if}
     {#if !parent}
@@ -634,11 +643,15 @@
       >
         {#if primary}
           <Button
-            variant={t.runstate === 'completed' ? 'secondary' : 'primary'}
+            variant={guidance || t.runstate === 'completed' ? 'secondary' : 'primary'}
             size="sm"
             onclick={(e) => open(t, e)}
           >
-            {t.runstate === 'waiting_gate' && ready(t) ? 'Review & finish' : primary}
+            {guidance && t.runstate === 'needs_user'
+              ? 'View details'
+              : t.runstate === 'waiting_gate' && ready(t)
+                ? 'Review & finish'
+                : primary}
           </Button>
           {#if !openChat}<Advance ticket={t} disabled={busy} />{/if}
         {/if}
@@ -791,6 +804,8 @@
 >
   {#if selected}
     {@const s = selected.runstate}
+    {@const rework = reviewChanges(selected, details)}
+    {@const reply = replyLabel(selected, tickets)}
     <header class="flex items-start justify-between gap-3 p-4 border-b border-border-subtle">
       <div class="min-w-0">
         <p class="text-small text-content-secondary truncate">
@@ -809,6 +824,9 @@
     </header>
     <div class="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
       <div class="grid grid-cols-1 gap-3 min-w-0">
+        {#if rework && !staleReview}
+          <ReviewChanges {rework} {busy} submit={(note) => decide('changes', note)} />
+        {/if}
         {@render progress(selected)}
         <details class="text-small">
           <summary class="cursor-pointer">Ticket and stage goal</summary>
@@ -863,11 +881,14 @@
               {details.receipt?.summary ?? ''}
             </p>
             {#if s === 'needs_user'}
-              <textarea
-                class="field w-full p-3"
-                aria-label="Guidance"
-                placeholder="Your guidance"
-                bind:value={content}></textarea>
+              <label class="grid gap-2 text-small text-content-secondary">
+                {reply}
+                <textarea
+                  class="field w-full p-3 text-content-primary"
+                  maxlength="40000"
+                  disabled={busy}
+                  bind:value={content}></textarea>
+              </label>
             {/if}
           {/if}
           {#each details.events.filter((e) => e.kind === 'orchestrator_answer') as answer}
@@ -876,11 +897,13 @@
               <p class="copyable">{answer.payload.quote}</p>
             </details>
           {/each}
-          {#if selected.built && (s === 'waiting_gate' || s === 'needs_user')}
+          {#if !rework && selected.built && (s === 'waiting_gate' || s === 'needs_user')}
+            {@const builder = builderName(selected, details)}
             <details data-section="changes">
               <summary class="cursor-pointer">Request changes</summary>
               <textarea
-                aria-label="Changes for Builder"
+                aria-label="Changes for {builder}"
+                maxlength="40000"
                 bind:value={changes}
                 rows="3"
                 class="field my-2 w-full p-2"></textarea>
@@ -889,12 +912,13 @@
                 variant="secondary"
                 onclick={() => decide('changes')}
               >
-                Send to Builder
+                Send to {builder}
               </Button>
             </details>
           {/if}
-          {#each details.events.filter((e) => e.kind === 'review').slice(-1) as entry}
-            {#each [['Agreed blockers', entry.payload.agreed], ['Single-reviewer blockers', entry.payload.single], ['Suggestions', entry.payload.suggestions]] as pair}
+          {@const review = latestReview(selected, details)}
+          {#if review}
+            {#each [['Agreed blockers', !rework && review.agreed], ['Single-reviewer blockers', !rework && review.single], ['Suggestions', review.suggestions]] as pair}
               {#if Array.isArray(pair[1]) && pair[1].length}
                 <h3 class="mt-3 font-semibold">{pair[0]}</h3>
                 {#each pair[1] as finding}
@@ -904,7 +928,7 @@
                 {/each}
               {/if}
             {/each}
-          {/each}
+          {/if}
           {#if details.receipt?.changedFiles?.length}
             <details data-section="diff">
               <summary class="cursor-pointer">
@@ -1117,7 +1141,11 @@
                 Keep refining
               </Button>{/if}
           {:else if s === 'waiting_gate'}
-            <Button {busy} onclick={() => decide('advance')}>
+            <Button
+              {busy}
+              variant={rework ? 'secondary' : 'primary'}
+              onclick={() => decide('advance')}
+            >
               {selected.idx === selected.chain.length - 1 ? 'Finish task' : 'Approve and continue'}
             </Button>
           {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
@@ -1126,8 +1154,19 @@
               disabled={busy || staleReview}
               refresh={() => dialog?.close()}
             />
-            <Button {busy} onclick={() => decide('resume')}>
-              {switchProfile ? 'Switch and resume' : content.trim() ? 'Send and resume' : 'Resume'}
+            <Button
+              {busy}
+              variant={rework ? 'secondary' : 'primary'}
+              disabled={!!rework && !content.trim()}
+              onclick={() => decide('resume')}
+            >
+              {switchProfile
+                ? 'Switch and resume'
+                : s === 'needs_user'
+                  ? rework || content.trim()
+                    ? 'Send reply'
+                    : 'Re-run ' + (selected.role ?? selected.stage)
+                  : 'Resume'}
             </Button>
           {/if}
 

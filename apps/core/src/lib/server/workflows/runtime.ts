@@ -4,7 +4,7 @@ import { HANDOFF_REQUEST } from '../../permits/types.ts';
 import { checkHandoff, handoffWorkspace } from './handoff.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import type { AccessChoice, WorkflowAttribution } from '@uuli/contract';
+import type { AccessChoice, HandoffFinding, WorkflowAttribution } from '@uuli/contract';
 import { createChat, say, activeChats } from '../chats.ts';
 import { chatChoiceKey, checkedChoice, chatTarget } from '../chat-models.ts';
 import {
@@ -25,7 +25,7 @@ import { sessionOf, startSession, setPreset } from '../live/session.ts';
 import { beginWork, preferredBase, linked, workflowChanges } from '../live/worktree.ts';
 import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
-import { reportState, settle, transition, locked, event, type Task } from './engine.ts';
+import { enqueue, reportState, settle, transition, locked, event, type Task } from './engine.ts';
 import { receipt, reviewRecords } from './receipt.ts';
 
 import { workers, type Worker } from './active.ts';
@@ -815,18 +815,40 @@ export async function cancelRun(id: string, version: number) {
 }
 
 export async function requestChanges(id: string, version: number, feedback: string) {
-  if (!feedback.trim()) return false;
   const db = (await memory()).db;
   return db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (!run || run.version !== version || !['waiting_gate', 'needs_user'].includes(run.status))
       return false;
-    const stage = run.stages
+    const builder = run.stages
       .slice(0, run.current_stage_index + 1)
       .findLastIndex((s) => s.role === 'build' && !!s.workers);
-    if (stage < 0) return false;
-    const { enqueue } = await import('./engine.ts');
-    await enqueue(tx, run, stage, feedback, true);
+    if (builder < 0) return false;
+    const built = await tx.query(
+      "select 1 from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed' limit 1",
+      [id, run.stages[builder].id]
+    );
+    if (!built.rows.length) return false;
+    const current = run.stages[run.current_stage_index];
+    const blockers: HandoffFinding[] = [];
+    if (current.role === 'review') {
+      const { rows } = await tx.query<{
+        payload: { agreed?: HandoffFinding[]; single?: HandoffFinding[]; attempt?: number };
+        attempt: number;
+      }>(
+        `select payload, (select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2) as attempt
+         from workflow_events where run_id=$1 and kind='review' and payload->>'stage'=$2
+         order by created_at desc, id desc limit 1`,
+        [id, current.id]
+      );
+      const review = rows[0]?.payload;
+      // Earlier review events have a stage but no attempt number.
+      if (review && (review.attempt === undefined || review.attempt === rows[0].attempt))
+        blockers.push(...(review.agreed ?? []), ...(review.single ?? []));
+    }
+    const note = feedback.trim();
+    if (!blockers.length && !note) return false;
+    await enqueue(tx, run, builder, note, { blockers });
     return true;
   });
 }
