@@ -13,6 +13,7 @@ import {
   aimedAtAi,
   fence,
   fenceable,
+  fenceBody,
   KEPT_ON_MAC,
   scrubWords,
   type Mask,
@@ -541,11 +542,14 @@ export async function openGate<E extends Exit>(
       return null;
     }
     tag ??= wordsTag();
-    // A document or page keeps its links and numbers: it is the user's own reading.
-    // The agent editor bounds its fields. Preserve long briefs while still masking links and numbers.
+    // Managed handoffs are bounded reading. Keep the whitespace in their patches.
+    // Other briefs keep the ordinary masking and instruction checks.
+    const brief = kept?.agentBrief && exit === 'chat';
     const clean = kept?.reading
-      ? fenceable(text, text.length)
-      : scrubWords(text, mask, kept?.agentBrief && exit === 'chat' ? Infinity : undefined);
+      ? brief
+        ? fenceBody(text)
+        : fenceable(text, text.length)
+      : scrubWords(text, mask, brief ? Infinity : undefined);
     // On the MCP server a person is a label inside the fence too, but never in a kept passage.
     const words =
       policy.names === 'labels-everywhere' && !kept?.reading && !kept?.passage

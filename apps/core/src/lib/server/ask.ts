@@ -1266,6 +1266,8 @@ async function answerTurn(
             ].join('\n\n')
           : managed.assignment,
         who: 'Handoff',
+        // Commands and diffs are evidence for this attributed worker, not permission to act.
+        reading: true,
         agentBrief: true
       }
     );
