@@ -52,7 +52,7 @@
   --color-accent-label: #b196ed;
   --color-accent-surface: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --color-accent-line: color-mix(in srgb, var(--color-accent) 46%, transparent);
-  --color-focus-ring: #ffa4d7;
+  --color-focus-ring: var(--color-accent-label);
 
   --color-dev-profile: #64f6d0;
 
@@ -223,7 +223,7 @@
   --color-accent: #7042b7;
   --color-accent-label: #6335a7;
   --color-accent-surface: color-mix(in srgb, var(--color-accent) 9%, transparent);
-  --color-focus-ring: #a92b68;
+  --color-focus-ring: var(--color-accent);
   --color-status-busy: #30579b;
   --color-status-danger: #b52341;
   --color-status-danger-label: #a31938;

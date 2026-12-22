@@ -16,6 +16,7 @@ export type Ticket = {
   guidance?: { question: string; detail?: string; explicit: boolean };
   icon?: string;
   batchId?: string;
+  folderName?: string;
   mode?: import('./models.ts').ChatMode;
   hasBuilder?: boolean;
   canRestart?: boolean;
@@ -129,6 +130,15 @@ export const statusLabel = (s: string) =>
   )[s] ?? s.replaceAll('_', ' ');
 export const ticketState = (t: Ticket) =>
   (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running' ? t.runstate : t.status;
+
+export function canChangeRunMode(t: Ticket) {
+  return (
+    t.managed &&
+    !t.private &&
+    !['completed', 'failed', 'cancelled'].includes(t.runstate) &&
+    !(t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1)
+  );
+}
 
 export function activityGroups(runs: Ticket[], pending: ReadonlySet<string>) {
   const groups: Record<'waiting' | 'running' | 'completed' | 'stopped', Ticket[]> = {

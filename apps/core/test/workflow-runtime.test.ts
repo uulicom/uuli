@@ -261,6 +261,13 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
           body: JSON.stringify({ action: 'worker-limit', limit, folderId })
         })
       } as Parameters<typeof POST>[0]);
+    const globalLimit = async () =>
+      (
+        await GET({ url: new URL('http://localhost/api/agents?worker-limit') } as Parameters<
+          typeof GET
+        >[0])
+      ).json();
+    assert.equal(await globalLimit(), 3);
     const initial = await sidebar();
     assert.equal(initial.length, 5);
     assert.equal(initial.filter((r) => !r.child).length, 3);
@@ -283,7 +290,9 @@ test('the queue limits workers and keeps review on the corresponding isolated ch
     assert.equal(waiting.length, 2);
     for (const run of waiting)
       assert.deepEqual(run.waitReason, { kind: 'concurrency_global', active: 3, limit: 3 });
+    assert.equal(await globalLimit(), 3);
     await setLimit(5);
+    assert.equal(await globalLimit(), 5);
     await until(async () => calls.length === 5);
     assert.ok((await sidebar()).every((r) => r.child && r.status === 'running' && !r.waitReason));
     await setLimit(3);

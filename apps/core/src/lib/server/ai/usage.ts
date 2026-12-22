@@ -1,3 +1,4 @@
+import { starterFaces, starterNames } from '../workflows/builtins.ts';
 import { AI_NAME as providers } from '../../chats/progress.ts';
 import { addDays, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -30,6 +31,8 @@ type UsageRow = {
   workflow_id?: string | null;
   stage_id?: string | null;
   agent_id?: string | null;
+  folder_id?: string | null;
+  folder?: string | null;
   workflow: string | null;
   run: string | null;
   stage: string | null;
@@ -144,7 +147,19 @@ function summarize(rows: UsageRow[], starts: number[]) {
 }
 
 export function byWorkflow(rows: UsageRow[]) {
-  const relevant = rows.filter((r) => r.run);
+  const starters = starterNames();
+  const faces = new Map(
+    starterFaces().map((face) => [
+      face.id,
+      { ...face, role: starters.find((a) => a.id === face.id)?.role ?? 'Agent', removed: false }
+    ])
+  );
+  const relevant = rows
+    .filter((r) => r.run)
+    .map((row) => {
+      const starter = row.agent_id && !row.face && faces.get(row.agent_id);
+      return starter ? { ...row, face: starter, agent: starter.name } : row;
+    });
   function group(identity: (r: UsageRow) => unknown, label: (r: UsageRow) => string) {
     const data = new Map<string, UsageRow[]>();
     for (const r of relevant) {
@@ -183,6 +198,7 @@ export function byWorkflow(rows: UsageRow[]) {
           cacheRead: sum((r) => r.cached),
           cacheWrite: sum((r) => r.written),
           duration: sum((r) => r.ms),
+          reworkMs: sum((r) => ((r.attempt ?? 1) > 1 ? r.ms : 0)),
           top:
             lines.find(
               (r) => JSON.stringify([r.workflow_id ?? r.workflow, r.stage_id ?? r.stage]) === top
@@ -195,6 +211,10 @@ export function byWorkflow(rows: UsageRow[]) {
     'By Workflow': group(
       (r) => [r.workflow_id ?? r.workflow],
       (r) => r.workflow ?? 'Handoffs'
+    ),
+    'By Folder': group(
+      (r) => [r.folder_id],
+      (r) => r.folder ?? 'No folder'
     ),
     'By Stage / Step': group(
       (r) => [r.workflow_id ?? r.workflow, r.stage_id ?? r.stage, r.attempt ?? 1],
@@ -218,13 +238,13 @@ export async function tokenReport(period: Period, now = new Date()) {
   const mem = await memory();
   const { rows } = await mem.db.query<UsageRow>(
     `select at, purpose, to_ai as provider, model, ok, tokens, input_tokens as input, output_tokens as output
-       ,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
+       ,r.folder_id,f.name as folder,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
         e.cache_read_tokens as cached,e.cache_write_tokens as written,
         case when a.id is not null then jsonb_build_object('id',a.id,'name',a.name,'icon',a.icon,'role',coalesce(nullif(a.summary,''),a.role),'removed',a.deleted_at is not null) end as face,
         coalesce(w.name,e.workflow_id) as workflow,coalesce(a.name,case e.agent_id when 'builtin-pm' then 'Product Manager' when 'builtin-architect' then 'Architect' when 'builtin-builder' then 'Builder' when 'builtin-reviewer' then 'Reviewer' else e.agent_id end) as agent,
         coalesce((select s->>'name' from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1),e.stage_id) as stage
        from egress e left join agents a on a.id=e.agent_id left join workflows w on w.id=e.workflow_id
-       left join workflow_runs r on r.id=e.run_id
+       left join workflow_runs r on r.id=e.run_id left join chat_folders f on f.id=r.folder_id
       where at >= $1 and at <= $2 and ok is not null
         and to_ai = any($3::text[]) and purpose = any($4::text[])
       order by at desc, seq desc`,

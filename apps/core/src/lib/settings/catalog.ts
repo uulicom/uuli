@@ -193,6 +193,13 @@ export const settings = [
   ),
   entry(
     'connect',
+    'agent-concurrency',
+    'Concurrent agents',
+    'Choose how many agents can work at the same time across all folders.',
+    'simultaneous workers parallel limit slots queue workflows'
+  ),
+  entry(
+    'connect',
     'names',
     'People’s names',
     'Use names in the reveal and contact labels shared with AI apps.',

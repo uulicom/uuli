@@ -85,7 +85,7 @@
     <button
       type="button"
       aria-label="Close comparison"
-      class="pressable text-content-muted focus-visible:outline-accent! focus-visible:outline-1! hover:bg-surface-card-hover grid size-8 place-items-center rounded-full"
+      class="pressable text-content-muted hover:bg-surface-card-hover grid size-8 place-items-center rounded-full"
       onclick={() => compare.close()}
     >
       <Icon name="x" size={17} />

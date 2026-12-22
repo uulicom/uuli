@@ -6,14 +6,15 @@
     rework,
     busy,
     submit,
+    note = $bindable(''),
     compact = false
   }: {
     rework: NonNullable<ReturnType<typeof reviewChanges>>;
     busy: boolean;
+    note?: string;
     compact?: boolean;
     submit: (note: string) => void;
   } = $props();
-  let note = $state('');
 </script>
 
 <section
