@@ -231,6 +231,7 @@ export interface AskInput {
   history?: Turn[];
   resumeHistory?: Turn[];
   through?: string;
+  retryOf?: string;
   /** A chat's context: 'day:YYYY-MM-DD' brings that day's moments and keepers. */
   context?: string | null;
   /** Stops the AI's answer: the user sent more before it came (a chat's Send now). */
@@ -1705,7 +1706,7 @@ async function answerTurn(
     native.thread = await developerThread(
       input.chat,
       scope,
-      input.through,
+      (agent.cli === 'agy' ? input.retryOf : undefined) ?? input.through,
       input.answerId,
       request.prompt.text,
       history,
@@ -1753,6 +1754,11 @@ async function answerTurn(
                 : native.reviewMode === 'ask'
                   ? 'Ask me mode. Use Uuli approval cards for edits or commands. Do not change anything without explicit approval.'
                   : NATIVE_CLI_RULE,
+              ...(agent.cli === 'agy' && native.reviewMode
+                ? [
+                    'Use native read_file and workspace file tools only inside the active worktree. For other paths on this Mac, including other worktrees, use uuli-local read_file, list_folder or search_files. Respect refusals.'
+                  ]
+                : []),
               ...((agent.cli === 'agy' || agent.cli === 'grok') && input.cancelQuestion
                 ? [
                     'For missing user decisions use uuli-local ask_question and wait for the answer.'
@@ -2019,15 +2025,19 @@ async function answerTurn(
   const failure =
     !r.ok && r.why === 'timeout'
       ? 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
-      : r.ok
-        ? UNREACHABLE
-        : providerMessage(
-            agent,
-            r.why,
-            turn?.native
-              ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
-              : UNREACHABLE
-          );
+      : agent.cli === 'agy' && (r.ok || r.why === 'unreadable' || r.why === 'canceled')
+        ? 'Antigravity ended this turn before writing a reply. Try again to continue.'
+        : !r.ok && r.why === 'permission_denied'
+          ? 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
+          : r.ok
+            ? UNREACHABLE
+            : providerMessage(
+                agent,
+                r.why,
+                turn?.native
+                  ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
+                  : UNREACHABLE
+              );
   const report = writes.summary();
   const answer = report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
