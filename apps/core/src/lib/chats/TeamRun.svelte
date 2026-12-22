@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock, dateWords } from '@uuli/contract';
   import { tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { get } from '#lib/api.ts';
@@ -237,12 +238,9 @@
                   {#if time}<time
                       class="ms-auto text-small text-content-secondary"
                       datetime={time}
-                      title={new Date(time).toLocaleString()}
+                      title={dateWords(new Date(time)) + ' at ' + clock(new Date(time))}
                     >
-                      {new Date(time).toLocaleTimeString(undefined, {
-                        hour: 'numeric',
-                        minute: '2-digit'
-                      })}
+                      {clock(new Date(time))}
                     </time>{/if}
                 </div>
                 <p class="mt-2 text-reading copyable whitespace-pre-wrap">
