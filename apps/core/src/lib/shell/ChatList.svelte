@@ -1058,8 +1058,8 @@
                 <AgentFace {agent} size={19} />
               </span>
             {/each}
-            <span class="sr-only">With {agents.map((a) => a.name).join(', ')}. </span>
           </span>
+          <span class="sr-only">With {agents.map((a) => a.name).join(', ')}. </span>
         {/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
