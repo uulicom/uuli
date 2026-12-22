@@ -51,26 +51,26 @@ export async function POST({ request }) {
           )
         });
       if (
-        body.ids.length !== 1 ||
-        rows.length !== 1 ||
+        !body.ids.length ||
+        rows.length !== body.ids.length ||
         typeof body.name !== 'string' ||
         typeof body.token !== 'string' ||
         (body.mode !== 'trash' && body.mode !== 'permanent')
       )
         error(400, 'Invalid cleanup choice');
-      const chat = rows[0].id;
-      const result = await cleanChatTree(chat, body.name, body.mode, body.token, () => busy(chat));
+      const result = await cleanChatTree(body.ids, body.name, body.mode, body.token, busy);
       if (!result.ok) return json(result);
-      if (result.session) {
-        finishWorkRequest(chat, workRequest(chat, 'commands', result.session), null);
+      for (const { chat, id } of result.sessions) {
+        finishWorkRequest(chat, workRequest(chat, 'commands', id), null);
         await logApproval(chat, 'work-session', 'revoked', 'session');
       }
-      await logApproval(
-        chat,
-        body.mode === 'trash' ? 'trash-worktree' : 'delete-worktree',
-        'allowed',
-        'once'
-      );
+      for (const chat of body.ids)
+        await logApproval(
+          chat,
+          body.mode === 'trash' ? 'trash-worktree' : 'delete-worktree',
+          'allowed',
+          'once'
+        );
       return json({ ok: true, warning: result.warning });
     }
     case 'archive':

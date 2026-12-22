@@ -496,11 +496,19 @@ test(
         );
         assert.equal(new Set(rows.map((r) => r.batch_id)).size, 1);
         assert.equal(new Set(rows.map((r) => r.run_id)).size, 5);
-        const trees = rows.map((r) => sessionOf(r.child_chat_id)?.worktree?.folder);
+        const { treeKey } = await import('../src/lib/server/folder-defaults.ts');
+        const trees = await Promise.all(
+          rows.map(
+            async (r) =>
+              (await mem.getSetting<{ folder: string }>(treeKey(r.child_chat_id)))?.folder
+          )
+        );
         assert.equal(new Set(trees).size, 5);
         for (let i = 1; i < 10; i += 2) {
           assert.ok(trees[i]);
           assert.equal(trees[i], trees[i - 1]);
+          assert.equal(sessionOf(rows[i - 1].child_chat_id), null);
+          assert.equal(sessionOf(rows[i].child_chat_id)?.worktree?.folder, trees[i]);
           assert.match(rows[i].brief, /Ready/);
         }
         assert.equal(calls, 12);

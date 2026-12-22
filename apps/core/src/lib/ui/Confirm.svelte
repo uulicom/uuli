@@ -14,6 +14,7 @@
     title,
     confirm,
     wide = false,
+    scrollBody = false,
     busy = false,
     danger = true,
     onconfirm,
@@ -25,6 +26,7 @@
     /** The danger button's words: "Delete 7 chats". */
     confirm: string;
     wide?: boolean;
+    scrollBody?: boolean;
     busy?: boolean;
     danger?: boolean;
     onconfirm: () => void | Promise<void>;
@@ -85,7 +87,9 @@
     aria-labelledby="{uid}-title"
     aria-describedby={children ? `${uid}-body` : undefined}
     tabindex="-1"
-    class="bg-surface-card border-border-control shadow-3 relative flex w-full {wide
+    class="bg-surface-card border-border-control shadow-3 relative flex w-full {scrollBody
+      ? 'max-h-full overflow-y-auto'
+      : ''} {wide
       ? 'max-w-[32rem]'
       : 'max-w-[26rem]'} flex-col gap-3 rounded-16 border p-5 outline-none"
     in:fly={{ y: 10, duration: ms(180) }}
@@ -94,11 +98,16 @@
   >
     <h2 id="{uid}-title" class="text-heading font-semibold text-balance">{title}</h2>
     {#if children}
-      <div id="{uid}-body" class="text-content-secondary text-body flex flex-col gap-2">
+      <div
+        id="{uid}-body"
+        class="text-content-secondary text-body flex flex-col gap-2 {scrollBody
+          ? 'min-h-0 overflow-y-auto'
+          : ''}"
+      >
         {@render children()}
       </div>
     {/if}
-    <div class="mt-2 flex justify-end gap-2">
+    <div class="mt-2 flex shrink-0 flex-wrap justify-end gap-2">
       <span bind:this={cancel} class="contents">
         <Button variant="secondary" onclick={oncancel}>Cancel</Button>
       </span>
