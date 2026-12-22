@@ -39,12 +39,13 @@ export function hasSkillTools(turn?: LiveTurn) {
   );
 }
 
+type WindowReview = { identity: string; check?: boolean } | { control: 'press' | 'fill' };
 export type Review = (
   title: string,
   detail: string,
   fields: Record<string, string>,
   action: string,
-  navigation?: { identity: string; check?: boolean }
+  windowReview?: WindowReview
 ) => Promise<boolean>;
 const declined = () => ({
   ...said('The action was declined or is no longer available. Do not retry it.'),
@@ -79,9 +80,10 @@ export function devTools(
       detail: string,
       fields: Record<string, string>,
       action: string,
-      navigation?: { identity: string; check?: boolean }
+      windowReview?: WindowReview
     ) => {
-      if (navigation && controls && call.chat) {
+      if (windowReview && 'identity' in windowReview && controls && call.chat) {
+        const navigation = windowReview;
         if (!(await current())) return false;
         const id = JSON.stringify([fields.Identifier, navigation.identity]);
         if (requests.has(id)) return requests.get(id) === true;
@@ -117,7 +119,8 @@ export function devTools(
         return allowed === true;
       }
       if (!(await current()) || signal.aborted) return false;
-      const allowed = await askLocal(call, { title, detail }, fields, signal);
+      const control = windowReview && 'control' in windowReview ? windowReview.control : undefined;
+      const allowed = await askLocal(call, { title, detail, control }, fields, signal);
       if (signal.aborted || !(await current())) return false;
       if (allowed === null) {
         call.decision?.('The one-time permission request expired.');

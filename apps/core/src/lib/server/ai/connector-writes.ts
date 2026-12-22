@@ -24,6 +24,48 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
+// Delivery metadata can change for every attempt, even after a successful write.
+const volatile =
+  /^(?:request|idempotency|clientMutation|trace|span|correlation|retry)(?:Ids?|Key)$/i;
+function deliveryKey(key: string) {
+  return volatile.test(key.replaceAll('_', ''));
+}
+
+const scalarId = (v: unknown) =>
+  (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v));
+
+function targetFields(args: Fields) {
+  // Keep the six original slots (including the empty create target) byte-compatible
+  // with saved receipts. Canonicalize additional identifier names before hashing.
+  const issue = args.issueId ?? args.issue_id;
+  const parent = args.parentId ?? args.parent_id;
+  const fields: unknown[] = [issue, args.id, args.channel, args.to, parent, args.fileDigest];
+  const ids: Fields = {};
+  function collect(source: Fields, prefix = '') {
+    for (const [key, value] of Object.entries(source)) {
+      if (deliveryKey(key)) continue;
+      const name = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+      if (!/(?:^|_)ids?$/.test(name)) continue;
+      if (!prefix && ['id', 'issue_id', 'parent_id'].includes(name)) continue;
+      if (scalarId(value)) ids[prefix + name] = value;
+      else if (
+        !prefix &&
+        name.endsWith('ids') &&
+        Array.isArray(value) &&
+        value.length &&
+        value.every(scalarId)
+      )
+        ids[name] = [...value].sort();
+    }
+  }
+  collect(args);
+  for (const wrapper of ['event', 'item', 'record']) collect(object(args[wrapper]), wrapper + '.');
+  // digest() sorts object keys recursively. Never incorporate unrecognized body fields.
+  const additional = Object.keys(ids).length > 0;
+  if (additional) fields.push(ids);
+  return { fields, hasId: additional || scalarId(issue) || scalarId(parent) || scalarId(args.id) };
+}
+
 export type Lookup = (tool: string, args: Fields) => Promise<unknown>;
 type Receipt = {
   attempt: string;
@@ -130,7 +172,8 @@ export function connectorWrites(call: PermitCall) {
   async function claim(
     entry: Receipt,
     operation: string,
-    mutable: boolean
+    mutable: boolean,
+    samePayload: (receipt: Receipt) => boolean
   ): Promise<Prior | undefined> {
     const db = (await memory()).db;
     return db.transaction(async (tx) => {
@@ -144,7 +187,7 @@ export function connectorWrites(call: PermitCall) {
       const hit =
         rows.find(
           ({ receipt: r }) =>
-            r.payload === entry.payload && (!r.confirmed || r.prompt === entry.prompt || !mutable)
+            samePayload(r) && (!r.confirmed || r.prompt === entry.prompt || !mutable)
         ) ??
         rows.find(
           ({ receipt: r, source }) =>
@@ -193,30 +236,37 @@ export function connectorWrites(call: PermitCall) {
       return true;
     const operation = randomUUID();
     const action = digest([connection, tool]);
-    const target = digest([
-      args.issueId,
-      args.id,
-      args.channel,
-      args.to,
-      args.parentId,
-      args.fileDigest
-    ]);
-    const entry = { attempt, action, target, payload: digest(args), prompt, at: Date.now() };
+    const { fields, hasId } = targetFields(args);
+    const target = digest(fields);
+    const metadata = Object.keys(args).filter(deliveryKey);
+    const body = { ...args };
+    for (const key of metadata) delete body[key];
+    const payload = digest(body);
+    // Older receipts hashed the complete request. Still catch exact replays
+    // across an upgrade, without falling back to the old empty calendar target.
+    const legacy = metadata.length ? digest(args) : undefined;
+    const samePayload = (r: Receipt) =>
+      r.payload === payload || (legacy !== undefined && r.payload === legacy);
+    const entry = { attempt, action, target, payload, prompt, at: Date.now() };
     try {
-      // An explicit later edit can restore a previous value. A replay of the same prompt cannot.
-      const mutable = !!args.id || /^(?:set|edit|update)_/.test(tool);
-      const prior = await claim(entry, operation, mutable);
+      // A later edit can restore a previous value. A recipient or container ID
+      // alone must not make a send or create operation safe to replay.
+      const mutable =
+        !!args.id ||
+        /^(?:set|edit|update)_/.test(tool) ||
+        (hasId &&
+          /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:update|edit|set|patch|rsvp)(?:_|$)/i.test(tool));
+      const prior = await claim(entry, operation, mutable, samePayload);
       if (prior) {
         const receipt = prior.receipt;
         if (receipt.confirmed) {
           const ref = receipt.ref ? ' (' + receipt.ref + ')' : '';
-          const message =
-            receipt.payload === entry.payload
-              ? 'This change was already confirmed'
-              : 'A previous change for this request was confirmed';
+          const message = samePayload(receipt)
+            ? 'This change was already confirmed'
+            : 'A previous change for this request was confirmed';
           return notice(message + ref + '. I did not send it again.');
         }
-        if (linear && lookup && receipt.payload === entry.payload) {
+        if (linear && lookup && samePayload(receipt)) {
           const ref = await checkLinear(tool, args, receipt, lookup).catch(() => undefined);
           if (ref)
             return notice(
