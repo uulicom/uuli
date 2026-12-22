@@ -35,7 +35,7 @@ import {
 import { addable } from '#lib/server/live/write-scope.ts';
 import type { AccessChoice } from '@uuli/contract';
 import {
-  developerIdentity,
+  developerIdentityMatches,
   folderKey,
   folderDefaults,
   resolvedFolder
@@ -179,7 +179,7 @@ export async function GET({ url }) {
       resolved?.defaults.isolated === true &&
       grant?.scope === 'folder' &&
       grant.identity &&
-      grant.identity === developerIdentity(resolved.id, root.path)
+      developerIdentityMatches(grant.identity, resolved.id, root.path)
     );
     const defaults = folder ? await folderDefaults(folder) : {};
     const branches =

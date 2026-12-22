@@ -4,6 +4,7 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { chatChoiceKey, chatTarget, idOf } from '../chat-models.ts';
 import {
   developerFolder,
+  developerIdentityMatches,
   folderDefaults,
   projectKey,
   treeKey,
@@ -72,7 +73,7 @@ export async function checkHandoff(run: Run, id: string, access: AccessChoice) {
     if (
       !grant ||
       grant.saved?.scope !== 'folder' ||
-      grant.saved.identity !== h.developer.identity ||
+      !developerIdentityMatches(h.developer.identity, grant.id, h.path!, undefined, grant.direct) ||
       grant.direct === h.developer.isolated
     )
       throw Error();

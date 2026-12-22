@@ -11,7 +11,8 @@
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
-  import { goto, replaceState } from '$app/navigation';
+  import { hudRequest } from './workflow-ui.ts';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -228,7 +229,7 @@
     details = undefined;
     await tick();
     if (token !== request || !dialog) return;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     focusTitle?.focus({ preventScroll: true });
     try {
       const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task));
@@ -390,29 +391,15 @@
   const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
-  // Consume a HUD request once, even when the same run is reopened.
+  const consumeRequest = hudRequest();
   $effect(() => {
-    if (page.url.searchParams.get('review') !== '1' || !current || current.private) return;
-    const url = new URL(page.url.href);
-    url.searchParams.delete('review');
+    const ticket = current;
+    const url = consumeRequest(page.url, ticket);
+    if (!url || !ticket) return;
     untrack(() => {
-      replaceState(url, page.state);
-      void open(current!);
+      void goto(url, { replace: true, reset: false, state: page.state });
+      void open(ticket);
     });
-  });
-  let switched = '';
-  $effect(() => {
-    const id = page.url.searchParams.get('switch') === '1' ? runId : '';
-    if (!id) switched = '';
-    else if (
-      current &&
-      !current.private &&
-      current.runstate === 'paused_quota' &&
-      switched !== id
-    ) {
-      switched = id;
-      untrack(() => void open(current!));
-    }
   });
   const counts = $derived.by(() => {
     const totals = new Map<string, number>();
@@ -457,7 +444,8 @@
       try {
         const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
         if (!stale) {
-          tickets = only ? data.filter((t) => t.id === only) : data;
+          const next = only ? data.filter((t) => t.id === only) : data;
+          if (JSON.stringify(next) !== JSON.stringify(tickets)) tickets = next;
           fault = false;
           now = Date.now();
         }
