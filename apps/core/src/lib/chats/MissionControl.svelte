@@ -7,7 +7,8 @@
   import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
   import { pullLabels, type PullStatus } from './pull-status.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
-  import PermitCard from '#lib/permits/PermitCard.svelte';
+  import { chats } from './store.svelte.ts';
+  import { reviewsIn } from './hud.ts';
   import Button from '#lib/ui/Button.svelte';
   import { reviewLabel } from './workflow-ui.ts';
   import { get, send } from '#lib/api.ts';
@@ -289,10 +290,23 @@
       : t.status;
   const ready = (t: Ticket) =>
     t.runstate === 'completed' || (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1);
-  const column = (t: Ticket) => (ready(t) ? 'Ready' : t.stage);
+  const pending = $derived.by(() => {
+    const children = new Set(permits.asks.map((ask) => ask.chat).filter(Boolean));
+    for (const { child } of tickets) {
+      if (
+        chats.active[child]?.review ||
+        reviewsIn(chats.lines[child] ?? [], chats.liveSets?.[child]).count
+      )
+        children.add(child);
+    }
+    return children;
+  });
+  const needsReview = (t: Ticket) =>
+    tickets.some((peer) => peer.id === t.id && pending.has(peer.child));
+  const column = (t: Ticket) => (ready(t) && !needsReview(t) ? 'Ready' : t.stage);
   const columns = $derived([...new Set([...tickets.flatMap((t) => t.chain), 'Ready'])]);
   const lane = (t: Ticket) =>
-    permits.asks.some((a) => tickets.some((peer) => peer.id === t.id && peer.child === a.chat))
+    needsReview(t)
       ? 'Needs me'
       : ready(t)
         ? 'Ready'
@@ -309,8 +323,8 @@
         !prev ||
         (prev.private && !t.private) ||
         (!t.private &&
-          (permits.asks.some((a) => a.chat === t.child) ||
-            (prev.status === 'completed' && t.status !== 'completed')))
+          !pending.has(prev.child) &&
+          (pending.has(t.child) || (prev.status === 'completed' && t.status !== 'completed')))
       )
         unique.set(t.id, t);
     }
@@ -413,6 +427,7 @@
 {/snippet}
 
 {#snippet ticket(t: Ticket)}
+  {@const reviewing = needsReview(t)}
   {@const seconds = Math.max(
     0,
     Math.floor(((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)) / 1000)
@@ -423,7 +438,7 @@
       : 'p-4'}"
   >
     {#if t.source}<span class="text-caption text-content-secondary">{t.source}</span>{/if}
-    {#if !t.private && ready(t)}
+    {#if !reviewing && !t.private && ready(t)}
       <button
         type="button"
         class="font-semibold text-start line-clamp-2 wrap-anywhere hover:underline"
@@ -444,7 +459,7 @@
         : [t.cli, t.model, t.effort]
       )
         .filter(Boolean)
-        .join(' · ')} · {statusLabel(ticketState(t))}
+        .join(' · ')} · {reviewing ? 'Needs me' : statusLabel(ticketState(t))}
       {#if t.branch && !parent}<span class="copyable wrap-anywhere"> · {t.branch}</span>{/if}
     </p>
     {#if t.status === 'paused_quota' && t.reset}<p>
@@ -452,10 +467,14 @@
       </p>{/if}
     {#each tickets.filter((other) => other.id === t.id && other.task !== t.task) as sibling (sibling.task)}
       <a class="text-small text-content-link" href={'/chats/' + sibling.child}>
-        {sibling.private ? 'Private chat' : sibling.cli} · {statusLabel(sibling.status)}
+        {sibling.private ? 'Private chat' : sibling.cli} · {pending.has(sibling.child)
+          ? 'Review in chat'
+          : statusLabel(sibling.status)}
       </a>
     {/each}
-    {#if !t.private && t.runstate === 'running' && t.status === 'running'}<a
+    {#if pending.has(t.child)}
+      <a class="text-content-link" href={'/chats/' + t.child}>Review in chat</a>
+    {:else if !reviewing && !t.private && t.runstate === 'running' && t.status === 'running'}<a
         class="text-content-link"
         href={'/chats/' + t.child}
       >
@@ -465,10 +484,7 @@
     {#if view === 'Flow' || parent}
       {@render progress(t)}
     {/if}
-    {#each permits.asks.filter((a) => tickets.some((other) => other.id === t.id && a.chat === other.child && !other.private) && a.questions) as ask (ask.id)}
-      <PermitCard {ask} />
-    {/each}
-    {#if !t.private && reviewLabel(t.runstate)}
+    {#if !reviewing && !t.private && reviewLabel(t.runstate)}
       <div
         class={[
           'waiting_alignment',
@@ -497,7 +513,7 @@
       <span class="tabular-nums">
         {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
       </span>
-      {#if t.runstate !== 'running' || t.status !== 'running'}<a
+      {#if !pending.has(t.child) && (t.runstate !== 'running' || t.status !== 'running')}<a
           class="text-content-link"
           href={'/chats/' + t.child}
         >
