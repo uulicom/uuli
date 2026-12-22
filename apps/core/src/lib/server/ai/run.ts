@@ -1,3 +1,4 @@
+import { DriverSummary } from './driver-summary.ts';
 // The one place Uuli starts the user's AI app. Every call to it, and every
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
@@ -835,12 +836,11 @@ async function runDriver(
   const signal = lifetime.signal;
   let child: ReturnType<DriverHost['start']> | undefined;
   let timedOut = false;
-  const events: string[] = [];
+  const events = new DriverSummary();
   const emit: DriverHost['emit'] = (event) => {
     if (signal.aborted) return;
-    const line = JSON.stringify(event);
-    if (event.type !== 'item.updated') events.push(line);
-    run.onLine?.(line);
+    events.add(event);
+    run.onLine?.(JSON.stringify(event));
   };
   const abort = () => lifetime.abort();
   const expire = () => {
@@ -881,7 +881,7 @@ async function runDriver(
     const ok =
       !signal.aborted &&
       (await Promise.race([driver({ ...options, start, emit, signal, detach }), stopped]));
-    return { code: ok && !signal.aborted ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut };
+    return { code: ok && !signal.aborted ? 0 : 1, stdout: events.stdout(), stderr: '', timedOut };
   } finally {
     clearTimeout(timer);
     run.turnTime?.stop();

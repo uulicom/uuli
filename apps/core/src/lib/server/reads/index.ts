@@ -2,7 +2,8 @@
 // (`about_key`) so a changed item is read again. Run from the sweep: the rules read every item;
 // with AI sorting on, the user's AI also reads up to eight a sweep, sealed by the read's gate.
 import { type AccessChoice, type AgentChoice, DAY_MS, dueFrom, dueStart } from '@uuli/contract';
-import { memory } from '@uuli/memory';
+import { backgroundPaused } from '../ai/plan-usage.ts';
+import { backgroundWork, memory } from '@uuli/memory';
 import { EXITS, openGate, type Gate } from '../gate/index.ts';
 import { readPicture } from '../picture/index.ts';
 import { linesFor } from '../picture/effects.ts';
@@ -183,6 +184,7 @@ export async function readItems(now: Date, opts: { ai: boolean }): Promise<numbe
   const aiOn =
     opts.ai &&
     !!access?.agent &&
+    !backgroundPaused(access.agent) &&
     (await watchState()).aiSort &&
     now.getTime() - (g.uuliReadsAiAt ?? 0) >= AI_EVERY_MS;
   // Changed or never read: the rules read it. With the AI on, one only the rules read waits for it.
@@ -253,7 +255,7 @@ export async function refreshReads(now: Date, opts: { ai: boolean }): Promise<vo
     await g.uuliReads;
     return;
   }
-  g.uuliReads = readItems(now, opts)
+  g.uuliReads = backgroundWork(() => readItems(now, opts))
     .catch((e) => {
       console.error('uuli: reading list items failed', e);
       return 0;

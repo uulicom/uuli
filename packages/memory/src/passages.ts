@@ -57,7 +57,7 @@ export async function upsertPassages(db: Db, rows: PassageInput[]): Promise<void
 }
 
 /** How many passages one transaction writes. */
-const WRITE_CHUNK = 300;
+const WRITE_CHUNK = 64;
 
 async function upsertChunk(db: Db, rows: PassageInput[]): Promise<void> {
   if (!rows.length) return;

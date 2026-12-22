@@ -2,7 +2,7 @@
 // Only keep the two display windows in this process, never the raw account response.
 import type { AgentChoice } from '@uuli/contract';
 import type { PlanUsage, PlanWindow } from '../../chats/models.ts';
-import { providerKey } from './health.ts';
+import { providerKey, sortingPaused } from './health.ts';
 
 const cache = new Map<string, PlanUsage>();
 const attempts = new Map<string, number>();
@@ -29,15 +29,26 @@ function reading(used: unknown, reset: unknown, now: number): PlanWindow | undef
   };
 }
 
-export function planUsage(agent: AgentChoice, now = Date.now()) {
+function activeWindows(agent: AgentChoice, now: number) {
   const key = providerKey(agent);
   const entry = cache.get(key);
   if (!entry) return;
   const fresh = (w?: PlanWindow) => (w && w.expires > now ? w : undefined);
   const week = fresh(entry.week),
     fiveHours = fresh(entry.fiveHours);
-  if (week || fiveHours) return { week, fiveHours, asOf: entry.asOf };
+  if (week || fiveHours) {
+    const active = { week, fiveHours, asOf: entry.asOf };
+    if (week !== entry.week || fiveHours !== entry.fiveHours) cache.set(key, active);
+    return active;
+  }
   cache.delete(key);
+}
+
+export function planUsage(agent: AgentChoice, now = Date.now()) {
+  const usage = activeWindows(agent, now);
+  // The Codex composer reports the weekly window. Scheduling also uses its shorter window.
+  if (agent.cli !== 'codex') return usage;
+  return usage?.week ? { week: usage.week, fiveHours: undefined, asOf: usage.asOf } : undefined;
 }
 
 export function clearPlan(agent: AgentChoice) {
@@ -66,12 +77,15 @@ export function observePlan(agent: AgentChoice) {
       const data = object(raw);
       const bucket = object(object(data.rateLimitsByLimitId).codex ?? data.rateLimits);
       if (bucket.limitId != null && bucket.limitId !== 'codex') return;
-      const week = [object(bucket.primary), object(bucket.secondary)].find(
-        (w) => w.windowDurationMins === 7 * 24 * 60
-      );
-      if (!week) return;
-      const value = reading(week.usedPercent, week.resetsAt, now);
-      if (value) save(now, value);
+      const windows = [object(bucket.primary), object(bucket.secondary)];
+      const week = windows.find((w) => w.windowDurationMins === 7 * 24 * 60);
+      const hours = windows.find((w) => w.windowDurationMins === 300);
+      const weekly = reading(week?.usedPercent, week?.resetsAt, now);
+      const short = reading(hours?.usedPercent, hours?.resetsAt, now);
+      if (!weekly && !short) return;
+      // A partial notification must neither erase nor renew the other window.
+      const previous = activeWindows(agent, now);
+      save(now, weekly ?? previous?.week, short ?? previous?.fiveHours);
     },
     // Only display explicitly identified plan windows. Session token/cost totals
     // and an unlabelled limit cannot tell us the user's remaining weekly budget.
@@ -134,4 +148,21 @@ export function observePlan(agent: AgentChoice) {
       save(now, window(limits.seven_day), window(limits.five_hour));
     }
   };
+}
+
+const foreground = new Map<string, number>();
+export function foregroundCall(agent: AgentChoice) {
+  const key = providerKey(agent);
+  foreground.set(key, (foreground.get(key) ?? 0) + 1);
+  return () => {
+    const left = (foreground.get(key) ?? 1) - 1;
+    if (!left) foreground.delete(key);
+    else foreground.set(key, left);
+  };
+}
+export function backgroundPaused(agent: AgentChoice, now = Date.now()) {
+  if (sortingPaused(agent, now)) return true;
+  if (!foreground.has(providerKey(agent))) return false;
+  const usage = activeWindows(agent, now);
+  return Math.min(usage?.week?.left ?? 100, usage?.fiveHours?.left ?? 100) <= 10;
 }

@@ -20,6 +20,7 @@ export interface Tx {
 }
 
 export interface Db extends Tx {
+  background?<T>(work: () => Promise<T>): Promise<T>;
   /** Runs `fn` in one transaction: committed when it returns, rolled back when it throws. */
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   close(): Promise<void>;

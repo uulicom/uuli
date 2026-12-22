@@ -5,12 +5,13 @@
 //   Uint8Array, arrays of those parsed element by element with PGlite's own array reader, and
 //   every other type as its text;
 // - Dates go in as ISO text, as PGlite sends them;
-// - queries run one at a time, in the order they were asked, on one connection; a transaction
+// - each lane runs queries on its own connection, in the order they were asked; a transaction
 //   holds a lock so two never interleave, and a query asked outside it meanwhile runs on the same
 //   connection, as with PGlite.
 // The connection is opened again if the server restarts; a query cut off by the restart fails
 // and is not sent twice.
 import pg from 'pg';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 type Row = Record<string, unknown>;
 
@@ -226,6 +227,17 @@ async function execOn(c: pg.Client, sql: string, opts?: ExecOptions): Promise<Re
  * `ensure` gives a server to connect to, starting one again if it stopped.
  */
 export class NativeDb implements Queryable {
+  readonly #background = new AsyncLocalStorage<boolean>();
+  #other?: NativeDb;
+
+  // Only the owning connection starts and stops the server. Route nested calls,
+  // including memory() inside a processor, to the same background connection.
+  background<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.#closed) return Promise.reject(new Error('The database is closed'));
+    this.#other ??= new NativeDb(this.#ensure, async () => {});
+    return this.#background.run(true, fn);
+  }
+
   #client: pg.Client | null = null;
   #connecting: Promise<pg.Client> | null = null;
   #tx: Promise<void> = Promise.resolve();
@@ -302,17 +314,20 @@ export class NativeDb implements Queryable {
   }
 
   query<T = Row>(sql: string, params?: unknown[]): Promise<Results<T>> {
+    if (this.#background.getStore()) return this.#other!.query<T>(sql, params);
     return this.#run(
       async (c) => results(await c.query(sql, params?.map(serialize))) as Results<T>
     );
   }
 
   exec(sql: string, opts?: ExecOptions): Promise<Results[]> {
+    if (this.#background.getStore()) return this.#other!.exec(sql, opts);
     return this.#run((c) => execOn(c, sql, opts));
   }
 
   /** Runs `fn` in one transaction: committed when it returns, rolled back when it throws. */
   transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
+    if (this.#background.getStore()) return this.#other!.transaction(fn);
     return this.#busyWhile(() => this.#transaction(fn));
   }
 
@@ -348,7 +363,9 @@ export class NativeDb implements Queryable {
     if (this.#closed) return;
     await this.#busyWhile(async () => {
       this.#closed = true;
+      await this.#other?.close();
       await this.#tx;
+      await this.#connecting?.catch(() => {});
       await this.#client?.end().catch(() => {});
       this.#client = null;
       await this.#onClose();

@@ -1,3 +1,4 @@
+export { prepareBatch } from './prepare-batch.ts';
 import { measure, monitored } from './diagnostics.ts';
 export { observeDatabase } from './diagnostics.ts';
 // Uuli's memory: Postgres with pgvector, Uuli's own beside the app or PGlite inside
@@ -1404,4 +1405,10 @@ export async function memory(): Promise<Memory> {
     holder.prepared = PREPARED;
   }
   return Memory.wrap(monitored(db));
+}
+
+/** PGlite shares its existing cooperative connection. Native Postgres has a second lane. */
+export async function backgroundWork<T>(work: () => Promise<T>): Promise<T> {
+  const { db } = await memory();
+  return db.background ? db.background(work) : work();
 }

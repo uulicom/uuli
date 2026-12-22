@@ -1,5 +1,5 @@
 import { record, span } from '../diagnostics.ts';
-import { sortingPaused } from '../ai/health.ts';
+import { backgroundPaused } from '../ai/plan-usage.ts';
 // The list processor: new messages become keepers while the watcher collects, read by the user's AI
 // with sorting on and by the reader on this Mac with it off. Every call refreshes against the
 // calendar, so past plans retire. A message older than the cut-off (a day before Uuli first read
@@ -9,7 +9,7 @@ import { revealPlaying } from '../after-run.ts';
 import { type AccessChoice, type AgentChoice, DAY_MS, type UuliEvent } from '@uuli/contract';
 import type { Msg } from '@uuli/funnel';
 import { readAsks } from '@uuli/models';
-import { breathe, memory, type Db, type LoggedEvent } from '@uuli/memory';
+import { backgroundWork, breathe, memory, type Db, type LoggedEvent } from '@uuli/memory';
 import { openGate } from '../gate/index.ts';
 import { ownerNames } from '../owner.ts';
 import { LINK, scamCheck } from '../scams.ts';
@@ -104,7 +104,7 @@ export async function sortLines(
   // Each try reads half as many lines a call as the one before.
   const size = Math.max(5, BATCH >> tries);
   for (let i = 0; i < inputs.length; i += size) {
-    if (sortingPaused(opts.agent)) {
+    if (backgroundPaused(opts.agent)) {
       // Unsent lines keep their original retry budget and are rechecked on the next sweep.
       for (const { msg } of inputs.slice(i)) {
         deferred.push(eventIdOf(msg));
@@ -428,34 +428,40 @@ export async function retrySorts(now = new Date()): Promise<void> {
   if (!((await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? []).length) return;
   const watch = await collectingState(now);
   if (!watch) return;
-  await inLogTurn(async () => {
-    // Read in the log's turn, so a batch a processor adds meanwhile is never lost.
-    const queued = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
-    for (const batch of queued) {
-      if (revealPlaying()) return;
-      const access = await mem.getSetting<AccessChoice>('access');
-      if (watch.aiSort && access?.agent && sortingPaused(access.agent)) return;
-      const allowed = (m: Msg) =>
-        (m.app === 'Mail' ? access?.deep?.mail : access?.deep?.messages) === true;
-      const lines = (await linesBack(mem.db, batch.ids)).filter(allowed);
-      if (lines.length) {
-        const first = Math.min(...lines.map((m) => new Date(m.at).getTime()));
-        const ids = new Set(lines.map((m) => m.id));
-        const before = (
-          await linesBack(mem.db, [], {
-            conversations: [...new Set(lines.map((m) => m.conversation))],
-            from: new Date(first - BEFORE_MS)
-          })
-        ).filter((m) => allowed(m) && !ids.has(m.id));
-        await readLines(lines, now, { aiSort: watch.aiSort, tries: batch.tries, context: before });
-        listUpdated();
+  await inLogTurn(() =>
+    backgroundWork(async () => {
+      // Read in the log's turn, so a batch a processor adds meanwhile is never lost.
+      const queued = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
+      for (const batch of queued) {
+        if (revealPlaying()) return;
+        const access = await mem.getSetting<AccessChoice>('access');
+        if (watch.aiSort && access?.agent && backgroundPaused(access.agent)) return;
+        const allowed = (m: Msg) =>
+          (m.app === 'Mail' ? access?.deep?.mail : access?.deep?.messages) === true;
+        const lines = (await linesBack(mem.db, batch.ids)).filter(allowed);
+        if (lines.length) {
+          const first = Math.min(...lines.map((m) => new Date(m.at).getTime()));
+          const ids = new Set(lines.map((m) => m.id));
+          const before = (
+            await linesBack(mem.db, [], {
+              conversations: [...new Set(lines.map((m) => m.conversation))],
+              from: new Date(first - BEFORE_MS)
+            })
+          ).filter((m) => allowed(m) && !ids.has(m.id));
+          await readLines(lines, now, {
+            aiSort: watch.aiSort,
+            tries: batch.tries,
+            context: before
+          });
+          listUpdated();
+        }
+        // Remove only the finished batch. An interrupted app keeps the rest, including any
+        // smaller retry batches appended by sortLines while this turn owns the log.
+        const remaining = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
+        await mem.setSetting(RETRY_SETTING, remaining.slice(1));
       }
-      // Remove only the finished batch. An interrupted app keeps the rest, including any
-      // smaller retry batches appended by sortLines while this turn owns the log.
-      const remaining = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
-      await mem.setSetting(RETRY_SETTING, remaining.slice(1));
-    }
-  });
+    })
+  );
 }
 
 /**

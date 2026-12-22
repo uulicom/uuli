@@ -4,7 +4,7 @@
 // Mail passages also require Mail access.
 import type { AccessChoice } from '@uuli/contract';
 
-import { memory, type LoggedEvent, type PassageInput } from '@uuli/memory';
+import { prepareBatch, memory, type LoggedEvent, type PassageInput } from '@uuli/memory';
 import { judge } from '../core/door.ts';
 import type { Msg } from '@uuli/funnel';
 import { messageOf } from '../sources/messages.ts';
@@ -15,9 +15,12 @@ export const PASSAGES_PROCESSOR = 'uuli.passages';
 export const MESSAGE_MAX = 4_000;
 
 /** One logged message as its passage, or null when it holds no text or the guard holds it. */
-export async function messagePassage(e: LoggedEvent): Promise<PassageInput | null> {
+export async function messagePassage(
+  e: LoggedEvent,
+  normalized?: string
+): Promise<PassageInput | null> {
   const m = messageOf(e);
-  const text = m?.text.replace(/\s+/g, ' ').trim();
+  const text = normalized ?? m?.text.replace(/\s+/g, ' ').trim();
   if (!m || !text) return null;
   // A mail's subject and attachment names are stored with it, so they are judged with its text.
   const extra = [m.subject, ...(m.attachments ?? [])].filter(Boolean).join('\n');
@@ -61,11 +64,19 @@ export const passagesOfMessages: CoreProcessor = {
   async run(events) {
     const deep = (await (await memory()).getSetting<AccessChoice>('access'))?.deep;
     const rows: PassageInput[] = [];
-    for (const e of events) {
-      // Each kind only while its own switch is on (hard rule 2).
-      if (e.source === 'mail' ? deep?.mail !== true : deep?.messages !== true) continue;
-      const p = await messagePassage(e);
-      if (p) rows.push(p);
+    for (let i = 0; i < events.length; i += 512) {
+      const batch = events
+        .slice(i, i + 512)
+        .filter((e) => (e.source === 'mail' ? deep?.mail : deep?.messages));
+      const texts = await prepareBatch({
+        texts: batch.map((e) => (typeof e.body.text === 'string' ? e.body.text : ''))
+      });
+      for (const [j, e] of batch.entries()) {
+        // Each kind only while its own switch is on (hard rule 2).
+        if (e.source === 'mail' ? deep?.mail !== true : deep?.messages !== true) continue;
+        const p = await messagePassage(e, texts[j]);
+        if (p) rows.push(p);
+      }
     }
     await (await memory()).upsertPassages(rows);
   }
