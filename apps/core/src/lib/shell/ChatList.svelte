@@ -14,6 +14,7 @@
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
+  import { folderItemCount } from '#lib/chats/sidebar-runs.ts';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
@@ -1425,7 +1426,8 @@
     {#snippet folderRows(parent: string | null)}
       {#each branches.get(parent) ?? [] as { f, rows, ancestors, path } (f.id)}
         {@const open = isOpen(f.id)}
-        {@const count = inside(f.id).length}
+        {@const contents = inside(f.id)}
+        {@const count = folderItemCount(contents, runsByParent, runForChat)}
         {@const menuOpen = (menu?.kind === 'folder' || menu?.kind === 'parent') && menu.id === f.id}
         <li animate:reorderFolder class:ms-4={ancestors.length > 0 && ancestors.length <= 4}>
           {#if naming?.id === f.id}
@@ -1441,7 +1443,7 @@
                   type="checkbox"
                   class={BOX}
                   checked={pickedFolders.has(f.id)}
-                  aria-label="Select the folder {f.name} and its {chatsWord(count)}"
+                  aria-label="Select the folder {f.name} and its {chatsWord(contents.length)}"
                   onchange={() => toggleFolder(f)}
                 />
               </label>
@@ -1463,7 +1465,7 @@
                 <Icon name="folder" size={16} class="shrink-0" />
                 <span class="min-w-0 flex-1 truncate">{f.name}</span>
                 <span class="text-content-muted text-caption font-normal">
-                  {count || ''}<span class="sr-only"> {count === 1 ? 'chat' : 'chats'}</span>
+                  {count || ''}<span class="sr-only"> {count === 1 ? 'item' : 'items'}</span>
                 </span>
               </button>
               <NewChatMenu

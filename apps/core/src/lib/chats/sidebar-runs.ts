@@ -76,6 +76,23 @@ export function groupRuns(runs: SidebarRun[]) {
   return { parents, children };
 }
 
+export function folderItemCount(
+  chats: { id: string }[],
+  runsByParent: (id: string) => SidebarRun[],
+  runForChat: (id: string) => SidebarRun | undefined
+) {
+  const runs = new Set<string>();
+  let standalone = 0;
+  for (const { id } of chats) {
+    const run = runForChat(id);
+    if (run) runs.add(run.id);
+    else standalone++;
+    // A queued run can appear before its first worker chat exists.
+    for (const child of runsByParent(id)) runs.add(child.id);
+  }
+  return standalone + runs.size;
+}
+
 export function runLink(run: SidebarRun) {
   return run.child
     ? '/chats/' + encodeURIComponent(run.child)
