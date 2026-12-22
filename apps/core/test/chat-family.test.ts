@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { familyIds, hasSeparateWorker } from '../src/lib/chats/chat-move.ts';
+import { archivedFamilies, familyIds, hasSeparateWorker } from '../src/lib/chats/chat-move.ts';
 
 const rows = [
   { id: 'a', folder_id: 'garden' },
@@ -40,4 +40,19 @@ test('a range includes all families once and tolerates a cyclic link', () => {
     ],
     ['x', 'y']
   );
+});
+
+test('archiving a parent hides its workers and undo preserves earlier archives', () => {
+  const chats = rows.map((row) => ({ ...row }));
+  chats[0].archived_at = 'today';
+  assert.deepEqual(archivedFamilies(chats), new Set(['a', 'b', 'c', 'd', 'f']));
+  assert.deepEqual(familyIds(chats, ['a']), new Set(['a', 'f']));
+  delete chats[0].archived_at;
+  assert.deepEqual(archivedFamilies(chats), new Set(['f']));
+});
+
+test('an archived worker hides its own loose descendants only', () => {
+  const loose = rows.map((row) => ({ ...row, folder_id: null }));
+  loose[1].archived_at = 'today';
+  assert.deepEqual(archivedFamilies(loose), new Set(['b', 'c', 'f']));
 });
