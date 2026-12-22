@@ -7,10 +7,19 @@
 
   let {
     run,
+    title,
+    oncontextmenu,
     selected,
     pending,
     now
-  }: { run: SidebarRun; selected: boolean; pending: boolean; now: number } = $props();
+  }: {
+    run: SidebarRun;
+    title: string;
+    oncontextmenu?: (e: MouseEvent) => void;
+    selected: boolean;
+    pending: boolean;
+    now: number;
+  } = $props();
   const badge = $derived(runBadge(run, pending));
   const stages = $derived(layers(run, badge));
   const duration = $derived(elapsed((run.finished ?? now) - run.started));
@@ -25,11 +34,12 @@
   <a
     class="grid grid-cols-1 min-w-0 flex-1 gap-0.5 px-1.5 py-1.5 rounded-8"
     href={runLink(run)}
+    {oncontextmenu}
     aria-current={selected ? 'page' : undefined}
-    title={[run.title, agent, badge.label, duration].join(' · ')}
+    title={[title, agent, badge.label, duration].join(' · ')}
   >
     <span class="flex items-center gap-1.5">
-      <span class="flex-1 truncate text-small font-medium">{run.title}</span>
+      <span class="flex-1 truncate text-small font-medium">{title}</span>
       <span class="truncate max-w-[65%] font-medium {badge.tone}">
         <span aria-hidden="true">{badge.mark}</span>
         {#if badge.label === 'Running'}<span class="sr-only">

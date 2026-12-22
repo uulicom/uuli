@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
   import {
     openClips,
     asksForFrames,
@@ -1638,6 +1639,10 @@
         {/if}
         <div class="more">
           <ChatMenu
+            archived={!!chat?.archived_at}
+            archive={chat
+              ? () => (chat?.archived_at ? unarchiveChats([id]) : archiveChats([id]))
+              : undefined}
             find={() => finder?.open()}
             saving={savingPanel === id}
             save={() => (savingPanel = savingPanel === id ? '' : id)}

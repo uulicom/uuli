@@ -70,6 +70,16 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   assert.equal(children.size, 15);
   assert.equal(children.has('single'), false);
   assert.doesNotMatch(JSON.stringify(runs), /private|secret/);
+  const { archiveChats, unarchiveChats } = await import('../src/lib/server/chat-folders.ts');
+  const worker = children.get('chat02')!.child!;
+  assert.equal(worker, 'chat02');
+  await archiveChats([worker]);
+  assert.deepEqual(
+    (await snapshot()).map((r) => r.id),
+    runs.filter((r) => r.id !== 'run0').map((r) => r.id)
+  );
+  await unarchiveChats([worker]);
+  assert.equal(groupRuns(await snapshot()).children.get(worker)?.id, 'run0');
   const paused = children.get('chat20')!;
   assert.equal(paused, children.get('chat21'));
   assert.equal(runLink(paused), '/chats/chat21');
