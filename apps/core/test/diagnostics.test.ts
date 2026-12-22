@@ -71,12 +71,15 @@ test('connection checks store and export only a bounded outcome', async () => {
   const secret = 'fake-private-output@example.invalid';
   await withHistory(db, async () => {
     record('cli.check', { outcome: 'verified' });
+    record('connection.action', { operation: 'call', ms: 12, ok: true });
+    // @ts-expect-error credentials must not reach diagnostics
+    record('connection.action', { operation: 'call', ms: 4, ok: false, token: secret });
     // @ts-expect-error raw output is forbidden
     record('cli.check', { outcome: 'failed', output: secret });
     // @ts-expect-error only approved statuses
     record('cli.check', { outcome: secret });
   });
-  assert.equal(db.read(0).length, 1);
+  assert.equal(db.read(0).length, 2);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));

@@ -161,12 +161,16 @@ test('personality is optional, validated, editable and independent of responsibi
   for (const personality of [null, 4, {}, 'P1-ABCD', 'a\0b', 'a'.repeat(personalityLimit + 1)]) {
     await assert.rejects(save({ ...body, personality }), { status: 400 });
   }
+  const connections = { defaultAccess: 'read_only', byKind: { mail: 'none' } };
+  await assert.rejects(save({ ...body, connections: { defaultAccess: 'write' } }), { status: 400 });
+  await save({ ...body, connections });
   const style = 'Prefer short examples.';
   await save({ ...body, personality: '  ' + style + '  ' });
   assert.equal((await current()).personality, style);
   await save(body);
   const agent = await current();
   assert.equal(agent.personality, style);
+  assert.deepEqual(agent.connections, connections);
   assert.equal(agent.instructions, body.instructions);
   await mem.db.exec(
     "insert into chats(id,title,context) values('leo-chat','Testing','agent:builtin-architect')"
@@ -177,4 +181,33 @@ test('personality is optional, validated, editable and independent of responsibi
   assert.equal((await current()).personality, '');
   assert.ok(!(await brief())?.includes(style));
   assert.ok((await brief())?.includes(body.instructions));
+});
+
+test('the primary AI drafts an account for review without creating or testing it', async () => {
+  const { assist } = await import('#lib/server/connections/assist.ts');
+  const { accounts } = await import('#lib/server/connections/store.ts');
+  const proposed = {
+    kind: 'linear',
+    label: 'Linear · Orchard',
+    description: 'Fruit orders',
+    config: {
+      url: 'https://orchard.example/mcp',
+      auth: 'oauth',
+      docsUrl: 'https://orchard.example/docs'
+    }
+  };
+  const fixture = fakeCli(() => ({ text: JSON.stringify(proposed) }));
+  useCliRunner(fixture.runner);
+  try {
+    assert.deepEqual(
+      await assist('Connect my second Linear workspace', new AbortController().signal),
+      proposed
+    );
+    assert.equal(fixture.runs.length, 1);
+    assert.equal(fixture.runs[0].ownSetup, false);
+    assert.equal((await accounts()).length, 0);
+    assert.equal((await mem.egress({ limit: 1 }))[0].tools, false);
+  } finally {
+    useCliRunner(fake.runner);
+  }
 });

@@ -11,10 +11,12 @@
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
+  import Connections from '#lib/chats/Connections.svelte';
   const tabs = [
     ['team', 'people', 'My agents'],
     ['workflows', 'flow', 'Workflows'],
-    ['activity', 'activity', 'Activity']
+    ['activity', 'activity', 'Activity'],
+    ['connections', 'key', 'Connections']
   ] as const;
   const params = $derived(page.url.searchParams);
   const folder = $derived(params.get('folder') || '');
@@ -26,7 +28,9 @@
         ? 'activity'
         : params.get('tab') === 'workflows'
           ? 'workflows'
-          : 'team'
+          : params.get('tab') === 'connections'
+            ? 'connections'
+            : 'team'
   );
   import { workflowReviews, chats } from '#lib/chats/store.svelte.ts';
   const parents = $derived(new Set(workflowReviews.parents));
@@ -123,7 +127,7 @@
     </p>{/if}
   {#key folder}
     <div class="min-h-0 flex-1 overflow-auto">
-      {#if library}
+      {#if tab === 'connections'}<Connections />{:else if library}
         {#if tab === 'activity'}
           <MissionControl
             {library}

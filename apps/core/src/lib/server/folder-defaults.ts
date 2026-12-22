@@ -61,7 +61,14 @@ export async function resolvedFolder(db: Tx, id: string) {
   );
   if (!rows.length) error(404);
   const own = safeFolderDefaults(rows[0].value ?? {});
-  const local = { id, defaults: own, path: [id], inherited: undefined };
+  const grants: NonNullable<FolderDefaults['mcp']> = Object.assign(
+    {},
+    ...rows
+      .slice()
+      .reverse()
+      .map((row) => row.value?.mcp)
+  );
+  const local = { id, grants, defaults: own, path: [id], inherited: undefined };
   if (own.developer) return local;
   const index = rows.findIndex((r) => r.value?.developer || r.value?.inheritDeveloper === false);
   if (index < 1) return local;
@@ -90,6 +97,7 @@ export async function resolvedFolder(db: Tx, id: string) {
   }
   return {
     id: parent.id,
+    grants,
     path: [...path.map((r) => r.id), parent.id],
     defaults: safeFolderDefaults(defaults),
     inherited: { name: parent.name, project: saved.project, isolated: saved.isolated }
@@ -357,7 +365,7 @@ export async function checkDefaults(
 }
 
 // Old folder settings can still contain a persistent override. Keep the model and project.
-export function safeFolderDefaults(defaults: FolderDefaults): FolderDefaults {
+export function safeFolderDefaults({ mcp: _grants, ...defaults }: FolderDefaults): FolderDefaults {
   const choice = defaults.choice;
   if (choice?.override?.effort !== 'persistent') return defaults;
   return { ...defaults, choice: { ...choice, override: { ...choice.override, effort: '' } } };
@@ -473,6 +481,7 @@ export async function saveDefaults(
       [id, folderKey(id)]
     );
     if (!result.rows.length) error(404);
+    if (result.rows[0].value?.mcp) defaults.mcp = result.rows[0].value.mcp;
     const prior = result.rows[0].value?.developer;
     if (
       defaults.developer &&
@@ -488,6 +497,7 @@ export async function saveDefaults(
     )
       error(409);
     if (
+      !defaults.mcp &&
       !defaults.choice &&
       !defaults.maxConcurrentWorkers &&
       !defaults.project &&
@@ -543,7 +553,7 @@ export async function saveDefaults(
     old?.isolated !== defaults.isolated
   )
     await logFolderModes(new Map([[null, old?.choice ?? null]]), defaults.choice);
-  return defaults;
+  return safeFolderDefaults(defaults);
 }
 
 // Only bind Auto to a project when both were chosen together. startAuto rechecks

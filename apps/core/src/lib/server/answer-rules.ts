@@ -21,7 +21,7 @@ export function externalMemoryHelp(access: AccessChoice | null, dev: boolean) {
       : access.deep.aiTurns
         ? 'all typed prompts'
         : 'first prompt only';
-  return `For missing memories from Claude Code, Codex or another AI app, distinguish both paths. Direct saves require a connected profile with Allow changes under Settings > AI connections > Profile access and “Let my AI save to Uuli” under Sharing & tools. ${saves} This permits explicit thought writes and does not sync native memory files or backfill history. Separate session imports (${prompts}) use Settings > Sources & folders > What you ask your AI and Everything you type to your AI. Learn from my chats covers Uuli chats only. Search results alone cannot establish that imports stopped.`;
+  return `For missing memories from Claude Code, Codex or another AI app, distinguish both paths. Direct saves require a connected profile with Allow changes under Settings > AI providers > Profile access and “Let my AI save to Uuli” under Sharing & tools. ${saves} This permits explicit thought writes and does not sync native memory files or backfill history. Separate session imports (${prompts}) use Settings > Sources & folders > What you ask your AI and Everything you type to your AI. Learn from my chats covers Uuli chats only. Search results alone cannot establish that imports stopped.`;
 }
 
 /** What the user brings themselves is theirs to talk about. */

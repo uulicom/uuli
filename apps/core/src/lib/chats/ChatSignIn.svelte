@@ -46,7 +46,7 @@
       if (result.ok) verified = id;
       message = result.ok ? 'Sign-in verified.' : result.message;
     } catch {
-      message = 'Couldn’t finish signing in. Check AI connections in Settings.';
+      message = 'Couldn’t finish signing in. Check AI providers in Settings.';
     } finally {
       busy = false;
       await refreshWatch();
@@ -66,7 +66,7 @@
         <Button {busy} onclick={reconnect}>Sign in to {AI_NAME[cli]}</Button>
       {:else}
         <a class="text-content-link underline underline-offset-2" href="/settings#primary">
-          Check AI connections
+          Check AI providers
         </a>
       {/if}
     {/if}

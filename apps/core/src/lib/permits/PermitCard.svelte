@@ -653,13 +653,15 @@
         ? 'Outside the sandbox'
         : ask.local?.internet
           ? 'Development server'
-          : ask.local?.privatePreview
-            ? 'Private access in Auto'
-            : ask.connection
-              ? 'Connected tool'
-              : ask.chat && !ask.once
-                ? 'Permission for this chat'
-                : 'One-time permission'}
+          : ask.local?.connectionWrite
+            ? 'Connected tool'
+            : ask.local?.privatePreview
+              ? 'Private access in Auto'
+              : ask.connection
+                ? 'Connected tool'
+                : ask.chat && !ask.once
+                  ? 'Permission for this chat'
+                  : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
@@ -718,7 +720,8 @@
       <p class="text-content-muted text-caption">
         {#if ask.local?.setupPreview}
           Saving adds this configuration to the folder. Private access is for this run only.
-        {:else if ask.local?.privatePreview}
+        {:else if ask.local?.connectionWrite}Saved access applies to this tool and account,
+          including different arguments.{:else if ask.local?.privatePreview}
           {#if ask.local.privatePreview.revisionOnly}This permission ends when the revision,
             configuration or session changes.
           {:else}Always allow saves access for this configuration across this folder’s chats.
@@ -772,7 +775,8 @@
               disabled={busy}
               onclick={() => void reply(true, false, undefined, 'always')}
             >
-              <Icon name="rocket" size={16} /> Always allow
+              <Icon name="rocket" size={16} />
+              {ask.local.connectionWrite ? 'Allow for this folder' : 'Always allow'}
             </Button>{/if}
         {:else}<Button size="sm" disabled={busy} onclick={() => void reply(true)}>
             {allowWords}

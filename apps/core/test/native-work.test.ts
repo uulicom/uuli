@@ -337,6 +337,8 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
     };
     return { chat, review };
   };
+  const binding = { orchard: 'read' };
+  await mem.setSetting('folder-defaults:' + folder, { project, isolated: true, mcp: binding });
   const first = await create('one');
   const offer = first.review();
   for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
@@ -346,6 +348,10 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const grant = await offer;
   assert.ok(grant && grant.current());
   const saved = await folderDefaults(folder);
+  assert.deepEqual(
+    (await mem.getSetting<{ mcp: unknown }>('folder-defaults:' + folder))?.mcp,
+    binding
+  );
   assert.equal(saved.developer?.scope, 'folder');
   assert.equal(saved.choice?.mode, 'auto');
   const oldChat = (await createChat({ folder })).id;

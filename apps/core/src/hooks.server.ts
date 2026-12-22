@@ -41,14 +41,21 @@ if (desktopDev() || isScratchCopy()) {
     process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
     process.env.UULI_APP === '1' &&
     !process.env.UULI_SCAN_HOME;
-  useSecretStore(memorySecrets(), daily ? 'ai.uuli.project.dev' : undefined);
+  useSecretStore(
+    memorySecrets(),
+    daily ? ['ai.uuli.project.dev', 'ai.uuli.connection'] : undefined
+  );
 }
 
 if (process.env.UULI_APP === '1') {
   // The allocator has read its launch setting. Keep it out of tools the user runs.
   if (process.platform === 'darwin') delete process.env.MallocLargeCache;
-  process.on('sveltekit:shutdown', () => process.exit(0));
-  process.stdin.on('close', () => process.exit(0)).resume();
+  const quit = () =>
+    void import('#lib/server/connections/hub.ts')
+      .then((m) => m.shutdown())
+      .finally(() => process.exit(0));
+  process.on('sveltekit:shutdown', quit);
+  process.stdin.on('close', quit).resume();
 }
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
@@ -187,6 +194,13 @@ import { heardOn } from '#lib/server/live/turn.ts';
 
 export const handle: Handle = async ({ event, resolve }) => {
   heardOn(event.url);
+  if (
+    event.url.pathname === '/api/connections/callback' &&
+    event.request.method === 'GET' &&
+    macDesktop() &&
+    !foreignHost(event.request)
+  )
+    return (await import('#lib/server/connections/oauth.ts')).callback(event.url);
   const denied = foreignHost(event.request) ?? lock(event);
   if (
     import.meta.env?.DEV &&

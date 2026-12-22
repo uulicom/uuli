@@ -163,6 +163,8 @@ export const TOOL_MS = {
   list_checks: 5_000,
   // These commands end on exit or Stop. Approvals have their own deadlines.
   run_check: null,
+  connection_tools: PERMIT_WAIT_MS + 45000,
+  connection_call: PERMIT_WAIT_MS + 45000,
   read_service: PERMIT_WAIT_MS + 45000,
   dev_server: null,
   pull_request: 3 * PERMIT_WAIT_MS + 540000,
@@ -451,6 +453,8 @@ async function answer(
         ...(got.webFailure ? { 'uuli/webFailure': got.webFailure } : {})
       }
     };
+  if (tool === 'connection_call' && got.actionOutcome && !got.refused)
+    return { ...text(out || 'Nothing to give.'), _meta: { 'uuli/outcome': got.actionOutcome } };
   // Inspecting a folder can return gated passages. It never mutates the folder.
   if (
     (tool === 'folder_settings' || tool === 'run_command') &&
@@ -763,6 +767,37 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   }
   if (scope !== 'other') registerLookups(server, turn);
   if (scope === 'lookups') return server;
+  if (turn.connections?.length) {
+    const connection = z.string().max(63);
+    server.registerTool(
+      'connection_tools',
+      {
+        description:
+          'List tools by account slug. Add keywords to inspect up to 12 matching schemas.',
+        annotations: { readOnlyHint: true },
+        inputSchema: { connection, query: z.string().optional() }
+      },
+      (input) =>
+        answer(turn, 'connection_tools', async () =>
+          (await import('../connections/gateway.ts')).dispatch(turn, input)
+        )
+    );
+    server.registerTool(
+      'connection_call',
+      {
+        description: 'Call one tool on a connected account by slug.',
+        inputSchema: {
+          connection,
+          tool: z.string(),
+          arguments: z.record(z.string(), z.unknown()).optional()
+        }
+      },
+      (input) =>
+        answer(turn, 'connection_call', async () =>
+          (await import('../connections/gateway.ts')).dispatch(turn, input)
+        )
+    );
+  }
   const guide = turn.guide;
   if (guide) {
     server.registerTool(
@@ -1582,21 +1617,23 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
         const meta = (result as { _meta?: Record<string, unknown> } | null)?._meta;
         const waiting = meta?.['uuli/outcome'] === 'waiting';
         const outcome: ToolOutcome =
-          threw || meta?.['uuli/outcome'] === 'failed'
-            ? 'failed'
-            : waiting
-              ? 'waiting'
-              : meta?.['uuli/outcome'] === 'read' && !isError
-                ? 'read'
-                : KEEPS.has(tool as LiveTool)
-                  ? keptOutcome(tool, verdict, !!isError)
-                  : !WRITES.has(tool as LiveTool) && isError
-                    ? 'refused'
-                    : !WRITES.has(tool as LiveTool)
-                      ? 'read'
-                      : isError
-                        ? 'refused'
-                        : 'changed';
+          tool === 'connection_call' && meta?.['uuli/outcome'] === 'changed'
+            ? 'changed'
+            : threw || meta?.['uuli/outcome'] === 'failed'
+              ? 'failed'
+              : waiting
+                ? 'waiting'
+                : meta?.['uuli/outcome'] === 'read' && !isError
+                  ? 'read'
+                  : KEEPS.has(tool as LiveTool)
+                    ? keptOutcome(tool, verdict, !!isError)
+                    : !WRITES.has(tool as LiveTool) && isError
+                      ? 'refused'
+                      : !WRITES.has(tool as LiveTool)
+                        ? 'read'
+                        : isError
+                          ? 'refused'
+                          : 'changed';
         record(
           'mcp.live',
           {
@@ -1627,6 +1664,8 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'list_skills',
             'use_skill',
             'run_skill',
+            'connection_tools',
+            'connection_call',
             'read_service',
             'request_mac_command',
             'inspect_window',
@@ -2598,7 +2637,10 @@ async function logToolCalls(
       const answer = answers.find((a) => a.id === c.id);
       log.push({
         tool: typeof c.params?.name === 'string' ? c.params.name : '',
-        args: c.params?.arguments ?? {},
+        args:
+          c.params?.name === 'connection_call' || c.params?.name === 'connection_tools'
+            ? {}
+            : (c.params?.arguments ?? {}),
         chars: textChars(answer?.result),
         ms,
         ...(!answer?.result || answer.result.isError === true ? { error: true as const } : {})

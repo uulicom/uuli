@@ -36,7 +36,7 @@ const CHANGES_KEPT = 300;
 const SETTING = 'ai-thoughts';
 
 export const SAVES_OFF =
-  '“Let my AI save to Uuli” is turned off. Enable it in Uuli Settings > AI connections > Sharing & tools.';
+  '“Let my AI save to Uuli” is turned off. Enable it in Uuli Settings > AI providers > Sharing & tools.';
 
 /** Whether "Let my AI save to Uuli" is on. Absent counts as off. */
 export async function aiSaves(): Promise<boolean> {

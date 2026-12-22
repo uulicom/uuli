@@ -718,6 +718,10 @@ export async function POST({ request }) {
   const agents = await roster(db, folder, [target]);
   const old = agents.find((a) => a.id === body.agentId);
   if (body.agentId != null && (!old || (old.folderId ?? null) !== (folder ?? null))) error(409);
+  const policy = (await import('#lib/connections.ts')).policy.safeParse(
+    body.connections ?? old?.connections ?? undefined
+  );
+  if (!policy.success) error(400);
   const personality = body.personality === undefined ? (old?.personality ?? '') : body.personality;
   if (
     typeof personality !== 'string' ||
@@ -755,9 +759,9 @@ export async function POST({ request }) {
           error(409);
       }
       const changed = await tx.query(
-        `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin,summary,personality)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions, personality=excluded.personality,
+        `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin,summary,personality,connections)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      on conflict(id) do update set connections=excluded.connections,name=excluded.name, slug=excluded.slug, instructions=excluded.instructions, personality=excluded.personality,
         target=excluded.target, icon=excluded.icon, summary=excluded.summary, updated_at=now()
       where agents.deleted_at is null and agents.folder_id is not distinct from excluded.folder_id returning id`,
         [
@@ -772,7 +776,8 @@ export async function POST({ request }) {
           folder ?? null,
           !!old?.builtin,
           summary.trim(),
-          personality.trim()
+          personality.trim(),
+          JSON.stringify(policy.data ?? null)
         ]
       );
       if (!changed.rows.length) error(409);

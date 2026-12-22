@@ -240,6 +240,8 @@ export const BUILDERS = {
   'live:run_check': viaLive('live:run_check'),
   'live:run_command': viaLive('live:run_command'),
   'live:pull_request': viaLive('live:pull_request'),
+  'live:connection_tools': viaLive('live:connection_tools'),
+  'live:connection_call': viaLive('live:connection_call'),
   'live:read_service': viaLive('live:read_service'),
   'live:dev_server': viaLive('live:dev_server'),
   'live:request_mac_command': viaLive('live:request_mac_command'),

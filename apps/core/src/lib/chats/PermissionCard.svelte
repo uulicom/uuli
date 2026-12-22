@@ -84,8 +84,8 @@
         {:else if id === 'learnChats'}
           To keep an earlier message, choose <strong>Remember This</strong> beneath it.
         {:else if id === 'aiSaves'}
-          Check “Allow changes” under Settings → AI connections → Profile access. Then ask your AI
-          app to save the thought again.
+          Check “Allow changes” under Settings → AI providers → Profile access. Then ask your AI app
+          to save the thought again.
         {:else}
           Applies across chats.
         {/if}

@@ -13,7 +13,7 @@
   const features = [
     {
       label: 'Connect your AI',
-      help: 'Choose an AI account to use with Uuli. Your mode controls what Uuli can send. Private keeps AI connections off.',
+      help: 'Choose an AI account to use with Uuli. Your mode controls what Uuli can send. Private keeps AI providers off.',
       connected: true,
       balanced: true,
       private: false

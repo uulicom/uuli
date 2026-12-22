@@ -230,6 +230,8 @@ export const LIVE_TOOLS = {
   offer_work_session: { label: 'Your chat offered a work session', does: 'change' },
   list_checks: { label: "Your chat listed a repo's checks", does: 'read' },
   run_check: { label: 'Your chat ran a check', does: 'read' },
+  connection_tools: { label: 'Your chat inspected connected tools', does: 'read' },
+  connection_call: { label: 'Your chat used a connected tool', does: 'read' },
   read_service: { label: 'Your chat read an authenticated service', does: 'read' },
   dev_server: { label: 'Your chat managed a local development server', does: 'change' },
   pull_request: { label: 'Your chat managed a GitHub pull request', does: 'change' },

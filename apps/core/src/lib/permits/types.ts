@@ -111,6 +111,7 @@ export interface PermitAsk {
     };
     trusted?: true;
     internet?: true;
+    connectionWrite?: true;
     privatePreview?: {
       selected?: 'session' | 'always';
       sessionDefault?: boolean;

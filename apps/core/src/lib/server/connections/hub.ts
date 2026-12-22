@@ -1,0 +1,230 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { memory } from '@uuli/memory';
+import { recorded } from '../ai/ledger.ts';
+import { openGate } from '../gate/index.ts';
+import { record } from '../diagnostics.ts';
+import { classify } from './catalog.ts';
+import { vault, environment, accounts, type Vault } from './store.ts';
+import { checkedFetch } from '../ai/connection-request.ts';
+import { oauth, SignIn, cancelAuth } from './oauth.ts';
+import type { Account } from '../../connections.ts';
+
+const clients = new Map<string, { client: Client; timer?: NodeJS.Timeout }>();
+const queues = new Map<string, Promise<void>>();
+export async function serial<T>(id: string, work: () => Promise<T>) {
+  const result = (queues.get(id) ?? Promise.resolve()).then(work);
+  const done = result.then(
+    () => {},
+    () => {}
+  );
+  queues.set(id, done);
+  try {
+    return await result;
+  } finally {
+    if (queues.get(id) === done) queues.delete(id);
+  }
+}
+export async function stop(id: string) {
+  cancelAuth(id);
+  const live = clients.get(id);
+  clients.delete(id);
+  clearTimeout(live?.timer);
+  await live?.client.close().catch(() => {});
+}
+export async function shutdown() {
+  await Promise.all([...clients.keys()].map(stop));
+}
+process.once('beforeExit', () => void shutdown());
+
+async function connect(
+  a: Account,
+  data: Vault,
+  sync: boolean,
+  callback?: { code: string; verifier: string }
+) {
+  const c = a.config;
+  const start = async (
+    transport: StdioClientTransport | StreamableHTTPClientTransport | SSEClientTransport
+  ) => {
+    const client = new Client({ name: 'Uuli', version: '1' });
+    clients.set(a.id, { client });
+    try {
+      await client.connect(transport, { timeout: 20000 });
+      return client;
+    } catch (e) {
+      await transport.close().catch(() => {});
+      await stop(a.id);
+      throw e;
+    }
+  };
+  if ('command' in c) {
+    const env = await environment(a.id, data.values);
+    const transport = new StdioClientTransport({
+      command: c.command,
+      args: c.args,
+      env,
+      cwd: env.HOME,
+      stderr: 'pipe'
+    });
+    transport.stderr?.on('data', () => {});
+    return start(transport);
+  }
+  const url = new URL(c.url);
+  const headers =
+    c.auth === 'bearer'
+      ? { Authorization: 'Bearer ' + data.values.token }
+      : c.auth === 'headers'
+        ? data.values
+        : {};
+  const authProvider =
+    c.auth === 'oauth' ? await oauth(a.id, c.url, data, sync, callback) : undefined;
+  const opts = { requestInit: { headers }, authProvider, fetch: checkedFetch };
+  try {
+    return await start(new StreamableHTTPClientTransport(url, opts));
+  } catch (error) {
+    if (![404, 405, 406, 415].includes(Number((error as { code?: number }).code))) throw error;
+    return start(
+      new SSEClientTransport(url, {
+        ...opts,
+        eventSourceInit: {
+          fetch: (input, init) =>
+            checkedFetch(input, {
+              ...init,
+              headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers }
+            })
+        }
+      })
+    );
+  }
+}
+function scrub<T>(value: T, data: Vault, config: Account['config']): T {
+  const secrets = [
+    ...('command' in config
+      ? (config.secretEnvKeys ?? []).map((k) => data.values[k])
+      : Object.values(data.values)),
+    data.tokens?.access_token,
+    data.tokens?.refresh_token,
+    data.client?.client_secret
+  ]
+    .filter((s): s is string => !!s && s.length >= 6)
+    .sort((a, b) => b.length - a.length);
+  return JSON.parse(
+    JSON.stringify(value, (_, v) =>
+      typeof v === 'string' ? secrets.reduce((s, k) => s.replaceAll(k, '[hidden]'), v) : v
+    )
+  );
+}
+class Denied extends Error {}
+type Call = {
+  name: string;
+  arguments: Record<string, unknown>;
+  signal: AbortSignal;
+  version: string;
+  allowed: () => Promise<boolean>;
+};
+export class ToolFailure extends Error {}
+export async function run(id: string, call?: Call, callback?: { code: string; verifier: string }) {
+  return serial(id, async () => {
+    const [a] = await accounts(id);
+    if (
+      !a ||
+      a.status === 'disabled' ||
+      (call && (a.status !== 'connected' || JSON.stringify(a.updated_at) !== call.version))
+    )
+      throw Error();
+    const db = (await memory()).db;
+    const start = Date.now();
+    let ok = false;
+    let connected = false;
+    try {
+      if (!call) await stop(id);
+      clearTimeout(clients.get(id)?.timer);
+      const gate = await openGate('service-request');
+      const result = await recorded(
+        {
+          gate,
+          to: 'web:' + ('url' in a.config ? new URL(a.config.url).hostname : 'local-mcp'),
+          bytes: Buffer.byteLength(JSON.stringify(call?.arguments ?? {})),
+          pieces: 1,
+          tools: false,
+          model: null,
+          profile: null
+        },
+        async () => {
+          const data = await vault(id);
+          call?.signal.throwIfAborted();
+          if (data.expires && data.expires < Date.now() + 60000) await stop(id);
+          const client = clients.get(id)?.client ?? (await connect(a, data, !call, callback));
+          connected = true;
+          if (call) {
+            call.signal.throwIfAborted();
+            if (!(await call.allowed())) throw new Denied();
+            call.signal.throwIfAborted();
+            const result = await client.callTool(
+              { name: call.name, arguments: call.arguments },
+              undefined,
+              { signal: call.signal, timeout: 45000 }
+            );
+            return {
+              ok: !result.isError,
+              tokens: null,
+              value: scrub(result.content ?? result.structuredContent ?? [], data, a.config)
+            };
+          }
+          const tools = [];
+          let cursor: string | undefined;
+          do {
+            const page = await client.listTools({ cursor });
+            tools.push(...page.tools);
+            cursor = page.nextCursor;
+            if (tools.length > 1000 || (cursor && !page.tools.length)) throw Error();
+          } while (cursor);
+          if (new Set(tools.map((t) => t.name)).size !== tools.length) throw Error();
+          const cache = classify(tools, a.tools).map(
+            ({ name, access, accessOverride, description, inputSchema }) => ({
+              name,
+              access,
+              accessOverride,
+              ...scrub({ description, inputSchema }, data, a.config)
+            })
+          );
+          await db.query(
+            "update mcp_connections set tools=$2,status='connected',last_error=null,last_synced_at=now(),updated_at=now() where id=$1",
+            [id, JSON.stringify(cache)]
+          );
+          return { ok: true, tokens: null, value: cache.length };
+        }
+      );
+      if (!result.ledgerId) throw Error();
+      ok = result.out.ok;
+      const live = clients.get(id);
+      if (live) live.timer = setTimeout(() => void serial(id, () => stop(id)), 600000).unref();
+      return result.out;
+    } catch (e) {
+      if (e instanceof Denied) {
+        await stop(id);
+        throw e;
+      }
+      if (!(e instanceof SignIn && e.link)) await stop(id);
+      const auth =
+        e instanceof SignIn || [401, 403].includes(Number((e as { code?: number })?.code));
+      if (call && connected && !auth) throw new ToolFailure();
+      if (!call?.signal.aborted)
+        await db.query(
+          'update mcp_connections set status=$2,last_error=$3,updated_at=now() where id=$1',
+          [id, auth ? 'needs_auth' : 'error', 'Reconnect in Agents > Connections']
+        );
+      if (e instanceof SignIn) throw e;
+      throw Error('Reconnect in Agents > Connections');
+    } finally {
+      record('connection.action', {
+        operation: call ? 'call' : callback ? 'auth' : 'sync',
+        ok,
+        ms: Date.now() - start
+      });
+    }
+  });
+}
