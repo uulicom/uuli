@@ -50,3 +50,19 @@ test('parallel native tools and local actions remain active through silence unti
   assert.equal(time.busy, false);
   time.stop();
 });
+
+test('Codex image, wait and helper steps count as work while the stream is quiet', () => {
+  for (const type of ['image_generation', 'image_view', 'sleep', 'sub_agent']) {
+    const time = new TurnTime();
+    time.start();
+    const item = { type, id: 'test' };
+    time.event({ type: 'item.started', item });
+    assert.equal(time.busy, true);
+    time.event({ type: 'item.completed', item });
+    assert.equal(time.busy, false);
+    assert.equal(time.metrics().lastActivity, 'tool');
+    time.event({ type: 'item.started', item: { type: 'plan', id: 'plan' } });
+    assert.equal(time.metrics().lastActivity, 'output');
+    time.stop();
+  }
+});

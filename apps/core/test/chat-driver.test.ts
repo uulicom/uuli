@@ -3782,10 +3782,19 @@ test('image-only Codex replies persist at most eight local references and keep m
         w.send('item/started', { ...ids, item });
         w.send('item/completed', {
           ...ids,
-          item: { ...item, result: pixel, status: 'completed', savedPath: '/tmp/untrusted.png' }
+          item: {
+            ...item,
+            ...(i ? { result: pixel } : { fileId: 'untrusted-id' }),
+            status: 'completed',
+            savedPath: '/tmp/untrusted.png'
+          }
         });
       }
       w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+      const read = await waitForUpload(() =>
+        w.writes.find((frame) => frame.method === 'thread/image/read')
+      );
+      w.receive({ id: read.id, result: { url: 'data:image/png;base64,' + pixel } });
     } else w.done();
     assert.equal(await pending, true);
     return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
@@ -3796,11 +3805,256 @@ test('image-only Codex replies persist at most eight local references and keep m
     assert.ok(!reply.failed, reply.text);
     assert.equal(reply.trail?.images?.length, 8);
     assert.doesNotMatch(JSON.stringify(reply), /iVBOR|untrusted|data:image/);
+    const { GET: readImage } =
+      await import('../src/routes/api/chats/[id]/media/[image]/+server.ts');
+    const image = reply.trail!.images![0].id;
+    const response = await readImage({
+      params: { id, image },
+      url: new URL('http://localhost/api/chats/' + id + '/media/' + image)
+    } as Parameters<typeof readImage>[0]);
+    assert.equal(response.status, 200);
+    assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'), pixel);
     await say(id, 'Thank you.');
     assert.equal(prompts.length, 2);
-    assert.doesNotMatch(prompts[1], /iVBOR|chat-media|untrusted\.png|data:image/);
+    assert.doesNotMatch(prompts[1], /iVBOR|chat-media|untrusted\.png|untrusted-id|data:image/);
     assert.ok(!prompts[1].includes(reply.trail!.images![0].id));
   } finally {
     await deleteChat(id);
   }
+});
+
+test('Codex reads fileId images only by active item, including replies after turn completion', async () => {
+  const w = wire();
+  const events: string[] = [],
+    images: string[] = [];
+  const run = codexApp({
+    ...base,
+    onGeneratedImage: (bytes) => images.push(bytes.toString('base64'))
+  })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (event) => events.push(JSON.stringify(event))
+  });
+  w.ready(false);
+  const ref = {
+    type: 'imageGeneration',
+    status: 'completed',
+    fileId: 'private-id',
+    savedPath: '/tmp/private-path'
+  };
+  w.send('item/completed', { ...ids, turnId: 'stale', item: { ...ref, id: 'old' } });
+  w.send('item/completed', { ...ids, threadId: 'other', item: { ...ref, id: 'other' } });
+  w.send('item/completed', { ...ids, item: { ...ref, id: 'failed', status: 'failed' } });
+  const jpeg = Buffer.from('ffd8ffe00001ffd9', 'hex').toString('base64');
+  for (const id of ['first', 'inline', 'second', 'remote', 'refused', 'bad', 'extra', 'limit']) {
+    const item = { ...ref, id, ...(id === 'inline' ? { result: jpeg } : {}) };
+    w.send('item/started', { ...ids, item });
+    w.send('item/completed', { ...ids, item });
+    w.send('item/completed', { ...ids, item });
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  const reads = w.writes.filter((x) => x.method === 'thread/image/read');
+  assert.deepEqual(
+    reads.map((x) => x.params),
+    ['first', 'second', 'remote', 'refused', 'bad', 'extra'].map((itemId) => ({
+      ...ids,
+      itemId,
+      index: 0
+    }))
+  );
+  w.receive({ id: reads[1].id, result: { url: 'data:image/png;base64,' + pixel } });
+  w.receive({ id: reads[2].id, result: { url: 'https://example.invalid/private-url' } });
+  w.receive({ id: reads[3].id, error: { message: 'private-error' } });
+  w.receive({ id: reads[4].id, result: { result: '!!!=' } });
+  w.receive({ id: reads[5].id, result: { url: pixel } });
+  w.done();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(images, []);
+  w.receive({ id: reads[0].id, result: { result: pixel } });
+  assert.equal(await run, true);
+  assert.deepEqual(images, [pixel, jpeg, pixel]);
+  assert.doesNotMatch(events.join(''), /private-|iVBOR|data:image/);
+  assert.equal(
+    events.filter((e) => e.includes('image_generation') && e.includes('item.completed')).length,
+    8
+  );
+});
+
+test('Codex missing image response times out without losing the text reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = wire(),
+    events: string[] = [];
+  const run = codexApp({ ...base, onGeneratedImage: () => assert.fail('unexpected image') })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(JSON.stringify(e))
+  });
+  w.ready(false);
+  w.send('item/completed', {
+    ...ids,
+    item: { type: 'imageGeneration', id: 'left', fileId: 'private', status: 'completed' }
+  });
+  w.done();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(5100);
+  assert.equal(await run, true);
+  assert.match(events.join(''), /TEST-1/);
+  assert.ok(events.some((e) => e.includes('image_generation') && e.includes('failed')));
+});
+
+test('Codex progress describes image views, waits, plans and helper agents without exposing inputs', async () => {
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const progress = new AnswerProgress('Plan', []);
+  progress.asking('codex', true);
+  const w = wire(),
+    events: string[] = [],
+    live: string[] = [];
+  const run = codexApp(base)({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => {
+      events.push(JSON.stringify(e));
+      progress.line(e);
+      if (e.type === 'item.started') live.push(progress.view().steps.at(-1)!.text);
+    }
+  });
+  w.ready(false);
+  const steps = [
+    ['imageView', '', 'Viewing an image', 'Viewed an image'],
+    ['sleep', '', 'Waiting', 'Waited'],
+    ['Extension', 'clock.sleep', 'Waiting', 'Waited'],
+    ['plan', '', 'Drafting a plan', 'Drafted a plan'],
+    ['collabAgentToolCall', '', 'Working with a helper agent', 'Helper agent finished'],
+    ...['started', 'interacted', 'interrupted', 'completed'].map((kind) => [
+      'subAgentActivity',
+      kind,
+      'Working with a helper agent',
+      kind === 'interrupted' ? 'Helper agent stopped' : 'Helper agent finished'
+    ])
+  ];
+  for (const [n, [type, kind]] of steps.entries()) {
+    const item = {
+      type,
+      id: String(n),
+      kind,
+      path: '/tmp/private-path',
+      prompt: 'private-prompt',
+      agentsStates: { helper: 'private-result' },
+      agentPath: 'private-name',
+      durationMs: 3000
+    };
+    w.send('item/started', { ...ids, item });
+    w.send('item/completed', { ...ids, item });
+  }
+  w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+  assert.ok(await run);
+  assert.deepEqual(
+    live,
+    steps.map((s) => s[2])
+  );
+  const trail = progress.finish();
+  assert.deepEqual(
+    trail.steps.filter((s) => s.kind === 'tool').map((s) => s.text),
+    steps.map((s) => s[3])
+  );
+  assert.doesNotMatch(events.join('') + JSON.stringify(trail), /private-/);
+});
+
+test('Codex helper progress spans separate activity items until the helper completes', async () => {
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const progress = new AnswerProgress('Review', []);
+  progress.asking('codex', true);
+  const w = wire();
+  const run = codexApp(base)({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => {
+      assert.doesNotMatch(JSON.stringify(e), /private-thread/);
+      progress.line(e);
+    }
+  });
+  w.ready(false);
+  for (const kind of ['started', 'interacted', 'completed']) {
+    w.send('item/completed', {
+      ...ids,
+      item: { type: 'subAgentActivity', id: kind, kind, agentThreadId: 'private-thread' }
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const steps = progress.view().steps.filter((s) => s.kind === 'tool');
+    assert.equal(steps.length, 1);
+    assert.equal(steps[0].end !== undefined, kind === 'completed');
+  }
+  w.done();
+  assert.ok(await run);
+  assert.equal(
+    progress.finish().steps.find((s) => s.kind === 'tool')?.text,
+    'Helper agent finished'
+  );
+});
+
+test('Codex plan items survive driver reduction alone and with plain or structured replies', async () => {
+  await enable();
+  const { DriverSummary } = await import('../src/lib/server/ai/driver-summary.ts');
+  const plan = '1. Draw the garden.\n2. Review the result.';
+  for (const structured of [false, true])
+    for (const answer of ['', 'Ready for review.', plan]) {
+      useCliRunner(async (run) => {
+        if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+        const w = wire(),
+          summary = new DriverSummary();
+        const pending = run.driver({
+          start: w.start,
+          signal: w.controller.signal,
+          env: {},
+          executable: 'codex',
+          emit: (event) => summary.add(event)
+        });
+        w.ready(false);
+        w.send('item/started', { ...ids, item: { type: 'plan', id: 'p', text: 'draft' } });
+        w.send('item/completed', { ...ids, item: { type: 'plan', id: 'p', text: plan } });
+        if (answer)
+          w.send('item/completed', {
+            ...ids,
+            item: {
+              type: 'agentMessage',
+              id: 'a',
+              text: structured ? JSON.stringify({ answer, sources: [1] }) : answer
+            }
+          });
+        w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+        assert.ok(await pending);
+        return { code: 0, stdout: summary.stdout(), stderr: '', timedOut: false };
+      });
+      const result = await callAi({
+        ...(await sealedAsk('chat', 'Help', 'Plan a garden')),
+        agent,
+        permit: scope,
+        tools: false,
+        schema: structured
+          ? {
+              type: 'object',
+              properties: {
+                answer: { type: 'string' },
+                sources: { type: 'array', items: { type: 'integer' } }
+              },
+              required: ['answer', 'sources']
+            }
+          : undefined,
+        ms: 5000
+      });
+      assert.ok(result.ok, JSON.stringify(result));
+      const text = answer && answer !== plan ? plan + '\n\n' + answer : plan;
+      assert.deepEqual(
+        result.value,
+        structured ? { answer: text, sources: answer ? [1] : [] } : text
+      );
+    }
 });

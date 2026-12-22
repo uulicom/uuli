@@ -9,6 +9,7 @@ function reduced(e: Event): Event | undefined {
   if (type === 'item.completed') {
     const i = obj(e.item),
       r = obj(i.result);
+    if (i.type === 'plan') return { type, item: { type: i.type, text: i.text } };
     if (i.type === 'agent_message')
       return i.phase === 'commentary' ? undefined : { type, item: { type: i.type, text: i.text } };
     if (!['mcp_tool_call', 'command_execution', 'web_search'].includes(String(i.type))) return;

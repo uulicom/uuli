@@ -8,6 +8,7 @@ import { codexCounts, type CodexSnapshot } from './context-usage.ts';
 import { LIVE_SERVER } from '../agent-tools.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
+import { parseObject } from './tools-used.ts';
 import { record } from '../diagnostics.ts';
 import type { Fields } from '../diagnostic-events.ts';
 import type { LinearUploads } from './linear-upload.ts';
@@ -17,6 +18,22 @@ type Frame = Record<string, unknown>;
 const obj = (value: unknown): Frame =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Frame) : {};
 const name = (value: unknown) => (typeof value === 'string' && value.trim() ? value : '');
+
+function codexActivity(item: Frame) {
+  switch (item.type) {
+    case 'plan':
+    case 'sleep':
+      return item.type;
+    case 'Extension':
+      if (item.kind === 'clock.sleep') return 'sleep';
+      break;
+    case 'imageView':
+      return 'image_view';
+    case 'collabAgentToolCall':
+    case 'subAgentActivity':
+      return 'sub_agent';
+  }
+}
 
 // Check the effective settings after system and managed layers have been merged.
 // Never pass this response to the transcript or diagnostics. It can contain credentials.
@@ -241,6 +258,7 @@ export function codexApp(turn: Turn): ChatDriver {
     let answerId = '';
     let usage: Frame | undefined;
     const pending = new Map<string | number, AbortController>();
+    const helpers = new Map<string, string>();
     const generated = new Map<string, 'started' | 'completed'>();
     const patches = new Map<string, unknown>();
     const running = new Map<string, Frame>();
@@ -255,6 +273,53 @@ export function codexApp(turn: Turn): ChatDriver {
     // Replies to client requests are separate from the server's permission request IDs.
     let nextId = old?.nextId ?? 4;
     const output = new Map<string, string | null>();
+    // Image replies share this connection with steering and approval requests.
+    // Publish in generation order even if a later image arrives inline first.
+    const imageReads = new Map<number, string>();
+    const imageQueue = new Map<string, Buffer | null | undefined>();
+    function finishImage(id: string, bytes?: Buffer) {
+      imageQueue.set(id, bytes);
+      for (const [key, image] of imageQueue) {
+        if (image === null) break;
+        if (image) turn.onGeneratedImage?.(image);
+        imageQueue.delete(key);
+      }
+      emit({
+        type: 'item.completed',
+        item: { type: 'image_generation', id, status: bytes ? 'completed' : 'failed' }
+      });
+    }
+    function imageReply(frame: Frame) {
+      if (typeof frame.id !== 'number' || frame.method) return false;
+      const id = imageReads.get(frame.id);
+      if (!id) return false;
+      imageReads.delete(frame.id);
+      const { result, url } = obj(frame.result);
+      const payload =
+        result ?? (typeof url === 'string' && /^data:image\//i.test(url) ? url : null);
+      finishImage(id, frame.error ? undefined : decodeGeneratedImage(payload));
+      return true;
+    }
+    // The last image read can race turn/completed. A missing reply must not stall a finished chat.
+    async function finishReads() {
+      const stop = () => lines.close();
+      const timer = setTimeout(stop, 5000);
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        while (imageReads.size && !signal.aborted) {
+          const line = await reader.next();
+          if (line.done || signal.aborted) break;
+          const frame = parseObject(line.value);
+          if (frame && !frame.method && typeof frame.id === 'number' && !imageReply(frame))
+            preparing.get(frame.id)?.(frame.error ? null : frame.result);
+        }
+        if (!signal.aborted) for (const id of imageReads.values()) finishImage(id);
+        imageReads.clear();
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+      }
+    }
     const preparing = new Map<number, (result: unknown) => void>();
     const steer: import('./steering.ts').Steer = async (text, files) => {
       if (signal.aborted || !child.stdin.writable || !active) return 'queue';
@@ -648,6 +713,7 @@ export function codexApp(turn: Turn): ChatDriver {
           continue;
         }
         if (!method) {
+          if (imageReply(frame)) continue;
           if (typeof id === 'number' && id >= 4 && id < nextId && id !== startId) {
             preparing.get(id)?.(frame.error ? null : frame.result);
             continue;
@@ -882,6 +948,12 @@ export function codexApp(turn: Turn): ChatDriver {
               continue;
             }
           }
+          if (imageReads.size) {
+            active = '';
+            turn.bindInput?.();
+            await finishReads();
+            if (signal.aborted) return false;
+          }
           emit({ type: 'turn.completed', usage });
           if (lease?.possible && usage && detach && !signal.aborted) {
             const stop = old ? undefined : detach();
@@ -1016,18 +1088,54 @@ export function codexApp(turn: Turn): ChatDriver {
             if (previous ? started || previous === 'completed' : generated.size >= MAX_IMAGES)
               continue;
             generated.set(id, started ? 'started' : 'completed');
-            let status: string | undefined;
-            if (!started) {
-              const bytes =
-                item.status === 'completed' && !item.failure && !item.error
-                  ? decodeGeneratedImage(item.result)
-                  : undefined;
-              if (bytes) turn.onGeneratedImage?.(bytes);
-              status = bytes ? 'completed' : 'failed';
+            if (started) {
+              emit({ type: 'item.started', item: { type: 'image_generation', id } });
+            } else if (item.status !== 'completed' || item.failure || item.error) {
+              finishImage(id);
+            } else if (item.result == null && name(item.fileId)) {
+              const requestId = nextId++;
+              imageQueue.set(id, null);
+              imageReads.set(requestId, id);
+              write({
+                id: requestId,
+                method: 'thread/image/read',
+                params: { threadId: thread, turnId: active, itemId: id, index: 0 }
+              });
+            } else finishImage(id, decodeGeneratedImage(item.result));
+            continue;
+          }
+          // Keep private paths, helper prompts and agent state out of the event stream.
+          const activity = codexActivity(item);
+          if (activity) {
+            let id = name(item.id);
+            if (!id || id.length > 256) continue;
+            let type = method.replace('/', '.');
+            // Each helper update can be a separate, completed item. Track the helper until it stops.
+            const helper = item.type === 'subAgentActivity' && name(item.agentThreadId);
+            if (helper) {
+              id = helpers.get(helper) ?? id;
+              if (item.kind === 'started' || item.kind === 'interacted') {
+                if (helpers.has(helper)) continue;
+                helpers.set(helper, id);
+                type = 'item.started';
+              } else if (method === 'item/completed') helpers.delete(helper);
             }
             emit({
-              type: started ? 'item.started' : 'item.completed',
-              item: { type: 'image_generation', id, status }
+              type,
+              item: {
+                type: activity,
+                id,
+                ...(activity === 'plan' &&
+                  method === 'item/completed' && { text: name(item.text) }),
+                ...(activity === 'sub_agent' && {
+                  status:
+                    item.kind === 'interrupted' || item.status === 'interrupted'
+                      ? 'interrupted'
+                      : item.status === 'failed'
+                        ? 'failed'
+                        : undefined
+                })
+              }
             });
             continue;
           }

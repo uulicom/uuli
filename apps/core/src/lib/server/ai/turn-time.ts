@@ -43,17 +43,20 @@ export class TurnTime {
   event(e: Record<string, unknown>) {
     if (this.finished) return;
     const item = e.item as { type?: string; id?: string } | undefined;
-    if (
+    const tool =
       item?.type &&
       [
         'command_execution',
         'mcp_tool_call',
         'web_search',
         'file_change',
+        'image_generation',
+        'image_view',
+        'sleep',
+        'sub_agent',
         'dynamic_tool_call'
-      ].includes(item.type) &&
-      item.id
-    ) {
+      ].includes(item.type);
+    if (tool && item.id) {
       if (e.type === 'item.started') this.commands.add(item.id);
       if (e.type === 'item.completed') this.commands.delete(item.id);
     }
@@ -86,15 +89,10 @@ export class TurnTime {
     if (e.type === 'assistant' && Array.isArray((e.message as { content?: unknown })?.content))
       this.activity('output');
     if (e.type === 'item.started' || e.type === 'item.completed' || e.type === 'item.updated') {
-      const type = (e.item as { type?: string })?.type;
-      if (type === 'agent_message' || type === 'reasoning') this.activity('output');
-      if (
-        type === 'mcp_tool_call' ||
-        type === 'web_search' ||
-        type === 'command_execution' ||
-        type === 'file_change'
-      )
-        this.activity('tool');
+      const type = item?.type;
+      if (type === 'agent_message' || type === 'reasoning' || type === 'plan')
+        this.activity('output');
+      if (tool && type !== 'dynamic_tool_call') this.activity('tool');
     }
   }
   metrics() {
