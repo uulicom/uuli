@@ -74,6 +74,13 @@ function save(slot: string) {
   });
 }
 
+export function offerChatDraft(chat: string, body: string) {
+  const slot = 'chat:' + chat;
+  if (!loaded || submitting.has(slot) || entries[slot]) return false;
+  unfinished(slot).text = body;
+  return true;
+}
+
 export function unfinished(slot: string) {
   function update(entry: Entry | null) {
     submitting.delete(slot);

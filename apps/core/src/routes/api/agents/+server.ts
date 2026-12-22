@@ -186,9 +186,26 @@ export async function GET({ url }) {
     );
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
     const pull = (await visiblePulls())[row.child_chat_id];
+    const child = row.child_chat_id;
+    const links = child
+      ? await (await memory()).getSetting<Record<string, unknown>>('linked-pulls:' + child)
+      : undefined;
+    const { previewRows } = await import('#lib/server/live/dev-server.ts');
+    const { localPreviewUrl } = await import('#lib/chats/development.ts');
+    const session = child ? sessionOf(child) : undefined;
+    const previews = session?.worktree
+      ? previewRows().flatMap((p) => {
+          if (!p.ready || p.chat !== child || p.session !== session.id) return [];
+          const url = localPreviewUrl(p.port, p.launchUrl);
+          return url ? [{ name: p.service || 'Preview', url }] : [];
+        })
+      : [];
     return json(
       {
         pull,
+        previews,
+        linked: Object.keys(links ?? {}).length > 0,
+        availableChild: session?.worktree && !workers.has(child) ? child : undefined,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
         folder: source.folder_id,
