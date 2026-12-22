@@ -115,8 +115,11 @@ export async function saveSecret(
   const fields = [id.service, id.account, id.label, value];
   if (fields.some((f) => /[\r\n\0]/.test(f))) return false;
   const [service, account, label, secret] = fields.map(quoted);
+  const input = `add-generic-password -U -s ${service} -a ${account} -l ${label} -w ${secret}\n`;
+  // security -i can execute a truncated first line. Include escaping and the newline.
+  if (Buffer.byteLength(input) > 4095) return false;
   const r = await runAction('/usr/bin/security', ['-i'], {
-    input: `add-generic-password -U -s ${service} -a ${account} -l ${label} -w ${secret}\n`,
+    input,
     timeoutMs: 20_000
   });
   return r.ok;

@@ -2,8 +2,10 @@ import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { z } from 'zod';
 import { folderKey, resolvedFolder } from '#lib/server/folder-defaults.ts';
-import { accounts, add, remove, save } from '#lib/server/connections/store.ts';
+import { accounts, add, remove, save, vault } from '#lib/server/connections/store.ts';
 import { run, stop, serial } from '#lib/server/connections/hub.ts';
+import { oauthClient } from '#lib/server/connections/catalog.ts';
+import { localUrl } from '#lib/server/live/turn.ts';
 import { SignIn } from '#lib/server/connections/oauth.ts';
 import { macDesktop } from '#lib/server/homes.ts';
 import { record } from '#lib/server/diagnostics.ts';
@@ -24,6 +26,7 @@ export async function GET() {
   ).rows;
   return json(
     {
+      redirectUrl: new URL('/api/connections/callback', localUrl()).href,
       accounts: await accounts(),
       folders: await Promise.all(
         folders.map(async (f) => ({
@@ -121,7 +124,15 @@ export async function POST({ request }) {
           )
             throw Error();
           await stop(id);
-          await save(id, { values });
+          if ('auth' in a.config && a.config.auth === 'oauth') {
+            const client = oauthClient.optional().parse(body.client);
+            const prior = client ? undefined : await vault(id);
+            await save(id, {
+              values,
+              client: client ?? prior?.client,
+              preregistered: !!client || prior?.preregistered
+            });
+          } else await save(id, { values });
           await db.query(
             "update mcp_connections set status='needs_auth',updated_at=now() where id=$1",
             [id]
@@ -133,8 +144,10 @@ export async function POST({ request }) {
       try {
         await run(id);
       } catch (e) {
-        if (e instanceof SignIn && e.link)
+        if (e instanceof SignIn && e.link) {
+          ok = true;
           return json({ id, link: e.link }, { headers: { 'cache-control': 'no-store' } });
+        }
         failure = 502;
         if (operation === 'create')
           await serial(id, async () => {

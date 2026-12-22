@@ -1,3 +1,4 @@
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -9,8 +10,8 @@ import { record } from '../diagnostics.ts';
 import { classify } from './catalog.ts';
 import { vault, environment, accounts, type Vault } from './store.ts';
 import { checkedFetch } from '../ai/connection-request.ts';
-import { oauth, SignIn, cancelAuth } from './oauth.ts';
-import type { Account } from '../../connections.ts';
+import { oauth, SignIn, cancelAuth, pendingLink } from './oauth.ts';
+import { sensitiveEnv, type Account } from '../../connections.ts';
 
 const clients = new Map<string, { client: Client; timer?: NodeJS.Timeout }>();
 const queues = new Map<string, Promise<void>>();
@@ -29,6 +30,9 @@ export async function serial<T>(id: string, work: () => Promise<T>) {
 }
 export async function stop(id: string) {
   cancelAuth(id);
+  await closeClient(id);
+}
+async function closeClient(id: string) {
   const live = clients.get(id);
   clients.delete(id);
   clearTimeout(live?.timer);
@@ -52,11 +56,12 @@ async function connect(
     const client = new Client({ name: 'Uuli', version: '1' });
     clients.set(a.id, { client });
     try {
-      await client.connect(transport, { timeout: 20000 });
+      const firstInstall = 'command' in c && sync && !a.last_synced_at;
+      await client.connect(transport, { timeout: firstInstall ? 300000 : 20000 });
       return client;
     } catch (e) {
       await transport.close().catch(() => {});
-      await stop(a.id);
+      await closeClient(a.id);
       throw e;
     }
   };
@@ -73,6 +78,30 @@ async function connect(
     return start(transport);
   }
   const url = new URL(c.url);
+  // The outer row covers the MCP host. SDK discovery and token requests can go elsewhere.
+  const serviceFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const host = new URL(request.url).hostname;
+    if (host === url.hostname) return checkedFetch(request);
+    const gate = await openGate('service-request');
+    const result = await recorded(
+      {
+        gate,
+        to: 'web:' + host,
+        bytes: request.body ? (await request.clone().arrayBuffer()).byteLength : 0,
+        pieces: 1,
+        tools: false,
+        model: null,
+        profile: null
+      },
+      async () => {
+        const response = await checkedFetch(request);
+        return { ok: response.ok, tokens: null, response };
+      }
+    );
+    if (!result.ledgerId) throw Error();
+    return result.out.response;
+  };
   const headers =
     c.auth === 'bearer'
       ? { Authorization: 'Bearer ' + data.values.token }
@@ -80,8 +109,8 @@ async function connect(
         ? data.values
         : {};
   const authProvider =
-    c.auth === 'oauth' ? await oauth(a.id, c.url, data, sync, callback) : undefined;
-  const opts = { requestInit: { headers }, authProvider, fetch: checkedFetch };
+    c.auth === 'oauth' ? await oauth(a.id, c.url, data, sync, callback, serviceFetch) : undefined;
+  const opts = { requestInit: { headers }, authProvider, fetch: serviceFetch };
   try {
     return await start(new StreamableHTTPClientTransport(url, opts));
   } catch (error) {
@@ -91,7 +120,7 @@ async function connect(
         ...opts,
         eventSourceInit: {
           fetch: (input, init) =>
-            checkedFetch(input, {
+            serviceFetch(input, {
               ...init,
               headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers }
             })
@@ -102,11 +131,20 @@ async function connect(
 }
 function scrub<T>(value: T, data: Vault, config: Account['config']): T {
   const secrets = [
-    ...('command' in config
-      ? (config.secretEnvKeys ?? []).map((k) => data.values[k])
-      : Object.values(data.values)),
+    ...Object.entries(data.values)
+      .filter(
+        ([k, v]) => 'url' in config || config.secretEnvKeys?.includes(k) || sensitiveEnv(k, v)
+      )
+      .flatMap(([, v]) => {
+        const credential =
+          'auth' in config && config.auth === 'headers'
+            ? /^\s*(?:Bearer|Basic|Token)\s+(\S+)\s*$/i.exec(v)?.[1]
+            : undefined;
+        return credential ? [v, credential] : [v];
+      }),
     data.tokens?.access_token,
     data.tokens?.refresh_token,
+    data.client?.client_id,
     data.client?.client_secret
   ]
     .filter((s): s is string => !!s && s.length >= 6)
@@ -138,6 +176,7 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
     const db = (await memory()).db;
     const start = Date.now();
     let ok = false;
+    let connected = false;
     try {
       if (!call) await stop(id);
       clearTimeout(clients.get(id)?.timer);
@@ -157,6 +196,7 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
           call?.signal.throwIfAborted();
           if (data.expires && data.expires < Date.now() + 60000) await stop(id);
           const client = clients.get(id)?.client ?? (await connect(a, data, !call, callback));
+          connected = true;
           if (call) {
             call.signal.throwIfAborted();
             if (!(await call.allowed())) throw new Denied();
@@ -169,7 +209,13 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
             return {
               ok: !result.isError,
               tokens: null,
-              value: scrub(result.content ?? result.structuredContent ?? [], data, a.config)
+              value: scrub(
+                Array.isArray(result.content) && result.content.length
+                  ? result.content
+                  : (result.structuredContent ?? []),
+                data,
+                a.config
+              )
             };
           }
           const tools = [];
@@ -212,11 +258,14 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
         await stop(id);
         throw e;
       }
-      if (!(e instanceof SignIn && e.link)) await stop(id);
+      if (e instanceof UnauthorizedError) e = new SignIn(pendingLink(id));
+      if (e instanceof SignIn && e.link && !call && !callback) await closeClient(id);
+      else await stop(id);
       const auth =
         e instanceof SignIn || [401, 403].includes(Number((e as { code?: number })?.code));
-      if (call && !auth) throw new ToolFailure();
-      if (!call?.signal.aborted)
+      if (call && connected && !auth) throw new ToolFailure();
+      // A transient connection failure during a call can be retried with the cached catalog.
+      if ((!call || auth) && !call?.signal.aborted)
         await db.query(
           'update mcp_connections set status=$2,last_error=$3,updated_at=now() where id=$1',
           [id, auth ? 'needs_auth' : 'error', 'Reconnect in Agents > Connections']
@@ -224,11 +273,13 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
       if (e instanceof SignIn) throw e;
       throw Error('Reconnect in Agents > Connections');
     } finally {
-      record('connection.action', {
-        operation: call ? 'call' : callback ? 'auth' : 'sync',
-        ok,
-        ms: Date.now() - start
-      });
+      // The account route records its own create, sync or sign-in request.
+      if (call || callback)
+        record('connection.action', {
+          operation: call ? 'call' : 'auth',
+          ok,
+          ms: Date.now() - start
+        });
     }
   });
 }
