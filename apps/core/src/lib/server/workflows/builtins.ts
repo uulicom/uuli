@@ -1,5 +1,12 @@
 import type { AgentDefinition, SpecialistTarget, StageRole } from '@uuli/contract';
 
+const names: Record<string, string> = {
+  pm: 'Mira',
+  architect: 'Leo',
+  builder: 'Byte',
+  reviewer: 'Scout'
+};
+
 const starters: [string, string, StageRole, string][] = [
   [
     'pm',
@@ -33,11 +40,11 @@ export function starterAgents(targets: SpecialistTarget[], now: string): AgentDe
   return starters.map(([slug, name, role, instructions]) => ({
     id: 'builtin-' + slug,
     slug,
-    name,
+    name: names[slug],
     role,
     instructions,
-    summary: instructions,
-    icon: 'layers',
+    summary: name,
+    icon: 'portrait:' + slug,
     scope: 'global',
     builtin: true,
     createdAt: now,

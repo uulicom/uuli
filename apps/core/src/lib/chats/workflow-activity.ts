@@ -1,0 +1,146 @@
+import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
+import type { PullStatus } from './pull-status.ts';
+import { reviewLabel } from './workflow-ui.ts';
+
+export type ReviewSection = 'usage' | 'changes' | 'save' | 'diff';
+export type Review = (t: Ticket, event: MouseEvent, section?: ReviewSection) => void;
+export type Ticket = {
+  source?: string;
+  reset?: number;
+  built: boolean;
+  task: string;
+  version: number;
+  stage: string;
+  chain: string[];
+  idx: number;
+  managed: boolean;
+  runstate: string;
+  goal: string;
+  summary?: string;
+  alert: boolean;
+  private: boolean;
+  id: string;
+  title: string;
+  child: string;
+  parent: string;
+  cli: string;
+  agent?: string;
+  specialist?: string;
+  model?: string;
+  effort?: string;
+  status: string;
+  tokens: string;
+  started: string;
+  updated?: string;
+  finished?: string;
+  branch?: string;
+};
+export type Details = {
+  profiles: { id: string; label: string }[];
+  pull?: PullStatus;
+  linked: boolean;
+  availableChild?: string;
+  previews: { name: string; url: string }[];
+  stages: import('@uuli/contract').StageDefinition[];
+  folder?: string;
+  version: number;
+  receipt?: HandoffReceipt;
+  steps: {
+    task?: string;
+    stage: string;
+    child?: string;
+    started?: string;
+    finished?: string;
+    status?: string;
+    summary?: string;
+    files?: number;
+    specialist?: string;
+    agent: string;
+    attempt: number;
+    tokens: number;
+    ms: number;
+    checks?: HandoffReceipt['checks'];
+    findings?: HandoffFinding[];
+  }[];
+  events: {
+    kind: string;
+    payload: {
+      quote?: string;
+      criteriaMet?: string[];
+      builds?: string[];
+      agreed?: HandoffFinding[];
+      single?: HandoffFinding[];
+      suggestions?: HandoffFinding[];
+    };
+  }[];
+};
+export const statusLabel = (s: string) =>
+  (
+    ({
+      needs_user: 'Needs your input',
+      waiting_gate: 'Ready for review',
+      paused_quota: 'Waiting for quota',
+      waiting_alignment: 'Plan ready',
+      waiting_user: 'Needs your input',
+      waiting_orchestrator: 'Checking the approved spec',
+      aligning: 'Preparing a proposal',
+      interrupted: 'Interrupted',
+      queued: 'Queued',
+      running: 'Running',
+      cancelled: 'Cancelled',
+      failed: 'Failed',
+      completed: 'Complete'
+    }) as Record<string, string>
+  )[s] ?? s.replaceAll('_', ' ');
+export const ticketState = (t: Ticket) =>
+  (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running' ? t.runstate : t.status;
+
+export function activityGroups(runs: Ticket[], pending: ReadonlySet<string>) {
+  const groups: Record<'waiting' | 'running' | 'completed' | 'stopped', Ticket[]> = {
+    waiting: [],
+    running: [],
+    completed: [],
+    stopped: []
+  };
+  for (const t of runs) {
+    const status = ticketState(t);
+    if (pending.has(t.child) || status === 'waiting_user') groups.waiting.push(t);
+    else if (t.runstate === 'completed') groups.completed.push(t);
+    else if (['cancelled', 'failed'].includes(status)) groups.stopped.push(t);
+    else if (
+      ['running', 'queued', 'aligning', 'waiting_orchestrator'].includes(status) ||
+      (status === 'completed' && t.runstate === 'running')
+    )
+      groups.running.push(t);
+    else groups.waiting.push(t);
+  }
+  return groups;
+}
+
+// Only an in-flight question belongs in the worker chat. A settled task can still
+// say waiting_user, but the workflow needs a guidance decision before it resumes.
+export function needsChat(t: Ticket, pending: ReadonlySet<string>) {
+  return pending.has(t.child) || (t.status === 'waiting_user' && t.runstate === 'running');
+}
+
+export function actionLabel(t: Ticket, pending: ReadonlySet<string>) {
+  if (t.private) return 'Open chat';
+  if (needsChat(t, pending)) return 'Review in chat';
+  if (t.runstate === 'waiting_alignment') return 'Review plan';
+  if (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1) return 'Review task';
+  return reviewLabel(t.runstate);
+}
+
+export function workerFace(
+  agents: import('@uuli/contract').AgentDefinition[],
+  id?: string,
+  name?: string
+) {
+  return (
+    agents.find((a) => a.id === id) ?? {
+      id: id ?? '',
+      name: name || id?.replace('builtin-', '') || 'Agent',
+      icon: ''
+    }
+  );
+}

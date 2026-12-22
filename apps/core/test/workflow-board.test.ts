@@ -127,7 +127,16 @@ test('five independent starts, folder notes, private titles and exact workflow u
       rows.reduce((n, r) => n + r.tokens, 0),
       45
     );
+  await mem.db.query('update workflow_tasks set receipt=$1 where id=$2', [
+    JSON.stringify({ summary: 'Ready to review', changedFiles: [{ path: 'fruit.ts' }] }),
+    task.id
+  ]);
   const details = await board('details=' + task.id);
+  assert.equal(details.steps[0].task, task.id);
+  assert.equal(details.steps[0].summary, 'Ready to review');
+  assert.equal(details.steps[0].files, 1);
+  assert.ok(details.steps[0].started);
+  assert.ok(!JSON.stringify(details.steps).includes('Use pears'));
   assert.equal(details.steps[0].tokens, 30);
   assert.equal(details.steps[1].stage, 'Orchestrator');
   assert.equal(

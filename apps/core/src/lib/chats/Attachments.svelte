@@ -17,6 +17,7 @@
     onremove,
     children,
     actions,
+    toolbar = false,
     disabled = false
   }: {
     composer: ReturnType<typeof unfinished>;
@@ -24,6 +25,7 @@
     onremove?: () => void;
     children: Snippet;
     actions: Snippet;
+    toolbar?: boolean;
     disabled?: boolean;
   } = $props();
   let row = $state<HTMLUListElement>();
@@ -278,7 +280,9 @@
   {#if problem}<p role="status" class="text-small text-status-danger-label">{problem}</p>{/if}
   {@render children()}
 </div>
-<div class="flex shrink-0 flex-col items-center justify-end gap-0.5">
+<div
+  class="flex shrink-0 items-center {toolbar ? 'gap-2 flex-wrap' : 'flex-col justify-end gap-0.5'}"
+>
   <input
     hidden
     multiple

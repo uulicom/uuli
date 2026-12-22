@@ -1,0 +1,144 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { useThrowawayHome } from './home.ts';
+useThrowawayHome('team-plan', { scan: true, closeMemory: true });
+const { memory } = await import('@uuli/memory');
+const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
+const { agentBrief } = await import('../src/lib/server/workflows/agent-chat.ts');
+const { launchHandoff, launchRevision, starters } =
+  await import('../src/lib/server/workflows/library.ts');
+const { agentChoice, agentsLink, participants } = await import('../src/lib/chats/team.ts');
+const mem = await memory();
+const agents = starterAgents(
+  [
+    { profileId: 'a', cli: 'codex', mode: 'plan' },
+    { profileId: 'b', cli: 'claude', mode: 'plan' }
+  ],
+  'now'
+);
+const { db } = mem;
+const notes = { 'builtin-pm': 'Only for this project' };
+await mem.setSetting('access', {
+  agent: { cli: 'codex' },
+  liveReads: true,
+  liveWrites: true,
+  aiReadsText: true,
+  folders: [],
+  sources: {}
+});
+await db.exec(
+  "insert into chat_folders(id,name) values ('a','Alpha'),('b','Beta'); insert into chats(id,folder_id,title,context) values ('my-chat','a','A','agent:builtin-pm')"
+);
+await mem.setSetting('folder-defaults:a', { project: '~/A', agentNotes: notes });
+const input = {
+  parent: 'my-chat',
+  folder: 'a',
+  project: '~/A',
+  title: 'Saved searches',
+  revision: launchRevision([], agents, notes),
+  tasks: [
+    { agentId: 'builtin-builder', goal: 'Build a star' },
+    { agentId: 'builtin-reviewer', goal: 'Check the star' }
+  ]
+};
+test('an agent carries only the current chat’s role and current folder notes', async () => {
+  const get = () => agentBrief('my-chat', 'agent:builtin-pm', 'codex');
+  assert.match((await get())!, /Mira[\s\S]+Only for this project/);
+  assert.equal(await agentBrief('my-chat', 'agent:builtin-reviewer', 'codex'), undefined);
+  await db.exec("update chats set folder_id='b' where id='my-chat'");
+  assert.doesNotMatch((await get())!, /Only for this project/);
+  await assert.rejects(launchHandoff(input, agents, ['a', 'b']));
+  await db.exec("update chats set folder_id='a' where id='my-chat'");
+});
+test('stale plans, disconnected profiles, private chats and missing agents never enqueue', async () => {
+  const launch = (changes = {}) => launchHandoff({ ...input, ...changes }, agents, ['a', 'b']);
+  await assert.rejects(launch({ revision: 'outdated' }));
+  await assert.rejects(launch({ project: '~/B' }));
+  await assert.rejects(launch({ tasks: [{ agentId: 'unavailable', goal: 'test' }] }));
+  await assert.rejects(launchHandoff(input, agents, ['a']));
+  await db.exec("update chats set title_private=true where id='my-chat'");
+  await assert.rejects(launch());
+  await db.exec("update chats set title_private=null where id='my-chat'");
+  assert.equal((await db.query('select * from workflow_runs')).rows.length, 0);
+});
+test('a reviewed handoff preserves chat and provider order without saving a template or enabling Auto', async () => {
+  const batch = await launchHandoff({ ...input, controls: [{ mode: 'auto' }] }, agents, ['a', 'b']);
+  const [run] = (
+    await db.query<{
+      parent_chat_id: string;
+      workflow_id: string | null;
+      stages: import('../src/lib/server/workflows/engine.ts').Step[];
+    }>('select * from workflow_runs where batch_id=$1', [batch])
+  ).rows;
+  assert.equal(run.parent_chat_id, 'my-chat');
+  assert.equal(run.workflow_id, null);
+  assert.deepEqual(
+    run.stages.map((s) => [
+      s.workspace.mode,
+      s.workers[0].target.profileId,
+      s.workers[0].target.mode,
+      s.gate
+    ]),
+    [
+      ['new_worktree', 'a', 'ask', 'auto'],
+      ['shared_worktree', 'b', 'plan', 'pause']
+    ]
+  );
+  assert.equal(
+    (await db.query("select * from workflow_tasks where status='queued'")).rows.length,
+    1
+  );
+});
+test('starter shortcuts and chat providers remain explicit', () => {
+  assert.deepEqual(
+    participants(starters()[0], agents).map((a) => a.name),
+    ['Mira', 'Byte', 'Scout']
+  );
+  assert.equal(
+    agentChoice(agents[2], {
+      id: 'a',
+      cli: 'codex'
+    } as import('../src/lib/chats/models.ts').ChatProfile).mode,
+    'ask'
+  );
+  assert.equal(agentsLink('a', 'workflows', 'x'), '/agents?folder=a&tab=workflows&workflow=x');
+});
+test('previously run starters explain the first decision without renaming a personal workflow', async () => {
+  const { library } = await import('../src/lib/server/workflows/library.ts');
+  for (const flow of starters().slice(0, 2)) {
+    await db.query(
+      "insert into workflows(id,name,slug,scope,builtin,stages) values($1,$2,$3,'global',true,$4)",
+      [
+        flow.id,
+        flow.slug === 'ship' ? 'My release plan' : 'Product to Ship',
+        flow.slug,
+        JSON.stringify(flow.stages)
+      ]
+    );
+  }
+  const flows = await library(db);
+  assert.equal(flows[0].name, 'Build from an idea');
+  assert.equal(flows[1].name, 'My release plan');
+  assert.equal(starters()[1].name, 'Build from a spec');
+  assert.deepEqual(
+    flows.slice(0, 2).map((f) => f.stages[0].role),
+    ['pm', 'plan']
+  );
+});
+test('the chat gate carries a selected agent on follow-ups without exposing avatar data or another agent', async () => {
+  const { chatPrompt } = await import('../src/lib/server/ask.ts');
+  const ask = { chat: 'my-chat', question: 'Can we simplify it?', context: 'agent:builtin-pm' };
+  const prompt = await chatPrompt({
+    ...ask,
+    history: [
+      { role: 'you', text: 'Plan the star.' },
+      { role: 'uuli', text: 'Start with a button.' }
+    ]
+  });
+  assert.match(prompt.text, /Mira[\s\S]+Only for this project/);
+  assert.doesNotMatch(prompt.text, /portrait:|Scout/);
+  assert.doesNotMatch(
+    (await chatPrompt({ ...ask, context: undefined })).text,
+    /Only for this project/
+  );
+});

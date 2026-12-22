@@ -186,3 +186,22 @@ export async function chatTarget(chat: string) {
   };
 }
 export type ChatTarget = Awaited<ReturnType<typeof chatTarget>>;
+
+// Agent setup uses an explicit connected profile without creating a chat or changing defaults.
+export async function agentProfile(profileId: string): Promise<AgentChoice> {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !access?.agent ||
+    access.aiReadsText === false ||
+    (access.privateMode && !isLocalProvider(access.agent.cli))
+  )
+    error(403, 'Check your AI privacy settings.');
+  const agent = (await profiles(access.agent)).find((p) => p.id === profileId)?.agent;
+  if (
+    !agent ||
+    (access.privateMode && !isLocalProvider(agent.cli)) ||
+    providerHealth(agent)?.issue === 'sign-in'
+  )
+    error(409, 'Choose a connected profile.');
+  return agent;
+}

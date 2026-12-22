@@ -4,8 +4,7 @@
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
-  import { pullLabels, type PullStatus } from './pull-status.ts';
+  import { pullLabels } from './pull-status.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { chats } from './store.svelte.ts';
   import { reviewsIn } from './hud.ts';
@@ -14,42 +13,37 @@
   import { get, send } from '#lib/api.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
 
-  let { folder = '', parent = '' }: { folder?: string; parent?: string } = $props();
-  type Ticket = {
-    source?: string;
-    reset?: number;
-    built: boolean;
-    task: string;
-    version: number;
-    stage: string;
-    chain: string[];
-    idx: number;
-    managed: boolean;
-    runstate: string;
-    goal: string;
-    summary?: string;
-    alert: boolean;
-    private: boolean;
-    id: string;
-    title: string;
-    child: string;
-    parent: string;
-    cli: string;
-    agent?: string;
-    specialist?: string;
-    model?: string;
-    effort?: string;
-    status: string;
-    tokens: string;
-    started: string;
-    finished?: string;
-    branch?: string;
-  };
+  import { agentsLink, type TeamLibrary } from './team.ts';
+  import {
+    activityGroups,
+    needsChat,
+    ticketState,
+    statusLabel,
+    type ReviewSection,
+    type Ticket,
+    type Details
+  } from './workflow-activity.ts';
+  import TeamActivity from './TeamActivity.svelte';
+  import TeamRun from './TeamRun.svelte';
+
+  let {
+    folder = '',
+    parent = '',
+    library,
+    startTask,
+    onWaiting
+  }: {
+    folder?: string;
+    parent?: string;
+    library?: TeamLibrary;
+    startTask?: () => void;
+    onWaiting?: (count: number) => void;
+  } = $props();
   let tickets = $state<Ticket[]>([]);
   let loading = $state(true);
   let fault = $state(false);
   let now = $state(Date.now());
-  let view = $state('Board');
+  let view = $state('List');
   let filter = $state('All');
   const options = (values: string[]) => values.map((id) => ({ id, label: id }));
   let selected = $state<Ticket>();
@@ -117,37 +111,6 @@
         new Set(briefs).size !== briefs.length)
   );
   let switchProfile = $state('');
-  type Details = {
-    profiles: { id: string; label: string }[];
-    pull?: PullStatus;
-    linked: boolean;
-    availableChild?: string;
-    previews: { name: string; url: string }[];
-    stages: import('@uuli/contract').StageDefinition[];
-    folder?: string;
-    version: number;
-    receipt?: HandoffReceipt;
-    steps: {
-      stage: string;
-      agent: string;
-      attempt: number;
-      tokens: number;
-      ms: number;
-      checks?: HandoffReceipt['checks'];
-      findings?: HandoffFinding[];
-    }[];
-    events: {
-      kind: string;
-      payload: {
-        quote?: string;
-        criteriaMet?: string[];
-        builds?: string[];
-        agreed?: HandoffFinding[];
-        single?: HandoffFinding[];
-        suggestions?: HandoffFinding[];
-      };
-    }[];
-  };
   let details = $state<Details>();
   let patch = $state('');
   let request = 0;
@@ -184,7 +147,7 @@
     else boardHeading?.focus();
     trigger = undefined;
   }
-  async function open(t: Ticket, event: MouseEvent) {
+  async function open(t: Ticket, event: MouseEvent, section?: ReviewSection) {
     if (busy) return;
     trigger = event.currentTarget as HTMLElement;
     changes = '';
@@ -217,8 +180,18 @@
           .at(-1)
           ?.payload.builds?.join('\n') ?? '';
       if (t.runstate === 'waiting_alignment') content = data.receipt?.summary ?? '';
+      if (section) {
+        await tick();
+        if (token !== request) return;
+        const target = dialog.querySelector<HTMLDetailsElement>('[data-section="' + section + '"]');
+        if (target) {
+          target.open = true;
+          (target.querySelector('textarea') ?? target.querySelector('summary'))?.focus();
+          target.scrollIntoView({ block: 'nearest' });
+        }
+      }
     } catch {
-      if (token === request) issue = 'Review this run in its chat.';
+      if (token === request) issue = 'Review this task in its chat.';
     }
   }
   async function diff(path: string) {
@@ -268,30 +241,12 @@
       busy = false;
     }
   }
-  const statusLabel = (s: string) =>
-    (
-      ({
-        needs_user: 'Needs your input',
-        waiting_gate: 'Ready for review',
-        paused_quota: 'Waiting for quota',
-        waiting_alignment: 'Ready to align',
-        waiting_user: 'Needs your input',
-        waiting_orchestrator: 'Checking the approved spec',
-        aligning: 'Preparing a proposal',
-        interrupted: 'Interrupted',
-        queued: 'Queued',
-        running: 'Running',
-        completed: 'Complete'
-      }) as Record<string, string>
-    )[s] ?? s.replaceAll('_', ' ');
-  const ticketState = (t: Ticket) =>
-    (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running'
-      ? t.runstate
-      : t.status;
   const ready = (t: Ticket) =>
     t.runstate === 'completed' || (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1);
   const pending = $derived.by(() => {
-    const children = new Set(permits.asks.map((ask) => ask.chat).filter(Boolean));
+    const children = new Set(
+      permits.asks.map((ask) => ask.chat).filter((chat): chat is string => !!chat)
+    );
     for (const { child } of tickets) {
       if (
         chats.active[child]?.review ||
@@ -323,8 +278,8 @@
         !prev ||
         (prev.private && !t.private) ||
         (!t.private &&
-          !pending.has(prev.child) &&
-          (pending.has(t.child) || (prev.status === 'completed' && t.status !== 'completed')))
+          !needsChat(prev, pending) &&
+          (needsChat(t, pending) || (prev.status === 'completed' && t.status !== 'completed')))
       )
         unique.set(t.id, t);
     }
@@ -370,7 +325,14 @@
     if (!added) toast('The composer was left unchanged. No request was added.');
   }
 
-  const waiting = $derived(runs.filter((t) => lane(t) === 'Needs me').length);
+  const groups = $derived(activityGroups(runs, pending));
+  const waiting = $derived(groups.waiting.length);
+  $effect(() => {
+    if (!loading && !fault) onWaiting?.(waiting);
+  });
+  const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
+  const current = $derived(runs.find((t) => t.id === runId));
+  const activity = $derived(agentsLink(folder, 'activity'));
   const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
   $effect(() => {
     const path = '/api/agents?' + new URLSearchParams({ folder, ...(parent ? { parent } : {}) });
@@ -519,6 +481,12 @@
         >
           Open worker
         </a>{/if}
+      {#if !t.private && !page.url.pathname.startsWith('/pill')}<a
+          class="text-content-link"
+          href={activity + '&run=' + encodeURIComponent(t.id)}
+        >
+          Watch team
+        </a>{/if}
       {#if !parent}<a class="text-content-link" href={'/chats/' + t.parent}>Parent chat</a>{/if}
     </div>
   </article>
@@ -528,10 +496,56 @@
 {#if fault}<p role="alert">
     Couldn’t refresh the pipeline. The last update may be out of date.
   </p>{/if}
-{#if tickets.length}
-  <section class="grid min-w-0 gap-3 py-3 wrap-anywhere" aria-label="Mission Control">
+{#if runId}
+  {#if current && !current.private}
+    {#key current.id}
+      <TeamRun
+        ticket={current}
+        peers={tickets.filter((t) => t.id === current.id)}
+        {pending}
+        {activity}
+        {now}
+        {busy}
+        {stop}
+        {open}
+        {library}
+      />
+    {/key}
+  {:else}
+    <div class="p-6">
+      <a class="text-content-link" href={activity}>Back to Activity</a>
+      <p class="mt-4 text-content-secondary">
+        {loading
+          ? 'Loading task…'
+          : current?.private
+            ? 'Open the private chat to see this task.'
+            : 'This task isn’t available here.'}
+      </p>
+    </div>
+  {/if}
+{:else if !parent && view === 'List'}
+  <TeamActivity
+    {groups}
+    {pending}
+    {library}
+    {startTask}
+    {now}
+    {activity}
+    {open}
+    {loading}
+    {fault}
+    board={() => {
+      filter = 'All';
+      view = 'Board';
+    }}
+  />
+{:else if tickets.length}
+  <section
+    class="grid min-w-0 gap-3 py-3 wrap-anywhere {parent ? '' : 'p-6'}"
+    aria-label="Mission Control"
+  >
     <p tabindex="-1" bind:this={boardHeading} class="text-small tabular-nums">
-      {#if parent}<a href="/agents" class="text-content-link">Mission Control</a> ·
+      {#if parent}<a href={activity} class="text-content-link">Activity</a> ·
       {/if}{runs.length}
       {runs.length === 1 ? 'run' : 'runs'} · {waiting} awaiting input · {runs.filter(
         (t) => lane(t) === 'Running'
@@ -544,7 +558,7 @@
           options={options(['Needs me', 'Running', 'Ready', 'All'])}
           bind:value={filter}
         />
-        <Segmented label="Layout" options={options(['Board', 'Flow'])} bind:value={view} />
+        <Segmented label="Layout" options={options(['List', 'Board', 'Flow'])} bind:value={view} />
       </div>
     {/if}
     {#if !shown.length}<p class="text-small text-content-secondary">
@@ -590,7 +604,7 @@
           {selected.stage} · {statusLabel(s)}
         </p>
         <h2
-          class="font-display text-heading line-clamp-2"
+          class="font-display text-heading font-semibold line-clamp-2"
           tabindex="-1"
           id={titleId}
           bind:this={focusTitle}
@@ -624,19 +638,13 @@
             {#if refining}
               <label class="grid gap-2">
                 What should change?
-                <textarea
-                  class="bg-surface-inset rounded-8 p-3"
-                  rows="3"
-                  bind:this={feedback}
-                  bind:value={guidance}></textarea>
+                <textarea class="field p-3" rows="3" bind:this={feedback} bind:value={guidance}
+                ></textarea>
               </label>
             {/if}
             <label class="grid gap-2">
               Edit spec
-              <textarea
-                class="bg-surface-inset rounded-8 p-3 copyable"
-                rows="8"
-                bind:value={content}></textarea>
+              <textarea class="field p-3 copyable" rows="8" bind:value={content}></textarea>
             </label>
             {#if !refining && details.stages[selected.idx]?.gate === 'auto' && details.stages[selected.idx + 1]?.role === 'build' && details.stages[selected.idx + 1]?.workspace.mode === 'new_worktree'}
               <label class="flex gap-2">
@@ -650,8 +658,7 @@
               {#if split}
                 <label class="grid gap-2">
                   Review 2 to 16 tasks, one per line. Each gets a worktree, review and sign-off.
-                  <textarea class="bg-surface-inset rounded-8 p-3" rows="5" bind:value={buildText}
-                  ></textarea>
+                  <textarea class="field p-3" rows="5" bind:value={buildText}></textarea>
                 </label>
               {/if}
             {/if}
@@ -661,7 +668,7 @@
             </p>
             {#if s === 'needs_user'}
               <textarea
-                class="bg-surface-inset w-full p-3 rounded-8"
+                class="field w-full p-3"
                 aria-label="Guidance"
                 placeholder="Your guidance"
                 bind:value={content}></textarea>
@@ -674,13 +681,13 @@
             </details>
           {/each}
           {#if selected.built && (s === 'waiting_gate' || s === 'needs_user')}
-            <details>
+            <details data-section="changes">
               <summary class="cursor-pointer">Request changes</summary>
               <textarea
                 aria-label="Changes for Builder"
                 bind:value={changes}
                 rows="3"
-                class="bg-surface-inset rounded-8 w-full p-2"></textarea>
+                class="field my-2 w-full p-2"></textarea>
               <Button
                 disabled={!changes.trim() || busy}
                 variant="secondary"
@@ -703,7 +710,7 @@
             {/each}
           {/each}
           {#if details.receipt?.changedFiles?.length}
-            <details>
+            <details data-section="diff">
               <summary class="cursor-pointer">
                 Review diff · {details.receipt.changedFiles.length}
                 {details.receipt.changedFiles.length === 1 ? 'file' : 'files'}
@@ -816,7 +823,7 @@
             </a>
           {/if}
           {@const total = details.steps.reduce((sum, x) => sum + x.tokens, 0)}
-          <details>
+          <details data-section="usage">
             <summary class="cursor-pointer">
               Checks and usage · {total.toLocaleString()} tokens
             </summary>
@@ -846,8 +853,8 @@
               {/each}
             </div>
           </details>
-          <details class="mt-3">
-            <summary class="cursor-pointer">Save as Workflow...</summary>
+          <details data-section="save" class="mt-3">
+            <summary class="cursor-pointer">Save as workflow</summary>
             {#if saved}<p role="status">Workflow saved.</p>{:else}
               <p>
                 Review the reusable goals and briefs. Ticket details in a brief will be saved too.
@@ -859,7 +866,7 @@
                 </p>
               {/each}
               <input
-                class="bg-surface-inset rounded-8 p-2"
+                class="field my-2 p-2"
                 aria-label="Workflow name"
                 placeholder="Workflow name"
                 bind:value={saveName}
@@ -913,7 +920,7 @@
               </Button>{/if}
           {:else if s === 'waiting_gate'}
             <Button {busy} onclick={() => decide('advance')}>
-              {selected.idx === selected.chain.length - 1 ? 'Finish run' : 'Approve and continue'}
+              {selected.idx === selected.chain.length - 1 ? 'Finish task' : 'Approve and continue'}
             </Button>
           {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
             <Button {busy} onclick={() => decide('resume')}>

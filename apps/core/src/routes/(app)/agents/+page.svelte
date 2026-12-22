@@ -1,359 +1,181 @@
 <script lang="ts">
-  import Dropdown from '#lib/ui/Dropdown.svelte';
-  import { folders } from '#lib/chats/folders.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { get, send } from '#lib/api.ts';
-  import Page from '#lib/ui/Page.svelte';
-  import Button from '#lib/ui/Button.svelte';
-  import Segmented from '#lib/ui/Segmented.svelte';
-  import BatchLauncher from '#lib/chats/BatchLauncher.svelte';
-  import WorkflowEditor from '#lib/chats/WorkflowEditor.svelte';
+  import { folders } from '#lib/chats/folders.svelte.ts';
+  import { agentsLink, type TeamLibrary } from '#lib/chats/team.ts';
+  import MyAgents from '#lib/chats/MyAgents.svelte';
+  import WorkflowLibrary from '#lib/chats/WorkflowLibrary.svelte';
   import MissionControl from '#lib/chats/MissionControl.svelte';
-  import type { AgentDefinition, WorkflowDefinition } from '@uuli/contract';
-  import type { ChatProfile } from '#lib/chats/models.ts';
-
-  let editing = $state(false);
-  let updating = $state(false);
-  let launching = $state(false);
-  let template = $state<WorkflowDefinition>();
-  let revision = $state(0);
-  type Library = {
-    project?: string;
-    maxWorkers: number;
-    agents: AgentDefinition[];
-    profiles: ChatProfile[];
-    workflows: WorkflowDefinition[];
-  };
-  let library = $state<Library>();
-  let tab = $state('Pipelines');
-  const options = ['Pipelines', 'Agents', 'Workflows'].map((id) => ({ id, label: id }));
-  const folder = $derived(page.url.searchParams.get('folder') || '');
-  let creating = $state(false);
-  let current = $state<AgentDefinition>();
-  let limit = $state(3);
-  let mode = $state('plan');
-  function openAgent(agent?: AgentDefinition, copy = false) {
-    current = copy ? undefined : agent;
-    name = agent ? agent.name + (copy ? ' copy' : '') : '';
-    instructions = agent?.instructions ?? '';
-    profileId = agent?.target.profileId ?? library?.profiles[0]?.id ?? '';
-    model = agent?.target.model ?? '';
-    effort = agent?.target.effort ?? '';
-    local = !!agent?.folderId;
-    mode = agent?.target.mode ?? 'plan';
-    creating = true;
-  }
-  let name = $state('');
-  let instructions = $state('');
-  let profileId = $state('');
-  let model = $state('');
-  let effort = $state('');
-  let local = $state(false);
-  let busy = $state(false);
+  import Icon from '#lib/ui/Icon.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  const tabs = [
+    ['team', 'people', 'My agents'],
+    ['workflows', 'flow', 'Workflows'],
+    ['activity', 'activity', 'Activity']
+  ] as const;
+  const params = $derived(page.url.searchParams);
+  const folder = $derived(params.get('folder') || '');
+  const initial = $derived(params.get('workflow') ?? undefined);
+  const tab = $derived(
+    initial !== undefined
+      ? 'workflows'
+      : params.has('run') || params.get('tab') === 'activity'
+        ? 'activity'
+        : params.get('tab') === 'workflows'
+          ? 'workflows'
+          : 'team'
+  );
+  import { workflowReviews, chats } from '#lib/chats/store.svelte.ts';
+  const parents = $derived(new Set(workflowReviews.parents));
+  let active = $state(0);
+  const waiting = $derived(
+    tab === 'activity'
+      ? active
+      : chats.list.filter(
+          (c) => parents.has(c.id) && !c.archived_at && (!folder || folder === c.folder_id)
+        ).length
+  );
+  let library = $state<TeamLibrary>();
   let problem = $state('');
-  const profile = $derived(library?.profiles.find((p) => p.id === profileId));
-  const endpoint = $derived('/api/agents?library&folder=' + encodeURIComponent(folder));
-  $effect(() => {
-    void revision;
-    editing = launching = false;
-    const path = endpoint;
-    const requested = page.url.searchParams.get('workflow');
-    const first = revision === 0;
-    library = undefined;
-    creating = false;
+  let busy = $state(false);
+  let limit = $state(3);
+  let generation = 0;
+  async function refresh() {
+    const request = ++generation;
     problem = '';
-    let stale = false;
-    get<Library>(path)
-      .then((v) => {
-        if (!stale) {
-          library = v;
-          limit = v.maxWorkers;
-          if (requested && first && v.project) {
-            template = v.workflows.find((w) => w.id === requested);
-            launching = !!template;
-          }
-          profileId = v.profiles[0]?.id ?? '';
-        }
-      })
-      .catch(() => {
-        if (!stale) problem = 'Couldn’t load your agents.';
-      });
+    try {
+      const data = await get<TeamLibrary>(
+        '/api/agents?library&folder=' + encodeURIComponent(folder)
+      );
+      if (request !== generation) return;
+      library = data;
+      limit = data.maxWorkers;
+    } catch {
+      if (request === generation) problem = 'Couldn’t load your team.';
+    }
+  }
+  $effect(() => {
+    library = undefined;
+    active = 0;
+    void refresh();
     return () => {
-      stale = true;
+      generation++;
     };
   });
-
   async function save() {
-    if (busy) return;
     busy = true;
     problem = '';
-    const path = endpoint;
+    const next = limit;
     try {
-      await send('/api/agents', 'POST', {
-        name,
-        agentId: current?.id,
-        mode,
-        instructions,
-        profileId,
-        model,
-        effort,
-        folder: local && folder ? folder : null,
-        slug: name
-          .toLowerCase()
-          .trim()
-          .replace(/[^a-z0-9]+/g, '-')
-      });
-      creating = false;
-      name = instructions = '';
-      const result = await get<Library>(path);
-      if (path === endpoint) library = result;
+      await send('/api/agents', 'POST', { action: 'worker-limit', limit: next });
+      if (library) library.maxWorkers = next;
     } catch {
-      problem = 'Check your agent list, name and profile before trying again.';
+      problem = 'Choose a worker limit from 1 to 16.';
     } finally {
       busy = false;
     }
   }
 </script>
 
-<Page
-  title="Agents"
-  width="wide"
-  lede={library
-    ? library.agents.length +
-      (library.agents.length === 1 ? ' agent · ' : ' agents · ') +
-      library.workflows.length +
-      (library.workflows.length === 1 ? ' workflow' : ' workflows')
-    : undefined}
->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <Segmented label="Agents view" {options} bind:value={tab} />
-    <Dropdown
-      label="Pipeline folder"
-      value={folder}
-      options={[
-        { value: '', label: 'All folders' },
-        ...folders.list.map((f) => ({ value: f.id, label: f.name }))
-      ]}
-      onchange={(v) => void goto(v ? '/agents?folder=' + encodeURIComponent(v) : '/agents')}
-    />
-    {#if tab === 'Pipelines' && library?.project && !launching}
-      <Button
-        onclick={() => {
-          template = undefined;
-          launching = true;
-        }}
-      >
-        Launch batch...
-      </Button>
-    {:else if tab === 'Workflows' && !editing}
-      <Button
-        onclick={() => {
-          template = undefined;
-          updating = false;
-          editing = true;
-        }}
-      >
-        New workflow
-      </Button>
-    {/if}
-    {#if tab === 'Agents' && !creating}
-      <Button onclick={() => openAgent()}>New agent</Button>
-    {/if}
-  </div>
-  {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
-  {#if tab === 'Pipelines'}
-    {#if launching && library}
-      <BatchLauncher
-        {library}
-        {folder}
-        initial={template?.id}
-        close={() => (launching = false)}
-        started={() => {
-          launching = false;
-          revision++;
-        }}
-      />
-    {:else if library && !library.project}
-      <p class="text-small text-content-secondary">
-        {folder
-          ? 'Choose a folder with a project to launch a batch.'
-          : 'Select a project folder above to launch a batch.'}
-      </p>
-    {/if}
-    {#if !launching}{#key revision}<MissionControl {folder} />{/key}{/if}
-  {:else if library && tab === 'Agents'}
-    <a class="text-content-link text-small" href="/settings#profiles">Manage provider profiles</a>
-    <details class="py-3 text-small">
-      <summary class="cursor-pointer">
-        Worker limit · {library.maxWorkers} across all folders
-      </summary>
-      <label>
-        Maximum simultaneous workers <input type="number" min="1" max="16" bind:value={limit} />
-      </label>
-      <Button
-        variant="quiet"
-        disabled={busy || limit === library.maxWorkers}
-        onclick={async () => {
-          busy = true;
-          const next = limit;
-          try {
-            await send('/api/agents', 'POST', { action: 'worker-limit', limit: next });
-            if (library) library.maxWorkers = next;
-          } catch {
-            problem = 'Choose a worker limit from 1 to 16.';
-          } finally {
-            busy = false;
-          }
-        }}
-      >
-        Save limit
-      </Button>
-    </details>
-    {#if creating}
-      <div class="card grid gap-3 p-4">
-        <input
-          class="rounded-8 bg-surface-inset p-2"
-          aria-label="Agent name"
-          placeholder="Agent name"
-          bind:value={name}
-        />
-        <textarea
-          class="rounded-8 bg-surface-inset p-2"
-          rows="5"
-          aria-label="Instructions"
-          placeholder="What should this agent do and check?"
-          bind:value={instructions}></textarea>
-        <h3 class="font-semibold">Provider, model and effort</h3>
-        <div class="flex flex-wrap gap-3">
-          <Dropdown
-            label="Profile"
-            value={profileId}
-            onchange={(v) => {
-              profileId = v;
-              model = effort = '';
-            }}
-            options={library.profiles.map((p) => ({ value: p.id, label: p.cli + ' · ' + p.label }))}
-          />
-          <Dropdown
-            label="Model"
-            value={model}
-            onchange={(v) => {
-              model = v;
-              effort = '';
-            }}
-            options={[
-              { value: '', label: 'Default model' },
-              ...(profile?.models ?? []).map((m) => ({ value: m.id, label: m.label ?? m.id }))
-            ]}
-          />
-          <Dropdown
-            label="Effort"
-            bind:value={effort}
-            options={[
-              { value: '', label: 'Default effort' },
-              ...(profile?.models.find((m) => m.id === model)?.efforts ?? []).map((e) => ({
-                value: e,
-                label: e
-              }))
-            ]}
-          />
-        </div>
-        <label>
-          Preferred mode <Dropdown
-            bind:value={mode}
-            label="Preferred mode"
-            options={[
-              { value: 'plan', label: 'Plan' },
-              { value: 'ask', label: 'Ask' },
-              { value: 'auto', label: 'Auto' }
-            ]}
-          />
-        </label>
-        <p class="text-small text-content-secondary">
-          Review permissions before launch. Auto starts at Ask me until you select Auto for a stage.
-        </p>
-        {#if folder && !current}<label>
-            <input type="checkbox" bind:checked={local} /> Only in this folder
-          </label>{/if}
-        <div class="flex flex-wrap gap-2">
-          <Button {busy} disabled={!profile || !name.trim() || !instructions.trim()} onclick={save}>
-            Save agent
-          </Button>
-          <Button variant="quiet" onclick={() => (creating = false)}>Cancel</Button>
-        </div>
-      </div>
-    {/if}
-    {#each library.agents as agent (agent.id)}
-      <article class="border-b border-border-subtle py-4 wrap-anywhere">
-        <h2 class="font-display text-heading">{agent.name}</h2>
-        <p class="text-small text-content-secondary">
-          {agent.target.cli} · {library.profiles.find((p) => p.id === agent.target.profileId)
-            ?.label ?? 'Unavailable'} · {agent.target.model || 'Default model'} · {agent.target
-            .effort || 'Default effort'} · Prefers {agent.target.mode}
-        </p>
-        <details class="text-small">
-          <summary class="cursor-pointer">Instructions</summary>
-          <p class="copyable mt-2 whitespace-pre-wrap wrap-anywhere">{agent.instructions}</p>
-        </details>
-        {#if !creating}
-          <Button variant="quiet" onclick={() => openAgent(agent)}>Edit</Button>
-          <Button variant="quiet" onclick={() => openAgent(agent, true)}>Duplicate</Button>
-        {/if}
-      </article>
-    {:else}
-      <p>Connect an AI profile to use starter agents.</p>
-    {/each}
-  {:else if library}
-    {#if editing}
-      {#key template?.id + String(updating)}<WorkflowEditor
-          {updating}
-          {folder}
-          agents={library.agents}
-          {template}
-          close={() => (editing = false)}
-          done={() => revision++}
-        />{/key}
-    {/if}
-    {#each library.workflows as flow (flow.id)}
-      <h2 class="font-display text-heading">{flow.name} · /{flow.slug}</h2>
-      <p>{flow.stages.map((s) => s.name).join(' → ')}</p>
-      <div class="flex flex-wrap gap-2">
-        {#if library.project}<Button
-            variant="secondary"
-            onclick={() => {
-              template = flow;
-              tab = 'Pipelines';
-              launching = true;
-            }}
-          >
-            Launch batch...
-          </Button>{/if}
-        {#if (flow.folderId ?? '') === folder}
-          <Button
-            variant="quiet"
-            onclick={() => {
-              template = flow;
-              updating = true;
-              editing = true;
-            }}
-          >
-            Edit
-          </Button>
-        {/if}
-        <Button
-          variant="quiet"
-          onclick={() => {
-            template = flow;
-            updating = false;
-            editing = true;
-          }}
+<svelte:head><title>Agents · Uuli</title></svelte:head>
+<div class="flex h-full min-h-0 flex-col">
+  <header
+    class="flex flex-wrap-reverse items-center justify-between gap-x-5 border-b border-border-subtle px-4 sm:px-8"
+  >
+    <nav aria-label="Agents" class="flex items-stretch gap-4 overflow-auto sm:gap-7">
+      {#each tabs as [value, icon, label]}
+        <a
+          href={agentsLink(folder, value)}
+          aria-current={tab === value ? 'page' : undefined}
+          class="flex shrink-0 items-center gap-2 border-b-2 py-5 text-small font-semibold hover:text-accent-label {tab ===
+          value
+            ? 'border-accent text-accent-label'
+            : 'border-transparent text-content-secondary'}"
         >
-          Duplicate
-        </Button>
-      </div>
-    {:else}
-      <p>You have no saved workflows yet.</p>
-    {/each}
-  {/if}
-</Page>
+          <span class="hidden sm:inline-flex"><Icon name={icon} /></span>{label}
+          {#if value === 'activity' && waiting}<span
+              class="rounded-full bg-accent-surface px-2 text-accent-label"
+              title="Waiting for you"
+            >
+              {waiting}
+            </span>{/if}
+        </a>
+      {/each}
+    </nav>
+    <div class="flex max-w-64 min-w-0 items-center gap-2 py-2">
+      <Icon name="folder" /><Dropdown
+        label="Team folder"
+        value={folder}
+        options={[
+          { value: '', label: 'All folders' },
+          ...folders.list.map((f) => ({ value: f.id, label: f.name }))
+        ]}
+        onchange={(v) => void goto(agentsLink(v, tab))}
+      />
+    </div>
+  </header>
+  {#if problem}<p class="mx-auto p-4 text-status-danger-label" role="alert">
+      {problem}
+      <Button variant="secondary" size="sm" onclick={refresh}>Reload</Button>
+    </p>{/if}
+  {#key folder}
+    <div class="min-h-0 flex-1 overflow-auto">
+      {#if library}
+        {#if tab === 'activity'}
+          <MissionControl
+            {library}
+            {folder}
+            startTask={() => goto(agentsLink(folder, 'workflows', ''))}
+            onWaiting={(n) => (active = n)}
+          />
+        {:else if tab === 'workflows'}
+          {#key initial}<WorkflowLibrary
+              {library}
+              {folder}
+              {initial}
+              {refresh}
+              close={() => goto(agentsLink(folder, 'workflows'))}
+              started={() => goto(agentsLink(folder, 'activity'))}
+            />{/key}
+        {:else}
+          <MyAgents {library} {folder} {refresh} />
+        {/if}
+        {#if !params.has('run') && initial === undefined}
+          <details
+            class="mx-auto max-w-[59rem] px-5 pb-8 text-small text-content-secondary sm:px-8"
+          >
+            <summary class="w-fit cursor-pointer hover:text-content-primary">Team settings</summary>
+            <div class="mt-4 flex flex-wrap items-center gap-3">
+              <label>
+                Simultaneous workers across all folders <input
+                  class="ms-2 w-16 rounded-8 border border-border-control p-2"
+                  type="number"
+                  min="1"
+                  max="16"
+                  bind:value={limit}
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="secondary"
+                {busy}
+                disabled={library.maxWorkers === limit ||
+                  !(limit >= 1 && limit <= 16 && Number.isInteger(limit))}
+                onclick={save}
+              >
+                Save limit
+              </Button>
+              <a href="/settings#profiles" class="text-accent-label hover:underline">
+                Manage profiles
+              </a>
+            </div>
+          </details>
+        {/if}
+      {:else if !problem}<p class="mx-auto p-8 text-content-secondary" role="status">
+          Loading your team…
+        </p>{/if}
+    </div>
+  {/key}
+</div>

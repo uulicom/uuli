@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { actionLabel, activityGroups, type Ticket } from '../src/lib/chats/workflow-activity.ts';
+
+function task(id: string, runstate: string, status = runstate): Ticket {
+  return {
+    id,
+    parent: 'plan-' + id,
+    child: 'worker-' + id,
+    managed: true,
+    built: true,
+    task: id + '-review',
+    version: 3,
+    title: 'Task ' + id,
+    idx: 1,
+    chain: ['Build', 'Review'],
+    stage: 'Review',
+    runstate,
+    status,
+    goal: 'Read the code',
+    private: false,
+    alert: false,
+    cli: 'codex',
+    tokens: '120',
+    started: '2026-01-01T10:00:00Z'
+  };
+}
+
+test('Activity counts the final gate and questions separately from completed runs', () => {
+  const pending = new Set(['worker-peer']);
+  const runs = [
+    task('plan', 'waiting_alignment'),
+    task('a', 'running'),
+    task('question', 'running', 'waiting_user'),
+    task('peer', 'running'),
+    task('finish', 'waiting_gate', 'completed'),
+    task('done', 'completed'),
+    task('stop', 'cancelled'),
+    task('retry', 'interrupted'),
+    task('quota', 'paused_quota'),
+    task('queue', 'running', 'queued'),
+    task('error', 'failed')
+  ];
+  const groups = activityGroups(runs, pending);
+  assert.deepEqual(
+    groups.waiting.map((t) => actionLabel(t, pending)),
+    [
+      'Review plan',
+      'Review in chat',
+      'Review in chat',
+      'Review task',
+      'Review & resume',
+      'Review quota'
+    ]
+  );
+  assert.deepEqual(
+    groups.completed.map((t) => t.id),
+    ['done']
+  );
+  assert.deepEqual(
+    groups.running.map((t) => t.id),
+    ['a', 'queue']
+  );
+  assert.deepEqual(
+    groups.stopped.map((t) => t.id),
+    ['stop', 'error']
+  );
+});
+test('Private tasks only point to chat, including at the final gate', () => {
+  const t = task('x', 'waiting_gate', 'completed');
+  assert.equal(actionLabel({ ...t, private: true }, new Set()), 'Open chat');
+  assert.equal(actionLabel({ ...t, idx: 0 }, new Set()), 'Review step');
+  assert.equal(actionLabel(t, new Set([t.child])), 'Review in chat');
+});
+test('Settled blockers use workflow guidance, live questions use chat', () => {
+  const t = task('a', 'needs_user', 'waiting_user');
+  assert.equal(actionLabel(t, new Set()), 'Give guidance');
+  assert.equal(actionLabel({ ...t, runstate: 'running' }, new Set()), 'Review in chat');
+});
