@@ -76,3 +76,17 @@ export function layers(run: SidebarRun, badge = runBadge(run)) {
     };
   });
 }
+
+// Stable partition keeps the order within each group across HUD refreshes.
+export function inputFirst<T extends Parameters<typeof runBadge>[0]>(
+  items: T[],
+  pending: (item: T) => boolean
+) {
+  const input: T[] = [],
+    rest: T[] = [];
+  for (const item of items) {
+    if (runBadge(item, pending(item)).label === 'Needs input') input.push(item);
+    else rest.push(item);
+  }
+  return input.concat(rest);
+}

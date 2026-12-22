@@ -9,12 +9,10 @@
   import CalendarCard from '#lib/chats/CalendarCard.svelte';
   import MoveTooCard from '#lib/chats/MoveTooCard.svelte';
   import WorkStart from '#lib/chats/WorkStart.svelte';
-  import MissionControl from '#lib/chats/MissionControl.svelte';
   import CommandApproval from '#lib/chats/CommandApproval.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
 
-  let { row, openChat }: { row: HudChat; openChat: (id: string, target: string) => void } =
-    $props();
+  let { row }: { row: HudChat } = $props();
   const chat = $derived(row.id);
   const path = $derived('/api/chats/' + encodeURIComponent(chat) + '/work');
   const reviews = $derived(reviewsIn(chats.lines[chat] ?? [], chats.liveSets?.[chat]));
@@ -70,7 +68,6 @@
   }
 </script>
 
-{#if row.workflow}<MissionControl parent={chat} {openChat} />{/if}
 {#if error}
   <p role="alert">
     Couldn’t load this review. <button class="text-accent-label" onclick={() => attempt++}>

@@ -5,12 +5,14 @@
   import { toasts, toast } from '#lib/ui/toast.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { activityTarget, type HudChat } from '#lib/chats/hud.ts';
+  import MissionControl from '#lib/chats/MissionControl.svelte';
   import HudReviews from './HudReviews.svelte';
   import { shell, inShell } from './shell.ts';
   import { hudEvent } from './notify.ts';
 
   let { rows, close }: { rows: HudChat[]; close: () => void } = $props();
-  const reviewing = $derived(rows.filter((r) => r.reviews));
+  const workflows = $derived(rows.filter((r) => r.workflow));
+  const reviewing = $derived(rows.filter((r) => r.reviews > Number(!!r.workflow)));
   onMount(() => hudEvent('shown'));
 
   async function open(id: string, target: string) {
@@ -61,13 +63,31 @@
       <PermitCard {ask} />
     </div>
   {/each}
+  {#if workflows.length}
+    <div class="decision">
+      {#if workflows.length === 1}{@render source(
+          workflows[0].title,
+          workflows[0].id,
+          'review'
+        )}{/if}
+      <MissionControl hudParents={workflows} openChat={open}>
+        {#snippet hudSource(id: string)}
+          {#if workflows.length > 1}{@render source(
+              workflows.find((r) => r.id === id)?.title || 'Requesting chat',
+              id,
+              'review'
+            )}{/if}
+        {/snippet}
+      </MissionControl>
+    </div>
+  {/if}
   {#each reviewing as row (row.id)}
     <div class="decision">
       {@render source(row.title || 'Requesting chat', row.id, 'review')}
-      <HudReviews {row} openChat={open} />
+      <HudReviews {row} />
     </div>
   {/each}
-  {#if !reviewing.length && !permits.asks.length}
+  {#if !workflows.length && !reviewing.length && !permits.asks.length}
     <p class="text-content-secondary flex items-center justify-center gap-2 py-6" role="status">
       <Icon name="check" class="text-status-success-label" size={17} /> No decisions waiting
     </p>

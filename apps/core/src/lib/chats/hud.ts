@@ -82,6 +82,8 @@ export function hudCounts(rows: HudChat[], asks: Pick<PermitAsk, 'chat'>[]) {
 
 // The native bridge carries a chat ID and a closed set of targets, never a URL.
 export function activityTarget(target: unknown) {
+  const review = typeof target === 'string' && /^review-run:([a-f0-9-]{36})$/.exec(target);
+  if (review) return '/agents?tab=activity&run=' + review[1] + '&review=1';
   const match = typeof target === 'string' && /^activity(?::([a-f0-9-]{36}))?$/.exec(target);
   return match ? '/agents?tab=activity' + (match[1] ? '&run=' + match[1] : '') : undefined;
 }
