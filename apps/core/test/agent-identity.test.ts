@@ -137,3 +137,44 @@ test('saving stores only the PNG reference, preserves built-in role, and collect
   await save({ ...copied, agentId: copy.id, icon: 'initials' });
   await assert.rejects(read(record.icon), { status: 404 });
 });
+
+test('personality is optional, validated, editable and independent of responsibilities', async () => {
+  const { roster } = await import('../src/lib/server/workflows/store.ts');
+  const { agentBrief } = await import('../src/lib/server/workflows/agent-chat.ts');
+  const { personalityLimit } = await import('../src/lib/chats/agent-personality.ts');
+  const body = {
+    name: 'Leo',
+    agentId: 'builtin-architect',
+    slug: 'architect',
+    summary: 'Architect',
+    instructions: 'Check how the pieces fit.',
+    profileId: profile,
+    model: '',
+    effort: '',
+    mode: 'plan'
+  };
+  const current = async () =>
+    (await roster(mem.db, undefined, [{ cli: 'codex', mode: 'plan' }])).find(
+      (a) => a.id === body.agentId
+    )!;
+  assert.match((await current()).personality!, /tradeoffs/);
+  for (const personality of [null, 4, {}, 'P1-ABCD', 'a\0b', 'a'.repeat(personalityLimit + 1)]) {
+    await assert.rejects(save({ ...body, personality }), { status: 400 });
+  }
+  const style = 'Prefer short examples.';
+  await save({ ...body, personality: '  ' + style + '  ' });
+  assert.equal((await current()).personality, style);
+  await save(body);
+  const agent = await current();
+  assert.equal(agent.personality, style);
+  assert.equal(agent.instructions, body.instructions);
+  await mem.db.exec(
+    "insert into chats(id,title,context) values('leo-chat','Testing','agent:builtin-architect')"
+  );
+  const brief = () => agentBrief('leo-chat', 'agent:builtin-architect', 'codex');
+  assert.ok((await brief())?.includes(style));
+  await save({ ...body, personality: '' });
+  assert.equal((await current()).personality, '');
+  assert.ok(!(await brief())?.includes(style));
+  assert.ok((await brief())?.includes(body.instructions));
+});

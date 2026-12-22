@@ -7,7 +7,7 @@ import { starterAgents } from './builtins.ts';
 
 export async function roster(db: Db, folder: string | undefined, targets: SpecialistTarget[]) {
   const saved = await db.query<AgentDefinition>(
-    `select id,name,slug,role,icon,summary,instructions,target,scope,builtin,
+    `select id,name,slug,role,icon,summary,instructions,personality,target,scope,builtin,
        folder_id as "folderId",created_at as "createdAt",updated_at as "updatedAt"
      from agents where scope='global' or folder_id=$1 order by name`,
     [folder ?? null]

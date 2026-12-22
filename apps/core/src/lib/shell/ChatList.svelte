@@ -46,7 +46,10 @@
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { hasChatActivity } from '#lib/chats/thread.ts';
-  import { platform } from '#lib/platform.svelte.ts';
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import type { ChatChoice } from '#lib/chats/models.ts';
+  import NewChatMenu from './NewChatMenu.svelte';
+  import { chatFaces, type SidebarFace } from './chat-agents.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
   import FolderSettings from '#lib/chats/FolderSettings.svelte';
   import type { FolderDefaults } from '#lib/chats/models.ts';
@@ -67,7 +70,23 @@
    */
   let { hereMark }: { hereMark: Snippet } = $props();
 
-  const keys = $derived(platform.shortcut);
+  const hasAgents = $derived(chats.list.some((c) => !c.private && c.context?.startsWith('agent:')));
+  let faces = $state.raw(new Map<string, SidebarFace>());
+  $effect(() => {
+    if (!hasAgents) return;
+    let revision = 0;
+    async function refresh() {
+      const request = ++revision;
+      const data = await get<SidebarFace[]>('/api/agents/faces').catch(() => null);
+      if (request === revision && data) faces = new Map(data.map((face) => [face.id, face]));
+    }
+    void refresh();
+    window.addEventListener('uuli:agents-changed', refresh);
+    return () => {
+      revision++;
+      window.removeEventListener('uuli:agents-changed', refresh);
+    };
+  });
 
   let now = $state(Date.now());
   const ticking = $derived(Object.keys(chats.thinking).length > 0);
@@ -565,16 +584,19 @@
   };
 
   let starting = $state(false);
-  async function newChatHere(folder: string) {
+  async function newChatHere(folder?: string, agent?: { id: string; choice: ChatChoice }) {
     if (starting) return;
     starting = true;
     try {
-      if (!(await startChat('', undefined, { folder }))) return;
+      if (
+        !(await startChat('', agent ? 'agent:' + agent.id : undefined, { folder }, agent?.choice))
+      )
+        return;
       clear();
       searching = false;
       query = '';
       filter = undefined;
-      revealFolder(folder);
+      if (folder) revealFolder(folder);
     } finally {
       starting = false;
     }
@@ -929,6 +951,7 @@
   {@const count = resources.servers.filter((s) => s.chat === c.id).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
+  {@const agents = chatFaces(c, faces)}
   {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
   {@const said =
     q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
@@ -961,10 +984,22 @@
       <a
         href="/chats/{c.id}"
         draggable="false"
-        title={titleOf(c)}
+        title={agents.length
+          ? agents.map((a) => a.name).join(', ') + ' · ' + titleOf(c)
+          : titleOf(c)}
         class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
         aria-current={on ? 'page' : undefined}
       >
+        {#if agents.length}
+          <span class="flex shrink-0 -space-x-1.5">
+            {#each agents.slice(0, 2) as agent (agent.id)}
+              <span class="flex rounded-full ring-1 ring-surface-window">
+                <AgentFace {agent} size={19} />
+              </span>
+            {/each}
+            <span class="sr-only">With {agents.map((a) => a.name).join(', ')}. </span>
+          </span>
+        {/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
             {#if status && layout.compact}<span
@@ -1104,16 +1139,7 @@
         <Icon name="folder-plus" size={15} />
       </button>
     {/if}
-    <button
-      type="button"
-      class={HEAD_BUTTON}
-      aria-label="New chat"
-      aria-keyshortcuts={keys.aria('N')}
-      title="New chat ({keys.label('N')})"
-      onclick={() => startChat('')}
-    >
-      <Icon name="plus" size={15} />
-    </button>
+    <NewChatMenu class={HEAD_BUTTON} disabled={starting} start={newChatHere} />
   </div>
 
   {#if !searching && counts.length}
@@ -1316,16 +1342,12 @@
                   {count || ''}<span class="sr-only"> {count === 1 ? 'chat' : 'chats'}</span>
                 </span>
               </button>
-              <button
-                type="button"
+              <NewChatMenu
                 class="{DOTS} flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100"
-                title="New chat here"
-                aria-label="New chat in {f.name}"
+                folder={f}
                 disabled={starting}
-                onclick={() => void newChatHere(f.id)}
-              >
-                <Icon name="plus" size={15} />
-              </button>
+                start={newChatHere}
+              />
               <button
                 type="button"
                 class="{DOTS} {menuOpen
@@ -1352,12 +1374,7 @@
                   {/each}
                 </ul>
               {/if}
-              <a
-                class="block px-3 py-1 text-small text-content-link"
-                href={'/agents?folder=' + encodeURIComponent(f.id)}
-              >
-                Agents
-              </a>
+
               {#if branches.has(f.id)}
                 <ul class="flex flex-col gap-0.5">{@render folderRows(f.id)}</ul>
               {/if}

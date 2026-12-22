@@ -1,3 +1,4 @@
+import { personalityLimit } from '#lib/chats/agent-personality.ts';
 import { teamRequest } from '#lib/server/workflows/observe.ts';
 import {
   library,
@@ -475,6 +476,14 @@ export async function POST({ request }) {
   const agents = await roster(db, folder, [target]);
   const old = agents.find((a) => a.id === body.agentId);
   if (body.agentId != null && (!old || (old.folderId ?? null) !== (folder ?? null))) error(409);
+  const personality = body.personality === undefined ? (old?.personality ?? '') : body.personality;
+  if (
+    typeof personality !== 'string' ||
+    personality.length > personalityLimit ||
+    hasToken(personality) ||
+    personality.includes('\0')
+  )
+    error(400);
   const summary = body.summary ?? old?.summary ?? '';
   if (typeof summary !== 'string' || summary.length > 100 || hasToken(summary)) error(400);
   const avatar = normalizeAvatar(body.portrait);
@@ -504,9 +513,9 @@ export async function POST({ request }) {
           error(409);
       }
       const changed = await tx.query(
-        `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin,summary)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions,
+        `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin,summary,personality)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions, personality=excluded.personality,
         target=excluded.target, icon=excluded.icon, summary=excluded.summary, updated_at=now()
       where agents.folder_id is not distinct from excluded.folder_id returning id`,
         [
@@ -520,7 +529,8 @@ export async function POST({ request }) {
           folder ? 'folder' : 'global',
           folder ?? null,
           !!old?.builtin,
-          summary.trim()
+          summary.trim(),
+          personality.trim()
         ]
       );
       if (!changed.rows.length) error(409);

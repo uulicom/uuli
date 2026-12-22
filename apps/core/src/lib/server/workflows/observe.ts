@@ -1,7 +1,7 @@
 import { record } from '../diagnostics.ts';
 
 export async function teamRequest<T>(
-  action: 'name' | 'portrait' | 'draft' | 'handoff',
+  action: 'name' | 'portrait' | 'draft' | 'handoff' | 'consult',
   work: () => Promise<T>
 ) {
   try {

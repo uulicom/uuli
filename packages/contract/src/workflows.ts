@@ -30,6 +30,7 @@ export interface AgentDefinition extends Definition {
   icon: string;
   summary: string;
   instructions: string;
+  personality?: string;
   target: SpecialistTarget;
 }
 

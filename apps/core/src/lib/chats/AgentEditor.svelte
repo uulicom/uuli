@@ -10,6 +10,7 @@
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
   import { AI_NAME } from './progress.ts';
+  import { defaultPersonality, personalityLimit } from './agent-personality.ts';
   import { roleLabel } from './team.ts';
 
   let {
@@ -43,6 +44,8 @@
   ];
   let name = $state(initial ? (editing ? initial.name : initial.name.slice(0, 59) + ' copy') : '');
   let summary = $state(initial ? roleLabel(initial) : '');
+  const defaultTone = defaultPersonality(initial?.id);
+  let personality = $state(initial?.personality ?? defaultTone);
   let instructions = $state(initial?.instructions ?? '');
   let icon = $state(initial?.icon ?? 'initials');
   let local = $state(!!initial?.folderId);
@@ -187,6 +190,7 @@
         name: name.trim(),
         summary: summary.trim(),
         instructions,
+        personality: personality.trim(),
         slug: editing ? initial.slug : slug || 'agent-' + crypto.randomUUID(),
         ...(portrait
           ? { portrait: portrait.split(',')[1] }
@@ -197,6 +201,7 @@
         mode,
         folder: local && folder ? folder : null
       });
+      window.dispatchEvent(new Event('uuli:agents-changed'));
       saved(result.id);
     } catch (e) {
       problem =
@@ -383,8 +388,9 @@
     </div>
 
     <label class="grid gap-1.5">
-      <span class="text-small font-semibold wrap-anywhere">
-        How should {name.trim() || 'this agent'} work?
+      <span class="text-small font-semibold">Responsibilities</span>
+      <span class="text-small text-content-secondary wrap-anywhere">
+        What {name.trim() || 'this agent'} does
       </span>
       <textarea
         class="field px-3 py-2"
@@ -393,6 +399,32 @@
         bind:value={instructions}
         placeholder="What should they do, check or ask before acting?"></textarea>
     </label>
+    <div class="grid gap-1.5">
+      <label for="{uid}-personality" class="text-small font-semibold">
+        Personality <span class="ms-1 font-normal text-content-secondary">Optional</span>
+      </label>
+      <p id="{uid}-tone" class="text-small text-content-secondary wrap-anywhere">
+        How {name.trim() || 'this agent'} talks to you
+      </p>
+      <textarea
+        id="{uid}-personality"
+        aria-describedby="{uid}-tone"
+        class="field px-3 py-2"
+        rows="3"
+        maxlength={personalityLimit}
+        bind:value={personality}
+        placeholder="Warm and curious. Ask one question at a time."></textarea>
+      {#if defaultTone}
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 justify-self-start rounded-8 py-1 text-small text-accent-label hover:underline disabled:no-underline disabled:text-content-secondary"
+          disabled={personality === defaultTone}
+          onclick={() => (personality = defaultTone)}
+        >
+          <Icon name="undo" size={14} />Restore default
+        </button>
+      {/if}
+    </div>
     <details class="border-t border-border-subtle pt-4" open={!valid}>
       <summary class="flex cursor-pointer items-center gap-2 text-small font-semibold">
         <Icon name="settings" size={16} /> AI and permissions

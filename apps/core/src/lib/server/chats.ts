@@ -51,6 +51,7 @@ export interface Chat {
   id: string;
   title: string;
   context: string | null;
+  guestIds?: string[];
   created_at: string;
   updated_at: string;
   /** The last line, for the list. */
@@ -114,7 +115,11 @@ export async function lastRefs(chat: string): Promise<string[]> {
 export async function listChats(): Promise<Chat[]> {
   const db = (await memory()).db;
   const r = await db.query<Chat>(
-    `select c.*, (select text from chat_messages m where m.chat_id = c.id order by created_at desc limit 1) as last,
+    `select c.*, case when c.context like 'agent:%' then
+            array(select distinct m.trail->'guest'->>'id' from chat_messages m
+              where m.chat_id=c.id and m.role='uuli' and m.trail ? 'guest'
+                and (m.trail->'guest'->>'folder')=coalesce(c.folder_id,''))
+            else array[]::text[] end as "guestIds", (select text from chat_messages m where m.chat_id = c.id order by created_at desc limit 1) as last,
             (select count(*)::int from chat_messages m where m.chat_id = c.id) as count
      from chats c order by updated_at desc limit 500`
   );
@@ -416,6 +421,19 @@ function tell(l: Live, view: ProgressView | null): void {
 // Order inserts per chat. Release the next insert as soon as the line is queued,
 // so Send now never has to wait for the AI to finish.
 const inserts = new Map<string, Promise<void>>();
+
+// Serialize guest questions with normal turns. A second click cannot reuse a stale approval.
+export async function withIdleChat(id: string, work: () => Promise<void>) {
+  if (live.has(id) || inserts.has(id)) error(409);
+  const turn = Promise.withResolvers<void>();
+  inserts.set(id, turn.promise);
+  try {
+    await work();
+  } finally {
+    turn.resolve();
+    if (inserts.get(id) === turn.promise) inserts.delete(id);
+  }
+}
 
 /**
  * Adds the user's line and resolves with the answer that covers it. With Uuli already answering,
@@ -1024,6 +1042,19 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           ...(a?.pages?.length ? { pages: a.pages } : {}),
           ...(a?.drafts?.length ? { drafts: a.drafts } : {})
         };
+        if (
+          context?.startsWith('agent:') &&
+          !stopped &&
+          a?.answer?.includes('@ask ') &&
+          !a.failed
+        ) {
+          const { proposedQuestion } = await import('./workflows/consult.ts');
+          const proposal = proposedQuestion(a.answer);
+          if (proposal) {
+            a.answer = proposal.answer;
+            trail.invitation = proposal.invitation;
+          }
+        }
         const report = trail.contextReport;
         if (report?.compacted) record('chat.context', { outcome: 'compacted' });
         if (report && !report.limited && report.included < report.earlier)
@@ -1053,6 +1084,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
+            trail.invitation ||
             trail.contextReport ||
             trail.stopped ||
             trail.signIn ||
@@ -1127,6 +1159,20 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         // What the user told is kept by the note tool with the answer (`keepNotes`), never as a
         // learned line read from the answer (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md).
+        // Never run a proposal on a history read, UI remount or server restart.
+        if (
+          trail.invitation &&
+          previous.some((m) => m.trail?.guest?.always) &&
+          !l.deleted &&
+          !l.queued.length
+        ) {
+          const { consult } = await import('./workflows/consult.ts');
+          l.stop = stop;
+          await consult(id, { action: 'automatic', after: answerId }, stop.signal).catch(() => {
+            // The original invitation remains available for manual review.
+          });
+          l.stop = null;
+        }
         answered.forEach((w) =>
           w.done({
             reply: r.rows[0],
@@ -1249,7 +1295,15 @@ export async function editChatDraft(
 /** Keep an edited copy separate from the provider's answer. The newest version goes first
  * so bounded history can keep it even when the original response was long. */
 function answerHistory(m: ChatMessage) {
-  const original = withDrafts(m.text, m.trail);
+  const guest = m.trail?.guest;
+  const attribution = guest
+    ? 'Guest reply from ' +
+      guest.name +
+      ' to ' +
+      (guest.direct ? 'the preceding user question' : guest.brief) +
+      ':\n'
+    : '';
+  const original = attribution + withDrafts(m.text, m.trail);
   const latest = m.trail?.excerpts?.at(-1);
   return latest
     ? 'Latest excerpt edited by the user (reference only):\n' +

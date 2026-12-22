@@ -89,7 +89,7 @@ export function maskRuns(text: string, mask: Mask, opts: { links?: boolean } = {
  * Another person's words, made safe to sit inside a block: cleaned, masked and cut. `mask` is
  * what a masked run becomes; the gate passes its stand-ins.
  */
-export function scrubWords(text: string, mask: Mask = KEPT_ON_MAC): string {
+export function scrubWords(text: string, mask: Mask = KEPT_ON_MAC, max = THEIR_WORDS_MAX): string {
   let t = text.replace(HIDDEN, '');
   // Taken out until none is left, so a tag split around another ("<their_<their_words>words>")
   // cannot join up once the inner one goes.
@@ -103,9 +103,9 @@ export function scrubWords(text: string, mask: Mask = KEPT_ON_MAC): string {
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
   // A mask cut in half at the end is cut whole, so no part of what it hid shows.
-  if (t.length > THEIR_WORDS_MAX)
+  if (t.length > max)
     t = `${t
-      .slice(0, THEIR_WORDS_MAX - 1)
+      .slice(0, max - 1)
       .replace(/\[[^\]\n]*$/, '')
       .trimEnd()}…`;
   return t;
