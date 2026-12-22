@@ -11,8 +11,6 @@ export interface Place {
   label: string;
   icon: IconName;
   group: 'you' | 'mac' | 'app';
-  /** The place this one sits under in the sidebar: drawn indented below it, on its line. */
-  under?: string;
   words: string[];
   help: string;
 }
@@ -25,15 +23,6 @@ export const PLACES: Place[] = [
     icon: 'home',
     group: 'you',
     words: ['today', 'dashboard']
-  },
-  {
-    href: '/make',
-    label: 'Make something',
-    help: 'create and reopen drafts',
-    icon: 'pencil',
-    group: 'you',
-    under: '/home',
-    words: ['write', 'draft', 'post', 'reply', 'hook', 'outline', 'ideas', 'playlist', 'voice']
   },
   {
     href: '/list',
@@ -54,7 +43,6 @@ export const PLACES: Place[] = [
   {
     href: '/agents?tab=connections',
     label: 'Connections',
-    under: '/agents',
     group: 'you',
     icon: 'key',
     help: 'Connect apps and tools',
@@ -162,6 +150,10 @@ export const PLACES: Place[] = [
     words: ['voice', 'rules', 'guardrails', 'privacy', 'connect', 'ai']
   }
 ];
+
+export const railPlaces = PLACES.filter((p) =>
+  ['/home', '/list', '/agents', '/agents?tab=connections'].includes(p.href)
+);
 
 export interface Notice {
   count: number;

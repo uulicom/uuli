@@ -376,12 +376,12 @@ test('a saved draft can be found by title, filename stem and exact revision befo
   for (const q of [name, name.slice(0, -3), 'packing ju', 'Été packing']) {
     const result = await quickFind(q, { vector: far });
     const hit = result.groups.find((g) => g.kind === 'file')?.hits[0];
-    assert.equal(hit?.href, '/make?draft=' + revised.batchId);
+    assert.equal(hit?.href, '/drafts/' + revised.batchId);
   }
   rmSync(revised.file);
   const hits = (await quickFind('packing july', { vector: far })).groups.flatMap((g) => g.hits);
-  assert.ok(hits.some((hit) => hit.href === '/make?draft=' + first.batchId));
-  assert.ok(!hits.some((hit) => hit.href === '/make?draft=' + revised.batchId));
+  assert.ok(hits.some((hit) => hit.href === '/drafts/' + first.batchId));
+  assert.ok(!hits.some((hit) => hit.href === '/drafts/' + revised.batchId));
 });
 
 test('workspace title rank, archives, repeated workers and separate body hits', async () => {

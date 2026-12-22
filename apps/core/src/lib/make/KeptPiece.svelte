@@ -152,10 +152,10 @@
 
 <div class="flex flex-col gap-4">
   <a
-    href="/make"
+    href="/home"
     class="text-content-secondary hover:text-content-primary text-small flex items-center gap-1 self-start"
   >
-    <Icon name="chevron-right" size={14} class="rotate-180" /> Make something
+    <Icon name="chevron-right" size={14} class="rotate-180" /> Home
   </a>
   {#if busy}
     <p class="text-content-muted text-small" role="status">Opening…</p>

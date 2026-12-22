@@ -21,3 +21,7 @@ test('a notification on any Mac page counts toward its group', () => {
     assert.equal(groupCount('mac', notices), place.group === 'mac' ? 1 : 0, place.label);
   }
 });
+
+test('the retired Make screen is absent from navigation and jump results', () => {
+  assert.ok(!PLACES.some((p) => p.href === '/make'));
+});

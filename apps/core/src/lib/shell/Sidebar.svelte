@@ -1,6 +1,7 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
+  import { innerWidth } from 'svelte/reactivity/window';
   import { kept, waitingCount } from '#lib/keepers/store.svelte.ts';
   import Count from '#lib/ui/Count.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -8,22 +9,22 @@
   import KeepAwake from './KeepAwake.svelte';
   import Breather from './Breather.svelte';
   import ChatList from './ChatList.svelte';
-  import { palette } from './palette.svelte.ts';
-  import { groupCount, placeNotices, PLACES, type Notice, type Place } from './places.ts';
+  import {
+    groupCount,
+    placeNotices,
+    PLACES,
+    railPlaces as primary,
+    type Notice,
+    type Place
+  } from './places.ts';
 
   /** At phone width, whether the menu button has opened the sidebar over the page. */
   let { open = false }: { open?: boolean } = $props();
 
-  /** The computer's own words: "this Mac", "this PC". */
+  import { DropdownMenu } from 'bits-ui';
+  import { goto } from '$app/navigation';
   const w = $derived(platform.words);
-  const keys = $derived(platform.shortcut);
 
-  /**
-   * The sidebar: the box that asks or jumps, where
-   * everything is in two short groups, your chats (`ChatList.svelte`), and at the foot whether Uuli is reading.
-   * "You are here" is one highlight that glides to the place you chose; the list's count marks
-   * each change; a new chat rises into the top of the list and the rest make room.
-   */
   const here = (href: string) =>
     page.url.pathname === '/agents' && page.url.searchParams.get('tab') === 'connections'
       ? href === '/agents?tab=connections'
@@ -31,20 +32,14 @@
 
   const notices = $derived(placeNotices(waitingCount(), kept.open));
   const macCount = $derived(groupCount('mac', notices));
-  const macPage = $derived(PLACES.find((p) => p.group === 'mac' && here(p.href)));
-  // A manual toggle lasts until the active Mac page or its group's notification count changes.
-  let macOpen = $derived.by(() => {
-    const selected = !!macPage;
-    return macCount > 0 || selected;
-  });
   // Chats that are simply here when the app opens do not play in; a new one is news.
   $effect(() => settle(900));
 
   // Resizable: drag the edge, or focus it and use the arrow keys; a double-click goes back to the
   // default. The width is a per-viewer convenience, kept in local storage when it is there.
-  const MIN = 200;
-  const MAX = 420;
-  const DEFAULT = 240;
+  const MIN = 280;
+  const MAX = 640;
+  const DEFAULT = 356;
   const KEY = 'uuli-sidebar-width';
   const clamp = (w: number) => Math.round(Math.min(MAX, Math.max(MIN, w)));
   function stored(): number {
@@ -55,18 +50,26 @@
       return DEFAULT;
     }
   }
-  let width = $state(stored());
+  // Preserve the preferred size across window resizes. The phone drawer overlays the page.
+  let preferred = $state(stored());
+  const viewport = $derived(innerWidth.current ?? MAX * 2);
+  const limit = $derived(clamp(open ? viewport - 48 : Math.floor(viewport / 2)));
+  const width = $derived(Math.min(preferred, limit));
   let dragging = $state(false);
-  function keep(w: number) {
-    width = clamp(w);
+  function keep(w?: number) {
+    preferred = w === undefined ? DEFAULT : Math.min(limit, clamp(w));
     try {
-      localStorage.setItem(KEY, String(width));
+      localStorage.setItem(KEY, String(preferred));
     } catch {
       // No storage: the width lasts until the window closes.
     }
   }
   function startDrag(e: PointerEvent) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    // WebKit can start dragging the chat that moves under the original press point.
+    e.preventDefault();
     const handle = e.currentTarget as HTMLElement;
+    handle.focus({ preventScroll: true });
     handle.setPointerCapture(e.pointerId);
     dragging = true;
     const x0 = e.clientX;
@@ -79,10 +82,12 @@
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', stop);
       handle.removeEventListener('pointercancel', stop);
+      handle.removeEventListener('lostpointercapture', stop);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', stop);
     handle.addEventListener('pointercancel', stop);
+    handle.addEventListener('lostpointercapture', stop);
   }
   function nudge(e: KeyboardEvent) {
     const step = e.shiftKey ? 48 : 16;
@@ -90,19 +95,23 @@
     if (e.key === 'ArrowRight') keep(width + (rtl ? -step : step));
     else if (e.key === 'ArrowLeft') keep(width + (rtl ? step : -step));
     else if (e.key === 'Home') keep(MIN);
-    else if (e.key === 'End') keep(MAX);
+    else if (e.key === 'End') keep(limit);
     else return;
     e.preventDefault();
   }
-  // A group's own places; one that sits under another is drawn below it by `under`.
-  const group = (g: Place['group']) => PLACES.filter((p) => p.group === g && !p.under);
-  const under = (href: string) => PLACES.filter((p) => p.under === href);
+  const extra = PLACES.filter((p) => p.group === 'you' && !primary.includes(p));
+  const mac = PLACES.filter((p) => p.group === 'mac');
+  const moreActive = $derived([...extra, ...mac].some((p) => here(p.href)));
+  const rail =
+    'shortcut pressable relative isolate grid size-9 shrink-0 place-items-center rounded-10 text-content-secondary hover:bg-surface-card-hover hover:text-content-primary aria-[current=page]:text-accent-label aria-[current=page]:bg-accent-surface';
+  const item =
+    'text-small flex min-h-8 items-center gap-2 rounded-8 px-2.5 font-medium data-highlighted:bg-surface-inset cursor-default';
 </script>
 
 <!-- The one "you are here" highlight: it leaves one place and arrives at the next as one move. -->
 {#snippet here_mark()}
   <span
-    class="bg-surface-card-hover border-border-subtle absolute inset-0 -z-10 rounded-8 border shadow-[0_1px_0_0_var(--color-border-subtle)_inset]"
+    class="bg-accent-surface absolute inset-0 -z-10 rounded-8"
     in:glideTo={{ key: 'here' }}
     out:glideFrom={{ key: 'here' }}
     aria-hidden="true"
@@ -120,53 +129,31 @@
   {/if}
 {/snippet}
 
-{#snippet link(p: Place)}
-  {@const on = here(p.href)}
+{#snippet shortcut(p: Place)}
+  {@const name = p.href === '/usage' ? 'Usage' : p.label}
   <a
     href={p.href}
-    class="text-body pressable relative isolate flex h-8 items-center gap-2.5 rounded-8 px-2.5 font-medium {on
-      ? 'text-content-primary'
-      : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
-    aria-current={on ? 'page' : undefined}
+    class={rail}
+    aria-label={name + (notices[p.href] ? ' · ' + notices[p.href]?.count : '')}
+    aria-current={here(p.href) ? 'page' : undefined}
   >
-    {#if on}{@render here_mark()}{/if}
-    <Icon
-      name={p.icon}
-      size={17}
-      class="ease-out-soft transition-colors duration-(--motion-base) {on
-        ? 'text-accent-label'
-        : ''}"
-    />
-    <span class="min-w-0 flex-1 truncate">{p.label}</span>
-    {@render badge(notices[p.href])}
+    <Icon name={p.icon} size={19} stroke={1.85} />
+    {#if notices[p.href]}<span
+        class="absolute -end-1 -top-1 grid rounded-full border-2 border-surface-window"
+      >
+        {@render badge(notices[p.href])}
+      </span>{/if}
+    <span aria-hidden="true" class="tooltip">{name}</span>
   </a>
 {/snippet}
 
-<!--
-  A place with the places under it: each child sits indented on a thin line from its parent, with no
-  icon of its own, so the eye reads "Home, and what you make from it" as one group.
--->
-{#snippet place(p: Place)}
-  {@render link(p)}
-  {@const kids = under(p.href)}
-  {#if kids.length}
-    <div class="border-border-subtle ms-[1.15rem] flex flex-col gap-0.5 border-s ps-2">
-      {#each kids as k (k.href)}
-        {@const on = here(k.href)}
-        <a
-          href={k.href}
-          class="text-small pressable relative isolate flex h-7.5 items-center rounded-8 px-2.5 font-medium {on
-            ? 'text-content-primary'
-            : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
-          aria-current={on ? 'page' : undefined}
-        >
-          {#if on}{@render here_mark()}{/if}
-          <span class="min-w-0 flex-1 truncate">{k.label}</span>
-          {@render badge(notices[k.href])}
-        </a>
-      {/each}
-    </div>
-  {/if}
+{#snippet destination(p: Place)}
+  <DropdownMenu.Item class={item} onSelect={() => void goto(p.href)}>
+    <Icon name={p.icon} size={17} /><span class="flex-1">{p.label}</span>{@render badge(
+      notices[p.href]
+    )}
+    {#if here(p.href)}<Icon name="check" size={15} />{/if}
+  </DropdownMenu.Item>
 {/snippet}
 
 <!--
@@ -175,7 +162,7 @@
 -->
 <aside
   id="sidebar"
-  class="relative z-30 flex h-full shrink-0 flex-col gap-4 pt-11 pe-3 pb-2.5 ps-2.5 max-sm:fixed max-sm:inset-y-0 [@media(max-height:720px)]:gap-2.5 {open
+  class="relative z-30 flex h-full shrink-0 pt-12 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
   style:inline-size="{width}px"
@@ -188,12 +175,12 @@
     aria-orientation="vertical"
     aria-label="Resize the sidebar"
     aria-valuemin={MIN}
-    aria-valuemax={MAX}
+    aria-valuemax={limit}
     aria-valuenow={width}
     tabindex="0"
-    class="group/edge absolute inset-y-0 end-0 z-40 w-3 cursor-col-resize focus-visible:outline-none"
+    class="group/edge absolute inset-y-0 end-0 z-40 w-3 cursor-col-resize touch-none focus-visible:outline-none"
     onpointerdown={startDrag}
-    ondblclick={() => keep(DEFAULT)}
+    ondblclick={() => keep()}
     onkeydown={nudge}
   >
     <span
@@ -202,97 +189,95 @@
         : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
     ></span>
   </div>
-  <button
-    type="button"
-    class="bg-surface-card border-border-subtle text-content-muted hover:text-content-secondary hover:border-border-control pressable text-small flex h-8.5 items-center gap-2 rounded-10 border px-2.5 text-start"
-    aria-haspopup="dialog"
-    aria-keyshortcuts={keys.aria('K')}
-    onclick={() => (palette.open = true)}
+  <nav
+    aria-label="Uuli shortcuts"
+    class="rail border-border-subtle flex w-[3.35rem] shrink-0 flex-col items-center gap-1 border-e"
   >
-    <Icon name="search" size={15} />
-    <span class="min-w-0 flex-1 truncate">Ask or jump to…</span>
-    <kbd class="text-caption font-sans">{keys.label('K')}</kbd>
-  </button>
-
-  <nav class="flex flex-col gap-0.5" aria-label="Your day">
-    {#each group('you') as p (p.href)}{@render place(p)}{/each}
-  </nav>
-
-  <nav class="flex flex-col gap-0.5" aria-label="Your {w.computer}">
-    <h2 class="font-sans">
-      <button
-        type="button"
-        class="text-content-secondary text-small hover:text-content-primary hover:bg-surface-card pressable flex h-7 w-full items-center gap-1.5 rounded-8 px-2.5 text-start font-medium"
-        aria-expanded={macOpen}
-        aria-controls="mac-places"
-        onclick={() => (macOpen = !macOpen)}
-      >
-        <Icon
-          name="chevron-right"
-          size={13}
-          class="ease-out-soft transition-[rotate] duration-(--motion-fast) {macOpen
-            ? 'rotate-90'
-            : ''}"
-        />
-        <span class="min-w-0 flex-1 truncate">Your {w.computer}</span>
-        {#if !macOpen && macCount}
-          {@render badge({
-            count: macCount,
-            label: macCount === 1 ? 'notification' : 'notifications'
-          })}
+    <Breather>
+      {#each primary as p (p.href)}
+        {@render shortcut(p)}
+        {#if p.href === '/home'}
+          <a
+            href="/chats"
+            class={rail}
+            aria-label="Chats and runs"
+            aria-current={here('/chats') || here('/folders') ? 'page' : undefined}
+          >
+            <Icon name="chat-bubble" size={19} /><span aria-hidden="true" class="tooltip">
+              Chats and runs
+            </span>
+          </a>
         {/if}
-      </button>
-    </h2>
-    <div id="mac-places" hidden={!macOpen} class="flex flex-col gap-0.5">
-      {#each group('mac') as p (p.href)}{@render place(p)}{/each}
-    </div>
-  </nav>
-
-  <ChatList hereMark={here_mark} />
-
-  <div class="flex flex-col gap-0.5">
-    {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
-      <a
-        href="/?again"
-        class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
-      >
-        Run reveal again
-      </a>
-    {/if}
-    <div class="border-border-subtle mt-1 border-t pt-2.5">
-      <Breather>
-        <nav aria-label="Uuli shortcuts" class="ms-auto flex shrink-0 items-center">
-          <KeepAwake />
-          {#each group('app') as p (p.href)}
-            {@const on = here(p.href)}
-            {@const name = p.href === '/usage' ? 'Usage' : p.label}
-            <a
-              href={p.href}
-              aria-label={name}
-              aria-current={on ? 'page' : undefined}
-              class="shortcut pressable relative isolate grid size-8 place-items-center rounded-8 {on
-                ? 'text-accent-label'
-                : 'text-content-secondary hover:bg-surface-card-hover hover:text-content-primary'}"
-            >
-              {#if on}{@render here_mark()}{/if}
-              <Icon name={p.icon} size={18} stroke={1.8} />
-              <span
-                aria-hidden="true"
-                class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute end-0 bottom-full mb-1.5 hidden px-2 py-1 font-medium"
+      {/each}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger
+          class="{rail} {moreActive ? 'bg-accent-surface text-accent-label' : ''}"
+          aria-label="More"
+        >
+          <Icon name="dots" size={20} stroke={2.5} />
+          {#if macCount}<span class="absolute -end-1 -top-1">
+              {@render badge({ count: macCount, label: 'notifications' })}
+            </span>{/if}
+          <span class="tooltip" aria-hidden="true">More</span>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            side="right"
+            align="start"
+            sideOffset={7}
+            collisionPadding={8}
+            class="z-[70] max-h-[90dvh] w-56 overflow-auto rounded-14 border border-border-control bg-surface-card p-1.5 text-content-primary shadow-2"
+          >
+            {#each extra as p (p.href)}{@render destination(p)}{/each}
+            <DropdownMenu.Group>
+              <DropdownMenu.GroupHeading
+                class="text-caption text-content-muted mt-1 border-t border-border-subtle px-2.5 pt-2 pb-1"
               >
-                {name}
-              </span>
-            </a>
-          {/each}
-        </nav>
-      </Breather>
-    </div>
-  </div>
+                Your {w.computer}
+              </DropdownMenu.GroupHeading>
+              {#each mac as p (p.href)}{@render destination(p)}{/each}
+            </DropdownMenu.Group>
+            {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
+              <DropdownMenu.Item class={item} onSelect={() => void goto('/?again')}>
+                Run reveal again
+              </DropdownMenu.Item>
+            {/if}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+      <div class="flex-1"></div>
+    </Breather>
+    <div class="relative z-40"><KeepAwake /></div>
+    {#each PLACES.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
+  </nav>
+  <ChatList hereMark={here_mark} />
 </aside>
 
 <style>
-  .shortcut:focus-visible .tooltip,
-  nav:not(:has(:focus-visible)) .shortcut:hover .tooltip {
+  .tooltip {
+    display: none;
+    pointer-events: none;
+    position: absolute;
+    inset-inline-start: calc(100% + 0.4rem);
+    white-space: nowrap;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-6);
+    background: var(--color-surface-inverted);
+    color: var(--color-content-inverted);
+    font-size: 0.75rem;
+  }
+  .shortcut:is(:hover, :focus-visible) {
+    z-index: 40;
+  }
+  .shortcut:is(:hover, :focus-visible) .tooltip {
     display: block;
+  }
+  @media (max-height: 535px) {
+    .rail {
+      gap: 0;
+    }
+    .rail :global(.shortcut) {
+      block-size: min(2rem, 8dvh);
+    }
   }
 </style>

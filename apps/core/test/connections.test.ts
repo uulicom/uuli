@@ -154,9 +154,14 @@ test('isolated accounts and inherited grants reach only authorized provider turn
     ['c', b]
   ])
     await mem.setSetting('folder-defaults:' + folder, { mcp: { [id]: 'write' } });
-  const { resolvedFolder, saveDefaults } = await import('#lib/server/folder-defaults.ts');
+  const { resolvedFolder, saveDefaults, folderAccess } =
+    await import('#lib/server/folder-defaults.ts');
   const child = await resolvedFolder(mem.db, 'c');
   assert.deepEqual(child.defaults, {});
+  const access = await folderAccess('c');
+  assert.equal(access.entries.find((e) => e.id === a)?.from, 'Personal');
+  assert.equal(access.entries.find((e) => e.id === b)?.from, 'Both');
+  assert.ok(!JSON.stringify(access).includes(token));
   await saveDefaults('c', { ...child.defaults, connectors: true }, child.defaults);
   assert.deepEqual((await resolvedFolder(mem.db, 'c')).grants, { [a]: 'write', [b]: 'write' });
   t.mock.method(Client.prototype, 'connect', async () => {});
@@ -601,11 +606,13 @@ test('Streamable HTTP falls back only for incompatible transports, and local cli
     for (const id of ids) await remove(id);
   }
 });
-test('Connections is nested and searchable while provider settings keep their previous alias', async () => {
-  const { PLACES } = await import('#lib/shell/places.ts');
+test('Connections follows Agents on the rail and is searchable while provider settings keep their previous alias', async () => {
+  const { railPlaces } = await import('#lib/shell/places.ts');
   const { findSettings, sections } = await import('#lib/settings/catalog.ts');
-  const child = PLACES.find((p) => p.href === '/agents?tab=connections');
-  assert.equal(child?.under, '/agents');
+  const index = railPlaces.findIndex((p) => p.href === '/agents');
+  assert.ok(index >= 0);
+  const child = railPlaces[index + 1];
+  assert.equal(child?.href, '/agents?tab=connections');
   assert.equal(child?.label, 'Connections');
   assert.ok(child?.words.includes('mcp'));
   assert.equal(sections.find((s) => s[0] === 'connect')?.[1], 'AI providers');

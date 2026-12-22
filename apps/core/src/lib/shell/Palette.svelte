@@ -140,7 +140,7 @@
       rows.forEach((c, i) =>
         out.push({
           id: 'chat-' + c.id,
-          icon: c.archived_at ? 'archive' : 'chat',
+          icon: c.archived_at ? 'archive' : 'chat-bubble',
           label: c.title || 'New chat',
           heading: i === 0 ? label : undefined,
           hint:
@@ -158,7 +158,7 @@
         .forEach(({ f }, i) =>
           out.push({
             id: 'folder-' + f.id,
-            icon: 'folder',
+            icon: 'chat-folder',
             label: f.name,
             heading: i === 0 ? 'Folders' : undefined,
             hint: f.parent_id ? paths.get(f.parent_id) : undefined,
@@ -213,7 +213,9 @@
         icon: 'plus',
         label: 'New chat',
         hint: platform.shortcut.label('N'),
-        run: () => startChat('')
+        run: () => {
+          palette.newChat = true;
+        }
       });
     const v = watch.view;
     if (v?.on && !v.paused && has('take a breather pause'))
@@ -456,7 +458,7 @@
             {#if p.file}
               {@const file = p.file}
               <Button variant="secondary" size="sm" onclick={() => showInFinder(file)}>
-                <Icon name="folder" size={14} />
+                <Icon name="chat-folder" size={14} />
                 Show in {platform.words.fileManager}
               </Button>
             {/if}

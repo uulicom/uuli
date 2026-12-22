@@ -48,7 +48,7 @@
       </span>
     </span>
     <span class="flex items-center gap-1">
-      {#each stages as stage}
+      {#each stages.length === 1 && badge.label === 'Running' ? [] : stages as stage}
         <span title={stage.title} class="min-w-0 flex items-center gap-0.5 {stage.tone}">
           <span class="sr-only">{stage.title}</span>
           <span aria-hidden="true">{stage.mark}</span>

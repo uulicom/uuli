@@ -59,11 +59,18 @@ export async function shownChats<T extends TitledChat>(
 ): Promise<(T & { private: boolean })[]> {
   const kept = await markedPrivate(rows).catch((e: unknown) => {
     console.error('uuli: private chats could not be read', e);
-    return new Set(rows.filter((c) => c.title_private === true).map((c) => c.id));
+    // If rule lookup failed, only show chat text when the user explicitly chose to show it.
+    return new Set(rows.filter((c) => c.title_private !== false).map((c) => c.id));
   });
   return rows.map((c) =>
     kept.has(c.id)
-      ? { ...c, title: privateTitle(c.created_at), last: null, private: true }
+      ? {
+          ...c,
+          title: privateTitle(c.created_at),
+          sidebarTitle: undefined,
+          last: null,
+          private: true
+        }
       : { ...c, private: false }
   );
 }

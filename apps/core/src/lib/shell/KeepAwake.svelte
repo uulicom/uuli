@@ -182,7 +182,7 @@
     {#if !open}
       <span
         aria-hidden="true"
-        class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute end-0 bottom-full mb-1.5 hidden w-max px-2 py-1 font-medium"
+        class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute start-full ms-2 z-50 hidden w-max px-2 py-1 font-medium"
       >
         {tip}
       </span>
@@ -432,15 +432,14 @@
 
 <style>
   .tooltip {
-    /* Leave room for Usage and Settings in the footer, even at minimum width. */
-    max-inline-size: min(18rem, 100cqi - 4rem);
+    max-inline-size: min(18rem, 100vw - 4rem);
   }
   .shortcut:focus-visible .tooltip,
   .shortcut:hover .tooltip {
     display: block;
   }
   .panel {
-    inset-inline-start: max(0px, 100% - 18rem);
+    inset-inline-start: 0;
     max-block-size: calc(100dvh - 6.5rem);
   }
   .choice,

@@ -124,24 +124,9 @@ test('Make offers only pieces Uuli can finish in this chat', () => {
   assert.deepEqual(keep({ needs: ['Let Uuli change files when you ask'] }), []);
 });
 
-test('Make gets only the selected prompt once, including after a cancelled navigation', async () => {
-  for (const [id, ask] of [
-    ['one', 'Draft a brief.'],
-    ['two', 'Draft a plan.']
-  ]) {
-    await words.openMakeIdea(id, ask, async (path) => {
-      assert.equal(path, '/make');
-      assert.deepEqual(words.takeMakeIdea(), { id, ask, context: words.ideaContext('make:' + id) });
-      assert.equal(words.takeMakeIdea(), undefined);
-    });
-    assert.equal(words.takeMakeIdea(), undefined);
-  }
-  await assert.rejects(
-    words.openMakeIdea('three', 'Draft a post.', async () => {
-      throw Error('cancelled');
-    })
-  );
-  assert.equal(words.takeMakeIdea(), undefined);
+test('Home starts writing ideas directly in a chat with their original context', () => {
+  assert.equal(words.makeIdeaContext('one'), words.ideaContext('make:one'));
+  assert.ok(!('make' in words.IDEA_PLACE));
 });
 
 test('what Uuli can do is said from the switches as they are', () => {

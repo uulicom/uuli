@@ -14,7 +14,7 @@
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
-  import { folderItemCount } from '#lib/chats/sidebar-runs.ts';
+  import { folderItemCount, runBadge, type SidebarRun } from '#lib/chats/sidebar-runs.ts';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
@@ -58,6 +58,8 @@
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import type { ChatChoice } from '#lib/chats/models.ts';
   import FolderPicker from './FolderPicker.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
+  import FolderAccess from './FolderAccess.svelte';
   import NewChatMenu from './NewChatMenu.svelte';
   import { chatFaces, type SidebarFace } from './chat-agents.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
@@ -122,13 +124,10 @@
   /** The row last clicked: Shift with a click picks from it to the row clicked. */
   let anchor = $state<string | null>(null);
 
-  /** How many chats before the list offers its tools. */
-  const TOOLS_FROM = 2;
-
   let query = $state('');
   let searching = $state(false);
   const q = $derived(query.trim().toLowerCase());
-  const titleOf = (c: ChatRow) => c.title || 'New chat';
+  const titleOf = (c: ChatRow) => c.sidebarTitle || c.title || 'New chat';
 
   /**
    * Chats found by what was said in them, not only their titles (`/api/chats/search`), each with
@@ -283,17 +282,71 @@
     };
   });
 
+  let runsTab = $state(false);
+  let access = $state<string>();
+  const expanded = new SvelteSet<string>();
+  function toggleStack(id: string) {
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+  }
+  const keys = $derived(platform.shortcut);
+  const activeFolder = $derived(
+    page.url.pathname.startsWith('/folders/')
+      ? page.params.id
+      : page.url.pathname === '/agents'
+        ? page.url.searchParams.get('folder')
+        : page.url.pathname.startsWith('/chats/')
+          ? chats.list.find((c) => c.id === page.params.id)?.folder_id
+          : undefined
+  );
+
+  const pendingFor = (run: SidebarRun) =>
+    !!run.child && (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review);
+  function category(run: SidebarRun): Group {
+    const badge = runBadge(run, pendingFor(run));
+    if (
+      badge.label === 'Needs input' ||
+      badge.label === 'Ready' ||
+      (run.child && statuses.get(run.child)?.group === 'Needs you')
+    )
+      return 'Needs you';
+    return badge.label === 'Completed' || badge.label === 'Stopped' ? 'Finished' : 'Running';
+  }
+  // Use the privacy-filtered run index. A workflow appears once, even after several handoffs.
+  const activity = $derived.by(() => {
+    const result = new Map(groups.map((g) => [g, [] as { chat: ChatRow; run?: SidebarRun }[]]));
+    for (const chat of ordered) {
+      if (!visibleSet.has(chat.id)) continue;
+      const runs = runsByParent(chat.id);
+      for (const run of runs) result.get(category(run))?.push({ chat, run });
+      const status = statuses.get(chat.id);
+      if (
+        status &&
+        !runForChat(chat.id) &&
+        !(status.group === 'Finished' && runs.some((r) => r.finished === undefined))
+      )
+        result.get(status.group)?.push({ chat });
+    }
+    return result;
+  });
   const counts = $derived(
     groups
-      .map((group) => ({
-        group,
-        count: current.filter((c) => statuses.get(c.id)?.group === group).length
-      }))
+      .map((group) => ({ group, count: activity.get(group)?.length ?? 0 }))
       .filter((g) => g.count)
   );
+  const running = $derived(activity.get('Running')?.length ?? 0);
+  const needs = $derived(activity.get('Needs you')?.length ?? 0);
+  function tab(runs: boolean) {
+    runsTab = runs;
+    searching = false;
+    query = '';
+    filter = undefined;
+    access = undefined;
+    list?.scrollTo({ top: 0 });
+  }
   let filter = $state<Group>();
   $effect(() => {
-    if (searching || !counts.some((g) => g.group === filter)) filter = undefined;
+    if (searching || (!selecting && !counts.some((g) => g.group === filter))) filter = undefined;
   });
   const prefKey = 'uuli-chat-layout-v1';
   function readLayout() {
@@ -441,12 +494,19 @@
     new Map(current.filter((c) => c.context?.startsWith('handoff:')).map((c) => [c.id, c]))
   );
   const visibleSet = $derived(new Set(ids(current)));
+  // Bulk actions operate on actual chat IDs. A queued run without a worker cannot be selected.
+  const filteredIds = $derived.by(() => {
+    if (!filter) return;
+    return new Set(
+      activity
+        .get(filter)
+        ?.flatMap(({ chat, run }) => (run ? (run.child ? [run.child] : []) : [chat.id]))
+    );
+  });
   const shown = $derived(
     ordered.filter(
       (c) =>
-        !c.archived_at &&
-        visibleSet.has(c.id) &&
-        (filter ? statuses.get(c.id)?.group === filter : match(c))
+        !c.archived_at && visibleSet.has(c.id) && (filteredIds ? filteredIds.has(c.id) : match(c))
     )
   );
   const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
@@ -464,6 +524,7 @@
       searching = false;
       query = '';
       filter = undefined;
+      runsTab = false;
       revealFolder(folder);
       void tick().then(() => {
         if (palette.folder !== folder) return;
@@ -519,14 +580,6 @@
   const chosenFolders = $derived(folders.list.filter((f) => pickedFolders.has(f.id)));
   let choosing = $state(false);
   const selecting = $derived(choosing || chosen.length > 0 || chosenFolders.length > 0);
-  /**
-   * Select all, Search and New folder wait until there are chats to sort: two or more, or a
-   * folder already. While hidden, rows show no checkbox either; each row's menu still archives and
-   * deletes.
-   */
-  const tools = $derived(
-    chats.list.length >= TOOLS_FROM || folders.list.length > 0 || searching || selecting
-  );
   const allArchived = $derived(chosen.length > 0 && chosen.every((c) => c.archived_at));
   const allPicked = (rows: ChatRow[]) => rows.length > 0 && rows.every((c) => picked.has(c.id));
   const allOn = $derived(allPicked(shown));
@@ -591,13 +644,14 @@
     then?: (folder: ChatFolder) => void;
     parent?: string;
   } | null>(null);
-  const canArrange = $derived(!searching && !filter && !selecting && !naming);
+  const canArrange = $derived(!searching && !runsTab && !selecting && !naming);
   let list = $state<HTMLElement | undefined>();
   function newFolder(parent?: string, then?: (folder: ChatFolder) => void) {
     if (parent) {
       searching = false;
       query = '';
       filter = undefined;
+      runsTab = false;
       revealFolder(parent);
     } else list?.scrollTo({ top: 0 });
     naming = { id: 'new', text: '', then, parent };
@@ -642,6 +696,7 @@
       searching = false;
       query = '';
       filter = undefined;
+      runsTab = false;
       if (folder) revealFolder(folder);
     } finally {
       starting = false;
@@ -672,13 +727,13 @@
     const rtl = getComputedStyle(from).direction === 'rtl';
     menu = { kind, id, from, start: rtl ? window.innerWidth - r.right : r.left, top: r.bottom + 4 };
   }
-  function workerMenu(e: MouseEvent, id: string) {
+  function workerMenu(e: MouseEvent, id: string, kind: 'chat' | 'folder' = 'chat') {
     e.preventDefault();
     const from = e.currentTarget as HTMLElement;
     const rtl = getComputedStyle(from).direction === 'rtl';
-    if (!e.clientX && !e.clientY) return openMenu(e, 'chat', id);
+    if (!e.clientX && !e.clientY) return openMenu(e, kind, id);
     menu = {
-      kind: 'chat',
+      kind,
       id,
       from,
       start: rtl ? window.innerWidth - e.clientX : e.clientX,
@@ -737,6 +792,7 @@
           searching = false;
           query = '';
           filter = undefined;
+          runsTab = false;
           if (parent) revealFolder(parent);
         }
       };
@@ -758,6 +814,16 @@
     if (!m) return [];
     if (m.kind === 'sort')
       return [
+        { label: 'New chat in…', icon: 'plus', run: () => (palette.newChat = true) },
+        { label: 'New folder', icon: 'folder-plus', run: () => newFolder() },
+        {
+          label: selecting ? 'Clear selection' : 'Select chats',
+          icon: 'list',
+          run: () => {
+            if (selecting) clear();
+            else choosing = true;
+          }
+        },
         { head: 'Sort chats' },
         ...Object.entries(orders).map(([key, label]) => ({
           label,
@@ -781,14 +847,14 @@
       if (!f) return [];
       return [
         ...steps({ kind: 'folders', id: f.id, parent: f.parent_id }),
-        { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
+        { label: 'New chat in ' + f.name, icon: 'plus', run: () => newChatHere(f.id) },
         { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
         {
           label: 'Move folder…',
           picker: true,
-          icon: 'folder',
+          icon: 'chat-folder',
           run: () => {
             menu = { ...m, kind: 'parent' };
           }
@@ -820,7 +886,7 @@
         : [
             {
               label: 'Move to…',
-              icon: 'folder',
+              icon: 'chat-folder',
               picker: true,
               run: () => {
                 menu = { ...m, kind: 'move' };
@@ -993,7 +1059,7 @@
     'absolute inset-y-0 start-0.5 z-10 my-auto size-6 items-center justify-center ' +
       (selecting ? 'flex' : 'hidden')
   );
-  const shift = $derived(selecting ? 'ps-7' : 'ps-2.5');
+  const shift = $derived(selecting ? 'ps-7' : 'ps-1.5');
   const BOX = 'accent-(--color-accent) size-3.5';
   const DOTS =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable me-0.5 size-6 shrink-0 items-center justify-center rounded-6';
@@ -1011,8 +1077,41 @@
 
 <svelte:window onkeydown={escape} />
 
-{#snippet row(c: ChatRow)}
+{#snippet signal(group: Group, label: string)}
+  {#if group === 'Needs you'}
+    <span
+      class="attention grid size-4 shrink-0 place-items-center rounded-full text-caption font-bold"
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      ?
+    </span>
+  {:else if group === 'Running'}
+    <span
+      title={label}
+      role="img"
+      aria-label={label}
+      class="size-3.5 shrink-0 rounded-full border-2 border-accent border-e-transparent motion-safe:animate-spin"
+    ></span>
+  {:else}
+    <span class="sr-only">{label}</span>
+  {/if}
+{/snippet}
+
+{#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
+  {@const detail = !layout.compact || runsTab}
   {@const on = page.url.pathname === `/chats/${c.id}`}
+  {@const highlighted = on || (!!selectedRun && stack?.runs.some((r) => r.id === selectedRun))}
+  {@const rollup = stack && [
+    ...stack.runs.map(category),
+    ...stack.children.map((child) => statuses.get(child.id)?.group)
+  ]}
+  {@const group = rollup?.includes('Needs you')
+    ? 'Needs you'
+    : rollup?.includes('Running')
+      ? 'Running'
+      : undefined}
   {@const status = statuses.get(c.id)}
   {@const count = resources.servers.filter((s) => s.chat === c.id).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
@@ -1027,16 +1126,16 @@
     <div
       use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
       draggable={canArrange && !c.archived_at}
-      class="group/row relative isolate flex {said || (status && !layout.compact)
-        ? 'min-h-7.5 py-1'
-        : 'h-7.5'} items-center rounded-8 {on
-        ? 'text-content-primary'
+      class="chat-row group/row relative isolate flex {said || (status && detail)
+        ? 'min-h-8.5 py-1'
+        : 'h-8.5'} items-center rounded-8 {highlighted
+        ? 'text-accent-label font-semibold'
         : sel
           ? 'text-content-primary bg-surface-card'
           : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
     >
-      {#if on}{@render hereMark()}{/if}
-      {#if tools}
+      {#if highlighted}{@render hereMark()}{/if}
+      {#if selecting}
         <label class={PICK}>
           <input
             type="checkbox"
@@ -1051,7 +1150,7 @@
       {/if}
       <a
         href="/chats/{c.id}"
-        oncontextmenu={c.context?.startsWith('handoff:') ? (e) => workerMenu(e, c.id) : undefined}
+        oncontextmenu={(e) => workerMenu(e, c.id)}
         draggable="false"
         title={agents.length
           ? agents.map((a) => a.name).join(', ') + ' · ' + titleOf(c)
@@ -1060,26 +1159,21 @@
         aria-current={on ? 'page' : undefined}
       >
         {#if agents.length}
-          <span class="flex shrink-0 -space-x-1.5">
+          <span class="flex shrink-0 -space-x-2">
             {#each agents.slice(0, 2) as agent (agent.id)}
               <span class="flex rounded-full ring-1 ring-surface-window">
-                <AgentFace {agent} size={19} />
+                <AgentFace {agent} size={26} />
               </span>
             {/each}
           </span>
           <span class="sr-only">With {agents.map((a) => a.name).join(', ')}. </span>
-        {/if}
+        {:else}<Icon name="chat-bubble" size={16} class="opacity-75" />{/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
-            {#if status && layout.compact}<span
-                aria-label={status.label}
-                role="img"
-                title={status.label}
-                class={tone(status.group)}
-              >
-                <Icon name={status.icon} size={13} />
-              </span>{/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+            {#if !detail && status && (status.group === 'Needs you' || !group)}
+              {@render signal(status.group, status.label)}
+            {/if}
             {#if count}<span
                 class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-content-muted"
                 title={count + (count === 1 ? ' service running' : ' services running')}
@@ -1095,7 +1189,7 @@
           {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
               {said}
             </span>{/if}
-          {#if status && !layout.compact}
+          {#if status && detail}
             {@const label = activityLabel(status, active, now, updateReads[c.id])}
             {@const duration = active ? now - active.started : status.duration}
             <span
@@ -1128,6 +1222,32 @@
       >
         <Icon name="dots" size={15} stroke={2.4} />
       </button>
+      {#if stack}
+        {@const n = stack.runs.length + stack.children.length}
+        {@const label =
+          stack.children.length === 0
+            ? n === 1
+              ? 'run'
+              : 'runs'
+            : stack.runs.length
+              ? 'items'
+              : n === 1
+                ? 'worker'
+                : 'workers'}
+        <button
+          type="button"
+          aria-expanded={expanded.has(c.id)}
+          aria-label="{n} {label} for {titleOf(c)}"
+          onclick={() => toggleStack(c.id)}
+          class="me-1.25 flex h-6 shrink-0 items-center gap-1 rounded-6 px-1.5 text-caption font-medium text-content-secondary hover:bg-surface-card-hover aria-expanded:bg-surface-inset"
+        >
+          {#if group && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
+              group,
+              group
+            )}{:else}{n} {label}{/if}
+          <Icon name="chevron-right" size={11} class={expanded.has(c.id) ? 'rotate-90' : ''} />
+        </button>
+      {/if}
     </div>
   {/if}
 {/snippet}
@@ -1135,7 +1255,7 @@
 {#snippet nameField(label: string)}
   {#if naming}
     <div class="flex h-7.5 items-center gap-2 ps-2.5 pe-1">
-      <Icon name={naming.chat ? 'pencil' : 'folder'} size={15} class="text-content-muted" />
+      <Icon name={naming.chat ? 'pencil' : 'chat-folder'} size={15} class="text-content-muted" />
       <input
         bind:value={naming.text}
         use:focusNow
@@ -1151,80 +1271,113 @@
 {/snippet}
 
 <div
-  class="group/chats flex min-h-0 flex-1 flex-col gap-0.5 select-none"
+  class="group/chats flex min-w-0 min-h-0 flex-1 flex-col ps-2.5 gap-0.5 select-none"
   data-selecting={selecting}
   role="group"
   aria-label="Chats"
 >
-  <div class="relative flex items-center gap-0.5 pe-1 pb-1">
-    {#if tools}
-      <label class={PICK}>
-        <input
-          type="checkbox"
-          class={BOX}
-          checked={allOn}
-          use:indeterminate={!allOn && chosen.length > 0}
-          disabled={!shown.length}
-          aria-label={q ? 'Select every chat found' : 'Select all chats'}
-          onchange={() => toggleAll(shown)}
-        />
-      </label>
-    {/if}
-    <h2 class="text-content-muted text-caption min-w-0 flex-1 font-sans font-medium {shift}">
-      Chats
-    </h2>
-    {#if tools}
-      <button
-        type="button"
-        class="{HEAD_BUTTON} aria-pressed:bg-surface-card aria-pressed:text-accent-label"
-        aria-label="Select chats"
-        title="Select chats"
-        aria-pressed={selecting}
-        onclick={() => {
-          if (selecting) clear();
-          else choosing = true;
-        }}
-      >
-        <Icon name="list" size={16} />
-      </button>
-      <button
-        type="button"
-        class={HEAD_BUTTON}
-        aria-label="Sort chats and change layout"
-        title={'Sort chats · ' + orders[layout.order]}
-        aria-haspopup="menu"
-        aria-expanded={menu?.kind === 'sort'}
-        onclick={(e) => openMenu(e, 'sort')}
-      >
-        <Icon name="sort" size={16} />
-      </button>
-      <button
-        type="button"
-        class={HEAD_BUTTON}
-        aria-label="Search chats"
-        aria-pressed={searching}
-        title="Search chats, the Archive too"
-        onclick={() => {
-          searching = !searching;
-          if (!searching) query = '';
-        }}
-      >
-        <Icon name="search" size={14} />
-      </button>
-      <button
-        type="button"
-        class={HEAD_BUTTON}
-        aria-label="New folder"
-        title="New folder"
-        onclick={() => newFolder()}
-      >
-        <Icon name="folder-plus" size={15} />
-      </button>
-    {/if}
-    <NewChatMenu class={HEAD_BUTTON} disabled={starting} start={newChatHere} />
+  <div class="absolute end-3 top-2 flex items-center gap-2">
+    <button
+      type="button"
+      class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover"
+      title={'Ask or jump to… · ' + keys.label('K')}
+      aria-label="Ask or jump to…"
+      aria-keyshortcuts={keys.aria('K')}
+      aria-haspopup="dialog"
+      onclick={() => (palette.open = true)}
+    >
+      <Icon name="search" size={17} />
+    </button>
+    <NewChatMenu
+      primary
+      destination={activeFolder ?? undefined}
+      class="pressable bg-accent-surface text-accent-label hover:bg-surface-card-hover text-small flex h-8 items-center justify-center gap-1 rounded-10 px-2.5 font-semibold"
+      disabled={starting}
+      start={newChatHere}
+    />
   </div>
+  <div
+    role="group"
+    aria-label="Sidebar view"
+    class="view-switch flex items-center rounded-10 bg-surface-inset p-0.5 mb-2 mt-0.5"
+  >
+    {#each [false, true] as runs}
+      <button
+        type="button"
+        aria-pressed={runsTab === runs}
+        disabled={selecting || !!naming}
+        class="pressable flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-8 h-8 text-small font-medium text-content-secondary hover:text-content-primary aria-pressed:text-content-primary aria-pressed:bg-surface-card aria-pressed:shadow-1 disabled:opacity-60"
+        onclick={() => tab(runs)}
+      >
+        <Icon name={runs ? 'activity' : 'chat-bubble'} size={16} />
+        {runs ? 'Runs' : 'Chats'}
+        {#if runs && running}<span
+            title="{running} running"
+            class="bg-accent-surface text-accent-label rounded-6 px-1.5 text-caption font-semibold"
+          >
+            {running}<span class="sr-only"> running</span>
+          </span>{/if}
+        {#if runs && needs}{@render signal('Needs you', needs + ' need input')}{/if}
+      </button>
+    {/each}
+  </div>
+  {#if !runsTab || selecting}
+    <div class="relative flex items-center gap-0.5 pe-1 pb-1">
+      {#if selecting}
+        <label class={PICK}>
+          <input
+            type="checkbox"
+            class={BOX}
+            checked={allOn}
+            use:indeterminate={!allOn && chosen.length > 0}
+            disabled={!shown.length}
+            aria-label={q ? 'Select every chat found' : 'Select all chats'}
+            onchange={() => toggleAll(shown)}
+          />
+        </label>
+      {/if}
+      <h2 class="text-content-muted text-caption min-w-0 flex-1 font-sans font-medium {shift}">
+        {searching ? 'Search' : selecting ? 'Select chats' : 'Folders'}
+      </h2>
+      {#if !selecting}
+        <button
+          type="button"
+          class={HEAD_BUTTON}
+          aria-label="Search chats"
+          aria-pressed={searching}
+          title="Search chats, the Archive too"
+          onclick={() => {
+            searching = !searching;
+            if (!searching) query = '';
+          }}
+        >
+          <Icon name="search" size={14} />
+        </button>
+        <button
+          type="button"
+          class={HEAD_BUTTON}
+          aria-label="New folder"
+          title="New folder"
+          onclick={() => newFolder()}
+        >
+          <Icon name="folder-plus" size={15} />
+        </button>
+        <button
+          type="button"
+          class={HEAD_BUTTON}
+          aria-label="Sort chats and change layout"
+          title={'Folder and chat options · ' + orders[layout.order]}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'sort'}
+          onclick={(e) => openMenu(e, 'sort')}
+        >
+          <Icon name="dots" size={16} />
+        </button>
+      {/if}
+    </div>
+  {/if}
 
-  {#if !searching && counts.length}
+  {#if runsTab && counts.length && !selecting}
     <div
       class="filters flex items-center gap-1 px-1 pb-2"
       role="group"
@@ -1257,6 +1410,15 @@
         </button>
       {/each}
     </div>
+  {/if}
+  {#if runsTab && filter && shown.length && !selecting}
+    <button
+      type="button"
+      class="text-caption hover:text-accent-label text-content-secondary self-end px-2 py-1"
+      onclick={() => (choosing = true)}
+    >
+      Select chats
+    </button>
   {/if}
   {#if searching}
     <div class="px-1 pb-1" in:land>
@@ -1362,7 +1524,7 @@
   <!-- `relative`: what is hidden for screen readers inside a row stays inside the scrolling list. -->
   <ul
     bind:this={list}
-    class="chat-list relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1.5"
+    class="chat-list relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"
   >
     {#if naming?.id === 'new' && !naming.parent}
       <li>{@render nameField('Name the new folder')}</li>
@@ -1372,8 +1534,9 @@
       {@const children = rows.filter(
         (r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id))
       )}
-      {@render row(c)}
-      {#if (runs.length || children.length) && !q && !filter}
+      {@const stack = !!(runs.length || children.length) && !q && !filter}
+      {@render row(c, stack && !selecting ? { runs, children } : undefined)}
+      {#if stack && (selecting || expanded.has(c.id))}
         <div class="relative ms-4 border-s border-border-subtle ps-2">
           {#if selecting}
             {@const all = allPicked(children)}
@@ -1388,38 +1551,31 @@
               />
             </label>
           {/if}
-          <details open={selecting || runs.length > 0}>
-            <summary
-              class="cursor-pointer text-caption text-content-secondary"
-              class:ms-7={selecting}
-              class:leading-6={selecting}
-            >
-              {#if runs.length}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{/if}
-              {#if children.length}{runs.length ? ' · ' : ''}{children.length}
-                {children.length === 1 ? 'worker' : 'workers'}{/if}
-            </summary>
-            <ul>
-              {#each runs as run (run.id)}
-                {@const worker = run.child && workers.get(run.child)}
-                <li>
-                  {#if worker && naming?.id === worker.id}
-                    {@render nameField('Rename chat')}
-                  {:else}
-                    <RunStack
-                      {run}
-                      title={worker && worker.title_renamed ? titleOf(worker) : run.title}
-                      oncontextmenu={worker ? (e) => workerMenu(e, worker.id) : undefined}
-                      {now}
-                      selected={selectedRun === run.id}
-                      pending={!!run.child &&
-                        (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
-                    />
-                  {/if}
-                </li>
-              {/each}
-              {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
-            </ul>
-          </details>
+          {#if selecting}<div class="ms-7 text-caption leading-6 text-content-muted">
+              {children.length}
+              {children.length === 1 ? 'worker' : 'workers'}
+            </div>{/if}
+          <ul class="flex flex-col gap-0.5 pt-1">
+            {#each runs as run (run.id)}
+              {@const worker = run.child && workers.get(run.child)}
+              <li>
+                {#if worker && naming?.id === worker.id}
+                  {@render nameField('Rename chat')}
+                {:else}
+                  <RunStack
+                    {run}
+                    title={worker && worker.title_renamed ? titleOf(worker) : run.title}
+                    oncontextmenu={worker ? (e) => workerMenu(e, worker.id) : undefined}
+                    {now}
+                    selected={selectedRun === run.id}
+                    pending={!!run.child &&
+                      (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
+                  />
+                {/if}
+              </li>
+            {/each}
+            {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
+          </ul>
         </div>
       {/if}
     {/snippet}
@@ -1429,14 +1585,16 @@
         {@const contents = inside(f.id)}
         {@const count = folderItemCount(contents, runsByParent, runForChat)}
         {@const menuOpen = (menu?.kind === 'folder' || menu?.kind === 'parent') && menu.id === f.id}
-        <li animate:reorderFolder class:ms-4={ancestors.length > 0 && ancestors.length <= 4}>
+        <li animate:reorderFolder>
           {#if naming?.id === f.id}
             {@render nameField(`Rename ${f.name}`)}
           {:else}
             <div
               use:sequence={{ kind: 'folders', id: f.id, parent: f.parent_id }}
               draggable={canArrange}
-              class="group/row text-content-secondary hover:text-content-primary hover:bg-surface-card relative flex h-7.5 items-center rounded-8"
+              class="folder-row group/row {activeFolder === f.id
+                ? 'text-content-primary'
+                : 'text-content-secondary'} hover:text-content-primary hover:bg-surface-card relative flex h-8.5 items-center rounded-8"
             >
               <label class={PICK}>
                 <input
@@ -1452,6 +1610,7 @@
                 class="text-small flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
                 aria-expanded={open}
                 data-jump-folder={f.id}
+                oncontextmenu={(e) => workerMenu(e, f.id, 'folder')}
                 title={path}
                 onclick={() => fold(f.id)}
               >
@@ -1462,10 +1621,14 @@
                     ? 'rotate-90'
                     : ''}"
                 />
-                <Icon name="folder" size={16} class="shrink-0" />
+                <Icon name="chat-folder" size={17} stroke={1.8} />
                 <span class="min-w-0 flex-1 truncate">{f.name}</span>
                 <span class="text-content-muted text-caption font-normal">
-                  {count || ''}<span class="sr-only"> {count === 1 ? 'item' : 'items'}</span>
+                  {#if !open && count}{count}{:else}<span class="sr-only">{count}</span>{/if}<span
+                    class="sr-only"
+                  >
+                    {count === 1 ? 'item' : 'items'}
+                  </span>
                 </span>
               </button>
               <NewChatMenu
@@ -1486,15 +1649,43 @@
               >
                 <Icon name="dots" size={15} stroke={2.4} />
               </button>
+              <button
+                type="button"
+                class="{DOTS} flex aria-expanded:bg-accent-surface aria-expanded:text-accent-label"
+                aria-label="Folder access for {path}"
+                title="Folder access · {path}"
+                aria-expanded={access === f.id}
+                onclick={() => (access = access === f.id ? undefined : f.id)}
+              >
+                <Icon name="shield" size={16} />
+              </button>
+            </div>
+          {/if}
+          {#if access === f.id}
+            <div class="ms-1 my-1 rounded-10 border border-border-subtle bg-surface-card p-1">
+              <FolderAccess id={f.id} />
+              <button
+                type="button"
+                class="flex w-full gap-1.5 items-center text-accent-label text-small font-medium px-2.5 py-1.5 hover:bg-surface-inset rounded-8"
+                disabled={starting}
+                onclick={() => newChatHere(f.id)}
+              >
+                <Icon name="plus" size={15} />New chat here
+              </button>
             </div>
           {/if}
           {#if naming?.parent === f.id}
             <div class="ms-4">{@render nameField('Name the new subfolder')}</div>
           {/if}
           {#if open}
-            <div transition:slide={{ duration: ms(180) }} class="mt-0.5 flex flex-col gap-0.5">
+            <div
+              transition:slide={{ duration: ms(180) }}
+              class="flex flex-col gap-0.5 {ancestors.length < 4
+                ? 'border-border-subtle ms-3 border-s ps-1'
+                : ''}"
+            >
               {#if rows.length}
-                <ul class="border-border-subtle ms-3.5 flex flex-col gap-0.5 border-s ps-1">
+                <ul class="flex flex-col gap-0.5">
                   {#each rows.filter((r) => q || filter || !rows.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
                     <li animate:flip={FLIP} in:land>{@render nested(c, rows)}</li>
                   {/each}
@@ -1509,44 +1700,94 @@
         </li>
       {/each}
     {/snippet}
-    {@render folderRows(null)}
-    {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
-      <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
-    {/each}
-    {#if q && !shown.length && !archivedShown.length}
-      <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
-    {:else if !chats.list.length && !folders.list.length && !naming}
-      <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
-    {/if}
-    {#if !filter && (q ? archivedShown.length : archived.length)}
-      <li class="mt-1">
-        <button
-          type="button"
-          class="text-small text-content-muted hover:text-content-primary hover:bg-surface-card pressable flex h-7.5 w-full items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
-          aria-expanded={showArchive}
-          onclick={() => (archiveOpen = !archiveOpen)}
-        >
-          <Icon
-            name="chevron-right"
-            size={13}
-            class="ease-out-soft transition-[rotate] duration-(--motion-fast) {showArchive
-              ? 'rotate-90'
-              : ''}"
-          />
-          <Icon name="archive" size={14} />
-          <span class="min-w-0 flex-1 truncate">Archive</span>
-          <span class="text-caption font-normal">
-            {q ? archivedShown.length : archived.length}<span class="sr-only"> archived</span>
-          </span>
-        </button>
-        {#if showArchive}
-          <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
-            {#each archivedShown as c (c.id)}
-              <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+    {#if runsTab && !selecting}
+      {#each counts.filter((entry) => !filter || filter === entry.group) as entry (entry.group)}
+        <li class="mt-1 mb-2">
+          <h2 class="text-caption px-1.5 py-1 font-semibold {tone(entry.group)}">
+            {entry.group} · {entry.count}
+          </h2>
+          <ul>
+            {#each activity.get(entry.group) ?? [] as { chat, run } (run ? 'run:' + run.id : chat.id)}
+              {@const child = run?.child ? workers.get(run.child) : undefined}
+              {@const id = run?.child ?? chat.id}
+              {@const question = permits.asks.find((a) => a.chat === id)?.questions?.[0]?.question}
+              {@const path =
+                tree.find((e) => e.f.id === (run?.folder ?? chat.folder_id))?.path ??
+                'Outside folders'}
+              <li
+                class="mb-1 rounded-10 p-1 {entry.group === 'Needs you'
+                  ? 'bg-surface-card border border-border-subtle'
+                  : ''}"
+              >
+                <p class="px-1.5 truncate text-caption text-content-muted" title={path}>{path}</p>
+                {#if run && (!child || naming?.id !== child.id)}
+                  <RunStack
+                    {run}
+                    title={child?.title_renamed ? titleOf(child) : run.title}
+                    oncontextmenu={child ? (e) => workerMenu(e, child.id) : undefined}
+                    {now}
+                    selected={selectedRun === run.id}
+                    pending={pendingFor(run)}
+                  />
+                {:else if child}{@render nameField('Rename chat')}
+                {:else}{@render row(chat)}{/if}
+                {#if question && !(child ?? chat).private}
+                  <a
+                    class="block px-2 pb-1 text-small text-content-secondary hover:text-accent-label"
+                    href="/chats/{id}"
+                  >
+                    <span class="line-clamp-3">{question}</span><span
+                      class="text-accent-label text-caption font-semibold"
+                    >
+                      Reply →
+                    </span>
+                  </a>
+                {/if}
+              </li>
             {/each}
           </ul>
-        {/if}
-      </li>
+        </li>
+      {:else}<li class="text-content-muted text-small px-2 py-3">No recent activity.</li>{/each}
+    {:else}
+      {@render folderRows(null)}
+      {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
+        <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
+      {/each}
+      {#if q && !shown.length && !archivedShown.length}
+        <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
+      {:else if !chats.list.length && !folders.list.length && !naming}
+        <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
+      {/if}
+      {#if !filter && (q ? archivedShown.length : archived.length)}
+        <li class="mt-1">
+          <button
+            type="button"
+            class="text-small text-content-muted hover:text-content-primary hover:bg-surface-card pressable flex h-7.5 w-full items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
+            aria-expanded={showArchive}
+            onclick={() => (archiveOpen = !archiveOpen)}
+          >
+            <Icon
+              name="chevron-right"
+              size={13}
+              class="ease-out-soft transition-[rotate] duration-(--motion-fast) {showArchive
+                ? 'rotate-90'
+                : ''}"
+            />
+            <Icon name="archive" size={14} />
+            <span class="min-w-0 flex-1 truncate">Archive</span>
+            <span class="text-caption font-normal">
+              {q ? archivedShown.length : archived.length}<span class="sr-only"> archived</span>
+            </span>
+          </button>
+          {#if showArchive}
+            <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
+              {#each archivedShown as c (c.id)}
+                <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/if}
     {/if}
   </ul>
 </div>
@@ -1659,22 +1900,28 @@
 {/if}
 
 <style>
-  /* A 4px thumb inside an 8px drag target. */
-  @supports selector(::-webkit-scrollbar) {
-    .chat-list {
-      scrollbar-width: auto;
-      scrollbar-color: auto;
-    }
-    .chat-list::-webkit-scrollbar {
-      width: 8px;
-    }
-    .chat-list::-webkit-scrollbar-thumb {
-      border-inline: 2px solid transparent;
-      border-radius: 4px;
-      background: color-mix(in srgb, var(--color-content-primary) 16%, transparent) padding-box;
-    }
+  .attention {
+    background: var(--color-status-caution-surface);
+    color: var(--color-status-caution-label);
+    border: 1px solid currentColor;
   }
 
+  .chat-list {
+    scrollbar-width: none;
+  }
+  .chat-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (hover: hover) {
+    :is(.folder-row, .chat-row):not(:hover, :focus-within)
+      > :global(.hide-until-hover:not([data-state='open'])) {
+      position: absolute;
+      pointer-events: none;
+      inset-inline-end: 2rem;
+    }
+  }
+  .view-switch,
   .filters {
     container-type: inline-size;
   }
@@ -1682,6 +1929,12 @@
     display: none;
   }
   @container (width < 17rem) {
+    .view-switch button {
+      gap: 0.25rem;
+    }
+    .view-switch button :global(svg) {
+      display: none;
+    }
     .status-symbol {
       display: inline-flex;
     }

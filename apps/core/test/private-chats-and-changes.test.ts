@@ -44,7 +44,7 @@ async function chatWith(first: string, rules: unknown = null): Promise<string> {
 
 /** The list as the sidebar reads it. */
 async function listed(): Promise<
-  { id: string; title: string; last?: string | null; private: boolean }[]
+  { id: string; title: string; sidebarTitle?: string; last?: string | null; private: boolean }[]
 > {
   return ((await (await listRoute.GET()).json()) as { chats: never[] }).chats;
 }
@@ -58,6 +58,44 @@ const post = (id: string, body: object) =>
       body: JSON.stringify(body)
     })
   } as Parameters<typeof chatRoute.POST>[0]);
+
+test('the sidebar extends only matching automatic titles and keeps the saved name', async () => {
+  const text = 'Compare the last three versions of the landing page\n   for the spring collection.';
+  const id = await chatWith(text);
+  const row = async () => (await listed()).find((c) => c.id === id)!;
+  const initial = await row();
+  assert.equal(initial.title, text.slice(0, 47).trimEnd() + '…');
+  assert.equal(initial.sidebarTitle, text.replace(/\s+/g, ' '));
+  assert.equal(await shownTitle(id), initial.title);
+  assert.ok(!('opening' in initial));
+  await post(id, { rename: initial.title });
+  assert.equal((await row()).sidebarTitle, undefined);
+
+  const long = await chatWith('Long example '.repeat(1000) + 'never include this ending');
+  const result = (await listed()).find((c) => c.id === long)!;
+  assert.ok(result.sidebarTitle && result.sidebarTitle.length <= 160);
+  assert.doesNotMatch(JSON.stringify(result), /never include this ending/);
+});
+
+test('private, internal, or mismatched openings never extend sidebar titles', async () => {
+  const first = 'Please check the invitation schedule for our April event with hidden details';
+  const hidden = await chatWith(first, [{ id: 'g-hide', phrase: 'April', kind: 'never_say' }]);
+  const marked = await chatWith(first);
+  await post(marked, { titlePrivate: true });
+  const internal = await chatWith(first);
+  await db.query(
+    `update chat_messages set trail='{"internalPrompt":true}' where chat_id=$1 and role='you'`,
+    [internal]
+  );
+  const different = await chatWith(first);
+  await db.query(`update chats set title='An unrelated name…' where id=$1`, [different]);
+  const rows = await listed();
+  for (const id of [hidden, marked, internal, different]) {
+    const row = rows.find((c) => c.id === id)!;
+    assert.equal(row.sidebarTitle, undefined);
+    assert.doesNotMatch(JSON.stringify(row), /hidden details/);
+  }
+});
 
 test('renaming keeps a private chat private and rejects empty or oversized names', async () => {
   const id = await chatWith('Sketches');

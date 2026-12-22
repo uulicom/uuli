@@ -115,10 +115,30 @@ export async function lastRefs(chat: string): Promise<string[]> {
   return Array.isArray(refs) ? refs.filter((x): x is string => typeof x === 'string') : [];
 }
 
-export async function listChats(): Promise<Chat[]> {
+// Only the sidebar needs the longer label. Keep the stored title stable for other surfaces.
+// Check the original naming rule before extending a title, including for older chats.
+function sidebarTitle(title: string, opening: string | null): string | undefined {
+  if (!opening) return;
+  const line = opening
+    .replace(/\[#(?:File|Image) \d+\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (line === title || titleOf(line) !== title) return;
+  const chars = Array.from(line);
+  return chars.length > 160 ? chars.slice(0, 159).join('').trimEnd() + '…' : line;
+}
+
+export async function listChats(): Promise<(Chat & { sidebarTitle?: string })[]> {
   const db = (await memory()).db;
-  const r = await db.query<Chat>(
-    `select c.*, case when c.context like 'handoff:%' then
+  const r = await db.query<Chat & { opening: string | null }>(
+    `select c.*,
+         case when not c.title_renamed and c.title_private is not true and right(c.title, 1) = '…'
+                   and coalesce(c.context, '') not like 'handoff:%' then
+           (select case when m.role = 'you' and not coalesce(m.trail ?| array['internalPrompt','reviewed'], false)
+                        then left(m.text, 512) end
+              from chat_messages m where m.chat_id = c.id order by m.created_at limit 1)
+         end as opening,
+         case when c.context like 'handoff:%' then
          (select agent_id from workflow_tasks where child_chat_id=c.id and agent_id is not null order by created_at desc limit 1) end as "agentId",
          case when c.context like 'agent:%' then
             array(select distinct m.trail->'guest'->>'id' from chat_messages m
@@ -128,7 +148,10 @@ export async function listChats(): Promise<Chat[]> {
             (select count(*)::int from chat_messages m where m.chat_id = c.id) as count
      from chats c order by updated_at desc limit 500`
   );
-  return r.rows;
+  return r.rows.map(({ opening, ...chat }) => ({
+    ...chat,
+    sidebarTitle: sidebarTitle(chat.title, opening)
+  }));
 }
 
 /** A chat that holds a piece: its newest draft card, for Make something's "In progress". */

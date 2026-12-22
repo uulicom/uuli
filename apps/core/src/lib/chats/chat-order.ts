@@ -18,7 +18,7 @@ export function layoutOf(raw: string | null): Layout {
   return {
     order:
       typeof data?.order === 'string' && Object.hasOwn(orders, data.order) ? data.order : 'recent',
-    compact: data?.compact === true,
+    compact: data?.compact !== false,
     chats: ids(data?.chats),
     folders: ids(data?.folders)
   };

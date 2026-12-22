@@ -90,14 +90,15 @@ export async function resolvedFolder(db: Tx, id: string) {
   );
   if (!rows.length) error(404);
   const own = safeFolderDefaults(rows[0].value ?? {});
-  const grants: NonNullable<FolderDefaults['mcp']> = Object.assign(
-    {},
-    ...rows
-      .slice()
-      .reverse()
-      .map((row) => row.value?.mcp)
-  );
-  const local = { id, grants, defaults: own, path: [id], inherited: undefined };
+  const grants: NonNullable<FolderDefaults['mcp']> = {};
+  const sources = new Map<string, string>();
+  for (const row of rows.slice().reverse()) {
+    for (const [account, level] of Object.entries(row.value?.mcp ?? {})) {
+      grants[account] = level;
+      sources.set(account, row.name);
+    }
+  }
+  const local = { id, grants, sources, defaults: own, path: [id], inherited: undefined };
   if (own.developer) return local;
   const index = rows.findIndex((r) => r.value?.developer || r.value?.inheritDeveloper === false);
   if (index < 1) return local;
@@ -127,9 +128,42 @@ export async function resolvedFolder(db: Tx, id: string) {
   return {
     id: parent.id,
     grants,
+    sources,
     path: [...path.map((r) => r.id), parent.id],
     defaults: safeFolderDefaults(defaults),
     inherited: { name: parent.name, project: saved.project, isolated: saved.isolated }
+  };
+}
+
+// Only return display fields for this folder. Never put project paths, identities
+// or connection credentials in the sidebar.
+export async function folderAccess(folder: string) {
+  const mem = await memory();
+  const { accounts } = await import('./connections/store.ts');
+  const { grants, sources, defaults, inherited, id } = await resolvedFolder(mem.db, folder);
+  const project = defaults.project;
+  const root =
+    project && defaults.developer && addable(project, await mem.getSetting<AccessChoice>('access'));
+  const valid =
+    root &&
+    root.ok &&
+    (defaults.isolated === false || root.kind === 'code') &&
+    verifiedGrant(id, defaults, root.path);
+  const entries = (await accounts()).flatMap(({ id, label, status }) => {
+    const level = grants[id];
+    if (level !== 'read' && level !== 'write') return [];
+    return [{ id, label, status, level, from: sources.get(id) }];
+  });
+  return {
+    developer: !defaults.developer
+      ? 'off'
+      : !valid
+        ? 'stale'
+        : defaults.developer.scope === 'folder'
+          ? 'folder'
+          : 'profile',
+    from: inherited?.name,
+    entries
   };
 }
 

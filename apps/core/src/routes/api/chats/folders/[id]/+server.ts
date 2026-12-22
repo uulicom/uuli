@@ -1,7 +1,12 @@
 import { error, json } from '@sveltejs/kit';
 import { deleteFolder, renameFolder, moveFolder } from '#lib/server/chat-folders.ts';
 
-import { folderDefaults, saveDefaults, folderView } from '#lib/server/folder-defaults.ts';
+import {
+  folderDefaults,
+  saveDefaults,
+  folderAccess,
+  folderView
+} from '#lib/server/folder-defaults.ts';
 import { record } from '#lib/server/diagnostics.ts';
 
 export async function POST({ params, request }) {
@@ -31,8 +36,11 @@ export async function POST({ params, request }) {
   return json(options, { headers: { 'cache-control': 'no-store' } });
 }
 
-export async function GET({ params }) {
-  return json(await folderView(params.id), { headers: { 'cache-control': 'no-store' } });
+export async function GET({ params, url }) {
+  return json(
+    url.searchParams.has('access') ? await folderAccess(params.id) : await folderView(params.id),
+    { headers: { 'cache-control': 'no-store' } }
+  );
 }
 
 export async function PUT({ params, request }) {

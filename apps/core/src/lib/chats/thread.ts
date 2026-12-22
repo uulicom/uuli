@@ -24,6 +24,7 @@ import type { ChatUpdate, FollowUp, ProgressView, Trail } from './progress.ts';
 export interface ChatRow {
   id: string;
   title: string;
+  sidebarTitle?: string;
   context: string | null;
   agentId?: string | null;
   guestIds?: string[];
