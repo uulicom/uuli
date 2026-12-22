@@ -47,3 +47,32 @@ export function reviewLabel(state: string) {
       return '';
   }
 }
+
+// Each Activity view owns its own guard. Polls can arrive before navigation finishes.
+export function hudRequest() {
+  let opening = '';
+  return (
+    url: { href: string; searchParams: Pick<URLSearchParams, 'get'> },
+    ticket?: { id: string; private?: boolean; runstate: string }
+  ) => {
+    const review = url.searchParams.get('review') === '1';
+    const change = url.searchParams.get('switch') === '1';
+    if (!review && !change) {
+      opening = '';
+      return;
+    }
+    if (
+      !ticket ||
+      ticket.id !== url.searchParams.get('run') ||
+      ticket.private ||
+      (!review && ticket.runstate !== 'paused_quota') ||
+      opening === url.href
+    )
+      return;
+    opening = url.href;
+    const next = new URL(url.href);
+    next.searchParams.delete('review');
+    next.searchParams.delete('switch');
+    return next;
+  };
+}

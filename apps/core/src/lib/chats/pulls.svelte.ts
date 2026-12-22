@@ -90,12 +90,16 @@ export async function respondToPreview(n: PreviewNotice, dismiss: boolean) {
   }
 }
 
-export async function controlPreview(s: Preview, action: 'openPreview' | 'stopPreview') {
+export async function controlPreview(
+  s: Preview,
+  action: 'openPreview' | 'stopPreview',
+  previewPath?: string
+) {
   try {
     const r = await send<{ ok: boolean }>(
       '/api/chats/' + encodeURIComponent(s.chat) + '/work',
       'POST',
-      { session: s.session, port: s.port, token: s.token, [action]: true }
+      { session: s.session, port: s.port, token: s.token, previewPath, [action]: true }
     );
     if (!r.ok) toast('This preview changed or is unavailable. Check its status.');
     await refresh();

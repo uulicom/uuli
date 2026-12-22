@@ -2,6 +2,47 @@ import type { RunStatus, TaskStatus } from '@uuli/contract';
 import type { WaitReason } from './workflow-activity.ts';
 import { agentsLink } from './team.ts';
 
+export type StageAttempt = {
+  taskId: string;
+  attempt: number;
+  child?: string;
+  agent: string;
+  status: TaskStatus;
+  started?: number;
+  finished?: number;
+  lastHandoff?: string;
+};
+export function handoffId(taskId: string) {
+  return 'handoff-' + taskId;
+}
+
+type AttemptTarget = Pick<StageAttempt, 'taskId' | 'child'>;
+
+// Older runs have a separate chat per pass and no handoff anchors.
+export function attemptLink(item: AttemptTarget, attempts: AttemptTarget[]) {
+  if (!item.child) return;
+  const shared = attempts.some((a) => a.child === item.child && a.taskId !== item.taskId);
+  return (
+    '/chats/' +
+    encodeURIComponent(item.child) +
+    (shared ? '#' + encodeURIComponent(handoffId(item.taskId)) : '')
+  );
+}
+
+export const attemptStatus: Record<TaskStatus, string> = {
+  queued: 'Waiting for a worker slot',
+  running: 'Working',
+  aligning: 'Working',
+  waiting_alignment: 'Needs approval',
+  waiting_user: 'Needs input',
+  waiting_orchestrator: 'Waiting for review',
+  paused_quota: 'Waiting for usage reset',
+  completed: 'Complete',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  interrupted: 'Interrupted'
+};
+
 export type SidebarRun = {
   id: string;
   parent: string;
@@ -14,7 +55,13 @@ export type SidebarRun = {
   finished?: number;
   waitReason?: WaitReason;
   child?: string;
-  stages: { name: string; agent: string; children: string[] }[];
+  stages: {
+    name: string;
+    role?: string;
+    agent: string;
+    children: string[];
+    attempts: StageAttempt[];
+  }[];
 };
 
 export function groupRuns(runs: SidebarRun[]) {

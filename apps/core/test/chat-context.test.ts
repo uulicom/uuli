@@ -76,6 +76,63 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     asked = [];
   });
 
+  test('only the managed trigger is marked and outgoing receipts never enter the next model prompt', async () => {
+    const { id } = await createChat({});
+    const handoff = {
+      direction: 'incoming' as const,
+      taskId: 't',
+      runId: 'r',
+      stageId: 'build',
+      stageName: 'Build',
+      attempt: 1,
+      toAgent: { id: 'builder', name: 'Byte', icon: '' },
+      prompt: 'Orchard opening brief'
+    };
+    const first = await say(id, 'Run the orchard check.', { internalPrompt: true, handoff });
+    assert.ok(first);
+    const { developerThread } = await import('../src/lib/server/ai/developer-thread.ts');
+    let reused = false;
+    const open = (through?: string) =>
+      developerThread(
+        id,
+        ['orchard'],
+        through,
+        first.reply.id,
+        'date\n\nhistory\n\nQuestion: check',
+        'history',
+        () => true,
+        () => {
+          reused = true;
+        }
+      );
+    const provider = '12345678-1234-4234-8234-123456789012';
+    const original = await open();
+    original.accept(provider);
+    await original.finish();
+    await db.query(
+      `insert into chat_messages(id,chat_id,role,text,trail,others_read)
+      values('out',$1,'uuli','hidden orchard receipt','{"handoff":{"direction":"outgoing"}}',false)`,
+      [id]
+    );
+    const second = await say(id, 'What changed in the orchard?');
+    const through = second?.reply.trail?.contextReport?.through;
+    assert.equal(through, first.reply.id);
+    const next = await open(through);
+    assert.equal(next.resume, provider);
+    next.accept(provider);
+    assert.equal(reused, true);
+    const messages = (await getChat(id))!.messages;
+    assert.equal(
+      messages.find((m) => m.text === 'Run the orchard check.')?.trail?.internalPrompt,
+      true
+    );
+    assert.ok(
+      !messages.find((m) => m.text === 'What changed in the orchard?')?.trail?.internalPrompt
+    );
+    assert.match(asked.at(-1)!, /Orchard opening brief/);
+    assert.doesNotMatch(asked.at(-1)!, /hidden orchard receipt/);
+  });
+
   const you = (text: string) => ({ role: 'you' as const, text });
   const uuli = (text: string) => ({ role: 'uuli' as const, text });
 

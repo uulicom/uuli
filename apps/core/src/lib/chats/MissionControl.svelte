@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowChecks from './WorkflowChecks.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
   import { inputFirst, runBadge } from './sidebar-runs.ts';
   import { AI_NAME } from './progress.ts';
@@ -11,7 +12,8 @@
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { tick, untrack } from 'svelte';
-  import { goto, replaceState } from '$app/navigation';
+  import { hudRequest } from './workflow-ui.ts';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -26,6 +28,7 @@
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
+    usageBreakdown,
     builderName,
     latestReview,
     pausedReview,
@@ -68,6 +71,7 @@
     startTask?: () => void;
     onWaiting?: (count: number) => void;
   } = $props();
+  const onlyRun = $derived(workerRun ?? '');
   const parent = $derived(hudParents?.[0]?.id ?? parentId);
   // Ignore unrelated HUD updates while a person is typing.
   const sources = $derived(JSON.stringify(hudParents?.map((r) => r.id) ?? [parentId]));
@@ -227,7 +231,7 @@
     details = undefined;
     await tick();
     if (token !== request || !dialog) return;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     focusTitle?.focus({ preventScroll: true });
     try {
       const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task));
@@ -389,29 +393,15 @@
   const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
-  // Consume a HUD request once, even when the same run is reopened.
+  const consumeRequest = hudRequest();
   $effect(() => {
-    if (page.url.searchParams.get('review') !== '1' || !current || current.private) return;
-    const url = new URL(page.url.href);
-    url.searchParams.delete('review');
+    const ticket = current;
+    const url = consumeRequest(page.url, ticket);
+    if (!url || !ticket) return;
     untrack(() => {
-      replaceState(url, page.state);
-      void open(current!);
+      void goto(url, { replace: true, reset: false, state: page.state });
+      void open(ticket);
     });
-  });
-  let switched = '';
-  $effect(() => {
-    const id = page.url.searchParams.get('switch') === '1' ? runId : '';
-    if (!id) switched = '';
-    else if (
-      current &&
-      !current.private &&
-      current.runstate === 'paused_quota' &&
-      switched !== id
-    ) {
-      switched = id;
-      untrack(() => void open(current!));
-    }
   });
   const counts = $derived.by(() => {
     const totals = new Map<string, number>();
@@ -431,7 +421,7 @@
       : runs.filter((t) => filter === 'All' || lane(t) === filter)
   );
   $effect(() => {
-    const only = workerRun;
+    const only = onlyRun;
     const ids: string[] = JSON.parse(sources);
     const paths = ids.map(
       (id) =>
@@ -440,12 +430,15 @@
           folder,
           ...(id ? { parent: id } : {}),
           ...(openChat ? { guidance: '1' } : {}),
-          ...(workerRun ? { workerRun } : {})
+          ...(only ? { workerRun: only } : {})
         })
     );
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
-    tickets = openChat ? untrack(() => tickets.filter((t) => ids.includes(t.parent))) : [];
+    // Keep matching cards mounted while the next snapshot loads, including unsent replies.
+    tickets = untrack(() =>
+      tickets.filter((t) => ids.includes(t.parent) && (!only || t.id === only))
+    );
     loading = true;
     filter = 'All';
     dialog?.close();
@@ -453,7 +446,8 @@
       try {
         const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
         if (!stale) {
-          tickets = only ? data.filter((t) => t.id === only) : data;
+          const next = only ? data.filter((t) => t.id === only) : data;
+          if (JSON.stringify(next) !== JSON.stringify(tickets)) tickets = next;
           fault = false;
           now = Date.now();
         }
@@ -619,7 +613,7 @@
       {@render progress(t)}
     {/if}
     {#if guidance}
-      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} inline={!!openChat} />{/key}
+      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} />{/key}
     {/if}
     {#if workerRun && !requests.length && t.summary && !t.private}<p
         class="line-clamp-3 text-content-secondary"
@@ -973,11 +967,10 @@
                 Quota reset · {new Date(selected.reset).toLocaleString()}
               </p>{/if}
           {/if}
-          {#each details.receipt?.checks ?? [] as check}
-            <p class="text-small" class:text-status-danger-label={!check.passed}>
-              {check.passed ? 'Passed' : 'Failed'} · {check.name}
-            </p>
-          {/each}
+          {#if details.receipt?.checks?.length}<WorkflowChecks
+              checks={details.receipt.checks}
+              agent={workerFace(library?.agents ?? [], selected.agent, selected.specialist).name}
+            />{/if}
           {#if details.pull}
             {@const pull = details.pull}
             <p class="copyable wrap-anywhere">
@@ -1045,27 +1038,34 @@
             </a>
           {/if}
           {@const total = details.steps.reduce((sum, x) => sum + x.tokens, 0)}
+          {@const breakdown = usageBreakdown(details.steps)}
           <details data-section="usage">
             <summary class="cursor-pointer">
               Checks and usage · {total.toLocaleString()} tokens
             </summary>
+            {#if breakdown}<p class="mt-1 text-caption text-content-secondary tabular-nums">
+                {breakdown}
+              </p>{/if}
             <div class="mt-3 grid gap-1 text-small tabular-nums">
-              {#each details.steps as step, i}
+              {#each details.steps as step, i (step.task ?? 'orchestrator')}
+                {@const usage = usageBreakdown(step)}
                 <div>
                   {details.stages.find((stage) => stage.id === step.stage)?.name ?? step.stage} · {step.agent?.replace(
                     'builtin-',
                     ''
                   ) ?? 'Worker'} · {step.attempt === 1 ? 'Initial pass' : 'Pass ' + step.attempt} · {step.tokens.toLocaleString()}
                   tokens · {Math.round(step.ms / 1000)}s
+                  {#if usage}<p class="text-caption text-content-secondary">{usage}</p>{/if}
                 </div>
                 <div
                   class="h-1 rounded-full"
-                  style:width={(100 * step.tokens) / Math.max(1, total) + '%'}
+                  style:inline-size={(100 * step.tokens) / Math.max(1, total) + '%'}
                   style:background={'var(--color-band-' + ((i % 4) + 1) + ')'}
                 ></div>
-                {#each step.checks ?? [] as check}<p>
-                    {check.passed ? 'Passed' : 'Failed'} · {check.name}
-                  </p>{/each}
+                {#if step.checks?.length}<WorkflowChecks
+                    checks={step.checks}
+                    agent={workerFace(library?.agents ?? [], step.agent, step.specialist).name}
+                  />{/if}
                 {#each step.findings ?? [] as finding}
                   {#if finding.resolution}<p>
                       {finding.id} · {finding.resolution.status}

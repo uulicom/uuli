@@ -2,6 +2,8 @@
 // docs/decisions/2026-12-17_isolated-worktrees.md
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { copyFile, mkdtemp, writeFile, readdir, lstat, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -18,7 +20,8 @@ import {
   sharedCheckout,
   sessionOf,
   startSession,
-  stopSession,
+  stopSessions,
+  checkoutLocks,
   recentTrees,
   purposeOf,
   type Checkout
@@ -173,12 +176,13 @@ export function linked(tree: Worktree) {
 
 // Only Git itself may write the managed checkout and its registration. This profile is never used
 // for chat commands. Disable hooks, external programs, network and global Git configuration.
-type GitMode = 'create' | 'inspect' | 'unregister' | 'remove';
+type GitMode = 'snapshot' | 'create' | 'inspect' | 'unregister' | 'remove';
 const profile = (mode: GitMode) => `(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
 (allow file-write* (literal "/dev/null"))
+${mode === 'snapshot' ? '(allow file-write* (subpath (param "SCRATCH")) (subpath (param "OBJECTS")))' : ''}
 ${mode === 'unregister' || mode === 'remove' ? '(allow file-write* (subpath (param "REG")))' : ''}
 ${mode === 'remove' ? '(allow file-write* (subpath (param "DEST")))' : ''}
 ${
@@ -194,7 +198,14 @@ ${
   (regex #"^/Applications/Xcode[^/]*[.]app/Contents/Developer/usr/(bin|libexec/git-core)/git$")
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
-async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 'create') {
+async function git(
+  tree: Worktree,
+  cwd: string,
+  args: string[],
+  mode: GitMode = 'create',
+  scratch?: string,
+  prefix?: number
+) {
   const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
     timeoutMs: 5000,
     env: { PATH: '/usr/bin:/bin' }
@@ -211,6 +222,7 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   const heads = join(root, 'refs', 'heads');
   const logs = join(root, 'logs', 'refs', 'heads');
   const params = {
+    ...(scratch ? { SCRATCH: scratch, OBJECTS: join(root, 'objects') } : {}),
     DEST: tree.folder,
     WORKTREES: join(root, 'worktrees'),
     REG: join(root, 'worktrees', basename(tree.folder)),
@@ -220,6 +232,8 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
     LOCK: join(heads, tree.branch + '.lock'),
     LOG: join(logs, tree.branch)
   };
+  // The normal runner retains the tail. Patches need their headers and first hunks.
+  let start = '';
   const result = await runGrouped(
     SANDBOX_EXEC,
     [
@@ -241,6 +255,12 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
     {
       cwd,
       ms: 120_000,
+      observe:
+        prefix === undefined
+          ? undefined
+          : (chunk) => {
+              if (start.length < prefix) start += chunk.slice(0, prefix - start.length);
+            },
       env: {
         PATH: '/usr/bin:/bin',
         HOME: '/var/empty',
@@ -249,15 +269,17 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
         GIT_NO_LAZY_FETCH: '1',
         GIT_ALLOW_PROTOCOL: '',
         GIT_TERMINAL_PROMPT: '0',
+        ...(scratch ? { GIT_INDEX_FILE: join(scratch, 'index') } : {}),
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C'
       }
     }
   );
 
-  if (!result.started || result.code !== 0 || result.timedOut || result.printed > result.out.length)
-    return null;
-  return mode === 'inspect' ? result.out : result.out.trim();
+  if (!result.started || result.code !== 0 || result.timedOut) return null;
+  if (prefix !== undefined) return start;
+  if (result.printed > result.out.length) return null;
+  return mode === 'inspect' || mode === 'snapshot' ? result.out : result.out.trim();
 }
 
 // Keep inspection in this checkout even when it sits inside a larger repository.
@@ -268,6 +290,155 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
     ['--git-dir=.git', '--work-tree=.', '--literal-pathspecs', ...args],
     'inspect'
   );
+}
+
+const treeOid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const checkoutArgs = [
+  '--git-dir=.git',
+  '--work-tree=.',
+  '--literal-pathspecs',
+  '--no-replace-objects'
+];
+
+async function snapshotRepo(folder: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !access?.liveReads ||
+    access.privateMode ||
+    !access.aiReadsText ||
+    !directory(folder) ||
+    !addable(folder, access).ok
+  )
+    return;
+  const common = commonDir(folder);
+  if (!common || !directory(join(common, 'objects')) || !addable(dirname(common), access).ok)
+    return;
+  const { check, titlesOnlyAt } = await import('./scope.ts');
+  if (titlesOnlyAt(folder, access) || titlesOnlyAt(dirname(common), access)) return;
+  const allowed = (file: string) => {
+    if (
+      !file ||
+      /[\r\n\ufffd]/.test(file) ||
+      file.startsWith('/') ||
+      file.split('/').includes('..')
+    )
+      return false;
+    const path = join(folder, file);
+    const result = check(path, access);
+    if (!result.ok || result.path !== path || titlesOnlyAt(path, access)) return false;
+    // A directory pathspec would let Git recursively include unchecked children.
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    return !info || info.isFile();
+  };
+  return { tree: { source: folder, folder, common, branch: 'uuli/snapshot' }, allowed };
+}
+
+// Copy Git's stat cache so only dirty and untracked paths need live file checks.
+// Unreferenced trees expire with Git GC. Never update a checkout's own index.
+export async function snapshotWorktreeTree(folder: string) {
+  let scratch: string | undefined;
+  try {
+    const repo = await snapshotRepo(folder);
+    if (!repo) return;
+    const marker = join(folder, '.git');
+    const gitDir = directory(marker)
+      ? marker
+      : readFileSync(marker, 'utf8').trimEnd().slice('gitdir: '.length);
+    if (gitDir !== repo.tree.common && dirname(gitDir) !== join(repo.tree.common, 'worktrees'))
+      return;
+    const index = join(gitDir, 'index');
+    if (!lstatSync(index).isFile() || realpathSync(index) !== index) return;
+    scratch = await mkdtemp(join(realpathSync(tmpdir()), 'uuli-tree-'));
+    await copyFile(index, join(scratch, 'index'));
+    const options = [...checkoutArgs, '-c', 'core.splitIndex=false'];
+    const snapshot = (...args: string[]) =>
+      git(repo.tree, folder, [...options, ...args], 'snapshot', scratch);
+    // Disable repository clean filters, including required and long-running drivers.
+    const keys = await snapshot('config', '--name-only', '--list', '-z');
+    if (keys === null) return;
+    for (const key of new Set(keys.split('\0'))) {
+      if (/^filter\..+\.(clean|process|required)$/.test(key))
+        options.push('-c', key + (key.endsWith('.required') ? '=false' : '='));
+    }
+    const paths = await snapshot(
+      'ls-files',
+      '--modified',
+      '--deleted',
+      '--others',
+      '--exclude-standard',
+      '--deduplicate',
+      '-z'
+    );
+    if (paths === null) return;
+    const files = paths.split('\0').filter(repo.allowed);
+    if (files.length) {
+      const list = join(scratch, 'paths');
+      await writeFile(list, files.join('\0') + '\0');
+      if (
+        (await snapshot('add', '-A', '--pathspec-from-file=' + list, '--pathspec-file-nul')) ===
+        null
+      )
+        return;
+    }
+    const oid = (await snapshot('write-tree'))?.trim();
+    return oid && treeOid.test(oid) ? oid : undefined;
+  } catch {
+    return;
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function diffWorktreeTrees(
+  folder: string,
+  before: string,
+  after: string,
+  maxChars = 16000
+) {
+  if (!treeOid.test(before) || !treeOid.test(after)) return;
+  try {
+    const repo = await snapshotRepo(folder);
+    if (!repo) return;
+    const diff = (flags: string[], files: string[] = [], prefix?: number) =>
+      git(
+        repo.tree,
+        folder,
+        [
+          ...checkoutArgs,
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--no-color',
+          ...flags,
+          before,
+          after,
+          '--',
+          ...files
+        ],
+        'inspect',
+        undefined,
+        prefix
+      );
+    const names = await diff(['--name-only', '-z']);
+    if (names === null) return;
+    const paths = names.split('\0');
+    const files = paths.filter(repo.allowed);
+    // A file that replaced a directory would also select the old directory's private files.
+    const selected = new Set(files);
+    for (const path of paths) {
+      for (let parent = dirname(path); parent !== '.' && parent !== '/'; parent = dirname(parent)) {
+        if (selected.has(parent)) return;
+      }
+    }
+    if (!files.length) return { files, patch: '', truncated: false };
+    const limit = Math.max(0, Math.min(16000, Math.floor(maxChars) || 0));
+    const patch = await diff(['--stat', '--patch'], files, limit + 1);
+    if (patch === null) return;
+    return { files, patch: patch.slice(0, limit), truncated: patch.length > limit };
+  } catch {
+    return;
+  }
 }
 
 // Inspect only the approved checkout. Never invoke a repository's diff driver.
@@ -727,17 +898,34 @@ export async function mergedTrees(
   return result;
 }
 
+// Keep individual links for Settings and group only the selected chats for cleanup.
+async function cleanupGroups(ids: string[]) {
+  const groups = new Map<string, Checkout[]>();
+  for (const c of await chatCheckouts(ids)) {
+    const group = groups.get(c.folder) ?? [];
+    group.push(c);
+    groups.set(c.folder, group);
+  }
+  return [...groups.values()].map((group) => group.sort((a, b) => a.chat.localeCompare(b.chat)));
+}
+
+function selected(group: Checkout[]) {
+  return new Set(group.map((c) => c.chat));
+}
+
 export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
   const rows = [];
-  for (const target of await chatCheckouts(ids)) {
+  for (const group of await cleanupGroups(ids)) {
+    const target = group[0];
     const review =
-      busy(target.chat) || commandsRunning(target.folder) || starting.has(target.chat)
+      group.some((c) => busy(c.chat) || starting.has(c.chat)) || commandsRunning(target.folder)
         ? { reason: inUse }
-        : await reviewRemoval(target);
+        : await reviewRemoval(target, group);
     rows.push({
       chat: target.chat,
+      chats: [...selected(group)],
       name: basename(target.folder),
-      active: target.id !== null,
+      active: checkoutLocks(target.folder, selected(group)).length > 0,
       ...review
     });
   }
@@ -745,31 +933,67 @@ export async function reviewChatTrees(ids: string[], busy: (chat: string) => boo
 }
 
 export async function cleanChatTree(
-  chat: string,
+  chats: string[] | string,
   name: string,
   mode: 'trash' | 'permanent',
   token: string,
-  busy: () => boolean,
+  busy: (chat: string) => boolean,
   trash = trashFiles
 ) {
-  const target = (await chatCheckouts([chat])).find((s) => basename(s.folder) === name);
-  if (!target) return failure(unsafe);
-  const result = await removeWorktree(target, mode, token, busy, trash);
-  return { ...result, session: target.id };
+  const ids = typeof chats === 'string' ? [chats] : chats;
+  const group = (await cleanupGroups(ids)).find((g) => basename(g[0].folder) === name);
+  if (!group || group.length !== ids.length) return failure(unsafe);
+  const target = group[0];
+  const sessions = checkoutLocks(target.folder, selected(group));
+  const result = await removeWorktree(target, mode, token, () => ids.some(busy), trash, group);
+  return { ...result, sessions };
 }
 
-function removable(session: Checkout, tree: Worktree) {
-  const reg = registration(tree);
+const shared =
+  'Still active in another open chat. End its work session or include that chat in cleanup.';
+const workflow = 'Finish or stop the running workflow before cleaning up this worktree.';
+
+function orphaned(tree: Worktree) {
+  // ENOENT only. An inaccessible repository or a changed Git link is not an orphan.
+  if (
+    !readHome() ||
+    dirname(tree.folder) !== location() ||
+    !directory(tree.folder) ||
+    lstatSync(tree.source, { throwIfNoEntry: false }) ||
+    lstatSync(tree.common, { throwIfNoEntry: false })
+  )
+    return false;
+  const marker = join(tree.folder, '.git');
+  const info = lstatSync(marker);
   return (
-    (session.id === null || sessionOf(session.chat)?.id === session.id) &&
-    session.folder === tree.folder &&
-    tree.source !== tree.folder &&
-    tree.branch === 'uuli/' + basename(tree.folder) &&
-    /^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder)) &&
-    linked(tree) &&
-    !sharedCheckout(session) &&
-    ![
-      'locked',
+    info.isFile() &&
+    info.size <= 8192 &&
+    readFileSync(marker, 'utf8').trimEnd() === 'gitdir: ' + registration(tree)
+  );
+}
+
+function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, orphan: boolean) {
+  if (
+    !readHome() ||
+    dirname(tree.folder) !== location() ||
+    !directory(tree.folder) ||
+    session.folder !== tree.folder ||
+    tree.source === tree.folder ||
+    tree.branch !== 'uuli/' + basename(tree.folder) ||
+    !/^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder))
+  )
+    return unsafe;
+  if (sharedCheckout(session, chats)) return shared;
+  if (orphan) return orphaned(tree) ? undefined : unsafe;
+  const checkout = linkedCheckout(tree);
+  if (!checkout) return unsafe;
+  const reg = registration(tree);
+  if (lstatSync(join(reg, 'locked'), { throwIfNoEntry: false }))
+    return 'Unlock this worktree in Git before cleanup.';
+  if (lstatSync(join(reg, 'modules'), { throwIfNoEntry: false }))
+    return 'This worktree has Git submodules. Check them before removing it manually.';
+  if (
+    [
       'index.lock',
       'HEAD.lock',
       'MERGE_HEAD',
@@ -779,12 +1003,34 @@ function removable(session: Checkout, tree: Worktree) {
       'CHERRY_PICK_HEAD',
       'REVERT_HEAD',
       'sequencer',
-      'modules'
+      'BISECT_START'
     ].some((name) => lstatSync(join(reg, name), { throwIfNoEntry: false }))
-  );
+  )
+    return 'A Git operation is in progress. Finish the merge, rebase or other operation first.';
+  if (checkout.branch !== tree.branch)
+    return 'Switch back to the original worktree branch before cleanup.';
+  if (session.id !== null && sessionOf(session.chat)?.id !== session.id) return inUse;
 }
 
-type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+// With no Git index, treat everything as unsaved. Fingerprint metadata only, including
+// nested edits. Do not follow shared build links or descend into another volume.
+async function orphanSnapshot(folder: string) {
+  const hash = createHash('sha256');
+  const root = await lstat(folder, { bigint: true });
+  async function visit(path: string) {
+    const s = await lstat(path, { bigint: true });
+    if (s.dev !== root.dev) throw Error();
+    hash.update(JSON.stringify([path, String(s.ino), String(s.ctimeNs), String(s.mtimeNs)]));
+    if (!s.isDirectory()) return;
+    if (!directory(path)) throw Error();
+    for (const name of (await readdir(path)).sort()) await visit(join(path, name));
+  }
+  await visit(folder);
+  return hash.digest('hex');
+}
+
+type Removal =
+  { token: string; deleteToken: string; dirty: boolean; orphan?: boolean } | { reason: string };
 export async function workflowUsesCheckout(
   chat: string,
   tree: Pick<Worktree, 'folder' | 'common'>
@@ -800,39 +1046,50 @@ export async function workflowUsesCheckout(
   return activeRun.rows.length > 0;
 }
 
-export async function reviewRemoval(session: Checkout): Promise<Removal> {
+export async function reviewRemoval(
+  session: Checkout,
+  group: Checkout[] = [session]
+): Promise<Removal> {
   const tree = session.worktree;
   try {
-    if (!tree || !removable(session, tree)) return { reason: unsafe };
+    if (!tree) return { reason: unsafe };
+    const chats = selected(group);
+    const orphan = orphaned(tree);
+    const reason = blocked(session, tree, chats, orphan);
+    if (reason) return { reason };
+    const locks = checkoutLocks(tree.folder, chats);
     const mem = await memory();
-    if (await workflowUsesCheckout(session.chat, tree)) return { reason: inUse };
-    let saved =
-      session.id !== null
-        ? await mem.getSetting<Worktree>(treeKey(session.chat))
-        : (await chatCheckouts([session.chat])).find(
-            (s) => s.folder === tree.folder && s.id === null
-          )?.worktree;
-    if (
-      !saved &&
-      session.id === null &&
-      receipt(session.chat, tree.folder) &&
-      !sessionOf(session.chat)
-    )
-      saved = tree;
+    if (await workflowUsesCheckout(session.chat, tree)) return { reason: workflow };
     const access = await mem.getSetting<AccessChoice>('access');
-    if (
-      !saved ||
-      saved.source !== tree.source ||
-      saved.folder !== tree.folder ||
-      saved.branch !== tree.branch ||
-      saved.common !== tree.common ||
-      !access?.liveReads ||
-      !access.liveWrites ||
-      access.privateMode ||
-      !addable(tree.source, access).ok ||
-      boxMissing()
-    )
-      return { reason: unsafe };
+    if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing())
+      return {
+        reason: 'Enable file access and changes outside private mode to clean up worktrees.'
+      };
+    if (!orphan && !addable(tree.source, access).ok)
+      return { reason: 'Restore access to the original project before cleanup.' };
+    const same = (saved?: Worktree | null) =>
+      saved?.source === tree.source &&
+      saved.folder === tree.folder &&
+      saved.branch === tree.branch &&
+      saved.common === tree.common;
+    for (const c of group) {
+      if (!same(c.worktree)) return { reason: unsafe };
+      const current = await mem.getSetting<Worktree>(treeKey(c.chat));
+      if (same(current)) continue;
+      if (c.id !== null || current?.folder === tree.folder) return { reason: unsafe };
+      const previous = await mem.getSetting<Worktree[]>(previousTreesKey(c.chat));
+      if (!previous?.some(same) && !receipt(c.chat, tree.folder)) return { reason: unsafe };
+    }
+    function reviewed(snapshot: unknown, dirty: boolean): Removal {
+      const token = createHash('sha256')
+        .update(JSON.stringify([[...chats], locks, tree, orphan, snapshot]))
+        .digest('hex');
+      const deleteToken = createHash('sha256')
+        .update('delete:' + token)
+        .digest('hex');
+      return { token, deleteToken, dirty, ...(orphan ? { orphan: true } : {}) };
+    }
+    if (orphan) return reviewed(await orphanSnapshot(tree.folder), true);
     const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
     const [head, status] = await Promise.all([
       inspect(['rev-parse', '--verify', 'HEAD']),
@@ -850,7 +1107,7 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
       !head ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.trim()) ||
       status === null ||
-      !removable(session, tree)
+      blocked(session, tree, chats, false)
     )
       return { reason: unsafe };
     const entries = status.split('\0').filter(Boolean);
@@ -870,26 +1127,17 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
       if (!path.startsWith(tree.folder + '/') || !directory(dirname(path))) return null;
       return identity(path);
     });
-    const token = createHash('sha256')
-      .update(
-        JSON.stringify([
-          session.chat,
-          session.id,
-          tree,
-          head,
-          status,
-          changed,
-          identity(tree.folder),
-          identity(registration(tree)),
-          identity(join(tree.folder, '.git'))
-        ])
-      )
-      .digest('hex');
-    // A reviewed Trash request must never be accepted as a permanent deletion.
-    const deleteToken = createHash('sha256')
-      .update('delete:' + token)
-      .digest('hex');
-    return { token, deleteToken, dirty };
+    return reviewed(
+      [
+        head,
+        status,
+        changed,
+        identity(tree.folder),
+        identity(registration(tree)),
+        identity(join(tree.folder, '.git'))
+      ],
+      dirty
+    );
   } catch {
     return { reason: unsafe };
   }
@@ -900,28 +1148,38 @@ export async function removeWorktree(
   mode: 'trash' | 'permanent',
   token: unknown,
   answering: () => boolean,
-  trash = trashFiles
+  trash = trashFiles,
+  group: Checkout[] = [session]
 ) {
+  const chats = selected(group);
   const tree = session.worktree;
   if (
     !tree ||
     (mode !== 'trash' && mode !== 'permanent') ||
     typeof token !== 'string' ||
-    starting.has(session.chat)
+    group.some((c) => starting.has(c.chat))
   )
     return failure(unsafe);
   const permanent = mode === 'permanent';
-  starting.add(session.chat);
+  for (const chat of chats) starting.add(chat);
   let outcome: 'trashed' | 'deleted' | 'cleanupFailed' = 'cleanupFailed';
   let release: (() => void) | null = null;
   try {
-    const check = await reviewRemoval(session);
+    const locks = checkoutLocks(tree.folder, chats);
+    const check = await reviewRemoval(session, group);
     if ('reason' in check) return failure(check.reason);
     if ((permanent ? check.deleteToken : check.token) !== token)
       return failure('The worktree changed. Review it again before cleanup.');
-    if (answering() || commandsRunning(session.folder) || !removable(session, tree))
+    if (await workflowUsesCheckout(session.chat, tree)) return failure(workflow);
+    const reason = blocked(session, tree, chats, !!check.orphan);
+    if (reason) return failure(reason);
+    if (
+      answering() ||
+      commandsRunning(session.folder) ||
+      JSON.stringify(locks) !== JSON.stringify(checkoutLocks(tree.folder, chats))
+    )
       return failure(inUse);
-    release = reserveCheckout(session);
+    release = reserveCheckout(session, chats);
     if (!release) return failure(inUse);
     const step = recordStart({
       chat: session.chat,
@@ -934,7 +1192,16 @@ export async function removeWorktree(
     });
     let removed = false;
     try {
-      if (permanent) {
+      const active = new Set(locks.map((s) => s.chat));
+      // Revoke shared grants in a single journal write. A historical checkout
+      // must never end a newer session in another folder.
+      if (chats.size > 1) stopSessions(active);
+      if (permanent && check.orphan) {
+        if (!orphaned(tree)) return failure(unsafe);
+        await rm(tree.folder, { recursive: true });
+        removed = !lstatSync(tree.folder, { throwIfNoEntry: false });
+        if (!removed) return failure(unsafe);
+      } else if (permanent) {
         // Only Git can remove the verified checkout and its own registration. One
         // --force permits reviewed edits, never a locked checkout. Keep all refs.
         const result = await git(
@@ -965,20 +1232,29 @@ export async function removeWorktree(
     } finally {
       recordDone(step.id, removed);
     }
-    if (session.id !== null) stopSession(session.chat);
+    if (chats.size === 1 && locks.length) stopSessions(chats);
     const mem = await memory();
-    await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
-      treeKey(session.chat),
-      tree.folder
-    ]);
-    const previous = await mem.getSetting<Worktree[]>(previousTreesKey(session.chat));
-    if (previous?.some((t) => t.folder === tree.folder))
-      await mem.setSetting(
-        previousTreesKey(session.chat),
-        previous.filter((t) => t.folder !== tree.folder)
-      );
-    if (permanent) {
-      outcome = 'deleted';
+    await mem.db.transaction(async (tx) => {
+      await tx.query("delete from settings where key=any($1::text[]) and value->>'folder'=$2", [
+        [...chats].map(treeKey),
+        tree.folder
+      ]);
+      for (const chat of chats) {
+        const key = previousTreesKey(chat);
+        const { rows } = await tx.query<{ value: Worktree[] }>(
+          'select value from settings where key=$1 for update',
+          [key]
+        );
+        const previous = rows[0]?.value;
+        if (previous?.some((t) => t.folder === tree.folder))
+          await tx.query('update settings set value=$2 where key=$1', [
+            key,
+            JSON.stringify(previous.filter((t) => t.folder !== tree.folder))
+          ]);
+      }
+    });
+    if (permanent || check.orphan) {
+      outcome = permanent ? 'deleted' : 'trashed';
       return { ok: true as const };
     }
     const cleared = await git(
@@ -998,7 +1274,7 @@ export async function removeWorktree(
     return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
   } finally {
     release?.();
-    starting.delete(session.chat);
+    for (const chat of chats) starting.delete(chat);
     record('chat.worktree', { outcome });
   }
 }

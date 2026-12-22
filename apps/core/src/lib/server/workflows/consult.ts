@@ -328,7 +328,7 @@ export async function consult(
       from chat_messages cross join lateral (
         select min(strpos(lower(text),word)) as pos,count(*) as score from unnest($2::text[]) as terms(word)
         where strpos(lower(text),word)>0
-      ) hit where chat_id=$1 and not failed and role in ('you','uuli') and ($3 or hit.score>0)
+      ) hit where chat_id=$1 and not failed and role in ('you','uuli') and trail->'handoff'->>'direction' is distinct from 'outgoing' and not coalesce(trail ? 'internalPrompt',false) and ($3 or hit.score>0)
       and created_at <= (select created_at from chat_messages where chat_id=$1 and id=$4)
       order by hit.score desc,created_at desc limit 3`,
         [id, recent ? [] : words, recent, boundary]
@@ -350,7 +350,7 @@ export async function consult(
     ).rows[0];
     const rows = (
       await db.query<{ role: string; text: string }>(
-        `select role,left(text,7000) as text from chat_messages where chat_id=$1 and not failed and role in ('you','uuli') and not coalesce(trail ? 'compaction',false) order by created_at desc limit 6`,
+        `select role,left(text,7000) as text from chat_messages where chat_id=$1 and not failed and role in ('you','uuli') and trail->'handoff'->>'direction' is distinct from 'outgoing' and not coalesce(trail ? 'internalPrompt',false) and not coalesce(trail ? 'compaction',false) order by created_at desc limit 6`,
         [id]
       )
     ).rows;

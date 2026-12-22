@@ -139,7 +139,7 @@ export interface HandoffReceipt {
   worktreePath?: string;
   commits: { sha: string; subject: string }[];
   changedFiles: { path: string; added?: number; removed?: number }[];
-  checks: { name: string; passed: boolean; detail?: string }[];
+  checks: { name: string; passed: boolean; detail?: string; source?: 'observed' | 'reported' }[];
   previewUrls: { name: string; url: string }[];
   pullRequest?: { number: number; url: string; state: string };
   findings?: HandoffFinding[];

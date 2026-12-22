@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
+  import { logService } from './resources.ts';
+  import { resources } from './pulls.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
 
   const previews = getPreviewTabs()!;
@@ -91,7 +93,21 @@
             onkeydown={(event) => move(event, tab.id)}
             onclick={() => (previews.active = tab.id)}
           >
-            <Icon name={tab.web ? 'globe' : 'file'} size={16} />
+            {#if tab.log}
+              {@const service = logService(resources, tab.id)}
+              <span class="relative">
+                <Icon name="server" size={16} />
+                {#if service && !service.exit}
+                  <span
+                    class="absolute -end-0.5 -inset-be-0.5 size-2 rounded-full border border-surface-card bg-status-success"
+                    aria-label="Live"
+                    role="img"
+                  ></span>
+                {/if}
+              </span>
+            {:else}
+              <Icon name={tab.web ? 'globe' : 'file'} size={16} />
+            {/if}
             <span class="max-w-48 truncate">{tab.name}</span>
           </button>
           <button

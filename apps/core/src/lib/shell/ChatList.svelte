@@ -7,7 +7,7 @@
     type Layout,
     type Order
   } from '#lib/chats/chat-order.ts';
-  import { hasSeparateWorker, WORKER_MOVE } from '#lib/chats/chat-move.ts';
+  import { familyIds, hasSeparateWorker, WORKER_MOVE } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
@@ -199,6 +199,8 @@
   );
   /** The chats a folder shows: the ones in it that are not archived. */
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
+  // Folder deletion also includes empty chats hidden from the sidebar.
+  const affected = (id: string) => chats.list.filter((c) => c.folder_id === id && !c.archived_at);
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
     const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
@@ -494,15 +496,6 @@
   });
   const isOpen = (id: string) => !!q || !closed.has(id);
   const showArchive = $derived(!!q || archiveOpen);
-  /** The chat rows on screen, top to bottom, for picking a run. */
-  const visible = $derived(
-    [
-      ...filed.flatMap((x) => (isOpen(x.f.id) && x.ancestors.every(isOpen) ? x.rows : [])),
-      ...loose,
-      ...(showArchive ? archivedShown : [])
-    ].map((c) => c.id)
-  );
-
   // What was picked and is gone (deleted here or elsewhere) is not picked any more.
   $effect(() => {
     const ids = new Set(chats.list.map((c) => c.id));
@@ -535,12 +528,22 @@
   );
 
   function toggle(id: string, e: MouseEvent & { currentTarget: HTMLInputElement }) {
-    const a = anchor ? visible.indexOf(anchor) : -1;
-    const b = visible.indexOf(id);
-    if (e.shiftKey && a >= 0 && b >= 0 && a !== b)
-      for (const v of visible.slice(Math.min(a, b), Math.max(a, b) + 1)) picked.add(v);
-    else if (picked.has(id)) picked.delete(id);
-    else picked.add(id);
+    // Workers are rendered underneath their parent, not in activity order.
+    const order =
+      e.shiftKey && list
+        ? Array.from(list.querySelectorAll<HTMLInputElement>('input[data-chat-pick]'))
+            .filter((box) => box.getClientRects().length)
+            .map((box) => box.value)
+        : [];
+    const a = anchor ? order.indexOf(anchor) : -1;
+    const b = order.indexOf(id);
+    const range = a >= 0 && b >= 0 && a !== b;
+    const roots = range ? order.slice(Math.min(a, b), Math.max(a, b) + 1) : [id];
+    const remove = !range && picked.has(id);
+    for (const member of familyIds(showArchive ? [...shown, ...archivedShown] : shown, roots)) {
+      if (remove) picked.delete(member);
+      else picked.add(member);
+    }
     anchor = id;
     // The box shows what is picked, whatever the click alone would have made it.
     e.currentTarget.checked = picked.has(id);
@@ -869,34 +872,34 @@
   const work = $derived.by(() => {
     if (!ask) return null;
     if (ask.kind === 'chats') return deletionWork(ask.ids);
-    return ask.withChats ? deletionWork(inside(ask.id).map((c) => c.id)) : null;
+    return ask.withChats ? deletionWork(affected(ask.id).map((c) => c.id)) : null;
   });
   const asked = $derived.by(() => {
     const a = ask;
     if (!a) return null;
     if (a.kind === 'folder') {
       const name = folders.list.find((f) => f.id === a.id)?.name ?? 'this folder';
-      const n = inside(a.id).length;
+      const n = affected(a.id).length;
       const children = folders.list.some((f) => f.parent_id === a.id)
         ? ['Subfolders and their chats stay together at the top level.']
         : [];
       return a.withChats && n
         ? {
-            title: `Delete the folder ${name} and its ${chatsWord(n)}? This cannot be undone.`,
+            title: `Delete the folder ${name} and its ${chatsWord(n)}?`,
             confirm: `Delete folder and ${chatsWord(n)}`,
             notes: [
               ...children,
-              `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}.`
+              `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}. This can’t be undone.`
             ],
             n
           }
         : {
-            title: `Delete the folder ${name}? No chats will be deleted.`,
+            title: `Delete the folder ${name}?`,
             confirm: 'Delete folder',
             notes: [
               ...children,
               n
-                ? `Its ${chatsWord(n)} ${n === 1 ? 'goes' : 'go'} back to your chats.`
+                ? `Only the folder will be deleted. Its ${chatsWord(n)} will move to the top of your chat list (no folder).`
                 : 'It has no chats in it.'
             ],
             n
@@ -1013,6 +1016,8 @@
             type="checkbox"
             class={BOX}
             checked={sel}
+            data-chat-pick
+            value={c.id}
             aria-label="Select {titleOf(c)}"
             onclick={(e) => toggle(c.id, e)}
           />
@@ -1473,7 +1478,7 @@
     {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
       <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
     {/each}
-    {#if q && !visible.length}
+    {#if q && !shown.length && !archivedShown.length}
       <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
     {:else if !chats.list.length && !folders.list.length && !naming}
       <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
@@ -1612,6 +1617,7 @@
         <input type="checkbox" class={BOX} bind:checked={ask.withChats} />
         Also delete its {chatsWord(asked.n)}
       </label>
+      <p class="text-small text-content-muted">Archived chats stay in Archive.</p>
     {/if}
     {#if work}<DeleteWork {work} />{/if}
   </Confirm>

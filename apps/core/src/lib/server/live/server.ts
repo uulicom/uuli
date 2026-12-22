@@ -1031,9 +1031,9 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             );
           const { memory } = await import('@uuli/memory');
           const { handoffPreview } = await import('../workflows/engine.ts');
-          const { receipt } = await import('../workflows/receipt.ts');
+          const { receipt, mergeChecks } = await import('../workflows/receipt.ts');
           const result = receipt(report.summary, worker.report);
-          result.checks = worker.checks ?? [];
+          result.checks = mergeChecks(worker.checks, result.checks);
           if (worker.blocked) result.outcome = 'blocked';
           const preview = await handoffPreview(
             (await memory()).db,

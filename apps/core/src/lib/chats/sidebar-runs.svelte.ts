@@ -1,3 +1,4 @@
+import { refresh } from './thread.ts';
 import { get } from '#lib/api.ts';
 import { chats, workflowReviews, showSummaries } from './store.svelte.ts';
 import { groupRuns, type SidebarRun } from './sidebar-runs.ts';
@@ -30,10 +31,22 @@ export async function refreshRuns() {
     '/api/agents?sidebar&child=' + encodeURIComponent(selected)
   ).catch(() => null);
   if (!data || request !== revision) return;
-  sidebar.runs = data.runs;
+  if (JSON.stringify(sidebar.runs) !== JSON.stringify(data.runs)) sidebar.runs = data.runs;
   if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
     workflowReviews.parents = data.waiting;
   showSummaries(data.summaries);
+  // A queued handoff can arrive after the answer stream has closed.
+  const receipt = runForChat(selected)
+    ?.stages.flatMap((s) => s.attempts)
+    .find((a) => a.child === selected)?.lastHandoff;
+  if (
+    receipt &&
+    chats.open === selected &&
+    !chats.thinking[selected] &&
+    chats.lines[selected] &&
+    !chats.lines[selected].some((l) => l.id === receipt)
+  )
+    await refresh(chats, selected);
 }
 
 export function watchRuns(child: string) {

@@ -21,6 +21,7 @@ import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
 import { fromShell, lock, startSignIn } from '#lib/server/sign-in.ts';
 import { restoreDevPage, whileCommandsRun, commandsRunning } from '#lib/server/live/guard.ts';
+import { recoverPreviewProcesses, shutdownPreviews } from '#lib/server/live/preview-process.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
@@ -50,12 +51,25 @@ if (desktopDev() || isScratchCopy()) {
 if (process.env.UULI_APP === '1') {
   // The allocator has read its launch setting. Keep it out of tools the user runs.
   if (process.platform === 'darwin') delete process.env.MallocLargeCache;
-  const quit = () =>
-    void import('#lib/server/connections/hub.ts')
-      .then((m) => m.shutdown())
-      .finally(() => process.exit(0));
-  process.on('sveltekit:shutdown', quit);
-  process.stdin.on('close', quit).resume();
+  const shell = globalThis as typeof globalThis & { uuliClosingHooks?: boolean };
+  if (!shell.uuliClosingHooks) {
+    shell.uuliClosingHooks = true;
+    let closing: Promise<unknown> | undefined;
+    const shutdownServices = () =>
+      (closing ??= Promise.allSettled([
+        shutdownPreviews(),
+        import('#lib/server/connections/hub.ts').then((m) => m.shutdown())
+      ]));
+    const quit = () => void shutdownServices().finally(() => process.exit(0));
+    process.once('sveltekit:shutdown', quit);
+    process.stdin.once('close', quit).resume();
+    process.once('beforeExit', () => void shutdownServices());
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.prependOnceListener(signal, () => {
+        if (process.listenerCount(signal)) void shutdownServices();
+        else quit();
+      });
+  }
 }
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
@@ -93,7 +107,10 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
-  if (macDesktop()) recoverPreviewFiles();
+  if (macDesktop()) {
+    await recoverPreviewProcesses();
+    recoverPreviewFiles();
+  }
   startupStep('memory');
   try {
     await maintainMemory();

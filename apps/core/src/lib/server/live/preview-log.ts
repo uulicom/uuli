@@ -3,17 +3,27 @@ import { previewEvidence } from './preview-issues.ts';
 import type { LiveRead } from './lines.ts';
 
 const limit = 32 * 1024;
+const displayLimit = 512 * 1024;
+const linesKept = 2000;
+
+export function plainOutput(text: string) {
+  return text.replace(/\x1b\[[\d;]*m/g, '');
+}
 
 // Keep the overlap until the next chunk so a partial Keychain value is never rendered.
 export function previewLog(values: string[] = []) {
   const evidence = previewEvidence();
   const masker = credentialOutput(values);
-  const size = captureSize(limit, values);
+  const size = captureSize(displayLimit, values);
   let buffer = '';
   let clipped = false;
   let closed = false;
-  function read() {
-    const start = Math.max(0, buffer.length - limit);
+  let revision = 0;
+  let skipped = 0;
+  let cached: { text: string; offset: number; revision: number } | undefined;
+  function snapshot() {
+    if (cached) return cached;
+    const start = Math.max(0, buffer.length - displayLimit);
     let end = buffer.length;
     if (!closed)
       for (const value of values) {
@@ -30,29 +40,53 @@ export function previewLog(values: string[] = []) {
     const text = (
       end === buffer.length ? safe : safe.slice(0, Math.max(0, safe.length - (buffer.length - end)))
     )
-      .replace(/\x1b\[[\d;?]*[ -/]*[@-~]/g, '')
+      .replace(/\x1b\[[\d;?]*[ -/]*[@-~]/g, (code) => (/^\x1b\[[\d;]*m$/.test(code) ? code : ''))
       .replace(/\r\n?/g, '\n');
     const lines = text.split('\n');
-    return (
-      (clipped || start || lines.length > 300 ? '[Earlier output trimmed]\n' : '') +
-      lines.slice(-300).join('\n')
-    );
+    if (!lines.at(-1)) lines.pop();
+    const offset =
+      skipped +
+      (buffer.slice(0, start).match(/\r\n?|\n/g)?.length ?? 0) +
+      Math.max(0, lines.length - linesKept);
+    cached = { text: lines.slice(-linesKept).join('\n'), offset, revision };
+    return cached;
+  }
+  // Keep the existing, smaller tool passage budget independent of the local viewer.
+  function read() {
+    const { text, offset } = snapshot();
+    return logPassage({ text, offset }, clipped);
   }
   return {
+    snapshot,
     issue: evidence.issue,
     observe(chunk: string) {
+      cached = undefined;
+      revision++;
       evidence.observe(chunk);
       buffer += chunk;
       if (buffer.length > size) {
+        skipped += buffer.slice(0, -size).match(/\r\n?|\n/g)?.length ?? 0;
         clipped = true;
         buffer = buffer.slice(-size);
       }
     },
     finish() {
+      cached = undefined;
+      revision++;
       closed = true;
     },
     read
   };
+}
+
+export function logPassage({ text, offset }: { text: string; offset: number }, clipped = false) {
+  const plain = plainOutput(text);
+  const lines = plain.slice(-limit).split('\n');
+  return (
+    (clipped || offset || plain.length > limit || lines.length > 300
+      ? '[Earlier output trimmed]\n'
+      : '') + lines.slice(-300).join('\n')
+  );
 }
 
 // Treat all process output as untrusted passages, including startup failures.

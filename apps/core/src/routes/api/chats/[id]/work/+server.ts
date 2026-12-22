@@ -258,16 +258,20 @@ export async function POST({ params, request }) {
       params.id,
       current.id,
       body.previewOutput,
-      body.action === 'stop' || body.action === 'dismiss' ? body.action : undefined
+      body.action === 'stop' || body.action === 'dismiss' || body.action === 'tail'
+        ? body.action
+        : undefined,
+      typeof body.revision === 'number' ? body.revision : undefined
     );
     return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }
-  if (typeof body.previewNotice === 'string') {
+  if (typeof body.previewNotice === 'string' || typeof body.restartPreview === 'string') {
     if (!macCommandsAvailable()) return json({ ok: false });
     const session = await effectiveSession(params.id);
     if (!session?.worktree || session.id !== body.session) return json({ ok: false });
-    const { retryPreview, dismissPreview } = await import('#lib/server/live/dev-server.ts');
-    if (body.dismiss === true)
+    const { retryPreview, dismissPreview, restartFromLogs } =
+      await import('#lib/server/live/dev-server.ts');
+    if (body.dismiss === true && typeof body.previewNotice === 'string')
       return json({ ok: dismissPreview(params.id, session.id, body.previewNotice) });
     const { chatAgent } = await import('#lib/server/chat-models.ts');
     const { supportsAuto } = await import('#lib/chats/models.ts');
@@ -298,7 +302,13 @@ export async function POST({ params, request }) {
       turn.write.canPreview = true;
       turn.write.macCommand = { signal, decision: () => {} };
       enableCredentialRequests(turn, signal, await toolsAllowed(true));
-      const result = await retryPreview(turn, body.previewNotice);
+      const result =
+        typeof body.restartPreview === 'string'
+          ? await restartFromLogs(turn, body.restartPreview)
+          : await retryPreview(
+              turn,
+              typeof body.previewNotice === 'string' ? body.previewNotice : ''
+            );
       return json({ ok: result.actionOutcome === 'changed', message: result.notes.join(' ') });
     } finally {
       closeTurn(turn);
@@ -338,7 +348,8 @@ export async function POST({ params, request }) {
               current.worktree?.source === session.worktree?.source &&
               !!current.commandsFine
             );
-          }
+          },
+          typeof body.previewPath === 'string' ? body.previewPath : undefined
         );
         return json({ ok });
       }

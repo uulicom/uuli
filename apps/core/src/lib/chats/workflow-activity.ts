@@ -1,5 +1,6 @@
 import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
 import type { PullStatus } from './pull-status.ts';
+import { activeReview } from './review-findings.ts';
 import { reviewLabel } from './workflow-ui.ts';
 
 export type ReviewSection = 'usage' | 'changes' | 'save' | 'diff';
@@ -86,6 +87,10 @@ export type Details = {
     agent: string;
     attempt: number;
     tokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     ms: number;
     checks?: HandoffReceipt['checks'];
     findings?: HandoffFinding[];
@@ -260,12 +265,14 @@ export function builderName(ticket: Ticket, details: Details) {
 
 export function latestReview(ticket: Ticket, details: Details) {
   const stage = details.stages[ticket.idx];
-  if (stage?.role !== 'review') return details.events.findLast((e) => e.kind === 'review')?.payload;
+  if (stage?.role !== 'review')
+    return activeReview(details.events.findLast((e) => e.kind === 'review')?.payload);
   const attempt = details.steps.find((step) => step.task === ticket.task)?.attempt;
   const review = details.events.findLast(
     (event) => event.kind === 'review' && event.payload.stage === stage.id
   )?.payload;
-  if (attempt && (review?.attempt === undefined || review.attempt === attempt)) return review;
+  if (attempt && (review?.attempt === undefined || review.attempt === attempt))
+    return activeReview(review);
 }
 
 export function reviewChanges(ticket: Ticket, details?: Details) {
@@ -287,4 +294,32 @@ export function reviewChanges(ticket: Ticket, details?: Details) {
       .join(', ')
   }));
   if (blockers.length) return { builder: builderName(ticket, details), blockers };
+}
+
+const compactTokens = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumFractionDigits: 1
+});
+export function usageBreakdown(usage: Details['steps'] | Details['steps'][number]) {
+  let read = 0,
+    write = 0,
+    fresh = 0,
+    out = 0;
+  for (const step of Array.isArray(usage) ? usage : [usage]) {
+    const cached = step.cacheReadTokens ?? 0,
+      created = step.cacheWriteTokens ?? 0;
+    read += cached;
+    write += created;
+    // Provider usage is normalized to inclusive input in ai/call-log.
+    fresh += Math.max(0, (step.inputTokens ?? 0) - cached - created);
+    out += step.outputTokens ?? 0;
+  }
+  return [
+    read && compactTokens.format(read) + ' cached',
+    write && compactTokens.format(write) + ' cache write',
+    Array.isArray(usage) && fresh && compactTokens.format(fresh) + ' fresh',
+    out && compactTokens.format(out) + ' out'
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

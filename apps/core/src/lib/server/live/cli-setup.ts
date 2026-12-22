@@ -30,7 +30,7 @@ import {
   projectKey,
   rememberDeveloperCli,
   developerFolder,
-  developerIdentity
+  developerIdentityMatches
 } from '../folder-defaults.ts';
 import { addable } from './write-scope.ts';
 import { executablePin, projectToolPin } from './cli-trust.ts';
@@ -280,7 +280,7 @@ async function boxedAccess(turn: LiveTurn, chat: string): Promise<CliAccess | un
       turn.closed ||
       turn.signal.aborted ||
       checkoutIdentity(s.folder) !== root ||
-      developerIdentity(target.id, project, undefined, target.direct) !== target.identity
+      !developerIdentityMatches(target.identity, target.id, project, undefined, target.direct)
     )
       return;
     return now;

@@ -113,6 +113,30 @@ test('semantic pairs preserve both reports and cannot erase a blocker', () => {
   assert.equal(merged.signature, reconcile(reviews).signature);
 });
 
+test('closed findings never count toward rework, pairing or repeat signatures', () => {
+  const fixed = Array.from({ length: 14 }, (_, i) => ({
+    ...finding,
+    id: 'old-' + i,
+    summary: 'Resolved ' + i,
+    resolution: { status: 'fixed' as const }
+  }));
+  const report = { reviewer: 'one', receipt: receipt('Prior work', { findings: fixed }) };
+  const active = { reviewer: 'two', receipt: review };
+  const mixed = reconcile([report, active], [[0, 1]]);
+  assert.equal(mixed.single.length, 1);
+  assert.deepEqual(mixed.single[0].raisedBy, ['two']);
+  assert.equal(mixed.agreed.length, 0);
+  assert.equal(mixed.signature, reconcile([active]).signature);
+  const done = reconcile([report, { ...report, reviewer: 'two' }]);
+  assert.deepEqual([done.single, done.agreed, done.signature], [[], [], '[]']);
+  const closed = {
+    ...report,
+    receipt: receipt('Done', { findings: [{ ...finding, resolution: { status: 'fixed' } }] })
+  };
+  assert.deepEqual(reconcile([closed, active]), reconcile([active]));
+  assert.deepEqual(reconcile([active, closed]), reconcile([active]));
+});
+
 test('portable targets and reviewer attribution', () => {
   assert.equal(specialists[3].target.cli, 'codex');
   const result = reconcile([
@@ -472,4 +496,159 @@ test('ad hoc review loops, deferred rework and versioned acceptance follow the r
   await launch('solo', [{ ...stages[2], loop: undefined }]);
   await settle(db, await take(), review, 'completed');
   assert.equal((await locked(db, 'solo'))!.status, 'needs_user');
+});
+
+test('worker cards follow each queued task through three rework loops and hide archived attempts', async (t) => {
+  const { receiveHandoff } = await import('../src/lib/server/workflows/cards.ts');
+  const { sidebarRuns } = await import('../src/lib/server/workflows/sidebar.ts');
+  type Card = import('../src/lib/chats/progress.ts').HandoffCardMeta;
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const db = mem.db;
+  const stages = [
+    step('Plan', 'pm'),
+    step('Build', 'build'),
+    {
+      ...step('Review', 'review'),
+      loop: { on: 'blocking_findings', backToStageId: 'Build', maxLoops: 3 }
+    }
+  ];
+  for (const stage of stages) stage.workers = [specialists.find((s) => s.role === stage.role)!];
+  await db.exec(
+    "insert into chats(id,title,context) values ('parent','Orchard','agent:builtin-architect')"
+  );
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values('r','parent','Map','draft',$1)",
+    [JSON.stringify(stages)]
+  );
+  const run = async () => (await locked(db, 'r'))!;
+  await enqueue(db, await run(), 0);
+  const cards = async (id: string) =>
+    (
+      await db.query<{ card: Card; text: string; others_read: boolean }>(
+        "select trail->'handoff' as card,text,others_read from chat_messages where chat_id=$1 order by created_at",
+        [id]
+      )
+    ).rows;
+  const sidebar = async () =>
+    (await sidebarRuns(db, { active: 0, limit: 4, perFolder: new Map() }, 'Plan1'))[0];
+  const start = async (id: string) => {
+    await db.query("insert into chats(id,title,context) values($1,'Worker','handoff:parent')", [
+      id
+    ]);
+    const task = (
+      await db.query<Task>(
+        "update workflow_tasks set status='running',started_at=now(),child_chat_id=$1 where status='queued' returning *",
+        [id]
+      )
+    ).rows[0];
+    const incoming = await receiveHandoff(db, await run(), task, 'Check the project', 'orchard');
+    assert.equal((await cards(id)).length, 0);
+    await db.query(
+      "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'you','Check the project',$3::jsonb)",
+      [crypto.randomUUID(), id, JSON.stringify({ handoff: incoming, internalPrompt: true })]
+    );
+    const [initial] = await cards(id);
+    assert.equal(initial.card.brief, task.brief);
+    assert.equal(initial.card.prompt, 'Check the project');
+    assert.equal(initial.card.branch, 'orchard');
+    return { task, card: initial.card };
+  };
+  const plan = await start('Plan1');
+  assert.equal(plan.card.peerChatId, 'parent');
+  assert.equal(plan.card.fromAgent?.name, 'Leo');
+  assert.equal(plan.card.toAgent.name, 'Mira');
+  await settle(db, plan.task, receipt('Agreed layout'), 'completed');
+  const sent = (await cards('Plan1'))[1];
+  assert.equal(sent.others_read, false);
+  assert.equal(sent.card.direction, 'outgoing');
+  assert.equal(sent.card.toAgent.name, 'Byte');
+  const waiting = (await sidebar()).stages[1].attempts[0];
+  assert.equal(waiting.taskId, sent.card.taskId);
+  assert.equal(waiting.child, undefined);
+  assert.equal(waiting.status, 'queued');
+  for (let n = 1; n <= 4; n++) {
+    const build = await start('Build' + n);
+    assert.equal(build.card.attempt, n);
+    if (n === 1) {
+      assert.equal(build.card.summary, 'Agreed layout');
+      assert.equal(build.card.peerChatId, 'Plan1');
+    } else {
+      assert.match(build.task.goal, /Rework pass .*fix 1 blocker/);
+      assert.match(build.task.brief, /^Rework pass/);
+      assert.equal(build.card.fromAgent?.name, 'Scout');
+      assert.equal(build.card.peerChatId, 'Review' + (n - 1));
+      assert.equal(build.card.isRework, true);
+      assert.deepEqual(
+        build.card.blockers?.map((f) => [f.file, f.line, f.summary]),
+        [['map.ts', n - 1, 'Missing check']]
+      );
+      const outgoing = (await cards('Review' + (n - 1)))[1].card;
+      assert.equal(outgoing.taskId, build.task.id);
+      assert.deepEqual(outgoing.blockers, build.card.blockers);
+    }
+    const result = receipt('Layout updated', {
+      checks: [{ name: 'type', passed: true, source: 'observed', detail: 'internal' }],
+      findings: build.card.blockers?.map((f) => ({
+        ...f,
+        severity: 'blocking',
+        raisedBy: [],
+        resolution: { status: 'fixed' }
+      }))
+    });
+    result.changedFiles = [{ path: 'map.ts' }];
+    await settle(db, build.task, result, 'completed');
+    const scout = await start('Review' + n);
+    if (n > 1) {
+      assert.match(scout.task.goal, /Verification pass .*verify fixes for 1 blocker/);
+      assert.match(scout.task.brief, /fixed/);
+      assert.deepEqual(scout.card.blockers, build.card.blockers);
+    }
+    assert.equal(scout.card.peerChatId, 'Build' + n);
+    const sent = (await cards('Build' + n))[1].card;
+    assert.equal(sent.changedFiles, 1);
+    assert.deepEqual(sent.checks, { passed: 1, failed: 0 });
+    assert.deepEqual(sent.checkGroups, [
+      { agent: sent.fromAgent?.name, checks: [{ name: 'type', passed: true, source: 'observed' }] }
+    ]);
+    assert.deepEqual(scout.card.checkGroups, sent.checkGroups);
+    assert.equal(sent.taskId, scout.task.id);
+    await settle(
+      db,
+      scout.task,
+      receipt('Checked', { findings: n === 4 ? [] : [{ ...finding, file: 'map.ts', line: n }] }),
+      'completed'
+    );
+  }
+  const final = await sidebar();
+  assert.equal(final.runstate, 'completed');
+  assert.deepEqual(
+    final.stages[1].attempts.map((a) => a.child),
+    ['Build1', 'Build2', 'Build3', 'Build4']
+  );
+  assert.equal(final.stages[1].attempts[0].taskId, sent.card.taskId);
+  assert.ok(
+    final.stages[1].attempts.every((a) => a.started && a.finished && a.status === 'completed')
+  );
+  assert.equal((await cards('Review4')).length, 1);
+  await db.exec("update chats set archived_at=now() where id='Build2'");
+  assert.ok(!(await sidebar()).stages[1].attempts.some((a) => a.child === 'Build2'));
+});
+
+test('a reviewer can return its own open blocker across multiple passes without nesting the ID', async () => {
+  const { reviewRecords, receipt } = await import('../src/lib/server/workflows/receipt.ts');
+  const reviewer = 'builtin-reviewer';
+  let id = 'rename-incomplete';
+  for (let n = 0; n < 4; n++) {
+    const rows = reviewRecords([
+      {
+        reviewer,
+        receipt: receipt('Reported', {
+          findings: [{ id, summary: 'Missing rename', severity: 'blocking', raisedBy: [] }]
+        })
+      }
+    ]);
+    id = Array.from(rows.values())[0].id;
+    assert.equal(id, 'builtin-reviewer/rename-incomplete');
+  }
 });

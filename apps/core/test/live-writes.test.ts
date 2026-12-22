@@ -2549,6 +2549,143 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('one checkout for three stages, with a fourth session and Git locks protected', async () => {
+    const { beginWork, reviewChatTrees } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/bulk/+server.ts');
+    const { treeKey } = await import('../src/lib/server/folder-defaults.ts');
+    const mem = await memory();
+    await mem.setSetting('access', ACCESS);
+    const ids: string[] = [];
+    for (let stage = 0; stage < 3; stage++) ids.push((await createChat({})).id);
+    const made = await beginWork(ids[0], repo, 'head');
+    assert.ok(made.ok);
+    const tree = made.session.worktree!;
+    const folder = tree.folder;
+    const other = 'separate-chat';
+    try {
+      for (const child of ids.slice(1)) {
+        await mem.setSetting(treeKey(child), tree);
+        assert.ok(startSession(child, folder, ACCESS, Date.now(), tree).ok);
+      }
+      const review = async () => (await reviewChatTrees(ids, () => false))[0];
+      const rows = await reviewChatTrees(ids, () => false);
+      assert.equal(rows.length, 1);
+      const row = rows[0];
+      assert.ok('deleteToken' in row && row.active);
+      assert.deepEqual(new Set(row.chats), new Set(ids));
+      const remove = async (token: string, selected = ids) =>
+        (
+          await POST({
+            request: new Request('http://localhost/api/chats/bulk', {
+              method: 'POST',
+              body: JSON.stringify({
+                action: 'clean-tree',
+                ids: selected,
+                mode: 'permanent',
+                name: row.name,
+                token
+              })
+            })
+          } as Parameters<typeof POST>[0])
+        ).json();
+      assert.ok(startSession(other, folder, ACCESS, Date.now(), tree).ok);
+      assert.match(JSON.stringify(await review()), /another open chat/);
+      assert.equal((await remove(row.deleteToken)).ok, false);
+      stopSession(other);
+      const lock = join(tree.common, 'worktrees', row.name, 'index.lock');
+      writeFileSync(lock, '');
+      assert.match(JSON.stringify(await review()), /Git operation/);
+      rmSync(lock);
+      assert.match(
+        JSON.stringify(await reviewChatTrees(ids, (id) => id === ids[1])),
+        /running work/
+      );
+      const parent = await createChat({});
+      await mem.db.query(
+        `insert into workflow_runs(id,parent_chat_id,title,status,stages) values('pond',$1,'Pond','waiting_gate','[]')`,
+        [parent.id]
+      );
+      for (const [i, stage] of ['plan', 'build', 'review'].entries()) {
+        await mem.db.query(
+          `insert into workflow_tasks(id,run_id,stage_id,child_chat_id,title,brief,target,workspace,status)
+          values($1,'pond',$1,$2,'Pond','Test','{}',$3,'completed')`,
+          [stage, ids[i], JSON.stringify({ checkout: folder })]
+        );
+      }
+      assert.match(JSON.stringify(await review()), /running workflow/);
+      await mem.db.query("update workflow_runs set status='completed' where id='pond'");
+      const checked = await review();
+      assert.ok('deleteToken' in checked);
+      assert.equal((await remove(checked.deleteToken, ids.slice(1))).ok, false);
+      assert.ok(startSession(ids[1], folder, ACCESS, Date.now(), tree).ok);
+      assert.equal((await remove(checked.deleteToken)).ok, false);
+      const fresh = await review();
+      assert.ok('deleteToken' in fresh);
+      assert.ok((await remove(fresh.deleteToken, [...ids].reverse())).ok);
+      assert.ok(!existsSync(folder));
+      assert.ok(!existsSync(join(tree.common, 'worktrees', row.name)));
+      for (const id of ids) {
+        assert.ok(!(await mem.getSetting(treeKey(id))));
+        assert.equal(stopSession(id), false);
+      }
+    } finally {
+      for (const id of [...ids, other]) stopSession(id);
+      if (existsSync(folder)) git('worktree', 'remove', '--force', folder);
+    }
+  });
+
+  test('missing repositories require verified ownership and a fresh orphan review for either action', async () => {
+    const { beginWork, reviewChatTrees, cleanChatTree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { renameSync } = await import('node:fs');
+    const mem = await memory();
+    await mem.setSetting('access', ACCESS);
+    for (const mode of ['trash', 'permanent'] as const) {
+      const { id } = await createChat({});
+      const source = join(home, 'Code', 'temporary-' + mode);
+      git('clone', '--quiet', '--local', repo, source);
+      const made = await beginWork(id, source, 'head');
+      assert.ok(made.ok);
+      const folder = made.session.folder;
+      rmSync(source, { recursive: true });
+      const marker = join(folder, '.git');
+      const link = readFileSync(marker);
+      writeFileSync(marker, 'gitdir: /wrong');
+      assert.ok('reason' in (await reviewChatTrees([id], () => false))[0]);
+      writeFileSync(marker, link);
+      const review = async () => {
+        const check = (await reviewChatTrees([id], () => false))[0];
+        assert.ok('token' in check && check.orphan && check.dirty);
+        return mode === 'permanent' ? check.deleteToken : check.token;
+      };
+      const moved = join(home, 'trash-' + mode);
+      const remove = (token: string) =>
+        cleanChatTree(
+          [id],
+          basename(folder),
+          mode,
+          token,
+          () => false,
+          async ([path]) => {
+            renameSync(path, moved);
+            return [moved];
+          }
+        );
+      const stale = await review();
+      writeFileSync(join(folder, 'src', 'tide.js'), 'edited');
+      assert.equal((await remove(stale)).ok, false);
+      assert.ok(existsSync(folder));
+      symlinkSync(notes, join(folder, 'shared-notes'));
+      assert.ok((await remove(await review())).ok);
+      assert.ok(!existsSync(folder));
+      assert.ok(existsSync(join(notes, 'map.pdf')));
+      assert.equal(existsSync(moved), mode === 'trash');
+      assert.equal(stopSession(id), false);
+    }
+  });
+
   test('only a freshly reviewed, idle isolated worktree can go to Trash, keeping the branch', async () => {
     const { beginWork, reviewRemoval, removeWorktree } =
       await import('../src/lib/server/live/worktree.ts');

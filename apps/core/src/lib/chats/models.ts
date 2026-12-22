@@ -54,6 +54,14 @@ export type FolderDefaults = {
   isolated?: boolean;
   connectors?: boolean;
 };
+// Only an explicit confirmation can mint a new grant. The caller has already
+// checked the project, checkout and profile against the selected approval.
+export function developerApproval(initial: FolderDefaults, fresh: boolean, connections?: string[]) {
+  const grant = initial.developer;
+  if (fresh) return true;
+  if (grant) return { ...grant, connections: connections ?? grant.connections };
+}
+
 export interface ModelOption {
   id: string;
   label?: string;

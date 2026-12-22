@@ -3,6 +3,7 @@
 export const issueKinds = [
   'temporary',
   'bind',
+  'lock',
   'occupied',
   'plugin',
   'missing-command',
@@ -24,7 +25,8 @@ const signatures: [Issue, RegExp][] = [
     /(?:EPERM|EACCES|operation not permitted|permission denied)[^\n]{0,240}(?:\/private)?\/tmp\//i
   ],
   ['bind', /(?:listen|bind)\s+(?:EACCES|EPERM)|(?:EACCES|EPERM)[^\n]{0,60}(?:listen|bind)\b/i],
-  ['occupied', /EADDRINUSE|address already in use/i],
+  ['lock', /vite:command-lock|Found another Vite dev process/i],
+  ['occupied', /EADDRINUSE|address already in use|Port \d+ is already in use/i],
   [
     'plugin',
     /PluginImportError|couldn.t import the plugin|failed to (?:download|fetch) (?:a |the )?plugin/i
@@ -49,7 +51,7 @@ export function previewEvidence() {
   let overlap = '';
   return {
     observe(chunk: string) {
-      const text = overlap + chunk.replace(/\x1b\[[\d;]*m/g, '');
+      const text = (overlap + chunk).replace(/\x1b\[[\d;]*m/g, '');
       overlap = text.slice(-384);
       for (let i = 0; i < match; i++)
         if (signatures[i][1].test(text)) {
@@ -71,6 +73,7 @@ export function previewAdvice(issue: Issue, online: boolean) {
     temporary:
       'A process was denied access to a shared temporary directory. Check whether the task runner passes TMPDIR to child processes. Use the directory supplied by the launch environment.',
     bind: 'The process could not bind a listener. Use 127.0.0.1 and an available port above 1023.',
+    lock: 'Another Vite dev server is already running for this project folder. Stop it or restart it from Uuli.',
     occupied: 'A port is already in use. Check the configured ports and running services.',
     plugin:
       'A plugin import failed. Check the plugin cache and regenerate any missing modules. ' +
@@ -89,8 +92,7 @@ export function previewAdvice(issue: Issue, online: boolean) {
       'No matching HTTP response arrived in time. Check the browser target and the service ports.',
     listener:
       'A service listened outside localhost. Configure every child server to bind to 127.0.0.1. Check that the task runner passes HOST and that each app honors it.',
-    unknown:
-      'No recognized startup error. Check the selected service and its dependencies before retrying.'
+    unknown: 'Check the startup log for details before retrying.'
   };
   return advice[issue];
 }

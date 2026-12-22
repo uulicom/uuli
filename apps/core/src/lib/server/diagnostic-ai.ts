@@ -341,7 +341,7 @@ export const aiEvents = {
     ms: count.optional()
   }),
   'chat.environment': z.strictObject({
-    phase: z.enum(['discover', 'launch']),
+    phase: z.enum(['discover', 'launch', 'recovery']),
     issue: z.enum(issueKinds).optional(),
     outcome: z.enum(['ready', 'failed', 'cancelled'])
   }),

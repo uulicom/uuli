@@ -46,6 +46,12 @@
     placeholder="Extra notes (optional)"
     maxlength="40000"
     disabled={busy}
+    title="Enter to send blockers back, Shift+Enter for a new line"
+    onkeydown={(e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (!e.repeat && !busy) submit(note.trim());
+    }}
     bind:value={note}></textarea>
   <Button
     class="h-auto! min-h-8.5 whitespace-normal! py-1 wrap-anywhere"

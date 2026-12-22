@@ -27,26 +27,55 @@ export async function isolateByDefault(chat: string) {
     : (await mem.getSetting<boolean>(workDefault)) === true;
 }
 
-// Direct projects may have no Git metadata. Keep their approval distinct from isolated work.
+// Mount device numbers can change on reboot. Read each path once so an old
+// approval can only be upgraded for the exact objects that passed the check.
+function folderIdentity(
+  folder: string,
+  path: string,
+  profile?: string,
+  direct = false,
+  saved?: string
+) {
+  try {
+    const stats = (direct ? [path] : [path, join(path, '.git')]).map((name) => statSync(name));
+    const hash = (ids: number[][]) =>
+      createHash('sha256')
+        .update(JSON.stringify(profile ? [folder, profile, path, ids] : [folder, path, ids]))
+        .digest('hex');
+    const stable = hash(stats.map(({ ino, birthtimeMs }) => [ino, birthtimeMs]));
+    if (saved === undefined || saved === stable) return stable;
+    const legacy = hash(stats.map(({ dev, ino, birthtimeMs }) => [dev, ino, birthtimeMs]));
+    return saved === legacy ? stable : '';
+  } catch {
+    return '';
+  }
+}
+
 export function developerIdentity(
   folder: string,
   path: string,
   legacyProfile?: string,
   direct = false
 ) {
-  try {
-    const ids = (direct ? [path] : [path, join(path, '.git')]).map((name) => {
-      const { dev, ino, birthtimeMs } = statSync(name);
-      return [dev, ino, birthtimeMs];
-    });
-    return createHash('sha256')
-      .update(
-        JSON.stringify(legacyProfile ? [folder, legacyProfile, path, ids] : [folder, path, ids])
-      )
-      .digest('hex');
-  } catch {
-    return '';
-  }
+  return folderIdentity(folder, path, legacyProfile, direct);
+}
+
+export function developerIdentityMatches(
+  saved: string | undefined,
+  folder: string,
+  path: string,
+  legacyProfile?: string,
+  direct = false
+) {
+  return !!saved && !!folderIdentity(folder, path, legacyProfile, direct, saved);
+}
+
+function verifiedGrant(id: string, defaults: FolderDefaults, root: string) {
+  const grant = defaults.developer;
+  if (!grant?.identity) return '';
+  const profile = grant.scope === 'folder' ? undefined : defaults.choice?.profile;
+  if (grant.scope !== 'folder' && !profile) return '';
+  return folderIdentity(id, root, profile, defaults.isolated === false, grant.identity);
 }
 
 // Resolve trust on every use. Child folders never store a copy of the parent's approval.
@@ -105,9 +134,35 @@ export async function resolvedFolder(db: Tx, id: string) {
 }
 
 export async function folderView(id: string) {
-  const defaults = await folderDefaults(id);
-  const { inherited } = await resolvedFolder((await memory()).db, id);
-  return { ...defaults, inherited };
+  const raw = await storedDefaults(id);
+  const defaults = safeFolderDefaults(raw);
+  const mem = await memory();
+  const { inherited } = await resolvedFolder(mem.db, id);
+  if (!defaults.developer && !defaults.checkoutSetup) return { ...defaults, inherited };
+  const root =
+    defaults.project && addable(defaults.project, await mem.getSetting<AccessChoice>('access'));
+  const project = root && root.ok ? root.path : undefined;
+  const grant = defaults.developer;
+  const setup = defaults.checkoutSetup;
+  const identity = project && verifiedGrant(id, defaults, project);
+  const checkout =
+    project && setup?.identity && folderIdentity(id, project, undefined, false, setup.identity);
+  const stale = !!grant && !identity;
+  const next = { ...raw };
+  if (grant && identity && identity !== grant.identity) next.developer = { ...grant, identity };
+  if (setup && checkout && checkout !== setup.identity)
+    next.checkoutSetup = { ...setup, identity: checkout };
+  if (next.developer !== grant || next.checkoutSetup !== setup) {
+    // A concurrent edit or revocation wins over this migration.
+    const changed = await mem.db.query(
+      'update settings set value=$2::jsonb where key=$1 and value=$3::jsonb returning key',
+      [folderKey(id), JSON.stringify(next), JSON.stringify(raw)]
+    );
+    if (!changed.rows.length) error(409);
+    if (grant && identity && identity !== grant.identity)
+      (await import('./live/session.ts')).upgradeDeveloper(grant.identity, identity);
+  }
+  return { ...safeFolderDefaults(next), inherited, ...(stale && { developerStale: true }) };
 }
 export async function developerFolder(chat: string, profile: string, project: string) {
   const mem = await memory();
@@ -117,6 +172,11 @@ export async function developerFolder(chat: string, profile: string, project: st
   );
   const folder = rows[0]?.folder_id;
   if (!folder) return;
+  return developerFolderById(folder, profile, project);
+}
+
+export async function developerFolderById(folder: string, profile: string, project: string) {
+  const mem = await memory();
   const { id, defaults, path } = await resolvedFolder(mem.db, folder);
   if (!defaults.project) return;
   const direct = defaults.isolated === false;
@@ -127,10 +187,10 @@ export async function developerFolder(chat: string, profile: string, project: st
   const grant = defaults.developer;
   const matches =
     grant?.scope === 'folder'
-      ? grant.identity === identity
+      ? developerIdentityMatches(grant.identity, id, root.path, undefined, direct)
       : defaults.choice?.profile === profile &&
         defaults.choice.mode === 'auto' &&
-        grant?.identity === developerIdentity(id, root.path, profile);
+        developerIdentityMatches(grant?.identity, id, root.path, profile);
   const saved =
     matches && (defaults.isolated === true || (direct && grant?.scope === 'folder'))
       ? grant
@@ -179,7 +239,7 @@ export async function checkoutSettings(chat: string, source: string) {
     !settings.project ||
     !setup?.identity ||
     !validCheckoutSetup(setup) ||
-    developerIdentity(id, source) !== setup.identity
+    !developerIdentityMatches(setup.identity, id, source)
   )
     return;
   const access = await mem.getSetting<AccessChoice>('access');
@@ -192,7 +252,7 @@ export async function checkoutSettings(chat: string, source: string) {
     root.path !== source
   )
     return;
-  if (settings.developer?.identity !== setup.identity || !settings.isolated)
+  if (!settings.isolated || !developerIdentityMatches(settings.developer?.identity, id, source))
     return {
       docs: setup.docs,
       links: [],
@@ -292,6 +352,15 @@ export async function checkDefaults(
     const result = addable(project, access);
     if (!result.ok || /\p{Cc}/u.test(result.shown)) error(400);
     defaults.project = result.shown;
+    const verified =
+      developer &&
+      !approvingDeveloper &&
+      verifiedGrant(folder ?? '', { ...defaults, developer }, result.path);
+    if (folder && developer && !approvingDeveloper && !verified)
+      error(
+        409,
+        'Developer Mode approval is out of date. Enable Developer Mode again to refresh it.'
+      );
     if (
       developer &&
       folder &&
@@ -301,19 +370,12 @@ export async function checkDefaults(
       ((isolated === true && result.kind === 'code') ||
         (isolated === false && developer.scope === 'folder'))
     ) {
-      const identity = developerIdentity(
-        folder,
-        result.path,
-        developer.scope === 'folder' ? undefined : defaults.choice.profile,
-        isolated === false
-      );
       if (
-        identity &&
-        identity === developer.identity &&
+        verified &&
         Array.isArray(developer.connections) &&
         developer.connections.every((k) => typeof k === 'string' && /^[a-f0-9]{64}$/.test(k))
       )
-        defaults.developer = developer;
+        defaults.developer = { ...developer, identity: verified };
     }
   }
   if (checkoutSetup !== undefined) {
@@ -321,8 +383,8 @@ export async function checkDefaults(
     const access = await (await memory()).getSetting<AccessChoice>('access');
     const root = addable(defaults.project, access);
     if (!root.ok || root.kind !== 'code') error(400);
-    const identity = developerIdentity(folder, root.path);
-    if (!identity || (checkoutSetup.identity && checkoutSetup.identity !== identity)) error(409);
+    const identity = folderIdentity(folder, root.path, undefined, false, checkoutSetup.identity);
+    if (!identity) error(409);
     defaults.checkoutSetup = { ...checkoutSetup, identity };
   }
   if (development !== undefined) {
@@ -372,13 +434,17 @@ export function safeFolderDefaults({ mcp: _grants, ...defaults }: FolderDefaults
 }
 
 export async function folderDefaults(id: string) {
+  return safeFolderDefaults(await storedDefaults(id));
+}
+
+async function storedDefaults(id: string) {
   const db = (await memory()).db;
   const r = await db.query<{ value: FolderDefaults | null }>(
     'select s.value from chat_folders f left join settings s on s.key=$2 where f.id=$1',
     [id, folderKey(id)]
   );
   if (!r.rows.length) error(404);
-  return safeFolderDefaults(r.rows[0].value ?? {});
+  return r.rows[0].value ?? {};
 }
 
 // Add only the binding reviewed by the user. Replacing a credential or its
@@ -409,14 +475,14 @@ export async function rememberDeveloperCli(
       !defaults?.project ||
       defaults.connectors === false ||
       grant?.scope !== 'folder' ||
-      !identity ||
-      grant.identity !== identity
+      !identity
     )
       return;
     const root = addable(defaults.project, access);
     if (
       !root.ok ||
-      developerIdentity(id, root.path, undefined, defaults.isolated === false) !== identity
+      !developerIdentityMatches(identity, id, root.path, undefined, defaults.isolated === false) ||
+      !verifiedGrant(id, defaults, root.path)
     )
       return;
     const pin = row.projectToolPin
@@ -462,9 +528,14 @@ export async function saveDefaults(
     const root = addable(defaults.project, access);
     if (!root.ok || (defaults.isolated && root.kind !== 'code')) error(400);
     if (!defaults.choice.mode) defaults.choice = await checkedChoice(defaults.choice, false, true);
-    const identity = developerIdentity(id, root.path, undefined, defaults.isolated === false);
-    if (!identity) error(400);
-    if (approveDeveloper.identity && approveDeveloper.identity !== identity) error(409);
+    const identity = folderIdentity(
+      id,
+      root.path,
+      undefined,
+      defaults.isolated === false,
+      approveDeveloper.identity
+    );
+    if (!identity) error(approveDeveloper.identity ? 409 : 400);
     defaults.developer = { scope: 'folder', identity, connections: approveDeveloper.connections };
   }
   const setup = defaults.checkoutSetup;
@@ -474,19 +545,34 @@ export async function saveDefaults(
     (!defaults.isolated || defaults.developer?.identity !== setup.identity)
   )
     error(400);
-  const db = (await memory()).db;
-  const old = await db.transaction(async (tx) => {
+  const mem = await memory();
+  const db = mem.db;
+  const project =
+    defaults.project &&
+    defaults.developer &&
+    addable(defaults.project, await mem.getSetting<AccessChoice>('access'));
+  const { previous: old, migrated } = await db.transaction(async (tx) => {
     const result = await tx.query<{ value: FolderDefaults | null }>(
       'select s.value from chat_folders f left join settings s on s.key=$2 where f.id=$1 for update of f',
       [id, folderKey(id)]
     );
     if (!result.rows.length) error(404);
-    if (result.rows[0].value?.mcp) defaults.mcp = result.rows[0].value.mcp;
-    const prior = result.rows[0].value?.developer;
+    const previous = result.rows[0].value;
+    if (previous?.mcp) defaults.mcp = previous.mcp;
+    const prior = previous?.developer;
+    const migrated =
+      prior &&
+      defaults.developer &&
+      prior.identity !== defaults.developer.identity &&
+      project &&
+      project.ok &&
+      previous.isolated === defaults.isolated &&
+      verifiedGrant(id, previous, project.path) === defaults.developer.identity;
     if (
       defaults.developer &&
       !approveDeveloper &&
-      (prior?.identity !== defaults.developer.identity ||
+      (!prior ||
+        (!migrated && prior.identity !== defaults.developer.identity) ||
         prior.scope !== defaults.developer.scope ||
         JSON.stringify(prior.connections) !== JSON.stringify(defaults.developer.connections))
     )
@@ -511,7 +597,7 @@ export async function saveDefaults(
         'insert into settings(key,value) values ($1,$2::jsonb) on conflict(key) do update set value=excluded.value',
         [folderKey(id), JSON.stringify(defaults)]
       );
-    return result.rows[0].value;
+    return { previous, migrated };
   });
   (await import('./live/session-events.ts')).sessionChanged();
   if (
@@ -522,6 +608,13 @@ export async function saveDefaults(
     !!old?.developer !== !!defaults.developer
   )
     (await import('./live/session.ts')).revokeInherited(id);
+  if (migrated && old?.developer && defaults.developer) {
+    (await import('./live/session.ts')).upgradeDeveloper(
+      old.developer.identity,
+      defaults.developer.identity
+    );
+    old.developer.identity = defaults.developer.identity;
+  }
   if (JSON.stringify(old?.developer) !== JSON.stringify(defaults.developer)) {
     if (old?.developer) (await import('./live/session.ts')).revokeDeveloper(old.developer.identity);
     await logApproval(null, 'native-work', defaults.developer ? 'allowed' : 'revoked', 'folder');

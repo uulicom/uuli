@@ -1,3 +1,4 @@
+import { sendHandoff, face } from './cards.ts';
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
 import type {
@@ -13,6 +14,7 @@ import type {
 import { parseBuilds } from './builds.ts';
 import { sliceText } from '../../chats/build-plan.ts';
 import { queueSummary } from './posted.ts';
+import { activeBlocker } from '../../chats/review-findings.ts';
 import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
@@ -45,7 +47,12 @@ export interface Task {
   stage_id: string;
   receipt: HandoffReceipt | null;
   brief: string;
-  workspace: StageDefinition['workspace'];
+  goal: string;
+  workspace: StageDefinition['workspace'] & {
+    checkout?: string;
+    resumeFrom?: string;
+    pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };
+  };
 }
 
 export async function event(tx: Tx, run: string, kind: string, data: unknown, task?: string) {
@@ -81,7 +88,8 @@ export async function enqueue(
   run: Run,
   index: number,
   extra = '',
-  rework?: { blockers: HandoffFinding[] }
+  rework?: { blockers: HandoffFinding[] },
+  source = run
 ) {
   const stage = run.stages[index];
   if (!stage) return transition(tx, run, 'completed');
@@ -97,24 +105,93 @@ export async function enqueue(
   // first configured builder is the default. Only reviews share a checkout.
   const workers = stage.role === 'build' ? stage.workers.slice(0, 1) : stage.workers;
   const scope = run.stages.slice(0, index + 1).findLast((s) => s.slice)?.slice;
-  const blockers = rework?.blockers ?? [];
+  const verify = attempt > 1 && stage.role === 'review';
+  const fix = attempt > 1 && stage.role === 'build';
+  // Carry only the checklist that the immediately preceding builder addressed.
+  const builder = verify
+    ? (
+        await tx.query<Task>(
+          "select workspace,receipt from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed' order by stage_attempt desc,finished_at desc limit 1",
+          [run.id, stage.workspace.fromStageId ?? run.stages[index - 1]?.id]
+        )
+      ).rows[0]
+    : undefined;
+  const blockers = rework?.blockers ?? builder?.workspace?.pass?.blockers ?? [];
+  const count = blockers.length + (blockers.length === 1 ? ' blocker' : ' blockers');
+  const ids =
+    blockers
+      .slice(0, 3)
+      .map((f) => f.id)
+      .join(', ') + (blockers.length > 3 ? ' and ' + (blockers.length - 3) + ' more' : '');
+  const priorStage = source.stages[source.current_stage_index];
+  const reviewer =
+    fix && ids && priorStage.role === 'review' && priorStage.workers.length === 1
+      ? (await face(tx, source, priorStage.workers[0].id, priorStage.name)).name
+      : undefined;
+  const credit = reviewer ? ' from ' + reviewer : '';
+  const goal = fix
+    ? (
+        'Rework pass ' +
+        attempt +
+        ': ' +
+        (ids ? 'fix ' + count + credit + ' (' + ids + ')' : 'apply requested changes')
+      ).slice(0, 220)
+    : verify
+      ? 'Verification pass ' +
+        attempt +
+        ': ' +
+        (ids ? 'verify fixes for ' + count + ' and ' : '') +
+        'check rework changes'
+      : stage.goal;
+  const list = blockers
+    .map((f, i) => {
+      const resolution = builder?.receipt?.findings?.find((r) => r.id === f.id)?.resolution;
+      return [
+        String(i + 1) + '. ' + f.id,
+        f.file && f.file + (f.line ? ':' + f.line : ''),
+        f.summary,
+        resolution && [resolution.status, resolution.note].filter(Boolean).join(' ')
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    })
+    .join('\n');
+  const focus = [
+    fix &&
+      (ids
+        ? 'Rework pass ' +
+          attempt +
+          '. Fix these open blockers' +
+          credit +
+          '. Report each exact ID as fixed or deferred in report_handoff.'
+        : goal),
+    verify && goal,
+    verify && builder?.receipt?.summary,
+    list,
+    !builder?.receipt && extra
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   for (const worker of workers) {
     const task = randomUUID();
     const brief = [
+      (fix || verify) && focus,
+      (fix || verify) && 'Original stage brief (reference)',
       worker.instructions,
       stage.goal,
       stage.briefTemplate,
       ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
-      blockers.length
-        ? 'Review blockers (use these exact IDs in report_handoff)\n' + JSON.stringify(blockers)
-        : '',
-      extra,
+      !fix && !verify && focus,
       scope &&
         'This branch covers only the following part of the approved spec. Implement or review only this scope and verify its acceptance criteria.\n' +
           sliceText(scope)
     ]
       .filter(Boolean)
       .join('\n\n');
+    const pass =
+      fix || verify
+        ? { blockers, focusLength: focus.length, originalLength: brief.length }
+        : undefined;
     await tx.query(
       `insert into workflow_tasks(id,run_id,stage_id,agent_id,title,brief,goal,target,workspace,
        status,stage_attempt,loop_count) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)`,
@@ -125,14 +202,15 @@ export async function enqueue(
         worker.id,
         run.title,
         brief,
-        stage.goal,
+        goal,
         JSON.stringify(worker.target),
-        JSON.stringify(workspace),
+        JSON.stringify({ ...workspace, pass }),
         attempt,
         attempt - 1
       ]
     );
-    if (blockers.length)
+    await sendHandoff(tx, source, run, stage, task, worker.id, attempt, blockers);
+    if (fix && blockers.length)
       await event(tx, run.id, 'rework_checklist', { required: blockers.map((f) => f.id) }, task);
   }
   await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
@@ -142,8 +220,7 @@ export async function enqueue(
 // at settlement because other reviewers may still be working.
 export function reportState(stage: Step, result: HandoffReceipt, reported: boolean): TaskStatus {
   if (result.outcome === 'failed' || result.outcome === 'blocked') return 'waiting_user';
-  const fixable =
-    stage.role === 'review' && result.findings?.some((f) => f.severity === 'blocking');
+  const fixable = stage.role === 'review' && result.findings?.some(activeBlocker);
   if (!fixable && result.checks.some((c) => !c.passed)) return 'waiting_user';
   if (stage.interaction === 'collaborate') return 'waiting_alignment';
   if (
@@ -466,7 +543,7 @@ export async function decide(
           wave,
           sliceId: slice.id
         });
-        await enqueue(tx, branch, index);
+        await enqueue(tx, branch, index, '', undefined, run);
       }
       return true;
     }

@@ -830,6 +830,63 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
   }
 });
 
+test('saving an unchanged legacy approval upgrades both folder and checkout on the same boot', async () => {
+  const { statSync, realpathSync } = await import('node:fs');
+  const { createHash } = await import('node:crypto');
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { idOf } = await import('../src/lib/server/chat-models.ts');
+  const { folderKey, developerIdentity } = await import('../src/lib/server/folder-defaults.ts');
+  const id = (await createFolder('Migration'))!.id;
+  const root = realpathSync(project);
+  const ids = [root, join(root, '.git')].map((name) => {
+    const { dev, ino, birthtimeMs } = statSync(name);
+    return [dev, ino, birthtimeMs];
+  });
+  const identity = createHash('sha256')
+    .update(JSON.stringify([id, root, ids]))
+    .digest('hex');
+  const old = {
+    project: path,
+    choice: { profile: idOf(agent), mode: 'auto' as const },
+    isolated: true,
+    developer: { scope: 'folder' as const, identity, connections: [] },
+    checkoutSetup: { identity, links: [], docs: true }
+  };
+  await mem.setSetting(folderKey(id), old);
+  const saved = await saveDefaults(id, old);
+  const expected = developerIdentity(id, root);
+  assert.ok(expected && expected !== identity);
+  assert.equal(saved.developer?.identity, expected);
+  assert.equal(saved.checkoutSetup?.identity, expected);
+  assert.deepEqual(await folderDefaults(id), saved);
+});
+
+test('stale folder settings require explicit approval and leave the saved grant intact on conflict', async () => {
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { idOf } = await import('../src/lib/server/chat-models.ts');
+  const { folderKey, folderView, developerIdentity } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const id = (await createFolder('Reapproval'))!.id;
+  const input = { project: path, choice: { profile: idOf(agent), mode: 'auto' }, isolated: false };
+  const stale = {
+    ...input,
+    developer: { scope: 'folder', identity: 'a'.repeat(64), connections: [] }
+  };
+  await mem.setSetting(folderKey(id), stale);
+  assert.equal((await folderView(id)).developerStale, true);
+  await assert.rejects(saveDefaults(id, stale), { status: 409 });
+  assert.deepEqual(await folderDefaults(id), stale);
+  const saved = await saveDefaults(id, { ...input, developer: true }, undefined, {
+    connections: []
+  });
+  assert.equal(
+    saved.developer?.identity,
+    developerIdentity(id, join(home, 'Orchard'), undefined, true)
+  );
+  assert.ok(saved.developer?.identity);
+  assert.ok(!(await folderView(id)).developerStale);
+});
+
 test('Auto remembers folder CLIs while boxed providers require independent session approvals', async (t) => {
   const { createFolder } = await import('../src/lib/server/chat-folders.ts');
   const { idOf } = await import('../src/lib/server/chat-models.ts');
@@ -1075,4 +1132,15 @@ test('Auto remembers folder CLIs while boxed providers require independent sessi
   assert.ok(retry.local?.nativeCli);
   assert.ok(answerPermit(retry.id, retry.code, false));
   assert.doesNotMatch(await changed, /approved for this work session/);
+});
+
+test('explicit re-approval and retries send a fresh approval instead of a saved grant', async () => {
+  const { developerApproval } = await import('../src/lib/chats/models.ts');
+  const initial = {
+    developer: { scope: 'folder' as const, identity: 'prior', connections: ['previous'] }
+  };
+  assert.deepEqual(developerApproval(initial, false), initial.developer);
+  assert.equal(developerApproval(initial, true), true);
+  assert.equal(developerApproval(initial, true, ['previous']), true);
+  assert.equal(developerApproval({}, false), undefined);
 });

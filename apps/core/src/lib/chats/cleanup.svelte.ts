@@ -1,8 +1,10 @@
 import { toast } from '#lib/ui/toast.svelte.ts';
 
-type Choice = 'keep' | 'trash' | 'permanent';
+export type Choice = 'keep' | 'trash' | 'permanent';
 type Tree = {
   chat: string;
+  chats: string[];
+  orphan?: boolean;
   name: string;
   active: boolean;
   choice: Choice;
@@ -11,6 +13,7 @@ type Tree = {
 type Review = {
   action: 'Archive' | 'Delete';
   trees: Tree[];
+  count: number;
   completed: number;
   resolve: (ok: boolean) => void;
 };
@@ -42,6 +45,7 @@ export async function reviewTrees(ids: string[], action: Review['action']): Prom
     return new Promise((resolve) => {
       cleanup.review = {
         action,
+        count: ids.length,
         completed: 0,
         trees: trees.map((t) => ({ ...t, choice: 'keep' })),
         resolve
@@ -53,6 +57,11 @@ export async function reviewTrees(ids: string[], action: Review['action']): Prom
   } finally {
     cleanup.busy = false;
   }
+}
+
+export function setAllChoice(choice: Choice) {
+  if (cleanup.busy || !cleanup.review) return;
+  for (const tree of cleanup.review.trees) if (!('reason' in tree)) tree.choice = choice;
 }
 
 export function cancelCleanup() {
@@ -72,7 +81,7 @@ export async function confirmCleanup() {
       if (mode === 'keep' || 'reason' in tree) continue;
       const result = await request({
         action: 'clean-tree',
-        ids: [tree.chat],
+        ids: tree.chats,
         name: tree.name,
         mode,
         token: mode === 'trash' ? tree.token : tree.deleteToken

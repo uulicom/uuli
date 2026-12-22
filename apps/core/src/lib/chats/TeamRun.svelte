@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
   import { tick } from 'svelte';
   import { goto } from '$app/navigation';
@@ -7,6 +8,7 @@
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { elapsed } from './activity.ts';
+  import { attemptLink } from './sidebar-runs.ts';
   import RunMode from './RunMode.svelte';
   import RunGuidance from './RunGuidance.svelte';
   import WaitInfo from './WaitInfo.svelte';
@@ -66,12 +68,18 @@
   );
   // Fetch receipts on a transition, not on every clock tick or token update.
   const revision = $derived(
-    JSON.stringify([ticket.version, ticket.task, peers.map((t) => [t.child, t.status, t.private])])
+    JSON.stringify([
+      ticket.version,
+      ticket.task,
+      peers.map((t) => [t.task, t.child, t.status, t.private])
+    ])
   );
   const task = $derived(ticket.task);
   const hidden = $derived(peers.some((t) => t.private));
   const details = $derived(!hidden && data?.version === ticket.version ? data : undefined);
-  const steps = $derived(details?.steps.filter((s) => s.task) ?? []);
+  const steps = $derived(
+    details?.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : [])) ?? []
+  );
   const rework = $derived(reviewChanges(ticket, details));
   const guidance = $derived(!inChat && (ticket.runstate === 'needs_user' || !!rework));
   const active = $derived(
@@ -230,13 +238,16 @@
         {:else if !details}
           <p class="text-content-secondary" role="status">Loading team updates…</p>
         {:else}
-          {#each steps as step, i (step.task)}
+          {#each steps as step, i (step.taskId)}
             {@const prior = steps[i - 1]}
             {@const agent = workerFace(agents, step.agent, step.specialist)}
             {@const stage = details.stages.find((s) => s.id === step.stage)}
-            {@const peer = peers.find((t) => t.task === step.task)}
+            {@const peer = peers.find((t) => t.task === step.taskId)}
             {@const time = step.finished || step.started}
-            {@const live = stream && stream === step.child ? chats.progress[stream] : undefined}
+            {@const live =
+              stream && stream === step.child && step.taskId === task
+                ? chats.progress[stream]
+                : undefined}
             {@const update = live?.updates?.at(-1)?.text || live?.steps.at(-1)?.text}
             {#if prior && prior.stage !== step.stage}
               <p class="flex items-center gap-2 text-small text-content-secondary my-4 ms-11">
@@ -277,10 +288,13 @@
                       ? peer.goal
                       : statusLabel(peer?.status ?? step.status ?? ''))}
                 </p>
+                {#if step.checks?.length}
+                  <div class="mt-2"><WorkflowChecks checks={step.checks} agent={agent.name} /></div>
+                {/if}
                 {#if step.child}
                   <a
                     class="mt-3 rounded-10 flex items-center gap-2.5 border border-border-subtle hover:border-accent-line hover:bg-surface-card text-body px-3 py-2.5"
-                    href={chat(step.child)}
+                    href={attemptLink(step, steps)}
                   >
                     <Icon
                       name={step.files ? 'code' : step.checks?.length ? 'list' : 'chat'}
@@ -288,17 +302,10 @@
                       size={16}
                     />
                     <span class="font-medium">
-                      {step.files
-                        ? fileCount(step.files)
-                        : step.checks?.length
-                          ? step.checks.filter((c) => c.passed).length +
-                            ' of ' +
-                            step.checks.length +
-                            ' checks passed'
-                          : (stage?.name ?? step.stage)}
+                      {step.files ? fileCount(step.files) : (stage?.name ?? step.stage)}
                     </span>
                     <span class="ms-auto text-content-secondary text-small shrink-0">
-                      {pending.has(step.child) ? 'Review in chat' : 'Open chat'}
+                      {peer && pending.has(step.child) ? 'Review in chat' : 'Open chat'}
                     </span>
                     <Icon name="chevron-right" size={14} />
                   </a>
@@ -462,7 +469,7 @@
               <a
                 class="{style} hover:bg-surface-card-hover"
                 aria-current={s.focus ? 'step' : undefined}
-                href={chat(s.latest.child)}
+                href={attemptLink(s.latest, steps)}
               >
                 {@render row()}<Icon
                   name="chevron-right"

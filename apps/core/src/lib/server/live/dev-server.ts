@@ -1,5 +1,5 @@
 import { onSessionChange } from './session-events.ts';
-import { previewLog, withLogs } from './preview-log.ts';
+import { logPassage, plainOutput, previewLog, withLogs } from './preview-log.ts';
 import { followsLocal } from './preview-access.ts';
 import { appLaunch, appCommand } from './preview-intent.ts';
 import { saveDefaults } from '../folder-defaults.ts';
@@ -52,6 +52,7 @@ type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchU
   dynamic?: boolean;
 };
 type Server = Spec & {
+  folder: string;
   group?: number;
   launchId?: string;
   nextProbe?: number;
@@ -71,7 +72,14 @@ type Server = Spec & {
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
   action: 'start' | 'restart' | 'status' | 'stop' | 'logs';
 };
-type LaunchJob = { ports: number[]; name?: string; cancel: AbortController; waiting: boolean };
+type LaunchJob = {
+  folder: string;
+  commands: string[];
+  ports: number[];
+  name?: string;
+  cancel: AbortController;
+  waiting: boolean;
+};
 const state = globalThis as typeof globalThis & {
   uuliPreviewNotices?: Map<string, PreviewNotice>;
   uuliLoadedPreviews?: boolean;
@@ -87,7 +95,8 @@ type LogEntry = {
   configuration?: string;
   service?: string;
   port: number;
-  read: () => string;
+  snapshot: ReturnType<typeof previewLog>['snapshot'];
+  command?: string;
   stop?: () => void;
   exit?: string;
 };
@@ -99,17 +108,18 @@ function track(entry: LogEntry) {
       prior.session === entry.session &&
       prior.configuration === entry.configuration &&
       prior.service === entry.service &&
-      prior.port === entry.port
+      (!!entry.configuration || prior.port === entry.port)
     )
       logs.delete(key);
   logs.set(entry.token, entry);
   return (exit?: string) => {
+    if (logs.get(entry.token) !== entry) return;
     if (!exit) {
       logs.delete(entry.token);
       return;
     }
-    const output = entry.read();
-    logs.set(entry.token, { ...entry, read: () => output, stop: undefined, exit });
+    const output = entry.snapshot();
+    logs.set(entry.token, { ...entry, snapshot: () => output, stop: undefined, exit });
     const closed = [...logs.values()].filter((row) => !row.stop);
     for (const old of closed.slice(0, -32)) logs.delete(old.token);
   };
@@ -118,7 +128,8 @@ export function previewActivity() {
   const visible = new Set(previewRows().map((row) => row.launchId ?? row.token));
   return [...logs.values()]
     .filter((row) => !visible.has(row.token))
-    .map(({ chat, session, token, configuration, service, exit }) => ({
+    .map(({ chat, session, token, configuration, service, exit, port }) => ({
+      port,
       chat,
       session,
       token,
@@ -131,13 +142,48 @@ export function previewOutput(
   chat: string,
   session: string,
   token: string,
-  action?: 'stop' | 'dismiss'
+  action?: 'stop' | 'dismiss' | 'tail',
+  revision?: number
 ) {
   const row = logs.get(token);
   if (!row || row.chat !== chat || row.session !== session) return;
   if (action === 'stop') row.stop?.();
   if (action === 'dismiss' && !row.stop) logs.delete(token);
-  return { text: row.read(), exit: row.exit };
+  if (action === 'stop' || action === 'dismiss') return { ok: true };
+  const output = row.snapshot();
+  if (action === 'tail')
+    return {
+      text: plainOutput(output.text)
+        .split('\n')
+        .filter((line) => line.trim())
+        .slice(-25)
+        .join('\n')
+        .slice(-8192)
+    };
+  if (output.revision === revision) return { unchanged: true, exit: row.exit };
+  return { ...output, exit: row.exit };
+}
+
+// Relaunch only the exact service shown in this session, through the ordinary approval path.
+export async function restartFromLogs(turn: LiveTurn, token: string) {
+  const row = logs.get(token);
+  if (
+    !row ||
+    !turn.write ||
+    row.chat !== turn.chat ||
+    row.session !== turn.write.session?.id ||
+    !(await previewAllowed(turn))
+  )
+    return said('This preview changed. Check its status.');
+  if (logs.get(token) !== row) return said('This preview was replaced.');
+  if (row.configuration) {
+    turn.write.previewIntent = { server: 'restart', configuration: row.configuration };
+    return manageServer(turn, { action: 'restart', configuration: row.configuration });
+  }
+  if (!row.command || !row.port) return said('Start this service from chat.');
+  if (row.stop && servers.get(row.port)?.token === token)
+    return manageServer(turn, { action: 'restart', port: row.port });
+  return manageServer(turn, { action: 'start', command: row.command, port: row.port });
 }
 const notices = (state.uuliPreviewNotices ??= new Map<string, PreviewNotice>());
 const noticeKey = (id: string, name: string) => JSON.stringify([id, name.toLowerCase()]);
@@ -246,7 +292,8 @@ const servers = (state.uuliServers ??= new Map<number, Server>());
 // A launch can be active before it has a visible endpoint, including across a Dev reload.
 const discovering = (state.uuliDiscovering ??= new Set<Server>());
 const jobs = (state.uuliLaunchJobs ??= new Map<string, LaunchJob>());
-export const previewsRunning = () => servers.size > 0 || discovering.size > 0 || jobs.size > 0;
+export const previewsRunning = () =>
+  jobs.size > 0 || [...servers.values(), ...discovering].some(active);
 function pendingStatus(job: NonNullable<ReturnType<typeof jobs.get>>) {
   const where = job.ports.length ? ' on port ' + job.ports.join(', ') : '';
   return (
@@ -419,13 +466,14 @@ export async function stopPreview(id: string, port?: number, configuration?: str
     job.cancel.abort();
   await stopRunning(id, port, configuration);
 }
+function launches() {
+  return [...servers.values(), ...discovering].filter((s) => !s.launchId);
+}
 function processes(id: string) {
-  return [...new Set([...servers.values(), ...discovering])].filter(
-    (s) => s.session === id && (!s.dynamic || !s.port) && active(s)
-  );
+  return launches().filter((s) => s.session === id && active(s));
 }
 async function stopRunning(id: string, port?: number, configuration?: string) {
-  const matches = port ? [servers.get(port)] : processes(id);
+  const matches = port ? [servers.get(port)] : launches();
   await Promise.all(
     matches.map(async (s) => {
       if (!s || s.session !== id || (configuration && s.configuration !== configuration)) return;
@@ -558,6 +606,7 @@ export function supervise(
   const controller = new AbortController();
   const s: Server = {
     ...spec,
+    folder: session.folder,
     evidence: previewLog(Object.values(settings?.variables ?? {})),
     trusted: settings?.trusted === true,
     online: settings?.internet === true,
@@ -575,7 +624,8 @@ export function supervise(
     token: s.token,
     configuration: s.configuration,
     service: s.service,
-    read: s.evidence.read,
+    snapshot: s.evidence.snapshot,
+    command: spec.configuration ? undefined : spec.command,
     stop: () => controller.abort()
   });
   if (spec.dynamic) discovering.add(s);
@@ -639,7 +689,13 @@ export function supervise(
       )
         rememberPreview(s.session, s.configuration);
       s.evidence.finish();
-      finish(controller.signal.aborted ? undefined : s.exit);
+      finish(
+        controller.signal.aborted
+          ? s.failure
+            ? previewAdvice(s.failure, s.online)
+            : 'Stopped'
+          : s.exit
+      );
       unsubscribe();
       clearInterval(timer);
       if (probe) clearTimeout(probe);
@@ -834,7 +890,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     return withLogs(
       actionResult('Recent output from this session.', 'read'),
       matching.map((log) =>
-        [log.configuration, log.service, log.exit, log.read()].filter(Boolean).join('\n')
+        [log.configuration, log.service, log.exit, logPassage(log.snapshot())]
+          .filter(Boolean)
+          .join('\n')
       )
     );
   }
@@ -910,8 +968,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   const port =
     input.port ??
     (!named && input.action !== 'start' && mine.length === 1 ? mine[0].port : undefined);
-  const old = port ? servers.get(port) : undefined;
-  if (old && old.session !== id && active(old)) return conflict(port!, profile);
+  const occupant = port ? servers.get(port) : undefined;
+  if (occupant && occupant.session !== id && active(occupant)) return conflict(port!, profile);
+  const old = occupant?.session === id ? occupant : undefined;
   if (input.action === 'stop') {
     if (!port && !named) return said('Choose the port or configuration to stop.');
     const matching = processes(id).filter(
@@ -990,15 +1049,48 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     ...new Set([...services.map((s) => s.port), target].filter((v): v is number => !!v))
   ];
   const name = env?.launch.name;
-  const previous = processes(id).filter((s) => (name ? s.configuration === name : s.port === port));
-  if (previous.length && !restart)
-    return said('This preview is already running. Check status before restarting.');
+  const commands = services.map((s) => s.command.trim());
+  const sameName = (other?: string) => !!name && name.toLowerCase() === other?.toLowerCase();
+  // Reserve the worktree before the first asynchronous approval, including automatic ports.
   const waiting = jobs.get(id);
   if (waiting) return actionResult(pendingStatus(waiting), 'read');
-  for (const p of ports)
-    if ([...jobs.values()].some((j) => j.ports.includes(p))) return conflict(p, profile);
+  for (const job of jobs.values()) {
+    if (
+      job.folder === session.folder &&
+      (sameName(job.name) || job.commands.some((command) => commands.includes(command)))
+    )
+      return said('This preview is already starting in another chat for this worktree.');
+    for (const p of ports) if (job.ports.includes(p)) return conflict(p, profile);
+  }
+  const matching = launches().filter(
+    (s) =>
+      (s.session === id || s.folder === session.folder) &&
+      (sameName(s.configuration) || commands.includes(s.command.trim()))
+  );
+  const previous = matching.filter(active);
+  if (previous.some((s) => s.session !== id))
+    return said(
+      'This preview is already running in another chat for this worktree. Stop it in that chat before starting it here.'
+    );
+  const other = previous.find((s) => (name ? !sameName(s.configuration) : !!s.configuration));
+  if (other)
+    return ports.includes(other.port)
+      ? conflict(other.port, profile)
+      : said(
+          'This command is already running under another configuration. Stop it before starting it here.'
+        );
+  if (previous.length && !restart) {
+    const rows = previewRows().filter((row) =>
+      previous.some((s) => s.token === (row.launchId ?? row.token))
+    );
+    return actionResult(
+      'This preview is already running. ' +
+        (rows.length ? describeAll(rows) : 'Waiting for a local address.'),
+      'read'
+    );
+  }
   const cancel = new AbortController();
-  const currentJob = { ports, name, cancel, waiting: true };
+  const currentJob = { folder: session.folder, commands, ports, name, cancel, waiting: true };
   jobs.set(id, currentJob);
   const started: Server[] = [];
   let keep = false;
@@ -1009,6 +1101,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     turn.closed ||
     turn.write?.macCommand?.signal.aborted;
   try {
+    await Promise.all(matching.filter((s) => !active(s)).map((s) => s.done));
     for (const p of ports) {
       const existing = servers.get(p);
       if (existing && active(existing)) {
@@ -1208,7 +1301,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         service: 'Installing dependencies',
         token: randomUUID(),
         configuration: name,
-        read: log.read,
+        snapshot: log.snapshot,
         stop: () => cancel.abort()
       });
       const watch = onSessionChange(() => {
@@ -1244,6 +1337,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         }
       } finally {
         watch();
+        log.finish();
         release(done || cancelled() ? undefined : 'Dependency setup failed.');
       }
     } else if (install) {
