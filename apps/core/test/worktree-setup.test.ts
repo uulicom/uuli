@@ -276,3 +276,96 @@ test(
     assert.equal((await worktreeDetails(name, chat)).session, null);
   }
 );
+
+test(
+  'pass snapshots isolate staged work and compare uncommitted and untracked edits',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { snapshotWorktreeTree: snapshot, diffWorktreeTrees: diff } =
+      await import('#lib/server/live/worktree.ts');
+    const { project, git, mem } = await fixture('Passes');
+    const put = (name: string, value: string) => writeFileSync(join(project, name), value);
+    put('gone.txt', 'removed');
+    put('staged.txt', 'staged');
+    git('add', 'gone.txt');
+    git('config', 'filter.example.required', 'true');
+    git('config', 'filter.example.clean', 'false');
+    put('.gitattributes', 'new.txt filter=example\n');
+    git('add', 'staged.txt');
+    const index = () => readFileSync(join(project, '.git', 'index'));
+    const original = index();
+    put('staged.txt', 'unstaged');
+    put('new.txt', 'first');
+    const before = await snapshot(project);
+    assert.ok(before);
+    renameSync(join(project, 'gone.txt'), join(home, 'gone.txt'));
+    put('new.txt', 'second');
+    put('another file.txt', 'new');
+    put('.env', 'excluded');
+    put('models/.env.local', 'excluded');
+    put('models/credential.pem', 'excluded');
+    put('.gitignore', 'other');
+    const after = await snapshot(project);
+    assert.ok(after);
+    const change = await diff(project, before, after);
+    assert.ok(change);
+    assert.deepEqual(change.files, ['.gitignore', 'another file.txt', 'gone.txt', 'new.txt']);
+    assert.match(change.patch, /\+second/);
+    assert.match(change.patch, /-removed/);
+    assert.equal(git('show', after + ':staged.txt'), 'unstaged');
+    assert.doesNotMatch(git('ls-tree', '-r', after), /\.env|credential/);
+    assert.doesNotMatch(change.patch, /excluded|staged.txt/);
+    assert.equal((await diff(project, before, after, 12))?.truncated, true);
+    put('large.txt', 'first hunk\n' + 'a'.repeat(600000) + 'tail');
+    const large = await snapshot(project);
+    assert.ok(large);
+    const bounded = await diff(project, after, large);
+    assert.ok(bounded?.truncated);
+    assert.equal(bounded.patch.length, 16000);
+    assert.match(bounded.patch, /diff --git a\/large.txt/);
+    assert.match(bounded.patch, /first hunk/);
+    assert.doesNotMatch(bounded.patch, /tail/);
+    assert.deepEqual(index(), original);
+    assert.equal(readFileSync(join(project, 'staged.txt'), 'utf8'), 'unstaged');
+    assert.equal(await diff(project, '--bad', after), undefined);
+    assert.equal(await snapshot(join(project, 'models')), undefined);
+    await mem.setSetting('access', { ...access, titlesOnly: [project] });
+    assert.equal(await snapshot(project), undefined);
+    assert.equal(await diff(project, before, after), undefined);
+  }
+);
+
+test(
+  'pass snapshots use the linked checkout index and leave both indexes intact',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { snapshotWorktreeTree: snapshot, diffWorktreeTrees: diff } =
+      await import('#lib/server/live/worktree.ts');
+    const { project, git, chat } = await fixture('LinkedPasses');
+    const made = await beginWork(chat, project, 'local');
+    assert.ok(made.ok);
+    try {
+      const folder = made.session.folder;
+      const file = join(folder, 'draft.txt');
+      writeFileSync(file, 'first');
+      git('-C', folder, 'add', 'draft.txt');
+      const linked = git('-C', folder, 'rev-parse', '--absolute-git-dir');
+      const indexes = () =>
+        [join(project, '.git'), linked].map((dir) => readFileSync(join(dir, 'index')));
+      const original = indexes();
+      const before = await snapshot(folder);
+      assert.ok(before);
+      writeFileSync(file, 'next');
+      const after = await snapshot(folder);
+      assert.ok(after);
+      const change = await diff(folder, before, after);
+      assert.ok(change);
+      assert.deepEqual(change.files, ['draft.txt']);
+      assert.match(change.patch, /-first/);
+      assert.match(change.patch, /\+next/);
+      assert.deepEqual(indexes(), original);
+    } finally {
+      stopSession(chat);
+    }
+  }
+);

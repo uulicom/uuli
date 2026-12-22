@@ -29,6 +29,8 @@ const agents = starterAgents(
   ],
   '2026-01-01'
 );
+let cycle: 'warm' | 'switched' | undefined;
+const passes: { chat: string; prompt: string; delta?: string[] }[] = [];
 let queue = Promise.withResolvers<void>();
 let missingProfile = false;
 let approved = false;
@@ -90,7 +92,13 @@ mock.module('../src/lib/server/live/worktree.ts', {
     },
     preferredBase: () => preferred(),
     linked: () => true,
-    workflowChanges: async () => ({ changedFiles: [], commits: [] })
+    snapshotWorktreeTree: async () => (cycle ? 'tree' : undefined),
+    diffWorktreeTrees: async () =>
+      cycle ? { files: ['hedge.ts'], patch: '+ fix spacing', truncated: false } : undefined,
+    workflowChanges: async () => ({
+      changedFiles: cycle ? [{ path: 'hedge.ts' }, { path: 'pear.ts' }] : [],
+      commits: []
+    })
   }
 });
 mock.module('../src/lib/server/live/write-scope.ts', {
@@ -126,10 +134,29 @@ mock.module('../src/lib/server/chat-models.ts', {
 mock.module('../src/lib/server/chats.ts', {
   exports: {
     ...chats,
-    say: async (id: string) => {
+    say: async (
+      id: string,
+      text: string,
+      opts: {
+        internalPrompt?: boolean;
+        handoff?: import('../src/lib/chats/progress.ts').HandoffCardMeta;
+      }
+    ) => {
       const task = workers.get(id)!;
       const usage = workflowUsage.getStore()!;
       assert.equal(usage.taskId, task.task.id);
+      assert.equal(opts.internalPrompt, true);
+      assert.ok(opts.handoff?.prompt?.endsWith(text));
+      assert.equal(opts.handoff?.direction, 'incoming');
+      await mem.db.query(
+        "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'you',$3,$4::jsonb)",
+        [
+          crypto.randomUUID(),
+          id,
+          text,
+          JSON.stringify({ handoff: opts.handoff, internalPrompt: true })
+        ]
+      );
       calls.push({
         run: usage.runId!,
         stage: usage.stageId!,
@@ -141,6 +168,28 @@ mock.module('../src/lib/server/chats.ts', {
         await mem.setSetting('chat-worktree:' + id, paths.get(id)!.worktree);
       }
       if (usage.stageId === 'review') task.report = { outcome: 'completed', findings: [] };
+      if (cycle && ['build', 'review'].includes(task.task.stage_id)) {
+        passes.push({ chat: id, prompt: opts.handoff!.prompt!, delta: opts.handoff?.deltaFiles });
+        await mem.setSetting(defaults.treeKey(id), paths.get(id)!.worktree);
+        const defect = {
+          id: 'builtin-reviewer/spacing',
+          severity: 'blocking' as const,
+          raisedBy: [],
+          summary: 'Spacing defect',
+          file: 'hedge.ts'
+        };
+        if (task.task.stage_id === 'review' && task.task.stage_attempt === 1) {
+          task.report = { outcome: 'findings', findings: [defect] };
+          if (cycle === 'switched')
+            await mem.setSetting(models.chatChoiceKey(passes[0].chat), { profile: 'b' });
+        }
+        if (task.task.stage_id === 'build' && task.task.stage_attempt === 2)
+          task.report = {
+            outcome: 'completed',
+            summary: 'Repaired spacing',
+            findings: [{ ...defect, resolution: { status: 'fixed' } }]
+          };
+      }
       await queue.promise;
       return { reply: { text: 'Test result', failed: false } };
     }
@@ -337,6 +386,51 @@ test('the agents API edits saved defaults, refuses a stale launch and preserves 
   assert.equal(calls.length, 15);
 });
 
+test('managed passes reuse the verified checkout, target and chat or restore the original spec on a cold pass', async () => {
+  for (const scenario of ['warm', 'switched'] as const) {
+    cycle = scenario;
+    passes.length = 0;
+    try {
+      await launchBatch(
+        {
+          folder: 'orchard',
+          project: '~/Orchard',
+          workflowId: 'builtin-ship',
+          agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+          items: [{ title: 'Spacing ' + scenario, start: 1 }]
+        },
+        agents
+      );
+      await drain();
+      await until(async () => queueIdle());
+      assert.equal(passes.length, 4);
+      const [build, review, fix, verify] = passes;
+      assert.equal(build.chat === fix.chat, scenario === 'warm');
+      assert.equal(review.chat, verify.chat);
+      assert.match(build.prompt, /self-audit/);
+      assert.match(review.prompt, /full audit/);
+      assert.match(review.prompt, /pear.ts/);
+      assert.match(fix.prompt, /^Rework pass 2/);
+      assert.match(fix.prompt, /builtin-reviewer\/spacing/);
+      assert.doesNotMatch(fix.prompt, /builtin-reviewer\/builtin-reviewer/);
+      assert.equal(fix.prompt.includes('Original stage brief'), scenario === 'switched');
+      assert.match(verify.prompt, /^Verification pass 2/);
+      assert.match(verify.prompt, /Repaired spacing/);
+      assert.match(verify.prompt, /fixed/);
+      assert.match(verify.prompt, /\+ fix spacing/);
+      assert.doesNotMatch(verify.prompt, /pear.ts|Original stage brief/);
+      assert.deepEqual(verify.delta, ['hedge.ts']);
+      const rows = await mem.db.query(
+        "select distinct workspace->>'checkout' as pinned from workflow_tasks where child_chat_id=any($1::text[])",
+        [passes.map((p) => p.chat)]
+      );
+      assert.deepEqual(rows.rows, [{ pinned: 'fixture/' + build.chat }]);
+    } finally {
+      cycle = undefined;
+    }
+  }
+});
+
 test('two reviewers on a pinned branch share a checkout', async () => {
   const previous = calls.length;
   await launchBatch(
@@ -451,6 +545,45 @@ test('quota before checkout creates a child only after an approved resume', asyn
   } finally {
     clearPlan(agent);
   }
+});
+
+test('changing providers at a quota pause binds a new chat to the pinned checkout', async () => {
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  const {
+    rows: [paused]
+  } = await mem.db.query<{ id: string; task: string; child: string; version: number }>(`
+   select r.id,r.version,t.id as task,t.child_chat_id as child from workflow_runs r join workflow_tasks t on t.run_id=r.id
+   where r.title='Quota fixture' and t.stage_id='build'`);
+  const tree = paths.get(paused.child)!.worktree;
+  await mem.setSetting(defaults.treeKey(paused.child), tree);
+  await mem.db.query(
+    "update workflow_runs set status='paused_quota',current_stage_index=1 where id=$1",
+    [paused.id]
+  );
+  await mem.db.query("update workflow_tasks set status='paused_quota' where id=$1", [paused.task]);
+  assert.ok(
+    await resume(paused.id, paused.version, 'Resume after quota', {
+      task: paused.task,
+      profile: 'b'
+    })
+  );
+  const index = calls.length;
+  await drain();
+  await until(async () => queueIdle());
+  const {
+    rows: [resumed]
+  } = await mem.db.query<{ child: string }>(
+    'select child_chat_id as child from workflow_tasks where id=$1',
+    [paused.task]
+  );
+  assert.ok(resumed.child);
+  assert.notEqual(resumed.child, paused.child);
+  assert.equal(calls[index].cli, 'claude');
+  assert.equal(calls[index].folder, tree.folder);
+  assert.equal(
+    (await mem.getSetting<{ profile: string }>(models.chatChoiceKey(paused.child)))?.profile,
+    'a'
+  );
 });
 
 test('restart reopens the persisted checkout when no live session remains', async () => {

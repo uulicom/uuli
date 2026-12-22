@@ -244,7 +244,12 @@ test('manual rework uses only the latest blockers and checks their exact IDs on 
   const required = [one.agent_id + '/A', two.agent_id + '/B'];
   assert.equal(retry.stage_id, 'build');
   assert.equal(retry.agent_id, 'builtin-builder');
-  assert.deepEqual(retry.workspace, { mode: 'shared_worktree', fromStageId: 'build' });
+  const { pass, ...workspace } = retry.workspace;
+  assert.deepEqual(
+    pass?.blockers.map((f) => f.id),
+    required
+  );
+  assert.deepEqual(workspace, { mode: 'shared_worktree', fromStageId: 'build' });
   assert.match(retry.brief, /Missing check/);
   assert.match(retry.brief, /Missing label/);
   assert.match(retry.brief, /plants\.ts/);

@@ -24,7 +24,9 @@
   import AgentInvite from '#lib/chats/AgentInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { roleLabel, agentsLink } from '#lib/chats/team.ts';
+  import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
+  import { handoffId } from '#lib/chats/sidebar-runs.ts';
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
@@ -134,7 +136,7 @@
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import StillRightChip from '#lib/truth/StillRightChip.svelte';
   import { askingQuestion } from '#lib/truth/asking.ts';
-  import { land, ms, settle } from '#lib/ui/motion.ts';
+  import { land, ms, settle, still } from '#lib/ui/motion.ts';
   import { plainText, renderMarkdown } from '#lib/ui/markdown.ts';
   import { toast, toasts } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -198,8 +200,17 @@
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
   const waiting = (l: ThreadLine) => l.queued && !progress?.followUps?.some((f) => f.line === l.id);
-  const lines = $derived(all.filter((l) => !waiting(l) && !l.blocked));
-  const queued = $derived(all.filter(waiting));
+  const isPrompt = (l: Line) => l.role === 'you' && !l.trail?.handoff && !l.trail?.internalPrompt;
+  const lines = $derived(
+    all.filter((l) => {
+      if (l.blocked) return false;
+      if (l.trail?.handoff) return true;
+      return !waiting(l) && !(l.role === 'you' && l.trail?.internalPrompt);
+    })
+  );
+  const queued = $derived(
+    all.filter((l) => waiting(l) && !l.trail?.handoff && !l.trail?.internalPrompt)
+  );
   async function stopAnswer(stopLine: string) {
     const result = await runSave(
       () => postChat<{ ok: boolean }>('/api/chats/' + encodeURIComponent(id), 'POST', { stopLine }),
@@ -233,7 +244,7 @@
       window.removeEventListener('focus', refreshProvider);
     };
   });
-  const lastLine = $derived(lines.at(-1));
+  const lastLine = $derived(lines.findLast((l) => !l.trail?.handoff));
   const checkSet = $derived.by(() => {
     if (thinking || lastLine?.role !== 'uuli' || lastLine.failed || lastLine.trail?.stopped) return;
     const unfinished = lastLine.sets?.filter((set) =>
@@ -565,7 +576,7 @@
 
   /** The newest answer when last looked, and in which chat: a new one there has landed. */
   // Snapshot the current answer when reading is enabled. Only later replies may play.
-  const newest = $derived(lines.findLast((l) => l.role === 'uuli'));
+  const newest = $derived(lines.findLast((l) => l.role === 'uuli' && !l.trail?.handoff));
   let readThrough = '';
   function toggleReading() {
     readThrough = newest?.id ?? '';
@@ -600,9 +611,34 @@
     };
   });
 
+  // Wait for a reused chat's history, including a pass added since the last open.
+  const passAnchor = $derived.by(() => {
+    const hash = page.url.hash;
+    if (!hash.startsWith('#handoff-')) return;
+    for (const line of lines) {
+      const card = line.trail?.handoff;
+      if (
+        card?.direction === 'incoming' &&
+        '#' + encodeURIComponent(handoffId(card.taskId)) === hash
+      )
+        return handoffId(card.taskId);
+    }
+  });
+  $effect(() => {
+    const anchor = passAnchor;
+    if (!anchor || !scroller) return;
+    const frame = requestAnimationFrame(() => {
+      document
+        .getElementById(anchor)
+        ?.scrollIntoView({ block: 'start', behavior: still ? 'instant' : 'smooth' });
+      tail?.jumped();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   /** An answer that was showing as it was written takes its place without rising in again. */
   function landFor(l: Line): number {
-    if (written.chat === id && l.id === lines.findLast((x) => x.role === 'uuli')?.id) {
+    if (written.chat === id && l.id === newest?.id) {
       written.chat = '';
       return 0;
     }
@@ -1001,7 +1037,9 @@
   }
 
   function repeat(line: Line) {
-    const answer = lines.slice(lines.indexOf(line) + 1).find((l) => l.role === 'uuli');
+    const answer = lines
+      .slice(lines.indexOf(line) + 1)
+      .find((l) => l.role === 'uuli' && !l.trail?.handoff);
     const prompt = repeatPrompt(line, answer);
     if (!prompt.attach) {
       submit(prompt.text);
@@ -1733,7 +1771,7 @@
         onscroll={readTail}
         class="min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
-        {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
+        {#if lines.some(isPrompt)}{#key id}<PromptNav
               view={scroller}
               {box}
               jumped={() => tail?.jumped()}
@@ -1797,6 +1835,11 @@
                     {@render keepActions(l, lineActions(l))}
                   </div>
                 </article>
+              {:else if l.trail?.handoff}
+                <StageHandoff
+                  handoff={l.trail.handoff}
+                  runs={workerRun ? runsByParent(workerRun.parent) : []}
+                />
               {:else if l.role === 'you'}
                 {@const delivery = receipts.delivery.get(l.id)}
                 <div
@@ -1814,7 +1857,7 @@
                     {@render reaction(l)}
                   </div>
                   {@render notedLines(l)}
-                  {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && !l.trail?.savedNote}
+                  {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast(isPrompt) === l && !l.trail?.savedNote}
                     <ActionCard
                       icon="memory"
                       busy={noteBusy}

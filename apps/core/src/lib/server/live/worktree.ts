@@ -2,7 +2,8 @@
 // docs/decisions/2026-12-17_isolated-worktrees.md
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
-import { readdir, lstat, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { copyFile, mkdtemp, writeFile, readdir, lstat, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -175,12 +176,13 @@ export function linked(tree: Worktree) {
 
 // Only Git itself may write the managed checkout and its registration. This profile is never used
 // for chat commands. Disable hooks, external programs, network and global Git configuration.
-type GitMode = 'create' | 'inspect' | 'unregister' | 'remove';
+type GitMode = 'snapshot' | 'create' | 'inspect' | 'unregister' | 'remove';
 const profile = (mode: GitMode) => `(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
 (allow file-write* (literal "/dev/null"))
+${mode === 'snapshot' ? '(allow file-write* (subpath (param "SCRATCH")) (subpath (param "OBJECTS")))' : ''}
 ${mode === 'unregister' || mode === 'remove' ? '(allow file-write* (subpath (param "REG")))' : ''}
 ${mode === 'remove' ? '(allow file-write* (subpath (param "DEST")))' : ''}
 ${
@@ -196,7 +198,14 @@ ${
   (regex #"^/Applications/Xcode[^/]*[.]app/Contents/Developer/usr/(bin|libexec/git-core)/git$")
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
-async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 'create') {
+async function git(
+  tree: Worktree,
+  cwd: string,
+  args: string[],
+  mode: GitMode = 'create',
+  scratch?: string,
+  prefix?: number
+) {
   const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
     timeoutMs: 5000,
     env: { PATH: '/usr/bin:/bin' }
@@ -213,6 +222,7 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   const heads = join(root, 'refs', 'heads');
   const logs = join(root, 'logs', 'refs', 'heads');
   const params = {
+    ...(scratch ? { SCRATCH: scratch, OBJECTS: join(root, 'objects') } : {}),
     DEST: tree.folder,
     WORKTREES: join(root, 'worktrees'),
     REG: join(root, 'worktrees', basename(tree.folder)),
@@ -222,6 +232,8 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
     LOCK: join(heads, tree.branch + '.lock'),
     LOG: join(logs, tree.branch)
   };
+  // The normal runner retains the tail. Patches need their headers and first hunks.
+  let start = '';
   const result = await runGrouped(
     SANDBOX_EXEC,
     [
@@ -243,6 +255,12 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
     {
       cwd,
       ms: 120_000,
+      observe:
+        prefix === undefined
+          ? undefined
+          : (chunk) => {
+              if (start.length < prefix) start += chunk.slice(0, prefix - start.length);
+            },
       env: {
         PATH: '/usr/bin:/bin',
         HOME: '/var/empty',
@@ -251,15 +269,17 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
         GIT_NO_LAZY_FETCH: '1',
         GIT_ALLOW_PROTOCOL: '',
         GIT_TERMINAL_PROMPT: '0',
+        ...(scratch ? { GIT_INDEX_FILE: join(scratch, 'index') } : {}),
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C'
       }
     }
   );
 
-  if (!result.started || result.code !== 0 || result.timedOut || result.printed > result.out.length)
-    return null;
-  return mode === 'inspect' ? result.out : result.out.trim();
+  if (!result.started || result.code !== 0 || result.timedOut) return null;
+  if (prefix !== undefined) return start;
+  if (result.printed > result.out.length) return null;
+  return mode === 'inspect' || mode === 'snapshot' ? result.out : result.out.trim();
 }
 
 // Keep inspection in this checkout even when it sits inside a larger repository.
@@ -270,6 +290,155 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
     ['--git-dir=.git', '--work-tree=.', '--literal-pathspecs', ...args],
     'inspect'
   );
+}
+
+const treeOid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const checkoutArgs = [
+  '--git-dir=.git',
+  '--work-tree=.',
+  '--literal-pathspecs',
+  '--no-replace-objects'
+];
+
+async function snapshotRepo(folder: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !access?.liveReads ||
+    access.privateMode ||
+    !access.aiReadsText ||
+    !directory(folder) ||
+    !addable(folder, access).ok
+  )
+    return;
+  const common = commonDir(folder);
+  if (!common || !directory(join(common, 'objects')) || !addable(dirname(common), access).ok)
+    return;
+  const { check, titlesOnlyAt } = await import('./scope.ts');
+  if (titlesOnlyAt(folder, access) || titlesOnlyAt(dirname(common), access)) return;
+  const allowed = (file: string) => {
+    if (
+      !file ||
+      /[\r\n\ufffd]/.test(file) ||
+      file.startsWith('/') ||
+      file.split('/').includes('..')
+    )
+      return false;
+    const path = join(folder, file);
+    const result = check(path, access);
+    if (!result.ok || result.path !== path || titlesOnlyAt(path, access)) return false;
+    // A directory pathspec would let Git recursively include unchecked children.
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    return !info || info.isFile();
+  };
+  return { tree: { source: folder, folder, common, branch: 'uuli/snapshot' }, allowed };
+}
+
+// Copy Git's stat cache so only dirty and untracked paths need live file checks.
+// Unreferenced trees expire with Git GC. Never update a checkout's own index.
+export async function snapshotWorktreeTree(folder: string) {
+  let scratch: string | undefined;
+  try {
+    const repo = await snapshotRepo(folder);
+    if (!repo) return;
+    const marker = join(folder, '.git');
+    const gitDir = directory(marker)
+      ? marker
+      : readFileSync(marker, 'utf8').trimEnd().slice('gitdir: '.length);
+    if (gitDir !== repo.tree.common && dirname(gitDir) !== join(repo.tree.common, 'worktrees'))
+      return;
+    const index = join(gitDir, 'index');
+    if (!lstatSync(index).isFile() || realpathSync(index) !== index) return;
+    scratch = await mkdtemp(join(realpathSync(tmpdir()), 'uuli-tree-'));
+    await copyFile(index, join(scratch, 'index'));
+    const options = [...checkoutArgs, '-c', 'core.splitIndex=false'];
+    const snapshot = (...args: string[]) =>
+      git(repo.tree, folder, [...options, ...args], 'snapshot', scratch);
+    // Disable repository clean filters, including required and long-running drivers.
+    const keys = await snapshot('config', '--name-only', '--list', '-z');
+    if (keys === null) return;
+    for (const key of new Set(keys.split('\0'))) {
+      if (/^filter\..+\.(clean|process|required)$/.test(key))
+        options.push('-c', key + (key.endsWith('.required') ? '=false' : '='));
+    }
+    const paths = await snapshot(
+      'ls-files',
+      '--modified',
+      '--deleted',
+      '--others',
+      '--exclude-standard',
+      '--deduplicate',
+      '-z'
+    );
+    if (paths === null) return;
+    const files = paths.split('\0').filter(repo.allowed);
+    if (files.length) {
+      const list = join(scratch, 'paths');
+      await writeFile(list, files.join('\0') + '\0');
+      if (
+        (await snapshot('add', '-A', '--pathspec-from-file=' + list, '--pathspec-file-nul')) ===
+        null
+      )
+        return;
+    }
+    const oid = (await snapshot('write-tree'))?.trim();
+    return oid && treeOid.test(oid) ? oid : undefined;
+  } catch {
+    return;
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function diffWorktreeTrees(
+  folder: string,
+  before: string,
+  after: string,
+  maxChars = 16000
+) {
+  if (!treeOid.test(before) || !treeOid.test(after)) return;
+  try {
+    const repo = await snapshotRepo(folder);
+    if (!repo) return;
+    const diff = (flags: string[], files: string[] = [], prefix?: number) =>
+      git(
+        repo.tree,
+        folder,
+        [
+          ...checkoutArgs,
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--no-color',
+          ...flags,
+          before,
+          after,
+          '--',
+          ...files
+        ],
+        'inspect',
+        undefined,
+        prefix
+      );
+    const names = await diff(['--name-only', '-z']);
+    if (names === null) return;
+    const paths = names.split('\0');
+    const files = paths.filter(repo.allowed);
+    // A file that replaced a directory would also select the old directory's private files.
+    const selected = new Set(files);
+    for (const path of paths) {
+      for (let parent = dirname(path); parent !== '.' && parent !== '/'; parent = dirname(parent)) {
+        if (selected.has(parent)) return;
+      }
+    }
+    if (!files.length) return { files, patch: '', truncated: false };
+    const limit = Math.max(0, Math.min(16000, Math.floor(maxChars) || 0));
+    const patch = await diff(['--stat', '--patch'], files, limit + 1);
+    if (patch === null) return;
+    return { files, patch: patch.slice(0, limit), truncated: patch.length > limit };
+  } catch {
+    return;
+  }
 }
 
 // Inspect only the approved checkout. Never invoke a repository's diff driver.
