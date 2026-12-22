@@ -148,7 +148,7 @@ test('a saved draft attaches once and detaching leaves its document in Make', as
   await changeTask({ action: 'attach', id, entry });
   const links = (await taskSpace(id))!.work;
   assert.equal(links.length, 1);
-  assert.equal(links[0].link?.href, '/make?draft=' + encodeURIComponent(batchId));
+  assert.equal(links[0].link?.href, '/drafts/' + encodeURIComponent(batchId));
   await changeTask({ action: 'remove', id, entry });
   assert.equal((await taskSpace(id))!.work.length, 0);
   assert.ok((await savedDrafts()).some((d) => d.id === batchId));

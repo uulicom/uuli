@@ -242,7 +242,7 @@ export async function quickFind(
             id: 'draft:' + d.id,
             title: filename,
             hint: d.title,
-            href: '/make?draft=' + encodeURIComponent(d.id),
+            href: '/drafts/' + encodeURIComponent(d.id),
             where: home && d.file.startsWith(home + sep) ? '~' + d.file.slice(home.length) : d.file
           }
         }

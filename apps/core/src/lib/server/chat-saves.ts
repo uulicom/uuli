@@ -32,7 +32,7 @@ export async function saveFromChat(d: SavedDraft, now = new Date()): Promise<str
     return `Saved in ${where}, as "${basename(file)}". Undo is in Settings, under What Uuli changed.`;
   } catch (e) {
     console.error('uuli: a chat could not save a draft', e);
-    return "I couldn't save it to Uuli Drafts just now. Copy it, or try Make something.";
+    return "I couldn't save it to Uuli Drafts just now. Copy it or try again.";
   }
 }
 

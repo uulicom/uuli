@@ -108,7 +108,7 @@
         class="{action} w-full"
         onclick={() => choose(parent?.f ?? null)}
       >
-        <Icon name={parent || moving ? 'folder' : 'x'} size={15} />
+        <Icon name={parent || moving ? 'chat-folder' : 'x'} size={15} />
         <span class="min-w-0 flex-1 truncate" title={parent?.path}>
           {parent ? 'Move into ' + parent.f.name : moving ? 'Top level' : 'No folder'}
         </span>
@@ -131,7 +131,7 @@
           title={breadcrumb ? breadcrumb + ' / ' + folder.name : folder.name}
           onclick={() => choose(folder)}
         >
-          <Icon name="folder" size={15} />
+          <Icon name="chat-folder" size={15} />
           <span class="min-w-0 flex-1">
             <span class="block truncate">{folder.name}</span>
             {#if breadcrumb}<span class="block truncate text-caption text-content-muted">

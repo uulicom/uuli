@@ -24,3 +24,8 @@ test('manual order survives activity, insertions and switching sort modes', () =
     folders: []
   });
 });
+
+test('chat rows start compact and respect a saved activity layout', () => {
+  assert.equal(layoutOf(null).compact, true);
+  assert.equal(layoutOf('{"compact":false}').compact, false);
+});

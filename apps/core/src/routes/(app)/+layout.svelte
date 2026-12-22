@@ -5,11 +5,11 @@
   import TaskSend from '#lib/ready/TaskSend.svelte';
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';
-  import { afterNavigate } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { fade } from 'svelte/transition';
-  import { startChat, watchActivity } from '#lib/chats/store.svelte.ts';
+  import { watchActivity } from '#lib/chats/store.svelte.ts';
   import { refreshKept } from '#lib/keepers/store.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import PermitLayer from '#lib/permits/PermitLayer.svelte';
@@ -70,7 +70,10 @@
   let menuButton = $state<HTMLButtonElement | undefined>();
   $effect(() => {
     if (!phone.current) menu = false;
-    else if (palette.folder) menu = true;
+    else if (palette.folder || palette.newChat) menu = true;
+  });
+  $effect(() => {
+    if (palette.newChat && page.url.pathname === '/settings') void goto(back);
   });
   async function openMenu() {
     menu = true;
@@ -101,7 +104,7 @@
     } else if (e.key === 'n') {
       e.preventDefault();
       palette.open = false;
-      void startChat('');
+      palette.newChat = true;
     }
   }
 </script>

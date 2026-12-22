@@ -89,9 +89,8 @@
       .catch(() => null);
 
   onMount(async () => {
-    // Old links to the views that moved out: /memory#mirror and /memory#make.
+    // Keep old Mirror links working.
     if (location.hash === '#mirror') return void goto('/mirror', { replaceState: true });
-    if (location.hash === '#make') return void goto('/make', { replaceState: true });
     if (variant !== null) {
       // Loaded only when asked for, so the invented memory never ships in the built app's page.
       const fixture = await import('#lib/memory/fixture.ts');

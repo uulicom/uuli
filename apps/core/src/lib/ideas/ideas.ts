@@ -42,33 +42,10 @@ export async function turnOff(needs: readonly IdeaSwitch[]): Promise<void> {
     if (needs.includes(k)) await send(SWITCH_ROUTE[k], 'POST', { on: false });
 }
 
-export type MakeIdea = { id: string; ask: string; context: string };
-let pending: MakeIdea | undefined;
-
-/** Hand the selected idea to Make once, without writing it into history or a personal draft. */
-export async function openMakeIdea(
-  id: string,
-  ask: string,
-  navigate: (url: string) => Promise<void>
-) {
-  const selected = { id, ask, context: `${MAKE_IDEA_CONTEXT}${id}` };
-  pending = selected;
-  try {
-    await navigate(IDEA_PLACE.make);
-  } finally {
-    if (pending === selected) pending = undefined;
-  }
-}
-
-export function takeMakeIdea() {
-  const selected = pending;
-  pending = undefined;
-  return selected;
-}
+export const makeIdeaContext = (id: string) => MAKE_IDEA_CONTEXT + id;
 
 /** Where an idea that is not a chat opens. */
-export const IDEA_PLACE: Record<Exclude<IdeaKind, 'chat'>, string> = {
-  make: '/make',
+export const IDEA_PLACE: Record<Exclude<IdeaKind, 'chat' | 'make'>, string> = {
   organize: '/organize',
   people: '/people',
   buckets: '/buckets',

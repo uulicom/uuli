@@ -74,8 +74,8 @@
           This login has no connected tools (MCP servers) yet.
         {/if}
         {#if canAsk}
-          With this on, a chat, Make something or a Change on your list can use them when you ask.
-          Each tool asks you once in a chat before it first runs. Background work never gets them.
+          With this on, a chat or a Change on your list can use them when you ask. Each tool asks
+          you once in a chat before it first runs. Background work never gets them.
         {:else}
           {NEEDS_CLAUDE}
         {/if}

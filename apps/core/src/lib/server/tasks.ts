@@ -21,7 +21,7 @@ async function attachment(id: string) {
   if (id.startsWith('draft:')) {
     const entry = (await savedDrafts()).find((d) => 'draft:' + d.id === id);
     if (entry)
-      return { title: basename(entry.file), href: '/make?draft=' + encodeURIComponent(entry.id) };
+      return { title: basename(entry.file), href: '/drafts/' + encodeURIComponent(entry.id) };
   } else {
     const node = await (await memory()).node(id);
     if (node && !node.hidden && node.kind === 'file' && node.source === 'files' && node.key)

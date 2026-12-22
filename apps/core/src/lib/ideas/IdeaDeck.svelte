@@ -17,7 +17,7 @@
     IDEAS_LOOKING,
     loadIdeas,
     needsLine,
-    openMakeIdea,
+    makeIdeaContext,
     startWords,
     turnOff,
     turnOn,
@@ -80,7 +80,7 @@
     busy = true;
     try {
       if (i.start.kind === 'make') {
-        await openMakeIdea(i.id, i.start.ask, goto);
+        await startChat(i.start.ask, makeIdeaContext(i.id));
         return;
       }
       if (i.needs.length) {

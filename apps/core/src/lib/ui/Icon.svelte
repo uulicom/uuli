@@ -30,6 +30,10 @@
     home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.2v-5.2H9.2V20H5a1 1 0 0 1-1-1Z',
     list: 'M9.5 6.5H20M9.5 12H20M9.5 17.5H20M3.8 6.4l1.3 1.3 2.3-2.5M3.8 11.9l1.3 1.3 2.3-2.5M4.2 17.5h2.4',
     day: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 7.5V12l3 2',
+    'chat-bubble':
+      'M12 3.5c-5 0-9 3.5-9 8 0 2.1.9 4 2.5 5.5l-1.3 4 5-1.9c.9.3 1.8.4 2.8.4 5 0 9-3.5 9-8s-4-8-9-8Z',
+    'chat-folder':
+      'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2.5 2.5h8A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z',
     chat: 'M5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5h-8L6 19.5V16h-.5A1.5 1.5 0 0 1 4 14.5v-8A1.5 1.5 0 0 1 5.5 5Z',
     plus: 'M12 5.5v13M5.5 12h13',
     organize:
@@ -130,6 +134,7 @@
   stroke-linecap="round"
   stroke-linejoin="round"
   class="shrink-0 {className}"
+  class:chat-folder={name === 'chat-folder'}
   aria-hidden="true"
 >
   <path d={PATHS[name]} />
@@ -143,6 +148,11 @@
 </svg>
 
 <style>
+  .chat-folder {
+    color: var(--color-accent-label);
+    fill: color-mix(in srgb, var(--color-accent) 26%, transparent);
+  }
+
   .steam path {
     opacity: 0.85;
   }
