@@ -502,6 +502,12 @@ test('ad hoc read-only workers share both limits, keep parent boundaries and rec
     second = await add('pear'),
     third = await add('apple'),
     loose = await add(null);
+  // A fast fixture can enqueue multiple tickets within one clock tick.
+  for (const [index, task] of [first, second, third, loose].entries())
+    await mem.db.query('update workflow_tasks set created_at=$2 where run_id=$1', [
+      task.runId,
+      new Date(1700000000000 + index * 1000).toISOString()
+    ]);
   const state = async (run: string) =>
     (
       await mem.db.query<{ status: string; version: number }>(
@@ -513,9 +519,10 @@ test('ad hoc read-only workers share both limits, keep parent boundaries and rec
   try {
     await drain();
     await until(async () => calls.length === start + 2);
+    // Independent workers may reach the provider in either order.
     assert.deepEqual(
-      calls.slice(start).map((c) => c.run),
-      [first.runId, third.runId]
+      new Set(calls.slice(start).map((c) => c.run)),
+      new Set([first.runId, third.runId])
     );
     assert.equal(workers.get(first.child)?.run.parent_chat_id, first.parent);
     await mem.db.query('update chats set context=$2 where id=$1', [
