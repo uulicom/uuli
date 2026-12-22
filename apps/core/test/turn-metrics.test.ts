@@ -27,6 +27,18 @@ after(() => {
   useReactor(null);
 });
 
+test('Antigravity records fresh input separately from cache reads and writes', () => {
+  const call = new DevCall('agy', performance.now());
+  const { uncached, read, written } = call.finish(
+    null,
+    { input_tokens: 9, cache_read_tokens: 100, cache_write_tokens: 10 },
+    null,
+    null,
+    null
+  );
+  assert.deepEqual({ uncached, read, written }, { uncached: 9, read: 100, written: 10 });
+});
+
 test('only desktop Dev measures chat attempts, even with the debug switch off', async () => {
   const run = async () => {
     assert.equal(beginDevCall('claude', performance.now()), undefined);

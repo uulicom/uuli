@@ -56,6 +56,7 @@ export async function sendHandoff(
     const receipt = row.receipt!;
     const checks = receipt.checks ?? [];
     const passed = checks.filter((c) => c.passed).length;
+    const fromAgent = await face(tx, source, row.agent_id, prior.name);
     const handoff: HandoffCardMeta = {
       direction: 'outgoing',
       runId: run.id,
@@ -66,7 +67,15 @@ export async function sendHandoff(
       peerTaskId: row.id,
       attempt,
       isRework: attempt > 1,
-      fromAgent: await face(tx, source, row.agent_id, prior.name),
+      fromAgent,
+      checkGroups: checks.length
+        ? [
+            {
+              agent: fromAgent.name,
+              checks: checks.map(({ name, passed, source }) => ({ name, passed, source }))
+            }
+          ]
+        : undefined,
       toAgent,
       summary: aligned?.content ?? receipt.summary,
       branch: receipt.branch,
@@ -137,6 +146,7 @@ export async function receiveHandoff(
         .join('\n\n') || run.title,
     goal: task.goal ?? stage.goal,
     blockers: sender?.card.blockers,
+    checkGroups: rows.flatMap((r) => r.card.checkGroups ?? []),
     artifacts: Object.values(run.artifacts)
       .filter((a) => a.alignedByUser)
       .map(({ title, content }) => ({ title, content })),

@@ -588,7 +588,7 @@ test('worker cards follow each queued task through three rework loops and hide a
       assert.deepEqual(outgoing.blockers, build.card.blockers);
     }
     const result = receipt('Layout updated', {
-      checks: [{ name: 'type', passed: true }],
+      checks: [{ name: 'type', passed: true, source: 'observed', detail: 'internal' }],
       findings: build.card.blockers?.map((f) => ({
         ...f,
         severity: 'blocking',
@@ -608,6 +608,10 @@ test('worker cards follow each queued task through three rework loops and hide a
     const sent = (await cards('Build' + n))[1].card;
     assert.equal(sent.changedFiles, 1);
     assert.deepEqual(sent.checks, { passed: 1, failed: 0 });
+    assert.deepEqual(sent.checkGroups, [
+      { agent: sent.fromAgent?.name, checks: [{ name: 'type', passed: true, source: 'observed' }] }
+    ]);
+    assert.deepEqual(scout.card.checkGroups, sent.checkGroups);
     assert.equal(sent.taskId, scout.task.id);
     await settle(
       db,

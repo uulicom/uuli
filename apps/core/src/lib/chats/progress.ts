@@ -2,7 +2,7 @@
 // the real steps of the answer, each as it happens, and the answer as the AI writes it. Shared by
 // the server, which builds them (`lib/server/chat-progress.ts`), and the page, which shows them.
 
-import type { AgentCli } from '@uuli/contract';
+import type { AgentCli, HandoffReceipt } from '@uuli/contract';
 import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
@@ -150,6 +150,7 @@ export type HandoffCardMeta = {
   summary?: string;
   blockers?: { id: string; file?: string; line?: number; summary: string }[];
   artifacts?: { title: string; content: string }[];
+  checkGroups?: { agent: string; checks: Omit<HandoffReceipt['checks'][number], 'detail'>[] }[];
   checks?: { passed: number; failed: number };
   changedFiles?: number;
   brief?: string;

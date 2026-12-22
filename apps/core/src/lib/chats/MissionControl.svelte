@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowChecks from './WorkflowChecks.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
   import { inputFirst, runBadge } from './sidebar-runs.ts';
   import { AI_NAME } from './progress.ts';
@@ -966,11 +967,10 @@
                 Quota reset · {new Date(selected.reset).toLocaleString()}
               </p>{/if}
           {/if}
-          {#each details.receipt?.checks ?? [] as check}
-            <p class="text-small" class:text-status-danger-label={!check.passed}>
-              {check.passed ? 'Passed' : 'Failed'} · {check.name}
-            </p>
-          {/each}
+          {#if details.receipt?.checks?.length}<WorkflowChecks
+              checks={details.receipt.checks}
+              agent={workerFace(library?.agents ?? [], selected.agent, selected.specialist).name}
+            />{/if}
           {#if details.pull}
             {@const pull = details.pull}
             <p class="copyable wrap-anywhere">
@@ -1062,9 +1062,10 @@
                   style:inline-size={(100 * step.tokens) / Math.max(1, total) + '%'}
                   style:background={'var(--color-band-' + ((i % 4) + 1) + ')'}
                 ></div>
-                {#each step.checks ?? [] as check}<p>
-                    {check.passed ? 'Passed' : 'Failed'} · {check.name}
-                  </p>{/each}
+                {#if step.checks?.length}<WorkflowChecks
+                    checks={step.checks}
+                    agent={workerFace(library?.agents ?? [], step.agent, step.specialist).name}
+                  />{/if}
                 {#each step.findings ?? [] as finding}
                   {#if finding.resolution}<p>
                       {finding.id} · {finding.resolution.status}

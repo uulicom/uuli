@@ -190,6 +190,32 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       /Result received.*user alignment/
     );
     assert.equal(worker.report?.summary, 'Done');
+    const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
+    const { collectReceipt } = await import('../src/lib/server/workflows/runtime.ts');
+    const report = {
+      summary: 'Done',
+      outcome: 'completed',
+      checks: [
+        { name: 'Type check', passed: true, detail: 'Clean' },
+        { name: 'Lint', passed: true }
+      ]
+    };
+    worker.checks = [];
+    assert.match(await invoke('report_handoff', report), /user alignment/);
+    const native = receipt('Done', worker.report);
+    await collectReceipt(child, null, native);
+    assert.deepEqual(
+      native.checks,
+      report.checks.map((c) => ({ ...c, source: 'reported' }))
+    );
+    worker.checks = [{ name: ' TYPE   check ', passed: false }];
+    assert.match(await invoke('report_handoff', report), /pause for user input/);
+    const mixed = receipt('Done', worker.report);
+    await collectReceipt(child, null, mixed);
+    assert.deepEqual(mixed.checks, [
+      { name: 'TYPE check', passed: false, source: 'observed' },
+      { name: 'Lint', passed: true, source: 'reported' }
+    ]);
     workers.delete(child);
     assert.doesNotMatch(
       await invoke('report_handoff', { summary: 'Too late', outcome: 'completed' }),
