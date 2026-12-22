@@ -14,6 +14,7 @@ import {
   AI_NAME,
   APPROVAL_RECEIPT,
   FILE_RECEIPT,
+  MAC_CONTROL,
   WEB_LIMIT,
   WEB_TIMEOUT,
   type ChatActivity,
@@ -1060,7 +1061,7 @@ function liveWords(
     case 'inspect_window':
       return { kind, text: 'Reading a Mac window', done: 'read a Mac window', verb: 'read' };
     case 'use_control':
-      return { kind, text: 'Using a Mac control', done: 'used a Mac control', verb: 'use' };
+      return { kind, text: MAC_CONTROL, done: 'used a Mac control', verb: 'use' };
     case 'run_skill':
       return { kind, text: 'Running a skill script', done: 'ran a skill script', verb: 'use' };
     case 'use_skill':

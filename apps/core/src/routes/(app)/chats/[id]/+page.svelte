@@ -72,6 +72,7 @@
     ACTIVITY_PAGE,
     activityRows,
     liveActivityRows,
+    controlApproval,
     took,
     type ActivityRow
   } from '#lib/chats/progress.ts';
@@ -256,7 +257,9 @@
   });
   const liveLine = $derived(progress?.stopLine);
   let showAll = $state(false);
-  const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
+  const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
+  const controlWait = $derived(controlApproval(chatAsks));
+  const activities = $derived(liveActivityRows(progress?.steps ?? [], true, controlWait));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
   const messages = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
   const receipts = $derived(followUpReceipts(lines, progress?.followUps));
@@ -353,7 +356,6 @@
       observer.disconnect();
     };
   });
-  const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
   const timeline = $derived(
     withCards(
       messages,
@@ -2506,7 +2508,7 @@
               {chatAsks.some((a) => a.questions)
                 ? 'Waiting for your answer'
                 : awaitingApproval
-                  ? 'Waiting for approval'
+                  ? (controlWait ?? 'Waiting for approval')
                   : quiet >= 60000 && currentAI
                     ? 'Still waiting on ' + AI_NAME[currentAI] + '…'
                     : 'Working'} · {took(elapsed)}

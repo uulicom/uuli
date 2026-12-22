@@ -330,7 +330,11 @@ test('the daily preview rechecks the selected profile after the actual approval 
   }
 });
 
-test('simulated notes: one approval covers five selections, navigation and reading, never a press', async (t) => {
+test('simulated notes: navigation never approves press or fill, and each decision reaches the HUD', async (t) => {
+  const { GET } = await import('../src/routes/api/permits/+server.ts');
+  const { hudCounts } = await import('../src/lib/chats/hud.ts');
+  const { controlApproval, liveActivityRows, MAC_CONTROL } =
+    await import('../src/lib/chats/progress.ts');
   const { previewKey } = await import('../src/lib/server/ai/chat-driver.ts');
   const db = await memory();
   const env = { ...process.env };
@@ -378,6 +382,7 @@ test('simulated notes: one approval covers five selections, navigation and readi
           { index: 6, action: 'press', label: 'Share' },
           { index: 7, action: 'scroll', label: 'Scroll' },
           { index: 8, action: 'navigate', label: 'Rows' },
+          { index: 9, action: 'fill', label: 'Title' },
           ...(selected
             ? [
                 {
@@ -442,12 +447,52 @@ test('simulated notes: one approval covers five selections, navigation and readi
           assert.match(view, /Simulated visual text/);
           assert.ok(!(await act(id('scroll'), 'PageDown')).isError);
           view = await inspect();
-          const press = act(id('press'));
-          const ask = await card();
-          assert.equal(await rememberPermit(ask.id, ask.code), false);
-          answerPermit(ask.id, ask.code, false);
-          assert.ok((await press).isError);
-          view = await inspect();
+          // The HUD has its own SSE subscription even when the chat isn't focused.
+          const stream = (await GET()).body!.getReader();
+          const next = async () => {
+            const { value } = await stream.read();
+            return JSON.parse(new TextDecoder().decode(value).slice('data: '.length)) as ReturnType<
+              typeof permitAsks
+            >;
+          };
+          try {
+            assert.deepEqual(await next(), []);
+            for (const action of ['press', 'fill'] as const) {
+              const control = id(action);
+              const request = rpc(turn.token, 'use_control', {
+                control,
+                ...(action === 'fill' ? { text: 'Private input' } : {})
+              });
+              const ask = await card();
+              const asks = await next();
+              assert.equal(asks[0].id, ask.id);
+              assert.equal(asks[0].local?.control, action);
+              assert.equal(hudCounts([], asks).decisions, 1);
+              const step = { kind: 'tool' as const, text: MAC_CONTROL, at: 0 };
+              const label = liveActivityRows([step], true, controlApproval(asks))[0].text;
+              assert.match(
+                label,
+                action === 'press'
+                  ? /Waiting for your approval to press/
+                  : /Waiting for your approval to fill/
+              );
+              assert.ok(!label.includes('Private input'));
+              assert.equal(await rememberPermit(ask.id, ask.code), false);
+              // A second call cannot reuse the snapshot or queue until the first is answered.
+              assert.ok((await act(control)).isError);
+              answerPermit(ask.id, ask.code, false);
+              assert.ok((await request).isError);
+              const resolved = await next();
+              assert.equal(hudCounts([], resolved).decisions, 0);
+              assert.equal(
+                liveActivityRows([step], true, controlApproval(resolved))[0].text,
+                MAC_CONTROL
+              );
+              view = await inspect();
+            }
+          } finally {
+            await stream.cancel();
+          }
         } else assert.match(view, /Preview 1/);
         if (chat === 'another' && !chatOnly) {
           await db.setSetting(previewKey(agent), preview);

@@ -3,6 +3,7 @@
 // the server, which builds them (`lib/server/chat-progress.ts`), and the page, which shows them.
 
 import type { AgentCli, HandoffReceipt } from '@uuli/contract';
+import type { PermitAsk } from '../permits/types.ts';
 import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
@@ -22,6 +23,16 @@ export function signInMessage(cli: AgentCli) {
 /** Uuli appends this text block to a local tool result when it has created an approval card.
  * Both CLI streams carry the content, including versions that drop MCP metadata. */
 export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
+export const MAC_CONTROL = 'Using a Mac control';
+
+// Only the live permission card knows whether a control is waiting. Navigation
+// can proceed without a card. Keep window labels and entered text out of progress.
+export function controlApproval(asks: readonly PermitAsk[]) {
+  const action = asks.find((ask) => ask.local?.control)?.local?.control;
+  if (action === 'press') return 'Waiting for your approval to press a Mac control';
+  if (action === 'fill') return 'Waiting for your approval to fill a field';
+}
+
 export const FILE_RECEIPT = 'Uuli applied the file change on this Mac.';
 export const WEB_TIMEOUT =
   'Web search timed out. No findings were returned. Continue with confirmed information and leave unverified details open.';
@@ -273,8 +284,18 @@ export function activityRows(steps: readonly Step[]): ActivityRow[] {
 
 /** Only while waiting for an answer. Between tool results and the next stream event there
  * can be no open step. Show that wait without reopening a tool or changing the saved trail. */
-export function liveActivityRows(steps: readonly Step[], all = false): ActivityRow[] {
+export function liveActivityRows(
+  steps: readonly Step[],
+  all = false,
+  waiting?: string
+): ActivityRow[] {
   const rows = activityRows(steps);
+  if (waiting) {
+    const control = rows.find(
+      (row) => row.kind === 'tool' && row.end === undefined && row.text === MAC_CONTROL
+    );
+    if (control) control.text = waiting;
+  }
   const last = rows.at(-1);
   if (last && last.end !== undefined) {
     rows.push({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('connector-writes');
@@ -346,5 +346,189 @@ test('hosted inbox lookups can repeat after errors without false write receipts'
   assert.ok(await begin('foreign', 'other.get_status', false));
   await guard.complete('foreign', true, {});
   assert.equal(await begin('foreign2', 'other.get_status', false), false);
+  guard.close();
+});
+
+for (const tool of ['calendar.delete_event', 'calendar.update_event']) {
+  test(tool + ' claims distinct events concurrently without exposing the targets', async () => {
+    const { turn, report, db, chat, messages } = await fixture();
+    const guard = turn();
+    const ids = ['ev-1', 'ev-2', 'ev-3'];
+    const begin = (id: string, event_id: string) =>
+      guard.begin(
+        id,
+        'profile',
+        tool,
+        { calendar_id: 'private-calendar', event_id, title: 'Private meeting' },
+        false,
+        undefined,
+        false,
+        true
+      );
+    assert.deepEqual(await Promise.all(ids.map((id) => begin(id, id))), [true, true, true]);
+    assert.equal(report.summary(), '');
+    assert.equal(await begin('duplicate', 'ev-2'), false);
+    assert.match(messages.at(-1)!, /This change may already have gone through/);
+    for (const id of ids) await guard.complete(id, true, {});
+    guard.close();
+    const { rows } = await db.query<{ receipts: Record<string, unknown> }>(
+      "select trail->'connectorWrites' as receipts from chat_messages where chat_id=$1",
+      [chat]
+    );
+    assert.equal(Object.keys(rows[0].receipts).length, 3);
+    assert.doesNotMatch(JSON.stringify(rows), /ev-[123]|private-calendar|Private meeting/);
+  });
+}
+
+test('connector IDs distinguish targets while retries ignore spelling, request metadata and bodies', async () => {
+  for (const [one, same, other] of [
+    [{ eventId: 'a' }, { event_id: 'a' }, { eventId: 'b' }],
+    [{ message_id: 'a' }, { message_id: 'a' }, { message_id: 'b' }],
+    [{ thread_id: 'a' }, { thread_id: 'a' }, { thread_id: 'b' }],
+    [{ record_id: 1 }, { recordId: 1 }, { record_id: 2 }],
+    [
+      { event: { id: 'a', title: 'One' } },
+      { event: { id: 'a', title: 'Two' } },
+      { event: { id: 'b' } }
+    ],
+    [{ item: { id: 1 } }, { item: { id: 1 } }, { item: { id: 2 } }],
+    [{ record: { id: 1 } }, { record: { id: 1 } }, { record: { id: 2 } }],
+    [{ event_ids: ['a', 'b'] }, { eventIds: ['b', 'a'] }, { event_ids: ['a', 'c'] }],
+    [{ ids: [1, 2] }, { ids: [2, 1] }, { ids: [1, 3] }]
+  ]) {
+    const { turn, messages } = await fixture();
+    const first = turn();
+    assert.ok(
+      await first.begin(
+        'a',
+        'profile',
+        'delete_item',
+        { ...one, request_id: 'one', idempotency_key: 'first' },
+        false
+      )
+    );
+    await first.complete('a', false, null);
+    first.close();
+    const retry = turn();
+    assert.equal(
+      await retry.begin(
+        'retry',
+        'profile',
+        'delete_item',
+        {
+          request_id: 'two',
+          idempotency_key: 'second',
+          traceId: 'trace',
+          clientMutationId: 'changed',
+          ...same
+        },
+        false
+      ),
+      false
+    );
+    assert.match(messages.at(-1)!, /This change may already have gone through/);
+    assert.ok(await retry.begin('b', 'profile', 'delete_item', other, false));
+    retry.close();
+  }
+});
+
+test('request metadata cannot replay a confirmed edit but a later instruction can restore it', async () => {
+  const { turn, line } = await fixture();
+  const args = { event_id: 'ev-1', status: 'yes' };
+  const first = turn();
+  assert.ok(
+    await first.begin(
+      'one',
+      'profile',
+      'calendar.rsvp_event',
+      { ...args, request_id: 'one', idempotency_key: 'first' },
+      false
+    )
+  );
+  await first.complete('one', true, {});
+  assert.equal(
+    await first.begin(
+      'two',
+      'profile',
+      'calendar.rsvp_event',
+      { ...args, request_id: 'two', idempotency_key: 'second' },
+      false
+    ),
+    false
+  );
+  first.close();
+  const restore = turn(await line(), 'Please accept the invitation again');
+  assert.ok(await restore.begin('restore', 'profile', 'calendar.rsvp_event', args, false));
+  restore.close();
+});
+
+test('a regenerated edit cannot repeat an uncertain write on the same target', async () => {
+  const { turn, line, messages } = await fixture();
+  const first = turn();
+  const args = { calendar_id: 'work', event_id: 'ev-1', title: 'Review' };
+  assert.ok(await first.begin('one', 'profile', 'calendar.update_event', args, false));
+  first.finish();
+  first.close();
+  const retry = turn(await line());
+  assert.equal(
+    await retry.begin(
+      'two',
+      'profile',
+      'calendar.update_event',
+      {
+        eventId: 'ev-1',
+        calendarId: 'work',
+        title: 'Team review',
+        requestId: 'new'
+      },
+      false
+    ),
+    false
+  );
+  assert.match(messages.at(-1)!, /This change may already have gone through/);
+  assert.ok(
+    await retry.begin(
+      'three',
+      'profile',
+      'calendar.update_event',
+      {
+        ...args,
+        calendar_id: 'home'
+      },
+      false
+    )
+  );
+  retry.close();
+});
+
+test('exact pre-upgrade writes with request metadata stay protected without blocking other events', async () => {
+  const { turn, chat, db, messages } = await fixture();
+  const digest = (value: unknown) =>
+    createHmac('sha256', chat).update(JSON.stringify(value)).digest('hex');
+  const args = { event_id: 'ev-1', request_id: 'request' };
+  const old = {
+    attempt: randomUUID(),
+    action: digest(['profile', 'calendar.delete_event']),
+    payload: digest(args),
+    target: digest(Array(6).fill(null)),
+    prompt: digest('Share the plan'),
+    at: Date.now()
+  };
+  await db.query('update chat_messages set trail=$2::jsonb where chat_id=$1', [
+    chat,
+    JSON.stringify({ connectorWrites: { [randomUUID()]: old } })
+  ]);
+  const guard = turn();
+  assert.equal(await guard.begin('retry', 'profile', 'calendar.delete_event', args, false), false);
+  assert.match(messages.at(-1)!, /This change may already have gone through/);
+  assert.ok(
+    await guard.begin(
+      'different',
+      'profile',
+      'calendar.delete_event',
+      { ...args, event_id: 'ev-2' },
+      false
+    )
+  );
   guard.close();
 });

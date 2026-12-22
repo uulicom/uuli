@@ -219,7 +219,11 @@ export function computer(
                     ? ' to press one control in '
                     : ' to fill one field in ') +
                 target.app,
-              navigation && target.identity ? { identity: target.identity, check: true } : undefined
+              navigation
+                ? target.identity
+                  ? { identity: target.identity, check: true }
+                  : undefined
+                : { control: action }
             )) ||
             signal.aborted
           )

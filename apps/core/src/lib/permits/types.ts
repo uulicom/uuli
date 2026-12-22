@@ -104,6 +104,7 @@ export interface PermitAsk {
     command?: true;
     skills?: true;
     navigation?: true;
+    control?: 'press' | 'fill';
     pages?: true;
     pullRequest?: {
       suggested: import('../chats/pull-status.ts').PullStep;
