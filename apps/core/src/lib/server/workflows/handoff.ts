@@ -1,3 +1,4 @@
+import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { chatChoiceKey, chatTarget, idOf } from '../chat-models.ts';
@@ -13,6 +14,30 @@ import { addable } from '../live/write-scope.ts';
 import { beginWork, linked } from '../live/worktree.ts';
 import { startAuto } from '../live/mode.ts';
 import type { Run } from './engine.ts';
+
+// A task ID is a reference, never permission to adopt a path provided by a model.
+export async function shareableCheckout(parent: string, task: string, project: string) {
+  const mem = await memory();
+  const { rows } = await mem.db.query<TitledChat & { checkout: string }>(
+    `
+    select c.id,c.title,c.created_at,c.title_private,t.workspace->>'checkout' as checkout
+    from workflow_tasks t join workflow_runs r on r.id=t.run_id
+    join chats c on c.id=t.child_chat_id join chats p on p.id=r.parent_chat_id
+    where t.id=$1 and p.id=$2 and c.context='handoff:'||p.id
+      and c.folder_id=p.folder_id and p.folder_id=r.folder_id
+      and c.archived_at is null and p.archived_at is null
+      and t.status='completed' and r.status in ('completed','waiting_gate')
+      and not exists (select 1 from workflow_tasks w where w.status='running'
+        and w.workspace->>'checkout'=t.workspace->>'checkout')`,
+    [task, parent]
+  );
+  const row = rows[0];
+  if (!row?.checkout || (await markedPrivate(rows)).size) return;
+  const tree =
+    sessionOf(row.id)?.worktree ??
+    (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(row.id)));
+  if (tree && tree.folder === row.checkout && tree.source === project && linked(tree)) return tree;
+}
 
 export async function checkHandoff(run: Run, id: string, access: AccessChoice) {
   const mem = await memory();
@@ -69,7 +94,26 @@ export async function handoffWorkspace(
     return;
   }
   if (!project || !h.path || signal.aborted) throw Error();
-  const saved = await mem.getSetting(treeKey(id));
+  let saved = await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(id));
+  if (h.shared) {
+    if (!h.developer?.isolated) throw Error();
+    const tree =
+      session?.worktree ??
+      saved ??
+      (await shareableCheckout(run.parent_chat_id, h.shared.task, h.path));
+    if (
+      !tree ||
+      tree.folder !== h.shared.folder ||
+      tree.branch !== h.shared.branch ||
+      tree.source !== h.path ||
+      !linked(tree)
+    )
+      throw Error();
+    if (!saved) {
+      await mem.setSetting(treeKey(id), tree);
+      saved = tree;
+    }
+  }
   if (!session && saved) {
     const result = await beginWork(id, h.path, 'resume', undefined, false, signal);
     if (!result.ok) throw Error();

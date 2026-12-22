@@ -34,6 +34,8 @@ export async function teamRoster(db: Tx, folder: string | undefined, targets: Sp
 export interface Handoff {
   choice: import('../../chats/models.ts').ChatChoice;
   parentProfile: string;
+  preview?: boolean;
+  shared?: { task: string; branch: string; folder: string };
   path?: string;
   folderProject?: string;
   developer?: { identity: string; isolated: boolean };
@@ -72,9 +74,11 @@ export async function track(db: Db, d: Dispatch, taskId: string = randomUUID()) 
     gate: d.gate ?? 'auto',
     interaction: 'autonomous',
     parallelism: 'single',
-    workspace: d.isolated
-      ? { mode: 'new_worktree' }
-      : { mode: 'shared_worktree', fromStageId: 'parent' }
+    workspace: d.handoff?.shared
+      ? { mode: 'shared_worktree', fromStageId: d.handoff.shared.task }
+      : d.isolated
+        ? { mode: 'new_worktree' }
+        : { mode: 'shared_worktree', fromStageId: 'parent' }
   };
   const snapshot =
     d.handoff || (d.isolated && d.folder && d.project)
@@ -86,6 +90,12 @@ export async function track(db: Db, d: Dispatch, taskId: string = randomUUID()) 
         }
       : stage;
   await db.transaction(async (tx) => {
+    // A folder move can land between creating the worker and scheduling its run.
+    const pair = await tx.query(
+      'select id from chats where id in ($1,$2) and folder_id is not distinct from $3 order by id for share',
+      [d.parent, d.child, d.folder ?? null]
+    );
+    if (pair.rows.length !== 2) throw Error('Destination changed');
     await tx.query(
       `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages)
        values($1,$2,$3,$4,$5,'running',$6)`,

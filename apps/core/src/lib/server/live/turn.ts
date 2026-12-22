@@ -129,6 +129,13 @@ export interface LiveTurn {
   pauseIdle?: () => () => void;
   decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
+  // Joined specialists have a separate, closed tool catalog, even in Developer Mode.
+  guest?: {
+    id: string;
+    parentProfile: string;
+    project?: string;
+    check: () => Promise<AccessChoice>;
+  };
   canStartChats?: boolean;
   handoffParent?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;

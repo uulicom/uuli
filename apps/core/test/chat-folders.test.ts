@@ -312,3 +312,74 @@ test('renaming a blank chat keeps it in its folder through cleanup, even with th
     assert.equal(await row(id), undefined);
   }
 });
+
+test('worker moves require their actual parent, but workers archive and delete independently', async () => {
+  const parent = await chat('Garden');
+  const other = await chat('Other');
+  const folder = (await createFolder('Projects', null, { connectors: false }))!.id;
+  const workers = await Promise.all(
+    ['Water', 'Light'].map((title) => createChat({ title, context: 'handoff:' + parent }))
+  );
+  const ids = workers.map((w) => w.id);
+  await assert.rejects(moveChats([other, ...ids], folder), { status: 409 });
+  for (const id of [parent, other, ...ids]) assert.equal((await row(id))?.folder_id, null);
+  assert.equal(await archiveChats(ids), 2);
+  assert.equal((await row(parent))?.archived_at, null);
+  assert.equal(await moveChats([parent], folder, { connectors: false }), 3);
+  const { connectorKey } = await import('#lib/server/folder-defaults.ts');
+  const mem = await memory();
+  assert.equal(await mem.getSetting(connectorKey(parent)), false);
+  for (const id of ids) {
+    assert.equal(await mem.getSetting(connectorKey(id)), null);
+    const worker = await row(id);
+    assert.equal(worker?.folder_id, folder);
+    assert.ok(worker?.archived_at);
+  }
+  assert.equal(await unarchiveChats(ids), 2);
+  assert.equal(await moveChats([parent, ...ids], null), 3);
+  for (const id of ids) assert.equal((await row(id))?.folder_id, null);
+  assert.deepEqual(await deleteChats(ids), { chats: 2, folders: 0 });
+  assert.ok(await row(parent));
+});
+
+test('moving a parent waits for active runs and keeps finished runs and workers together', async () => {
+  const { track } = await import('#lib/server/workflows/store.ts');
+  const folder = (await createFolder('Projects'))!.id;
+  const parent = await chat('Garden');
+  const context = 'handoff:' + parent;
+  const child = (await createChat({ context })).id;
+  const dispatch = {
+    parent,
+    child,
+    title: 'Check',
+    brief: 'Check the plants',
+    target: { cli: 'codex', profileId: 'example', mode: 'plan' },
+    batch: crypto.randomUUID(),
+    isolated: false
+  } as const;
+  const { runId } = await track(db, dispatch);
+  const setStatus = (status: string) =>
+    db.query('update workflow_runs set status=$2 where id=$1', [runId, status]);
+  const check = async (expected: string | null) => {
+    const run = await db.query<{ folder_id: string | null }>(
+      'select folder_id from workflow_runs where id=$1',
+      [runId]
+    );
+    assert.equal(run.rows[0].folder_id, expected);
+    assert.equal((await row(parent))?.folder_id, expected);
+    assert.equal((await row(child))?.folder_id, expected);
+  };
+  for (const status of ['running', 'waiting_gate', 'paused_quota', 'interrupted']) {
+    await setStatus(status);
+    await assert.rejects(moveChats([parent], folder), { status: 409 });
+    await check(null);
+  }
+  await setStatus('completed');
+  await moveChats([parent], folder);
+  await check(folder);
+  // A launch approved before the move cannot attach in the old location.
+  await assert.rejects(createChat({ context }), { status: 409 });
+  await assert.rejects(track(db, dispatch), /Destination changed/);
+  await moveChats([parent], null);
+  await check(null);
+});

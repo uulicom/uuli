@@ -50,6 +50,9 @@ export interface ChatBatch {
   tasks: {
     title: string;
     brief: string;
+    preview?: boolean;
+    sourceTask?: string;
+    sharedBranch?: string;
     chain?: import('../server/workflows/chain-schema.ts').Proposed[];
     agentId?: string;
     goal?: string;

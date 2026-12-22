@@ -663,7 +663,13 @@ test('Direct checkout requires approval, follows the same project in children, a
   assert.equal(await start(chat), undefined);
   assert.ok(await moveFolder(child, folder));
   assert.ok(await start(chat));
-  assert.equal(await moveChats([chat], null), 1);
+  const worker = (await createChat({ folder: leaf, context: 'handoff:' + chat })).id;
+  assert.ok(await start(worker));
+  await assert.rejects(moveChats([worker], null), { status: 409 });
+  assert.ok(sessionOf(worker));
+  assert.ok(sessionOf(chat));
+  assert.equal(await moveChats([chat], null), 2);
+  assert.equal(sessionOf(worker), null);
   assert.equal(sessionOf(chat), null);
   const fresh = (await createChat({ folder: leaf })).id;
   await mem.setSetting('chat-model:' + fresh, { profile });

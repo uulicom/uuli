@@ -260,6 +260,16 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
+// Keep inspection in this checkout even when it sits inside a larger repository.
+export function inspectProjectGit(folder: string, common: string, args: string[]) {
+  return git(
+    { source: folder, folder, common, branch: 'uuli/read' },
+    folder,
+    ['--git-dir=.git', '--work-tree=.', '--literal-pathspecs', ...args],
+    'inspect'
+  );
+}
+
 // Inspect only the approved checkout. Never invoke a repository's diff driver.
 export async function workflowChanges(tree: Worktree, path?: string) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
