@@ -67,6 +67,32 @@ test('only the parent can relay a complete aligned artifact to its active worker
   }
 });
 
+test('a passage ID resolves locally to the entire approved paragraph unchanged', async () => {
+  const { passageChoice } = await import('../src/lib/server/workflows/triage.ts');
+  const paragraph = '  The trail color is teal.\r\nKeep the border white.  ';
+  const choice = passageChoice('What is the trail color?', ['Title\r\n\r\n' + paragraph]);
+  assert.ok(choice);
+  assert.equal(choice.inputs[2], 'Approved passage P1.2:\n' + paragraph);
+  assert.equal(choice.resolve('P1.2'), paragraph);
+  for (const invalid of ['P1.3', ' P1.2', '[1] P1.2', paragraph, 'teal', 2, ['P1.2'], null])
+    assert.equal(choice.resolve(invalid), undefined);
+});
+
+test('ambiguous selections, oversized passages and permission requests defer', async () => {
+  const { passageChoice } = await import('../src/lib/server/workflows/triage.ts');
+  const question = 'What is the trail color?';
+  const sources = ['The trail color is teal.', 'The trail color is red.'];
+  const choice = passageChoice(question, sources);
+  assert.ok(choice);
+  assert.equal(choice.inputs.length, 3);
+  assert.equal(choice.resolve(''), undefined);
+  assert.equal(choice.resolve('P1.1, P2.1'), undefined);
+  assert.equal(passageChoice('May I publish?', sources), undefined);
+  assert.equal(passageChoice(question, ['x'.repeat(2001)]), undefined);
+  const limit = 'x'.repeat(2000);
+  assert.equal(passageChoice(question, [limit])?.resolve('P1.1'), limit);
+});
+
 test('semantic pairs preserve both reports and cannot erase a blocker', () => {
   const other = { ...finding, id: 'b', summary: 'Guard is absent' };
   const reviews = [
