@@ -9,3 +9,33 @@ export function hasSeparateWorker(rows: { id: string; context?: string | null }[
     (c) => c.context?.startsWith('handoff:') && !selected.has(c.context.slice('handoff:'.length))
   );
 }
+
+type SelectableChat = {
+  id: string;
+  context?: string | null;
+  folder_id?: string | null;
+  archived_at?: string | null;
+};
+
+/** Expand a click or range only through worker links in this view. */
+export function familyIds(rows: SelectableChat[], roots: string[]) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const children = new Map<string, string[]>();
+  for (const row of rows) {
+    if (!row.context?.startsWith('handoff:')) continue;
+    const parent = byId.get(row.context.slice('handoff:'.length));
+    if (
+      !parent ||
+      (parent.folder_id ?? null) !== (row.folder_id ?? null) ||
+      !!parent.archived_at !== !!row.archived_at
+    )
+      continue;
+    const group = children.get(parent.id) ?? [];
+    group.push(row.id);
+    children.set(parent.id, group);
+  }
+  // Set iteration visits newly added descendants once, even with malformed cycles.
+  const family = new Set(roots);
+  for (const id of family) for (const child of children.get(id) ?? []) family.add(child);
+  return family;
+}

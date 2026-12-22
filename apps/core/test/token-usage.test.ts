@@ -41,6 +41,36 @@ test('cache is counted once, missing is distinct from zero and invalid fields ar
     assert.deepEqual(tokenCounts(usage, 'claude'), { tokens: null });
 });
 
+test('provider cache fields count once regardless of whether total includes them', () => {
+  const inclusive = {
+    tokens: 120,
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 60,
+    cacheWriteTokens: 10
+  };
+  for (const total_tokens of [50, 120]) {
+    const common = { input_tokens: 30, output_tokens: 20, total_tokens };
+    assert.deepEqual(
+      tokenCounts({ ...common, cache_read_tokens: 60, cache_write_tokens: 10 }, 'agy', true),
+      inclusive
+    );
+    for (const cli of ['agy', 'claude'] as const)
+      assert.deepEqual(
+        tokenCounts(
+          { ...common, cache_read_input_tokens: 60, cache_creation_input_tokens: 10 },
+          cli,
+          true
+        ),
+        inclusive
+      );
+  }
+  assert.deepEqual(
+    tokenCounts({ input_tokens: 100, output_tokens: 20, cached_input_tokens: 60 }, 'codex', true),
+    { tokens: 120, inputTokens: 100, outputTokens: 20, cacheReadTokens: 60 }
+  );
+});
+
 test('24 hourly intervals and local calendar days including today, including clock changes', () => {
   for (const now of [new Date(2026, 2, 9, 11, 23), new Date(2026, 10, 2, 11, 23)]) {
     const hours = bucketStarts('24h', now);

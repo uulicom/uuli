@@ -1,6 +1,24 @@
 import { activeBlocker } from '../../chats/review-findings.ts';
 import type { HandoffFinding, HandoffReceipt } from '@uuli/contract';
 
+type Checks = HandoffReceipt['checks'];
+
+// Trust the channel, never a source supplied by the agent. Within one
+// channel keep a failure visible if a check was reported more than once.
+export function mergeChecks(observed: Checks = [], reported: Checks = []): Checks {
+  const merged = new Map<string, Checks[number]>();
+  for (const source of ['observed', 'reported'] as const) {
+    for (const check of source === 'observed' ? observed : reported) {
+      const name = check.name.trim().replace(/\s+/gu, ' ');
+      const key = name.normalize('NFKC').toLowerCase();
+      const previous = merged.get(key);
+      if (!previous || (previous.source === source && previous.passed && !check.passed))
+        merged.set(key, { ...check, name, source });
+    }
+  }
+  return [...merged.values()];
+}
+
 export function fingerprint(f: HandoffFinding) {
   return JSON.stringify([
     f.file ?? '',

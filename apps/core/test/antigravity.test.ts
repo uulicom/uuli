@@ -35,6 +35,7 @@ const {
   useAgyModelLister,
   useAgyUsageReader
 } = await import('../src/lib/server/ai/antigravity.ts');
+const { tokenCounts } = await import('../src/lib/server/ai/call-log.ts');
 const { clearPlan, planUsage } = await import('../src/lib/server/ai/plan-usage.ts');
 const { openTurn } = await import('../src/lib/server/live/turn.ts');
 await import('./no-codex-system-files.ts');
@@ -277,6 +278,12 @@ describe('Antigravity stream parsing and tool accounting', () => {
 
   test('extracts structured output, metadata and tool usage', () => {
     const meta = agyResultMeta(sampleStream);
+    assert.deepEqual(tokenCounts(meta.usage, 'agy', true), {
+      tokens: 1645,
+      inputTokens: 1600,
+      outputTokens: 45,
+      cacheReadTokens: 400
+    });
     assert.equal(meta.conversationId, '11111111-2222-4333-8444-555555555555');
     assert.equal(meta.numTurns, 2);
     assert.equal(meta.durationMs, 1500);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
   import { tick } from 'svelte';
   import { goto } from '$app/navigation';
@@ -287,6 +288,9 @@
                       ? peer.goal
                       : statusLabel(peer?.status ?? step.status ?? ''))}
                 </p>
+                {#if step.checks?.length}
+                  <div class="mt-2"><WorkflowChecks checks={step.checks} agent={agent.name} /></div>
+                {/if}
                 {#if step.child}
                   <a
                     class="mt-3 rounded-10 flex items-center gap-2.5 border border-border-subtle hover:border-accent-line hover:bg-surface-card text-body px-3 py-2.5"
@@ -298,14 +302,7 @@
                       size={16}
                     />
                     <span class="font-medium">
-                      {step.files
-                        ? fileCount(step.files)
-                        : step.checks?.length
-                          ? step.checks.filter((c) => c.passed).length +
-                            ' of ' +
-                            step.checks.length +
-                            ' checks passed'
-                          : (stage?.name ?? step.stage)}
+                      {step.files ? fileCount(step.files) : (stage?.name ?? step.stage)}
                     </span>
                     <span class="ms-auto text-content-secondary text-small shrink-0">
                       {peer && pending.has(step.child) ? 'Review in chat' : 'Open chat'}

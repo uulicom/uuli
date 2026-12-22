@@ -33,6 +33,11 @@ test('the board shows the latest task while usage counts every pass in a shared 
     'claude',
     true
   );
+  const agy = tokenCounts(
+    { input_tokens: 9, cache_read_tokens: 100, cache_write_tokens: 10, output_tokens: 1 },
+    'agy',
+    true
+  );
   const parent = tokenCounts(
     { input_tokens: 12, cached_input_tokens: 6, output_tokens: 3 },
     'codex',
@@ -41,7 +46,7 @@ test('the board shows the latest task while usage counts every pass in a shared 
   for (const taskId of ['first', 'first', 'second', undefined]) {
     const id = await mem.startEgress({
       purpose: 'chat',
-      to: taskId ? 'claude' : 'codex',
+      to: taskId === 'second' ? 'agy' : taskId ? 'claude' : 'codex',
       profile: null,
       model: 'sample',
       pieces: null,
@@ -52,7 +57,11 @@ test('the board shows the latest task while usage counts every pass in a shared 
       chatId: taskId ? 'worker' : 'parent',
       taskId
     });
-    await mem.finishEgress(id, { ok: true, ...(taskId ? worker : parent), ms: 7 });
+    await mem.finishEgress(id, {
+      ok: true,
+      ...(taskId === 'second' ? agy : taskId ? worker : parent),
+      ms: 7
+    });
   }
   const tickets: Ticket[] = await board('parent=parent');
   assert.deepEqual(

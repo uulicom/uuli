@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowChecks from './WorkflowChecks.svelte';
   import Icon from '../ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
   import type { HandoffCardMeta } from './progress.ts';
@@ -63,9 +64,11 @@
     [
       h.changedFiles &&
         h.changedFiles + (h.changedFiles === 1 ? ' file changed' : ' files changed'),
-      h.checks?.passed &&
+      !h.checkGroups?.length &&
+        h.checks?.passed &&
         h.checks.passed + (h.checks.passed === 1 ? ' check passed' : ' checks passed'),
-      h.checks?.failed &&
+      !h.checkGroups?.length &&
+        h.checks?.failed &&
         h.checks.failed + (h.checks.failed === 1 ? ' check failed' : ' checks failed')
     ]
       .filter(Boolean)
@@ -173,6 +176,9 @@
       </div>
     {/if}
     <footer class="mt-3 space-y-1 border-t border-border-subtle pt-2">
+      {#each h.checkGroups ?? [] as group}
+        <WorkflowChecks checks={group.checks} agent={group.agent} />
+      {/each}
       {#each h.artifacts ?? [] as artifact}
         <details>
           <summary
@@ -228,6 +234,9 @@
         </span>
       {/if}
     </div>
+    {#each h.checkGroups ?? [] as group}
+      <WorkflowChecks checks={group.checks} agent={group.agent} />
+    {/each}
   {/if}
 </article>
 

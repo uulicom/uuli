@@ -1,3 +1,4 @@
+import { checkLabel } from '../../chats/workflow-checks.ts';
 import { receiveHandoff } from './cards.ts';
 import { waitingWave, collaborationPrompt } from './builds.ts';
 import { localPreviewUrl } from '../../chats/development.ts';
@@ -37,7 +38,7 @@ import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { enqueue, reportState, settle, transition, locked, event, type Task } from './engine.ts';
 import { activeReview } from '../../chats/review-findings.ts';
-import { receipt, reviewRecords } from './receipt.ts';
+import { mergeChecks, receipt, reviewRecords } from './receipt.ts';
 
 import { workers, type Worker } from './active.ts';
 let starting = Promise.resolve();
@@ -227,7 +228,7 @@ export async function collectReceipt(
   session: ReturnType<typeof sessionOf>,
   result: ReturnType<typeof receipt>
 ) {
-  result.checks = workers.get(id)?.checks ?? [];
+  result.checks = mergeChecks(workers.get(id)?.checks, result.checks);
   if (!session?.worktree) return;
   const mem = await memory();
   if (sessionOf(id)?.id === session.id) {
@@ -709,9 +710,25 @@ async function execute(worker: Worker) {
     const trigger = h
       ? HANDOFF_REQUEST
       : [passPrompt(stage.role, task.stage_attempt), prompt].filter(Boolean).join(' ');
+    const handoff = await receiveHandoff(
+      mem.db,
+      run,
+      task,
+      trigger,
+      tree?.branch,
+      review?.deltaFiles
+    );
     // Keep project content and review diffs fenced separately from the request.
     if (!h) {
-      worker.assignment = [brief, !reused && run.title, review?.evidence]
+      const checks = handoff.checkGroups.flatMap((group) =>
+        group.checks.map((check) => checkLabel(check, group.agent))
+      );
+      worker.assignment = [
+        brief,
+        !reused && run.title,
+        checks.length && ['Previous stage checks', ...checks].join('\n'),
+        review?.evidence
+      ]
         .filter(Boolean)
         .join('\n\n');
       if (reused && pass)
@@ -729,14 +746,7 @@ async function execute(worker: Worker) {
           JSON.stringify({ steps: [], ms: 0, summary: '', internalPrompt: true })
         ]
       );
-    const handoff = await receiveHandoff(
-      mem.db,
-      run,
-      task,
-      [worker.assignment, trigger].filter(Boolean).join('\n\n'),
-      tree?.branch,
-      review?.deltaFiles
-    );
+    handoff.prompt = [worker.assignment, trigger].filter(Boolean).join('\n\n');
     const usage: WorkflowAttribution = {
       chatId: id,
       runId: run.id,

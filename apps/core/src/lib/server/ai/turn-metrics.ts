@@ -15,8 +15,17 @@ const since = (start: number) => Math.round(performance.now() - start);
 function split(cli: Provider, usage: unknown) {
   const u = fields(usage);
   const input = count(u.input_tokens);
-  const read = count(cli === 'codex' ? u.cached_input_tokens : u.cache_read_input_tokens);
-  const written = cli === 'codex' ? null : count(u.cache_creation_input_tokens);
+  const read =
+    cli === 'agy'
+      ? (count(u.cached_input_tokens) ??
+        count(u.cache_read_input_tokens) ??
+        count(u.cache_read_tokens))
+      : count(cli === 'codex' ? u.cached_input_tokens : u.cache_read_input_tokens);
+  const written =
+    cli === 'codex'
+      ? null
+      : (count(u.cache_creation_input_tokens) ??
+        (cli === 'agy' ? count(u.cache_write_tokens) : null));
   const uncached =
     cli !== 'codex'
       ? input

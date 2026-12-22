@@ -189,6 +189,17 @@ mock.module('../src/lib/server/chats.ts', {
             summary: 'Repaired spacing',
             findings: [{ ...defect, resolution: { status: 'fixed' } }]
           };
+        if (task.task.stage_id === 'build')
+          task.report = {
+            ...task.report,
+            checks: [
+              {
+                name: 'Lint pass ' + task.task.stage_attempt,
+                passed: true,
+                detail: 'Private fixture log'
+              }
+            ]
+          };
       }
       await queue.promise;
       return { reply: { text: 'Test result', failed: false } };
@@ -409,6 +420,9 @@ test('managed passes reuse the verified checkout, target and chat or restore the
       assert.equal(review.chat, verify.chat);
       assert.match(build.prompt, /self-audit/);
       assert.match(review.prompt, /full audit/);
+      assert.match(review.prompt, /Passed · Lint pass 1 \(reported by /);
+      assert.match(verify.prompt, /Passed · Lint pass 2 \(reported by /);
+      assert.doesNotMatch(review.prompt + verify.prompt, /Private fixture log/);
       assert.match(review.prompt, /pear.ts/);
       assert.match(fix.prompt, /^Rework pass 2/);
       assert.match(fix.prompt, /builtin-reviewer\/spacing/);
