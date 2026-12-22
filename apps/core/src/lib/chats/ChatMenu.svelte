@@ -5,6 +5,8 @@
     find,
     save,
     read,
+    archive,
+    archived,
     remove,
     speaking,
     saving,
@@ -14,6 +16,8 @@
     find: () => void;
     save: () => void;
     read: () => void;
+    archive?: () => void;
+    archived: boolean;
     remove: () => void;
     speaking: boolean;
     saving: boolean;
@@ -58,6 +62,11 @@
       <Icon name="list" size={17} />Back to task
     </a>{/if}
   <hr class="my-1 border-border-subtle" />
+  {#if archive}
+    <button class={item} onclick={() => choose(archive)}>
+      <Icon name={archived ? 'undo' : 'archive'} size={17} />{archived ? 'Bring back' : 'Archive'}
+    </button>
+  {/if}
   <button
     class="{item} text-status-danger-label hover:bg-status-danger-surface"
     onclick={() => choose(remove)}

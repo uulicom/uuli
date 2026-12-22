@@ -429,6 +429,9 @@
       options.push({ label: 'Move down', run: () => position(row, siblings[i + 1].id, true) });
     return options;
   }
+  const workers = $derived(
+    new Map(current.filter((c) => c.context?.startsWith('handoff:')).map((c) => [c.id, c]))
+  );
   const visibleSet = $derived(new Set(ids(current)));
   const shown = $derived(
     ordered.filter(
@@ -661,6 +664,19 @@
     const rtl = getComputedStyle(from).direction === 'rtl';
     menu = { kind, id, from, start: rtl ? window.innerWidth - r.right : r.left, top: r.bottom + 4 };
   }
+  function workerMenu(e: MouseEvent, id: string) {
+    e.preventDefault();
+    const from = e.currentTarget as HTMLElement;
+    const rtl = getComputedStyle(from).direction === 'rtl';
+    if (!e.clientX && !e.clientY) return openMenu(e, 'chat', id);
+    menu = {
+      kind: 'chat',
+      id,
+      from,
+      start: rtl ? window.innerWidth - e.clientX : e.clientX,
+      top: e.clientY
+    };
+  }
   function closeMenu(refocus = true) {
     const from = menu?.from;
     menu = null;
@@ -785,7 +801,9 @@
         icon: 'pencil',
         run: () => (naming = { id: c.id, chat: true, text: c.private ? '' : c.title })
       },
-      ...steps({ kind: 'chats', id: c.id, parent: c.folder_id }),
+      ...(c.context?.startsWith('handoff:')
+        ? []
+        : steps({ kind: 'chats', id: c.id, parent: c.folder_id })),
       c.archived_at
         ? { label: 'Bring back', icon: 'undo', run: () => unarchiveChats([c.id]) }
         : { label: 'Archive', icon: 'archive', run: () => archiveChats([c.id]) },
@@ -1025,6 +1043,7 @@
       {/if}
       <a
         href="/chats/{c.id}"
+        oncontextmenu={c.context?.startsWith('handoff:') ? (e) => workerMenu(e, c.id) : undefined}
         draggable="false"
         title={agents.length
           ? agents.map((a) => a.name).join(', ') + ' · ' + titleOf(c)
@@ -1373,14 +1392,21 @@
             </summary>
             <ul>
               {#each runs as run (run.id)}
+                {@const worker = run.child && workers.get(run.child)}
                 <li>
-                  <RunStack
-                    {run}
-                    {now}
-                    selected={selectedRun === run.id}
-                    pending={!!run.child &&
-                      (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
-                  />
+                  {#if worker && naming?.id === worker.id}
+                    {@render nameField('Rename chat')}
+                  {:else}
+                    <RunStack
+                      {run}
+                      title={worker && worker.title_renamed ? titleOf(worker) : run.title}
+                      oncontextmenu={worker ? (e) => workerMenu(e, worker.id) : undefined}
+                      {now}
+                      selected={selectedRun === run.id}
+                      pending={!!run.child &&
+                        (pendingWorkers.has(run.child) || !!chats.active[run.child]?.review)}
+                    />
+                  {/if}
                 </li>
               {/each}
               {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
