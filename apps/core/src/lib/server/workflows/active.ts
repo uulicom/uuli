@@ -13,7 +13,7 @@ export interface Worker {
     criteriaMet: string[];
     artifactTitle: string;
     artifactContent: string;
-    builds?: string[];
+    builds?: import('@uuli/contract').BuildSlice[];
   };
 }
 export const workers = new Map<string, Worker>();

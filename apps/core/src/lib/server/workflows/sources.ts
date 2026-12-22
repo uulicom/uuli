@@ -286,3 +286,29 @@ export async function checkoutTicket(
   if (!source.call || !(await allowed())) throw Error();
   await source.call(() => materialize(pin, tree, allowed));
 }
+
+/** A verified merge from the sign-off drawer, never a ref from a model. */
+export type WaveMerge = { repo: string; account: string; sha: string };
+
+export async function waveCommits(
+  request: Request,
+  merges: WaveMerge[],
+  current: () => Promise<boolean>
+) {
+  const source = await scope(request);
+  if (!source.call || !source.repo || !source.common) throw Error();
+  const { repo, common } = source;
+  const allowed = async () =>
+    (await current()) && (await scope(request)).projectId === source.projectId;
+  return source.call(async () => {
+    const account = await github.account();
+    const required: string[] = [];
+    for (const m of merges) {
+      if (!account || m.repo !== repo || m.account !== account || !(await allowed())) throw Error();
+      if ((await github.fetchMerge(common, repo, m.sha)) !== m.sha || !(await allowed()))
+        throw Error();
+      required.push(m.sha);
+    }
+    return required;
+  });
+}

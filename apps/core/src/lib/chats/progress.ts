@@ -122,6 +122,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  profileReply?: true;
   invitation?: { slug: string; brief: string };
   guest?: {
     id: string;
@@ -134,6 +135,7 @@ export interface Trail {
     joined: boolean;
     direct: boolean;
     automatic: boolean;
+    excerpts?: number;
     always?: boolean;
   };
   checkout?: { summary: string; paths: string[]; session?: string; parent?: string };

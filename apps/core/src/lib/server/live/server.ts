@@ -19,6 +19,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
+import { buildSlices } from '../workflows/builds.ts';
 import { SLOT as workflowSlot } from '../watch/context.ts';
 import { workers as workflowWorkers } from '../workflows/active.ts';
 import {
@@ -786,10 +787,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             criteriaMet: z.array(summary).max(30),
             artifactTitle: summary,
             artifactContent: z.string().min(1).max(40000),
-            builds: z
-              .array(z.string().trim().min(1).max(500))
-              .min(2)
-              .max(16)
+            builds: buildSlices
               .optional()
               .describe(
                 'Optional independent build briefs for user review. Each approved brief gets its own isolated build and review chain.'

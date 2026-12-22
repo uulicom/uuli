@@ -335,6 +335,18 @@ export async function fetchPull(common: string, repo: string, number: number) {
     number < 1
   )
     throw new Error('Invalid PR');
+  return fetchObject(common, repo, 'refs/pull/' + number + '/head');
+}
+
+// Fetch exactly the merge object GitHub confirmed. Leave local branches and
+// remote-tracking refs alone. Only the queued wave's new checkout uses it.
+export async function fetchMerge(common: string, repo: string, sha: string) {
+  if (githubRepo('https://github.com/' + repo) !== repo || !/^[a-f0-9]{40}$/.test(sha))
+    throw Error('Invalid merge');
+  return fetchObject(common, repo, sha);
+}
+
+async function fetchObject(common: string, repo: string, ref: string) {
   const dir = await mkdtemp(join(tmpdir(), 'uuli-fetch-'));
   try {
     await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
@@ -351,7 +363,7 @@ export async function fetchPull(common: string, repo: string, number: number) {
         '--no-tags',
         '--no-recurse-submodules',
         'https://github.com/' + repo + '.git',
-        'refs/pull/' + number + '/head'
+        ref
       ],
       objects
     );

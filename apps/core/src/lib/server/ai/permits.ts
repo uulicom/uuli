@@ -769,6 +769,7 @@ export function answerPermit(
       developer,
       briefs,
       specialists,
+      overrides,
       gates,
       modes
     } = selection as Partial<NonNullable<NonNullable<PermitAsk['chats']>['choice']>>;
@@ -807,6 +808,23 @@ export function answerPermit(
     )
       return false;
     if (
+      overrides !== undefined &&
+      (!Array.isArray(overrides) ||
+        overrides.length !== n ||
+        overrides.some(
+          (id, i) =>
+            typeof id !== 'string' ||
+            (id &&
+              (!p.view.chats?.specialists?.some(
+                (a: { id: string; profile?: boolean }) => a.profile && a.id === id
+              ) ||
+                !p.view.chats?.specialists?.some(
+                  (a: { id: string; profile?: boolean }) => !a.profile && a.id === specialists?.[i]
+                )))
+        ))
+    )
+      return false;
+    if (
       gates !== undefined &&
       (!Array.isArray(gates) ||
         gates.length !== n ||
@@ -830,6 +848,7 @@ export function answerPermit(
       ...(gates ? { gates: [...gates] } : {}),
       ...(briefs ? { briefs: [...briefs] } : {}),
       ...(specialists ? { specialists: [...specialists] } : {}),
+      ...(overrides ? { overrides: [...overrides] } : {}),
       selected: [...selected],
       worktrees,
       commands,

@@ -3,7 +3,7 @@
   import { AI_NAME } from './progress.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { goto } from '$app/navigation';
-  import { agentsLink } from './team.ts';
+  import { agentsLink, missingAgents } from './team.ts';
   import { folders } from './folders.svelte.ts';
   import AgentFace from './AgentFace.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -225,21 +225,23 @@
   const blocked = $derived(
     !flow
       ? 'Choose a workflow.'
-      : items.some((item) => item.title.length > 3000)
-        ? 'Shorten each task to 3,000 characters or fewer.'
-        : items.length > 16
-          ? 'Choose up to 16 tasks.'
-          : needsBranch && !branch && items.some((item) => !item.selection?.sha)
-            ? 'Choose a local branch for tasks without a PR.'
-            : agents.length !== ids.size ||
-                [...agents, ...inline].some(
-                  (a) =>
-                    !library.profiles.some(
-                      (p) => p.id === a.target.profileId && p.cli === a.target.cli
-                    )
-                )
-              ? 'Check the workflow’s agents and provider profiles.'
-              : ''
+      : flow.stages.some((s) => missingAgents(s, library.agents).length)
+        ? 'This workflow needs an agent. Assign one in Workflows first.'
+        : items.some((item) => item.title.length > 3000)
+          ? 'Shorten each task to 3,000 characters or fewer.'
+          : items.length > 16
+            ? 'Choose up to 16 tasks.'
+            : needsBranch && !branch && items.some((item) => !item.selection?.sha)
+              ? 'Choose a local branch for tasks without a PR.'
+              : agents.length !== ids.size ||
+                  [...agents, ...inline].some(
+                    (a) =>
+                      !library.profiles.some(
+                        (p) => p.id === a.target.profileId && p.cli === a.target.cli
+                      )
+                  )
+                ? 'Check the workflow’s agents and provider profiles.'
+                : ''
   );
   $effect(() => {
     if (needsBranch || loadBranches)

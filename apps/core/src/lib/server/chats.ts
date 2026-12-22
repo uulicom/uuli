@@ -51,6 +51,7 @@ export interface Chat {
   id: string;
   title: string;
   context: string | null;
+  agentId?: string | null;
   guestIds?: string[];
   created_at: string;
   updated_at: string;
@@ -115,7 +116,9 @@ export async function lastRefs(chat: string): Promise<string[]> {
 export async function listChats(): Promise<Chat[]> {
   const db = (await memory()).db;
   const r = await db.query<Chat>(
-    `select c.*, case when c.context like 'agent:%' then
+    `select c.*, case when c.context like 'handoff:%' then
+         (select agent_id from workflow_tasks where child_chat_id=c.id and agent_id is not null order by created_at desc limit 1) end as "agentId",
+         case when c.context like 'agent:%' then
             array(select distinct m.trail->'guest'->>'id' from chat_messages m
               where m.chat_id=c.id and m.role='uuli' and m.trail ? 'guest'
                 and (m.trail->'guest'->>'folder')=coalesce(c.folder_id,''))
@@ -883,6 +886,14 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           lastRefs(id).catch(() => [])
         ]);
         if (!found || l.deleted) return false;
+        // Keep attribution on earlier messages, but continue with the selected profile after retirement.
+        const profileReply =
+          context?.startsWith('agent:') &&
+          !!(
+            await db.query('select 1 from agents where id=$1 and deleted_at is not null', [
+              context.slice(6)
+            ])
+          ).rows.length;
         // History leaves out this turn, what waits, and failed lines.
         const previous = found.messages.filter((m) => !asking.has(m.id) && !waitingLines.has(m.id));
         const retry = found.messages.find((m) => asking.has(m.id) && m.trail?.carry !== undefined);
@@ -981,7 +992,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 history,
                 resumeHistory,
                 through: retry?.id ?? previous.at(-1)?.id,
-                context,
+                context: profileReply ? null : context,
                 signal: stop.signal,
                 cancelQuestion: cancel,
                 progress,
@@ -1023,6 +1034,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
         else record('chat.answered', { ms: Math.round(finished.ms) });
         const trail: Trail = {
+          ...(profileReply ? { profileReply: true as const } : {}),
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
           ...(!stopped && a?.signIn
@@ -1043,6 +1055,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           ...(a?.drafts?.length ? { drafts: a.drafts } : {})
         };
         if (
+          !profileReply &&
           context?.startsWith('agent:') &&
           !stopped &&
           a?.answer?.includes('@ask ') &&
@@ -1084,6 +1097,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
+            trail.profileReply ||
             trail.invitation ||
             trail.contextReport ||
             trail.stopped ||

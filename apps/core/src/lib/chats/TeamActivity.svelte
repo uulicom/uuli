@@ -10,9 +10,8 @@
     needsChat,
     type activityGroups,
     type Review,
-    statusLabel,
+    ticketLabel,
     type Ticket,
-    ticketState,
     workerFace
   } from './workflow-activity.ts';
 
@@ -51,7 +50,7 @@
     if (t.runstate === 'paused_quota') return name + ' reached a usage limit.';
     if (t.runstate === 'running' && t.status === 'running')
       return [name, t.stage, t.goal].filter(Boolean).join(' · ');
-    return [name, t.stage, statusLabel(ticketState(t))].filter(Boolean).join(' · ');
+    return [name, t.stage, ticketLabel(t)].filter(Boolean).join(' · ');
   }
 </script>
 
@@ -62,7 +61,11 @@
       : 'border-border-subtle'}"
   >
     {#each items as t, i (t.id)}
-      {@const agent = workerFace(library?.agents ?? [], t.agent, t.specialist)}
+      {@const agent = workerFace(
+        [...(library?.agents ?? []), ...(library?.removed ?? [])],
+        t.agent,
+        t.specialist
+      )}
       {@const action = actionLabel(t, pending)}
       {@const watch = t.private
         ? '/chats/' + t.child
@@ -78,7 +81,8 @@
             {t.title}
           </a>
           <p class="mt-1 text-body text-content-secondary line-clamp-2 wrap-anywhere">
-            {describe(t, agent.name)}
+            {describe(t, agent.name)}{#if library?.removed?.some((a) => a.id === t.agent)}
+              <span class="text-small text-content-secondary">Removed</span>{/if}
           </p>
           {#if t.alert}<p class="text-small text-status-caution-label">Token alert reached</p>{/if}
         </div>

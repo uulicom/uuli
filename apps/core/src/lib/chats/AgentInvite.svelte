@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { atCursor, recipients } from './mentions.ts';
+  import { AI_NAME } from './progress.ts';
+  import { tick, untrack } from 'svelte';
   import { get } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { agentsLink, roleLabel, starterIds, type TeamLibrary } from './team.ts';
@@ -16,7 +18,7 @@
     box,
     clear,
     conversation,
-    consult
+    change
   }: {
     parent: string;
     folder: string;
@@ -26,7 +28,7 @@
     box?: HTMLTextAreaElement;
     clear: () => void;
     conversation?: TeamLibrary;
-    consult?: (id: string, brief: string) => void;
+    change: (value: string) => void;
   } = $props();
   let button = $state(false);
   let dismissed = $state<string>();
@@ -37,20 +39,51 @@
   let revision = $state(0);
   let problem = $state(false);
   let root = $state<HTMLElement>();
-  const mention = $derived(/(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(text));
+  let cursor = $state({ start: 0, end: 0 });
+  function position() {
+    if (!box) return;
+    if (cursor.start !== box.selectionStart || cursor.end !== box.selectionEnd)
+      dismissed = undefined;
+    cursor = { start: box.selectionStart, end: box.selectionEnd };
+  }
+  $effect(() => {
+    const el = box;
+    if (!el) return;
+    const events = ['input', 'keyup', 'click', 'select', 'selectionchange'];
+    for (const event of events) el.addEventListener(event, position);
+    untrack(position);
+    return () => {
+      for (const event of events) el.removeEventListener(event, position);
+    };
+  });
+  let planText = $state('');
+  const mention = $derived(atCursor(text, cursor.start, cursor.end));
   const open = $derived(
     !creating && !picked.length && (button || (!!mention && text !== dismissed))
   );
   const directId = $derived(context?.startsWith('agent:') ? context.slice(6) : undefined);
-  const needed = $derived(!!conversation || open || creating || !!picked.length);
+  const needed = $derived(
+    !!conversation || /(?:^|\s)@/u.test(text) || open || creating || !!picked.length
+  );
   const list = $derived((library?.agents ?? []).filter((a) => a.id !== directId));
+  const tokens = $derived(recipients(text, list));
+  const tagged = $derived(Array.from(new Map(tokens.map((t) => [t.agent.id, t.agent])).values()));
+  export function addresses() {
+    return { agents: tagged, library, loading: !library && /(?:^|\s)@/u.test(text) };
+  }
+  function remove(id: string) {
+    let edited = text;
+    for (const t of tokens.slice().reverse())
+      if (t.agent.id === id)
+        edited = edited.slice(0, t.start) + edited.slice(t.end).replace(/^ /, '');
+    change(edited);
+    box?.focus();
+  }
   const matches = $derived(
     [
       ...starterIds.flatMap((id) => list.filter((a) => a.id === id)),
       ...list.filter((a) => !starterIds.includes(a.id))
-    ].filter((a) =>
-      (a.name + ' ' + roleLabel(a)).toLowerCase().includes(mention?.[1]?.toLowerCase() ?? '')
-    )
+    ].filter((a) => (a.name + ' ' + roleLabel(a)).toLowerCase().includes(mention?.query ?? ''))
   );
   const suggested = $derived(
     directId && library?.project && /\b(have|ask|hand off to|bring in|then)\b/i.test(text)
@@ -67,6 +100,7 @@
   let newId = $state('');
   $effect(() => {
     if (!needed && !newId) return;
+
     if (conversation && !newId && !revision) {
       library = conversation;
       return;
@@ -103,18 +137,50 @@
     picked = [];
     void tick().then(() => box?.focus());
   }
+  function insert(value: string, start: number, end: number) {
+    change(text.slice(0, start) + value + text.slice(end));
+    const at = start + value.length;
+    cursor = { start: at, end: at };
+    void tick().then(() => {
+      box?.focus();
+      box?.setSelectionRange(at, at);
+    });
+  }
   export function show() {
-    button = true;
-    box?.focus();
+    if (!box) return;
+    const at = box.selectionStart;
+    if (!mention) insert((at && !/\s/.test(text[at - 1]) ? ' ' : '') + '@', at, box.selectionEnd);
+    button = false;
+    dismissed = undefined;
   }
   function choose(agent: AgentDefinition) {
-    if (!consult) {
-      picked = [agent];
-      return;
-    }
-    const draft = text.slice(0, mention?.index ?? text.length).trim();
-    close();
-    consult(agent.id, draft);
+    const name =
+      recipients('@' + agent.name, list)[0]?.agent.id === agent.id ? agent.name : agent.slug;
+    const end = mention?.end ?? cursor.end;
+    insert(
+      '@' + name + (/^\s/.test(text.slice(end)) ? '' : ' '),
+      mention?.start ?? cursor.start,
+      end
+    );
+    button = false;
+  }
+  export async function handoff(message?: string) {
+    planText = message ?? [answer, text.replace(/(?:^|\s)@$/, '')].filter(Boolean).join('\n\n');
+    if (!library)
+      try {
+        library = await get<TeamLibrary>(
+          '/api/agents?library&folder=' + encodeURIComponent(folder)
+        );
+      } catch {
+        problem = true;
+        button = true;
+        return;
+      }
+    const first = list.find((a) => a.role === 'build') ?? list[0];
+    if (!first) return;
+    button = false;
+    dismissed = text;
+    picked = tagged.length ? tagged : [first];
   }
   export function keydown(e: KeyboardEvent) {
     if (!open || e.isComposing) return false;
@@ -123,7 +189,8 @@
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       active = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % (matches.length || 1);
       root?.querySelectorAll('[data-agent]')[active]?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && !e.shiftKey && matches[active]) choose(matches[active]);
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && matches[active])
+      choose(matches[active]);
     else return false;
     e.preventDefault();
     return true;
@@ -148,10 +215,7 @@
     aria-expanded={open}
     onclick={() => {
       if (open) close();
-      else {
-        button = true;
-        box?.focus();
-      }
+      else show();
     }}
   >
     <Icon name="at" size={15} />Bring in an agent
@@ -191,6 +255,9 @@
               <span class="min-w-0 flex-1 text-content-secondary">
                 <span class="block truncate">
                   <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
+                </span><span class="block truncate text-caption">
+                  {AI_NAME[agent.target.cli]} · {agent.target.model ?? 'Default model'} · {agent
+                    .target.mode}
                 </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
               </span>
               {#if active === i}<span class="text-accent-label">↵</span>{/if}
@@ -198,6 +265,13 @@
           {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
         {:else}<p class="p-3">Loading agents…</p>{/if}
       </div>
+      {#if library?.project && list.length}<button
+          type="button"
+          class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
+          onclick={() => void handoff()}
+        >
+          Hand off to separate worktrees…
+        </button>{/if}
       <a
         href={agentsLink(folder, 'workflows')}
         class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
@@ -209,10 +283,37 @@
     </div>
   {/if}
 </div>
-{#if !open && suggested.length}<button
+{#if tagged.length}
+  <div
+    class="flex flex-wrap items-center gap-1 text-small"
+    role="group"
+    aria-label="Answering this message"
+  >
+    {#each tagged as a (a.id)}
+      <button
+        type="button"
+        aria-label={'Remove ' + a.name}
+        class="flex items-center gap-1 rounded-full bg-accent-surface px-2 py-1 text-accent-label"
+        onclick={() => remove(a.id)}
+      >
+        <AgentFace agent={a} size={20} />@{a.name}
+        <Icon name="x" size={12} />
+      </button>
+    {/each}
+    <span class="basis-full text-caption text-content-muted">
+      Only this question goes to {tagged
+        .map((a) => a.name + ' (' + AI_NAME[a.target.cli] + ')')
+        .join(', ')}. Each can search this chat for up to three excerpts.
+    </span>
+  </div>
+{/if}
+{#if !open && !tagged.length && suggested.length}<button
     type="button"
     class="text-small font-medium text-accent-label"
-    onclick={() => (picked = suggested)}
+    onclick={() => {
+      planText = [answer, text].filter(Boolean).join('\n\n');
+      picked = suggested;
+    }}
   >
     Review handoff to {suggested.map((a) => a.name).join(' → ')}
   </button>{/if}
@@ -234,9 +335,7 @@
     {parent}
     {folder}
     selected={picked}
-    brief={[answer, text.slice(0, mention?.index ?? text.length).trim()]
-      .filter(Boolean)
-      .join('\n\n')}
+    brief={planText}
     {close}
     done={() => {
       close();

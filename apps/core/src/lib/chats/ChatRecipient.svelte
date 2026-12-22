@@ -78,7 +78,7 @@
           <p
             class="mt-1 border-t border-border-subtle px-2 pt-2 pb-1 text-caption text-content-secondary"
           >
-            Guests receive your message and up to four recent exchanges with them in this chat.
+            Guests receive your message and can search this chat for up to three short excerpts.
           </p>
         </Select.Viewport>
       </Select.Content>

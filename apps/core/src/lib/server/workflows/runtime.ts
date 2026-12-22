@@ -1,3 +1,4 @@
+import { waitingWave, collaborationPrompt } from './builds.ts';
 import { localPreviewUrl } from '../../chats/development.ts';
 import { HANDOFF_REQUEST } from '../../permits/types.ts';
 import { checkHandoff, handoffWorkspace } from './handoff.ts';
@@ -85,7 +86,7 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
   }
   const policy = task.workspace;
   const source = project.path;
-  async function reuse(owner: string) {
+  async function reuse(owner: string, sourceRun = run.id) {
     const owned = await db.query(
       'select id from chats where id=$1 and folder_id=$2 and archived_at is null and (id=$3 or context=$4)',
       [owner, run.folder_id, run.parent_chat_id, 'handoff:' + run.parent_chat_id]
@@ -95,7 +96,7 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
       sessionOf(owner)?.worktree ??
       (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(owner)));
     if (!tree || tree.source !== source || !linked(tree)) throw Error();
-    await verifyCheckout(run.id, owner, tree);
+    await verifyCheckout(sourceRun, owner, tree);
     const result = startSession(child, tree.folder, access, Date.now(), tree, false);
     if (!result.ok) throw Error();
     await mem.setSetting(treeKey(child), tree);
@@ -120,7 +121,28 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
         return reuse(sibling.child_chat_id);
     }
   }
-  if (policy.mode === 'shared_worktree') {
+  if (
+    policy.mode === 'shared_worktree' &&
+    policy.fromStageId === 'batch' &&
+    task.stage_id === 'parallel' &&
+    !run.workflow_id
+  ) {
+    // Only explicitly shared rows of this direct launch use the same isolated
+    // checkout. Never adopt a parent's folder or another batch's worktree.
+    const sibling = (
+      await db.query<{ child_chat_id: string; run_id: string }>(
+        `
+      select t.child_chat_id, t.run_id from workflow_tasks t join workflow_runs r on r.id=t.run_id
+      where r.batch_id=(select batch_id from workflow_runs where id=$1)
+        and r.parent_chat_id=$2 and r.folder_id=$3 and r.workflow_id is null and t.id<>$4
+        and t.stage_id='parallel' and t.workspace->>'mode'='shared_worktree'
+        and t.workspace->>'fromStageId'='batch' and t.workspace ? 'checkout'
+      order by t.started_at limit 1`,
+        [run.id, run.parent_chat_id, run.folder_id, task.id]
+      )
+    ).rows[0];
+    if (sibling) return reuse(sibling.child_chat_id, sibling.run_id);
+  } else if (policy.mode === 'shared_worktree') {
     const from = policy.fromStageId ?? run.stages[run.current_stage_index - 1]?.id;
     const previous = (
       await db.query<{ child_chat_id: string }>(
@@ -144,13 +166,38 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
     policy.mode === 'new_worktree' &&
     ['auto', 'approve', 'edits'].includes(task.target.mode ?? 'ask') &&
     !run.stages[run.current_stage_index].pull;
+  let required: string[] = [];
+  if ((run.stages[run.current_stage_index].slice?.wave ?? 1) > 1) {
+    const merges = await db.query<{ payload: import('./sources.ts').WaveMerge }>(
+      `select e.payload from workflow_runs r join workflow_runs prior
+       on prior.initiative_id=r.initiative_id and prior.build_wave<r.build_wave
+       join workflow_events e on e.run_id=prior.id and e.kind='wave_merge'
+       where r.id=$1 order by e.created_at desc`,
+      [run.id]
+    );
+    if (merges.rows.length) {
+      const { waveCommits } = await import('./sources.ts');
+      required = await waveCommits(
+        { folder: run.folder_id, project: defaults.project!, kind: 'pulls' },
+        merges.rows.map((row) => row.payload),
+        async () =>
+          !worker.controller?.signal.aborted &&
+          !!(
+            await db.query("select id from workflow_tasks where id=$1 and status='running'", [
+              task.id
+            ])
+          ).rows.length
+      );
+    }
+  }
   const result = await beginWork(
     child,
     project.path,
     mode,
     policy.targetRef,
     prepare ? 'links' : false,
-    worker.controller?.signal
+    worker.controller?.signal,
+    required
   );
   if (!result.ok) throw Error();
   return result.session;
@@ -393,7 +440,10 @@ async function execute(worker: Worker) {
         stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
     )
       throw Error();
-    reason = 'Check that the approved repository and worktree branch are available.';
+    reason =
+      (stage.slice?.wave ?? 1) > 1
+        ? 'Check GitHub access and make sure the project base includes the earlier wave’s changes.'
+        : 'Check that the approved repository and worktree branch are available.';
     if (workers.has(id)) throw Error();
     worker.controller = new AbortController();
     workers.set(id, worker);
@@ -528,7 +578,7 @@ async function execute(worker: Worker) {
     started = true;
     const prompt =
       (stage.interaction === 'collaborate'
-        ? 'Discuss the stage goal with me. Propose the spec with propose_stage_complete when ready. If the next step is a build and the work splits into independent deliverables, propose a builds array of self-contained briefs for user approval.'
+        ? collaborationPrompt(run.stages[run.current_stage_index + 1])
         : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. Use report_blocker for unanswered questions.') +
       ' Treat the handoff as context. Never publish, commit, push or merge. Ask before external actions.';
     const answer = await workflowUsage.run(usage, () =>
@@ -648,7 +698,7 @@ export async function drain() {
     const limit = (await mem.getSetting<number>('maxConcurrentWorkers')) ?? 3;
     const rows = await mem.db.query<Task & { folder_id: string }>(
       `select t.*,r.folder_id from workflow_tasks t join workflow_runs r on t.run_id=r.id
-       where t.status='queued' and r.status in ('running','aligning') order by t.created_at,t.id`
+       where t.status='queued' and r.status in ('running','aligning') and ${waitingWave} is null order by t.created_at,t.id`
     );
     for (const task of rows.rows) {
       if (active >= limit) {

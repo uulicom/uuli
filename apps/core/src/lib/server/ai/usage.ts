@@ -35,6 +35,7 @@ type UsageRow = {
   stage: string | null;
   task: string | null;
   agent: string | null;
+  face?: { id: string; name: string; icon: string; role: string; removed: boolean } | null;
   attempt: number | null;
   cached: number | null;
   written: number | null;
@@ -170,6 +171,7 @@ export function byWorkflow(rows: UsageRow[]) {
         return {
           name,
           key,
+          face: lines[0].face,
           tokens,
           rework,
           runs,
@@ -218,6 +220,7 @@ export async function tokenReport(period: Period, now = new Date()) {
     `select at, purpose, to_ai as provider, model, ok, tokens, input_tokens as input, output_tokens as output
        ,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
         e.cache_read_tokens as cached,e.cache_write_tokens as written,
+        case when a.id is not null then jsonb_build_object('id',a.id,'name',a.name,'icon',a.icon,'role',coalesce(nullif(a.summary,''),a.role),'removed',a.deleted_at is not null) end as face,
         coalesce(w.name,e.workflow_id) as workflow,coalesce(a.name,case e.agent_id when 'builtin-pm' then 'Product Manager' when 'builtin-architect' then 'Architect' when 'builtin-builder' then 'Builder' when 'builtin-reviewer' then 'Reviewer' else e.agent_id end) as agent,
         coalesce((select s->>'name' from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1),e.stage_id) as stage
        from egress e left join agents a on a.id=e.agent_id left join workflows w on w.id=e.workflow_id

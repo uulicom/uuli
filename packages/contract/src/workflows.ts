@@ -77,6 +77,16 @@ export interface RunSourceRef {
   url?: string;
 }
 
+export interface BuildSlice {
+  id: string;
+  title: string;
+  brief: string;
+  agentId?: string;
+  scopePaths?: string[];
+  acceptanceCriteria?: string[];
+  wave?: number;
+}
+
 export interface StageArtifact {
   stageId: string;
   name: string;

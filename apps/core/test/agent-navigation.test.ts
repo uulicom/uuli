@@ -67,4 +67,12 @@ test('sidebar avatars follow saved identities and guests, respecting private cha
   );
   assert.deepEqual(chatFaces({ ...row, private: true }, byId), []);
   assert.deepEqual(chatFaces({ ...row, context: null }, byId), []);
+  assert.deepEqual(
+    chatFaces({ ...chat, context: 'handoff:parent', agentId: 'local' }, byId).map((a) => a.name),
+    ['Rin']
+  );
+  assert.deepEqual(
+    chatFaces({ ...chat, context: 'handoff:parent', agentId: 'local', private: true }, byId),
+    []
+  );
 });

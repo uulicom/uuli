@@ -16,6 +16,8 @@
   import { agentsLink, type TeamLibrary } from './team.ts';
   import {
     activityGroups,
+    ticketLabel,
+    initiatives,
     needsChat,
     ticketState,
     statusLabel,
@@ -25,6 +27,9 @@
   } from './workflow-activity.ts';
   import TeamActivity from './TeamActivity.svelte';
   import TeamRun from './TeamRun.svelte';
+  import BuildPlan from './BuildPlan.svelte';
+  import { normalizeSlices, planIssue, sliceText } from './build-plan.ts';
+  import type { BuildSlice } from '@uuli/contract';
 
   let {
     folder = '',
@@ -59,13 +64,15 @@
     busy = true;
     mergeAttempt = true;
     try {
-      await send('/api/agents', 'POST', {
+      const result = await send<{ finished?: boolean }>('/api/agents', 'POST', {
         action: 'merge',
+        finishWave: selected.hasDependents,
         version: selected.version,
         task: selected.task,
         pull: details.pull
       });
-      issue = 'Approval recorded. Check the PR status in the worker chat.';
+      if (result.finished) dialog?.close();
+      else issue = 'Approval recorded. Check the PR status in the worker chat.';
     } catch {
       issue = 'Merge unconfirmed. Check the PR before taking another action.';
     } finally {
@@ -95,20 +102,18 @@
       busy = false;
     }
   }
-  let split = $state(false);
-  let buildText = $state('');
-  const briefs = $derived(
-    buildText
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
+  let slices = $state<(BuildSlice & { included: boolean })[]>([]);
+  const split = $derived(slices.length > 0);
+  const builds = $derived(slices.filter((s) => s.included).map(({ included, ...slice }) => slice));
   const invalidSplit = $derived(
-    split &&
-      (briefs.length < 2 ||
-        briefs.length > 16 ||
-        briefs.some((s) => s.length > 500) ||
-        new Set(briefs).size !== briefs.length)
+    !split
+      ? ''
+      : planIssue(builds) ||
+          (builds.some(
+            (b) => b.agentId && !details?.buildPlan?.options.some((o) => o.value === b.agentId)
+          )
+            ? 'Choose an available builder for each slice.'
+            : '')
   );
   let switchProfile = $state('');
   let details = $state<Details>();
@@ -159,8 +164,7 @@
     saved = false;
     saveName = '';
     selected = t;
-    split = false;
-    buildText = '';
+    slices = [];
     content = '';
     issue = '';
     patch = '';
@@ -174,12 +178,12 @@
       if (token !== request) return;
       if (data.version !== t.version) throw Error();
       details = data;
-      buildText =
-        data.events
-          .filter((e) => e.kind === 'proposal')
-          .at(-1)
-          ?.payload.builds?.join('\n') ?? '';
-      if (t.runstate === 'waiting_alignment') content = data.receipt?.summary ?? '';
+      if (t.runstate === 'waiting_alignment') {
+        content = data.receipt?.summary ?? '';
+        const builds = data.events.filter((e) => e.kind === 'proposal').at(-1)?.payload.builds;
+        if (data.buildPlan && builds)
+          slices = normalizeSlices(builds).map((b) => ({ ...b, included: true }));
+      }
       if (section) {
         await tick();
         if (token !== request) return;
@@ -219,13 +223,8 @@
         id: selected.id,
         version: selected.version,
         decision,
-        builds:
-          decision === 'align' && split
-            ? buildText
-                .split(/\r?\n/)
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
+        builds: decision === 'align' ? builds : [],
+        buildRevision: details?.buildPlan?.revision,
         content:
           decision === 'changes'
             ? changes
@@ -333,6 +332,9 @@
   const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
+  const queuedCount = $derived(
+    runs.filter((t) => lane(t) === 'Running' && t.status === 'queued').length
+  );
   const shown = $derived(runs.filter((t) => filter === 'All' || lane(t) === filter));
   $effect(() => {
     const path = '/api/agents?' + new URLSearchParams({ folder, ...(parent ? { parent } : {}) });
@@ -388,6 +390,22 @@
   </ol>
 {/snippet}
 
+{#snippet pipeline(rows: Ticket[])}
+  <div class="board grid gap-4">
+    {#each columns as track (track)}
+      {@const group = rows.filter((t) => column(t) === track)}
+      {#if group.length}
+        <div class="grid min-w-0 content-start gap-3">
+          <h2 class="font-display text-heading">
+            {track} <span class="text-accent-label">{group.length}</span>
+          </h2>
+          {#each group as t (t.task)}{@render ticket(t)}{/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
 {#snippet ticket(t: Ticket)}
   {@const reviewing = needsReview(t)}
   {@const seconds = Math.max(
@@ -421,7 +439,7 @@
         : [t.cli, t.model, t.effort]
       )
         .filter(Boolean)
-        .join(' · ')} · {reviewing ? 'Needs me' : statusLabel(ticketState(t))}
+        .join(' · ')} · {reviewing ? 'Needs me' : ticketLabel(t)}
       {#if t.branch && !parent}<span class="copyable wrap-anywhere"> · {t.branch}</span>{/if}
     </p>
     {#if t.status === 'paused_quota' && t.reset}<p>
@@ -475,7 +493,7 @@
       <span class="tabular-nums">
         {Number(t.tokens).toLocaleString()} tokens · {Math.floor(seconds / 60)}m {seconds % 60}s
       </span>
-      {#if !pending.has(t.child) && (t.runstate !== 'running' || t.status !== 'running')}<a
+      {#if t.child !== t.parent && !pending.has(t.child) && (t.runstate !== 'running' || t.status !== 'running')}<a
           class="text-content-link"
           href={'/chats/' + t.child}
         >
@@ -548,8 +566,9 @@
       {#if parent}<a href={activity} class="text-content-link">Activity</a> ·
       {/if}{runs.length}
       {runs.length === 1 ? 'run' : 'runs'} · {waiting} awaiting input · {runs.filter(
-        (t) => lane(t) === 'Running'
-      ).length} running · {runs.filter((t) => lane(t) === 'Ready').length} ready
+        (t) => lane(t) === 'Running' && t.status !== 'queued'
+      ).length} running{#if queuedCount}
+        · {queuedCount} queued{/if} · {runs.filter((t) => lane(t) === 'Ready').length} ready
     </p>
     {#if !parent}
       <div class="filters flex flex-wrap justify-between gap-3">
@@ -566,19 +585,19 @@
       </p>{:else if parent || view === 'Flow'}
       {#each shown as t (t.task)}{@render ticket(t)}{/each}
     {:else}
-      <div class="board grid gap-4">
-        {#each columns as track (track)}
-          {@const group = shown.filter((t) => column(t) === track)}
-          {#if group.length}
-            <div class="grid min-w-0 content-start gap-3">
-              <h2 class="font-display text-heading">
-                {track} <span class="text-accent-label">{group.length}</span>
-              </h2>
-              {#each group as t (t.task)}{@render ticket(t)}{/each}
-            </div>
-          {/if}
-        {/each}
-      </div>
+      {#each initiatives(shown) as group (group.id)}
+        {#if group.id}
+          <details open class="grid min-w-0 gap-3 border-t border-border-subtle py-3">
+            <summary class="cursor-pointer text-small text-content-secondary">
+              <strong class="text-body text-content-primary">{group.title}</strong> · {group.summary}
+              · {group.tokens.toLocaleString()} tokens
+            </summary>
+            {@render pipeline(group.branches)}
+          </details>
+        {:else}
+          {@render pipeline(group.branches)}
+        {/if}
+      {/each}
     {/if}
   </section>
 {:else if !parent && !fault}
@@ -604,7 +623,7 @@
           {selected.stage} · {statusLabel(s)}
         </p>
         <h2
-          class="font-display text-heading font-semibold line-clamp-2"
+          class="font-display text-heading font-semibold line-clamp-2 focus-visible:outline-transparent"
           tabindex="-1"
           id={titleId}
           bind:this={focusTitle}
@@ -620,6 +639,9 @@
         <details class="text-small">
           <summary class="cursor-pointer">Ticket and stage goal</summary>
           <p class="whitespace-pre-wrap copyable">{selected.title} · {selected.goal}</p>
+          {#if details?.slice}
+            <p class="mt-2 whitespace-pre-wrap copyable">{sliceText(details.slice)}</p>
+          {/if}
         </details>
         {#if staleReview}
           <p>Results are out of date.</p>
@@ -643,24 +665,21 @@
               </label>
             {/if}
             <label class="grid gap-2">
-              Edit spec
-              <textarea class="field p-3 copyable" rows="8" bind:value={content}></textarea>
+              Requirements spec
+              <textarea
+                class="field p-3 copyable"
+                rows={split ? Math.min(8, Math.max(3, Math.ceil(content.length / 60))) : 8}
+                maxlength="40000"
+                bind:value={content}></textarea>
             </label>
-            {#if !refining && details.stages[selected.idx]?.gate === 'auto' && details.stages[selected.idx + 1]?.role === 'build' && details.stages[selected.idx + 1]?.workspace.mode === 'new_worktree'}
-              <label class="flex gap-2">
-                <input type="checkbox" bind:checked={split} /> Split into independent builds {buildText
-                  ? '(suggested tasks available)'
-                  : ''}
-              </label>
-              {#if invalidSplit}<p role="alert">
-                  Enter 2 to 16 unique tasks, up to 500 characters each.
-                </p>{/if}
-              {#if split}
-                <label class="grid gap-2">
-                  Review 2 to 16 tasks, one per line. Each gets a worktree, review and sign-off.
-                  <textarea class="field p-3" rows="5" bind:value={buildText}></textarea>
-                </label>
-              {/if}
+            {#if !refining && details.buildPlan}
+              <BuildPlan
+                plan={details.buildPlan}
+                bind:slices
+                bind:content
+                issue={invalidSplit}
+                portal={dialog}
+              />
             {/if}
           {:else}
             <p class="copyable whitespace-pre-wrap wrap-anywhere">
@@ -785,6 +804,8 @@
                 <p>
                   Finishing the run leaves the PR open. This action requests a merge of #{pull.number}
                   into {pull.base}.
+                  {#if selected.hasDependents}A confirmed merge finishes this branch. Later waves
+                    will fetch this exact merge from GitHub into new worktrees.{/if}
                 </p>
                 <Button variant="secondary" {busy} disabled={mergeAttempt} onclick={merge}>
                   Approve & Merge PR
@@ -902,10 +923,10 @@
             {:else}
               <Button
                 {busy}
-                disabled={!content.trim() || invalidSplit}
+                disabled={!content.trim() || !!invalidSplit}
                 onclick={() => decide('align')}
               >
-                {split ? 'Approve ' + briefs.length + ' builds' : 'Approve spec'}
+                {split ? 'We’re aligned, launch ' + builds.length + ' builders' : 'Approve spec'}
               </Button>
               <Button
                 variant="secondary"

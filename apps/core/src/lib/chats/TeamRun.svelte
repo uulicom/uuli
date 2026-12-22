@@ -14,6 +14,7 @@
     actionLabel,
     needsChat,
     statusLabel,
+    ticketLabel,
     ticketState,
     workerFace,
     type Review,
@@ -53,9 +54,9 @@
   const finalGate = $derived(
     ticket.runstate === 'waiting_gate' && ticket.idx === ticket.chain.length - 1
   );
-  const agents = $derived(library?.agents ?? []);
+  const agents = $derived([...(library?.agents ?? []), ...(library?.removed ?? [])]);
   const current = $derived(workerFace(agents, ticket.agent, ticket.specialist));
-  const headline = $derived(inChat ? 'Needs your input' : statusLabel(status));
+  const headline = $derived(inChat ? 'Needs your input' : ticketLabel(ticket));
   // Fetch receipts on a transition, not on every clock tick or token update.
   const revision = $derived(
     JSON.stringify([ticket.version, ticket.task, peers.map((t) => [t.child, t.status, t.private])])
@@ -171,7 +172,10 @@
     <span class="flex -space-x-2">
       {#each stages.slice(0, 3) as stage}<AgentFace agent={stage.agent} size={28} />{/each}
     </span>
-    <span class="truncate font-semibold">{current.name} · {headline}</span>
+    <span class="truncate font-semibold">
+      {current.name}{#if library?.removed?.some((a) => a.id === current.id)}
+        <span class="text-small font-normal text-content-secondary">Removed</span>{/if} · {headline}
+    </span>
     <span class="ms-auto shrink-0 text-content-secondary text-small">
       Step {ticket.idx + 1} of {ticket.chain.length}
     </span>
@@ -230,6 +234,11 @@
               <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap pt-1">
                   <h3 class="text-reading font-semibold">{agent.name}</h3>
+                  {#if library?.removed?.some((a) => a.id === step.agent)}<span
+                      class="text-small text-content-secondary"
+                    >
+                      Removed
+                    </span>{/if}
                   <span class="text-small text-content-secondary truncate">
                     {'role' in agent ? roleLabel(agent) : stage?.name}{step.attempt > 1
                       ? ' · Pass ' + step.attempt

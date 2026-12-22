@@ -70,7 +70,9 @@
    */
   let { hereMark }: { hereMark: Snippet } = $props();
 
-  const hasAgents = $derived(chats.list.some((c) => !c.private && c.context?.startsWith('agent:')));
+  const hasAgents = $derived(
+    chats.list.some((c) => !c.private && (c.agentId || c.context?.startsWith('agent:')))
+  );
   let faces = $state.raw(new Map<string, SidebarFace>());
   $effect(() => {
     if (!hasAgents) return;

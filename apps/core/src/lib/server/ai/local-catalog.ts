@@ -1,3 +1,4 @@
+import { sessionOf } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 
 type Tool = { name: string; description?: string; inputSchema: Record<string, unknown> };
@@ -5,6 +6,7 @@ type Block = { type: string; text?: string; mimeType?: string; data?: string };
 type Reply = { tools?: Tool[]; isError?: boolean; content?: Block[] };
 
 // The compact view narrows the same authenticated tools and never grants permission.
+const handoffTools = new Set(['handoff_work', 'handoff_status']);
 const workerTools = new Set([
   'propose_stage_complete',
   'report_handoff',
@@ -23,7 +25,7 @@ const codingDescriptions: Record<string, string> = {
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {
-  if (workerTools.has(tool.name)) return [tool];
+  if (workerTools.has(tool.name) || handoffTools.has(tool.name)) return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
   const inputSchema = JSON.parse(
     JSON.stringify(tool.inputSchema, (key, value) =>
@@ -73,6 +75,12 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
   const ready = new Set([...workerTools, 'search_memory', 'read_file', 'write_file']);
+  if (
+    turn.write?.session ||
+    turn.native?.trusted ||
+    (turn.mode === 'plan' && turn.chat && sessionOf(turn.chat))
+  )
+    for (const name of handoffTools) ready.add(name);
   if (turn.write?.session?.worktree) {
     ready.add('folder_settings');
     ready.add('dev_server');

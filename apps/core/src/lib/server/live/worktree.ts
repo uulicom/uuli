@@ -488,12 +488,34 @@ export async function prepareTree(
   return !!(result.ledgerId && result.out.ok && (await same()));
 }
 
+// Never merge branches here. The selected base or one exact approved merge
+// must contain every predecessor, including the user's current local base.
+export async function waveBase(
+  original: string,
+  required: string[],
+  contains: (tip: string, ancestor: string) => Promise<boolean>
+) {
+  if (!required.length) return original;
+  if (required.some((s) => !/^[a-f0-9]{40}$/.test(s))) return;
+  const tips = [...new Set([original, ...required])];
+  for (const tip of tips) {
+    let approved = true;
+    for (const ancestor of tips) {
+      if (tip === ancestor || (await contains(tip, ancestor))) continue;
+      approved = false;
+      break;
+    }
+    if (approved) return tip;
+  }
+}
+
 async function create(
   chat: string,
   source: string,
   base: 'main' | 'local' | 'head' | 'branch',
   access: AccessChoice,
-  selection?: string
+  selection?: string,
+  required: string[] = []
 ) {
   const root = location();
   const common = commonDir(source);
@@ -530,13 +552,25 @@ async function create(
       : base === 'local'
         ? 'refs/heads/main'
         : 'HEAD';
-  const sha = await git(tree, source, ['rev-parse', '--verify', '-q', ref + '^{commit}']);
-  if ((selected && sha !== selected.sha) || !sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
+  const original = await git(tree, source, ['rev-parse', '--verify', '-q', ref + '^{commit}']);
+  if (
+    (selected && original !== selected.sha) ||
+    !original ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(original)
+  )
     return failure(
       base === 'main'
         ? 'No local origin/main commit is available. Choose the current commit or fetch main first.'
         : 'Uuli needs a local Git commit to start an isolated worktree.'
     );
+  const sha = await waveBase(
+    original,
+    required,
+    async (tip, ancestor) =>
+      (await git(tree, source, ['merge-base', '--is-ancestor', ancestor, tip], 'inspect')) !== null
+  );
+  if (!sha)
+    return failure('Update the project base to include every earlier merge before resuming.');
   const step = recordStart({
     chat,
     kind: 'worktree',
@@ -965,7 +999,8 @@ export async function beginWork(
   mode: StartMode,
   expectedBranch?: string,
   setup: boolean | 'links' = true,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  required: string[] = []
 ) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');
@@ -994,7 +1029,7 @@ export async function beginWork(
         return failure(missing);
       tree = saved;
     } else {
-      const made = await create(chat, a.path, mode, access, expectedBranch);
+      const made = await create(chat, a.path, mode, access, expectedBranch, required);
       if (!made.ok) return made;
       tree = made.tree;
       const previous = await chatCheckouts([chat]);

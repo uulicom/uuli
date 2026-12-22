@@ -159,7 +159,8 @@ export async function stopWatch(chat: string, number: number, sha: string, expec
   return true;
 }
 async function afterMerge(chat: string, job: Job, sha?: string) {
-  if (job.step !== 'ci') return change(chat, job, 'merged');
+  if (job.step !== 'ci')
+    return change(chat, job, 'merged', sha && /^[a-f0-9]{40}$/.test(sha) ? { mergeSha: sha } : {});
   if (!sha || !/^[a-f0-9]{40}$/.test(sha)) return change(chat, job, 'ciUnknown');
   return change(chat, job, 'monitoring', { mergeSha: sha, mergedAt: Date.now() });
 }

@@ -6,6 +6,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     agentsLink,
+    missingAgents,
     participants,
     roleLabel,
     starterIds,
@@ -14,6 +15,9 @@
   } from './team.ts';
   import AgentFace from './AgentFace.svelte';
   import AgentMessage from './AgentMessage.svelte';
+  import RemoveAgent from './RemoveAgent.svelte';
+  import { send } from '#lib/api.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import AgentEditor from './AgentEditor.svelte';
 
   let {
@@ -23,6 +27,25 @@
     refresh
   }: { library: TeamLibrary; folder: string; initial?: string; refresh: () => Promise<void> } =
     $props();
+  let removing = $state<AgentDefinition>();
+  let restoring = $state(false);
+  async function changed() {
+    window.dispatchEvent(new Event('uuli:agents-changed'));
+    await refresh();
+  }
+  async function restore() {
+    restoring = true;
+    try {
+      await send('/api/agents', 'POST', { action: 'restore-starters' });
+      search = '';
+      await changed();
+      toast('Restored starter agents.');
+    } catch {
+      toast('Couldn’t restore starter agents.');
+    } finally {
+      restoring = false;
+    }
+  }
   let editing = $state<{ agent?: AgentDefinition; copy: boolean }>();
   let picked = $state(untrack(() => initial ?? ''));
   let composer = $state<HTMLDivElement>();
@@ -76,6 +99,13 @@
       <Icon name="plus" />New agent
     </Button>
   </div>
+  {#if library.removed?.some((a) => a.builtin)}
+    <div class="mb-4 flex justify-end">
+      <Button variant="quiet" size="sm" busy={restoring} onclick={restore}>
+        Restore starter agents
+      </Button>
+    </div>
+  {/if}
   {#if !library.profiles.length}
     <p>
       Connect <a class="text-accent-label underline" href="/settings#profiles">an AI profile</a> to get
@@ -144,11 +174,19 @@
                 >
                   {agent.builtin ? 'Customize a copy' : 'Duplicate agent'}
                 </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  class="rounded-8 px-3 py-2 text-status-danger-label data-highlighted:bg-surface-inset"
+                  onSelect={() => (removing = agent)}
+                >
+                  Remove agent
+                </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </div>
-      {:else}<p class="text-content-secondary">No matching agents.</p>{/each}
+      {:else}<p class="text-content-secondary">
+          {all.length ? 'No matching agents.' : 'Create an agent or restore the starters to begin.'}
+        </p>{/each}
     </div>
     {#if selected}
       <div bind:this={composer} class="scroll-mb-5">
@@ -174,9 +212,10 @@
       >
         {#each starters as flow}
           {@const review = flow.slug === 'pr-review'}
+          {@const missing = flow.stages.some((s) => missingAgents(s, all).length)}
           <a
             class="flex items-center gap-4 rounded-14 border border-border-subtle p-4 hover:border-accent-line hover:bg-surface-card-hover"
-            href={agentsLink(folder, 'workflows', flow.id)}
+            href={agentsLink(folder, 'workflows', missing ? undefined : flow.id)}
           >
             <span class="flex -space-x-2">
               {#each participants(flow, all) as agent}<span
@@ -190,7 +229,11 @@
                 {review ? 'Review a change' : flow.name}
               </h3>
               <p class="mt-0.5 text-small text-content-secondary">
-                {review ? 'Get a second opinion' : 'Define the feature, then build it'}
+                {#if missing}<span class="text-status-caution-label">
+                    Needs an agent
+                  </span>{:else}{review
+                    ? 'Get a second opinion'
+                    : 'Define the feature, then build it'}{/if}
               </p>
             </div>
             <Icon name="chevron-right" size={16} />
@@ -200,6 +243,12 @@
     </div>
   {/if}
 </div>
+{#if removing}<RemoveAgent
+    agent={removing}
+    agents={library.agents}
+    close={() => (removing = undefined)}
+    {changed}
+  />{/if}
 {#if editing}<AgentEditor
     agent={editing.agent}
     copy={editing.copy}

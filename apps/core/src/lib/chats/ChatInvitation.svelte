@@ -50,7 +50,7 @@
   </div>
   <label class="block">
     <span class="mb-1.5 block text-small font-medium text-content-secondary wrap-anywhere">
-      Only this message goes to {to.name}
+      Question for {to.name}
     </span>
     <textarea
       class="field w-full resize-y px-3 py-2 text-body text-content-primary"
@@ -70,7 +70,8 @@
       What’s shared
     </summary>
     <p class="mt-1.5 wrap-anywhere">
-      {AI_NAME[to.target.cli]} receives the message above. The rest of this chat stays here.
+      {AI_NAME[to.target.cli]} receives your question. If needed, {to.name} can search this chat once
+      for up to three short excerpts.
       {from.name} can see {to.name}’s reply on the next turn. The invitation grants no access to
       tools or files.
     </p>

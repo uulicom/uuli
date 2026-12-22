@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { DropdownMenu } from 'bits-ui';
   import { get } from '#lib/api.ts';
+  import ParallelChats from '#lib/chats/ParallelChats.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import type { ChatFolder } from '#lib/chats/folders.svelte.ts';
   import type { ChatChoice } from '#lib/chats/models.ts';
@@ -24,6 +25,7 @@
   } = $props();
   let open = $state(false);
   let library = $state.raw<TeamLibrary>();
+  let launching = $state.raw<TeamLibrary>();
   let failed = $state(false);
   const keys = $derived(platform.shortcut);
   const agents = $derived(library ? chatStarters(library.agents, chats.list, folder?.id) : []);
@@ -77,6 +79,11 @@
             {keys.label('N')}
           </span>{/if}
       </DropdownMenu.Item>
+      {#if folder && library?.project && library.agents.length}
+        <DropdownMenu.Item class={item} onSelect={() => (launching = library)}>
+          <Icon name="layers" size={19} />Start parallel chats…
+        </DropdownMenu.Item>
+      {/if}
       <DropdownMenu.Separator class="mx-1 my-1.5 border-t border-border-subtle" />
       <DropdownMenu.Group>
         <DropdownMenu.GroupHeading class="px-2.5 py-1 text-caption font-medium text-content-muted">
@@ -123,3 +130,7 @@
     </DropdownMenu.Content>
   </DropdownMenu.Portal>
 </DropdownMenu.Root>
+
+{#if launching && folder}
+  <ParallelChats folder={folder.id} library={launching} close={() => (launching = undefined)} />
+{/if}

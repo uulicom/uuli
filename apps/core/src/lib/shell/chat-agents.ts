@@ -7,8 +7,9 @@ export type SidebarFace = Pick<AgentDefinition, 'id' | 'name' | 'icon'> & {
 };
 
 export function chatFaces(row: ChatRow, faces: ReadonlyMap<string, SidebarFace>) {
-  if (row.private || !row.context?.startsWith('agent:')) return [];
-  const ids = new Set([row.context.slice(6), ...(row.guestIds ?? [])]);
+  const host = row.context?.startsWith('agent:') ? row.context.slice(6) : row.agentId;
+  if (row.private || !host) return [];
+  const ids = new Set([host, ...(row.guestIds ?? [])]);
   return [...ids].flatMap((id) => {
     const face = faces.get(id);
     return face && (!face.folderId || face.folderId === row.folder_id) ? [face] : [];

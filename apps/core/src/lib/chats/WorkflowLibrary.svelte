@@ -8,7 +8,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { agentsLink, type TeamLibrary } from './team.ts';
+  import { agentsLink, missingAgents, type TeamLibrary } from './team.ts';
   import { folders } from './folders.svelte.ts';
   import AgentFace from './AgentFace.svelte';
   import WorkflowEditor from './WorkflowEditor.svelte';
@@ -98,8 +98,10 @@
 
 {#if editing}
   <WorkflowEditor
-    {folder}
-    agents={library.agents}
+    folder={updating ? (template?.folderId ?? '') : folder}
+    agents={updating && !template?.folderId
+      ? library.agents.filter((a) => !a.folderId)
+      : library.agents}
     {template}
     {updating}
     {draft}
@@ -123,11 +125,12 @@
         <Icon name="plus" size={16} /> New workflow
       </Button>
     </div>
-    {#if library.agents.length}
+    {#if library.workflows.length || library.agents.length}
       <div
         class="divide-y divide-border-subtle rounded-16 border border-border-subtle bg-surface-card"
       >
         {#each library.workflows as flow (flow.id)}
+          {@const missing = flow.stages.some((s) => missingAgents(s, library.agents).length)}
           <article class="flex flex-wrap items-center gap-4 p-5">
             <div class="min-w-0 flex-[1_1_20rem] wrap-anywhere">
               <h2 class="font-display text-heading font-semibold" title={'/' + flow.slug}>
@@ -140,9 +143,10 @@
               </p>
               <div class="mt-3 flex flex-wrap items-center gap-2 text-small font-medium">
                 {#each flow.stages as step, i}
-                  {@const ids = step.targetOverride
-                    ? [undefined]
-                    : (step.agentIds ?? [step.agentId])}
+                  {@const ids =
+                    step.targetOverride && !missingAgents(step, library.agents).length
+                      ? [undefined]
+                      : (step.agentIds ?? [step.agentId])}
                   {#each ids as id, j}
                     {@const agent = library.agents.find((a) => a.id === id)}
                     <span class="inline-flex min-w-0 items-center gap-1.5" title={step.name}>
@@ -151,7 +155,12 @@
                           size={15}
                           class="shrink-0 text-content-muted"
                         />{/if}
-                      {#if step.targetOverride}{step.targetOverride.cli}
+                      {#if id && !agent}<span
+                          class="rounded-full bg-status-caution-surface text-status-caution-label px-2 py-1 text-caption"
+                        >
+                          {step.name} · Needs an agent
+                        </span>
+                      {:else if step.targetOverride}{step.targetOverride.cli}
                       {:else if agent}<AgentFace {agent} size={25} /><span class="truncate">
                           {agent.name}
                         </span>
@@ -162,9 +171,19 @@
               </div>
             </div>
             <div class="flex items-center gap-2">
-              <Button variant="secondary" onclick={() => (launching = flow.id)}>
-                Use workflow <Icon name="arrow-right" size={15} />
-              </Button>
+              {#if missing}
+                <Button
+                  variant="secondary"
+                  disabled={!library.agents.length}
+                  onclick={() => edit(flow, true)}
+                >
+                  Assign agent
+                </Button>
+              {:else}
+                <Button variant="secondary" onclick={() => (launching = flow.id)}>
+                  Use workflow <Icon name="arrow-right" size={15} />
+                </Button>
+              {/if}
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger
                   aria-label={'Options for ' + flow.name}

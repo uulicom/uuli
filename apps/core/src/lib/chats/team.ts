@@ -6,6 +6,8 @@ import { reviewedMode } from './workflow-ui.ts';
 export type TeamLibrary = {
   teamRevision?: string;
   agents: AgentDefinition[];
+  /** Historical attribution only. Never offered as a selection. */
+  removed?: AgentDefinition[];
   profiles: ChatProfile[];
   workflows: (WorkflowDefinition & { revision?: string })[];
   maxWorkers: number;
@@ -58,6 +60,13 @@ export function agentsLink(folder: string, tab = 'team', workflow?: string) {
   if (tab !== 'team') query.set('tab', tab);
   if (workflow !== undefined) query.set('workflow', workflow);
   return '/agents' + (query.size ? '?' + query : '');
+}
+export function missingAgents(
+  stage: WorkflowDefinition['stages'][number],
+  agents: AgentDefinition[]
+) {
+  const ids = stage.agentIds ?? (stage.agentId ? [stage.agentId] : []);
+  return ids.filter((id) => !agents.some((a) => a.id === id));
 }
 export function participants(w: Pick<WorkflowDefinition, 'stages'>, agents: AgentDefinition[]) {
   const ids = new Set(w.stages.flatMap((s) => s.agentIds ?? (s.agentId ? [s.agentId] : [])));

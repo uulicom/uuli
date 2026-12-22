@@ -708,6 +708,8 @@ create table if not exists agents (
   instructions text not null default '', target jsonb not null
 );
 alter table agents add column if not exists personality text not null default '';
+alter table agents add column if not exists deleted_at timestamptz;
+alter table agents add column if not exists retirement jsonb;
 create table if not exists workflows (
   id text primary key, name text not null, slug text not null,
   scope text not null, folder_id text, builtin boolean not null default false,
@@ -725,6 +727,11 @@ create table if not exists workflow_runs (
   stages jsonb not null, artifacts jsonb not null default '{}', soft_token_alert bigint,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
+alter table workflow_runs add column if not exists initiative_id text;
+alter table workflow_runs add column if not exists initiative_title text;
+alter table workflow_runs add column if not exists build_wave integer;
+create index if not exists workflow_waves on workflow_runs(initiative_id, build_wave)
+  where initiative_id is not null;
 create index if not exists workflow_parent on workflow_runs(parent_chat_id);
 create table if not exists workflow_tasks (
   id text primary key, run_id text not null references workflow_runs(id) on delete cascade,

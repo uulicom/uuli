@@ -199,7 +199,8 @@ export function compile(
       !ids.length ||
       new Set(ids).size !== ids.length ||
       seen.has(s.id) ||
-      (ids.length > 1 && (s.role !== 'review' || s.interaction === 'collaborate')) ||
+      (ids.length > 1 &&
+        (!['review', 'build'].includes(s.role) || s.interaction === 'collaborate')) ||
       (s.loop && !seen.has(s.loop.backToStageId)) ||
       (s.workspace.fromStageId && !seen.has(s.workspace.fromStageId))
     )
@@ -214,6 +215,7 @@ export function compile(
       ...s,
       workers: ids.map((id) => {
         const agent = agents.find((a) => a.id === id);
+        if (!agent && (s.agentId || s.agentIds)) error(409, 'Choose an available agent.');
         const inline = s.targetOverride;
         if (inline?.profileId && inline.cli && inline.mode) {
           if (
