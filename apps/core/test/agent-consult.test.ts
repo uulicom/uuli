@@ -96,7 +96,7 @@ test('one-off joins are attributed and scoped to the brief; followups stay with 
     'builtin-architect'
   ]);
   await assert.rejects(post(invite), { status: 409 });
-  await post({ ...invite, action: 'message', after: message.id, brief: 'Why?' });
+  await post({ ...invite, action: 'message', recent: false, after: message.id, brief: 'Why?' });
   assert.doesNotMatch(fake.runs.at(-1)!.input, /Start with approval requests/);
   assert.doesNotMatch(fake.runs.at(-1)!.input, /never share this history/);
   await suggest('ask-once', 'architect');
@@ -112,6 +112,10 @@ test('remembered approval is scoped by pair, chat and current configuration and 
   await suggest('allow', 'architect');
   assert.equal(fake.runs.length, count + 2);
   assert.equal((await last()).trail?.guest?.automatic, true);
+  assert.doesNotMatch(
+    fake.runs.at(-1)!.input,
+    /never share this history|Start with approval requests/
+  );
   await post({ action: 'revoke', to: invite.to });
   await suggest('again', 'architect');
   assert.equal(fake.runs.length, count + 2);
@@ -133,6 +137,7 @@ test('mentions request only matching excerpts from the current chat and post eac
   try {
     const request = {
       action: 'mention',
+      recent: false,
       after: 'opal',
       folder: '',
       revision,
@@ -181,7 +186,7 @@ test('inline addressing matches a whole name, slug or role, anywhere in a draft'
 });
 
 test(
-  'one bounded round, visible question and replies in completion order',
+  'one bounded round by default, visible question and replies in completion order',
   { timeout: 12000 },
   async () => {
     await mem.db.exec(`insert into chats(id,title) values('park','Park');
@@ -206,7 +211,7 @@ test(
           folder: '',
           revision,
           brief: 'What color?',
-          recent: true,
+
           recipients: ['builtin-reviewer', 'builtin-architect']
         },
         new AbortController().signal,
@@ -287,6 +292,7 @@ test('stream acknowledges the message and identifies the finished guest without 
         after,
         revision,
         recipients: ['builtin-architect'],
+        recent: false,
         brief: 'What next?'
       })
     })

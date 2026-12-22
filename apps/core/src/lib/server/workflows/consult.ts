@@ -287,7 +287,7 @@ export async function consult(
       .map((r) => (r.role === 'you' ? 'User' : 'Assistant') + ' excerpt: ' + r.excerpt);
   }
   let context = '';
-  if (direct && input.recent && input.after) {
+  if (direct && input.recent !== false && input.after) {
     const summary = (
       await db.query<{ summary: string }>(
         `select left(trail->'compaction'->>'text',2000) as summary from chat_messages where chat_id=$1 and not failed and trail->'compaction'->>'text' is not null order by created_at desc limit 1`,

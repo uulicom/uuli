@@ -381,19 +381,6 @@
     return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
   }
   const addressed = $derived(invite?.addresses().agents ?? []);
-  const audience = $derived(
-    JSON.stringify([
-      id,
-      discussion.folder,
-      discussion.library?.teamRevision,
-      guest?.id,
-      addressed.map((a) => a.id)
-    ])
-  );
-  let sharingWith = $state('');
-  $effect(() => {
-    if (sharingWith !== audience) sharingWith = '';
-  });
   async function approveGuest(always: boolean, brief: string) {
     const current = room;
     const proposal = invitation;
@@ -816,7 +803,6 @@
           toast('Shorten the guest question to 3,000 characters.');
           return;
         }
-        const includeRecent = sharingWith === audience;
         const current = discussion;
         current.library = targets.library;
         const done = composer.submit();
@@ -825,8 +811,7 @@
           targets.agents[0].id,
           t,
           undefined,
-          targets.agents.map((a) => a.id),
-          includeRecent
+          targets.agents.map((a) => a.id)
         );
         done?.(ok);
         if (ok) current.selected = '';
@@ -848,9 +833,8 @@
         return;
       }
       const current = room;
-      const includeRecent = sharingWith === audience;
       const done = q === undefined ? composer.submit() : undefined;
-      const ok = await current.request('message', guest.id, t, undefined, undefined, includeRecent);
+      const ok = await current.request('message', guest.id, t);
       done?.(ok);
       if (current === room) box?.focus();
       return;
@@ -2639,9 +2623,8 @@
               <input
                 type="checkbox"
                 class="accent-(--color-accent)"
-                checked={sharingWith === audience}
-                onchange={(e) => (sharingWith = e.currentTarget.checked ? audience : '')}
-              /> Include summary and up to six recent messages for this question
+                bind:checked={discussion.recent}
+              /> Include summary and up to six recent messages with guest questions
             </label>
           {/if}
           <div hidden={!!guest || !!addressed.length}>

@@ -16,6 +16,7 @@ export class Participants {
   selected = $state('');
   busy = $state('');
 
+  recent = $state(true);
   issue = $state('');
   generation = 0;
 
@@ -85,8 +86,7 @@ export class Participants {
     to: string,
     brief?: string,
     always?: boolean,
-    recipients?: string[],
-    recent = false
+    recipients?: string[]
   ) {
     if (this.busy || chats.thinking[this.chat]) return false;
     this.busy = recipients?.join('|') || to || action;
@@ -111,7 +111,7 @@ export class Participants {
             revision: this.library?.teamRevision,
             brief,
             always,
-            recent: direct ? recent : undefined
+            recent: direct ? this.recent : undefined
           })
         });
         if (!res.ok || !res.body) throw new Refused(path, res.status);
