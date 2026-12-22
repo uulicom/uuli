@@ -957,23 +957,18 @@ test('a trusted project can start in Plan, ask for review, then resume the same 
 test('Antigravity explains an interrupted read and Try again keeps the same research', async (t) => {
   const { useReactor } = await import('@uuli/models');
   useReactor(async () => null);
-  const path = process.env.PATH;
-  t.after(() => {
-    process.env.PATH = path;
-    useReactor(null);
-  });
+  t.after(() => useReactor(null));
   const { say, tryAgain } = await import('../src/lib/server/chats.ts');
   const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
   const { createFolder } = await import('../src/lib/server/chat-folders.ts');
   const { saveDefaults } = await import('../src/lib/server/folder-defaults.ts');
   const { prepareAutoProject } = await import('../src/lib/server/live/mode.ts');
-  const root = join(realpathSync(process.env.UULI_SCAN_HOME!), 'Fern');
-  mkdirSync(root, { recursive: true });
   const home = realpathSync(process.env.UULI_SCAN_HOME!);
-  const bin = join(home, 'agy-bin');
+  mkdirSync(join(home, 'Fern'), { recursive: true });
+  // Tool discovery caches PATH before this test. Use a standard install location.
+  const bin = join(home, '.local', 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'agy'), '', { mode: 0o700 });
-  process.env.PATH = bin + ':' + process.env.PATH;
   const profileDir = join(home, '.gemini', 'antigravity-cli');
   mkdirSync(profileDir, { recursive: true });
   writeFileSync(join(profileDir, 'settings.json'), '{}');
