@@ -26,6 +26,7 @@ export const HANDOFF_REQUEST =
 export interface ChatSelection {
   briefs?: string[];
   specialists?: string[];
+  overrides?: string[];
   modes?: import('../chats/models.ts').ChatMode[];
   gates?: ('pause' | 'auto')[];
   developer?: boolean;
@@ -39,6 +40,7 @@ export interface ChatBatch {
     id: string;
     label: string;
     instructions: string;
+    profile?: boolean;
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
   developer?: 'direct' | 'isolated';

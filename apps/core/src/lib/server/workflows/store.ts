@@ -1,23 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentDefinition, SpecialistTarget, StageDefinition } from '@uuli/contract';
-import type { Db } from '@uuli/memory';
+import type { Db, Tx } from '@uuli/memory';
 import { settle, type Task, type Run } from './engine.ts';
 import { receipt } from './receipt.ts';
 import { starterAgents } from './builtins.ts';
 
-export async function roster(db: Db, folder: string | undefined, targets: SpecialistTarget[]) {
-  const saved = await db.query<AgentDefinition>(
-    `select id,name,slug,role,icon,summary,instructions,personality,target,scope,builtin,
+export async function roster(db: Tx, folder: string | undefined, targets: SpecialistTarget[]) {
+  return (await teamRoster(db, folder, targets)).agents;
+}
+
+export async function teamRoster(db: Tx, folder: string | undefined, targets: SpecialistTarget[]) {
+  const saved = await db.query<AgentDefinition & { removed: boolean }>(
+    `select deleted_at is not null as removed,id,name,slug,role,icon,summary,instructions,personality,target,scope,builtin,
        folder_id as "folderId",created_at as "createdAt",updated_at as "updatedAt"
      from agents where scope='global' or folder_id=$1 order by name`,
     [folder ?? null]
   );
-  return [
-    ...starterAgents(targets, new Date().toISOString()).filter(
-      (a) => !saved.rows.some((s) => s.id === a.id)
-    ),
-    ...saved.rows
-  ];
+  const agents: AgentDefinition[] = [];
+  const removed: AgentDefinition[] = [];
+  for (const { removed: retired, ...agent } of saved.rows) (retired ? removed : agents).push(agent);
+  // A hidden starter still overrides its virtual definition.
+  return {
+    removed,
+    agents: [
+      ...starterAgents(targets, new Date().toISOString()).filter(
+        (a) => !saved.rows.some((s) => s.id === a.id)
+      ),
+      ...agents
+    ]
+  };
 }
 
 export interface Handoff {

@@ -6,6 +6,12 @@ export type ReviewSection = 'usage' | 'changes' | 'save' | 'diff';
 export type Review = (t: Ticket, event: MouseEvent, section?: ReviewSection) => void;
 export type Ticket = {
   source?: string;
+  initiative?: string;
+  initiativeTitle?: string;
+  wave?: number;
+  waitingWave?: number;
+  hasDependents?: boolean;
+  role?: string;
   reset?: number;
   built: boolean;
   task: string;
@@ -35,7 +41,14 @@ export type Ticket = {
   finished?: string;
   branch?: string;
 };
+export type BuildPlan = {
+  options: { value: string; label: string }[];
+  limit: number;
+  revision: string;
+};
 export type Details = {
+  buildPlan?: BuildPlan;
+  slice?: import('@uuli/contract').BuildSlice;
   profiles: { id: string; label: string }[];
   pull?: PullStatus;
   linked: boolean;
@@ -67,7 +80,7 @@ export type Details = {
     payload: {
       quote?: string;
       criteriaMet?: string[];
-      builds?: string[];
+      builds?: (string | import('@uuli/contract').BuildSlice)[];
       agreed?: HandoffFinding[];
       single?: HandoffFinding[];
       suggestions?: HandoffFinding[];
@@ -143,4 +156,52 @@ export function workerFace(
       icon: ''
     }
   );
+}
+
+export function ticketLabel(t: Ticket) {
+  return t.waitingWave && t.status === 'queued'
+    ? 'Queued (waiting for Wave ' + t.waitingWave + ')'
+    : statusLabel(ticketState(t));
+}
+
+// A review can have several workers, but usage is the total for the run.
+export function initiatives(tickets: Ticket[]) {
+  const groups = new Map<string, Map<string, Ticket>>();
+  for (const t of tickets) {
+    const key = t.initiative ?? '';
+    if (!groups.has(key)) groups.set(key, new Map());
+    groups.get(key)!.set(t.id, t);
+  }
+  return [...groups].map(([id, group]) => {
+    const branches = [...group.values()].sort((a, b) => (a.wave ?? 1) - (b.wave ?? 1));
+    const counts = new Map<string, number>();
+    let tokens = 0;
+    for (const t of branches) {
+      tokens += Number(t.tokens);
+      const state =
+        t.runstate === 'completed' ||
+        (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1)
+          ? 'ready'
+          : t.status === 'queued'
+            ? 'queued'
+            : t.runstate !== 'running'
+              ? ticketLabel(t).toLowerCase()
+              : t.role === 'review'
+                ? 'in review'
+                : t.role === 'build'
+                  ? 'building'
+                  : t.stage.toLowerCase();
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+    }
+    return {
+      id,
+      title: branches[0].initiativeTitle,
+      branches,
+      tokens,
+      summary: [
+        branches.length + (branches.length === 1 ? ' branch' : ' parallel branches'),
+        ...Array.from(counts, ([name, n]) => n + ' ' + name)
+      ].join(' · ')
+    };
+  });
 }

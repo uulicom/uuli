@@ -1,3 +1,4 @@
+import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
 import { teamRequest } from '#lib/server/workflows/observe.ts';
 import {
@@ -11,7 +12,10 @@ import {
 } from '#lib/server/workflows/library.ts';
 import { workers } from '#lib/server/workflows/active.ts';
 import { permitAsks } from '#lib/server/ai/permits.ts';
-import { decide } from '#lib/server/workflows/engine.ts';
+import { decide, type Step, type BuilderChoice } from '#lib/server/workflows/engine.ts';
+import { parseBuilds, waitingWave } from '#lib/server/workflows/builds.ts';
+import { agentInstructions } from '#lib/chats/agent-personality.ts';
+import { createHash } from 'node:crypto';
 import { drain, resume, cancelRun, requestChanges } from '#lib/server/workflows/runtime.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
 import type { AccessChoice } from '@uuli/contract';
@@ -21,7 +25,8 @@ import { randomUUID } from 'node:crypto';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { catalog, validChoice } from '#lib/server/chat-models.ts';
-import { roster } from '#lib/server/workflows/store.ts';
+import { changeRoster, collectRetired, impact } from '#lib/server/workflows/retirement.ts';
+import { roster, teamRoster } from '#lib/server/workflows/store.ts';
 import { agentIcon, avatarIcon, normalizeAvatar } from '#lib/server/workflows/identity.ts';
 import { markedPrivate, type TitledChat } from '#lib/server/chat-privacy.ts';
 import { sessionOf } from '#lib/server/live/session.ts';
@@ -37,16 +42,100 @@ async function available() {
     .sort((a, b) => Number(b.id === primary) - Number(a.id === primary));
 }
 
+// Rebuild choices from this run's own folder at approval time. Never trust a
+// submitted provider target, mode, or agent instructions from a proposal.
+async function buildChoices(id: string) {
+  const mem = await memory();
+  const run = (
+    await mem.db.query<{ stage: Step; folder_id: string }>(
+      `select stages->(current_stage_index+1) as stage,folder_id from workflow_runs
+     where id=$1 and status='waiting_alignment'`,
+      [id]
+    )
+  ).rows[0];
+  const stage = run?.stage;
+  if (
+    stage?.role !== 'build' ||
+    stage.workspace.mode !== 'new_worktree' ||
+    stage.pull ||
+    !stage.workers?.length
+  )
+    return;
+  const profiles = await available();
+  const agents = await roster(
+    mem.db,
+    run.folder_id,
+    profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+  );
+  const defaults = run.folder_id ? await folderDefaults(run.folder_id) : {};
+  const limit = (await mem.getSetting<number>('maxConcurrentWorkers')) ?? 3;
+  const choices: BuilderChoice[] = [...stage.workers];
+  const builder = stage.workers[0];
+  const mode = builder.target.mode === 'plan' ? 'plan' : 'ask';
+  for (const a of agents) {
+    if (
+      a.role !== 'build' ||
+      choices.some((c) => c.id === a.id) ||
+      !profiles.some((p) => p.id === a.target.profileId && p.cli === a.target.cli)
+    )
+      continue;
+    const instructions = agentInstructions(a, defaults.agentNotes?.[a.id]);
+    if (!hasToken(instructions))
+      choices.push({ id: a.id, target: { ...a.target, mode }, instructions });
+  }
+  // Permit the workflow builder on another connected profile without creating
+  // a second saved agent. Do not transfer elevated permissions to that profile.
+  for (const p of profiles) {
+    if (p.id === builder.target.profileId) continue;
+    const choice = 'profile-' + createHash('sha256').update(p.id).digest('hex');
+    choices.push({ ...builder, choice, target: { cli: p.cli, profileId: p.id, mode } });
+  }
+  const options = choices.map(({ id, choice, target }) => ({
+    value: choice ?? id,
+    label: [
+      agents.find((a) => a.id === id)?.name ?? 'Builder',
+      AI_NAME[target.cli],
+      profiles.filter((p) => p.cli === target.cli).length > 1 &&
+        profiles.find((p) => p.id === target.profileId)?.label,
+      target.model
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }));
+  return {
+    choices,
+    plan: {
+      options,
+      limit: Math.min(limit, defaults.maxConcurrentWorkers ?? limit),
+      revision: createHash('sha256')
+        .update(JSON.stringify([choices, options]))
+        .digest('hex')
+    }
+  };
+}
+
 export async function GET({ url }) {
   const db = (await memory()).db;
   const folder = url.searchParams.get('folder') || undefined;
+  const agentId = url.searchParams.get('impact');
+  if (agentId)
+    return json(
+      await impact(
+        db,
+        agentId,
+        folder,
+        (await available()).map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+      ),
+      { headers }
+    );
   if (url.searchParams.has('library')) {
     const profiles = await available();
-    const agents = await roster(
+    const { agents, removed } = await teamRoster(
       db,
       folder,
       profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
     );
+    if (removed.some((a) => !a.builtin)) await collectRetired(db);
     const workflows = await library(db, folder);
     const resolved = folder ? await resolvedFolder(db, folder) : undefined;
     const project = resolved?.defaults.project;
@@ -74,6 +163,7 @@ export async function GET({ url }) {
     return json(
       {
         agents,
+        removed,
         profiles,
         teamRevision: launchRevision([], agents, defaults.agentNotes),
         workflows: workflows.map((w) => ({
@@ -189,8 +279,12 @@ export async function GET({ url }) {
       [row.run_id]
     );
     const events = await db.query(
-      "select kind,payload from workflow_events where run_id=$1 and kind in ('review','proposal','orchestrator_answer') order by created_at",
-      [row.run_id]
+      `select kind,payload from workflow_events where run_id=$1 and
+      (kind in ('review','orchestrator_answer') or
+       (kind='proposal' and task_id=$2 and created_at >=
+          (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
+       order by created_at`,
+      [row.run_id, task]
     );
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
     const pull = (await visiblePulls())[row.child_chat_id];
@@ -211,9 +305,11 @@ export async function GET({ url }) {
     return json(
       {
         pull,
+        buildPlan: (await buildChoices(row.run_id))?.plan,
         previews,
         linked: Object.keys(links ?? {}).length > 0,
         availableChild: session?.worktree && !workers.has(child) ? child : undefined,
+        slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
         folder: source.folder_id,
@@ -228,6 +324,8 @@ export async function GET({ url }) {
   const parent = url.searchParams.get('parent');
   const rows = await db.query<{
     source?: string;
+    initiative?: string;
+    initiativeTitle?: string;
     version: number;
     stage: string;
     chain: string[];
@@ -253,6 +351,11 @@ export async function GET({ url }) {
     tokens: string;
   }>(
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
+      r.initiative_id as initiative,r.initiative_title as "initiativeTitle",
+      exists(select 1 from workflow_runs later where later.initiative_id=r.initiative_id
+       and later.build_wave>r.build_wave) as "hasDependents",
+      r.build_wave as wave,${waitingWave} as "waitingWave",
+      r.stages->r.current_stage_index->>'role' as role,
       t.id as task,r.version,case when r.source_ref->>'kind'<>'manual' then r.source_ref->>'label' end as source,r.status as runstate,r.current_stage_index as idx,
       r.stages->r.current_stage_index->>'name' as stage,
       exists(select 1 from workflow_tasks b where b.run_id=r.id and b.status='completed'
@@ -301,6 +404,14 @@ export async function GET({ url }) {
       return {
         ...r,
         source: show ? r.source : undefined,
+        initiative: show ? r.initiative : undefined,
+        initiativeTitle: show ? r.initiativeTitle : undefined,
+        ...(!show && {
+          role: undefined,
+          wave: undefined,
+          waitingWave: undefined,
+          hasDependents: undefined
+        }),
         agent: show ? r.agent : null,
         specialist: show ? r.specialist : undefined,
         model: show ? r.model : undefined,
@@ -322,6 +433,16 @@ export async function GET({ url }) {
 export async function POST({ request }) {
   const db = (await memory()).db;
   const body = await request.json();
+  if (['delete', 'undo-delete', 'restore-starters'].includes(body?.action)) {
+    const profiles = body.action === 'delete' ? await available() : [];
+    return json(
+      await changeRoster(
+        db,
+        body,
+        profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+      )
+    );
+  }
   if (body?.action === 'tickets') {
     const { picker, listTickets } = await import('#lib/server/workflows/sources.ts');
     const parsed = picker.safeParse(body);
@@ -339,8 +460,8 @@ export async function POST({ request }) {
     return json({ ok: true });
   }
   if (body?.action === 'merge') {
-    const r = await db.query<{ child_chat_id: string }>(
-      `select t.child_chat_id from workflow_tasks t join workflow_runs r on t.run_id=r.id
+    const r = await db.query<{ child_chat_id: string; run_id: string }>(
+      `select t.child_chat_id,t.run_id from workflow_tasks t join workflow_runs r on t.run_id=r.id
        where t.id=$1 and r.version=$2 and t.status='completed' and r.status='waiting_gate'
        and r.current_stage_index=jsonb_array_length(r.stages)-1
        and not exists(select 1 from workflow_tasks peer, lateral jsonb_array_elements(peer.receipt->'findings') f
@@ -351,18 +472,22 @@ export async function POST({ request }) {
       [body.task, body.version]
     );
     if (!r.rows.length || !body.pull) error(409);
-    const { approveReviewedPull } = await import('#lib/server/live/pull-watch.ts');
-    if (!(await approveReviewedPull(r.rows[0].child_chat_id, body.pull))) error(409);
+    const { approveReviewedPull, load } = await import('#lib/server/live/pull-watch.ts');
+    const { child_chat_id, run_id } = r.rows[0];
+    if (!(await approveReviewedPull(child_chat_id, body.pull))) error(409);
+    if (body.finishWave === true) {
+      const { finishMergedWave } = await import('#lib/server/workflows/engine.ts');
+      if (await finishMergedWave(db, run_id, body.version, body.pull, await load(child_chat_id))) {
+        void drain();
+        return json({ ok: true, finished: true });
+      }
+    }
     return json({ ok: true });
   }
   if (body?.action === 'decide') {
-    const { id, version, decision, content, builds = [] } = body;
-    if (
-      !Array.isArray(builds) ||
-      builds.length > 16 ||
-      builds.some((b) => typeof b !== 'string' || b.length > 500 || hasToken(b))
-    )
-      error(400);
+    const { id, version, decision, content } = body;
+    const builds = parseBuilds(body.builds === undefined ? [] : body.builds);
+    if (!builds || (builds.length && decision !== 'align')) error(400);
     if (
       typeof id !== 'string' ||
       !Number.isSafeInteger(version) ||
@@ -372,6 +497,9 @@ export async function POST({ request }) {
       !['align', 'advance', 'refine', 'resume', 'cancel', 'changes'].includes(decision)
     )
       error(400);
+    const choices = builds.some((b) => b.agentId) ? await buildChoices(id) : undefined;
+    if (builds.some((b) => b.agentId) && (!choices || choices.plan.revision !== body.buildRevision))
+      error(409);
     const ok =
       decision === 'cancel'
         ? await cancelRun(id, version)
@@ -379,12 +507,17 @@ export async function POST({ request }) {
           ? await requestChanges(id, version, content)
           : decision === 'resume'
             ? await resume(id, version, content, body.switchTo)
-            : await decide(db, id, version, decision, content, builds);
+            : await decide(db, id, version, decision, content, builds, choices?.choices);
     if (!ok) error(409);
     void drain();
     return json({ ok });
   }
-  if (body?.action === 'handoff' || body?.action === 'launch' || body?.action === 'save') {
+  if (
+    body?.action === 'parallel' ||
+    body?.action === 'handoff' ||
+    body?.action === 'launch' ||
+    body?.action === 'save'
+  ) {
     if (body.folder != null && typeof body.folder !== 'string') error(400);
     const profiles = await available();
     const agents = await roster(
@@ -402,6 +535,12 @@ export async function POST({ request }) {
       );
       void drain();
       return json({ batch });
+    }
+    if (body.action === 'parallel') {
+      const { launchParallel } = await import('#lib/server/workflows/parallel.ts');
+      const result = await launchParallel(body, agents, profiles);
+      void drain();
+      return json(result);
     }
     if (body.action === 'launch') {
       if (typeof body.revision !== 'string') error(409);
@@ -517,7 +656,7 @@ export async function POST({ request }) {
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions, personality=excluded.personality,
         target=excluded.target, icon=excluded.icon, summary=excluded.summary, updated_at=now()
-      where agents.folder_id is not distinct from excluded.folder_id returning id`,
+      where agents.deleted_at is null and agents.folder_id is not distinct from excluded.folder_id returning id`,
         [
           id,
           name.trim(),

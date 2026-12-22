@@ -43,6 +43,9 @@ export class Participants {
   get last() {
     return this.lines.at(-1);
   }
+  get retired() {
+    return this.library?.removed?.find((a) => a.id === this.hostId);
+  }
   get host() {
     return this.library?.agents.find((a) => a.id === this.hostId);
   }
@@ -87,13 +90,14 @@ export class Participants {
     this.manual = { to, brief, after: this.last?.id ?? null };
   }
   async request(
-    action: 'invite' | 'message' | 'revoke' | 'decline',
+    action: 'mention' | 'invite' | 'message' | 'revoke' | 'decline',
     to: string,
     brief?: string,
-    always?: boolean
+    always?: boolean,
+    recipients?: string[]
   ) {
     if (this.busy || chats.thinking[this.chat]) return false;
-    this.busy = to || action;
+    this.busy = recipients?.join('|') || to || action;
     this.issue = '';
     const after = this.last?.id ?? null;
     try {
@@ -106,7 +110,7 @@ export class Participants {
             ? { action, to }
             : {
                 action,
-                to,
+                ...(action === 'mention' ? { recipients } : { to }),
                 after,
                 folder: this.folder,
                 revision: this.library?.teamRevision,

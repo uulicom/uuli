@@ -153,11 +153,24 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
         summary: 'First draft',
         artifactTitle: 'Spec',
         criteriaMet: ['Fit'],
-        artifactContent: 'A small design'
+        artifactContent: 'A small design',
+        builds: [
+          { id: 'spec', title: 'Contract', brief: 'Share the types', wave: 1 },
+          {
+            id: 'ui',
+            title: 'Layout',
+            brief: 'Use the types',
+            wave: 2,
+            scopePaths: ['src/ui'],
+            acceptanceCriteria: ['Render the board']
+          }
+        ]
       }),
       /Only the user/
     );
     assert.equal(worker.proposal?.artifactContent, 'A small design');
+    assert.equal(worker.proposal?.builds?.[1].wave, 2);
+    assert.deepEqual(worker.proposal?.builds?.[1].scopePaths, ['src/ui']);
     assert.deepEqual(worker.run.artifacts, {});
     assert.match(
       await invoke('report_handoff', { summary: 'Done', outcome: 'completed' }),

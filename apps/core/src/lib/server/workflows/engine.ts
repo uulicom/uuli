@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
 import type {
+  BuildSlice,
   HandoffReceipt,
   StageDefinition,
   StageArtifact,
@@ -8,9 +9,12 @@ import type {
   RunStatus,
   TaskStatus
 } from '@uuli/contract';
+import { parseBuilds } from './builds.ts';
+import { sliceText } from '../../chats/build-plan.ts';
 import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
+  slice?: BuildSlice;
   project?: string;
   handoff?: import('./store.ts').Handoff;
   pull?: import('./sources.ts').Pin;
@@ -80,13 +84,20 @@ export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rewor
   const attempt = prior.rows[0].attempt + 1;
   if (rework && !prior.rows[0].attempt) throw Error('No earlier builder checkout');
   const workspace = rework ? { mode: 'shared_worktree', fromStageId: stage.id } : stage.workspace;
-  for (const worker of stage.workers) {
+  // A split chooses one builder per isolated checkout. Outside a split, the
+  // first configured builder is the default. Only reviews share a checkout.
+  const workers = stage.role === 'build' ? stage.workers.slice(0, 1) : stage.workers;
+  const scope = run.stages.slice(0, index + 1).findLast((s) => s.slice)?.slice;
+  for (const worker of workers) {
     const brief = [
       worker.instructions,
       stage.goal,
       stage.briefTemplate,
       ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
-      extra
+      extra,
+      scope &&
+        'This branch covers only the following part of the approved spec. Implement or review only this scope and verify its acceptance criteria.\n' +
+          sliceText(scope)
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -251,13 +262,16 @@ export async function settle(
   });
 }
 
+export type BuilderChoice = Step['workers'][number] & { choice?: string };
+
 export async function decide(
   db: Db,
   id: string,
   version: number,
   action: 'align' | 'refine' | 'advance',
   content: string,
-  builds: string[] = []
+  input: (BuildSlice | string)[] = [],
+  alternatives: BuilderChoice[] = []
 ) {
   return db.transaction(async (tx) => {
     const run = await locked(tx, id);
@@ -269,19 +283,24 @@ export async function decide(
     )
       return false;
     const nextStage = run.stages[run.current_stage_index + 1];
+    const builds = parseBuilds(input);
     if (
-      builds.length &&
-      (action !== 'align' ||
-        stage.gate !== 'auto' ||
-        nextStage?.role !== 'build' ||
-        nextStage.workspace.mode !== 'new_worktree' ||
-        nextStage.workers.length !== 1 ||
-        builds.length < 2 ||
-        builds.length > 16 ||
-        builds.some((b) => !b.trim() || b.length > 500) ||
-        new Set(builds.map((b) => b.trim())).size !== builds.length)
+      !builds ||
+      (builds.length &&
+        (action !== 'align' ||
+          nextStage?.role !== 'build' ||
+          nextStage.workspace.mode !== 'new_worktree' ||
+          !!nextStage.pull ||
+          !nextStage.workers?.length))
     )
       return false;
+    const assigned = builds.map((b) =>
+      b.agentId
+        ? (nextStage.workers.find((w) => w.id === b.agentId) ??
+          alternatives.find((w) => (w.choice ?? w.id) === b.agentId))
+        : nextStage.workers[0]
+    );
+    if (assigned.some((w) => !w)) return false;
     if (action === 'advance') {
       if (run.status !== 'waiting_gate') return false;
     } else {
@@ -314,7 +333,7 @@ export async function decide(
         alignedByUser: true,
         approvedAt: new Date().toISOString()
       };
-      if (stage.gate === 'pause') {
+      if (stage.gate === 'pause' && !builds.length) {
         await transition(tx, run, 'waiting_gate');
         return true;
       }
@@ -324,33 +343,52 @@ export async function decide(
       // source and batch, and copy only the approved immutable stage snapshot.
       const index = run.current_stage_index + 1;
       const ids = [run.id, ...builds.slice(1).map(() => randomUUID())];
-      for (const [i, brief] of builds.entries()) {
+      const initiative = randomUUID();
+      for (const [i, slice] of builds.entries()) {
         const branch = structuredClone(run);
         branch.id = ids[i];
-        branch.title = run.title + ' · ' + (i + 1) + '/' + builds.length + ' ' + brief.slice(0, 90);
-        branch.stages[index].briefTemplate +=
-          '\n\nOnly implement this part of the approved specification: ' + brief;
+        branch.title = slice.title;
+        const builder = assigned[i]!;
+        const build = branch.stages[index];
+        build.slice = slice;
+        build.workers = [
+          { id: builder.id, target: builder.target, instructions: builder.instructions }
+        ];
+        build.agentId = builder.id;
+        build.parallelism = 'single';
+        delete build.agentIds;
+        if (slice.agentId && !nextStage.workers.some((w) => w.id === slice.agentId))
+          delete build.targetOverride;
+        const wave = slice.wave ?? 1;
         if (i === 0) {
-          await tx.query('update workflow_runs set title=$2,stages=$3 where id=$1', [
-            run.id,
-            branch.title,
-            JSON.stringify(branch.stages)
-          ]);
+          await tx.query(
+            `update workflow_runs set title=$2,stages=$3,batch_id=coalesce(batch_id,$4),
+            initiative_id=$4,initiative_title=$5,build_wave=$6 where id=$1`,
+            [run.id, branch.title, JSON.stringify(branch.stages), initiative, run.title, wave]
+          );
         } else {
           await tx.query(
-            `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,workflow_id,title,source_ref,status,stages,artifacts,soft_token_alert)
- select $2,batch_id,folder_id,parent_chat_id,workflow_id,$3,source_ref,'draft',$4,$5,soft_token_alert from workflow_runs where id=$1`,
+            `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,workflow_id,title,source_ref,status,stages,artifacts,soft_token_alert,initiative_id,initiative_title,build_wave)
+ select $2,batch_id,folder_id,parent_chat_id,workflow_id,$3,source_ref,'draft',$4,$5,soft_token_alert,initiative_id,initiative_title,$6 from workflow_runs where id=$1`,
             [
               run.id,
               branch.id,
               branch.title,
               JSON.stringify(branch.stages),
-              JSON.stringify(run.artifacts)
+              JSON.stringify(run.artifacts),
+              wave
             ]
           );
           branch.version = 1;
         }
-        await event(tx, branch.id, 'build_split', { source: run.id, ids, index: i });
+        await event(tx, branch.id, 'build_split', {
+          source: run.id,
+          ids,
+          index: i,
+          initiative,
+          wave,
+          sliceId: slice.id
+        });
         await enqueue(tx, branch, index);
       }
       return true;
@@ -388,5 +426,48 @@ export async function recover(db: Db, live: string[]) {
       if (run && ['running', 'aligning'].includes(run.status))
         await transition(tx, run, 'interrupted');
     }
+  });
+}
+
+// Only a positive confirmation for the exact PR approved in the final drawer
+// can stand in for Finish task. Saving the dependency and finishing are atomic.
+export async function finishMergedWave(
+  db: Db,
+  id: string,
+  version: number,
+  expected: Pick<import('../live/pull-watch.ts').Job, 'repo' | 'number' | 'sha' | 'base'>,
+  job: import('../live/pull-watch.ts').Job | null | undefined
+) {
+  const sha = job?.mergeSha;
+  if (
+    !job ||
+    !job.merge ||
+    job.state !== 'merged' ||
+    !sha ||
+    !/^[a-f0-9]{40}$/.test(sha) ||
+    job.repo !== expected.repo ||
+    job.number !== expected.number ||
+    job.sha !== expected.sha ||
+    job.base !== expected.base
+  )
+    return false;
+  return db.transaction(async (tx) => {
+    const run = await locked(tx, id);
+    if (
+      !run ||
+      run.version !== version ||
+      run.status !== 'waiting_gate' ||
+      run.current_stage_index !== run.stages.length - 1
+    )
+      return false;
+    const dependent = await tx.query(
+      `select 1 from workflow_runs r join workflow_runs later on
+      r.initiative_id=later.initiative_id and r.build_wave<later.build_wave where r.id=$1`,
+      [id]
+    );
+    if (!dependent.rows.length) return false;
+    await event(tx, id, 'wave_merge', { repo: job.repo, sha, account: job.account });
+    await transition(tx, run, 'completed');
+    return true;
   });
 }

@@ -13,6 +13,8 @@
   let selected = $state(untrack(() => batch.tasks.map((_, i) => i)));
   let briefs = $state(untrack(() => batch.tasks.map((t) => t.brief)));
   let specialists = $state(untrack(() => batch.tasks.map((t) => t.agentId ?? '')));
+  let overrides = $state(untrack(() => batch.tasks.map(() => '')));
+  const profiles = $derived(batch.specialists?.filter((a) => a.profile) ?? []);
   let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map((t) => t.gate ?? 'auto')));
   let developer = $state(untrack(() => !!batch.developer));
   function preferred(id: string): ChatMode {
@@ -41,6 +43,7 @@
               briefs,
               gates,
               specialists,
+              overrides,
               modes: stageModes,
               developer,
               worktrees,
@@ -82,6 +85,8 @@
       class="grid max-h-72 overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
     >
       {#each batch.tasks as task, i (task.title)}
+        {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
+        {@const target = profiles.find((a) => a.id === overrides[i]) ?? chosen}
         <div class="flex items-start gap-3 px-3 py-2">
           <input
             type="checkbox"
@@ -94,9 +99,9 @@
             <summary class="cursor-pointer font-semibold wrap-anywhere">
               {task.title}
               <span class="block text-small">
-                {batch.specialists?.find((a) => a.id === specialists[i])?.label ?? batch.provider} · {batch.specialists?.some(
-                  (a) => a.id === specialists[i] && !a.preferred
-                )
+                {chosen && target && overrides[i]
+                  ? chosen.label.split(' · ')[0] + ' · ' + target.label
+                  : (chosen?.label ?? batch.provider)} · {target && !target.preferred
                   ? 'Provider defaults'
                   : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
                   ? 'Pause for me'
@@ -127,6 +132,7 @@
                 value={specialists[i]}
                 onchange={(id) => {
                   specialists[i] = id;
+                  overrides[i] = '';
                   stageModes[i] = preferred(id);
                 }}
                 options={[
@@ -134,7 +140,21 @@
                   ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
                 ]}
               />
-              {#if batch.specialists.some((a) => a.id === specialists[i] && a.preferred)}
+              {#if chosen && !chosen.profile && profiles.length}
+                <Dropdown
+                  label={'Provider for ' + task.title}
+                  value={overrides[i]}
+                  onchange={(id) => {
+                    overrides[i] = id;
+                    stageModes[i] = preferred(id || specialists[i]);
+                  }}
+                  options={[
+                    { value: '', label: 'Use agent settings' },
+                    ...profiles.map((a) => ({ value: a.id, label: a.label }))
+                  ]}
+                />
+              {/if}
+              {#if target?.preferred}
                 <Dropdown
                   label={'Mode for ' + task.title}
                   options={modes.filter(
@@ -167,7 +187,7 @@
           onchange={(event) => {
             developer = event.currentTarget.checked;
             worktrees = commands = autoSave = false;
-            stageModes = specialists.map(preferred);
+            stageModes = specialists.map((id, i) => preferred(overrides[i] || id));
           }}
         />
         <span>

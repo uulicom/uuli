@@ -31,6 +31,7 @@ const agents = starterAgents(
 );
 let queue = Promise.withResolvers<void>();
 let missingProfile = false;
+let preferred = () => 'local';
 const openings: { chat: string; mode: string }[] = [];
 const paths = new Map<
   string,
@@ -70,7 +71,7 @@ mock.module('../src/lib/server/live/worktree.ts', {
       openings.push({ chat: id, mode });
       return session(id, 'fixture/' + id);
     },
-    preferredBase: () => 'local',
+    preferredBase: () => preferred(),
     linked: () => true,
     workflowChanges: async () => ({ changedFiles: [], commits: [] })
   }
@@ -553,4 +554,121 @@ test('ad hoc read-only workers share both limits, keep parent boundaries and rec
   assert.equal((await state(loose.runId)).status, 'completed');
   assert.equal(calls.at(-1)?.run, loose.runId);
   assert.equal(openings.length, trees);
+});
+
+test('a reviewed wave plan waits for sign-off, resolves fresh bases, and isolates elected providers', async () => {
+  const { POST, GET } = await import('../src/routes/api/agents/+server.ts');
+  const { compile, starters } = await import('../src/lib/server/workflows/library.ts');
+  const { initiatives, ticketLabel } = await import('../src/lib/chats/workflow-activity.ts');
+  const read = async (query: string) =>
+    (
+      await GET({ url: new URL('http://localhost/api/agents?' + query) } as Parameters<
+        typeof GET
+      >[0])
+    ).json();
+  const post = (body: unknown) =>
+    POST({
+      request: new Request('http://localhost/api/agents', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  await mem.setSetting('access', access);
+  await mem.setSetting('maxConcurrentWorkers', 3);
+  await mem.db.exec(
+    "insert into chat_folders(id,name) values('waves','Waves'); insert into chats(id,title,folder_id) values('plan','Feature','waves')"
+  );
+  await mem.setSetting('folder-defaults:waves', { project: '~/Orchard', maxConcurrentWorkers: 1 });
+  const steps = compile(starters()[0].stages, agents).map((s) => ({ ...s, project: '~/Orchard' }));
+  steps[0].gate = 'pause';
+  await mem.db.query(
+    "insert into workflow_runs(id,folder_id,parent_chat_id,title,status,stages) values('initiative','waves','plan','Orchard','waiting_alignment',$1)",
+    [JSON.stringify(steps)]
+  );
+  await mem.db.exec(
+    "insert into workflow_tasks(id,run_id,stage_id,title,brief,target,workspace,status) values('plan-task','initiative','pm','Orchard','Review','{}','{}','waiting_alignment')"
+  );
+  const plan = (await read('details=plan-task')).buildPlan;
+  assert.equal(plan.limit, 1);
+  const alternate = plan.options.find((o: { label: string }) => o.label.includes('Claude')).value;
+  const input = {
+    action: 'decide',
+    decision: 'align',
+    content: 'Approved requirements',
+    id: 'initiative',
+    version: 1,
+    buildRevision: plan.revision,
+    builds: [
+      {
+        id: 'shared',
+        title: 'Contract',
+        brief: 'x'.repeat(4000),
+        scopePaths: ['packages/shared'],
+        acceptanceCriteria: ['Schema passes']
+      },
+      { id: 'ui', title: 'Interface', brief: 'Build the table', wave: 2, agentId: alternate },
+      { id: 'api', title: 'Backend', brief: 'Serve rows', wave: 2 }
+    ]
+  };
+  await assert.rejects(post({ ...input, buildRevision: 'expired' }));
+  await assert.rejects(
+    post({ ...input, builds: [input.builds[0], { ...input.builds[1], agentId: 'not-here' }] })
+  );
+  const start = calls.length;
+  let base = 'local';
+  preferred = () => base;
+  try {
+    await post(input);
+    await until(async () => queueIdle());
+    assert.deepEqual(
+      calls.slice(start).map((c) => c.stage),
+      ['build', 'review', 'verify']
+    );
+    const cards = await read('folder=waves');
+    assert.equal(cards.length, 3);
+    const groups = initiatives(cards);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].title, 'Orchard');
+    assert.match(groups[0].summary, /3 parallel branches/);
+    const waiting = cards.filter((c: { wave: number }) => c.wave === 2);
+    assert.equal(waiting.length, 2);
+    for (const c of waiting) assert.equal(ticketLabel(c), 'Queued (waiting for Wave 1)');
+    const tasks = await mem.db.query<{ brief: string }>(
+      "select brief from workflow_tasks where run_id='initiative' and stage_id<>'pm'"
+    );
+    for (const t of tasks.rows) {
+      assert.match(t.brief, /packages\/shared/);
+      assert.match(t.brief, /Schema passes/);
+    }
+    const batches = await mem.db.query<{ batch_id: string }>(
+      "select distinct batch_id from workflow_runs where folder_id='waves'"
+    );
+    assert.equal(batches.rows.length, 1);
+    assert.ok(batches.rows[0].batch_id);
+    const foundation = cards.find((c: { wave: number }) => c.wave === 1);
+    base = 'main';
+    queue = Promise.withResolvers<void>();
+    const before = openings.length;
+    try {
+      await post({
+        action: 'decide',
+        decision: 'advance',
+        id: foundation.id,
+        version: foundation.version,
+        content: ''
+      });
+      await until(async () => calls.length === start + 4);
+      assert.equal(openings.length, before + 1);
+    } finally {
+      queue.resolve();
+    }
+    await until(async () => queueIdle());
+    assert.equal(openings.length, before + 2);
+    assert.ok(openings.slice(before).every((o) => o.mode === 'main'));
+    const builders = calls.slice(start + 3).filter((c) => c.stage === 'build');
+    assert.deepEqual(new Set(builders.map((c) => c.cli)), new Set(['codex', 'claude']));
+    assert.equal(new Set(builders.map((c) => c.folder)).size, 2);
+  } finally {
+    preferred = () => 'local';
+  }
 });

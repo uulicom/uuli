@@ -97,7 +97,7 @@ test('one-off joins are attributed and scoped to the brief; followups stay with 
   ]);
   await assert.rejects(post(invite), { status: 409 });
   await post({ ...invite, action: 'message', after: message.id, brief: 'Why?' });
-  assert.match(fake.runs.at(-1)!.input, /Start with approval requests/);
+  assert.doesNotMatch(fake.runs.at(-1)!.input, /Start with approval requests/);
   assert.doesNotMatch(fake.runs.at(-1)!.input, /never share this history/);
   await suggest('ask-once', 'architect');
   assert.equal(fake.runs.length, 2);
@@ -118,4 +118,43 @@ test('remembered approval is scoped by pair, chat and current configuration and 
   await mem.setSetting('access', { ...access, privateMode: true });
   await assert.rejects(post({ ...invite, after: 'again' }), { status: 403 });
   assert.equal(fake.runs.length, count + 2);
+});
+
+test('mentions request only matching excerpts from the current chat and post in order', async () => {
+  await mem.setSetting('access', access);
+  await mem.db.exec(
+    "insert into chat_messages(id,chat_id,role,text) values ('opal','ordinary','you','The opal label is red.'),('other-opal','star','you','opal elsewhere')"
+  );
+  const search = fakeCli((run) => {
+    const text = run.input.includes('The opal label') ? 'Red.' : '@search-chat opal';
+    return run.driver ? { stream: codexStream({ text }) } : { text };
+  });
+  useCliRunner(search.runner);
+  try {
+    const request = {
+      action: 'mention',
+      after: 'opal',
+      folder: '',
+      revision,
+      brief: '@Reviewer @Architect check the label.',
+      recipients: ['builtin-reviewer', 'builtin-architect']
+    };
+    await assert.rejects(post({ ...request, recipients: [invite.to, invite.to] }, 'ordinary'), {
+      status: 409
+    });
+    await post(request, 'ordinary');
+    assert.equal(search.runs.length, 4);
+    for (const r of search.runs) assert.doesNotMatch(r.input, /opal elsewhere|never share/);
+    assert.equal(search.runs.filter((r) => r.input.includes('The opal label')).length, 2);
+    const rows = (await getChat('ordinary'))!.messages;
+    assert.equal(rows.length, 4);
+    assert.deepEqual(
+      rows.slice(-2).map((m) => m.trail?.guest?.id),
+      request.recipients
+    );
+    assert.ok(rows.slice(-2).every((m) => m.trail?.guest?.excerpts === 1 && m.text === 'Red.'));
+    await assert.rejects(post(request, 'ordinary'), { status: 409 });
+  } finally {
+    useCliRunner(fake.runner);
+  }
 });

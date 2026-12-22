@@ -77,3 +77,15 @@ test('Settled blockers use workflow guidance, live questions use chat', () => {
   assert.equal(actionLabel(t, new Set()), 'Give guidance');
   assert.equal(actionLabel({ ...t, runstate: 'running' }, new Set()), 'Review in chat');
 });
+
+test('an initiative counts each run exactly once even with two review workers', async () => {
+  const { initiatives } = await import('../src/lib/chats/workflow-activity.ts');
+  const a = { ...task('a', 'running'), initiative: 'x', role: 'review' };
+  const [g] = initiatives([
+    a,
+    { ...a, task: 'other' },
+    { ...task('b', 'waiting_gate', 'completed'), initiative: 'x' }
+  ]);
+  assert.equal(g.tokens, 240);
+  assert.equal(g.summary, '2 parallel branches · 1 in review · 1 ready');
+});

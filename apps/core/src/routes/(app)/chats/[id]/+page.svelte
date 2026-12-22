@@ -362,7 +362,7 @@
   const written = { chat: '' };
 
   let invite = $state<AgentInvite>();
-  const roomContext = $derived(chat?.context);
+  const roomContext = $derived(chat?.agentId ? 'agent:' + chat.agentId : chat?.context);
   const roomFolder = $derived(chat?.folder_id ?? '');
   const room = $derived(
     roomContext?.startsWith('agent:') ? new Participants(id, roomFolder, roomContext) : undefined
@@ -371,6 +371,7 @@
     const current = room;
     if (current) void current.load();
   });
+  const discussion = $derived(room ?? new Participants(id, roomFolder, ''));
   const specialist = $derived(room?.host);
   const members = $derived(room?.members ?? []);
   const guest = $derived(members.find((a) => a.id === room?.selected && a.id !== specialist?.id));
@@ -380,16 +381,6 @@
     return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
   }
   let inviteCard = $state<HTMLElement>();
-  async function proposeGuest(to: string, brief: string) {
-    const current = room;
-    if (!current) return;
-    if (!current.library?.agents.some((a) => a.id === to)) await current.load();
-    if (current !== room) return;
-    current.propose(to, brief);
-    await tick();
-    inviteCard?.scrollIntoView({ block: 'nearest' });
-    inviteCard?.querySelector('textarea')?.focus();
-  }
   async function approveGuest(always: boolean, brief: string) {
     const current = room;
     const proposal = invitation;
@@ -798,7 +789,34 @@
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel || sampling) return;
-    if (room?.busy) return;
+    if (discussion.busy) return;
+    if (q === undefined && invite) {
+      const targets = invite.addresses();
+      if (targets.loading) {
+        toast('Wait for the agent list before sending.');
+        return;
+      }
+      if (targets.agents.length && targets.library) {
+        if (t.length > 3000) {
+          toast('Shorten the guest question to 3,000 characters.');
+          return;
+        }
+        const current = discussion;
+        current.library = targets.library;
+        const done = composer.submit();
+        const ok = await current.request(
+          'mention',
+          targets.agents[0].id,
+          t,
+          undefined,
+          targets.agents.map((a) => a.id)
+        );
+        done?.(ok);
+        if (ok) current.selected = '';
+        if (current === discussion) box?.focus();
+        return;
+      }
+    }
     if (room && room.selected && room.selected !== room.hostId) {
       if (!guest || chat?.private) {
         toast('Review the recipient before sending.');
@@ -1520,6 +1538,10 @@
               revoke={(_, to) => void room?.request('revoke', to)}
               disabled={thinking || !!room.busy}
             />
+          {:else if room?.retired}
+            <span class="flex items-center gap-2 text-small text-content-secondary">
+              <AgentFace agent={room.retired} size={32} />{room.retired.name} · Removed
+            </span>
           {:else if room}
             <span class="truncate text-small text-content-secondary">
               {room.unavailable ? 'Agent unavailable' : 'Loading agent…'}
@@ -1811,11 +1833,12 @@
                 {@const held = heldLink(l.held)}
                 {@const actions = lineActions(l)}
                 {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
+                {@const author = l.trail?.profileReply ? undefined : (specialist ?? room?.retired)}
                 {@const speaker = l.trail?.guest}
                 {#if speaker && !speaker.direct}
                   <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
                     <summary class="cursor-pointer">
-                      {speaker.automatic ? (specialist?.name ?? 'An agent') : 'You'}
+                      {speaker.automatic ? (author?.name ?? 'An agent') : 'You'}
                       {speaker.joined ? 'invited' : 'asked'}
                       {speaker.name} · View question
                     </summary>
@@ -1825,20 +1848,25 @@
                 <article
                   class="group flex min-w-0 flex-col gap-3"
                   data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
-                  aria-label={(speaker?.name ?? specialist?.name ?? 'Uuli') + "'s answer"}
+                  aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
                 >
-                  {#if speaker || specialist}
+                  {#if speaker || author}
                     <a
                       href={agentsLink(chat?.folder_id ?? '')}
                       class="flex w-fit items-center gap-2 text-small text-content-secondary hover:text-accent-label"
                     >
-                      <AgentFace agent={speaker ?? specialist!} size={32} /><strong
+                      <AgentFace agent={speaker ?? author!} size={32} /><strong
                         class="text-body text-content-primary"
                       >
-                        {speaker?.name ?? specialist?.name}
+                        {speaker?.name ?? author?.name}
                       </strong>
-                      {speaker?.role ?? (specialist ? roleLabel(specialist) : '')}
+                      {speaker?.role ?? (author ? roleLabel(author) : '')}
+                      {#if speaker?.excerpts !== undefined}<span class="text-caption">
+                          · {speaker.excerpts} chat {speaker.excerpts === 1
+                            ? 'excerpt'
+                            : 'excerpts'}
+                        </span>{/if}
                     </a>
                   {/if}
                   {#if l.text === NO_AI}
@@ -2097,6 +2125,15 @@
                     <div class="-ms-2 flex flex-wrap items-center gap-0.5">
                       <span class="mx-2">{@render timestamp(l)}</span>
                       {@render keepActions(l, actions)}
+                      {#if invite && chat?.folder_id && !l.failed}
+                        <button
+                          type="button"
+                          class="rounded-8 px-2 py-1 text-small text-content-secondary hover:bg-surface-inset hover:text-accent-label"
+                          onclick={() => void invite?.handoff(l.text)}
+                        >
+                          Hand off…
+                        </button>
+                      {/if}
                       {#if corrected.includes(l.id)}
                         <span class="text-content-muted text-small px-2" aria-live="polite">
                           Uuli will remember you said this.
@@ -2224,14 +2261,17 @@
               </div>
             {/key}
           {/if}
-          {#if room?.busy}
-            {@const working = room.library?.agents.find((a) => a.id === room?.busy)}
-            {#if working}<div
-                role="status"
-                class="flex items-center gap-2 text-small text-content-secondary"
-              >
+          {#if discussion.busy}
+            <div
+              role="status"
+              class="flex flex-wrap items-center gap-2 text-small text-content-secondary"
+            >
+              {#each discussion.library?.agents.filter((a) => discussion.busy
+                  .split('|')
+                  .includes(a.id)) ?? [] as working}
                 <AgentFace agent={working} size={30} />{working.name} is thinking…
-              </div>{/if}
+              {/each}
+            </div>
           {/if}
           <div class="empty:hidden" aria-live="polite">
             {@render decisions(progress?.decisions)}
@@ -2455,13 +2495,15 @@
             </div>
           {/if}
           <div class="flex flex-wrap items-center gap-2">
-            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening && !room?.busy && !guest}
+            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !composer.files.length && !clipForSend && !thinking && !listening && !discussion.busy && !guest}
               {#key id + ':' + chat.folder_id}
                 {@const original = unfinished('chat:' + id)}
                 <AgentInvite
                   bind:this={invite}
-                  conversation={room?.library}
-                  consult={specialist ? proposeGuest : undefined}
+                  conversation={discussion.library}
+                  change={(value) => {
+                    composer.text = value;
+                  }}
                   parent={id}
                   folder={chat.folder_id ?? ''}
                   context={chat.context}
@@ -2549,7 +2591,7 @@
                   type="submit"
                   variant={wrong ? 'quiet' : 'primary'}
                   class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                  disabled={!!room?.busy ||
+                  disabled={!!discussion.busy ||
                     sampling ||
                     savingModel ||
                     (!text.trim() && !composer.files.length)}

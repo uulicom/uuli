@@ -296,3 +296,86 @@ test('one reviewed split locks the spec and gives each build an independent revi
     2
   );
 });
+
+test('structured slices restrict inputs and never multiply workers per checkout', async (t) => {
+  const { parseBuilds } = await import('../src/lib/server/workflows/builds.ts');
+  const a = { id: 'a', title: 'North', brief: 'Plant trees' };
+  const b = { id: 'b', title: 'South', brief: 'Plant shrubs', agentId: 'other' };
+  for (const invalid of [
+    [a],
+    [a, a],
+    [a, { ...b, wave: 3 }],
+    [a, { ...b, brief: 'x'.repeat(4001) }],
+    [a, { ...b, target: { mode: 'auto' } }],
+    [a, { ...b, scopePaths: [123] }]
+  ])
+    assert.equal(parseBuilds(invalid), undefined);
+  const many = Array.from({ length: 17 }, (_, i) => ({ ...a, title: String(i), id: String(i) }));
+  assert.equal(parseBuilds(many), undefined);
+  assert.equal(parseBuilds(many.slice(0, 16))?.length, 16);
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const { db } = mem;
+  await db.exec("insert into chats(id,title) values ('parent','Orchard')");
+  const stages = [
+    { ...step('pm', 'pm'), interaction: 'collaborate' },
+    { ...step('build', 'build'), workers: [specialists[0], { ...specialists[1], id: 'other' }] }
+  ];
+  await db.query(
+    "insert into workflow_runs(id,batch_id,parent_chat_id,title,status,stages) values ('r','existing','parent','Garden','waiting_alignment',$1)",
+    [JSON.stringify(stages)]
+  );
+  await db.exec(
+    "insert into workflow_tasks(id,run_id,stage_id,title,brief,target,workspace,status) values ('task','r','pm','Plan','Plan','{}','{}','waiting_alignment')"
+  );
+  assert.equal(await decide(db, 'r', 1, 'align', 'Spec', [a, b]), true);
+  const result = await db.query<{ title: string; agent_id: string; batch_id: string }>(
+    "select t.title,agent_id,batch_id from workflow_tasks t join workflow_runs r on t.run_id=r.id where t.stage_id='build' order by t.title"
+  );
+  assert.deepEqual(result.rows, [
+    { title: 'North', agent_id: specialists[0].id, batch_id: 'existing' },
+    { title: 'South', agent_id: 'other', batch_id: 'existing' }
+  ]);
+});
+
+test('only a confirmed sign-off on the exact approved PR unblocks a dependent wave', async (t) => {
+  const { finishMergedWave } = await import('../src/lib/server/workflows/engine.ts');
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const { db } = mem;
+  await db.exec("insert into chats(id,title) values ('parent','Orchard')");
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages,initiative_id,build_wave) values ('r','parent','Base','waiting_gate',$1,'x',1), ('s','parent','Feature','running',$1,'x',2)",
+    [JSON.stringify([step('build', 'build')])]
+  );
+  const job = {
+    state: 'merged' as const,
+    merge: true,
+    branch: 'work',
+    repo: 'orchard/fruit',
+    number: 5,
+    sha: 'a'.repeat(40),
+    base: 'main',
+    mergeSha: 'b'.repeat(40),
+    account: 'test',
+    auto: false,
+    profile: 'fake',
+    until: 50
+  };
+  for (const invalid of [
+    { ...job, state: 'uncertain' as const },
+    { ...job, number: 3 },
+    { ...job, mergeSha: undefined },
+    { ...job, merge: false },
+    { ...job, sha: 'c'.repeat(40) }
+  ])
+    assert.equal(await finishMergedWave(db, 'r', 1, job, invalid), false);
+  assert.equal(await finishMergedWave(db, 'r', 1, job, job), true);
+  assert.equal(await finishMergedWave(db, 'r', 1, job, job), false);
+  assert.equal((await locked(db, 'r'))?.status, 'completed');
+  assert.equal(
+    (await db.query("select payload->>'sha' as sha from workflow_events where kind='wave_merge'"))
+      .rows[0].sha,
+    job.mergeSha
+  );
+});

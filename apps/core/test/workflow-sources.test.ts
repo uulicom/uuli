@@ -33,6 +33,11 @@ mock.module('../src/lib/server/live/github.ts', {
   exports: {
     ...github,
     origin: async () => origin,
+    account: async () => 'orchard-user',
+    fetchMerge: async (common: string, r: string, commit: string) => {
+      assert.deepEqual([common, r], [tree.common, repo]);
+      return sha;
+    },
     openTickets: async (r: string, pulls: boolean) => {
       assert.equal(r, repo);
       reads++;
@@ -78,6 +83,16 @@ test('folder picker separates issues from trusted pulls and binds approval to pr
     sources: {}
   };
   await mem.setSetting('access', access);
+  const { waveCommits } = await import('../src/lib/server/workflows/sources.ts');
+  const merge = { repo, sha, account: 'orchard-user' };
+  assert.deepEqual(await waveCommits(request, [merge], async () => true), [sha]);
+  await assert.rejects(waveCommits(request, [merge], async () => false));
+  for (const change of [
+    { repo: 'other/fruit' },
+    { account: 'someone-else' },
+    { sha: 'b'.repeat(40) }
+  ])
+    await assert.rejects(waveCommits(request, [{ ...merge, ...change }], async () => true));
   const issues = await listTickets({ ...request, kind: 'issues' });
   assert.deepEqual(
     issues.map((i) => i.title),
@@ -240,4 +255,13 @@ test('the Linear picker uses one fixed read and never starts a model turn', asyn
   assert.deepEqual(linearTickets(response), [
     { title: 'https://linear.app/fruit/issue/FR-3 Sort fruit\nBy size' }
   ]);
+});
+
+test('wave bases require all confirmed merges and never discard newer local commits', async () => {
+  const [old, first, last, ahead] = ['1', '2', '3', '4'].map((s) => s.repeat(40));
+  const includes = async (tip: string, ancestor: string) => tip > ancestor;
+  assert.equal(await work.waveBase(old, [last, first], includes), last);
+  assert.equal(await work.waveBase(ahead, [first, last], includes), ahead);
+  assert.equal(await work.waveBase(old, [first, last], async () => false), undefined);
+  assert.equal(await work.waveBase(old, ['main'], includes), undefined);
 });

@@ -102,6 +102,7 @@ test('one review starts just the chosen items concurrently, with separate contex
       { ...choice, selected: [] },
       { ...choice, modes: ['auto', 'ask', 'ask'] },
       { ...choice, specialists: ['unavailable', '', ''] },
+      { ...choice, overrides: ['inline-1', '', ''] },
       { ...choice, developer: true },
       { ...choice, selected: [1, 1] },
       { ...choice, selected: [3] },
@@ -277,12 +278,13 @@ test(
 );
 
 test(
-  'reviewed Developer Mode specialists keep Ask and Plan on separate real worktrees',
+  'Developer Mode handoffs and parallel launches in a disposable project',
   { skip: process.platform !== 'darwin' },
-  async () => {
+  async (t) => {
     const { sessionOf, setPreset } = await import('../src/lib/server/live/session.ts');
     const { developerIdentity, folderKey } = await import('../src/lib/server/folder-defaults.ts');
-    const { startChats } = await import('../src/lib/server/live/start-chats.ts');
+    const { startChats, handoffRoster, handoffBrief } =
+      await import('../src/lib/server/live/start-chats.ts');
     const { beginWork } = await import('../src/lib/server/live/worktree.ts');
     const { chatChoiceKey, idOf } = await import('../src/lib/server/chat-models.ts');
     const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
@@ -325,6 +327,7 @@ test(
     await mem.setSetting(folderKey(folder), {
       project,
       isolated: true,
+      agentNotes: { 'builtin-builder': 'Keep the existing tree labels.' },
       choice: { profile, mode: 'auto' },
       developer: { scope: 'folder', identity: developerIdentity(folder, repo), connections: [] }
     });
@@ -344,6 +347,7 @@ test(
       native: { trusted: true },
       canStartChats: true
     });
+    assert.match((await handoffRoster(id))!, /Byte \(builtin-builder, build\)/);
     let calls = 0;
     useCliRunner(
       fakeCli(() => {
@@ -352,42 +356,227 @@ test(
       }).runner
     );
     try {
-      const run = startChats(turn, tasks.slice(0, 2));
-      await until(() => permitAsks().some((a) => !!a.chats));
-      const ask = permitAsks().find((a) => a.chats)!;
-      assert.equal(ask.chats!.developer, 'isolated');
-      assert.ok(
-        ask.chats!.specialists?.some((a) => a.id === 'builtin-builder'),
-        'fixture roster includes builder'
+      await t.test(
+        'reviewed specialists keep Ask and Plan on separate worktrees, including a provider override',
+        async () => {
+          const run = startChats(turn, tasks.slice(0, 2));
+          await until(() => permitAsks().some((a) => !!a.chats));
+          const ask = permitAsks().find((a) => a.chats)!;
+          assert.equal(ask.chats!.developer, 'isolated');
+          assert.ok(
+            ask.chats!.specialists?.some((a) => a.id === 'builtin-builder'),
+            'fixture roster includes builder'
+          );
+          const inline = ask.chats!.specialists!.find((a) => a.profile)!;
+          assert.ok(inline);
+          assert.equal(
+            answerPermit(ask.id, ask.code, true, undefined, undefined, {
+              ...choice,
+              selected: [0, 1],
+              developer: true,
+              specialists: ['builtin-architect', 'builtin-builder'],
+              overrides: ['', 'builtin-reviewer'],
+              modes: ['ask', 'ask']
+            }),
+            false
+          );
+          assert.ok(
+            answerPermit(ask.id, ask.code, true, undefined, undefined, {
+              ...choice,
+              selected: [0, 1],
+              developer: true,
+              specialists: ['builtin-architect', 'builtin-builder'],
+              overrides: ['', inline.id],
+              modes: ['plan', 'ask']
+            })
+          );
+          const response = await run;
+          assert.match(JSON.stringify(response), /Started 2 of 2/);
+          await settled(id);
+          const children = (await listChats()).filter((c) => c.context === 'handoff:' + id);
+          assert.equal(children.length, 2);
+          const checkouts = new Set([source.session.folder]);
+          for (const child of children) {
+            if (child.title === tasks[1].title) {
+              assert.equal(child.agentId, 'builtin-builder');
+              assert.match(
+                (await handoffBrief(child.id, id))!,
+                /Byte[\s\S]+Keep the existing tree labels.[\s\S]+hedge/
+              );
+              assert.equal(await handoffBrief(child.id, 'another-parent'), undefined);
+            }
+            const session = sessionOf(child.id);
+            assert.equal(session?.worktree?.source, repo);
+            assert.ok(session && !session.preset && !session.commitsFine && !session.fetchesFine);
+            checkouts.add(session.folder);
+            const selected = await mem.getSetting<{ mode: string; profile: string }>(
+              chatChoiceKey(child.id)
+            );
+            assert.equal(selected?.profile, profile);
+            assert.equal(selected.mode, child.title === tasks[0].title ? 'plan' : 'ask');
+          }
+          assert.equal(checkouts.size, 3);
+          assert.equal(calls, 2);
+        }
       );
-      assert.ok(
-        answerPermit(ask.id, ask.code, true, undefined, undefined, {
-          ...choice,
-          selected: [0, 1],
-          developer: true,
-          specialists: ['builtin-architect', 'builtin-builder'],
-          modes: ['plan', 'ask']
-        })
+      await t.test(
+        'a Plan parent can propose a named Developer Mode worker, and declining runs only the parent',
+        async () => {
+          const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+          const parent = (await createChat({ folder, title: 'Plan' })).id;
+          await mem.setSetting(chatChoiceKey(parent), { profile, mode: 'plan' });
+          assert.ok((await beginWork(parent, repo, 'local', undefined, false)).ok);
+          let response = '';
+          let instructions = '';
+          const pretend = fakeCli(async (run) => {
+            instructions = JSON.stringify([run.input, run.args, run.chatInput?.system]);
+            const reply = await handleLocalMcp(
+              new Request('http://127.0.0.1/mcp/local', {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  accept: 'application/json, text/event-stream',
+                  authorization: 'Bearer ' + run.env?.UULI_LOCAL_TOKEN,
+                  'mcp-protocol-version': '2025-06-18'
+                },
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 1,
+                  method: 'tools/call',
+                  params: {
+                    name: 'handoff_work',
+                    arguments: { tasks: [{ ...tasks[2], agentId: 'builtin-builder' }] }
+                  }
+                })
+              })
+            );
+            response = await reply.text();
+            return { text: 'Ready.' };
+          });
+          useCliRunner(pretend.runner);
+          const answer = say(parent, 'Ask Byte to check the drip timer in a separate chat.');
+          await until(() => !!response || permitAsks().some((a) => !!a.chats));
+          const card = permitAsks().find((a) => a.chats);
+          assert.ok(card, response);
+          assert.equal(card.chats?.developer, 'isolated');
+          assert.equal(card.chats?.tasks[0].agentId, 'builtin-builder');
+          assert.ok(answerPermit(card.id, card.code, false));
+          await answer;
+          assert.equal(pretend.runs.length, 1);
+          assert.ok(instructions.includes('handoff_work'), 'handoff_work');
+          assert.ok(instructions.includes('handoff_status'), 'handoff_status');
+          assert.ok(instructions.includes('builtin-builder'), 'builtin-builder');
+          assert.doesNotMatch(instructions, /Keep the existing tree labels/);
+          assert.ok(!(await listChats()).some((c) => c.context === 'handoff:' + parent));
+        }
       );
-      const response = await run;
-      assert.match(JSON.stringify(response), /Started 2 of 2/);
-      await settled(id);
-      const children = (await listChats()).filter((c) => c.context === 'handoff:' + id);
-      assert.equal(children.length, 2);
-      const checkouts = new Set([source.session.folder]);
-      for (const child of children) {
-        const session = sessionOf(child.id);
-        assert.equal(session?.worktree?.source, repo);
-        assert.ok(session && !session.preset && !session.commitsFine && !session.fetchesFine);
-        checkouts.add(session.folder);
-        const selected = await mem.getSetting<{ mode: string; profile: string }>(
-          chatChoiceKey(child.id)
-        );
-        assert.equal(selected?.profile, profile);
-        assert.equal(selected.mode, child.title === tasks[0].title ? 'plan' : 'ask');
-      }
-      assert.equal(checkouts.size, 3);
-      assert.equal(calls, 2);
+      await t.test(
+        'direct launch validates named agents and shares only the selected checkouts',
+        async () => {
+          useCliRunner(
+            fakeCli(() => {
+              calls++;
+              return { text: 'Ready.' };
+            }).runner
+          );
+          const { launchParallel } = await import('../src/lib/server/workflows/parallel.ts');
+          const { launchRevision } = await import('../src/lib/server/workflows/library.ts');
+          const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
+          const { catalog } = await import('../src/lib/server/chat-models.ts');
+          const { drain } = await import('../src/lib/server/workflows/runtime.ts');
+          const { branchChoices } = await import('../src/lib/server/live/worktree.ts');
+          const { profiles } = await catalog();
+          const agents = starterAgents([{ profileId: profile, cli: 'codex', mode: 'plan' }], 'now');
+          const revision = launchRevision([], agents, {
+            'builtin-builder': 'Keep the existing tree labels.'
+          });
+          const branch = (await branchChoices(project)).find((b) => b.ref === 'refs/heads/main')!;
+          assert.ok(branch);
+          const row = {
+            agentId: 'builtin-builder',
+            goal: 'Check soil',
+            workspace: 'shared_worktree',
+            mode: 'ask'
+          };
+          const input = {
+            project,
+            folder,
+            revision,
+            tasks: [
+              row,
+              { ...row, goal: 'Check water', mode: 'plan' },
+              { ...row, goal: 'Check fences', workspace: 'new_worktree', mode: 'auto' },
+              {
+                ...row,
+                goal: 'Check tools',
+                workspace: 'attach_pr_or_branch',
+                branch: branch.ref + '@' + branch.sha
+              }
+            ]
+          };
+          for (const invalid of [
+            { revision: 'obsolete' },
+            { tasks: [row, { ...row, agentId: 'not-available' }] },
+            { tasks: [{ ...row, workspace: 'attach_pr_or_branch', branch: 'main' }] },
+            { tasks: [{ ...row, branch: 'main' }] }
+          ])
+            await assert.rejects(launchParallel({ ...input, ...invalid }, agents, profiles));
+          const { parent } = await launchParallel(input, agents, profiles);
+          assert.equal(calls, 2, 'no planning turn');
+          await drain();
+          const progress = () =>
+            mem.db.query<{
+              status: string;
+              goal: string;
+              agent_id: string;
+              checkout: string;
+              brief: string;
+              receipt: unknown;
+            }>(
+              "select t.goal,t.agent_id,t.status,t.workspace->>'checkout' as checkout,t.brief,t.receipt from workflow_tasks t join workflow_runs r on t.run_id=r.id where r.parent_chat_id=$1 order by goal",
+              [parent]
+            );
+          for (let i = 0; i < 500; i++) {
+            if ((await progress()).rows.every((t) => !['queued', 'running'].includes(t.status)))
+              break;
+            await delay(10);
+          }
+          const rows = (await progress()).rows;
+          assert.equal(rows.length, 4);
+          assert.ok(
+            rows.every(
+              (t) =>
+                t.status === 'completed' &&
+                t.agent_id === 'builtin-builder' &&
+                t.brief.includes('Keep the existing tree labels.')
+            ),
+            JSON.stringify(rows)
+          );
+          assert.equal(
+            rows.find((t) => t.goal === 'Check soil')!.checkout,
+            rows.find((t) => t.goal === 'Check water')!.checkout
+          );
+          assert.equal(new Set(rows.map((t) => t.checkout)).size, 3);
+          assert.equal(calls, 6);
+          const parallel = (await listChats()).filter((c) => c.context === 'handoff:' + parent);
+          assert.equal(parallel.length, 4);
+          assert.ok(parallel.every((c) => c.agentId === 'builtin-builder'));
+          const { chatPrompt } = await import('../src/lib/server/ask.ts');
+          const prompt = await chatPrompt({
+            chat: parallel[0].id,
+            context: 'handoff:' + parent,
+            question: 'What is next?'
+          });
+          assert.match(prompt.system, /Byte[\s\S]+Keep the existing tree labels.[\s\S]+Check /);
+          assert.doesNotMatch(prompt.system, /Scout|Mira/);
+          await mem.setSetting(folderKey(folder), {
+            project,
+            isolated: true,
+            agentNotes: { 'builtin-builder': 'Keep the existing tree labels.' }
+          });
+          await assert.rejects(launchParallel(input, agents, profiles));
+        }
+      );
     } finally {
       process.env.PATH = oldPath;
       closeTurn(turn);

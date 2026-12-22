@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentFace from '#lib/chats/AgentFace.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { clock, dateWords, dayOf, weekdayOf, WEEKDAYS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
@@ -165,7 +166,15 @@
         {#each report.workflowUsage[lens] as group (group.key)}
           <details class="border-b border-border-subtle py-2 text-small">
             <summary class="cursor-pointer">
-              {group.name} · {fmt(group.tokens)} tokens · {Math.round(
+              {#if lens === 'By Agent' && group.face}<span
+                  class="inline-flex items-center gap-1.5 align-middle"
+                >
+                  <AgentFace agent={group.face} size={22} />{group.name}<span
+                    class="text-content-secondary"
+                  >
+                    {group.face.role}{group.face.removed ? ' · Removed' : ''}
+                  </span>
+                </span>{:else}{group.name}{/if} · {fmt(group.tokens)} tokens · {Math.round(
                 (group.rework * 100) / Math.max(1, group.tokens)
               )}% rework
             </summary>

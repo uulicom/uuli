@@ -1,7 +1,7 @@
 <script lang="ts">
   import AgentFace from './AgentFace.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { roleLabel } from './team.ts';
+  import { missingAgents, roleLabel } from './team.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { untrack } from 'svelte';
   import { send } from '#lib/api.ts';
@@ -102,7 +102,9 @@
     ]
   ];
 
-  let expanded = $state(untrack(() => stages[0]?.id));
+  let expanded = $state(
+    untrack(() => (stages.find((s) => missingAgents(s, agents).length) ?? stages[0])?.id)
+  );
   let title = $state<HTMLInputElement>();
   const pauses = $derived(
     stages.filter((s) => s.gate === 'pause' || s.interaction === 'collaborate').length
@@ -170,7 +172,9 @@
     </div>
     <Button
       {busy}
-      disabled={!name.trim() || !stages.every((s) => s.name.trim() && s.goal.trim())}
+      disabled={!name.trim() ||
+        stages.some((s) => missingAgents(s, agents).length) ||
+        !stages.every((s) => s.name.trim() && s.goal.trim())}
       onclick={save}
     >
       Save workflow
@@ -188,6 +192,7 @@
   {#each stages as step, i (step.id)}
     {@const open = expanded === step.id}
     {@const members = agents.filter((a) => (step.agentIds ?? [step.agentId]).includes(a.id))}
+    {@const missing = missingAgents(step, agents)}
     {@const person = members[0]}
     {@const names =
       step.targetOverride?.cli ?? (members.map((a) => a.name).join(' + ') || 'Choose an agent')}
@@ -203,6 +208,9 @@
           />{/if}
         {#if open}
           <div class="min-w-0 grow grid gap-2">
+            {#if missing.length}<span class="text-caption text-status-caution-label">
+                Needs an agent
+              </span>{/if}
             <input
               class="min-w-0 rounded-8 text-heading font-semibold"
               maxlength="100"
@@ -211,9 +219,22 @@
               bind:value={step.name}
             />
             {#if step.agentIds}<span class="text-small text-content-secondary">{names}</span>
+              {#each missing as id}
+                <Dropdown
+                  label="Choose a replacement"
+                  size="sm"
+                  value=""
+                  options={agents
+                    .filter((a) => !members.includes(a))
+                    .map((a) => ({ value: a.id, label: a.name + ' · ' + roleLabel(a) }))}
+                  onchange={(v) => {
+                    step.agentIds = step.agentIds?.map((a) => (a === id ? v : a));
+                  }}
+                />
+              {/each}
             {:else}
               <Dropdown
-                label="Agent"
+                label={missing.length ? 'Choose a replacement' : 'Agent'}
                 size="sm"
                 class="justify-self-start"
                 value={step.targetOverride ? '' : (step.agentId ?? '')}
@@ -250,7 +271,9 @@
               <strong class="text-heading">{step.name || 'Untitled step'}</strong><span
                 class="mt-1 block text-small text-content-secondary"
               >
-                {names}{person && !step.agentIds && !step.targetOverride
+                {#if missing.length}<span class="text-status-caution-label">
+                    Needs an agent ·
+                  </span>{/if}{names}{person && !step.agentIds && !step.targetOverride
                   ? ' · ' + roleLabel(person)
                   : ''}
               </span>
@@ -347,7 +370,9 @@
                           step.agentId === reviewer.id}
                         onchange={(e) => {
                           const ids = new Set(
-                            step.agentIds ?? (step.agentId ? [step.agentId] : [])
+                            (step.agentIds ?? (step.agentId ? [step.agentId] : [])).filter(
+                              (id) => !missing.includes(id)
+                            )
                           );
                           if (e.currentTarget.checked) ids.add(reviewer.id);
                           else ids.delete(reviewer.id);

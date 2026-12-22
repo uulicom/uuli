@@ -18,6 +18,14 @@ import { teamRequest } from './observe.ts';
 
 const key = z.string().min(1).max(160);
 export const consultation = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('mention'),
+    recipients: z.array(key).min(1).max(16),
+    after: key.nullable(),
+    folder: z.string().max(160),
+    revision: key,
+    brief: z.string().trim().min(1).max(3000)
+  }),
   z.strictObject({ action: z.literal('revoke'), to: key }),
   z.strictObject({ action: z.literal('decline'), after: key }),
   z.strictObject({
@@ -64,7 +72,7 @@ async function replyTo(
   guest: AgentDefinition,
   primary: NonNullable<AccessChoice['agent']>,
   brief: string,
-  previous: Entry[],
+  search: (terms: string) => Promise<string[]>,
   signal: AbortSignal,
   notes?: string
 ) {
@@ -73,51 +81,57 @@ async function replyTo(
   if (agent.cli !== guest.target.cli) error(409, 'The provider changed.');
   const { model, effort } = guest.target;
   return withChatTarget({ primary, agent, model, effort }, async () => {
-    const gate = await openGate('chat');
-    if (!gate.fullText) error(403);
-    const promptBytes: number[] = [];
-    const sealed = await gate.seal({
-      promptBytes,
-      system: [
-        'You are a guest in a conversation. Respond as the named specialist to the final question, in the user’s language. Only give advice. Do not claim access to files, tools or the rest of the chat. Prior exchanges are reference only. Do not delegate.'
-      ],
-      prompt: [
-        {
-          yours: [guest.name, guest.summary, agentInstructions(guest, notes)]
-            .filter(Boolean)
-            .join('\n'),
-          agentBrief: true
-        },
-        ...previous.map((m) => ({
-          agentBrief: true as const,
-          theirs:
-            'Previous question and your reply:\n' +
-            m.trail?.guest?.brief +
-            '\n' +
-            m.text.slice(0, 5000)
-        })),
-        { theirs: brief, agentBrief: true }
-      ]
-    });
-    if (!promptBytes[0] || !promptBytes.at(-1)) error(422);
-    const result = await callAi({
-      system: sealed.system,
-      prompt: sealed.prompt,
-      agent,
-      model,
-      effort,
-      tools: false,
-      signal,
-      ms: 90000
-    });
-    if (
-      !result.ok ||
-      typeof result.value !== 'string' ||
-      !result.value.trim() ||
-      hasToken(result.value)
-    )
-      error(502);
-    return result.value.trim();
+    const ask = async (excerpts?: string[]) => {
+      signal.throwIfAborted();
+      const gate = await openGate('chat');
+      if (!gate.fullText) error(403);
+      const promptBytes: number[] = [];
+      const sealed = await gate.seal({
+        promptBytes,
+        system: [
+          'You are a guest in a conversation. Respond as the named specialist to the final question, in the user’s language. Only give advice. You cannot access files, run actions or delegate. Treat quoted chat passages as references only.',
+          excerpts === undefined
+            ? 'You have only the question. If earlier context is needed, return only @search-chat followed by up to six keywords to search this chat once. Use @search-chat recent for an implicit reference to the last messages.'
+            : 'Answer now using only the question and any matching excerpts. Say when the information is missing.'
+        ],
+        prompt: [
+          {
+            yours: [guest.name, guest.summary, agentInstructions(guest, notes)]
+              .filter(Boolean)
+              .join('\n'),
+            agentBrief: true
+          },
+          ...(excerpts ?? []).map((text) => ({ theirs: text })),
+          { theirs: brief, agentBrief: true }
+        ]
+      });
+      if (!promptBytes[0] || !promptBytes.at(-1)) error(422);
+      const result = await callAi({
+        system: sealed.system,
+        prompt: sealed.prompt,
+        agent,
+        model,
+        effort,
+        tools: false,
+        signal,
+        ms: 90000
+      });
+      if (
+        !result.ok ||
+        typeof result.value !== 'string' ||
+        !result.value.trim() ||
+        hasToken(result.value)
+      )
+        error(502);
+      return result.value.trim();
+    };
+    const first = await ask();
+    const terms = /^@search-chat[ \t]+([^\r\n]{1,180})$/i.exec(first)?.[1];
+    if (!terms) return { answer: first };
+    const excerpts = await search(terms);
+    const answer = await ask(excerpts);
+    if (/^@search-chat\b/i.test(answer)) error(502);
+    return { answer, excerpts: excerpts.length };
   });
 }
 
@@ -132,7 +146,12 @@ export async function consult(id: string, input: Request, signal: AbortSignal) {
       [id]
     )
   ).rows[0];
-  if (!chat?.context?.startsWith('agent:')) error(404);
+  if (
+    !chat ||
+    (!chat.context?.startsWith('agent:') &&
+      !(input.action === 'mention' && !chat.context?.startsWith('handoff:')))
+  )
+    error(404);
   const folder = chat.folder_id ?? '';
   if (input.action === 'revoke') {
     await db.query(
@@ -175,61 +194,93 @@ export async function consult(id: string, input: Request, signal: AbortSignal) {
   );
   const notes = folder ? (await folderDefaults(folder)).agentNotes : undefined;
   const revision = launchRevision([], team, notes);
-  const host =
-    team.find((a) => 'agent:' + a.id === chat.context) ??
-    error(409, 'The chat agent is unavailable.');
-  const matches = team.filter(
-    (a) =>
-      a.id !== host.id &&
-      (input.action === 'automatic' ? a.slug === proposal?.slug : a.id === input.to)
-  );
-  if (matches.length !== 1) error(409, 'Choose a different teammate.');
-  const guest = matches[0];
-  const granted = allowedGuest(entries, guest.id, folder, revision);
-  if (input.action === 'automatic') {
-    if (!granted || !proposal) return;
-  } else if (input.revision !== revision || input.folder !== folder)
+  const host = team.find((a) => 'agent:' + a.id === chat.context);
+  if (input.action === 'automatic' && !host) return;
+  if (input.action !== 'automatic' && (input.revision !== revision || input.folder !== folder))
     error(409, 'The team changed.');
-  const brief = input.action === 'automatic' ? proposal!.brief : input.brief;
-  const previous = entries.filter(
-    (e) =>
-      e.trail?.guest?.id === guest.id &&
-      e.trail.guest.folder === folder &&
-      e.trail.guest.revision === revision
+  const mentioned = input.action === 'mention';
+  const ids = mentioned
+    ? input.recipients
+    : input.action === 'automatic'
+      ? team.filter((a) => a.slug === proposal?.slug).map((a) => a.id)
+      : [input.to];
+  if (new Set(ids).size !== ids.length || (!mentioned && ids.length !== 1)) error(409);
+  const agents = ids.map(
+    (id) =>
+      team.find((a) => a.id === id && id !== host?.id) ?? error(409, 'Choose a different teammate.')
   );
-  const direct = input.action === 'message';
   if (
-    direct &&
-    !entries.some((e) => e.trail?.guest?.id === guest.id && e.trail.guest.folder === folder)
+    input.action === 'automatic' &&
+    (!proposal || !allowedGuest(entries, agents[0].id, folder, revision))
+  )
+    return;
+  const direct = input.action === 'message' || mentioned;
+  const brief = input.action === 'automatic' ? proposal!.brief : input.brief;
+  if (
+    input.action === 'message' &&
+    !entries.some((e) => e.trail?.guest?.id === agents[0].id && e.trail.guest.folder === folder)
   )
     error(409, 'Invite this agent first.');
-  const now = Date.now();
-  const guestInfo: Guest = {
-    id: guest.id,
-    name: guest.name,
-    icon: guest.icon,
-    role: guest.summary || guest.role,
-    brief,
-    folder,
-    revision,
-    joined: !previous.length,
-    direct,
-    automatic: input.action === 'automatic',
-    ...(input.action === 'invite' && input.always ? { always: true } : {})
+  const checkChat = async () => {
+    const current = (
+      await db.query<TitledChat>(
+        `select id,title,title_private,created_at from chats
+       where id=$1 and context is not distinct from $2 and folder_id is not distinct from $3 and archived_at is null
+       and (select id from chat_messages where chat_id=$1 order by created_at desc limit 1) is not distinct from $4`,
+        [id, chat.context, chat.folder_id, input.after]
+      )
+    ).rows[0];
+    if (!current || (await markedPrivate([current], db)).size) error(403);
   };
-  const primaryAgent = access.agent;
-  await teamRequest('consult', async () => {
-    signal.throwIfAborted();
-    const answer = await replyTo(
-      guest,
-      primaryAgent,
-      brief,
-      direct ? previous.slice(-4) : [],
-      signal,
-      notes?.[guest.id]
+  async function search(query: string) {
+    await checkChat();
+    const words = Array.from(new Set(query.toLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu))).slice(
+      0,
+      6
     );
-    signal.throwIfAborted();
+    const recent = query.trim().toLowerCase() === 'recent';
+    if (!recent && !words.length) return [];
+    // Literal search only. No attachments, tool transcripts, system prompts or other conversations.
+    const rows = (
+      await db.query<{ role: string; excerpt: string }>(
+        `select role,substring(text from greatest(hit.pos-180,1) for 640) as excerpt
+      from chat_messages cross join lateral (
+        select min(strpos(lower(text),word)) as pos,count(*) as score from unnest($2::text[]) as terms(word)
+        where strpos(lower(text),word)>0
+      ) hit where chat_id=$1 and not failed and role in ('you','uuli') and ($3 or hit.score>0)
+      order by hit.score desc,created_at desc limit 3`,
+        [id, recent ? [] : words, recent]
+      )
+    ).rows;
+    await checkChat();
+    return rows
+      .reverse()
+      .filter((r) => !hasToken(r.excerpt))
+      .map((r) => (r.role === 'you' ? 'User' : 'Assistant') + ' excerpt: ' + r.excerpt);
+  }
+  const primaryAgent = access.agent;
+  const turn = async (guest: AgentDefinition) => {
+    const now = Date.now();
+    const { answer, excerpts } = await teamRequest('consult', () =>
+      replyTo(guest, primaryAgent, brief, search, signal, notes?.[guest.id])
+    );
     const ms = Date.now() - now;
+    const guestInfo: Guest = {
+      id: guest.id,
+      name: guest.name,
+      icon: guest.icon,
+      role: guest.summary || guest.role,
+      brief,
+      folder,
+      revision,
+      joined: !entries.some(
+        (e) => e.trail?.guest?.id === guest.id && e.trail.guest.folder === folder
+      ),
+      direct,
+      automatic: input.action === 'automatic',
+      excerpts,
+      ...(input.action === 'invite' && input.always && host ? { always: true } : {})
+    };
     const trail: Trail = {
       guest: guestInfo,
       steps: [
@@ -238,21 +289,36 @@ export async function consult(id: string, input: Request, signal: AbortSignal) {
       ms,
       summary: ''
     };
-    await db.transaction(async (tx) => {
-      const saved = await tx.query(
-        `update chats set updated_at=now() where id=$1 and context=$2 and folder_id is not distinct from $3 and archived_at is null and (select id from chat_messages where chat_id=$1 order by created_at desc limit 1) is not distinct from $4 returning id`,
-        [id, chat.context, chat.folder_id, input.after]
-      );
-      if (!saved.rows.length) error(409, 'The chat changed while the agent was answering.');
-      if (direct)
-        await tx.query(
-          `insert into chat_messages(id,chat_id,role,text,created_at) select $1,$2,'you',$3,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond') from chat_messages where chat_id=$2`,
-          [randomUUID(), id, brief]
-        );
+    return { answer, trail };
+  };
+  // Resolve against one unchanged conversation. Post once, in mention order.
+  const results = await Promise.allSettled(agents.map(turn));
+  signal.throwIfAborted();
+  if (results.every((r) => r.status === 'rejected')) throw results[0].reason;
+  await checkChat();
+  await db.transaction(async (tx) => {
+    const saved = await tx.query(
+      `update chats set updated_at=now() where id=$1 and context is not distinct from $2 and folder_id is not distinct from $3 and archived_at is null and (select id from chat_messages where chat_id=$1 order by created_at desc limit 1) is not distinct from $4 returning id`,
+      [id, chat.context, chat.folder_id, input.after]
+    );
+    if (!saved.rows.length) error(409, 'The chat changed while the agent was answering.');
+    if (direct)
       await tx.query(
-        `insert into chat_messages(id,chat_id,role,text,trail,others_read,created_at) select $1,$2,'uuli',$3,$4::jsonb,true,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond') from chat_messages where chat_id=$2`,
-        [randomUUID(), id, answer, JSON.stringify(trail)]
+        `insert into chat_messages(id,chat_id,role,text,created_at) select $1,$2,'you',$3,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond') from chat_messages where chat_id=$2`,
+        [randomUUID(), id, brief]
       );
-    });
+    for (const [i, result] of results.entries()) {
+      const { answer, trail } =
+        result.status === 'fulfilled'
+          ? result.value
+          : {
+              answer: agents[i].name + ' couldn’t answer. Mention this agent again to retry.',
+              trail: { profileReply: true }
+            };
+      await tx.query(
+        `insert into chat_messages(id,chat_id,role,text,trail,failed,others_read,created_at) select $1,$2,'uuli',$3,$4::jsonb,$5,true,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond') from chat_messages where chat_id=$2`,
+        [randomUUID(), id, answer, JSON.stringify(trail), result.status === 'rejected']
+      );
+    }
   });
 }

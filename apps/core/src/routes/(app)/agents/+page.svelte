@@ -4,6 +4,7 @@
   import { get, send } from '#lib/api.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { agentsLink, type TeamLibrary } from '#lib/chats/team.ts';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import MyAgents from '#lib/chats/MyAgents.svelte';
   import WorkflowLibrary from '#lib/chats/WorkflowLibrary.svelte';
   import MissionControl from '#lib/chats/MissionControl.svelte';
@@ -178,9 +179,11 @@
             </div>
           </details>
         {/if}
-      {:else if !problem}<p class="mx-auto p-8 text-content-secondary" role="status">
-          Loading your team…
-        </p>{/if}
+      {:else if !problem}
+        <div class="grid min-h-64 place-items-center" role="status">
+          <UuliDraw loop width={96} label="Loading your team" />
+        </div>
+      {/if}
     </div>
   {/key}
 </div>

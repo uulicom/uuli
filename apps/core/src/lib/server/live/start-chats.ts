@@ -11,10 +11,10 @@ import { type ChatBatch } from '../../permits/types.ts';
 import { askChats } from '../ai/permits.ts';
 import { sameProfile } from '../chat-context.ts';
 import { chatTarget, chatChoiceKey, idOf } from '../chat-models.ts';
+import { aimedAtAi } from '../their-words.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat } from '../chats.ts';
 import { record } from '../diagnostics.ts';
-import { developerChat } from './developer-chat.ts';
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
@@ -57,8 +57,8 @@ async function destination(parent: string, turn: LiveTurn) {
       : undefined;
   const connectors = session?.connectors ?? (await mem.getSetting<boolean>(connectorKey(parent)));
   const developer =
-    turn.native?.trusted && project && target.mode === 'auto'
-      ? await developerChat(parent, target.agent)
+    project && access.liveReads && access.liveWrites
+      ? await developerFolder(parent, idOf(target.agent), project.path)
       : undefined;
   return {
     developer:
@@ -190,6 +190,58 @@ async function startOne(
   }
 }
 
+async function availableAgents(folder?: string) {
+  const available = await catalog().catch(() => ({ profiles: [], primary: '' }));
+  const profiles = available.profiles
+    .filter((p) => !p.signInId)
+    .sort((a, b) => Number(b.id === available.primary) - Number(a.id === available.primary));
+  const agents = await roster(
+    (await memory()).db,
+    folder,
+    profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+  );
+  return {
+    profiles,
+    agents: agents.filter((a) =>
+      profiles.some((p) => p.id === a.target.profileId && p.cli === a.target.cli)
+    )
+  };
+}
+
+// Never expose profile names, instructions or other folders to a planning agent.
+export async function handoffRoster(chat: string) {
+  const { rows } = await (
+    await memory()
+  ).db.query<{ folder_id: string | null }>(
+    'select folder_id from chats where id=$1 and archived_at is null',
+    [chat]
+  );
+  if (!rows.length) return;
+  const { agents } = await availableAgents(rows[0].folder_id ?? undefined);
+  return agents
+    .filter((a) => !aimedAtAi(a.name))
+    .map((a) => a.name.replace(/\s+/g, ' ') + ' (' + a.id + ', ' + a.role + ')')
+    .join(', ');
+}
+
+// A dispatch freezes the reviewed assignment. Later profile or folder edits must
+// not silently replace it. Keep it inside the full-text chat gate on follow-ups.
+export async function handoffBrief(chat: string, parent: string) {
+  const { rows } = await (
+    await memory()
+  ).db.query<{ brief: string }>(
+    `
+    select t.brief from workflow_tasks t join workflow_runs r on r.id=t.run_id
+    join chats c on c.id=t.child_chat_id
+    where t.child_chat_id=$1 and r.parent_chat_id=$2 and c.context=$3
+      and c.folder_id is not distinct from r.folder_id and c.archived_at is null
+      and t.agent_id is not null and t.agent_id not like 'inline-%'
+      and t.stage_id in ('parallel','handoff') order by t.stage_attempt desc limit 1`,
+    [chat, parent, 'handoff:' + parent]
+  );
+  return rows[0]?.brief;
+}
+
 export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   const parent = turn.chat;
   if (!turn.canStartChats || !parent || turn.closed || turn.signal.aborted)
@@ -202,14 +254,11 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   const where = await destination(parent, turn);
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
-  const profiles = (await catalog().catch(() => ({ profiles: [] }))).profiles.filter(
-    (p) => !p.signInId
-  );
-  const agents = await roster(
-    (await memory()).db,
-    where.folder,
-    profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
-  );
+  const { profiles, agents } = await availableAgents(where.folder);
+  if (tasks.some((t) => t.agentId && !agents.some((a) => a.id === t.agentId)))
+    return said(
+      'Choose a saved agent available in this folder or omit agentId for user selection.'
+    );
   const notes = where.folder ? (await folderDefaults(where.folder)).agentNotes : undefined;
   for (const profile of profiles) {
     for (const model of [{ id: '', efforts: [] as string[] }, ...profile.models]) {
@@ -247,7 +296,12 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
               label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
                 .filter(Boolean)
                 .join(' · '),
-              instructions: agentInstructions(a, notes?.[a.id])
+              profile: a.id.startsWith('inline-'),
+              instructions: a.id.startsWith('inline-')
+                ? ''
+                : [a.name + ' (' + a.role + ')', agentInstructions(a, notes?.[a.id])]
+                    .filter(Boolean)
+                    .join('\n')
             }
           ]
         : [];
@@ -270,10 +324,6 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
       where.base &&
       { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
-  if (tasks.some((t) => t.agentId && !batch.specialists?.some((a) => a.id === t.agentId)))
-    return said(
-      'Choose a saved agent available in this folder or omit agentId for user selection.'
-    );
   // At most one batch per turn, even when a driver retries the tool or issues concurrent calls.
   if (!turn.canStartChats) return said('This turn already requested separate chats.');
   turn.canStartChats = false;
@@ -292,15 +342,23 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     if (turn.signal.aborted || JSON.stringify(current) !== JSON.stringify(where)) break;
     const key = choice.specialists?.[i];
     const saved = agents.find((a) => a.id === key);
-    const specialist = saved
-      ? {
-          ...saved,
-          target: {
-            ...saved.target,
-            mode: choice.modes?.[i] ?? (saved.target.mode === 'plan' ? 'plan' : 'ask')
+    const override = choice.overrides?.[i];
+    const target = override ? agents.find((a) => a.id === override)?.target : saved?.target;
+    if (
+      override &&
+      (!target || !override.startsWith('inline-') || !saved || saved.id.startsWith('inline-'))
+    )
+      break;
+    const specialist =
+      saved && target
+        ? {
+            ...saved,
+            target: {
+              ...target,
+              mode: choice.modes?.[i] ?? (saved.target.mode === 'plan' ? 'plan' : 'ask')
+            }
           }
-        }
-      : undefined;
+        : undefined;
     const instructions = batch.specialists?.find((a) => a.id === key)?.instructions;
     if (key && (!specialist || instructions === undefined)) break;
     const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief].filter(Boolean).join('\n\n');

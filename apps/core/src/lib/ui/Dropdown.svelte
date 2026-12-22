@@ -7,6 +7,7 @@
     options,
     value = $bindable(),
     onchange,
+    portal,
     disabled = false,
     size = 'md',
     class: className = ''
@@ -14,6 +15,7 @@
     label: string;
     options: readonly { value: T; label: string; disabled?: boolean }[];
     value: T;
+    portal?: HTMLElement;
     onchange?: (value: T) => void;
     disabled?: boolean;
     size?: 'sm' | 'md';
@@ -54,7 +56,7 @@
     <span class="truncate">{selected ?? label}</span>
     <Icon name="chevron-down" size={14} class="text-content-muted shrink-0" />
   </Select.Trigger>
-  <Select.Portal>
+  <Select.Portal to={portal}>
     <Select.Content
       aria-label={label}
       align="start"

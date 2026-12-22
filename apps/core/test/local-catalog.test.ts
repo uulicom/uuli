@@ -57,12 +57,18 @@ test('worktrees surface managed previews without adding tools to other chats', a
     const before = await localCatalog(turn);
     assert.equal(before?.spec.tools.find((t) => t.name === 'folder_settings')?.deferLoading, true);
     assert.ok(!before?.spec.tools.some((t) => t.name === 'dev_server'));
+    turn.canStartChats = true;
     const write = turn.write!;
     write.session = { chat, folder: root, worktree: { folder: root } } as typeof write.session;
     write.macCommand = { signal: turn.signal, decision: () => {} };
     const tools = (await localCatalog(turn))!.spec.tools;
     for (const name of ['folder_settings', 'dev_server']) {
       assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, name);
+    }
+    const compact = (await localCatalog(turn, true))!.spec.tools;
+    for (const name of ['handoff_work', 'handoff_status']) {
+      for (const list of [tools, compact])
+        assert.equal(list.find((t) => t.name === name)?.deferLoading, false, name);
     }
     assert.match(
       tools.find((t) => t.name === 'folder_settings')!.description,
