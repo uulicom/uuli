@@ -13,6 +13,7 @@ import type {
 import { parseBuilds } from './builds.ts';
 import { sliceText } from '../../chats/build-plan.ts';
 import { queueSummary } from './posted.ts';
+import { activeBlocker } from '../../chats/review-findings.ts';
 import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
@@ -142,8 +143,7 @@ export async function enqueue(
 // at settlement because other reviewers may still be working.
 export function reportState(stage: Step, result: HandoffReceipt, reported: boolean): TaskStatus {
   if (result.outcome === 'failed' || result.outcome === 'blocked') return 'waiting_user';
-  const fixable =
-    stage.role === 'review' && result.findings?.some((f) => f.severity === 'blocking');
+  const fixable = stage.role === 'review' && result.findings?.some(activeBlocker);
   if (!fixable && result.checks.some((c) => !c.passed)) return 'waiting_user';
   if (stage.interaction === 'collaborate') return 'waiting_alignment';
   if (

@@ -141,7 +141,10 @@ test('the builder card uses only blockers from the current review and the latest
   const payload = {
     stage: 'Review',
     attempt: 2,
-    agreed: [finding('Check file size')],
+    agreed: [
+      finding('Check file size'),
+      { ...finding('Already corrected'), resolution: { status: 'fixed' as const } }
+    ],
     single: [finding('Add alt text')],
     suggestions: [{ ...finding('Use a tint'), severity: 'suggestion' as const }]
   };

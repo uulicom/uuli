@@ -26,6 +26,7 @@ import { beginWork, preferredBase, linked, workflowChanges } from '../live/workt
 import { addable } from '../live/write-scope.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { enqueue, reportState, settle, transition, locked, event, type Task } from './engine.ts';
+import { activeReview } from '../../chats/review-findings.ts';
 import { receipt, reviewRecords } from './receipt.ts';
 
 import { workers, type Worker } from './active.ts';
@@ -862,7 +863,7 @@ export async function requestChanges(id: string, version: number, feedback: stri
          order by created_at desc, id desc limit 1`,
         [id, current.id]
       );
-      const review = rows[0]?.payload;
+      const review = activeReview(rows[0]?.payload);
       // Earlier review events have a stage but no attempt number.
       if (review && (review.attempt === undefined || review.attempt === rows[0].attempt))
         blockers.push(...(review.agreed ?? []), ...(review.single ?? []));
