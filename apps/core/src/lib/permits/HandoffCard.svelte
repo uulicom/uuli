@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { untrack } from 'svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -8,6 +9,9 @@
 
   let { ask, batch }: { ask: PermitAsk; batch: ChatBatch } = $props();
   let selected = $state(untrack(() => batch.tasks.map((_, i) => i)));
+  let briefs = $state(untrack(() => batch.tasks.map((t) => t.brief)));
+  let specialists = $state(untrack(() => batch.tasks.map(() => '')));
+  let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map(() => 'auto' as const)));
   let developer = $state(untrack(() => !!batch.developer));
   let worktrees = $state(false);
   let commands = $state(false);
@@ -27,6 +31,9 @@
         allow
           ? {
               selected,
+              briefs,
+              gates,
+              specialists,
               developer,
               worktrees,
               commands: worktrees && commands,
@@ -45,9 +52,9 @@
 <ActionCard
   {busy}
   icon="layers"
-  label="Parallel chats"
+  label="Hand off"
   title="Choose what to start"
-  meta={'Each chat starts in the background with ' + batch.provider + ' and its own brief.'}
+  meta="Review each brief and who will receive it."
 >
   <fieldset disabled={busy} class="flex flex-col gap-3 text-small min-w-0">
     {#if batch.tasks.length > 1}
@@ -77,7 +84,37 @@
           />
           <details class="min-w-0 flex-1">
             <summary class="cursor-pointer font-semibold wrap-anywhere">{task.title}</summary>
-            <p class="mt-1 whitespace-pre-wrap wrap-anywhere copyable">{task.brief}</p>
+            <textarea
+              class="mt-2 w-full rounded-8 bg-surface-inset p-2"
+              rows="5"
+              aria-label={'Brief for ' + task.title}
+              bind:value={briefs[i]}></textarea>
+            <Dropdown
+              label={'Gate for ' + task.title}
+              bind:value={gates[i]}
+              options={[
+                { value: 'pause', label: 'Pause for me' },
+                { value: 'auto', label: 'Auto-advance' }
+              ]}
+            />
+            <p class="text-small text-content-secondary">
+              {gates[i] === 'pause'
+                ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
+                : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
+            </p>
+            {#if batch.specialists?.length}
+              <Dropdown
+                label={'Agent for ' + task.title}
+                bind:value={specialists[i]}
+                options={[
+                  { value: '', label: batch.provider },
+                  ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
+                ]}
+              />
+              <p class="mt-1 whitespace-pre-wrap text-content-secondary">
+                {batch.specialists.find((a) => a.id === specialists[i])?.instructions ?? ''}
+              </p>
+            {/if}
           </details>
         </div>
       {/each}
@@ -118,7 +155,13 @@
             autoSave = false;
           }}
         />
-        Start each chat in its own worktree from {batch.base}
+        <span>
+          New isolated worktree · {batch.base}
+          <span class="block text-content-secondary">
+            Gives this agent its own clean copy of the repo on a new branch. Use this for
+            independent tasks or parallel work so agents never step on each other's files.
+          </span>
+        </span>
       </label>
       {#if worktrees}
         <div class="grid gap-2 ps-6">
@@ -144,7 +187,7 @@
     {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy || !selected.length} onclick={() => void reply(true)}>
-        Start {count}
+        Launch {count}
       </Button>
       <Button size="sm" variant="secondary" disabled={busy} onclick={() => void reply(false)}>
         Not now

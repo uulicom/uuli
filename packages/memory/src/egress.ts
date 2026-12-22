@@ -18,6 +18,15 @@ export interface EgressTotal {
 }
 
 interface Row {
+  chat_id: string | null;
+  workflow_id: string | null;
+  run_id: string | null;
+  stage_id: string | null;
+  task_id: string | null;
+  agent_id: string | null;
+  stage_attempt: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
   id: string;
   at: Date;
   purpose: string;
@@ -40,6 +49,15 @@ interface Row {
 function row(r: Row): EgressEntry {
   return {
     id: r.id,
+    ...(r.chat_id == null ? {} : { chatId: r.chat_id }),
+    ...(r.workflow_id == null ? {} : { workflowId: r.workflow_id }),
+    ...(r.run_id == null ? {} : { runId: r.run_id }),
+    ...(r.stage_id == null ? {} : { stageId: r.stage_id }),
+    ...(r.task_id == null ? {} : { taskId: r.task_id }),
+    ...(r.agent_id == null ? {} : { agentId: r.agent_id }),
+    ...(r.stage_attempt == null ? {} : { stageAttempt: r.stage_attempt }),
+    ...(r.cache_read_tokens == null ? {} : { cacheReadTokens: r.cache_read_tokens }),
+    ...(r.cache_write_tokens == null ? {} : { cacheWriteTokens: r.cache_write_tokens }),
     at: r.at.toISOString(),
     purpose: r.purpose,
     to: r.to_ai,
@@ -76,8 +94,9 @@ export async function startEgress(db: Db, start: EgressStart): Promise<string> {
     await tx.query(`delete from egress where not (${KEPT})`, [EGRESS_KEEP_DAYS]);
     await tx.query(
       `insert into egress
-         (id, at, purpose, to_ai, profile, model, tools, bytes, withheld, pieces, tools_used)
-       values ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         (id, at, purpose, to_ai, profile, model, tools, bytes, withheld, pieces, tools_used,
+          chat_id, workflow_id, run_id, stage_id, task_id, agent_id, stage_attempt)
+       values ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         id,
         start.purpose,
@@ -88,7 +107,14 @@ export async function startEgress(db: Db, start: EgressStart): Promise<string> {
         start.bytes,
         JSON.stringify(start.withheld),
         start.pieces,
-        start.tools ? null : '[]'
+        start.tools ? null : '[]',
+        start.chatId ?? null,
+        start.workflowId ?? null,
+        start.runId ?? null,
+        start.stageId ?? null,
+        start.taskId ?? null,
+        start.agentId ?? null,
+        start.stageAttempt ?? null
       ]
     );
   });
@@ -106,6 +132,7 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
   const used = done.toolsUsed ? JSON.stringify(done.toolsUsed) : null;
   await db.query(
     `update egress set ok = $2, tokens = $3, ms = $4, input_tokens=$7, output_tokens=$8,
+            cache_read_tokens=$9, cache_write_tokens=$10,
             tools_used = case when $5 then $6::jsonb else tools_used end
       where id = $1`,
     [
@@ -116,7 +143,9 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
       told,
       used,
       done.inputTokens ?? null,
-      done.outputTokens ?? null
+      done.outputTokens ?? null,
+      done.cacheReadTokens ?? null,
+      done.cacheWriteTokens ?? null
     ]
   );
 }

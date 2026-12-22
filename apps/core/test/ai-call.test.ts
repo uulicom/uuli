@@ -220,6 +220,7 @@ test('Claude cache counts and Codex turn usage reach the ledger separately from 
   );
   const [entry] = await mem.egress({ limit: 1 });
   assert.deepEqual([entry.inputTokens, entry.outputTokens], [15, 5]);
+  assert.deepEqual([entry.cacheReadTokens, entry.cacheWriteTokens], [3, 2]);
   const args = fake.runs[0].args;
   assert.ok(holds(args, ['--tools', '']));
   assert.ok(args.includes('--strict-mcp-config'));
@@ -245,6 +246,7 @@ test('Claude cache counts and Codex turn usage reach the ledger separately from 
   assert.equal(result.ok && result.tokens, 100);
   const [row] = await mem.egress({ limit: 1 });
   assert.deepEqual([row.inputTokens, row.outputTokens, row.tokens], [91, 9, 100]);
+  assert.equal(row.cacheReadTokens, 60);
 });
 
 test('every dashboard activity from onboarding, chat and background tasks records Codex usage', async () => {

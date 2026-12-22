@@ -102,6 +102,11 @@ if (!g.uuliPruneClock) {
 startupStep('requests');
 try {
   await (await memory()).finishOpenEgress();
+  const { recover } = await import('#lib/server/workflows/engine.ts');
+  const { activeChats } = await import('#lib/server/chats.ts');
+  await recover((await memory()).db, Object.keys(activeChats()));
+  const { drain } = await import('#lib/server/workflows/runtime.ts');
+  void drain();
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');

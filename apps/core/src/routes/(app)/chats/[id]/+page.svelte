@@ -16,6 +16,7 @@
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
+  import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
@@ -354,6 +355,28 @@
 
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
+  let workflowChoices = $state<{ id: string; slug: string; name: string }[]>([]);
+  const workflowPrefix = $derived(/^\/([a-z0-9-]*)$/i.exec(text)?.[1]);
+  $effect(() => {
+    const folder = chat?.folder_id;
+    if (!folder || workflowPrefix === undefined) {
+      workflowChoices = [];
+      return;
+    }
+    let stale = false;
+    get<{ workflows: typeof workflowChoices }>(
+      '/api/agents?library&folder=' + encodeURIComponent(folder)
+    )
+      .then((value) => {
+        if (!stale) workflowChoices = value.workflows;
+      })
+      .catch(() => {
+        if (!stale) workflowChoices = [];
+      });
+    return () => {
+      stale = true;
+    };
+  });
   // File errors stay with the attachment even when the user edits the message.
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? all.findLast((l) => l.blocked)?.failed
@@ -1357,6 +1380,12 @@
   <header
     class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
   >
+    {#if chat?.context?.startsWith('handoff:')}
+      <div class="flex flex-wrap gap-3 px-4 py-2 text-small text-content-link">
+        <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        <a href="/agents">Pipeline</a>
+      </div>
+    {/if}
     {#key id}
       <div class="chat-bar">
         <h1
@@ -1432,6 +1461,7 @@
               {delegated.length}
               {delegated.length === 1 ? 'chat' : 'chats'} started here
             </summary>
+            <div class="max-h-64 overflow-auto"><MissionControl parent={id} /></div>
             <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
               {#each delegated as child (child.id)}
                 <a
@@ -2218,6 +2248,21 @@
                 </label>
               {/each}
               {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
+            </div>
+          {/if}
+          {#if chat?.folder_id && workflowPrefix !== undefined}
+            <div class="flex flex-wrap gap-2 py-1 text-small">
+              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix ?? '') ) as w (w.id)}
+                <a
+                  class="rounded-full bg-accent-surface text-accent-label px-3 py-1"
+                  href={'/agents?folder=' +
+                    encodeURIComponent(chat.folder_id) +
+                    '&workflow=' +
+                    encodeURIComponent(w.id)}
+                >
+                  /{w.slug} · {w.name}
+                </a>
+              {/each}
             </div>
           {/if}
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->

@@ -1,0 +1,428 @@
+import { chatChoiceKey } from '../chat-models.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { error } from '@sveltejs/kit';
+import { memory, type Db } from '@uuli/memory';
+import type { AccessChoice, AgentDefinition, StageDefinition } from '@uuli/contract';
+import { enqueue, locked, type Step } from './engine.ts';
+import { hasToken } from '../gate/stand-ins.ts';
+import { resolvedFolder, folderDefaults } from '../folder-defaults.ts';
+
+const key = z.string().regex(/^[a-z0-9-]{1,80}$/);
+const words = z.string().trim().min(1).max(100);
+const stageSchema = z.object({
+  id: key,
+  name: words,
+  role: z.enum(['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom']),
+  targetOverride: z
+    .object({
+      profileId: z.string().optional(),
+      cli: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      mode: z.enum(['auto', 'approve', 'edits', 'ask', 'plan'])
+    })
+    .optional(),
+  agentId: key.optional(),
+  agentIds: z.array(key).min(1).max(6).optional(),
+  interaction: z.enum(['collaborate', 'autonomous']),
+  goal: z.string().trim().min(1).max(3000),
+  artifactName: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,60}$/)
+    .optional(),
+  parallelism: z.enum(['single', 'fan_out']),
+  gate: z.enum(['pause', 'auto']),
+  workspace: z.object({
+    mode: z.enum(['new_worktree', 'shared_worktree', 'attach_pr_or_branch']),
+    base: z.enum(['auto', 'main', 'local', 'head', 'branch']).optional(),
+    fromStageId: key.optional(),
+    targetRef: z.string().max(500).optional()
+  }),
+  briefTemplate: z.string().max(8000),
+  loop: z
+    .object({
+      on: z.literal('blocking_findings'),
+      backToStageId: key,
+      maxLoops: z.number().int().min(1).max(10).optional()
+    })
+    .optional()
+});
+export const definition = z.object({
+  name: words,
+  slug: key,
+  stages: z.array(stageSchema).min(1).max(20),
+  softTokenAlert: z.number().int().positive().optional()
+});
+
+export function starters() {
+  function stage(
+    name: string,
+    agent: string,
+    role: StageDefinition['role'],
+    goal: string
+  ): StageDefinition {
+    return {
+      id: role,
+      name,
+      agentId: 'builtin-' + agent,
+      role,
+      goal,
+      interaction: 'autonomous',
+      parallelism: 'single',
+      workspace: { mode: 'shared_worktree' },
+      gate: 'auto',
+      briefTemplate: ''
+    };
+  }
+  const build = stage(
+    'Build',
+    'builder',
+    'build',
+    'Implement the approved scope. Add and run regression tests.'
+  );
+  const review = stage(
+    'Review',
+    'reviewer',
+    'review',
+    'Verify the work. Report every blocker and suggestion separately.'
+  );
+  const verify = stage(
+    'Verify',
+    'builder',
+    'verify',
+    'Check the result and prepare a PR summary for human review. Do not publish.'
+  );
+  const architect = stage(
+    'Plan',
+    'architect',
+    'plan',
+    'Inspect existing code. Agree on a plan and acceptance criteria.'
+  );
+  const pm = stage(
+    'Align',
+    'pm',
+    'pm',
+    'Interview me about the user journey and edge cases. Agree on testable requirements.'
+  );
+  const sharedReview: StageDefinition = {
+    ...review,
+    loop: { on: 'blocking_findings', backToStageId: 'build' }
+  };
+  function flow(name: string, slug: string, stages: StageDefinition[]) {
+    stages = structuredClone(stages);
+    stages[0].workspace = { mode: 'new_worktree' };
+    stages.at(-1)!.gate = 'pause';
+    return { id: 'builtin-' + slug, name, slug, stages };
+  }
+  return [
+    flow('Product to Ship', 'product-ship', [
+      { ...pm, interaction: 'collaborate', artifactName: 'requirements_spec' },
+      { ...build, workspace: { mode: 'new_worktree' } },
+      sharedReview,
+      verify
+    ]),
+    flow('Ship Feature', 'ship', [
+      { ...architect, interaction: 'collaborate' },
+      { ...build, workspace: { mode: 'new_worktree' } },
+      sharedReview,
+      verify
+    ]),
+    flow('Dual-Model PR Review', 'pr-review', [
+      {
+        ...review,
+        agentId: undefined,
+        agentIds: ['builtin-architect', 'builtin-reviewer'],
+        parallelism: 'fan_out'
+      },
+      {
+        ...verify,
+        agentId: 'builtin-reviewer',
+        name: 'Synthesize',
+        goal: 'Summarize both reviews and separate blockers.'
+      }
+    ]),
+    flow('Bug Hunt & Fix', 'bugfix', [
+      { ...architect, goal: 'Diagnose the bug and identify a reproduction.' },
+      build,
+      review
+    ])
+  ];
+}
+
+export async function library(db: Db, folder?: string) {
+  const saved = await db.query<{
+    id: string;
+    name: string;
+    slug: string;
+    stages: StageDefinition[];
+    softTokenAlert: number;
+    folderId: string | null;
+  }>(
+    `select id,name,slug,stages,folder_id as "folderId",soft_token_alert::float8 as "softTokenAlert" from workflows
+      where scope='global' or folder_id=$1 order by name`,
+    [folder ?? null]
+  );
+  return [
+    ...starters().map((s) => saved.rows.find((row) => row.id === s.id) ?? s),
+    ...saved.rows.filter((f) => !f.id.startsWith('builtin-'))
+  ];
+}
+
+export function compile(
+  stages: StageDefinition[],
+  agents: AgentDefinition[],
+  notes: Record<string, string> = {}
+): Step[] {
+  const seen = new Set<string>();
+  const artifacts = new Set<string>();
+  return stages.map((s) => {
+    const ids =
+      s.agentIds ??
+      (s.agentId ? [s.agentId] : s.targetOverride?.profileId ? ['inline-' + s.id] : []);
+    if (
+      !ids.length ||
+      new Set(ids).size !== ids.length ||
+      seen.has(s.id) ||
+      (ids.length > 1 && (s.role !== 'review' || s.interaction === 'collaborate')) ||
+      (s.loop && !seen.has(s.loop.backToStageId)) ||
+      (s.workspace.fromStageId && !seen.has(s.workspace.fromStageId))
+    )
+      error(400);
+    if (s.interaction === 'collaborate') {
+      const name = s.artifactName ?? s.id;
+      if (artifacts.has(name)) error(400);
+      artifacts.add(name);
+    }
+    seen.add(s.id);
+    return {
+      ...s,
+      workers: ids.map((id) => {
+        const agent = agents.find((a) => a.id === id);
+        const inline = s.targetOverride;
+        if (inline?.profileId && inline.cli && inline.mode) {
+          if (
+            !agents.some(
+              (a) => a.target.profileId === inline.profileId && a.target.cli === inline.cli
+            ) &&
+            !id.startsWith('inline-')
+          )
+            error(409);
+          return {
+            id,
+            target: {
+              ...inline,
+              cli: inline.cli,
+              mode: inline.mode === 'plan' ? ('plan' as const) : ('ask' as const)
+            },
+            instructions: ''
+          };
+        }
+        if (!agent?.target.profileId) error(409, 'Choose an available agent.');
+        const mode =
+          s.role === 'build' || s.role === 'verify' ? ('ask' as const) : ('plan' as const);
+        return {
+          id,
+          target: { ...agent.target, mode },
+          instructions: [agent.instructions, notes[id]].filter(Boolean).join('\n')
+        };
+      })
+    };
+  });
+}
+
+export function sourceFor(title: string, id: string, task?: string) {
+  if (task) return { kind: 'uuli_task', label: title.slice(0, 80), id: task };
+  const issue = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)(?:[/?#]|$)/i.exec(
+    title
+  );
+  if (issue)
+    return {
+      kind: issue[2] === 'pull' ? 'github_pr' : 'github_issue',
+      label: '#' + issue[3],
+      id: issue[1] + '#' + issue[3],
+      url: 'https://github.com/' + issue[1] + '/' + issue[2] + '/' + issue[3]
+    };
+  const linear = /^(?:https:\/\/linear\.app\/[\w-]+\/issue\/)?([A-Z][A-Z0-9]+-\d+)\b/i.exec(title);
+  if (linear) return { kind: 'linear', label: linear[1], id: linear[1] };
+  return { kind: 'manual', label: title.slice(0, 80), id };
+}
+
+export function launchRevision(
+  stages: StageDefinition[],
+  agents: AgentDefinition[],
+  notes: Record<string, string> = {}
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        stages,
+        agents
+          .map((a) => [a.id, a.target, a.instructions, notes[a.id]])
+          .sort(([a], [b]) => String(a).localeCompare(String(b)))
+      ])
+    )
+    .digest('hex');
+}
+const launch = z.object({
+  controls: z
+    .array(
+      z.object({
+        id: key,
+        gate: z.enum(['pause', 'auto']),
+        interaction: z.enum(['collaborate', 'autonomous']),
+        mode: z.enum(['ask', 'plan', 'auto', 'approve', 'edits'])
+      })
+    )
+    .max(20)
+    .optional(),
+  revision: z.string().optional(),
+  workflowId: key,
+  folder: key,
+  project: z.string().min(1),
+  items: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(3000),
+        start: z.number().int().min(0),
+        task: z.string().max(120).optional(),
+        agentId: key.optional(),
+        base: z.string().min(1).max(500).optional()
+      })
+    )
+    .min(1)
+    .max(16),
+  agents: z.array(z.object({ id: key, profile: z.string() })),
+  branch: z.string().max(500).optional()
+});
+
+export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
+  const parsed = launch.safeParse(input);
+  if (!parsed.success) error(400);
+  const { folder, workflowId, items, project, branch } = parsed.data;
+  const mem = await memory();
+  const db = mem.db;
+  const access = await mem.getSetting<AccessChoice>('access');
+  const flow = (await library(db, folder)).find((w) => w.id === workflowId);
+  if (
+    !flow ||
+    !access?.agent ||
+    !access.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false ||
+    (await resolvedFolder(db, folder)).defaults.project !== project
+  )
+    error(409);
+  const notes = (await folderDefaults(folder)).agentNotes;
+  if (
+    parsed.data.revision !== undefined &&
+    launchRevision(flow.stages, agents, notes) !== parsed.data.revision
+  )
+    error(409);
+  const controls = parsed.data.controls;
+  if (
+    controls &&
+    (controls.length !== flow.stages.length || controls.some((c, i) => c.id !== flow.stages[i].id))
+  )
+    error(409);
+  const reviewedStages = flow.stages.map((s, i) =>
+    controls ? { ...s, gate: controls[i].gate, interaction: controls[i].interaction } : s
+  );
+  const steps = compile(reviewedStages, agents, notes);
+  if (steps.some((s) => s.workers.some((w) => !w.target.profileId))) error(409);
+  for (const stage of steps)
+    for (const worker of stage.workers)
+      if (
+        !parsed.data.agents.some((a) => a.id === worker.id && a.profile === worker.target.profileId)
+      )
+        error(409);
+  if (
+    hasToken(
+      JSON.stringify(
+        steps.map((s) => [s.goal, s.briefTemplate, s.workers.map((w) => w.instructions)])
+      )
+    ) ||
+    items.some((i) => !steps[i.start] || hasToken(i.title))
+  )
+    error(400);
+  if (flow.slug === 'pr-review' && !branch) error(400, 'Choose a local branch.');
+  const batch = randomUUID();
+  return db.transaction(async (tx) => {
+    if (workflowId.startsWith('builtin-'))
+      await tx.query(
+        "insert into workflows(id,name,slug,scope,builtin,stages) values($1,$2,$3,'global',true,$4) on conflict(id) do nothing",
+        [flow.id, flow.name, flow.slug, JSON.stringify(flow.stages)]
+      );
+    for (const { title, start, task, agentId, base } of items) {
+      const parent = randomUUID(),
+        id = randomUUID();
+      const snapshot = structuredClone(steps);
+      if (agentId) {
+        const original = flow.stages[start];
+        if (original.agentIds || original.targetOverride) error(400);
+        const replacement = compile(
+          reviewedStages.map((s, i) => (i === start ? { ...s, agentId } : s)),
+          agents,
+          notes
+        )[start];
+        const worker = replacement.workers[0];
+        if (
+          hasToken(worker.instructions) ||
+          !parsed.data.agents.some(
+            (a) => a.id === worker.id && a.profile === worker.target.profileId
+          )
+        )
+          error(409);
+        snapshot[start] = replacement;
+      }
+      for (const [i, step] of snapshot.entries()) {
+        step.project = project;
+        if (controls) for (const worker of step.workers) worker.target.mode = controls[i].mode;
+      }
+      for (const step of snapshot)
+        if (step.workspace.mode === 'attach_pr_or_branch') {
+          if (!branch) error(400);
+          step.workspace.targetRef = branch;
+        }
+      if (branch && flow.slug === 'pr-review')
+        snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: branch };
+      else if (snapshot[start].workspace.mode === 'shared_worktree')
+        snapshot[start].workspace = { mode: 'new_worktree' };
+      if (base) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: base };
+      await tx.query('insert into chats(id,title,folder_id) values($1,$2,$3)', [
+        parent,
+        title.slice(0, 80),
+        folder
+      ]);
+      await tx.query(
+        "insert into chat_messages(id,chat_id,role,text,others_read) values($1,$2,'uuli',$3,true)",
+        [randomUUID(), parent, flow.name + ' · ' + title]
+      );
+      const lead = snapshot[0].workers[0].target;
+      await tx.query('insert into settings(key,value) values($1,$2)', [
+        chatChoiceKey(parent),
+        JSON.stringify({
+          profile: lead.profileId,
+          override: { model: lead.model ?? '', effort: lead.effort ?? '' }
+        })
+      ]);
+      await tx.query(
+        `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,workflow_id,title,status,stages,source_ref,soft_token_alert)
+         select $1,$2,$3,$4,id,$5,'draft',$6,$7,soft_token_alert from workflows where id=$8`,
+        [
+          id,
+          batch,
+          folder,
+          parent,
+          title,
+          JSON.stringify(snapshot),
+          JSON.stringify(sourceFor(title, id, task)),
+          workflowId
+        ]
+      );
+      await enqueue(tx, (await locked(tx, id))!, start);
+    }
+    return batch;
+  });
+}

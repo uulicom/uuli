@@ -4,6 +4,8 @@ The server side: it reads the Mac, keeps memory and sends anything that leaves. 
 
 ## Folders
 
+- `workflows/CLAUDE.md`. Portable agents, approved handoffs and run history.
+
 - `ai/CLAUDE.md`. The one way to an AI or ElevenLabs, its purposes and the ledger.
 - `gate/CLAUDE.md`. One gate per exit: what may leave, people's names, fencing, the held count.
 - `recall/CLAUDE.md`. What memory gives a question, in a fixed order, packed into the exit's budget.

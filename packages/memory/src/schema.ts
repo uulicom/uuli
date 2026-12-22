@@ -700,6 +700,61 @@ create table if not exists unfinished (
   body text not null,
   original text
 );
+create table if not exists agents (
+  id text primary key, name text not null, slug text not null,
+  scope text not null, folder_id text, builtin boolean not null default false,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  role text not null, icon text not null, summary text not null default '',
+  instructions text not null default '', target jsonb not null
+);
+create table if not exists workflows (
+  id text primary key, name text not null, slug text not null,
+  scope text not null, folder_id text, builtin boolean not null default false,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  description text not null default '', stages jsonb not null, soft_token_alert bigint
+);
+create unique index if not exists agents_slug on agents (coalesce(folder_id,''), lower(slug));
+create unique index if not exists workflows_slug on workflows (coalesce(folder_id,''), lower(slug));
+create table if not exists workflow_runs (
+  id text primary key, batch_id text, folder_id text,
+  parent_chat_id text not null references chats(id) on delete cascade,
+  workflow_id text references workflows(id) on delete set null,
+  title text not null, source_ref jsonb, status text not null,
+  current_stage_index integer not null default 0, version integer not null default 1,
+  stages jsonb not null, artifacts jsonb not null default '{}', soft_token_alert bigint,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create index if not exists workflow_parent on workflow_runs(parent_chat_id);
+create table if not exists workflow_tasks (
+  id text primary key, run_id text not null references workflow_runs(id) on delete cascade,
+  stage_id text not null, agent_id text, child_chat_id text references chats(id) on delete set null,
+  title text not null, brief text not null, goal text not null default '',
+  target jsonb not null, workspace jsonb not null, status text not null,
+  loop_count integer not null default 0, stage_attempt integer not null default 1,
+  receipt jsonb, escalation jsonb, started_at timestamptz, finished_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists workflow_stage on workflow_tasks(run_id,stage_id,stage_attempt);
+create index if not exists workflow_child on workflow_tasks(child_chat_id);
+create table if not exists workflow_events (
+  id text primary key, run_id text not null references workflow_runs(id) on delete cascade,
+  task_id text, kind text not null, payload jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists workflow_timeline on workflow_events(run_id,created_at);
+alter table egress add column if not exists chat_id text;
+alter table egress add column if not exists workflow_id text;
+alter table egress add column if not exists run_id text;
+alter table egress add column if not exists stage_id text;
+alter table egress add column if not exists task_id text;
+alter table egress add column if not exists agent_id text;
+alter table egress add column if not exists stage_attempt integer;
+alter table egress add column if not exists cache_read_tokens integer;
+alter table egress add column if not exists cache_write_tokens integer;
+create index if not exists egress_stage on egress(run_id,stage_id);
+create index if not exists egress_workflow on egress(workflow_id,at);
+create index if not exists egress_agent on egress(agent_id,at);
+
 create index if not exists unfinished_chat on unfinished (chat_id);
 
 `;

@@ -41,6 +41,25 @@ const { closeTurn, openTurn } = await import('../src/lib/server/live/turn.ts');
 const { FINE, HELD, access, install, mem, sayRule } = core;
 
 const builders = { ...core.BUILDERS };
+test('handoff tools seal file passages and record only the gated result', async () => {
+  await sayRule('garden fence');
+  for (const name of [
+    'handoff_work',
+    'handoff_status',
+    'report_handoff',
+    'report_blocker',
+    'propose_stage_complete',
+    'reply_to_worker',
+    'escalate_to_user'
+  ] as const) {
+    const exit = ('live:' + name) as Exit;
+    const { row, sent } = await builders[exit]([FINE]);
+    assert.equal(row.purpose, exit);
+    assert.match(sent, /their_words_/);
+    assert.ok(sent.includes(FINE));
+    assert.ok(!JSON.stringify(row).includes(FINE));
+  }
+});
 const overriddenBy = new Map<string, string>();
 for (const [group, own] of groups)
   for (const [exit, build] of Object.entries(own)) {

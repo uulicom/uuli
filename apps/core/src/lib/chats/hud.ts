@@ -11,6 +11,7 @@ export type HudChat = {
   title: string;
   status: 'running' | 'waiting' | 'blocked' | 'finished';
   reviews: number;
+  workflow?: boolean;
   revision?: number;
   work?: ChatActivity['workApproval'];
 };

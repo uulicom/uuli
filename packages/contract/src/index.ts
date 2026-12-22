@@ -576,3 +576,4 @@ export type RunEvent =
   | { type: 'activity'; message: string; detail?: string; elapsedMs: number }
   | { type: 'reveal'; reveal: Reveal }
   | { type: 'error'; message: string };
+export type * from './workflows.ts';

@@ -260,6 +260,76 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
+// Inspect only the approved checkout. Never invoke a repository's diff driver.
+export async function workflowChanges(tree: Worktree, path?: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !tree.initial ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree.initial) ||
+    !access?.liveReads ||
+    access.privateMode ||
+    !linked(tree) ||
+    !addable(tree.source, access).ok
+  )
+    return;
+  const { check } = await import('./scope.ts');
+  const allowed = (file: string) => {
+    if (!file || file.startsWith('/') || file.includes('..') || /[\r\n]/.test(file)) return false;
+    const p = join(tree.folder, file);
+    const result = check(p, access);
+    return result.ok && result.path === p;
+  };
+  const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
+  const diff = [
+    '--literal-pathspecs',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames'
+  ];
+  const stats = await inspect([...diff, '--numstat', '-z', tree.initial, '--']);
+  if (stats === null) return;
+  const changedFiles = stats.split('\0').flatMap((line) => {
+    const [plus, minus, ...parts] = line.split('\t');
+    const file = parts.join('\t');
+    return allowed(file)
+      ? [
+          {
+            path: file,
+            added: plus === '-' ? undefined : Number(plus),
+            removed: minus === '-' ? undefined : Number(minus)
+          }
+        ]
+      : [];
+  });
+  const untracked = await inspect(['ls-files', '--others', '--exclude-standard', '-z', '--']);
+  for (const file of (untracked ?? '').split('\0'))
+    if (allowed(file)) changedFiles.push({ path: file, added: undefined, removed: undefined });
+  const log = await inspect([
+    'log',
+    '--no-show-signature',
+    '--format=%H%x09%s',
+    '-100',
+    tree.initial + '..HEAD',
+    '--'
+  ]);
+  const commits = (log ?? '')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, ...subject] = line.split('\t');
+      return { sha, subject: subject.join(' ') };
+    });
+  const patch =
+    path && changedFiles.some((f) => f.path === path) && allowed(path)
+      ? await inspect([...diff, tree.initial, '--', path])
+      : undefined;
+  if (!linked(tree)) return;
+  return { commits, changedFiles, patch };
+}
+
 export async function worktreeDirty(tree: Worktree) {
   if (!linkedCheckout(tree)) return;
   const status = await git(
@@ -673,6 +743,12 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
   try {
     if (!tree || !removable(session, tree)) return { reason: unsafe };
     const mem = await memory();
+    const activeRun = await mem.db.query(
+      `select 1 from workflow_tasks t join workflow_runs r on r.id=t.run_id
+        where t.child_chat_id=$1 and r.status not in ('completed','cancelled','failed') limit 1`,
+      [session.chat]
+    );
+    if (activeRun.rows.length) return { reason: inUse };
     let saved =
       session.id !== null
         ? await mem.getSetting<Worktree>(treeKey(session.chat))

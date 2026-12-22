@@ -72,10 +72,55 @@ test('a ledger row keeps counts and never the words', async () => {
       'tools_used',
       'seq',
       'input_tokens',
-      'output_tokens'
+      'output_tokens',
+      'chat_id',
+      'workflow_id',
+      'run_id',
+      'stage_id',
+      'task_id',
+      'agent_id',
+      'stage_attempt',
+      'cache_read_tokens',
+      'cache_write_tokens'
     ]
   );
   await m.close();
+});
+
+test('workflow ledger round trips IDs, attempts and cache counts without content', async () => {
+  const m = await Memory.temporary();
+  try {
+    const ids = {
+      chatId: crypto.randomUUID(),
+      workflowId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      stageId: crypto.randomUUID(),
+      taskId: crypto.randomUUID(),
+      agentId: crypto.randomUUID(),
+      stageAttempt: 3
+    };
+    const sent = request(ids);
+    const extra = { prompt: 'private fixture prompt', answer: 'private fixture response' };
+    const id = await m.startEgress({ ...sent, ...extra });
+    const counts = {
+      ok: true,
+      tokens: 81,
+      inputTokens: 70,
+      outputTokens: 11,
+      cacheReadTokens: 42,
+      cacheWriteTokens: 0,
+      ms: 120
+    };
+    await m.finishEgress(id, { ...counts, ...extra });
+    const [{ at, ...row }] = await m.egress({ limit: 1 });
+    assert.deepEqual(row, { id, ...sent, ...counts, toolsUsed: [] });
+    assert.doesNotMatch(
+      JSON.stringify((await m.db.query('select * from egress')).rows),
+      /private fixture/
+    );
+  } finally {
+    await m.close();
+  }
 });
 
 test('a row says which tools ran: none with tools off, could not tell with them on until told', async () => {

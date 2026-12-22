@@ -1,0 +1,116 @@
+import { randomUUID } from 'node:crypto';
+import type { AgentDefinition, SpecialistTarget, StageDefinition } from '@uuli/contract';
+import type { Db } from '@uuli/memory';
+import { settle, type Task, type Run } from './engine.ts';
+import { receipt } from './receipt.ts';
+import { starterAgents } from './builtins.ts';
+
+export async function roster(db: Db, folder: string | undefined, targets: SpecialistTarget[]) {
+  const saved = await db.query<AgentDefinition>(
+    `select id,name,slug,role,icon,summary,instructions,target,scope,builtin,
+       folder_id as "folderId",created_at as "createdAt",updated_at as "updatedAt"
+     from agents where scope='global' or folder_id=$1 order by name`,
+    [folder ?? null]
+  );
+  return [
+    ...starterAgents(targets, new Date().toISOString()).filter(
+      (a) => !saved.rows.some((s) => s.id === a.id)
+    ),
+    ...saved.rows
+  ];
+}
+
+export interface Dispatch {
+  parent: string;
+  child: string;
+  folder?: string;
+  batch: string;
+  agentId?: string;
+  target: SpecialistTarget;
+  title: string;
+  brief: string;
+  gate?: 'pause' | 'auto';
+  isolated: boolean;
+}
+
+export async function track(db: Db, d: Dispatch) {
+  const runId = randomUUID();
+  const taskId = randomUUID();
+  const stage: StageDefinition = {
+    id: 'handoff',
+    name: 'Hand off',
+    role: 'custom',
+    goal: d.title,
+    briefTemplate: d.brief,
+    targetOverride: d.target,
+    agentId: d.agentId,
+    gate: d.gate ?? 'auto',
+    interaction: 'autonomous',
+    parallelism: 'single',
+    workspace: d.isolated
+      ? { mode: 'new_worktree' }
+      : { mode: 'shared_worktree', fromStageId: 'parent' }
+  };
+  await db.transaction(async (tx) => {
+    await tx.query(
+      `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages)
+       values($1,$2,$3,$4,$5,'running',$6)`,
+      [runId, d.batch, d.folder ?? null, d.parent, d.title, JSON.stringify([stage])]
+    );
+    await tx.query(
+      `insert into workflow_tasks(id,run_id,stage_id,agent_id,child_chat_id,title,brief,goal,
+        target,workspace,status,started_at)
+       values($1,$2,$3,$4,$5,$6,$7,$6,$8,$9,'running',now())`,
+      [
+        taskId,
+        runId,
+        stage.id,
+        d.agentId ?? null,
+        d.child,
+        d.title,
+        d.brief,
+        JSON.stringify(d.target),
+        JSON.stringify(d.isolated ? stage.workspace : null)
+      ]
+    );
+  });
+  return { chatId: d.child, runId, taskId, stageId: stage.id, agentId: d.agentId, stageAttempt: 1 };
+}
+
+export async function trackedWorker(db: Db, ids: { taskId: string; runId: string }) {
+  const run = (await db.query<Run>('select * from workflow_runs where id=$1', [ids.runId])).rows[0];
+  const task = (
+    await db.query<Task>('select * from workflow_tasks where id=$1 and run_id=$2', [
+      ids.taskId,
+      ids.runId
+    ])
+  ).rows[0];
+  if (!run || !task) throw Error('Missing handoff');
+  return { run, task };
+}
+
+export async function finish(
+  db: Db,
+  ids: { taskId: string; runId: string },
+  status: 'completed' | 'cancelled' | 'failed' | 'interrupted',
+  result = receipt(status)
+) {
+  const task = (
+    await db.query<Task>('select * from workflow_tasks where id=$1 and run_id=$2', [
+      ids.taskId,
+      ids.runId
+    ])
+  ).rows[0];
+  if (!task) return;
+  await settle(
+    db,
+    task,
+    result,
+    status === 'completed' &&
+      (result.outcome === 'failed' ||
+        result.outcome === 'blocked' ||
+        result.checks.some((c) => !c.passed))
+      ? 'failed'
+      : status
+  );
+}

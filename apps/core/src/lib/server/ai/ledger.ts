@@ -1,3 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { WorkflowAttribution } from '@uuli/contract';
+
+export const workflowUsage = new AsyncLocalStorage<WorkflowAttribution>();
+
 import { cloudProviders } from '../gate/provider.ts';
 import { record } from '../diagnostics.ts';
 import { MCP_TOOLS, type McpTool } from './purposes.ts';
@@ -16,7 +21,7 @@ export type GatedRow = Omit<EgressStart, 'purpose' | 'withheld'> & { gate: Gate 
  */
 function startOf(row: GatedRow): EgressStart {
   const { gate, ...start } = row;
-  return { ...start, purpose: gate.exit, withheld: gate.withheld() };
+  return { ...workflowUsage.getStore(), ...start, purpose: gate.exit, withheld: gate.withheld() };
 }
 
 /**
@@ -77,6 +82,8 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
     tokens: out.tokens,
     inputTokens: out.inputTokens,
     outputTokens: out.outputTokens,
+    cacheReadTokens: out.cacheReadTokens,
+    cacheWriteTokens: out.cacheWriteTokens,
     toolsUsed: out.toolsUsed
   });
   report(out.ok ? 'ok' : 'failed');

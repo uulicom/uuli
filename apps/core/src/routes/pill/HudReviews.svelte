@@ -9,6 +9,7 @@
   import CalendarCard from '#lib/chats/CalendarCard.svelte';
   import MoveTooCard from '#lib/chats/MoveTooCard.svelte';
   import WorkStart from '#lib/chats/WorkStart.svelte';
+  import MissionControl from '#lib/chats/MissionControl.svelte';
   import CommandApproval from '#lib/chats/CommandApproval.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
 
@@ -68,6 +69,7 @@
   }
 </script>
 
+{#if row.workflow}<MissionControl parent={chat} />{/if}
 {#if error}
   <p role="alert">
     Couldn’t load this review. <button class="text-accent-label" onclick={() => attempt++}>

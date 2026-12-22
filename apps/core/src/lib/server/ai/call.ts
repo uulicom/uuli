@@ -550,6 +550,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     true
   );
   const start = {
+    ...(live?.chat ? { chatId: live.chat } : {}),
     to: asked.agent.cli,
     profile: asked.agent.profileDir ? basename(asked.agent.profileDir) : null,
     model: model ?? null,
@@ -781,6 +782,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       tokens: result.tokens,
       inputTokens: result.inputTokens,
       outputTokens: result.outputTokens,
+      cacheReadTokens: result.cacheReadTokens,
+      cacheWriteTokens: result.cacheWriteTokens,
       toolsUsed: result.toolsUsed
     };
     // A local deadline on a speaking provider says nothing about its credentials.
@@ -1334,7 +1337,7 @@ async function send<T>(
       const used = agyToolsUsed(out.stdout);
       return {
         ...sent,
-        ...tokenCounts(meta.usage, 'agy'),
+        ...tokenCounts(meta.usage, 'agy', true),
         ...(used !== null ? { toolsUsed: used } : {})
       };
     }
@@ -1368,7 +1371,7 @@ async function send<T>(
                 // Each assistant message has its own input and cache counts. The
                 // result totals *all* tool rounds and would overstate context.
                 const msg = event.message as { model?: unknown; usage?: unknown } | undefined;
-                const counts = tokenCounts(msg?.usage, 'grok');
+                const counts = tokenCounts(msg?.usage, 'grok', true);
                 const model = typeof msg?.model === 'string' ? msg.model : (req.model ?? '');
                 if (counts.inputTokens && counts.tokens)
                   req.onLine?.({
@@ -1569,7 +1572,7 @@ async function send<T>(
       if (sent.ok) completed = sent.value;
       return {
         ...sent,
-        ...tokenCounts(result?.usage, req.agent.cli),
+        ...tokenCounts(result?.usage, req.agent.cli, true),
         ...(stream ? { toolsUsed: claudeToolsUsed(out.stdout) } : {})
       };
     }
@@ -1745,11 +1748,11 @@ async function send<T>(
     if (!answer.ok && !out.timedOut) {
       const issue = providerIssue(out, events, null);
       if (issue)
-        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
+        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
     }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
     if (answer.ok) completed = answer.value;
-    return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
+    return { ...answer, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
     if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };

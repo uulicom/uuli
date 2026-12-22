@@ -4,7 +4,7 @@
   import CliSetup from './CliSetup.svelte';
   import CredentialForm from '../settings/CredentialForm.svelte';
   import QuestionCard from './QuestionCard.svelte';
-  import StartChats from './StartChats.svelte';
+  import HandoffCard from './HandoffCard.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import PageOptions from '#lib/chats/PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -199,7 +199,7 @@
 {:else if ask.questions}
   {#key ask.id}<QuestionCard {ask} questions={ask.questions} />{/key}
 {:else if ask.chats}
-  {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}
+  {#key ask.id}<HandoffCard {ask} batch={ask.chats} />{/key}
 {:else if ask.launch}
   <ActionCard {busy} icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}

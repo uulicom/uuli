@@ -1,0 +1,339 @@
+import { randomUUID } from 'node:crypto';
+import type { Db, Tx } from '@uuli/memory';
+import type {
+  HandoffReceipt,
+  StageDefinition,
+  StageArtifact,
+  SpecialistTarget,
+  RunStatus,
+  TaskStatus
+} from '@uuli/contract';
+import { reconcile } from './receipt.ts';
+
+export interface Step extends StageDefinition {
+  project?: string;
+  workers: { id: string; target: SpecialistTarget; instructions: string }[];
+}
+export interface Run {
+  id: string;
+  parent_chat_id: string;
+  folder_id: string;
+  workflow_id: string | null;
+  status: RunStatus;
+  title: string;
+  stages: Step[];
+  current_stage_index: number;
+  artifacts: Record<string, StageArtifact>;
+  version: number;
+}
+export interface Task {
+  id: string;
+  run_id: string;
+  child_chat_id: string | null;
+  agent_id: string;
+  status: TaskStatus;
+  target: SpecialistTarget;
+  stage_attempt: number;
+  stage_id: string;
+  receipt: HandoffReceipt | null;
+  brief: string;
+  workspace: StageDefinition['workspace'];
+}
+
+export async function event(tx: Tx, run: string, kind: string, data: unknown, task?: string) {
+  await tx.query(
+    'insert into workflow_events(id,run_id,task_id,kind,payload) values($1,$2,$3,$4,$5)',
+    [randomUUID(), run, task ?? null, kind, JSON.stringify(data)]
+  );
+}
+
+export async function locked(tx: Tx, id: string) {
+  const r = await tx.query<Run>('select * from workflow_runs where id=$1 for update', [id]);
+  return r.rows[0] as Run | undefined;
+}
+
+export async function transition(
+  tx: Tx,
+  run: Run,
+  status: RunStatus,
+  index = run.current_stage_index
+) {
+  const r = await tx.query(
+    `update workflow_runs set status=$3,current_stage_index=$4,artifacts=$5,version=version+1,
+     updated_at=now() where id=$1 and version=$2 returning version`,
+    [run.id, run.version, status, index, JSON.stringify(run.artifacts)]
+  );
+  if (!r.rows.length) throw Error('Run changed');
+  await event(tx, run.id, status, { index });
+}
+
+export async function enqueue(tx: Tx, run: Run, index: number, extra = '', rework = false) {
+  const stage = run.stages[index];
+  if (!stage) return transition(tx, run, 'completed');
+  if (!stage.workers?.length) throw Error('Missing agent');
+  const prior = await tx.query<{ attempt: number }>(
+    'select coalesce(max(stage_attempt),0) as attempt from workflow_tasks where run_id=$1 and stage_id=$2',
+    [run.id, stage.id]
+  );
+  const attempt = prior.rows[0].attempt + 1;
+  if (rework && !prior.rows[0].attempt) throw Error('No earlier builder checkout');
+  const workspace = rework ? { mode: 'shared_worktree', fromStageId: stage.id } : stage.workspace;
+  for (const worker of stage.workers) {
+    const brief = [
+      worker.instructions,
+      stage.goal,
+      stage.briefTemplate,
+      ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
+      extra
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    await tx.query(
+      `insert into workflow_tasks(id,run_id,stage_id,agent_id,title,brief,goal,target,workspace,
+       status,stage_attempt,loop_count) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)`,
+      [
+        randomUUID(),
+        run.id,
+        stage.id,
+        worker.id,
+        run.title,
+        brief,
+        stage.goal,
+        JSON.stringify(worker.target),
+        JSON.stringify(workspace),
+        attempt,
+        attempt - 1
+      ]
+    );
+  }
+  await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
+}
+
+export async function settle(
+  db: Db,
+  task: Task,
+  result: HandoffReceipt,
+  state: TaskStatus,
+  pairs: unknown = []
+) {
+  return db.transaction(async (tx) => {
+    const run = await locked(tx, task.run_id);
+    if (!run || !['running', 'aligning'].includes(run.status)) return false;
+    const stage = run.stages[run.current_stage_index];
+    if (stage.id !== task.stage_id) return false;
+    if (state === 'completed' && stage.role === 'build' && task.stage_attempt > 1) {
+      const checklist = await tx.query<{ payload: { required: string[] } }>(
+        "select payload from workflow_events where run_id=$1 and task_id=$2 and kind='rework_checklist'",
+        [run.id, task.id]
+      );
+      const ids = checklist.rows[0]?.payload.required ?? [];
+      const unresolved = ids.filter(
+        (id) => !result.findings?.some((f) => f.id === id && f.resolution?.status === 'fixed')
+      );
+      if (unresolved.length) {
+        state = 'waiting_user';
+        result = {
+          ...result,
+          summary: result.summary + '\nAwaiting resolution for ' + unresolved.join(', ')
+        };
+      }
+    }
+    const done = await tx.query(
+      `update workflow_tasks set status=$2,receipt=$3,finished_at=now()
+       where id=$1 and run_id=$4 and status in ('running','aligning') returning id`,
+      [task.id, state, JSON.stringify(result), run.id]
+    );
+    if (!done.rows.length) return false;
+    await event(tx, run.id, state, { attempt: task.stage_attempt }, task.id);
+    const peers = (
+      await tx.query<Task>(
+        'select * from workflow_tasks where run_id=$1 and stage_id=$2 and stage_attempt=$3 order by id',
+        [run.id, stage.id, task.stage_attempt]
+      )
+    ).rows;
+    if (peers.some((p) => ['queued', 'running', 'aligning'].includes(p.status))) return false;
+    const stopped =
+      peers.find((p) => p.status === 'failed' || p.status === 'cancelled') ??
+      peers.find((p) => p.status === 'waiting_user' || p.status === 'interrupted') ??
+      peers.find((p) => p.status !== 'completed');
+    if (stopped) {
+      const s = stopped.status;
+      await transition(
+        tx,
+        run,
+        s === 'waiting_alignment' ||
+          s === 'paused_quota' ||
+          s === 'interrupted' ||
+          s === 'failed' ||
+          s === 'cancelled'
+          ? s
+          : 'needs_user'
+      );
+      return false;
+    }
+    const findings = reconcile(
+      peers.map((p) => ({ reviewer: p.agent_id, receipt: p.receipt! })),
+      pairs
+    );
+    if (stage.role === 'review') {
+      const old = await tx.query(
+        "select 1 from workflow_events where run_id=$1 and kind='review' and payload->>'signature'=$2 and payload->>'stage'=$3",
+        [run.id, findings.signature, stage.id]
+      );
+      await event(tx, run.id, 'review', { ...findings, stage: stage.id });
+      if (
+        (findings.agreed.length || findings.single.length) &&
+        (stage.loop || (stage.gate === 'auto' && run.workflow_id !== 'builtin-pr-review'))
+      ) {
+        const index = run.stages.findIndex((s) => s.id === stage.loop?.backToStageId);
+        if (
+          !stage.loop ||
+          index < 0 ||
+          index >= run.current_stage_index ||
+          old.rows.length ||
+          task.stage_attempt > (stage.loop.maxLoops ?? 3)
+        ) {
+          await tx.query(
+            "update workflow_tasks set status='waiting_user' where run_id=$1 and stage_id=$2 and stage_attempt=$3",
+            [run.id, stage.id, task.stage_attempt]
+          );
+          await transition(tx, run, 'needs_user');
+          return false;
+        }
+        if (
+          !(
+            await tx.query(
+              "select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed'",
+              [run.id, run.stages[index].id]
+            )
+          ).rows.length
+        ) {
+          await transition(tx, run, 'needs_user');
+          return false;
+        }
+        await enqueue(
+          tx,
+          run,
+          index,
+          JSON.stringify([...findings.agreed, ...findings.single]),
+          true
+        );
+        const required = [...findings.agreed, ...findings.single].map((f) => f.id);
+        const builders = await tx.query<{ id: string }>(
+          "select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='queued'",
+          [run.id, run.stages[index].id]
+        );
+        for (const builder of builders.rows)
+          await event(tx, run.id, 'rework_checklist', { required }, builder.id);
+        return true;
+      }
+    }
+    if (stage.gate === 'pause') {
+      await transition(tx, run, 'waiting_gate');
+      return false;
+    }
+    await enqueue(
+      tx,
+      run,
+      run.current_stage_index + 1,
+      stage.role === 'review'
+        ? JSON.stringify({
+            agreed: findings.agreed,
+            single: findings.single,
+            suggestions: findings.suggestions,
+            reviews: peers.map((p) => p.receipt?.summary)
+          })
+        : peers.map((p) => p.receipt?.summary).join('\n')
+    );
+    return true;
+  });
+}
+
+export async function decide(
+  db: Db,
+  id: string,
+  version: number,
+  action: 'align' | 'refine' | 'advance',
+  content: string
+) {
+  return db.transaction(async (tx) => {
+    const run = await locked(tx, id);
+    if (!run || version !== run.version) return false;
+    const stage = run.stages[run.current_stage_index];
+    if (
+      !stage.workers &&
+      !(action === 'advance' && run.current_stage_index === run.stages.length - 1)
+    )
+      return false;
+    if (action === 'advance') {
+      if (run.status !== 'waiting_gate') return false;
+    } else {
+      if (run.status !== 'waiting_alignment') return false;
+      if (action === 'align' && !content.trim()) return false;
+      if (action === 'refine' && !content.trim()) return false;
+      const next = action === 'align' ? 'completed' : 'queued';
+      const changed = await tx.query(
+        `update workflow_tasks set status=$3,brief=case when $3='queued' then brief||$4 else brief end
+        where run_id=$1 and stage_id=$2 and status='waiting_alignment' returning id`,
+        [
+          id,
+          stage.id,
+          next,
+          '\n\nRefinement requested. This draft has not been approved.\n' + content
+        ]
+      );
+      if (changed.rows.length !== 1) throw Error('Alignment changed');
+      if (action === 'refine') {
+        await transition(tx, run, 'aligning');
+        return true;
+      }
+      const name = stage.artifactName ?? stage.id;
+      if (Object.hasOwn(run.artifacts, name)) throw Error('Already aligned');
+      run.artifacts[name] = {
+        name,
+        stageId: stage.id,
+        title: stage.name,
+        content,
+        alignedByUser: true,
+        approvedAt: new Date().toISOString()
+      };
+      if (stage.gate === 'pause') {
+        await transition(tx, run, 'waiting_gate');
+        return true;
+      }
+    }
+    const prior =
+      action === 'advance' && stage.interaction !== 'collaborate'
+        ? (
+            await tx.query<{ receipt: HandoffReceipt }>(
+              `select receipt from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed'
+       and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2) order by id`,
+              [run.id, stage.id]
+            )
+          ).rows
+            .map((p) =>
+              JSON.stringify({ summary: p.receipt?.summary, findings: p.receipt?.findings })
+            )
+            .join('\n')
+        : '';
+    await enqueue(tx, run, run.current_stage_index + 1, prior);
+    return true;
+  });
+}
+
+export async function recover(db: Db, live: string[]) {
+  await db.transaction(async (tx) => {
+    // A new process cannot confirm that a previous provider session is still resumable.
+    await tx.query("update workflow_tasks set escalation=null where status='paused_quota'");
+    const rows = await tx.query<{ run_id: string }>(
+      `update workflow_tasks set status='interrupted' where status in ('running','queued','aligning')
+       and (child_chat_id is null or not (child_chat_id=any($1::text[]))) returning run_id`,
+      [live]
+    );
+    for (const id of new Set(rows.rows.map((r) => r.run_id))) {
+      const run = await locked(tx, id);
+      if (run && ['running', 'aligning'].includes(run.status))
+        await transition(tx, run, 'interrupted');
+    }
+  });
+}

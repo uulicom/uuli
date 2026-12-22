@@ -1,0 +1,427 @@
+import {
+  library,
+  launchBatch,
+  launchRevision,
+  definition,
+  compile,
+  starters
+} from '#lib/server/workflows/library.ts';
+import { decide } from '#lib/server/workflows/engine.ts';
+import { drain, resume, cancelRun, requestChanges } from '#lib/server/workflows/runtime.ts';
+import { folderDefaults, resolvedFolder } from '#lib/server/folder-defaults.ts';
+import { branchChoices } from '#lib/server/live/worktree.ts';
+import { randomUUID } from 'node:crypto';
+import { error, json } from '@sveltejs/kit';
+import { memory } from '@uuli/memory';
+import { catalog, validChoice } from '#lib/server/chat-models.ts';
+import { roster } from '#lib/server/workflows/store.ts';
+import { markedPrivate, type TitledChat } from '#lib/server/chat-privacy.ts';
+import { sessionOf } from '#lib/server/live/session.ts';
+import { hasToken } from '#lib/server/gate/stand-ins.ts';
+import type { TaskStatus, StageDefinition } from '@uuli/contract';
+
+const headers = { 'cache-control': 'no-store' };
+
+async function available() {
+  const { profiles, primary } = await catalog();
+  return profiles
+    .filter((p) => !p.signInId)
+    .sort((a, b) => Number(b.id === primary) - Number(a.id === primary));
+}
+
+export async function GET({ url }) {
+  const db = (await memory()).db;
+  const folder = url.searchParams.get('folder') || undefined;
+  if (url.searchParams.has('library')) {
+    const profiles = await available();
+    const agents = await roster(
+      db,
+      folder,
+      profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+    );
+    const workflows = await library(db, folder);
+    const project = folder ? (await resolvedFolder(db, folder)).defaults.project : undefined;
+    const defaults = folder ? await folderDefaults(folder) : {};
+    const branches =
+      project && url.searchParams.has('branches') ? await branchChoices(project) : [];
+    return json(
+      {
+        agents,
+        profiles,
+        workflows: workflows.map((w) => ({
+          ...w,
+          revision: launchRevision(w.stages, agents, defaults.agentNotes)
+        })),
+        project,
+        branches,
+        maxWorkers: (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3,
+        notes: defaults.agentNotes,
+        defaultWorkflowId: defaults.defaultWorkflowId
+      },
+      { headers }
+    );
+  }
+  if (url.searchParams.has('working')) {
+    const q = await db.query("select 1 from workflow_tasks where status='running' limit 1");
+    return json(!!q.rows.length, { headers });
+  }
+  if (url.searchParams.has('waiting')) {
+    const rows = await db.query<{ id: string }>(
+      "select distinct parent_chat_id as id from workflow_runs where status in ('waiting_alignment','waiting_gate','needs_user','paused_quota','interrupted')"
+    );
+    return json(
+      rows.rows.map((r) => r.id),
+      { headers }
+    );
+  }
+  const task = url.searchParams.get('details');
+  if (task) {
+    const row = (
+      await db.query<{
+        child_chat_id: string;
+        run_id: string;
+        parent_chat_id: string;
+        receipt: unknown;
+        version: number;
+      }>(
+        'select t.child_chat_id,t.run_id,r.parent_chat_id,t.receipt,r.version from workflow_tasks t join workflow_runs r on t.run_id=r.id where t.id=$1',
+        [task]
+      )
+    ).rows[0];
+    if (!row) error(404);
+    const chats = await db.query<TitledChat>(
+      'select id,title,created_at,title_private from chats where id=$1 or id in (select child_chat_id from workflow_tasks where run_id=$2)',
+      [row.parent_chat_id, row.run_id]
+    );
+    if ((await markedPrivate(chats.rows)).size) error(403);
+    const path = url.searchParams.get('path');
+    if (path) {
+      const session = sessionOf(row.child_chat_id);
+      if (!session?.worktree) error(409);
+      const { workflowChanges } = await import('#lib/server/live/worktree.ts');
+      const changes = await workflowChanges(session.worktree, path);
+      if (!changes?.patch || sessionOf(row.child_chat_id)?.id !== session.id) error(409);
+      return json({ patch: changes.patch }, { headers });
+    }
+    const source = (
+      await db.query<{ stages: StageDefinition[]; folder_id: string }>(
+        'select stages,folder_id from workflow_runs where id=$1',
+        [row.run_id]
+      )
+    ).rows[0];
+    const profiles = [
+      ...new Map(
+        source.stages.flatMap((s) =>
+          ((s as import('#lib/server/workflows/engine.ts').Step).workers ?? []).map(
+            (w) =>
+              [
+                w.target.profileId,
+                {
+                  id: w.target.profileId,
+                  label: [w.target.cli, w.target.model].filter(Boolean).join(' · ')
+                }
+              ] as const
+          )
+        )
+      ).values()
+    ];
+    const stages = source.stages.map((s) => ({
+      id: s.id,
+      name: s.name,
+      role: s.role,
+      goal: s.goal,
+      briefTemplate: s.briefTemplate,
+      gate: s.gate,
+      interaction: s.interaction,
+      parallelism: s.parallelism,
+      workspace: s.workspace.fromStageId === 'parent' ? { mode: 'new_worktree' } : s.workspace,
+      agentId: s.agentId,
+      agentIds: s.agentIds,
+      loop: s.loop,
+      artifactName: s.artifactName,
+      targetOverride: s.targetOverride
+    }));
+    const steps = await db.query(
+      `select t.stage_id as stage,t.agent_id as agent,t.stage_attempt as attempt,t.status,
+        t.receipt->'findings' as findings,t.receipt->'checks' as checks,
+        coalesce(sum(e.tokens),0)::float8 as tokens,coalesce(sum(e.ms),0)::float8 as ms
+       from workflow_tasks t left join egress e on e.task_id=t.id and e.run_id=t.run_id
+       where t.run_id=$1 group by t.id order by t.created_at`,
+      [row.run_id]
+    );
+    const orchestrator = await db.query(
+      `select 'Orchestrator' as stage,'Parent' as agent,1 as attempt,
+      coalesce(sum(tokens),0)::float8 as tokens,coalesce(sum(ms),0)::float8 as ms from egress
+      where run_id=$1 and task_id is null having count(*)>0`,
+      [row.run_id]
+    );
+    const events = await db.query(
+      "select kind,payload from workflow_events where run_id=$1 and kind in ('review','proposal','orchestrator_answer') order by created_at",
+      [row.run_id]
+    );
+    const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
+    const pull = (await visiblePulls())[row.child_chat_id];
+    return json(
+      {
+        pull,
+        profiles,
+        stages,
+        folder: source.folder_id,
+        steps: [...steps.rows, ...orchestrator.rows],
+        receipt: row.receipt,
+        events: events.rows,
+        version: row.version
+      },
+      { headers }
+    );
+  }
+  const parent = url.searchParams.get('parent');
+  const rows = await db.query<{
+    source?: string;
+    version: number;
+    stage: string;
+    chain: string[];
+    idx: number;
+    summary: string | null;
+    task: string;
+    runstate: string;
+    managed: boolean;
+    goal: string;
+    alert: boolean;
+    id: string;
+    parent: string;
+    child: string;
+    agent: string | null;
+    specialist?: string;
+    model?: string;
+    effort?: string;
+    cli: string;
+    title: string;
+    status: TaskStatus;
+    started: Date;
+    finished: Date | null;
+    tokens: string;
+  }>(
+    `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
+      t.id as task,r.version,case when r.source_ref->>'kind'<>'manual' then r.source_ref->>'label' end as source,r.status as runstate,r.current_stage_index as idx,
+      r.stages->r.current_stage_index->>'name' as stage,
+      exists(select 1 from workflow_tasks b where b.run_id=r.id and b.status='completed'
+        and b.stage_id in (select s->>'id' from jsonb_array_elements(r.stages) s where s->>'role'='build')) as built,
+      array(select s->>'name' from jsonb_array_elements(r.stages) s) as chain,
+      (r.stages->r.current_stage_index->'workers') is not null as managed,
+      null::text as summary,t.goal,(t.escalation->>'reset')::float8 as reset,
+      r.soft_token_alert is not null and
+        (select coalesce(sum(e.tokens),0) from egress e where e.run_id=r.id)>=r.soft_token_alert as alert,
+      t.target->>'cli' as cli,t.target->>'model' as model,t.target->>'effort' as effort,
+      (select a.name from agents a where a.id=t.agent_id) as specialist,t.title,t.status,r.created_at as started,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
+      (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
+     from workflow_runs r join workflow_tasks t on t.run_id=r.id
+     join chats c on c.id=coalesce(t.child_chat_id,r.parent_chat_id) join chats p on p.id=r.parent_chat_id
+     where t.stage_id=r.stages->r.current_stage_index->>'id'
+       and t.stage_attempt=(select max(w.stage_attempt) from workflow_tasks w
+         where w.run_id=r.id and w.stage_id=t.stage_id)
+       and ($1::text is null or (r.folder_id=$1 and p.folder_id=$1 and c.folder_id=$1))
+       and ($2::text is null or r.parent_chat_id=$2)
+     order by (r.status in ('completed','failed','cancelled')),r.updated_at desc,t.id limit 200`,
+    [folder ?? null, parent]
+  );
+  const ids = [...new Set(rows.rows.flatMap((r) => [r.parent, r.child]))];
+  const chats = await db.query<TitledChat>(
+    'select id,title,title_private,created_at from chats where id=any($1::text[])',
+    [ids]
+  );
+  const hidden = await markedPrivate(chats.rows);
+  const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
+  return json(
+    rows.rows.map((r) => {
+      const show = visible.has(r.parent) && visible.has(r.child);
+      return {
+        ...r,
+        source: show ? r.source : undefined,
+        agent: show ? r.agent : null,
+        specialist: show ? r.specialist : undefined,
+        model: show ? r.model : undefined,
+        effort: show ? r.effort : undefined,
+        stage: show ? r.stage : 'Private',
+        chain: show ? r.chain : ['Private'],
+        idx: show ? r.idx : 0,
+        title: show ? r.title : 'Private chat',
+        summary: show ? r.summary : null,
+        goal: show ? r.goal : '',
+        private: !show,
+        branch: show ? sessionOf(r.child)?.worktree?.branch : undefined
+      };
+    }),
+    { headers }
+  );
+}
+
+export async function POST({ request }) {
+  const db = (await memory()).db;
+  const body = await request.json();
+  if (body?.action === 'worker-limit') {
+    if (!Number.isSafeInteger(body.limit) || body.limit < 1 || body.limit > 16) error(400);
+    await (await memory()).setSetting('maxConcurrentWorkers', body.limit);
+    void drain();
+    return json({ ok: true });
+  }
+  if (body?.action === 'merge') {
+    const r = await db.query<{ child_chat_id: string }>(
+      `select t.child_chat_id from workflow_tasks t join workflow_runs r on t.run_id=r.id
+       where t.id=$1 and r.version=$2 and t.status='completed' and r.status='waiting_gate'
+       and r.current_stage_index=jsonb_array_length(r.stages)-1
+       and not exists(select 1 from workflow_tasks peer, lateral jsonb_array_elements(peer.receipt->'findings') f
+         where peer.run_id=r.id and peer.stage_id=t.stage_id and peer.stage_attempt=t.stage_attempt
+           and f->>'severity'='blocking')
+       and t.stage_id=r.stages->r.current_stage_index->>'id'
+       and not exists(select 1 from workflow_tasks x where x.run_id=r.id and x.stage_id=t.stage_id and x.stage_attempt>t.stage_attempt)`,
+      [body.task, body.version]
+    );
+    if (!r.rows.length || !body.pull) error(409);
+    const { approveReviewedPull } = await import('#lib/server/live/pull-watch.ts');
+    if (!(await approveReviewedPull(r.rows[0].child_chat_id, body.pull))) error(409);
+    return json({ ok: true });
+  }
+  if (body?.action === 'decide') {
+    const { id, version, decision, content } = body;
+    if (
+      typeof id !== 'string' ||
+      !Number.isSafeInteger(version) ||
+      typeof content !== 'string' ||
+      content.length > 40000 ||
+      hasToken(content) ||
+      !['align', 'advance', 'refine', 'resume', 'cancel', 'changes'].includes(decision)
+    )
+      error(400);
+    const ok =
+      decision === 'cancel'
+        ? await cancelRun(id, version)
+        : decision === 'changes'
+          ? await requestChanges(id, version, content)
+          : decision === 'resume'
+            ? await resume(id, version, content, body.switchTo)
+            : await decide(db, id, version, decision, content);
+    if (!ok) error(409);
+    void drain();
+    return json({ ok });
+  }
+  if (body?.action === 'launch' || body?.action === 'save') {
+    if (body.folder != null && typeof body.folder !== 'string') error(400);
+    const profiles = await available();
+    const agents = await roster(
+      db,
+      body.folder,
+      profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
+    );
+    if (body.action === 'launch') {
+      if (typeof body.revision !== 'string') error(409);
+      const batch = await launchBatch(body, agents);
+      void drain();
+      return json({ batch });
+    }
+    const parsed = definition.safeParse(body);
+    if (!parsed.success || hasToken(JSON.stringify(parsed.data))) error(400);
+    const { name, slug, stages, softTokenAlert } = parsed.data;
+    const existing = body.workflowId
+      ? (await library(db, body.folder)).find((f) => f.id === body.workflowId)
+      : undefined;
+    if (
+      body.workflowId &&
+      (!existing || ('folderId' in existing ? existing.folderId : null) !== (body.folder || null))
+    )
+      error(409);
+    if (starters().some((s) => s.slug === slug && s.id !== existing?.id)) error(409);
+    if (existing?.id.startsWith('builtin-') && existing.slug !== slug) error(400);
+    compile(stages, agents);
+    for (const stage of stages)
+      if (stage.targetOverride) {
+        const t = stage.targetOverride;
+        const profile = profiles.find((p) => p.id === t.profileId && p.cli === t.cli);
+        if (!profile || !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' }))
+          error(409);
+      }
+    const id = existing?.id ?? randomUUID();
+    const saved = await db.query(
+      `insert into workflows(id,name,slug,scope,folder_id,stages,soft_token_alert,builtin) values($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict(id) do update set name=excluded.name,slug=excluded.slug,stages=excluded.stages,soft_token_alert=excluded.soft_token_alert,updated_at=now()
+       where workflows.folder_id is not distinct from excluded.folder_id returning id`,
+      [
+        id,
+        name,
+        slug,
+        body.folder ? 'folder' : 'global',
+        body.folder || null,
+        JSON.stringify(stages),
+        softTokenAlert ?? null,
+        id.startsWith('builtin-')
+      ]
+    );
+    if (!saved.rows.length) error(409);
+    return json({ id });
+  }
+  const { name, slug, instructions, profileId, model, effort, folder } = body ?? {};
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 64 ||
+    typeof slug !== 'string' ||
+    !/^[a-z][a-z0-9-]{0,47}$/.test(slug) ||
+    typeof instructions !== 'string' ||
+    !instructions.trim() ||
+    instructions.length > 8000 ||
+    hasToken(name + instructions) ||
+    (folder != null && typeof folder !== 'string')
+  )
+    error(400);
+  if (
+    folder != null &&
+    !(await db.query('select id from chat_folders where id=$1', [folder])).rows.length
+  )
+    error(404);
+  const profile = (await available()).find((p) => p.id === profileId);
+  if (!profile || !validChoice(profile, { model, effort }) || effort === 'persistent') error(400);
+  const mode = body.mode ?? 'plan';
+  if (!['plan', 'ask', 'auto'].includes(mode)) error(400);
+  const target = { profileId, cli: profile.cli, model, effort, mode };
+  if (body.agentId) {
+    if (typeof body.agentId !== 'string') error(400);
+    const old = (await roster(db, folder, [target])).find((a) => a.id === body.agentId);
+    if (!old || (old.folderId ?? null) !== (folder ?? null)) error(409);
+    const changed = await db.query(
+      `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id,builtin)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      on conflict(id) do update set name=excluded.name, slug=excluded.slug, instructions=excluded.instructions,target=excluded.target,updated_at=now()
+      where agents.folder_id is not distinct from excluded.folder_id returning id`,
+      [
+        old.id,
+        name.trim(),
+        slug,
+        instructions,
+        JSON.stringify(target),
+        old.icon,
+        old.role,
+        old.scope,
+        folder ?? null,
+        !!old.builtin
+      ]
+    );
+    if (!changed.rows.length) error(409);
+    return json({ id: old.id });
+  }
+  const id = randomUUID();
+  const inserted = await db.query(
+    `insert into agents(id,name,slug,instructions,target,icon,role,scope,folder_id)
+     values($1,$2,$3,$4,$5,'layers','custom',$6,$7) on conflict do nothing returning id`,
+    [
+      id,
+      name.trim(),
+      slug,
+      instructions,
+      JSON.stringify(target),
+      folder ? 'folder' : 'global',
+      folder ?? null
+    ]
+  );
+  if (!inserted.rows.length) error(409);
+  return json({ id });
+}

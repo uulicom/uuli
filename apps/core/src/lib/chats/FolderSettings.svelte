@@ -50,6 +50,11 @@
     if (tab === 'Development environment') visited = true;
   });
   const initial = untrack(() => defaults);
+  let agentNotes = $state<Record<string, string>>({ ...initial.agentNotes });
+  let defaultWorkflowId = $state(initial.defaultWorkflowId ?? '');
+  let maxConcurrentWorkers = $state(initial.maxConcurrentWorkers);
+  let workflows = $state<{ id: string; name: string }[]>([]);
+  let specialists = $state<{ id: string; name: string }[]>([]);
   let approvedConnections = $state<string[]>();
   let setup = $state<CheckoutSetup>(
     structuredClone($state.snapshot(initial.checkoutSetup ?? { links: [] }))
@@ -119,6 +124,9 @@
   let locations = $state<string[]>([]);
   const fingerprint = () =>
     JSON.stringify([
+      agentNotes,
+      defaultWorkflowId,
+      maxConcurrentWorkers,
       profile,
       model,
       effort,
@@ -152,6 +160,15 @@
   const row =
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
   onMount(() => {
+    if (!ids)
+      void get<{ agents: typeof specialists; workflows: typeof workflows }>(
+        '/api/agents?library&folder=' + encodeURIComponent(folder.id)
+      )
+        .then((result) => {
+          specialists = result.agents;
+          workflows = result.workflows;
+        })
+        .catch(() => (specialists = []));
     void get<ChatModels>('/api/chat-models')
       .then((v) => (data = v))
       .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
@@ -251,6 +268,10 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
+        const notes = Object.entries(agentNotes).filter(([, v]) => v.trim());
+        if (notes.length) next.agentNotes = Object.fromEntries(notes);
+        if (defaultWorkflowId) next.defaultWorkflowId = defaultWorkflowId;
+        if (maxConcurrentWorkers) next.maxConcurrentWorkers = maxConcurrentWorkers;
         const links = setup.links.map((p) => p.trim()).filter(Boolean);
         const command = setup.command?.trim() || undefined;
         const cargoTarget = setup.cargoTarget?.trim() || undefined;
@@ -522,6 +543,43 @@
         {#if data}
           <div hidden={tab !== 'General'}>
             <p class="mb-5">New chats use these defaults. Existing chats keep their settings.</p>
+            {#if specialists.length}
+              <details class="mb-5">
+                <summary class="cursor-pointer text-accent-label">
+                  Workflow and agent notes for this folder
+                </summary>
+                <label class="grid gap-2 py-2">
+                  Default workflow
+                  <Dropdown
+                    bind:value={defaultWorkflowId}
+                    label="Default workflow"
+                    options={[
+                      { value: '', label: 'Choose at launch' },
+                      ...workflows.map((w) => ({ value: w.id, label: w.name }))
+                    ]}
+                  />
+                </label>
+                <label>
+                  Concurrent workers <input
+                    type="number"
+                    min="1"
+                    max="16"
+                    placeholder="3"
+                    bind:value={maxConcurrentWorkers}
+                  />
+                </label>
+                {#each specialists as specialist (specialist.id)}
+                  <label class="grid gap-1 mt-3">
+                    {specialist.name}
+                    <textarea
+                      class="bg-surface-inset rounded-8 p-2"
+                      rows="2"
+                      maxlength="8000"
+                      bind:value={agentNotes[specialist.id]}></textarea>
+                  </label>
+                {/each}
+              </details>
+            {/if}
             <div class="grid items-start gap-5 @3xl:grid-cols-2">
               <section class={section}>
                 <h2 class="font-semibold text-base text-content-primary">
