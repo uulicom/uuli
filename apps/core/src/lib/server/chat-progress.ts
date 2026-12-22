@@ -592,6 +592,20 @@ export class AnswerProgress {
   private codex(type: string, value: unknown): void {
     const item = obj(value);
     const id = str(item.id);
+    if (item.type === 'image_generation') {
+      const key = 'image:' + id;
+      if (!this.calls.has(key)) {
+        const step = this.begin('tool', 'Generating an image', false);
+        step.done = 'generated an image';
+        this.calls.set(key, { step, name: 'image_generation', json: '', verb: 'use' });
+      }
+      if (type === 'item.completed') {
+        const step = this.calls.get(key)!.step;
+        step.text = item.status === 'completed' ? 'Generated an image' : 'Could not load the image';
+        this.toolEnd(key, undefined, item.status !== 'completed');
+      }
+      return;
+    }
     if (type === 'item.started' || type === 'item.updated') {
       if (item.type === 'reasoning') this.thinking();
       else if (item.type === 'mcp_tool_call' && !this.calls.has(id))

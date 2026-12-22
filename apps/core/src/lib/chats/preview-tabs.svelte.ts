@@ -1,7 +1,7 @@
 import { getContext, setContext, type Snippet } from 'svelte';
 
 type Preview = { id: string; name: string } & (
-  { log?: false; web: boolean; body: Snippet<[boolean]> } | { log: true }
+  { log?: false; web: boolean; image?: boolean; body: Snippet<[boolean]> } | { log: true }
 );
 
 export class PreviewTabs {

@@ -181,6 +181,7 @@ export interface BuiltPrompt {
 
 /** What every request names beside its words. */
 interface CallOptions {
+  onGeneratedImage?: (bytes: Buffer) => void;
   /** One agent avatar, from this disposable Codex home only. */
   onPortrait?: (bytes: Buffer) => void;
   backgroundBytes?: number;
@@ -1700,6 +1701,7 @@ async function send<T>(
     if (req.live?.write) req.live.write.imageHome = cwd;
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
+    let generatedImage = false;
     const app = interactiveChat(req) || !!req.onPortrait;
     if (schema && !app) writeFileSync(schemaPath, schema);
     const reasoning = req.effort
@@ -1802,6 +1804,12 @@ async function send<T>(
             plan: observePlan(req.agent),
             lease: catalog ? lease : undefined,
             catalog,
+            onGeneratedImage:
+              req.onGeneratedImage &&
+              ((bytes) => {
+                generatedImage = true;
+                req.onGeneratedImage?.(bytes);
+              }),
             observeUsage: clock.metrics?.observe,
             native,
             ask: req.ask,
@@ -1873,6 +1881,10 @@ async function send<T>(
     const exit = exited(out, req);
     // A generated image can be the entire answer. A message without an image is a failure.
     let result = turn;
+    if (!result && generatedImage && !exit && !req.signal?.aborted)
+      result = schema
+        ? JSON.stringify({ answer: 'Generated an image.', sources: [] })
+        : 'Generated an image.';
     if (req.onPortrait && !exit && !req.signal?.aborted) {
       const { picturesFor } = await import('../live/visuals.ts');
       const images = await picturesFor('![Avatar](generated:1)', { imageHome: cwd });

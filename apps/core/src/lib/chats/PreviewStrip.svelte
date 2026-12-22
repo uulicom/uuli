@@ -106,7 +106,7 @@
                 {/if}
               </span>
             {:else}
-              <Icon name={tab.web ? 'globe' : 'file'} size={16} />
+              <Icon name={tab.web ? 'globe' : tab.image ? 'image' : 'file'} size={16} />
             {/if}
             <span class="max-w-48 truncate">{tab.name}</span>
           </button>

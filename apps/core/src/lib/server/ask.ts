@@ -215,6 +215,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
+  onGeneratedImage?: (bytes: Buffer) => void;
   answerId?: string;
   cancelQuestion?: () => void;
   snapshots?: import('./chat-files.ts').ChatFile[];
@@ -1571,6 +1572,7 @@ async function answerTurn(
   const call = {
     ...request,
     backgroundBytes,
+    onGeneratedImage: input.onGeneratedImage,
     onThreadReuse: () => {
       if (progress?.contextReport && resumeTurns)
         progress.contextReport = {

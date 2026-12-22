@@ -6,6 +6,7 @@
     FrameTimeError,
     frameLabel
   } from '#lib/chats/video-frames.ts';
+  import GeneratedImages from '#lib/chats/GeneratedImages.svelte';
   import HostedVideo from '#lib/chats/HostedVideo.svelte';
   import { hostedVideos } from '#lib/chats/hosted-video.ts';
   import AnswerText from '#lib/chats/AnswerText.svelte';
@@ -2003,6 +2004,9 @@
                           />
                         {/each}
                       {/if}
+                    {/if}
+                    {#if l.trail?.images?.length}
+                      <GeneratedImages chat={id} images={l.trail.images} />
                     {/if}
                     {#if !l.failed && /csv/i.test(l.text) && !l.sets?.some( (set) => set.items.some((i) => /\.csv$/i.test(i.shown) && ['waiting', 'applied'].includes(i.state)) )}
                       <SaveCsv chat={id} line={l.id} text={l.text} />

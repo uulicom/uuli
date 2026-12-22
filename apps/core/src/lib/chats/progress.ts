@@ -158,7 +158,15 @@ export type HandoffCardMeta = {
   prompt?: string;
 };
 
+export interface GeneratedImage {
+  id: string;
+  mime: 'image/png' | 'image/jpeg' | 'image/webp';
+  width?: number;
+  height?: number;
+}
+
 export interface Trail {
+  images?: GeneratedImage[];
   handoff?: HandoffCardMeta;
   internalPrompt?: boolean;
   runs?: { id: string; title: string; status: string }[];

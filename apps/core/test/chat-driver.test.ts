@@ -3685,3 +3685,122 @@ test('only plain Codex updates permit a follow-up on the same live thread', asyn
     lease.finish();
   }
 });
+
+const pixel =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+test('Codex emits safe live image steps, filtering stale, failed and duplicate images', async () => {
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const progress = new AnswerProgress('Make an image', []);
+  progress.asking('codex', true);
+  const w = wire(),
+    images: Buffer[] = [],
+    events: string[] = [];
+  const run = codexApp({ ...base, onGeneratedImage: (bytes) => images.push(bytes) })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => {
+      events.push(JSON.stringify(e));
+      progress.line(e);
+      if (e.type === 'item.started')
+        assert.equal(progress.view().steps.at(-1)?.text, 'Generating an image');
+    }
+  });
+  w.ready(false);
+  for (const [i, type] of ['Extension', 'imageGeneration', 'image_generation_call'].entries()) {
+    const item = {
+      id: 'img' + i,
+      type,
+      kind: 'image_gen.generation',
+      savedPath: '/tmp/untrusted.png',
+      revisedPrompt: 'private fixture'
+    };
+    w.send('item/started', { ...ids, item });
+    const completed = {
+      ...item,
+      status: 'completed',
+      result: i ? 'data:image/png;base64,' + pixel : pixel
+    };
+    w.send('item/completed', { ...ids, turnId: 'old', item: { ...completed, id: 'late' } });
+    w.send('item/completed', { ...ids, item: completed });
+    w.send('item/completed', { ...ids, item: completed });
+  }
+  for (const [id, status, result] of [
+    ['bad', 'completed', '!!!='],
+    ['failed', 'failed', pixel],
+    ['svg', 'completed', Buffer.from('<svg/>').toString('base64')]
+  ]) {
+    w.send('item/completed', { ...ids, item: { id, status, result, type: 'imageGeneration' } });
+  }
+  w.done();
+  assert.equal(await run, true);
+  assert.equal(images.length, 3);
+  assert.ok(images.every((b) => b.toString('base64') === pixel));
+  assert.doesNotMatch(events.join(''), /untrusted|private fixture|iVBOR|data:image/);
+  assert.equal(
+    events.filter((e) => e.includes('item.started') && e.includes('image_generation')).length,
+    3
+  );
+  const steps = progress.finish().steps;
+  assert.equal(steps.filter((s) => s.text === 'Generated an image' && !s.failed).length, 3);
+  assert.equal(steps.filter((s) => s.text === 'Could not load the image' && s.failed).length, 3);
+});
+
+test('image-only Codex replies persist at most eight local references and keep media out of history', async (t) => {
+  await enable();
+  const { createChat, getChat, say, deleteChat } = await import('../src/lib/server/chats.ts');
+  const { useEmbedder, useReactor } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  useReactor(async () => null);
+  t.after(() => {
+    useEmbedder(null);
+    useReactor(null);
+  });
+  const { id } = await createChat({});
+  const prompts: string[] = [];
+  useCliRunner(async (run) => {
+    if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+    prompts.push(run.input);
+    const w = wire(),
+      events: string[] = [];
+    const pending = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready(false);
+    if (prompts.length === 1) {
+      for (let i = 0; i < 10; i++) {
+        const item = { id: 'picture' + i, type: 'Extension', kind: 'image_gen.generation' };
+        w.send('item/started', { ...ids, item });
+        w.send('item/completed', {
+          ...ids,
+          item: { ...item, result: pixel, status: 'completed', savedPath: '/tmp/untrusted.png' }
+        });
+      }
+      w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    } else w.done();
+    assert.equal(await pending, true);
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  try {
+    await say(id, 'Draw a garden.');
+    const reply = (await getChat(id))!.messages.at(-1)!;
+    assert.ok(!reply.failed, reply.text);
+    assert.equal(reply.trail?.images?.length, 8);
+    assert.doesNotMatch(JSON.stringify(reply), /iVBOR|untrusted|data:image/);
+    await say(id, 'Thank you.');
+    assert.equal(prompts.length, 2);
+    assert.doesNotMatch(prompts[1], /iVBOR|chat-media|untrusted\.png|data:image/);
+    assert.ok(!prompts[1].includes(reply.trail!.images![0].id));
+  } finally {
+    await deleteChat(id);
+  }
+});
