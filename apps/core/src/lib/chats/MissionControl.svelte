@@ -95,6 +95,21 @@
       busy = false;
     }
   }
+  let split = $state(false);
+  let buildText = $state('');
+  const briefs = $derived(
+    buildText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const invalidSplit = $derived(
+    split &&
+      (briefs.length < 2 ||
+        briefs.length > 16 ||
+        briefs.some((s) => s.length > 500) ||
+        new Set(briefs).size !== briefs.length)
+  );
   let switchProfile = $state('');
   type Details = {
     profiles: { id: string; label: string }[];
@@ -117,6 +132,7 @@
       payload: {
         quote?: string;
         criteriaMet?: string[];
+        builds?: string[];
         agreed?: HandoffFinding[];
         single?: HandoffFinding[];
         suggestions?: HandoffFinding[];
@@ -135,6 +151,8 @@
     saved = false;
     saveName = '';
     selected = t;
+    split = false;
+    buildText = '';
     content = '';
     issue = '';
     patch = '';
@@ -145,6 +163,11 @@
       if (token !== request) return;
       if (data.version !== t.version) throw Error();
       details = data;
+      buildText =
+        data.events
+          .filter((e) => e.kind === 'proposal')
+          .at(-1)
+          ?.payload.builds?.join('\n') ?? '';
       if (t.runstate === 'waiting_alignment') content = data.receipt?.summary ?? '';
     } catch {
       if (token === request) issue = 'Review this run in its chat.';
@@ -175,6 +198,13 @@
         id: selected.id,
         version: selected.version,
         decision,
+        builds:
+          decision === 'align' && split
+            ? buildText
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
         content: decision === 'refine' ? content + '\n\nFeedback\n' + guidance : content,
         switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
       });
@@ -434,6 +464,23 @@
             <textarea class="bg-surface-inset rounded-8 p-3 copyable" rows="12" bind:value={content}
             ></textarea>
           </label>
+          {#if !refining && details.stages[selected.idx]?.gate === 'auto' && details.stages[selected.idx + 1]?.role === 'build' && details.stages[selected.idx + 1]?.workspace.mode === 'new_worktree'}
+            <label class="flex gap-2">
+              <input type="checkbox" bind:checked={split} /> Split into independent builds {buildText
+                ? '(suggested tasks available)'
+                : ''}
+            </label>
+            {#if invalidSplit}<p role="alert">
+                Enter 2 to 16 unique tasks, up to 500 characters each.
+              </p>{/if}
+            {#if split}
+              <label class="grid gap-2">
+                Review 2 to 16 tasks, one per line. Each gets a worktree, review and sign-off.
+                <textarea class="bg-surface-inset rounded-8 p-3" rows="5" bind:value={buildText}
+                ></textarea>
+              </label>
+            {/if}
+          {/if}
         {:else}
           <p class="copyable whitespace-pre-wrap wrap-anywhere">{details.receipt?.summary ?? ''}</p>
           {#if s === 'needs_user'}
@@ -598,8 +645,12 @@
                 Back
               </Button>
             {:else}
-              <Button {busy} disabled={!content.trim()} onclick={() => decide('align')}>
-                We're aligned, let's go
+              <Button
+                {busy}
+                disabled={!content.trim() || invalidSplit}
+                onclick={() => decide('align')}
+              >
+                {split ? 'Approve ' + briefs.length + ' builds' : "We're aligned, let's go"}
               </Button>
               <Button variant="secondary" disabled={busy} onclick={() => (refining = true)}>
                 Keep refining

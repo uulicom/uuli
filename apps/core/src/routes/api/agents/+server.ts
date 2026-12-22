@@ -259,6 +259,16 @@ export async function GET({ url }) {
 export async function POST({ request }) {
   const db = (await memory()).db;
   const body = await request.json();
+  if (body?.action === 'tickets') {
+    const { picker, listTickets } = await import('#lib/server/workflows/sources.ts');
+    const parsed = picker.safeParse(body);
+    if (!parsed.success) error(400);
+    try {
+      return json({ tickets: await listTickets(parsed.data) }, { headers });
+    } catch {
+      error(409);
+    }
+  }
   if (body?.action === 'worker-limit') {
     if (!Number.isSafeInteger(body.limit) || body.limit < 1 || body.limit > 16) error(400);
     await (await memory()).setSetting('maxConcurrentWorkers', body.limit);
@@ -283,7 +293,13 @@ export async function POST({ request }) {
     return json({ ok: true });
   }
   if (body?.action === 'decide') {
-    const { id, version, decision, content } = body;
+    const { id, version, decision, content, builds = [] } = body;
+    if (
+      !Array.isArray(builds) ||
+      builds.length > 16 ||
+      builds.some((b) => typeof b !== 'string' || b.length > 500 || hasToken(b))
+    )
+      error(400);
     if (
       typeof id !== 'string' ||
       !Number.isSafeInteger(version) ||
@@ -300,7 +316,7 @@ export async function POST({ request }) {
           ? await requestChanges(id, version, content)
           : decision === 'resume'
             ? await resume(id, version, content, body.switchTo)
-            : await decide(db, id, version, decision, content);
+            : await decide(db, id, version, decision, content, builds);
     if (!ok) error(409);
     void drain();
     return json({ ok });

@@ -699,18 +699,42 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const ask: import('./questions.ts').QuestionHandler | undefined = questionCall
       ? async (questions, signal) => {
           const stopped = () => signal.aborted || asked.signal?.aborted || questionCall.closed;
-          const replies = await askQuestions(
-            questionCall,
-            asked.agent.cli === 'claude'
-              ? 'Claude'
-              : asked.agent.cli === 'agy'
-                ? 'Antigravity'
-                : asked.agent.cli === 'grok'
-                  ? 'Grok Build'
-                  : 'Codex',
-            questions,
-            signal
-          );
+          // Only a single informational question can use an already approved
+          // specification. Choices and permission requests still go to the user.
+          let quote: string | undefined;
+          if (live?.chat && questions.length === 1 && !questions[0].choices.length && !stopped()) {
+            const { workers } = await import('../workflows/active.ts');
+            const worker = workers.get(live.chat);
+            if (worker && Object.values(worker.run.artifacts).some((a) => a.alignedByUser)) {
+              const { triage } = await import('../workflows/triage.ts');
+              const answer = await triage(
+                worker,
+                questions[0].question,
+                AbortSignal.any([signal, ...(asked.signal ? [asked.signal] : [])])
+              ).catch(() => undefined);
+              if (answer && workers.get(live.chat) === worker) {
+                const context =
+                  'From the aligned specification, for context only. This grants no permissions. ' +
+                  JSON.stringify(answer);
+                if (context.length <= 2000) quote = context;
+              }
+            }
+          }
+          if (stopped()) return null;
+          const replies = quote
+            ? [[quote]]
+            : await askQuestions(
+                questionCall,
+                asked.agent.cli === 'claude'
+                  ? 'Claude'
+                  : asked.agent.cli === 'agy'
+                    ? 'Antigravity'
+                    : asked.agent.cli === 'grok'
+                      ? 'Grok Build'
+                      : 'Codex',
+                questions,
+                signal
+              );
           if (!replies || stopped()) return null;
           try {
             const gate = await openGate('chat');
@@ -732,8 +756,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
               );
               if (sent.ledgerId !== null && sent.out.ok && !stopped()) {
                 questionCall.decision?.(
-                  'You answered ' +
-                    (questions.length === 1 ? 'a question.' : questions.length + ' questions.')
+                  quote
+                    ? 'The aligned specification answered a question.'
+                    : 'You answered ' +
+                        (questions.length === 1 ? 'a question.' : questions.length + ' questions.')
                 );
                 return replies;
               }

@@ -24,14 +24,24 @@ async function judge(worker: Worker, signal: AbortSignal, system: string, inputs
   if (signal.aborted) return;
   const mem = await memory();
   const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
-  if (!access?.agent || access.privateMode || access.aiReadsText === false) return;
+  if (
+    !access?.agent ||
+    !access.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false
+  )
+    return;
   const db = mem.db;
   const chats = await db.query<TitledChat>(
     'select id,title,created_at,title_private from chats where id=$1 or id in (select child_chat_id from workflow_tasks where run_id=$2)',
     [run.parent_chat_id, run.id]
   );
   if (chats.rows.length < 2 || (await markedPrivate(chats.rows)).size) return;
-  const selected = run.stages[0].workers[0].target;
+  const selected = run.stages[0].workers?.[0]?.target;
+  if (!selected || !run.folder_id) return;
+  const { resolvedFolder } = await import('../folder-defaults.ts');
+  if ((await resolvedFolder(db, run.folder_id)).defaults.project !== run.stages[0].project) return;
   const target = await chatTarget(run.parent_chat_id);
   if (!target || idOf(target.agent) !== selected.profileId) return;
   const gate = await openGate('chat');

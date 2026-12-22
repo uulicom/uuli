@@ -178,6 +178,7 @@ export function nativePolicy(data: Frame, trusted: boolean, reviewMode?: 'plan' 
 }
 
 interface Turn {
+  linearList?: { server: string; receive: (value: unknown) => void };
   providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
   lease?: import('./continuity.ts').ThreadLease;
@@ -726,7 +727,7 @@ export function codexApp(turn: Turn): ChatDriver {
                 cwd: turn.cwd,
                 ephemeral: !turn.native?.trusted,
                 config:
-                  !turn.native?.trusted && turn.review && turn.servers
+                  !turn.native?.trusted && (turn.review || turn.linearList) && turn.servers
                     ? Object.fromEntries(
                         Object.entries(turn.servers).map(([key, value]) => [
                           'mcp_servers.' + key,
@@ -789,6 +790,18 @@ export function codexApp(turn: Turn): ChatDriver {
               obj(data.sandbox).networkAccess !== false
             )
               return false;
+            // A batch picker has no user prompt. End after one fixed connector read.
+            if (turn.linearList) {
+              const server = turn.linearList.server;
+              if (obj(turn.servers?.[server]).url !== 'https://mcp.linear.app/mcp') return false;
+              write({
+                id: 3,
+                method: 'mcpServer/tool/call',
+                params: { threadId: thread, server, tool: 'list_issues', arguments: { limit: 50 } }
+              });
+              phase++;
+              continue;
+            }
             link?.accept(thread);
             emit({ type: 'thread.started', thread_id: thread });
             const input = [
@@ -798,6 +811,11 @@ export function codexApp(turn: Turn): ChatDriver {
             startTurn(input);
             readPlan();
           } else if (phase === 3) {
+            if (turn.linearList) {
+              if (data.isError) return false;
+              turn.linearList.receive(data);
+              return true;
+            }
             const next = name(obj(data.turn).id);
             if (!next || (active && active !== next)) return false;
             active = next;

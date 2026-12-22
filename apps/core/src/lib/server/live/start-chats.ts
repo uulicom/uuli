@@ -21,7 +21,7 @@ import { developerFolder, projectKey, isolationKey, connectorKey } from '../fold
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
 import { said, type LiveRead } from './lines.ts';
-import { sessionOf, setSessionSaving, setCommandsFine } from './session.ts';
+import { setPreset, sessionOf, setSessionSaving, setCommandsFine } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 import { beginWork, preferredBase } from './worktree.ts';
 import { addable } from './write-scope.ts';
@@ -127,8 +127,7 @@ async function startOne(
       throw Error();
     const mode = developer && project ? { mode: 'auto' as const, autoProject: project.shown } : {};
     const requested = pick?.mode ?? 'ask';
-    if (pick && !['ask', 'plan'].includes(requested) && (!developer || requested !== 'auto'))
-      throw Error();
+    if (pick && !['ask', 'plan'].includes(requested) && !developer) throw Error();
     const selected = pick
       ? await checkedChoice({
           profile: pick.profileId,
@@ -149,13 +148,15 @@ async function startOne(
     } else await mem.db.query('delete from settings where key=$1', [projectKey(id)]);
     if (developer && project) {
       const { prepareAutoProject } = await import('./mode.ts');
+      const limitedPreset = selected.mode === 'edits' || selected.mode === 'approve';
+      if (limitedPreset) await mem.setSetting(chatChoiceKey(id), { ...selected, mode: 'ask' });
       const session = await prepareAutoProject(
         id,
         HANDOFF_REQUEST,
         resolved.agent,
         project.shown,
         signal,
-        selected.mode === 'plan' || selected.mode === 'ask' ? selected.mode : undefined
+        selected.mode === 'auto' ? undefined : selected.mode === 'plan' ? 'plan' : 'ask'
       );
       if (
         !session ||
@@ -165,6 +166,10 @@ async function startOne(
           developer.identity
       )
         throw Error();
+      if (limitedPreset) {
+        if (!setPreset(id, session.id, selected.profile, selected.mode, false)) throw Error();
+        await mem.setSetting(chatChoiceKey(id), selected);
+      }
     }
     await note('Handoff from the source chat\n\n' + task.title + '\n\n' + task.brief, !!developer);
     if (choice.worktrees) {
@@ -195,6 +200,7 @@ async function startOne(
       child: id,
       batch,
       folder: where.folder,
+      project: where.project?.shown,
       title: task.title,
       brief: task.brief,
       isolated: choice.worktrees || !!(developer && developer.isolated),
@@ -209,6 +215,7 @@ async function startOne(
       }
     });
     const worker: Worker = await trackedWorker(mem.db, ids);
+    worker.controller = new AbortController();
     workers.set(id, worker);
     const checkout = sessionOf(id);
     const accepted = await new Promise<boolean>((resolve) => {
@@ -216,6 +223,7 @@ async function startOne(
         .run(ids, () =>
           say(id, HANDOFF_REQUEST, {
             target: resolved,
+            signal: worker.controller?.signal,
             onAccepted: () => resolve(true)
           })
         )
@@ -226,6 +234,7 @@ async function startOne(
               worker.report,
               checkout?.worktree?.branch
             );
+            result.checks = worker.checks ?? [];
             if (checkout?.worktree) {
               const { collectReceipt } = await import('../workflows/runtime.ts');
               await collectReceipt(id, checkout, result).catch(() => undefined);
@@ -299,6 +308,12 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
       }
     }
   }
+  tasks = tasks.map((t) => ({
+    ...t,
+    brief: t.goal ? 'Goal: ' + t.goal + '\n\n' + t.brief : t.brief
+  }));
+  if (tasks.some((t) => hasToken(t.brief)))
+    return said('Omit sensitive or withheld details from the goal.');
   const batch: ChatBatch = {
     specialists: agents.flatMap((a) => {
       const profile = profiles.find((p) => p.id === a.target.profileId && p.cli === a.target.cli);
@@ -306,14 +321,8 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
         ? [
             {
               id: a.id,
-              label: [
-                a.name,
-                profile.cli,
-                profile.label,
-                a.target.model,
-                a.target.effort,
-                supportsAuto(profile.cli) ? a.target.mode : 'Ask me'
-              ]
+              preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
+              label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
                 .filter(Boolean)
                 .join(' · '),
               instructions: [a.instructions, notes?.[a.id]].filter(Boolean).join('\n')
@@ -339,6 +348,10 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
       where.base &&
       { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
+  if (tasks.some((t) => t.agentId && !batch.specialists?.some((a) => a.id === t.agentId)))
+    return said(
+      'Choose a saved agent available in this folder or omit agentId for user selection.'
+    );
   // At most one batch per turn, even when a driver retries the tool or issues concurrent calls.
   if (!turn.canStartChats) return said('This turn already requested separate chats.');
   turn.canStartChats = false;
@@ -355,7 +368,10 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     const current = await destination(parent, turn).catch(() => undefined);
     if (turn.signal.aborted || JSON.stringify(current) !== JSON.stringify(where)) break;
     const key = choice.specialists?.[i];
-    const specialist = agents.find((a) => a.id === key);
+    const saved = agents.find((a) => a.id === key);
+    const specialist = saved
+      ? { ...saved, target: { ...saved.target, mode: choice.modes?.[i] ?? saved.target.mode } }
+      : undefined;
     const instructions = batch.specialists?.find((a) => a.id === key)?.instructions;
     if (key && (!specialist || instructions === undefined)) break;
     const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief].filter(Boolean).join('\n\n');

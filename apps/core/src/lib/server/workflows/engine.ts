@@ -12,6 +12,7 @@ import { reconcile } from './receipt.ts';
 
 export interface Step extends StageDefinition {
   project?: string;
+  pull?: import('./sources.ts').Pin;
   workers: { id: string; target: SpecialistTarget; instructions: string }[];
 }
 export interface Run {
@@ -254,7 +255,8 @@ export async function decide(
   id: string,
   version: number,
   action: 'align' | 'refine' | 'advance',
-  content: string
+  content: string,
+  builds: string[] = []
 ) {
   return db.transaction(async (tx) => {
     const run = await locked(tx, id);
@@ -263,6 +265,20 @@ export async function decide(
     if (
       !stage.workers &&
       !(action === 'advance' && run.current_stage_index === run.stages.length - 1)
+    )
+      return false;
+    const nextStage = run.stages[run.current_stage_index + 1];
+    if (
+      builds.length &&
+      (action !== 'align' ||
+        stage.gate !== 'auto' ||
+        nextStage?.role !== 'build' ||
+        nextStage.workspace.mode !== 'new_worktree' ||
+        nextStage.workers.length !== 1 ||
+        builds.length < 2 ||
+        builds.length > 16 ||
+        builds.some((b) => !b.trim() || b.length > 500) ||
+        new Set(builds.map((b) => b.trim())).size !== builds.length)
     )
       return false;
     if (action === 'advance') {
@@ -301,6 +317,42 @@ export async function decide(
         await transition(tx, run, 'waiting_gate');
         return true;
       }
+    }
+    if (builds.length) {
+      // A branch owns its review, rework loop and sign-off. Preserve the same parent,
+      // source and batch, and copy only the approved immutable stage snapshot.
+      const index = run.current_stage_index + 1;
+      const ids = [run.id, ...builds.slice(1).map(() => randomUUID())];
+      for (const [i, brief] of builds.entries()) {
+        const branch = structuredClone(run);
+        branch.id = ids[i];
+        branch.title = run.title + ' · ' + (i + 1) + '/' + builds.length + ' ' + brief.slice(0, 90);
+        branch.stages[index].briefTemplate +=
+          '\n\nOnly implement this part of the approved specification: ' + brief;
+        if (i === 0) {
+          await tx.query('update workflow_runs set title=$2,stages=$3 where id=$1', [
+            run.id,
+            branch.title,
+            JSON.stringify(branch.stages)
+          ]);
+        } else {
+          await tx.query(
+            `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,workflow_id,title,source_ref,status,stages,artifacts,soft_token_alert)
+ select $2,batch_id,folder_id,parent_chat_id,workflow_id,$3,source_ref,'draft',$4,$5,soft_token_alert from workflow_runs where id=$1`,
+            [
+              run.id,
+              branch.id,
+              branch.title,
+              JSON.stringify(branch.stages),
+              JSON.stringify(run.artifacts)
+            ]
+          );
+          branch.version = 1;
+        }
+        await event(tx, branch.id, 'build_split', { source: run.id, ids, index: i });
+        await enqueue(tx, branch, index);
+      }
+      return true;
     }
     const prior =
       action === 'advance' && stage.interaction !== 'collaborate'

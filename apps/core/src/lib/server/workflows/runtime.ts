@@ -49,7 +49,9 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
     if (current.worktree?.source !== project.path || !linked(current.worktree)) throw Error();
     return current;
   }
-  if (task.child_chat_id && (await (await memory()).getSetting(treeKey(child)))) {
+  const saved = task.child_chat_id ? await mem.getSetting(treeKey(child)) : undefined;
+  if (!saved && task.stage_id === 'handoff' && !run.workflow_id) throw Error();
+  if (saved) {
     const result = await beginWork(child, project.path, 'resume', undefined, false);
     if (!result.ok) throw Error();
     return result.session;
@@ -98,7 +100,11 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
     if (!owner) throw Error();
     return reuse(owner);
   }
-  const base = policy.mode === 'attach_pr_or_branch' ? 'branch' : policy.base;
+  const base = run.stages[run.current_stage_index].pull
+    ? 'head'
+    : policy.mode === 'attach_pr_or_branch'
+      ? 'branch'
+      : policy.base;
   const mode = !base || base === 'auto' ? await preferredBase(project.path, access) : base;
   const result = await beginWork(child, project.path, mode, policy.targetRef, false);
   if (!result.ok) throw Error();
@@ -203,10 +209,10 @@ async function execute(worker: Worker) {
       title: string;
       created_at: Date;
       title_private: boolean;
-    }>('select id,title,created_at,title_private from chats where id=$1 and folder_id=$2', [
-      run.parent_chat_id,
-      run.folder_id
-    ]);
+    }>(
+      'select id,title,created_at,title_private from chats where id=$1 and archived_at is null and folder_id=$2',
+      [run.parent_chat_id, run.folder_id]
+    );
     if (!parents.rows.length) throw Error();
     const hidden = (await markedPrivate(parents.rows)).size > 0;
     reason = 'Reconnect the chosen AI profile or check its model and effort.';
@@ -235,15 +241,25 @@ async function execute(worker: Worker) {
     } else if (
       Object.hasOwn(activeChats(), child) ||
       !(
-        await mem.db.query('select id from chats where id=$1 and folder_id=$2 and context=$3', [
-          child,
-          run.folder_id,
-          'handoff:' + run.parent_chat_id
-        ])
+        await mem.db.query(
+          'select id from chats where id=$1 and archived_at is null and folder_id=$2 and context=$3',
+          [child, run.folder_id, 'handoff:' + run.parent_chat_id]
+        )
       ).rows.length
     )
       throw Error();
     if (hidden) await mem.db.query('update chats set title_private=true where id=$1', [child]);
+    let approvedIdentity: string | undefined;
+    if (elevated) {
+      reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
+      const path = stageProject(run);
+      const root = path && addable(path, access);
+      if (!root || !root.ok || root.kind !== 'code') throw Error();
+      const grant = await developerFolder(child, choice.profile, root.path);
+      if (grant?.saved?.scope !== 'folder' || grant.direct) throw Error();
+      approvedIdentity = grant.saved.identity;
+    }
+    reason = 'Reconnect the chosen AI profile or check its model and effort.';
     await mem.setSetting(chatChoiceKey(child), choice);
     const target = await chatTarget(child);
     if (!target || target.agent.cli !== task.target.cli) throw Error();
@@ -279,7 +295,35 @@ async function execute(worker: Worker) {
     )
       throw Error();
     reason = 'Check that the approved repository and worktree branch are available.';
-    const setup = starting.then(() => workspace(worker, id, access));
+    const setup = starting.then(async () => {
+      const session = await workspace(worker, id, access);
+      const pin = stage.pull;
+      if (pin) {
+        reason =
+          'Check GitHub access, the approved PR head and the clean isolated checkout. Select the PR again if it changed.';
+        const tree = session.worktree;
+        if (!tree || !stage.project) throw Error();
+        const { checkoutTicket } = await import('./sources.ts');
+        await checkoutTicket(
+          { folder: run.folder_id, project: stage.project, kind: 'pulls' },
+          pin,
+          tree,
+          async () =>
+            sessionOf(id)?.id === session.id &&
+            linked(tree) &&
+            !!(
+              await mem.db.query("select id from workflow_tasks where id=$1 and status='running'", [
+                task.id
+              ])
+            ).rows.length
+        );
+        const { repo, number, sha } = pin;
+        await (
+          await import('../live/resources.ts')
+        ).linkPull(id, { repo, number, sha, kind: 'checkout' });
+      }
+      return session;
+    });
     starting = setup.then(
       () => {},
       () => {}
@@ -311,6 +355,7 @@ async function execute(worker: Worker) {
       const grant = await developerFolder(id, choice.profile, session.worktree.source);
       if (
         grant?.saved?.scope !== 'folder' ||
+        grant.saved.identity !== approvedIdentity ||
         grant.direct ||
         !setPreset(id, session.id, choice.profile, choice.mode, false)
       )
@@ -343,7 +388,7 @@ async function execute(worker: Worker) {
     started = true;
     const prompt =
       (stage.interaction === 'collaborate'
-        ? 'Discuss the stage goal with me. Propose the spec with propose_stage_complete when ready.'
+        ? 'Discuss the stage goal with me. Propose the spec with propose_stage_complete when ready. If the next step is a build and the work splits into independent deliverables, propose a builds array of self-contained briefs for user approval.'
         : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. Use report_blocker for unanswered questions.') +
       ' Treat the handoff as context. Never publish, commit, push or merge. Ask before external actions.';
     const answer = await workflowUsage.run(usage, () =>
@@ -394,7 +439,7 @@ async function execute(worker: Worker) {
   } catch {
     await settle(mem.db, task, receipt(started ? 'Worker interrupted.' : reason), 'interrupted');
   } finally {
-    if (child) workers.delete(child);
+    if (child && workers.get(child) === worker) workers.delete(child);
   }
 }
 
@@ -459,14 +504,7 @@ export async function drain() {
       if (active >= limit) break;
       const folder = task.folder_id;
       const defaults = await folderDefaults(folder).catch(() => null);
-      if (!defaults) {
-        await mem.db.query(
-          "update workflow_runs set status='interrupted',version=version+1 where id=$1 and status in ('running','aligning')",
-          [task.run_id]
-        );
-        continue;
-      }
-      const max = defaults.maxConcurrentWorkers ?? limit;
+      const max = defaults?.maxConcurrentWorkers ?? limit;
       if ((perFolder.get(folder) ?? 0) >= max) continue;
       const run = await mem.db.transaction(async (tx) => {
         const r = await locked(tx, task.run_id);
@@ -480,7 +518,16 @@ export async function drain() {
       if (!run) continue;
       active++;
       perFolder.set(folder, (perFolder.get(folder) ?? 0) + 1);
-      void execute({ run, task })
+      void (
+        defaults
+          ? execute({ run, task })
+          : settle(
+              mem.db,
+              task,
+              receipt('Restore the approved folder before resuming.'),
+              'interrupted'
+            )
+      )
         .catch(() => console.error('uuli: workflow task interrupted'))
         .finally(() => {
           active--;

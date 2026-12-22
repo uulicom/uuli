@@ -31,6 +31,7 @@ export interface Dispatch {
   brief: string;
   gate?: 'pause' | 'auto';
   isolated: boolean;
+  project?: string;
 }
 
 export async function track(db: Db, d: Dispatch) {
@@ -51,11 +52,19 @@ export async function track(db: Db, d: Dispatch) {
       ? { mode: 'new_worktree' }
       : { mode: 'shared_worktree', fromStageId: 'parent' }
   };
+  const snapshot =
+    d.isolated && d.folder && d.project
+      ? {
+          ...stage,
+          project: d.project,
+          workers: [{ id: d.agentId ?? 'inline-handoff', target: d.target, instructions: '' }]
+        }
+      : stage;
   await db.transaction(async (tx) => {
     await tx.query(
       `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages)
        values($1,$2,$3,$4,$5,'running',$6)`,
-      [runId, d.batch, d.folder ?? null, d.parent, d.title, JSON.stringify([stage])]
+      [runId, d.batch, d.folder ?? null, d.parent, d.title, JSON.stringify([snapshot])]
     );
     await tx.query(
       `insert into workflow_tasks(id,run_id,stage_id,agent_id,child_chat_id,title,brief,goal,

@@ -225,3 +225,48 @@ test('PGlite locks alignment, serializes reviewers and stops repeated rework', a
   await db.exec("delete from chats where id='parent'");
   assert.equal(await locked(db, 'r'), undefined);
 });
+
+test('one reviewed split locks the spec and gives each build an independent review path', async (t) => {
+  const mem = await Memory.temporary();
+  t.after(() => mem.close());
+  const { db } = mem;
+  await db.exec("insert into chats(id,title) values ('parent','Orchard')");
+  const stages = [
+    { ...step('align', 'plan'), interaction: 'collaborate' },
+    step('build', 'build'),
+    { ...step('review', 'review'), workspace: { mode: 'shared_worktree' } }
+  ];
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values('source','parent','Orchard','draft',$1)",
+    [JSON.stringify(stages)]
+  );
+  await db.transaction(async (tx) => enqueue(tx, (await locked(tx, 'source'))!, 0));
+  const task = (await db.query<Task>("update workflow_tasks set status='running' returning *"))
+    .rows[0];
+  await settle(db, task, receipt('Draft'), 'waiting_alignment');
+  const version = (await locked(db, 'source'))!.version;
+  const split = (briefs: string[]) =>
+    decide(db, 'source', version, 'align', 'Approved orchard', briefs);
+  assert.equal(await split(['Repeat', 'Repeat']), false);
+  assert.equal(await split(['North', 'South']), true);
+  assert.equal(await split(['East', 'West']), false);
+  const builders = (
+    await db.query<Task>(
+      "update workflow_tasks set status='running' where stage_id='build' returning *"
+    )
+  ).rows;
+  assert.equal(new Set(builders.map((t) => t.run_id)).size, 2);
+  for (const builder of builders) {
+    assert.match(builder.brief, /Approved orchard/);
+    assert.match(builder.brief, builder.run_id === 'source' ? /North/ : /South/);
+    await settle(db, builder, receipt('Built'), 'completed');
+  }
+  assert.equal(
+    (
+      await db.query(
+        "select distinct run_id from workflow_tasks where stage_id='review' and status='queued'"
+      )
+    ).rows.length,
+    2
+  );
+});

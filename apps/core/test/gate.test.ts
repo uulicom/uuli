@@ -60,6 +60,88 @@ test('handoff tools seal file passages and record only the gated result', async 
     assert.ok(!JSON.stringify(row).includes(FINE));
   }
 });
+test('local handoff endpoint scopes proposals and reports to the active child', async () => {
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+  const parent = crypto.randomUUID(),
+    child = crypto.randomUUID();
+  await mem.db.query("insert into chats(id,title) values($1,'Parent'),($2,'Worker')", [
+    parent,
+    child
+  ]);
+  const ids = await track(mem.db, {
+    parent,
+    child,
+    batch: crypto.randomUUID(),
+    target: { cli: 'claude', profileId: 'fixture', mode: 'plan' },
+    title: 'Fixture',
+    brief: 'Design',
+    isolated: false
+  });
+  const worker: import('../src/lib/server/workflows/active.ts').Worker = await trackedWorker(
+    mem.db,
+    ids
+  );
+  worker.run.stages[0].interaction = 'collaborate';
+  workers.set(child, worker);
+  const agent = { cli: 'claude' as const };
+  const turn = openTurn({
+    agent,
+    chat: child,
+    access: { sources: {}, folders: [], agent, liveReads: true },
+    firstLine: 1,
+    now: new Date()
+  })!;
+  async function invoke(name: string, args: object) {
+    const res = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args }
+        })
+      })
+    );
+    return JSON.stringify(await res.json());
+  }
+  try {
+    assert.match(
+      await invoke('propose_stage_complete', {
+        summary: 'First draft',
+        artifactTitle: 'Spec',
+        criteriaMet: ['Fit'],
+        artifactContent: 'A small design'
+      }),
+      /Only the user/
+    );
+    assert.equal(worker.proposal?.artifactContent, 'A small design');
+    assert.deepEqual(worker.run.artifacts, {});
+    assert.match(
+      await invoke('report_handoff', { summary: 'Done', outcome: 'completed' }),
+      /Result received/
+    );
+    assert.equal(worker.report?.summary, 'Done');
+    workers.delete(child);
+    assert.doesNotMatch(
+      await invoke('report_handoff', { summary: 'Too late', outcome: 'completed' }),
+      /Result received/
+    );
+    assert.equal(worker.report?.summary, 'Done');
+  } finally {
+    closeTurn(turn);
+    workers.delete(child);
+    await mem.db.query('delete from workflow_runs where id=$1', [ids.runId]);
+    await mem.db.query('delete from chats where id in ($1,$2)', [parent, child]);
+  }
+});
 const overriddenBy = new Map<string, string>();
 for (const [group, own] of groups)
   for (const [exit, build] of Object.entries(own)) {

@@ -1254,7 +1254,17 @@ test('a tools-on Claude call streams and its ledger row names the tools used', a
     draft('t1'),
     // A text answer is every text of the turn (`turnText`), never the result line alone.
     { type: 'assistant', message: { content: [{ type: 'text', text: 'Drafted it.' }] } },
-    { type: 'result', is_error: false, result: 'Drafted it.', usage: { output_tokens: 3 } }
+    {
+      type: 'result',
+      is_error: false,
+      result: 'Drafted it.',
+      usage: {
+        input_tokens: 5,
+        output_tokens: 3,
+        cache_creation_input_tokens: 7,
+        cache_read_input_tokens: 11
+      }
+    }
   ]
     .map((e) => JSON.stringify(e))
     .join('\n');
@@ -1266,6 +1276,7 @@ test('a tools-on Claude call streams and its ledger row names the tools used', a
   assert.ok(!args.includes('--include-partial-messages'));
   const [row] = await mem.egress({ limit: 1 });
   assert.deepEqual(row.toolsUsed, [{ server: 'gmail', tool: 'create_draft', n: 2, done: 0 }]);
+  assert.deepEqual([row.cacheReadTokens, row.cacheWriteTokens, row.tokens], [11, 7, 26]);
 });
 
 describe('what the AI may read, chosen on the watch screen', () => {
@@ -1745,6 +1756,7 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
   });
   assert.ok(result.ok);
   assert.equal(result.tokens, 1336);
+  assert.equal((await (await memory()).egress({ limit: 1 }))[0].cacheReadTokens, 512);
   assert.equal(accepted, session);
   assert.ok(finished);
   assert.deepEqual(windows.at(-1), { type: 'context.window', used: 736, limit: 256000 });

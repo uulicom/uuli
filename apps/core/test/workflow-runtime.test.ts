@@ -30,6 +30,8 @@ const agents = starterAgents(
   '2026-01-01'
 );
 const queue = Promise.withResolvers<void>();
+let missingProfile = false;
+const openings: { chat: string; mode: string }[] = [];
 const paths = new Map<
   string,
   { id: string; folder: string; worktree: { folder: string; source: string; branch: string } }
@@ -51,7 +53,10 @@ mock.module('../src/lib/server/live/session.ts', {
 mock.module('../src/lib/server/live/worktree.ts', {
   exports: {
     ...work,
-    beginWork: (id: string) => session(id, 'fixture/' + id),
+    beginWork: (id: string, _source: string, mode: string) => {
+      openings.push({ chat: id, mode });
+      return session(id, 'fixture/' + id);
+    },
     preferredBase: () => 'local',
     linked: () => true,
     workflowChanges: async () => ({ changedFiles: [], commits: [] })
@@ -74,7 +79,10 @@ mock.module('../src/lib/server/chat-models.ts', {
       ]
     }),
     validChoice: () => ({ model: '', effort: '' }),
-    checkedChoice: async (raw: unknown) => raw,
+    checkedChoice: async (raw: unknown) => {
+      if (missingProfile) throw Error('fixture-private-detail');
+      return raw;
+    },
     chatTarget: async (id: string) => {
       const pick = await mem.getSetting<{ profile: string }>(models.chatChoiceKey(id));
       return { agent: { cli: pick?.profile === 'a' ? 'codex' : 'claude' } };
@@ -278,4 +286,152 @@ test('project drift stops dispatch and setup can resume before a checkout exists
   await drain();
   await until(async () => queueIdle());
   assert.ok(calls.slice(before).some((c) => c.run === row.id && c.stage === 'build'));
+});
+
+test('quota before checkout survives recovery and resumes the same child only on approval', async () => {
+  const { clearPlan, observePlan } = await import('../src/lib/server/ai/plan-usage.ts');
+  const { recover } = await import('../src/lib/server/workflows/engine.ts');
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  const agent = { cli: 'codex' as const };
+  observePlan(agent).codex({
+    rateLimits: {
+      primary: { windowDurationMins: 10080, usedPercent: 100, resetsAt: Date.now() / 1000 + 3600 }
+    }
+  });
+  const before = calls.length;
+  const current = async () =>
+    (
+      await mem.db.query<{ id: string; version: number; status: string; child: string }>(
+        "select r.id,r.version,r.status,t.child_chat_id as child from workflow_runs r join workflow_tasks t on t.run_id=r.id where r.title='Quota fixture' and t.stage_id='build'"
+      )
+    ).rows[0];
+  try {
+    await launchBatch(
+      {
+        folder: 'orchard',
+        project: '~/Orchard',
+        workflowId: 'builtin-ship',
+        agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+        items: [{ title: 'Quota fixture', start: 1 }]
+      },
+      agents
+    );
+    await drain();
+    await until(async () => queueIdle());
+    const paused = await current();
+    assert.equal(paused.status, 'paused_quota');
+    assert.ok(paused.child);
+    assert.equal(
+      openings.some((o) => o.chat === paused.child),
+      false
+    );
+    await recover(mem.db, []);
+    clearPlan(agent);
+    await drain();
+    await until(async () => queueIdle());
+    assert.equal(calls.length, before);
+    assert.equal(await resume(paused.id, paused.version, ''), true);
+    await drain();
+    await until(async () => queueIdle());
+    assert.deepEqual(
+      openings.filter((o) => o.chat === paused.child),
+      [{ chat: paused.child, mode: 'local' }]
+    );
+    assert.equal((await current()).status, 'waiting_gate');
+  } finally {
+    clearPlan(agent);
+  }
+});
+
+test('restart reopens the persisted checkout when no live session remains', async () => {
+  const { recover } = await import('../src/lib/server/workflows/engine.ts');
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  await launchBatch(
+    {
+      folder: 'orchard',
+      project: '~/Orchard',
+      workflowId: 'builtin-ship',
+      agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+      items: [{ title: 'Restart fixture', start: 1 }]
+    },
+    agents
+  );
+  const child = crypto.randomUUID();
+  const row = (
+    await mem.db.query<{ id: string; parent_chat_id: string }>(
+      "select id,parent_chat_id from workflow_runs where title='Restart fixture'"
+    )
+  ).rows[0];
+  await mem.db.query(
+    "insert into chats(id,title,folder_id,context) values($1,'Child','orchard',$2)",
+    [child, 'handoff:' + row.parent_chat_id]
+  );
+  await mem.db.query(
+    "update workflow_tasks set child_chat_id=$2,status='running' where run_id=$1",
+    [row.id, child]
+  );
+  await mem.setSetting('chat-worktree:' + child, {
+    source: '~/Orchard',
+    folder: 'fixture/' + child,
+    branch: 'test'
+  });
+  await recover(mem.db, []);
+  const version = (
+    await mem.db.query<{ version: number }>(
+      "select version from workflow_runs where id=$1 and status='interrupted'",
+      [row.id]
+    )
+  ).rows[0].version;
+  assert.equal(paths.has(child), false);
+  assert.equal(await resume(row.id, version, ''), true);
+  await drain();
+  await until(async () => queueIdle());
+  assert.deepEqual(
+    openings.filter((o) => o.chat === child),
+    [{ chat: child, mode: 'resume' }]
+  );
+  assert.ok(calls.some((c) => c.run === row.id && c.folder === 'fixture/' + child));
+});
+
+test('missing profile and absent Developer Mode have separate safe reasons before checkout', async () => {
+  const { starters } = await import('../src/lib/server/workflows/library.ts');
+  const flow = starters().find((w) => w.slug === 'ship')!;
+  const before = openings.length;
+  for (const mode of ['ask', 'auto']) {
+    const title = 'Missing permission ' + mode;
+    missingProfile = mode === 'ask';
+    try {
+      await launchBatch(
+        {
+          folder: 'orchard',
+          project: '~/Orchard',
+          workflowId: flow.id,
+          controls: flow.stages.map((s) => ({
+            id: s.id,
+            mode,
+            interaction: s.interaction,
+            gate: s.gate
+          })),
+          agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+          items: [{ title, start: 1 }]
+        },
+        agents
+      );
+      await drain();
+      await until(async () => queueIdle());
+      const task = (
+        await mem.db.query<{ status: string; mode: string; reason: string }>(
+          "select status,target->>'mode' as mode,receipt->>'summary' as reason from workflow_tasks where title=$1",
+          [title]
+        )
+      ).rows[0];
+      assert.equal(task.status, 'interrupted');
+      assert.equal(task.mode, mode);
+      assert.match(task.reason, missingProfile ? /AI profile/ : /Developer Mode/);
+      assert.doesNotMatch(task.reason, /fixture-private-detail/);
+      assert.equal(openings.length, before);
+    } finally {
+      missingProfile = false;
+    }
+  }
 });

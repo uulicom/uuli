@@ -59,10 +59,59 @@
       .filter(Boolean)
   );
   let chosen = $state<string[]>([]);
+  type Source = 'linear' | 'issues' | 'pulls';
+  type Ticket = { title: string; selection: { kind: Source; proof: string; sha?: string } };
+  let tickets = $state<Partial<Record<Source, Ticket[]>>>({});
+  let picked = $state<string[]>([]);
+  let loading = $state<Source>();
+  const sources = $derived<{ kind: Source; label: string }[]>([
+    { kind: 'linear', label: 'Read Linear issues with Codex' },
+    { kind: 'issues', label: 'Read GitHub issues' },
+    ...(flow?.slug === 'pr-review'
+      ? [{ kind: 'pulls' as const, label: 'Read GitHub pull requests' }]
+      : [])
+  ]);
+  function resetItems() {
+    starts = [];
+    overrides = [];
+    bases = [];
+    reviewed = false;
+  }
+  async function readTickets(kind: Source) {
+    if (loading || busy) return;
+    problem = '';
+    loading = kind;
+    const project = library.project,
+      original = folder;
+    try {
+      const result = await send<{ tickets: Ticket[] }>('/api/agents', 'POST', {
+        action: 'tickets',
+        kind,
+        folder,
+        project
+      });
+      if (original !== folder || project !== library.project) return;
+      tickets[kind] = result.tickets;
+      resetItems();
+    } catch {
+      problem =
+        kind === 'linear'
+          ? 'Check the primary Codex profile’s Linear connection, connected tools and folder access.'
+          : 'Check the project’s GitHub origin, folder login and read access.';
+    } finally {
+      loading = undefined;
+    }
+  }
+  const selected = $derived(
+    sources.flatMap((s) => tickets[s.kind] ?? []).filter((t) => picked.includes(t.selection.proof))
+  );
   const items = $derived(
     [
-      ...titles.map((title) => ({ title })),
-      ...kept.open.filter((k) => chosen.includes(k.id)).map((k) => ({ title: k.title, task: k.id }))
+      ...titles.map((title) => ({ title, selection: undefined })),
+      ...kept.open
+        .filter((k) => chosen.includes(k.id))
+        .map((k) => ({ title: k.title, task: k.id, selection: undefined })),
+      ...selected
     ].map((item, i) => ({
       ...item,
       start: starts[i] ?? 0,
@@ -129,6 +178,8 @@
     value={workflowId}
     onchange={(v) => {
       workflowId = v;
+      picked = [];
+      branch = '';
       starts = [];
       overrides = [];
       bases = [];
@@ -145,7 +196,7 @@
         reviewed = false;
       }}
       options={[
-        { value: '', label: 'Choose a local branch' },
+        { value: '', label: 'Local branch for briefs without a PR' },
         ...branches.map((b) => ({
           value: b.ref + '@' + b.sha,
           label: b.ref + ' · ' + b.sha.slice(0, 8)
@@ -165,6 +216,40 @@
       bases = [];
       reviewed = false;
     }}></textarea>
+  <div class="grid gap-2">
+    <p class="text-small">
+      Read recent issues from Linear or open items from this project’s GitHub origin. Select the
+      briefs to share.
+    </p>
+    {#each sources as source (source.kind)}
+      <Button
+        variant="quiet"
+        disabled={!!loading || busy}
+        busy={loading === source.kind}
+        onclick={() => readTickets(source.kind)}
+      >
+        {source.label}
+      </Button>
+      {#if tickets[source.kind]}
+        <div class="grid gap-2 max-h-64 overflow-auto">
+          {#each tickets[source.kind] ?? [] as ticket (ticket.selection.proof)}
+            <label class="wrap-anywhere text-small">
+              <input
+                type="checkbox"
+                value={ticket.selection.proof}
+                bind:group={picked}
+                onchange={resetItems}
+              />
+              {ticket.title.split('\n')[0]}
+              {ticket.selection.sha?.slice(0, 10) ?? ''}
+            </label>
+          {:else}
+            <p class="text-small">No eligible items found.</p>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
   {#if kept.open.length}
     <details>
       <summary class="cursor-pointer text-accent-label">Choose from Tasks</summary>
@@ -191,7 +276,13 @@
   {#each items as item, i}
     {@const first = flow?.stages[item.start]}
     <div class="flex flex-wrap gap-2 justify-between">
-      <span class="wrap-anywhere">{item.title}</span>
+      <span class="wrap-anywhere whitespace-pre-wrap min-w-0">{item.title}</span>
+      {#if item.selection?.sha}
+        <p class="text-small wrap-anywhere">
+          Fetch this trusted GitHub PR into a clean isolated worktree at {item.selection.sha}. No
+          publishing.
+        </p>
+      {/if}
       <Dropdown
         label={'Starting step for ' + item.title}
         value={item.start}
@@ -228,27 +319,29 @@
               ]}
             />
           {/if}
-          <Dropdown
-            label={'Worktree for ' + item.title}
-            value={item.base ?? ''}
-            onchange={(e) => {
-              bases[i] = e;
-              reviewed = false;
-            }}
-            options={[
-              {
-                value: '',
-                label:
-                  first?.workspace.mode === 'attach_pr_or_branch'
-                    ? 'Workflow branch'
-                    : 'New isolated worktree'
-              },
-              ...branches.map((b) => ({
-                value: b.ref + '@' + b.sha,
-                label: b.ref + ' · ' + b.sha.slice(0, 8)
-              }))
-            ]}
-          />
+          {#if !item.selection?.sha}
+            <Dropdown
+              label={'Worktree for ' + item.title}
+              value={item.base ?? ''}
+              onchange={(e) => {
+                bases[i] = e;
+                reviewed = false;
+              }}
+              options={[
+                {
+                  value: '',
+                  label:
+                    first?.workspace.mode === 'attach_pr_or_branch'
+                      ? 'Workflow branch'
+                      : 'New isolated worktree'
+                },
+                ...branches.map((b) => ({
+                  value: b.ref + '@' + b.sha,
+                  label: b.ref + ' · ' + b.sha.slice(0, 8)
+                }))
+              ]}
+            />
+          {/if}
         </div>
       </details>
     </div>
@@ -326,7 +419,8 @@
         !items.length ||
         items.length > 16 ||
         agents.length !== ids.size ||
-        !!(needsBranch && !branch)}
+        !!loading ||
+        !!(needsBranch && !branch && items.some((item) => !item.selection?.sha))}
       onclick={launch}
     >
       Launch {items.length}

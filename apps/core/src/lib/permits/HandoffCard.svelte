@@ -1,5 +1,6 @@
 <script lang="ts">
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { modes, type ChatMode } from '../chats/models.ts';
   import { untrack } from 'svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -10,9 +11,14 @@
   let { ask, batch }: { ask: PermitAsk; batch: ChatBatch } = $props();
   let selected = $state(untrack(() => batch.tasks.map((_, i) => i)));
   let briefs = $state(untrack(() => batch.tasks.map((t) => t.brief)));
-  let specialists = $state(untrack(() => batch.tasks.map(() => '')));
-  let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map(() => 'auto' as const)));
+  let specialists = $state(untrack(() => batch.tasks.map((t) => t.agentId ?? '')));
+  let gates = $state<('pause' | 'auto')[]>(untrack(() => batch.tasks.map((t) => t.gate ?? 'auto')));
   let developer = $state(untrack(() => !!batch.developer));
+  function preferred(id: string): ChatMode {
+    const m = batch.specialists?.find((a) => a.id === id)?.preferred;
+    return m && (developer || m === 'plan' || m === 'ask') ? m : 'ask';
+  }
+  let stageModes = $state(untrack(() => specialists.map(preferred)));
   let worktrees = $state(false);
   let commands = $state(false);
   let autoSave = $state(false);
@@ -34,6 +40,7 @@
               briefs,
               gates,
               specialists,
+              modes: stageModes,
               developer,
               worktrees,
               commands: worktrees && commands,
@@ -83,7 +90,12 @@
             bind:group={selected}
           />
           <details class="min-w-0 flex-1">
-            <summary class="cursor-pointer font-semibold wrap-anywhere">{task.title}</summary>
+            <summary class="cursor-pointer font-semibold wrap-anywhere">
+              {task.title}
+              {#if specialists[i]}<span class="block text-small">
+                  {batch.specialists?.find((a) => a.id === specialists[i])?.label} · {stageModes[i]}
+                </span>{/if}
+            </summary>
             <textarea
               class="mt-2 w-full rounded-8 bg-surface-inset p-2"
               rows="5"
@@ -105,12 +117,25 @@
             {#if batch.specialists?.length}
               <Dropdown
                 label={'Agent for ' + task.title}
-                bind:value={specialists[i]}
+                value={specialists[i]}
+                onchange={(id) => {
+                  specialists[i] = id;
+                  stageModes[i] = preferred(id);
+                }}
                 options={[
                   { value: '', label: batch.provider },
                   ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
                 ]}
               />
+              {#if batch.specialists.some((a) => a.id === specialists[i] && a.preferred)}
+                <Dropdown
+                  label={'Mode for ' + task.title}
+                  options={modes.filter(
+                    (m) => developer || m.value === 'ask' || m.value === 'plan'
+                  )}
+                  bind:value={stageModes[i]}
+                />
+              {/if}
               <p class="mt-1 whitespace-pre-wrap text-content-secondary">
                 {batch.specialists.find((a) => a.id === specialists[i])?.instructions ?? ''}
               </p>
@@ -134,6 +159,7 @@
           bind:checked={developer}
           onchange={() => {
             worktrees = commands = autoSave = false;
+            stageModes = specialists.map(preferred);
           }}
         />
         <span>

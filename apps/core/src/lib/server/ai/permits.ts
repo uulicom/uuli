@@ -761,8 +761,17 @@ export function answerPermit(
     p.view.local.pullRequest.selected = selection;
   } else if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
-    const { selected, worktrees, commands, autoSave, developer, briefs, specialists, gates } =
-      selection as Partial<NonNullable<NonNullable<PermitAsk['chats']>['choice']>>;
+    const {
+      selected,
+      worktrees,
+      commands,
+      autoSave,
+      developer,
+      briefs,
+      specialists,
+      gates,
+      modes
+    } = selection as Partial<NonNullable<NonNullable<PermitAsk['chats']>['choice']>>;
     const n = p.view.chats.tasks.length;
     if (
       !Array.isArray(selected) ||
@@ -804,7 +813,20 @@ export function answerPermit(
         gates.some((g) => g !== 'pause' && g !== 'auto'))
     )
       return false;
+    if (
+      modes !== undefined &&
+      (!Array.isArray(modes) ||
+        modes.length !== n ||
+        modes.some(
+          (m, i) =>
+            !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
+            (!developer && !['ask', 'plan'].includes(m)) ||
+            (!specialists?.[i] && m !== 'ask')
+        ))
+    )
+      return false;
     p.view.chats.choice = {
+      ...(modes ? { modes: [...modes] } : {}),
       ...(gates ? { gates: [...gates] } : {}),
       ...(briefs ? { briefs: [...briefs] } : {}),
       ...(specialists ? { specialists: [...specialists] } : {}),

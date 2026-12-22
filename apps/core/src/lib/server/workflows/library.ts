@@ -1,3 +1,4 @@
+import { selection, reviewedTicket } from './sources.ts';
 import { chatChoiceKey } from '../chat-models.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -233,9 +234,8 @@ export function compile(
 
 export function sourceFor(title: string, id: string, task?: string) {
   if (task) return { kind: 'uuli_task', label: title.slice(0, 80), id: task };
-  const issue = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)(?:[/?#]|$)/i.exec(
-    title
-  );
+  const issue =
+    /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)(?:[/?#\s]|$)/i.exec(title);
   if (issue)
     return {
       kind: issue[2] === 'pull' ? 'github_pr' : 'github_issue',
@@ -243,7 +243,7 @@ export function sourceFor(title: string, id: string, task?: string) {
       id: issue[1] + '#' + issue[3],
       url: 'https://github.com/' + issue[1] + '/' + issue[2] + '/' + issue[3]
     };
-  const linear = /^(?:https:\/\/linear\.app\/[\w-]+\/issue\/)?([A-Z][A-Z0-9]+-\d+)\b/i.exec(title);
+  const linear = /^(?:https:\/\/linear\.app\/[\w-]+\/issue\/)?([A-Z][A-Z0-9]*-\d+)\b/i.exec(title);
   if (linear) return { kind: 'linear', label: linear[1], id: linear[1] };
   return { kind: 'manual', label: title.slice(0, 80), id };
 }
@@ -285,6 +285,7 @@ const launch = z.object({
       z.object({
         title: z.string().trim().min(1).max(3000),
         start: z.number().int().min(0),
+        selection: selection.optional(),
         task: z.string().max(120).optional(),
         agentId: key.optional(),
         base: z.string().min(1).max(500).optional()
@@ -346,7 +347,24 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
     items.some((i) => !steps[i.start] || hasToken(i.title))
   )
     error(400);
-  if (flow.slug === 'pr-review' && !branch) error(400, 'Choose a local branch.');
+  const pins = new Map<(typeof items)[number], import('./sources.ts').Pin>();
+  for (const item of items) {
+    const selected = item.selection;
+    if (selected) {
+      if (item.task !== undefined) error(400);
+      const pin = await reviewedTicket(
+        { folder, project, kind: selected.kind },
+        item.title,
+        selected
+      ).catch(() => error(409));
+      if (pin) {
+        if (flow.slug !== 'pr-review' || item.base) error(400);
+        pins.set(item, pin);
+      }
+    }
+    if (flow.slug === 'pr-review' && !pins.has(item) && !branch)
+      error(400, 'Choose a pull request or local branch.');
+  }
   const batch = randomUUID();
   return db.transaction(async (tx) => {
     if (workflowId.startsWith('builtin-'))
@@ -354,7 +372,9 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
         "insert into workflows(id,name,slug,scope,builtin,stages) values($1,$2,$3,'global',true,$4) on conflict(id) do nothing",
         [flow.id, flow.name, flow.slug, JSON.stringify(flow.stages)]
       );
-    for (const { title, start, task, agentId, base } of items) {
+    for (const item of items) {
+      const { title, start, task, agentId, base } = item;
+      const pin = pins.get(item);
       const parent = randomUUID(),
         id = randomUUID();
       const snapshot = structuredClone(steps);
@@ -378,18 +398,22 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
       }
       for (const [i, step] of snapshot.entries()) {
         step.project = project;
+        if (pin) step.pull = pin;
         if (controls) for (const worker of step.workers) worker.target.mode = controls[i].mode;
       }
-      for (const step of snapshot)
-        if (step.workspace.mode === 'attach_pr_or_branch') {
-          if (!branch) error(400);
-          step.workspace.targetRef = branch;
-        }
-      if (branch && flow.slug === 'pr-review')
-        snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: branch };
-      else if (snapshot[start].workspace.mode === 'shared_worktree')
-        snapshot[start].workspace = { mode: 'new_worktree' };
-      if (base) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: base };
+      if (pin) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: pin.sha };
+      else {
+        for (const step of snapshot)
+          if (step.workspace.mode === 'attach_pr_or_branch') {
+            if (!branch) error(400);
+            step.workspace.targetRef = branch;
+          }
+        if (branch && flow.slug === 'pr-review')
+          snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: branch };
+        else if (snapshot[start].workspace.mode === 'shared_worktree')
+          snapshot[start].workspace = { mode: 'new_worktree' };
+        if (base) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: base };
+      }
       await tx.query('insert into chats(id,title,folder_id) values($1,$2,$3)', [
         parent,
         title.slice(0, 80),
@@ -417,7 +441,7 @@ export async function launchBatch(input: unknown, agents: AgentDefinition[]) {
           parent,
           title,
           JSON.stringify(snapshot),
-          JSON.stringify(sourceFor(title, id, task)),
+          JSON.stringify({ ...sourceFor(title, id, task), sha: pin?.sha }),
           workflowId
         ]
       );

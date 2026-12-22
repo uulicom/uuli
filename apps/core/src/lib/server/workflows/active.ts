@@ -12,6 +12,7 @@ export interface Worker {
     criteriaMet: string[];
     artifactTitle: string;
     artifactContent: string;
+    builds?: string[];
   };
 }
 export const workers = new Map<string, Worker>();

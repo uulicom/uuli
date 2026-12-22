@@ -281,6 +281,17 @@ async function answer(
 ) {
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
   if (turn.closed) return { ...text(ENDED), isError: true };
+  if (
+    turn.chat &&
+    workflowWorkers.has(turn.chat) &&
+    ['pull_request', 'commit', 'request_mac_command'].includes(tool)
+  )
+    return {
+      ...text(
+        'Finish the worker receipt. Publishing and commands outside the worktree require a separate user action.'
+      ),
+      isError: true
+    };
   const remember = search ? searchCheck(turn, tool, search) : undefined;
   if (remember === null)
     return {
@@ -770,7 +781,15 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             summary,
             criteriaMet: z.array(summary).max(30),
             artifactTitle: summary,
-            artifactContent: z.string().min(1).max(40000)
+            artifactContent: z.string().min(1).max(40000),
+            builds: z
+              .array(z.string().trim().min(1).max(500))
+              .min(2)
+              .max(16)
+              .optional()
+              .describe(
+                'Optional independent build briefs for user review. Each approved brief gets its own isolated build and review chain.'
+              )
           }
         },
         (proposal) =>
@@ -940,10 +959,42 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
     );
     server.registerTool(
       'handoff_status',
-      { description: 'Check run counts and states for this parent chat.', inputSchema: {} },
+      {
+        description:
+          'Check this parent chat’s task IDs, stages, attempts, results, links and aligned artifacts.',
+        inputSchema: {}
+      },
       () =>
         answer(turn, 'handoff_status', async () => {
           const { memory } = await import('@uuli/memory');
+          const access = await (
+            await memory()
+          ).getSetting<import('@uuli/contract').AccessChoice>('access');
+          if (!access?.liveReads || access.privateMode || access.aiReadsText === false)
+            return said('Workflow details are unavailable with current sharing settings.');
+          const { markedPrivate } = await import('../chat-privacy.ts');
+          const db = (await memory()).db;
+          const rows = await db.query<
+            import('../chat-privacy.ts').TitledChat & {
+              run: string;
+              task: string;
+              stage: string;
+              attempt: number;
+              state: string;
+              receipt: unknown;
+              artifacts: unknown;
+            }
+          >(
+            `
+ select c.id,c.title,c.title_private,c.created_at,r.id as run,t.id as task,t.stage_id as stage,t.stage_attempt as attempt,t.status as state,t.receipt,r.artifacts
+ from workflow_runs r join workflow_tasks t on t.run_id=r.id join chats c on c.id=t.child_chat_id
+ join chats p on p.id=r.parent_chat_id
+ where r.parent_chat_id=$1 and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
+ and c.context='handoff:'||p.id and c.archived_at is null
+ order by r.updated_at desc,t.started_at desc limit 50`,
+            [chat]
+          );
+          const hidden = await markedPrivate(rows.rows);
           const statuses = await (
             await memory()
           ).db.query<{ status: string; n: string }>(
@@ -956,9 +1007,32 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               (w) =>
                 w.task.id + (w.answerQuestion ? ' checking a specification question' : ' active')
             );
-          return said(
-            [...statuses.rows.map((r) => r.n + ' ' + r.status), ...tasks].join(', ') || 'No runs.'
-          );
+          const notes = [...statuses.rows.map((r) => r.n + ' ' + r.status), ...tasks];
+          if (!notes.length) return said('No runs.');
+          const seen = new Set<string>();
+          return {
+            heading: 'Workflow progress',
+            notes,
+            lines: rows.rows
+              .filter((r) => !hidden.has(r.id))
+              .map(({ run, task, stage, attempt, state, receipt, artifacts }) => {
+                const passage = JSON.stringify({
+                  run,
+                  task,
+                  stage,
+                  attempt,
+                  state,
+                  receipt,
+                  artifacts: seen.has(run) ? undefined : artifacts
+                }).slice(0, 4000);
+                seen.add(run);
+                return {
+                  cite: 'change:chats' as const,
+                  text: '',
+                  passage: { passage, mine: false, file: true as const, head: 'Worker result' }
+                };
+              })
+          };
         })
     );
   }
@@ -975,7 +1049,10 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               .array(
                 z.object({
                   title: z.string().trim().min(1).max(48),
-                  brief: z.string().trim().min(1).max(3000)
+                  brief: z.string().trim().min(1).max(3000),
+                  agentId: z.string().min(1).max(100).optional(),
+                  goal: z.string().trim().min(1).max(2000).optional(),
+                  gate: z.enum(['pause', 'auto']).optional()
                 })
               )
               .min(1)
