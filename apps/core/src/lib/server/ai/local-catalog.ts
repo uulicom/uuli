@@ -19,6 +19,7 @@ const codingDescriptions: Record<string, string> = {
     'List tools by account slug. Add keywords to inspect up to 12 matching schemas.',
   connection_call: 'Call one tool on a connected account by slug.',
   list_folder: 'List a folder.',
+  show_image: 'Show a local screenshot or mockup inline in this chat.',
   read_file: 'Read a project file.',
   search_files: 'Find files or search their text.',
   write_file: 'Create a file.',
@@ -77,7 +78,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const tools = coding ? listed.tools?.flatMap(codingTool) : listed.tools;
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
-  const ready = new Set([...workerTools, 'search_memory', 'read_file', 'write_file']);
+  const ready = new Set([...workerTools, 'show_image', 'search_memory', 'read_file', 'write_file']);
   if (
     turn.write?.session ||
     turn.native?.trusted ||

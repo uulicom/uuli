@@ -487,6 +487,8 @@ export function reviewTool(
 }
 
 export interface DriverHost {
+  /** Allow bounded provider cleanup before terminating a stopped process. */
+  onStop?: (cleanup: () => Promise<void>) => void;
   /** Transfer a completed, idle child to the chat. Its owner must close it on every exit. */
   detach?: () => () => void;
   verifyClaude?: (email: string | undefined, signal: AbortSignal) => Promise<boolean>;

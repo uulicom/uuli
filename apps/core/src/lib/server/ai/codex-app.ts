@@ -222,7 +222,7 @@ interface Turn {
 
 // Only a completed plain exchange may keep its ephemeral thread. Never replay a failed turn.
 export function codexApp(turn: Turn): ChatDriver {
-  return async ({ start, emit, signal, executable, detach }) => {
+  return async ({ start, emit, signal, executable, detach, onStop }) => {
     let since = performance.now();
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
     const link = turn.native?.trusted ? turn.native.thread : undefined;
@@ -272,6 +272,37 @@ export function codexApp(turn: Turn): ChatDriver {
     let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
     // Replies to client requests are separate from the server's permission request IDs.
     let nextId = old?.nextId ?? 4;
+    let owned = '';
+    let archiving: Promise<void> | undefined;
+    // On Stop the normal writer is disabled. Only this recorded ID can be archived.
+    function visibility(method: 'thread/archive' | 'thread/unarchive'): Promise<void> {
+      if (!owned || !child.stdin.writable) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const id = nextId++;
+        const done = () => {
+          clearTimeout(timer);
+          lines.off('line', receive);
+          lines.off('close', done);
+          resolve();
+        };
+        const receive = (line: string) => {
+          const reply = parseObject(line);
+          if (reply?.id === id && !reply.method) done();
+        };
+        const timer = setTimeout(done, 1500);
+        lines.on('line', receive);
+        lines.once('close', done);
+        try {
+          child.stdin.write(JSON.stringify({ id, method, params: { threadId: owned } }) + '\n');
+        } catch {
+          done();
+        }
+      });
+    }
+    const archive = () => (archiving ??= visibility('thread/archive'));
+    const stopArchive = () => {
+      void archive().finally(() => lines.close());
+    };
     const output = new Map<string, string | null>();
     // Image replies share this connection with steering and approval requests.
     // Publish in generation order even if a later image arrives inline first.
@@ -727,6 +758,9 @@ export function codexApp(turn: Turn): ChatDriver {
             fresh &&
             turn.native?.current()
           ) {
+            await archive();
+            owned = '';
+            archiving = undefined;
             resuming = undefined;
             write(fresh);
             continue;
@@ -794,7 +828,8 @@ export function codexApp(turn: Turn): ChatDriver {
               method: 'thread/start',
               params: {
                 cwd: turn.cwd,
-                ephemeral: !turn.native?.trusted,
+                ephemeral: !link?.recordCodex,
+                ...(link?.recordCodex && { threadSource: 'uuli' }),
                 config:
                   !turn.native?.trusted && (turn.review || turn.linearList) && turn.servers
                     ? Object.fromEntries(
@@ -817,22 +852,29 @@ export function codexApp(turn: Turn): ChatDriver {
                   : turn.system
               }
             };
-            write(
-              resuming
-                ? {
-                    id: 2,
-                    method: 'thread/resume',
-                    params: {
-                      threadId: resuming,
-                      ...mode,
-                      cwd: turn.cwd,
-                      model: turn.model,
-                      developerInstructions: turn.system,
-                      excludeTurns: true
-                    }
-                  }
-                : fresh
-            );
+            if (!resuming) write(fresh);
+            else {
+              const resume = {
+                id: 2,
+                method: 'thread/resume',
+                params: {
+                  threadId: resuming,
+                  ...mode,
+                  cwd: turn.cwd,
+                  model: turn.model,
+                  developerInstructions: turn.system,
+                  excludeTurns: true
+                }
+              };
+              if (link?.unarchive && link.recordCodex) {
+                owned = resuming;
+                onStop?.(archive);
+                signal.addEventListener('abort', stopArchive, { once: true });
+                // An active thread can reject unarchive. Resume still verifies the exact ID.
+                await visibility('thread/unarchive');
+              }
+              write(resume);
+            }
           } else if (phase === 2) {
             thread = name(obj(data.thread).id);
             if (
@@ -841,6 +883,16 @@ export function codexApp(turn: Turn): ChatDriver {
               (!turn.native?.trusted && obj(data.thread).ephemeral !== true)
             )
               return false;
+            if (
+              link?.recordCodex &&
+              obj(data.thread).ephemeral !== true &&
+              (await link.recordCodex(thread).catch(() => false))
+            ) {
+              owned = thread;
+              onStop?.(archive);
+              signal.addEventListener('abort', stopArchive, { once: true });
+              if (signal.aborted) return false;
+            }
             if (turn.native) {
               if (!turn.native.current() || data.cwd !== turn.cwd) return false;
               if (
@@ -1276,6 +1328,8 @@ export function codexApp(turn: Turn): ChatDriver {
       return false;
     } finally {
       turn.bindInput?.();
+      signal.removeEventListener('abort', stopArchive);
+      await archive();
       for (const finish of preparing.values()) finish(null);
       for (const comment of comments.values())
         record('chat.linearComment', { ...comment, outcome: 'unconfirmed' });

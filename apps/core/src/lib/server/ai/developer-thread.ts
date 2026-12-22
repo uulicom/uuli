@@ -4,13 +4,18 @@ import { noteRevision } from '../truth/now.ts';
 
 export type DeveloperThread = {
   resume?: string;
+  // A new Codex thread is recorded before work begins, but only a completed answer can resume.
+  recordCodex?: (id: string) => Promise<boolean>;
+  unarchive?: boolean;
   prompt: string;
   accept: (id: string) => void;
   finish: () => Promise<void>;
 };
 type Link = {
+  cli?: 'codex';
+  profile?: string;
   scope: string;
-  answer: string;
+  answer: string | null;
   id: string;
   rules?: string;
   connections?: string;
@@ -32,7 +37,7 @@ export async function developerThread(
   history: string,
   current: () => boolean,
   reused: () => void,
-  state?: { rules?: string | null; connections?: string[]; mode: string }
+  state?: { rules?: string | null; connections?: string[]; mode: string; codexProfile?: string }
 ): Promise<DeveloperThread> {
   const scope = digest(scopeParts);
   const db = await memory();
@@ -48,8 +53,13 @@ export async function developerThread(
     : {};
   const key = threadKey(chat);
   const prior = await db.getSetting<Link>(key);
+  const profile = state?.codexProfile;
   const resume =
-    prior?.scope === scope && prior.answer === through && uuid.test(prior.id) && current()
+    prior?.scope === scope &&
+    (!prior.profile || prior.profile === profile) &&
+    prior.answer === through &&
+    uuid.test(prior.id) &&
+    current()
       ? prior.id
       : undefined;
   let accepted: string | undefined;
@@ -76,6 +86,18 @@ export async function developerThread(
     at === -1 ? prompt : prompt.slice(0, at) + '\n\n' + prompt.slice(at + block.length);
   return {
     resume,
+    unarchive: !!(resume && profile && prior?.cli === 'codex' && prior.profile === profile),
+    recordCodex: profile
+      ? async (id) => {
+          if (!uuid.test(id)) return false;
+          const stored = await db.db.query(
+            `insert into settings (key,value) select $1,$2::jsonb from chats where id=$3
+          on conflict (key) do update set value=excluded.value returning key`,
+            [key, JSON.stringify({ cli: 'codex', profile, scope, id, answer: null }), chat]
+          );
+          return stored.rows.length > 0;
+        }
+      : undefined,
     prompt: updates ? updates + '\n\n' + message : message,
     accept(id) {
       if (!current() || !uuid.test(id)) return;
@@ -83,7 +105,33 @@ export async function developerThread(
       accepted = id;
     },
     async finish() {
-      if (accepted && current()) await db.setSetting(key, { scope, answer, id: accepted, ...meta });
+      if (!accepted || !current()) return;
+      const value = { scope, answer, id: accepted, ...meta };
+      if (!profile) return db.setSetting(key, value);
+      // Never restore a pointer removed by a concurrent deletion or reset.
+      await db.db.query(
+        `update settings set value=$2::jsonb where key=$1 and value->>'id'=$3 and value->>'profile'=$4`,
+        [key, JSON.stringify({ ...value, cli: 'codex', profile }), accepted, profile]
+      );
     }
   };
 }
+
+// Take exactly the saved pointers. Profile lookup and local Codex cleanup never delay deletion.
+export async function forgetDeveloperThreads(chats: readonly string[]) {
+  const { rows } = await (
+    await memory()
+  ).db.query<{ value: Link }>('delete from settings where key=any($1::text[]) returning value', [
+    chats.map(threadKey)
+  ]);
+  for (const { value } of rows) {
+    if (value?.cli !== 'codex' || !value.profile || !uuid.test(value.id)) continue;
+    const { profile, id } = value;
+    cleanup = cleanup
+      .then(async () => {
+        await (await import('./call.ts')).removeDeveloperThread(profile, id);
+      })
+      .catch(() => {});
+  }
+}
+let cleanup = Promise.resolve();

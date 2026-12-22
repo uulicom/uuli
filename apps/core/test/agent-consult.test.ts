@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fakeCli, codexStream } from './fake-cli.ts';
+import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('guest-consult', { scan: true, tmp: true });
@@ -23,7 +24,12 @@ const { POST } = await import('../src/routes/api/chats/[id]/participants/+server
 const { consult, proposedQuestion } = await import('../src/lib/server/workflows/consult.ts');
 const { getChat, listChats, withIdleChat } = await import('../src/lib/server/chats.ts');
 const mem = await memory();
-const access = { agent: { cli: 'codex', profileDir }, sources: {}, folders: [], aiReadsText: true };
+const access = {
+  agent: { cli: 'codex' as const, profileDir },
+  sources: {},
+  folders: [],
+  aiReadsText: true
+};
 await mem.setSetting('access', access);
 await mem.db.exec(
   "insert into chats(id,context,title) values ('star','agent:builtin-pm','Star'),('ordinary',null,'Plain'); insert into chat_messages(id,chat_id,role,text) values ('start','star','uuli','never share this history')"
@@ -88,6 +94,11 @@ test('one-off joins are attributed and scoped to the brief; followups stay with 
   assert.equal(fake.runs.length, 1);
   assert.match(fake.runs[0].input, /How do we group alerts/);
   assert.match(fake.runs[0].input, /Leo/);
+  assert.match(
+    fake.runs[0].input,
+    /Never edit, run commands, download, publish or launch servers in this chat/
+  );
+  assert.doesNotMatch(fake.runs[0].input, /Do hands-on work directly/);
   assert.doesNotMatch(fake.runs[0].input, /never share this history/);
   assert.equal((await mem.egress({ limit: 1 }))[0].tools, false);
   const message = await last();
@@ -421,6 +432,104 @@ test('a joined builder sees project evidence and can only propose work for revie
     );
   } finally {
     await mem.setSetting('access', access);
+    useCliRunner(fake.runner);
+  }
+});
+
+test('chat deletion removes only its recorded Codex rollout in the matching profile', async () => {
+  const { createChat, deleteChat } = await import('#lib/server/chats.ts');
+  const { developerThread, threadKey } = await import('#lib/server/ai/developer-thread.ts');
+  const { idOf } = await import('#lib/server/chat-models.ts');
+  const { PassThrough } = await import('node:stream');
+  const id = '12345678-1234-4234-8234-123456789012';
+  const profile = idOf(access.agent);
+  const foreign = '12345678-1234-4234-8234-123456789013';
+  await mem.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  const open = () =>
+    developerThread(
+      chat,
+      ['scope'],
+      'answer',
+      'answer',
+      'ask',
+      '',
+      () => true,
+      () => {},
+      { mode: 'auto', codexProfile: profile }
+    );
+  const link = await open();
+  assert.ok(await link.recordCodex!(id));
+  assert.equal((await open()).resume, undefined);
+  link.accept(id);
+  await link.finish();
+  assert.equal((await open()).resume, id);
+  assert.ok((await open()).unarchive);
+  let calls = 0;
+  const deleted: string[] = [];
+  let failure: unknown;
+  const finished = Promise.withResolvers<void>();
+  try {
+    useCliRunner(async (run) => {
+      calls++;
+      try {
+        assert.equal(run.input, '');
+        assert.equal(run.agent.profileDir, profileDir);
+        const stdin = new PassThrough(),
+          stdout = new PassThrough();
+        stdin.on('data', (data) => {
+          const { id: seq, method, params } = JSON.parse(String(data));
+          if (method === 'initialized') return;
+          if (method === 'thread/delete') deleted.push(params.threadId);
+          const result =
+            method === 'thread/read'
+              ? {
+                  thread: {
+                    id: params.threadId,
+                    originator: params.threadId === foreign ? 'codex' : 'uuli_dev',
+                    threadSource: 'uuli'
+                  }
+                }
+              : {};
+          stdout.write(JSON.stringify({ id: seq, result }) + '\n');
+        });
+        await run.driver!({
+          start: (() => ({ stdin, stdout })) as unknown as DriverHost['start'],
+          env: {},
+          executable: 'codex',
+          signal: new AbortController().signal,
+          emit: () => {}
+        });
+      } catch (e) {
+        failure = e;
+      } finally {
+        if (calls >= 2) finished.resolve();
+      }
+      throw Error('Codex unavailable');
+    });
+    for (const value of [
+      { id },
+      { id, profile, cli: 'claude' },
+      { id: 'bad', profile, cli: 'codex' },
+      { id: foreign, profile, cli: 'codex' }
+    ]) {
+      const other = await createChat({});
+      await mem.setSetting(threadKey(other.id), value);
+      await deleteChat(other.id);
+    }
+    await deleteChat(chat);
+    await Promise.race([
+      finished.promise,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('No cleanup request')), 2500).unref()
+      )
+    ]);
+    if (failure) throw failure;
+    assert.deepEqual(deleted, [id]);
+    assert.equal(calls, 2);
+    assert.ok(!(await mem.getSetting(threadKey(chat))));
+    assert.ok(!(await getChat(chat)));
+  } finally {
     useCliRunner(fake.runner);
   }
 });

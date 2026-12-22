@@ -3974,3 +3974,81 @@ test('media cards serve only their selected snapshot and stop on discard', async
       await assert.rejects(load(3), { status: 404 });
     });
 });
+
+test('show_image adds only checked local screenshots to this reply, up to eight', async (t) => {
+  const { createChat, getChat, say, deleteChat } = await import('#lib/server/chats.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { toolThrough } = await import('./tool-notes.ts');
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  await (await memory()).setSetting('access', ACCESS);
+  const { id } = await createChat({});
+  const { useReactor } = await import('@uuli/models');
+  useReactor(async () => null);
+  t.after(() => useReactor(null));
+  const preview = join(repo, 'preview');
+  const temp = join(dir, 'sample.png');
+  t.after(async () => {
+    useCliRunner(null);
+    stopSession(id);
+    await deleteChat(id);
+    rmSync(preview, { force: true, recursive: true });
+  });
+  const idle = turnFor('', id);
+  idle.showImage = () => true;
+  try {
+    const listed = await (await rpc(idle.token, 'tools/list')).json();
+    assert.doesNotMatch(JSON.stringify(listed), /show_image/);
+  } finally {
+    closeTurn(idle);
+  }
+  assert.ok(startSession(id, realRepo(), ACCESS).ok);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  );
+  mkdirSync(join(preview, 'Keychains'), { recursive: true });
+  for (const file of [temp, 'card.png', '.env', 'Keychains/item.png'])
+    writeFileSync(file === temp ? temp : join(preview, file), png);
+  writeFileSync(join(preview, 'bad.png'), '<svg/>');
+  writeFileSync(join(preview, 'big.png'), png);
+  truncateSync(join(preview, 'big.png'), 20 * 1024 * 1024 + 1);
+  symlinkSync('/etc/hosts', join(preview, 'escape.png'));
+  const receipts: string[] = [];
+  const fake = fakeCli(async (run) => {
+    for (const path of [
+      'preview',
+      '/etc/hosts',
+      'preview/escape.png',
+      'preview/bad.png',
+      'preview/big.png',
+      'preview/.env',
+      'preview/Keychains/item.png'
+    ])
+      receipts.push(await toolThrough(run, 'show_image', { path }));
+    receipts.push(await toolThrough(run, 'show_image', { path: temp, alt: 'x'.repeat(501) }));
+    for (let i = 0; i < 9; i++)
+      receipts.push(
+        await toolThrough(run, 'show_image', {
+          path: i % 2 ? temp : 'preview/card.png',
+          alt: 'Card ' + i
+        })
+      );
+    return { text: 'Here are the previews.' };
+  });
+  useCliRunner(fake.runner);
+  await say(id, 'Show me the local screenshots.');
+  const reply = (await getChat(id))!.messages.at(-1)!;
+  assert.equal(receipts.length, 17);
+  for (const msg of receipts.slice(0, 7)) assert.match(msg, /Use a PNG/);
+  assert.doesNotMatch(receipts[7], /Image added/);
+  for (const msg of receipts.slice(8, 16)) assert.match(msg, /Image added/);
+  assert.match(receipts[16], /Use a PNG/);
+  assert.deepEqual(
+    reply.trail?.images?.map((i) => i.alt),
+    Array.from({ length: 8 }, (_, i) => 'Card ' + i)
+  );
+  assert.doesNotMatch(
+    JSON.stringify([reply.trail?.images, receipts]),
+    /iVBOR|data:image|preview\/card\.png/
+  );
+});

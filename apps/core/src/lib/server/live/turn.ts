@@ -129,6 +129,8 @@ export interface LiveTurn {
   onTool?: () => void;
   pauseIdle?: () => () => void;
   decision?: (text: string) => void;
+  imageSlots?: number;
+  showImage?: (bytes: Buffer, alt?: string) => boolean;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   // Joined specialists have a separate, closed tool catalog, even in Developer Mode.
   guest?: {

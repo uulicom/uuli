@@ -3117,7 +3117,7 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
       string,
       unknown
     >;
-    assert.equal(params.ephemeral, false);
+    assert.equal(params.ephemeral, true, 'a turn without a durable link must not leave a rollout');
     if (reviewMode) {
       assert.equal(params.approvalsReviewer, 'user');
       assert.equal(params.sandbox, 'read-only');
@@ -3735,6 +3735,11 @@ test('Codex emits safe live image steps, filtering stale, failed and duplicate i
   }
   w.done();
   assert.equal(await run, true);
+  assert.equal(
+    (w.writes.find((x) => x.method === 'thread/start')!.params as { ephemeral: boolean }).ephemeral,
+    true
+  );
+  assert.ok(!w.writes.some((x) => x.method === 'thread/archive'));
   assert.equal(images.length, 3);
   assert.ok(images.every((b) => b.toString('base64') === pixel));
   assert.doesNotMatch(events.join(''), /untrusted|private fixture|iVBOR|data:image/);
@@ -4057,4 +4062,94 @@ test('Codex plan items survive driver reduction alone and with plain or structur
         structured ? { answer: text, sources: answer ? [1] : [] } : text
       );
     }
+});
+
+test('Codex archives only recorded developer threads on success, errors, timeout and Stop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const scenario of [
+    'fresh',
+    'resume',
+    'error',
+    'timeout',
+    'stop',
+    'unrecorded',
+    'wrong-id'
+  ]) {
+    const w = wire();
+    const id = '12345678-1234-4234-8234-123456789012';
+    const resumed = ['resume', 'wrong-id'].includes(scenario);
+    const run = codexApp({
+      ...base,
+      native: {
+        trusted: true,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false,
+        thread: {
+          prompt: 'next',
+          accept: () => {},
+          finish: async () => {},
+          resume: resumed ? id : undefined,
+          unarchive: resumed,
+          recordCodex: async (value) => value === id && scenario !== 'unrecorded'
+        }
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    w.receive({ id: 0, result: {} });
+    w.receive({ id: 1, result: { config: {} } });
+    await tick();
+    if (resumed) {
+      const unarchive = w.writes.at(-1)!;
+      assert.equal(unarchive.method, 'thread/unarchive');
+      assert.deepEqual(unarchive.params, { threadId: id });
+      w.receive({ id: unarchive.id, result: { thread: { id } } });
+      await tick();
+      assert.equal(w.writes.at(-1)?.method, 'thread/resume');
+    } else {
+      const start = w.writes.at(-1)!;
+      assert.equal(start.method, 'thread/start');
+      const params = start.params as { ephemeral: boolean; threadSource: string };
+      assert.equal(params.ephemeral, false);
+      assert.equal(params.threadSource, 'uuli');
+    }
+    w.receive({
+      id: 2,
+      result: {
+        ...autoResponse,
+        cwd: base.cwd,
+        thread: { id: scenario === 'wrong-id' ? 'other' : id, ephemeral: false }
+      }
+    });
+    await tick();
+    if (scenario !== 'wrong-id') {
+      w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+      w.send('turn/started', { threadId: id, turn: { id: 'turn' } });
+      if (scenario === 'stop') w.controller.abort();
+      else w.send('turn/completed', { threadId: id, turn: { id: 'turn', status: 'completed' } });
+      await tick();
+    }
+    const archived = w.writes.filter((r) => r.method === 'thread/archive');
+    assert.equal(archived.length, scenario === 'unrecorded' ? 0 : 1, scenario);
+    if (archived.length) {
+      assert.deepEqual(archived[0].params, { threadId: id });
+      if (scenario === 'timeout') t.mock.timers.tick(1600);
+      else
+        w.receive({
+          id: archived[0].id,
+          ...(scenario === 'error' ? { error: { message: 'offline' } } : { result: {} })
+        });
+    }
+    assert.equal(await run, scenario !== 'stop' && scenario !== 'wrong-id', scenario);
+  }
 });

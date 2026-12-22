@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { memory, uuliHome } from '@uuli/memory';
 import type { GeneratedImage } from '../chats/progress.ts';
 
@@ -29,6 +30,45 @@ function identify(bytes: Buffer): Omit<GeneratedImage, 'id'> | undefined {
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { mime: 'image/jpeg' };
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
     return { mime: 'image/webp' };
+}
+
+// A screenshot stays on this Mac. Open only the checked regular file and pin its identity.
+export async function localChatImage(folder: string, path: string) {
+  const requested = resolve(folder, path);
+  const forbidden = (p: string) =>
+    p.split(sep).some((part) => part.startsWith('.') || /^keychains?$/i.test(part));
+  if (forbidden(requested) || path.includes('\0')) return;
+  const roots = [folder, tmpdir(), '/private/tmp', '/tmp'];
+  const inside = (file: string, root: string) =>
+    !!root && root !== sep && file.startsWith(root + sep);
+  const canonical = await Promise.all(roots.map((root) => realpath(root).catch(() => '')));
+  if (![...roots, ...canonical].some((root) => inside(requested, root))) return;
+  const file = await realpath(requested);
+  if (forbidden(file) || !canonical.some((root) => inside(file, root))) return;
+  const info = await lstat(file);
+  if (!info.isFile() || info.nlink !== 1 || info.size <= 0 || info.size > MAX_BYTES) return;
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const current = await handle.stat();
+    if (
+      !current.isFile() ||
+      current.dev !== info.dev ||
+      current.ino !== info.ino ||
+      current.size !== info.size ||
+      (await realpath(requested)) !== file
+    )
+      return;
+    const bytes = Buffer.alloc(info.size);
+    let at = 0;
+    while (at < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, at, bytes.length - at, at);
+      if (!bytesRead) return;
+      at += bytesRead;
+    }
+    if (identify(bytes)) return bytes;
+  } finally {
+    await handle.close();
+  }
 }
 
 // Only the event payload is eligible. Neither its declared MIME nor a provider path is trusted.

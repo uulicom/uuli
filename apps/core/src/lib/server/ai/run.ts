@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { DriverSummary } from './driver-summary.ts';
 // The one place Uuli starts the user's AI app. Every call to it, and every
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
@@ -16,7 +17,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { codexImages } from './codex-images.ts';
-import { open, realpath, stat } from 'node:fs/promises';
+import { mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
@@ -25,6 +26,78 @@ import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { nativeEnvironment } from '../developer-env.ts';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
+
+// Only the fixed, prompt-free driver below can open the original profile for maintenance.
+const maintenance = new WeakSet<CliRun>();
+
+export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
+  if (agent.cli !== 'codex') return;
+  const cwd = await mkdtemp(join(tmpdir(), 'uuli-cleanup-'));
+  const run: CliRun = {
+    cli: 'codex',
+    agent,
+    cwd,
+    input: '',
+    ms: 4000,
+    args: [
+      'app-server',
+      '--listen',
+      'stdio://',
+      '--disable',
+      'hooks',
+      '--disable',
+      'plugins',
+      '--disable',
+      'apps'
+    ],
+    driver: async ({ start, signal }) => {
+      const child = start();
+      const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      const frames = lines[Symbol.asyncIterator]();
+      const send = (request: object) => child.stdin.write(JSON.stringify(request) + '\n');
+      try {
+        send({
+          id: 0,
+          method: 'initialize',
+          params: {
+            clientInfo: { name: 'uuli', version: '1.0.0' },
+            capabilities: { experimentalApi: true }
+          }
+        });
+        let next = 0;
+        for await (const line of frames) {
+          if (signal.aborted) return false;
+          const frame = JSON.parse(line);
+          if (frame.method || frame.id !== next) continue;
+          if (frame.error || !frame.result) return false;
+          if (next === 0) {
+            send({ method: 'initialized' });
+            send({ id: ++next, method: 'thread/read', params: { threadId, includeTurns: false } });
+          } else if (next === 1) {
+            const t = frame.result.thread;
+            if (
+              t?.id !== threadId ||
+              t.threadSource !== 'uuli' ||
+              !['uuli', 'uuli_dev'].includes(t.originator)
+            )
+              return false;
+            send({ id: ++next, method: 'thread/delete', params: { threadId } });
+          } else return true;
+        }
+        return false;
+      } finally {
+        lines.close();
+        child.stdin.end();
+      }
+    }
+  };
+  maintenance.add(run);
+  try {
+    await runCli(run);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
 
 export interface CliRun {
   prewarm?: boolean;
@@ -657,6 +730,7 @@ function runProcess(
         record('cli.version', { provider, version: null })
       );
       const setup = run.ownSetup === true;
+      const cleanup = maintenance.has(run);
       const fallback = turnHome(
         run.cli,
         home,
@@ -664,8 +738,8 @@ function runProcess(
         folder,
         env,
         setup,
-        !!run.native,
-        run.native?.trusted
+        cleanup || !!run.native,
+        cleanup || run.native?.trusted
       );
       if (fallback && !args.some((arg) => arg.startsWith('model_reasoning_effort='))) {
         args = [
@@ -684,11 +758,18 @@ function runProcess(
         run.argsForCodexHome
       )
         args = run.argsForCodexHome(env.CODEX_HOME);
-      if (run.driver && !run.native && provider === 'codex' && env.CODEX_HOME === profile)
+      if (
+        run.driver &&
+        !run.native &&
+        !cleanup &&
+        provider === 'codex' &&
+        env.CODEX_HOME === profile
+      )
         throw new Error('Interactive chat needs an isolated Codex profile.');
       if (verified) env.HOME = home;
       executable = verified ?? tool.file;
-      if (run.native) {
+      if (cleanup) file = executable;
+      else if (run.native) {
         if (provider === 'codex') useCodexRules(profile, env.CODEX_HOME!);
         // The provider applies its own command policy. Nested Seatbelt profiles cannot do this.
         file = executable;
@@ -870,6 +951,7 @@ async function runDriver(
     child = undefined;
     return () => stopProcess(process);
   };
+  let cleanup: (() => Promise<void>) | undefined;
   const stopped = new Promise<boolean>((resolve) =>
     signal.addEventListener('abort', () => resolve(false), { once: true })
   );
@@ -880,13 +962,26 @@ async function runDriver(
   try {
     const ok =
       !signal.aborted &&
-      (await Promise.race([driver({ ...options, start, emit, signal, detach }), stopped]));
+      (await Promise.race([
+        driver({
+          ...options,
+          start,
+          emit,
+          signal,
+          detach,
+          onStop: (fn) => {
+            cleanup = fn;
+          }
+        }),
+        stopped
+      ]));
     return { code: ok && !signal.aborted ? 0 : 1, stdout: events.stdout(), stderr: '', timedOut };
   } finally {
     clearTimeout(timer);
     run.turnTime?.stop();
     run.signal?.removeEventListener('abort', abort);
     abort();
+    if (child && cleanup) await cleanup().catch(() => {});
     if (child) stopProcess(child);
   }
 }
