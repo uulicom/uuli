@@ -43,7 +43,7 @@
       aria-hidden="true"
     >
       {#if spec.provider === 'agy'}
-        <img alt="" src="/agy-mark.svg" />
+        <img alt="" src="/agy-mark.png" />
       {:else}
         <span
           class="glyph"

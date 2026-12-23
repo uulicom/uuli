@@ -61,10 +61,27 @@ export function installedLinux(
   return os === 'linux' && installedApp(env, production);
 }
 
-// Only a packaged Windows or Linux app may start a browser sign-in. The login
-// handler also requires a real home, a known profile and a same-origin POST.
-export function interactiveSignIn() {
-  return process.platform === 'darwin' || installedWindows() || installedLinux();
+// Login requires the real home and a known profile at the same-origin endpoint.
+// Daily desktop Dev can open the provider browser without gaining installed-app permissions.
+export function interactiveSignIn(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD,
+  development = import.meta.env?.DEV
+) {
+  if (os === 'darwin') return true;
+  if (os !== 'win32' && os !== 'linux') return false;
+  return (
+    installedApp(env, production) ||
+    (development === true &&
+      !production &&
+      env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+      env.UULI_APP === '1' &&
+      !!env.UULI_RESOURCES &&
+      !!env.UULI_HOME &&
+      !env.UULI_SCAN_HOME &&
+      !isSandboxed(env))
+  );
 }
 
 export function macDesktop(env = process.env, os = process.platform) {

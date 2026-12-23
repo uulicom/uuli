@@ -254,3 +254,21 @@ test('a Linux first send checks the pinned login without starting a session or r
   assert.equal((await post({ ...fresh, cli: 'ollama' })).status, 403);
   assert.deepEqual(calls, Array(4).fill('codex login status'));
 });
+
+test('manual sign-in returns a copyable command only for the default profile and never launches login', async () => {
+  await (await memory()).setSetting('access', { privateMode: false });
+  const commands: string[] = [];
+  _useConnectRunner(async (cmd, args) => {
+    commands.push([cmd, ...args].join(' '));
+    return { ok: false, out: 'Not logged in' };
+  });
+  for (const dir of ['.codex', '.codex-manual']) {
+    const profileDir = join(home, dir);
+    mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+    const result = await ask({ cli: 'codex', profileDir, interactive: false });
+    assert.equal(result.signedOut, true);
+    assert.equal(result.loginCommand, dir === '.codex' ? 'codex login' : undefined);
+    assert.doesNotMatch(result.message, /codex login/);
+  }
+  assert.deepEqual(commands, ['codex login status', 'codex login status']);
+});

@@ -11,6 +11,7 @@
   import { connectionQueue, profileName, loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   import ProviderInstall from './ProviderInstall.svelte';
+  import SignInCommand from './SignInCommand.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   const connection = new ProviderConnection();
@@ -78,6 +79,7 @@
   let search = $state('');
   let requested = false;
   let highlight = $state('');
+  let manualKey = $state('');
   function turnPage(step: number) {
     const next = page + step;
     if (!blocked && next >= 0 && next * pageSize < matches.length) page = next;
@@ -218,6 +220,19 @@
   async function connect(agent: WelcomeAgent, dir: string) {
     if (blocked) return;
     const key = loginKey(agent.cli, dir);
+    const retry = manualKey === key;
+    manualKey = '';
+    if (retry) {
+      await discover();
+      const current = profiles.find((p) => p.key === key);
+      if (loadFailed || !current || current.issue || current.agent.install) return;
+      if (current.setup) {
+        manualKey = key;
+        message = 'This profile still needs sign-in.';
+        return;
+      }
+      agent = current.agent;
+    }
     if (agent.install) {
       message = '';
       installingKey = key;
@@ -228,6 +243,11 @@
     if (connections[key]) {
       primaryKey = key;
       await showResult();
+      return;
+    }
+    const profile = profiles.find((p) => p.key === key);
+    if (!platform.interactiveSignIn && profile?.setup) {
+      manualKey = key;
       return;
     }
     await link(agent, dir, key, false);
@@ -242,6 +262,7 @@
   async function connectAll() {
     if (blocked || loading || !queue.length) return;
     const pending = queue;
+    manualKey = '';
     batch = true;
     stopping = false;
     message = '';
@@ -284,7 +305,11 @@
       if (!result.ok) {
         if (result.signedOut) {
           const card = profiles.find((p) => p.key === key);
-          if (card) card.setup = 'Sign in';
+          if (card) card.setup = result.loginCommand || 'Sign in';
+          if (!together && !platform.interactiveSignIn) {
+            manualKey = key;
+            return;
+          }
         }
         if (!together)
           message = result.message || `Could not connect to ${agent.label}. Try again.`;
@@ -309,9 +334,10 @@
 {#snippet badge(agent: WelcomeAgent, linked: boolean)}
   <span class="emblem" class:claude={agent.cli === 'claude'} class:linked aria-hidden="true">
     {#if agent.cli === 'agy' && linked}
-      <img src="/agy-mark.svg" alt="" />
+      <img src="/agy-mark.png" alt="" />
     {:else}
-      <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
+      {@const mark = agent.cli === 'agy' ? '/agy-mark.png' : '/' + agent.cli + '-mark.svg'}
+      <span class="glyph" style:--symbol={'url(' + mark + ')'}></span>
     {/if}
   </span>
 {/snippet}
@@ -409,77 +435,97 @@
             {@const adding = installing && key === installingKey}
             {@const linked = connections[key]}
             {@const selected = linked && chosen?.key === key}
-            <button
-              type="button"
-              class="station"
-              class:linked
-              class:selected
-              class:attention={!!issue}
-              onpointerenter={() => (highlight = key)}
-              onpointerleave={() => (highlight = '')}
-              onfocus={() => (highlight = key)}
-              onblur={() => (highlight = '')}
-              disabled={blocked || loading || (!!issue && !issue.revision)}
-              aria-describedby={issue ? id + '-permissions' : undefined}
-              aria-busy={adding || busy === key}
-              title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
-              aria-label="{issue
-                ? issue.revision
-                  ? 'Fix folder permissions'
-                  : 'Check folder access'
-                : agent.install
-                  ? 'Install'
-                  : setup && !linked
-                    ? 'Sign in'
-                    : linked
-                      ? selected
-                        ? 'Uuli’s primary AI'
-                        : 'Set as Uuli’s primary AI'
-                      : chatOnly
-                        ? 'Choose'
-                        : 'Connect'}: {agent.label}{agent.install
-                ? ''
-                : ', ' + (dir || 'Default profile')}"
-              onclick={() =>
-                issue?.revision ? fixPermissions(agent, dir, issue.revision) : connect(agent, dir)}
-            >
-              {@render badge(agent, !!linked)}
-              <span class="copy">
-                <span class="name">{agent.label}</span>
-                <span class="folder">
-                  {agent.install ? 'Not installed' : profileLabel(agent, dir)}
-                </span>
-              </span>
-              {#if selected}
-                <span class="primary-tag"><Icon name="sparkle" size={15} /> Primary</span>
-              {:else}
-                <span class="card-state">
-                  <Icon name={issue ? 'lock' : linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-                  {#if issue}{busy === key
-                      ? 'Fixing…'
-                      : issue.revision
-                        ? 'Fix permissions'
-                        : 'Check folder access'}{:else if adding}Installing…{:else if agent.install}{agent.installing
-                      ? 'Continue setup'
-                      : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
-                    in{:else if linked && !selected}
-                    <span class="connected-label">{readyLabel}</span><span class="primary-action">
-                      Make primary
-                    </span>
-                  {:else}
-                    {busy === key && !linked
-                      ? chatOnly
-                        ? 'Checking…'
-                        : 'Connecting…'
+            {@const showHelp =
+              manualKey === key && setup && !linked && !issue && !platform.interactiveSignIn}
+            <div class="profile-row">
+              <button
+                type="button"
+                class="station"
+                class:linked
+                class:selected
+                class:attention={!!issue}
+                onpointerenter={() => (highlight = key)}
+                onpointerleave={() => (highlight = '')}
+                onfocus={() => (highlight = key)}
+                onblur={() => (highlight = '')}
+                disabled={blocked || loading || (!!issue && !issue.revision)}
+                aria-describedby={issue ? id + '-permissions' : undefined}
+                aria-busy={adding || busy === key}
+                title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
+                aria-label="{issue
+                  ? issue.revision
+                    ? 'Fix folder permissions'
+                    : 'Check folder access'
+                  : agent.install
+                    ? 'Install'
+                    : setup && !linked
+                      ? showHelp
+                        ? 'Check again'
+                        : 'Sign in'
                       : linked
-                        ? readyLabel
+                        ? selected
+                          ? 'Uuli’s primary AI'
+                          : 'Set as Uuli’s primary AI'
                         : chatOnly
                           ? 'Choose'
-                          : 'Connect'}
-                  {/if}
+                          : 'Connect'}: {agent.label}{agent.install
+                  ? ''
+                  : ', ' + (dir || 'Default profile')}"
+                onclick={() =>
+                  issue?.revision
+                    ? fixPermissions(agent, dir, issue.revision)
+                    : connect(agent, dir)}
+              >
+                {@render badge(agent, !!linked)}
+                <span class="copy">
+                  <span class="name">{agent.label}</span>
+                  <span class="folder">
+                    {agent.install ? 'Not installed' : profileLabel(agent, dir)}
+                  </span>
                 </span>
+                {#if showHelp}<span class="card-state">Check again</span>
+                {:else if selected}
+                  <span class="primary-tag"><Icon name="sparkle" size={15} /> Primary</span>
+                {:else}
+                  <span class="card-state">
+                    <Icon
+                      name={issue ? 'lock' : linked ? 'check' : 'plus'}
+                      size={13}
+                      stroke={2.25}
+                    />
+                    {#if issue}{busy === key
+                        ? 'Fixing…'
+                        : issue.revision
+                          ? 'Fix permissions'
+                          : 'Check folder access'}{:else if adding}Installing…{:else if agent.install}{agent.installing
+                        ? 'Continue setup'
+                        : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
+                      in{:else if linked && !selected}
+                      <span class="connected-label">{readyLabel}</span><span class="primary-action">
+                        Make primary
+                      </span>
+                    {:else}
+                      {busy === key && !linked
+                        ? chatOnly
+                          ? 'Checking…'
+                          : 'Connecting…'
+                        : linked
+                          ? readyLabel
+                          : chatOnly
+                            ? 'Choose'
+                            : 'Connect'}
+                    {/if}
+                  </span>
+                {/if}
+              </button>
+              {#if showHelp && setup}<div class="profile-help">
+                  {#if setup === 'Sign in'}<p class="text-small text-content-secondary my-2">
+                      Sign in to this profile in your AI app, then try again.
+                    </p>
+                  {:else}<SignInCommand command={setup} />{/if}
+                </div>
               {/if}
-            </button>
+            </div>
           {/each}
         </div>
         <div class="actions">
@@ -658,14 +704,26 @@
   .profile-nav + .deck {
     margin-block-start: 0.5rem;
   }
+  .profile-row {
+    --row-icon: 2.65rem;
+    --row-gap: 0.875rem;
+    border-block-end: 1px solid var(--color-border-subtle);
+  }
+  .profile-help {
+    padding-inline-start: calc(var(--row-icon) + var(--row-gap));
+    padding-block-end: 0.45rem;
+    display: flow-root;
+  }
+  .profile-row:has(.profile-help) .station {
+    padding-block-end: 0;
+  }
   .station {
     display: flex;
-    gap: 0.875rem;
+    gap: var(--row-gap);
     inline-size: 100%;
     min-inline-size: 0;
     align-items: center;
     text-align: start;
-    border-block-end: 1px solid var(--color-border-subtle);
     padding-block: clamp(0.58rem, 1.9vh, 1.2rem);
     cursor: pointer;
   }
@@ -703,7 +761,7 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-12);
-    inline-size: var(--badge-size, 2.65rem);
+    inline-size: var(--badge-size, var(--row-icon));
     aspect-ratio: 1;
     flex-shrink: 0;
     color: var(--color-content-secondary);
@@ -799,8 +857,8 @@
     .station {
       padding-block: 0.54rem;
     }
-    .emblem {
-      inline-size: var(--badge-size, 2.25rem);
+    .profile-row {
+      --row-icon: 2.25rem;
     }
     .deck {
       margin-block: 0.7rem 1rem;
@@ -824,11 +882,9 @@
     .content {
       margin-block-start: 0;
     }
-    .station {
-      gap: 0.55rem;
-    }
-    .emblem {
-      inline-size: var(--badge-size, 2rem);
+    .profile-row {
+      --row-gap: 0.55rem;
+      --row-icon: 2rem;
     }
     .card-state {
       padding: 0.38rem 0.5rem;

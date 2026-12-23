@@ -1144,3 +1144,33 @@ test('only the packaged Mac runtime gets installed desktop capabilities', async 
     assert.equal(installedWindows({ ...app, ...overrides }, 'win32', true), false);
   }
 });
+
+test('Windows and Linux daily desktop Dev can sign in without enabling packaged app privileges', async () => {
+  const { interactiveSignIn, installedWindows, installedLinux } =
+    await import('../src/lib/server/homes.ts');
+  const app = {
+    UULI_APP: '1',
+    UULI_HOME: '/profiles/dev',
+    UULI_RESOURCES: '/app/Resources',
+    VITE_UULI_DESKTOP_DEV: 'daily'
+  };
+  for (const system of ['win32', 'linux'] as const) {
+    assert.ok(interactiveSignIn(app, system, false, true));
+    assert.ok(interactiveSignIn({ ...app, VITE_UULI_DESKTOP_DEV: undefined }, system, true, false));
+    assert.equal(interactiveSignIn(app, system, true, false), false);
+    assert.equal(installedWindows(app, system, false), false);
+    assert.equal(installedLinux(app, system, false), false);
+    for (const patch of [
+      { UULI_APP: undefined },
+      { UULI_HOME: '' },
+      { UULI_RESOURCES: '' },
+      { UULI_SCAN_HOME: '/other' },
+      { UULI_SANDBOX: '1' },
+      { NODE_TEST_CONTEXT: 'child' },
+      { VITE_UULI_DESKTOP_DEV: 'fresh' },
+      { VITE_UULI_DESKTOP_DEV: undefined }
+    ]) {
+      assert.equal(interactiveSignIn({ ...app, ...patch }, system, false, true), false);
+    }
+  }
+});

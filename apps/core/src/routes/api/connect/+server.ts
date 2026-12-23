@@ -546,11 +546,12 @@ async function probeBridge(args: string[], env: NodeJS.ProcessEnv) {
   );
 }
 
-function signInMessage(agent: Client) {
+function signInHelp(agent: Client) {
+  // A bare login command targets the default account. Never offer it for a named profile.
   if (agent.profileDir !== defaultProfileDir(readHome() ?? NO_HOME, agent.cli))
-    return 'Sign in to this profile in your AI app, then try again.';
-  const cmd = agent.cli === 'claude' ? 'claude auth login' : agent.cli + ' login';
-  return 'Sign in to this profile in Terminal with “' + cmd + '”, then try again.';
+    return { message: 'Sign in to this profile in your AI app, then try again.' };
+  const loginCommand = agent.cli === 'claude' ? 'claude auth login' : agent.cli + ' login';
+  return { message: 'Sign in to this profile, then try again.', loginCommand };
 }
 
 // A Dev selection belongs to this database only. Never add, remove or probe the
@@ -598,6 +599,12 @@ export async function GET({ url }) {
       keyInFile: false,
       ...(status === 'unavailable' ? { message: unavailable } : {})
     });
+  if (status === false && !interactiveSignIn())
+    return json({
+      connected: false,
+      keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
+      ...signInHelp(agent)
+    });
   const grant = ready && (await grantFor(profileId(agent)));
   if (ready && !grant) check(agent, 'mcp')('unregistered');
   const connected = !!grant && (await healthy(agent, env, url));
@@ -611,9 +618,7 @@ export async function GET({ url }) {
           ? grant && !connected
             ? 'This profile needs a new connection. Choose Connect to repair it.'
             : undefined
-          : interactiveSignIn()
-            ? 'Choose Connect to check this profile and sign in.'
-            : signInMessage(agent)
+          : 'Choose Connect to check this profile and sign in.'
   });
 }
 
@@ -778,9 +783,7 @@ export async function POST({ request, url }) {
     });
   if (!status)
     return json(
-      interactive
-        ? login(agent, env)
-        : { ok: false, signedOut: true, message: signInMessage(agent) },
+      interactive ? login(agent, env) : { ok: false, signedOut: true, ...signInHelp(agent) },
       {
         headers: { 'cache-control': 'no-store' }
       }
