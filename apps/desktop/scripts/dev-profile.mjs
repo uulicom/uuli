@@ -1,5 +1,6 @@
 import { realpathSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { applyDevReset } from '../../core/src/lib/server/dev-reset.ts';
 
 // The shell starts with monitoring off. Enable it only after verifying the profile and its data folder.
 export function configureDev(env, support, temp) {
@@ -13,7 +14,7 @@ export function configureDev(env, support, temp) {
     env.UULI_NO_WATCH !== '1' ||
     (profile === 'daily'
       ? home !== join(realpathSync(support), 'Uuli Dev')
-      : !home.startsWith(join(realpathSync(temp), 'uuli-dev-')))
+      : dirname(home) !== realpathSync(temp) || !/^uuli-dev-[a-zA-Z0-9_-]+$/.test(basename(home)))
   ) {
     throw new Error('Open Uuli Dev from Applications to start the local workspace.');
   }
@@ -22,6 +23,7 @@ export function configureDev(env, support, temp) {
     if (existsSync(dir) && realpathSync(dir) === home)
       throw new Error('Dev needs a separate profile.');
   }
+  applyDevReset(home, env.UULI_PREVIOUS_EXIT);
   env.UULI_NO_WATCH = '0';
   return { profile, port };
 }

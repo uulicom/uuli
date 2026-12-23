@@ -37,6 +37,7 @@
   import RunScreen from '#lib/flow/RunScreen.svelte';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import Button from '#lib/ui/Button.svelte';
+  import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Toasts from '#lib/ui/Toasts.svelte';
   import { ms, settle } from '#lib/ui/motion.ts';
@@ -468,56 +469,36 @@
     });
   }
 
-  // The development reset: the first click arms it for four seconds, the second forgets.
   let confirmReset = $state(false);
   let resetting = $state(false);
   let resetNote = $state('');
-  let disarm: ReturnType<typeof setTimeout> | undefined;
   async function reset() {
-    if (!confirmReset) {
-      confirmReset = true;
-      resetNote = '';
-      disarm = setTimeout(() => (confirmReset = false), 4000);
-      return;
-    }
-    clearTimeout(disarm);
+    if (resetting) return;
     resetting = true;
-    await progress.flush();
-    const r = await fetch('/api/dev/reset', { method: 'POST' });
-    const j = (await r.json().catch(() => ({ removed: 0 }))) as { removed?: number };
-    resetting = false;
-    confirmReset = false;
-    // A refused reset forgot nothing, so the page keeps what it shows.
-    if (!r.ok) {
-      resetNote = 'Reset failed.';
-      return;
+    resetNote = '';
+    try {
+      await progress.flush();
+      const r = await fetch('/api/dev/reset', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: 'RESET DEV' })
+      });
+      if (r.ok && (await r.json()).restarting) {
+        try {
+          localStorage.clear();
+          sessionStorage.clear();
+        } catch {
+          /* WebKit may have storage disabled. */
+        }
+        return;
+      }
+      if (r.status === 409)
+        resetNote = 'Finish active chats, previews and scans before resetting Dev.';
+    } catch {
+      /* Keep the dialog open to retry. */
     }
-    progress.reset();
-    canResume = true;
-    firstRun = false;
-    previousMode = undefined;
-    readyKey = undefined;
-    revision++;
-    preparing = false;
-    allowing = false;
-    noteDay = false;
-    answer = null;
-    pending = null;
-    guardOn = {};
-    guards = [];
-    picks = undefined;
-    mode = undefined;
-    preview = undefined;
-    hasReveal = false;
-    // The reset forgets the core swap's mark too, so the next start is a first run's.
-    rebuilt = null;
-    position = null;
-    interrupted = false;
-    reveal = null;
-    agentKey = undefined;
-    events = [];
-    resetNote = `Forgot ${j.removed ?? 0} things. Fresh start.`;
-    muted = false;
+    resetNote ||= 'Could not restart Uuli Dev. Try again.';
+    resetting = false;
   }
 
   async function showLast() {
@@ -691,22 +672,40 @@
             </div>
           </div>
         {/if}
-        {#if import.meta.env.DEV}
-          <!-- Development only: start over. A built app never shows this, and its route answers 404. -->
-          <div class="fixed end-4 bottom-4 z-50 flex items-center gap-3">
-            {#if resetNote}
-              <span class="text-content-muted text-caption" aria-live="polite">{resetNote}</span>
-            {/if}
+        {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
+          <div class="fixed end-4 bottom-4 z-50">
             <Button
               size="sm"
-              variant={confirmReset ? 'primary' : 'quiet'}
-              busy={resetting}
-              onclick={reset}
-              class={confirmReset ? 'bg-status-danger-surface! text-status-danger-label!' : ''}
+              variant="quiet"
+              onclick={() => {
+                resetNote = '';
+                confirmReset = true;
+              }}
             >
-              {confirmReset ? 'Click again to forget everything' : 'Reset (dev)'}
+              Reset (dev)
             </Button>
           </div>
+          {#if confirmReset}
+            <Confirm
+              title="Erase this Uuli Dev profile?"
+              confirm={resetting ? 'Restarting Dev…' : 'Erase and restart Dev'}
+              busy={resetting}
+              onconfirm={reset}
+              oncancel={() => {
+                if (!resetting) confirmReset = false;
+              }}
+            >
+              <p>
+                This deletes Dev chats, memories, saved connections and settings. Collection stops
+                and setup starts over in this window. You can’t undo this.
+              </p>
+              <p>
+                Production, project files, Mac permissions and sign-ins in other apps stay as they
+                are.
+              </p>
+              {#if resetNote}<p role="alert" class="text-status-danger-label">{resetNote}</p>{/if}
+            </Confirm>
+          {/if}
         {/if}
       {:else if screen === 'folders' && pending}
         <div class="w-full pt-6" in:fly={arrive}>
