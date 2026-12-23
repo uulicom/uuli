@@ -1,6 +1,6 @@
 import { pauseForDecision } from '../decision-time.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
-import { validReplies } from './questions.ts';
+import { QUESTION_WITHDRAWN, validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
 import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
 // Your AI's tools ask you first: a tool from the user's own MCP servers runs only after they allow
@@ -33,6 +33,8 @@ const KEPT_SCOPES = 500;
 export interface PermitScope {
   sessionId?: string;
   cancelQuestion?: () => void;
+  /** The original chat turn was explicitly stopped, restarted or deleted. */
+  stop?: AbortSignal;
   line?: string;
   question?: string;
   confirmed?: (text: string) => void;
@@ -107,6 +109,7 @@ const state = ((globalThis as { uuliPermits?: PermitState }).uuliPermits ??= {
   calls: new Map(),
   pending: new Map(),
   handoffs: new Map(),
+  recovered: new Map(),
   allowed: new Map(),
   watchers: new Set()
 });
@@ -115,6 +118,7 @@ interface PermitState {
   calls: Map<string, PermitCall>;
   pending: Map<string, Pending>;
   handoffs: Map<string, PermitAsk>;
+  recovered: Map<string, PermitAsk>;
   /** Each scope's allowed tools, by full name; oldest scope first. */
   allowed: Map<string, Map<string, Allowed>>;
   watchers: Set<(asks: PermitAsk[]) => void>;
@@ -269,6 +273,7 @@ export function closePermitCall(call: PermitCall): void {
 export function closeChatPermits(chat: string) {
   for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
   forgetPermits('chat:' + chat);
+  removeRecoveredQuestions(chat);
   for (const ask of state.handoffs.values()) if (ask.chat === chat) removeHandoff(ask.id);
 }
 
@@ -548,20 +553,33 @@ export async function askQuestions(
     once: true,
     created: Date.now()
   };
+  // Commit before publishing the live card. A crash from here on can restore
+  // only the question, never its provider token or the authority to run a tool.
+  const saved = call.line
+    ? await (await import('./recovery.ts')).saveQuestion(call.line, call.chat, provider, questions)
+    : undefined;
+  if (call.closed || signal.aborted || call.stop?.aborted) {
+    await saved?.(!!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN);
+    return null;
+  }
   let replies: string[][] | null = null;
   const answer = await waitForAnswer(
     view,
     call,
     'question',
     new Set(),
-    signal,
+    call.stop ? AbortSignal.any([signal, call.stop]) : signal,
     undefined,
     undefined,
     (values) => {
       replies = values;
     }
   );
-  if (!answer.allow && !signal.aborted && !call.closed) call.cancelQuestion();
+  await saved?.(
+    answer.why !== NO_ANSWER || !!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN
+  );
+  if (!answer.allow && answer.why !== NO_ANSWER && !signal.aborted && !call.closed)
+    call.cancelQuestion();
   return answer.allow ? replies : null;
 }
 
@@ -852,9 +870,51 @@ export function liveDecisionsPending() {
   return state.pending.size > 0;
 }
 
+// Deliberately separate from pending. No live answer or permission route can
+// find a restored card, even with the correct code.
+export function showRecoveredQuestion(
+  id: string,
+  chat: string,
+  server: string,
+  questions: NonNullable<PermitAsk['questions']>,
+  created: number
+) {
+  if (state.recovered.has(id)) return;
+  state.recovered.set(id, {
+    id,
+    chat,
+    server,
+    questions,
+    created,
+    recovered: true,
+    code: randomBytes(18).toString('base64url'),
+    where: 'A chat',
+    tool: 'question',
+    fields: [],
+    once: true
+  });
+  record('chat.recovery', { outcome: 'restored' });
+  tell();
+}
+
+export function recoveredCard(id: string, code: string, chat: string) {
+  const card = state.recovered.get(id);
+  return card && card.chat === chat && typeof code === 'string' && sameCode(card.code, code)
+    ? card
+    : undefined;
+}
+
+export function removeRecoveredQuestions(chat: string, id?: string) {
+  for (const card of state.recovered.values())
+    if (card.chat === chat && (!id || card.id === id)) state.recovered.delete(card.id);
+  tell();
+}
+
 /** Every card waiting now, oldest first. */
 export function permitAsks(): PermitAsk[] {
-  return [...state.pending.values()].map((p) => p.view).concat([...state.handoffs.values()]);
+  return [...state.pending.values()]
+    .map((p) => p.view)
+    .concat([...state.handoffs.values()], [...state.recovered.values()]);
 }
 
 /** Hears the waiting cards each time they change, and at once. Returns the way to stop. */

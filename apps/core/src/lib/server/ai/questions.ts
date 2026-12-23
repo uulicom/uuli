@@ -1,5 +1,8 @@
 import type { ProviderQuestion } from '#lib/permits/types.ts';
 
+// Explicit provider withdrawal, distinct from transport failure.
+export const QUESTION_WITHDRAWN = Symbol.for('uuli.question.withdrawn');
+
 export type QuestionHandler = (
   questions: ProviderQuestion[],
   signal: AbortSignal
@@ -38,6 +41,7 @@ export function questionsOf(
     for (const option of options) {
       const description = option?.description ?? '';
       if (
+        option?.isSecret ||
         !text(option?.label, 400, developer) ||
         (description !== '' && !text(description, 1500, developer)) ||
         choices.some((c) => c.label === option.label)

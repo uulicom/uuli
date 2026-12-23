@@ -291,6 +291,15 @@ create table if not exists chat_messages (
   created_at timestamptz not null default now()
 );
 create index if not exists chat_messages_chat on chat_messages (chat_id, created_at);
+-- A question is display text only. Its answer code and the live request never leave memory.
+create table if not exists chat_questions (
+  id text primary key,
+  source text not null references chat_messages(id) on delete cascade,
+  provider text not null,
+  questions jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists chat_questions_source on chat_questions (source);
 -- The checked representation stays outside message history and search.
 create table if not exists chat_attachments (
   message_id text not null references chat_messages(id) on delete cascade,

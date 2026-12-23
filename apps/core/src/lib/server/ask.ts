@@ -1389,6 +1389,7 @@ async function answerTurn(
   // The note tool reads the prompt's numbered lines: a fix by number, and what a telling bears on.
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   if (turn) {
+    if (input.line) turn.questionSource = { line: input.line, stop: input.signal };
     turn.connections = connections;
     turn.guide = guide;
     turn.localCoding = localCoding;
@@ -1660,6 +1661,7 @@ async function answerTurn(
             where: 'A chat',
             sessionId: activeSession?.id,
             cancelQuestion: input.cancelQuestion,
+            stop: input.signal,
             decision,
             line: input.line,
             question: requestWords,

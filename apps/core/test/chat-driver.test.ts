@@ -2679,6 +2679,60 @@ test('Codex routes a typed answer to its current turn without answering unrelate
   w.done();
   assert.ok(await result);
 });
+test('Claude withdraws a question explicitly while its connection is still open', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { QUESTION_WITHDRAWN } = await import('../src/lib/server/ai/questions.ts');
+  let reason: unknown;
+  const { child, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'q1',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'AskUserQuestion',
+          input: { questions: [exampleQuestion] },
+          tool_use_id: 'ask1'
+        }
+      });
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Test' }] }
+    }),
+    system: 'Test',
+    schema: null,
+    local: false,
+    ask: async (_, signal) => {
+      const aborted = new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      );
+      push({ type: 'control_cancel_request', request_id: 'q1' });
+      await aborted;
+      reason = signal.reason;
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+      return null;
+    }
+  });
+  assert.ok(
+    await run({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: '/usr/local/bin/claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: () => {}
+    })
+  );
+  assert.equal(reason, QUESTION_WITHDRAWN);
+});
 test('Claude gets choices and a custom answer keyed by the original questions', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const questions = [
