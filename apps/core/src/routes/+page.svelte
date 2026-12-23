@@ -542,6 +542,59 @@
   }
 </script>
 
+{#snippet startActions()}
+  {#if error}<p role="alert" class="text-status-danger-label text-body">{error}</p>
+    {#if !pending && agentKey}<Button variant="secondary" onclick={() => prepare(agentKey!)}>
+        Try again
+      </Button>{/if}
+  {/if}
+  {#if pending}
+    {@const choice = pending}
+    <Button
+      size="lg"
+      busy={checking}
+      disabled={!canStart(choice) || preparing || (mode !== 'private' && readyKey !== agentKey)}
+      onclick={() => go(choice, 'ready')}
+    >
+      Get Started<Icon name="arrow-right" size={16} />
+    </Button>
+  {:else if preparing}<p role="status">Checking your sources…</p>{/if}
+{/snippet}
+{#snippet startDetails()}
+  {#if pending}
+    {@const choice = pending}
+    <Button
+      variant="quiet"
+      size="sm"
+      disabled={checking || (mode !== 'private' && readyKey !== agentKey)}
+      onclick={() => {
+        error = '';
+        screen = 'access';
+      }}
+    >
+      Customize what Uuli touches
+    </Button>
+    <footer
+      class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
+    >
+      <p class="text-small text-content-secondary text-pretty">
+        {setupFooter(choice, picks, w.system)}
+      </p>
+      {#if choice.agent && picks?.text}
+        <details class="text-small">
+          <summary class="cursor-pointer text-accent-label"> What data is included? </summary>
+          <p class="mt-2 text-pretty">
+            {setupDisclosure(choice, picks, AI_NAME[choice.agent.cli], w.system)}
+          </p>
+        </details>
+      {/if}
+      {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p class="text-small">
+          Note my day will start after the scan.
+        </p>{/if}
+    </footer>
+  {/if}
+{/snippet}
+
 {#if import.meta.env.DEV && checked && !loadFailed}
   <span hidden data-dev-onboarding-ready></span>
 {/if}
@@ -556,6 +609,7 @@
   <main
     class:steps={!pickingAI && at >= 0}
     class:review={choosingAI}
+    class:split={choosingAI && mode !== 'private'}
     bind:this={onboarding}
     class:short-setup={comparing || screen === 'access' || (platform.linuxDesktop && choosingAI)}
     class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
@@ -625,11 +679,14 @@
 
     <div
       class="flex w-full shrink-0 flex-col items-center"
+      class:split-body={choosingAI && mode !== 'private'}
       class:choosing-sources={screen === 'access' && platform.linuxDesktop}
     >
       {#if pickingAI || (at >= 0 && screen !== 'landing')}
         <ConnectWelcome
           {comparing}
+          actions={startActions}
+          details={startDetails}
           picking={choosingAI && mode !== 'private'}
           locked={checking || preparing}
           working={screen === 'run' && !held}
@@ -652,68 +709,14 @@
             <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
           {/if}
           {#if rebuilt}<p class="text-small mt-2">{REBUILT_LINE}</p>{/if}
-        {:else if choosingAI}
+        {:else if choosingAI && mode === 'private'}
           <div class="mx-auto flex w-full max-w-[44rem] flex-col items-center gap-2 text-center">
-            {#if mode === 'private'}
-              <h1 class="text-display font-bold tracking-tight mt-4">Ready for local search</h1>
-              <p class="text-body text-content-secondary mb-3">
-                Search your memory without connecting an AI.
-              </p>
-            {/if}
-            {#if error}<p role="alert" class="text-status-danger-label text-body">{error}</p>
-              {#if !pending && agentKey}<Button
-                  variant="secondary"
-                  onclick={() => prepare(agentKey!)}
-                >
-                  Try again
-                </Button>{/if}
-            {/if}
-            {#if pending}
-              {@const choice = pending}
-              <Button
-                size="lg"
-                busy={checking}
-                disabled={!canStart(choice) ||
-                  preparing ||
-                  (mode !== 'private' && readyKey !== agentKey)}
-                onclick={() => go(choice, 'ready')}
-              >
-                Get Started<Icon name="arrow-right" size={16} />
-              </Button>
-              <Button
-                variant="quiet"
-                size="sm"
-                disabled={checking || (mode !== 'private' && readyKey !== agentKey)}
-                onclick={() => {
-                  error = '';
-                  screen = 'access';
-                }}
-              >
-                Customize what Uuli touches
-              </Button>
-              <footer
-                class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
-              >
-                <p class="text-small text-content-secondary text-pretty">
-                  {setupFooter(choice, picks, w.system)}
-                </p>
-                {#if choice.agent && picks?.text}
-                  <details class="text-small">
-                    <summary class="cursor-pointer text-accent-label">
-                      What data is included?
-                    </summary>
-                    <p class="mt-2 text-pretty">
-                      {setupDisclosure(choice, picks, AI_NAME[choice.agent.cli], w.system)}
-                    </p>
-                  </details>
-                {/if}
-                {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
-                    class="text-small"
-                  >
-                    Note my day will start after the scan.
-                  </p>{/if}
-              </footer>
-            {:else if preparing}<p role="status">Checking your sources…</p>{/if}
+            <h1 class="text-display font-bold tracking-tight mt-4">Ready for local search</h1>
+            <p class="text-body text-content-secondary mb-3">
+              Search your memory without connecting an AI.
+            </p>
+            {@render startActions()}
+            {@render startDetails()}
           </div>
         {/if}
       {/if}
@@ -898,6 +901,14 @@
     .setup.short-setup .access-panel {
       padding-block-start: 0.375rem;
     }
+  }
+  .setup.review.split {
+    padding: 0;
+    overflow: hidden;
+  }
+  .split-body {
+    block-size: 100%;
+    min-block-size: 0;
   }
   .setup-progress {
     inset-block-start: calc(20px * var(--title-scale, 1));

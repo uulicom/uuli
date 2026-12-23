@@ -178,7 +178,10 @@
    * Where the mark sits in each scene. It leads when it has the stage to itself
    * and steps up out of the way, small, when the receipts need the room.
    */
-  const POSITIONS: Record<Scene, { top: string; size: string; start?: string }> = {
+  const POSITIONS: Record<
+    Exclude<Scene, 'finished'>,
+    { top: string; size: string; start?: string }
+  > = {
     gate: { top: '13vh', size: 'min(36vh, 19rem)' },
     open: { top: '12vh', size: 'min(34vh, 18rem)' },
     mirror: { top: '5vh', size: 'min(9vh, 5rem)' },
@@ -188,10 +191,10 @@
     people: { top: 'calc(50% - 2.5rem)', size: '7.5rem' },
     ask: { top: '10vh', size: 'min(16vh, 8rem)' },
     close: { top: '8vh', size: 'min(28vh, 15rem)' },
-    finished: { top: '0', size: '0' },
     explore: { top: '3rem', size: '5rem', start: 'clamp(2rem, 4vw, 4rem)' }
   };
   const place = (s: Scene) => {
+    if (s === 'finished') return '';
     const o = POSITIONS[s];
     const startAt = o.start ?? `calc(50% - ${o.size} / 2)`;
     return `--mark-top:${o.top};--mark-size:${o.size};--mark-start:${startAt}`;
@@ -328,7 +331,7 @@
     else finish();
   }
 
-  function finish() {
+  async function finish() {
     if (phase === 'finished') return;
     token++;
     stopClip();
@@ -336,6 +339,16 @@
     phase = 'finished';
     paused = false;
     sayPlayed();
+    if (!reduced && player) {
+      await player
+        .animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 180,
+          easing: 'ease-out',
+          fill: 'forwards'
+        })
+        .finished.catch(() => {});
+      if (!player?.isConnected) return;
+    }
     onfinish();
   }
 
@@ -564,12 +577,20 @@
 <svelte:window onkeydown={onkey} />
 <svelte:document onselectionchange={holdSelection} />
 
-<div class="rv" bind:this={player} data-paused={paused} data-scene={scene}>
+<div
+  class="rv"
+  bind:this={player}
+  inert={phase === 'finished'}
+  data-paused={paused}
+  data-scene={scene}
+>
   <canvas class="dots" bind:this={canvas} aria-hidden="true"></canvas>
 
-  <div class="stage-mark" bind:this={slot} style={place(scene)} aria-hidden="true">
-    <Logo class="w-full" label="" />
-  </div>
+  {#if phase !== 'finished'}
+    <div class="stage-mark" bind:this={slot} style={place(scene)} aria-hidden="true">
+      <Logo class="w-full" label="" />
+    </div>
+  {/if}
 
   {#if phase === 'gate'}
     <div class="layer" style={place('gate')} out:fade={{ duration: 350 }}>
