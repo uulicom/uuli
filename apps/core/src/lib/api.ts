@@ -216,13 +216,16 @@ export const api = {
   detectedAgents: () => get<WelcomeAgent[]>('/api/sources?agents'),
   sources: () => get<SourcesAnswer>('/api/sources'),
   /** `rebuilt` is set only with no reveal, on a Mac whose memory the core swap cleared. */
-  latestReveal: () =>
+  revealChoice: (run: string, action: 'home' | 'dismiss') =>
+    send<{ ok: boolean }>('/api/reveal', 'POST', { run, action }),
+  latestReveal: (findings = false) =>
     get<{
       reveal: Reveal | null;
       rebuilt: string | null;
       resume?: RevealPosition;
+      home?: { run: string; ready: boolean; findings?: string[] };
       running?: string;
-    }>('/api/reveal'),
+    }>(findings ? '/api/reveal?findings' : '/api/reveal'),
   readSources: () =>
     get<{ sources: ReadSource[]; running: boolean; mail: MailState }>('/api/forget'),
   /** A page of the ledger, newest first; `before` is the last shown row's id. */

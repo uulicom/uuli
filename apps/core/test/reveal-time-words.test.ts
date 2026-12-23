@@ -686,3 +686,18 @@ test("the AI's bucket for an app moves only that app, never a file of the same n
     await mem.setSetting('bucket-overrides', null);
   }
 });
+
+test('a timed out storyteller goes local without sending the larger summary', async () => {
+  const fake = fakeCli(() => ({ timedOut: true }));
+  useCliRunner(fake.runner);
+  try {
+    const shown = await runWith(agent, NOW);
+    assert.equal(shown.generatedBy, 'local');
+    const requests = fake.runs.filter((r) => r.args.includes('--json-schema'));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].ms, 90_000);
+    assert.ok(requests[0].args.includes('low'));
+  } finally {
+    useCliRunner(null);
+  }
+});

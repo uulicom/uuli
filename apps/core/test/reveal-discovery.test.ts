@@ -363,6 +363,10 @@ test('a broad study can keep a full story with three supported Mirror insights',
     const written = await writeReveal(agent, study.evidence.portrait, { study, now });
     assert.ok(written);
     assert.equal(written.reveal.generatedBy, 'codex');
+    assert.equal(fake.runs[0].args[0], 'app-server');
+    assert.equal(fake.runs[0].chatInput?.effort, 'low');
+    assert.equal(fake.runs[0].ms, 90_000);
+    assert.ok(fake.runs[0].args.includes('web_search="disabled"'));
     assert.equal(written.reveal.chapters?.length, 5);
     assert.equal(written.reveal.observations.length, 18);
     const words = written.reveal.script.reduce((n, b) => n + splitWords(b.text).length, 0);

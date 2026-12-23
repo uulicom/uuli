@@ -119,3 +119,60 @@ test('the packaged app investigates the scan and saves the broader script', asyn
     useCliRunner(null);
   }
 });
+
+test(
+  'Home opens on the saved local result while a Codex story is still running',
+  { timeout: 20_000 },
+  async () => {
+    const mem = await memory();
+    await mem.resetGathered();
+    const route = await import('../src/routes/api/reveal/+server.ts');
+    const pending = Promise.withResolvers<void>();
+    const fake = fakeCli(async () => {
+      await pending.promise;
+      return { timedOut: true };
+    });
+    useCliRunner(fake.runner);
+    try {
+      const run = startRun(
+        { aiReadsText: true, sources: {}, folders: [], agent: { cli: 'codex' } },
+        { holdAfterRun: true }
+      );
+      await new Promise<void>((resolve, reject) => {
+        run.listeners.add((e) => {
+          if (e.type === 'stage' && e.stage === 'think') resolve();
+          if (e.type === 'error') reject(new Error(e.message));
+        });
+      });
+      assert.equal(run.done, false);
+      assert.equal((await mem.latestReveal())?.generatedBy, 'local');
+      const choice = await route.POST({
+        request: new Request('http://localhost/api/reveal', {
+          method: 'POST',
+          body: JSON.stringify({ run: run.id, action: 'home' })
+        })
+      });
+      assert.equal(choice.status, 200);
+      const waiting = await (
+        await route.GET({ url: new URL('http://localhost/api/reveal?findings') })
+      ).json();
+      assert.equal(waiting.home.ready, false);
+      assert.ok(Array.isArray(waiting.home.findings));
+      assert.equal(waiting.resume, undefined);
+      assert.equal(waiting.reveal, null);
+      assert.equal(run.after(), 'waiting for the reveal');
+      pending.resolve();
+      while (!run.done || run.after() === 'running')
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(run.after(), 'done');
+      const ready = await (await route.GET()).json();
+      assert.equal(ready.reveal.generatedBy, 'local');
+      assert.equal(ready.resume, undefined);
+      assert.deepEqual(ready.home, { run: run.id, ready: true });
+      assert.equal((await mem.db.query('select id from reveals')).rows.length, 1);
+    } finally {
+      pending.resolve();
+      useCliRunner(null);
+    }
+  }
+);

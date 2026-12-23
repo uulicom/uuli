@@ -73,3 +73,16 @@ test('both reveal prompts offer later work within Uuli and limit the reveal to s
     );
   }
 });
+
+test('Reveal progress accepts only structured answer fragments from Codex and Claude', async () => {
+  const { revealDelta } = await import('#lib/server/reveal/request.ts');
+  const delta = '{"chapters":[';
+  assert.equal(
+    revealDelta({ type: 'item.updated', item: { type: 'agent_message' }, delta }),
+    delta
+  );
+  assert.equal(revealDelta({ type: 'item.updated', item: { type: 'reasoning' }, delta }), '');
+  assert.equal(revealDelta({ type: 'item.started', item: { type: 'agent_message' }, delta }), '');
+  assert.equal(revealDelta({ event: { delta: { partial_json: delta } } }), delta);
+  assert.equal(revealDelta({ event: { delta: { text: delta } } }), '');
+});
