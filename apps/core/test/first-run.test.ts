@@ -33,6 +33,8 @@ test('Connect all keeps the matching order across pages and leaves sign-in and i
     profiles[0],
     { key: 'install', agent: { install: true } },
     { key: 'busy', agent: { installing: 'pending' } },
+    { key: 'fix', agent: {}, issue: { revision: 'abc' } },
+    { key: 'blocked', agent: {}, issue: {} },
     { key: 'login', agent: {}, setup: 'login' }
   ];
   const todo = connectionQueue(cards, { '0': true, '2': true });

@@ -170,7 +170,10 @@
       const agents = await api.detectedAgents();
       if (
         !agents.some(
-          (a) => a.path && !a.install && a.profiles.some((p) => loginKey(a.cli, p.dir) === agentKey)
+          (a) =>
+            a.path &&
+            !a.install &&
+            a.profiles.some((p) => !p.issue && loginKey(a.cli, p.dir) === agentKey)
         )
       ) {
         firstRun = true;

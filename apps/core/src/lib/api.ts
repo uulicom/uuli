@@ -42,6 +42,7 @@ export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
   profiles: (DetectedAgent['profiles'][number] & {
     connected: boolean;
     setup?: string;
+    issue?: { revision?: string };
     primary: boolean;
     transcriptBytes: number;
   })[];
@@ -275,6 +276,13 @@ export const api = {
   }) => send<ProviderProgress>('/api/connect', 'POST', { ...agent, action: 'check-chat' }),
   reconnect: (id: string, chat?: string) =>
     send<ProviderProgress>('/api/connect', 'POST', { action: 'reconnect', id, chat }),
+  repairProfile: (cli: WelcomeAgent['cli'], profileDir: string, revision: string) =>
+    send<{ ok: boolean }>('/api/connect', 'POST', {
+      action: 'repair-profile',
+      cli,
+      profileDir,
+      revision
+    }),
   installProvider: (cli: WelcomeAgent['cli']) =>
     send<ProviderProgress>('/api/connect', 'POST', { action: 'install', cli }),
   providerProgress: (id: string, action: 'progress' | 'cancel' = 'progress') =>
