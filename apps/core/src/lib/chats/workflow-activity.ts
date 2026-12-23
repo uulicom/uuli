@@ -72,7 +72,9 @@ export type Details = {
   linked: boolean;
   availableChild?: string;
   previews: { name: string; url: string }[];
-  stages: import('@uuli/contract').StageDefinition[];
+  stages: (import('@uuli/contract').StageDefinition & {
+    spec?: import('../permits/types.ts').WorkerSpec;
+  })[];
   folder?: string;
   version: number;
   receipt?: HandoffReceipt;

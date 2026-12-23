@@ -847,6 +847,11 @@ export function handoffCard(id: string, code: string) {
   return view && sameCode(view.code, code) ? view : undefined;
 }
 
+/** A detached Dev window can return to its caller. Saved proposals are safe to reload. */
+export function liveDecisionsPending() {
+  return state.pending.size > 0;
+}
+
 /** Every card waiting now, oldest first. */
 export function permitAsks(): PermitAsk[] {
   return [...state.pending.values()].map((p) => p.view).concat([...state.handoffs.values()]);

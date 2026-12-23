@@ -8,9 +8,9 @@ import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { starterFaces } from './builtins.ts';
 import { waitingWave } from './builds.ts';
 
-const starters = new Map(starterFaces().map((a) => [a.id, a.name]));
+const starters = new Map(starterFaces().map((a) => [a.id, a]));
 export function starterName(id?: string | null) {
-  return id ? starters.get(id) : undefined;
+  return id ? starters.get(id)?.name : undefined;
 }
 
 type Capacity = { active: number; limit: number; perFolder: ReadonlyMap<string, number> };
@@ -52,6 +52,7 @@ type Task = {
   child?: string;
   agent?: string;
   name?: string;
+  icon?: string;
   status: TaskStatus;
   cli: string;
   reset?: number;
@@ -75,6 +76,7 @@ type Row = {
     target?: SpecialistTarget;
     agent?: string;
     specialist?: string;
+    icon?: string;
   }[];
   tasks: Task[];
 };
@@ -90,7 +92,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
       r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
       (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
       (select jsonb_agg(jsonb_build_object('id',stage->>'id','role',stage->>'role','name',stage->>'name',
-        'target',(stage->'workers'->0->'target')-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
+        'target',(stage->'workers'->0->'target')-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name,'icon',a.icon) order by n)
         from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
         left join agents a on a.id=stage->'workers'->0->>'id') as stages,
       (select jsonb_agg(jsonb_build_object('stage',t.stage_id,'child',c.id,
@@ -99,7 +101,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
           'lastHandoff',case when c.id=$1 then (
             select m.id from chat_messages m where m.chat_id=c.id and m.trail ? 'handoff'
             order by m.created_at desc limit 1) end,
-          'target',t.target-'profileId','agent',t.agent_id,'name',a.name,'status',t.status,'attempt',t.stage_attempt,
+          'target',t.target-'profileId','agent',t.agent_id,'name',a.name,'icon',a.icon,'status',t.status,'attempt',t.stage_attempt,
           'cli',t.target->>'cli','reset',(t.escalation->>'reset')::float8)
           order by t.created_at desc,t.stage_attempt desc,
             array_position(array(select stage->>'id' from jsonb_array_elements(r.stages) stage),t.stage_id) desc,t.id)
@@ -149,6 +151,9 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
         stage.specialist ??
         starterName(stage.agent) ??
         stage.name;
+      const icon = spec
+        ? undefined
+        : (task?.icon ?? stage.icon ?? starters.get(task?.agent ?? stage.agent ?? '')?.icon);
       const attempts = tasks
         .map((t) => ({
           taskId: t.taskId,
@@ -164,7 +169,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
         .sort((a, b) => a.attempt - b.attempt);
       return {
         task,
-        layer: { name: stage.name, role: stage.role, agent, spec, children, attempts }
+        layer: { name: stage.name, role: stage.role, agent, spec, icon, children, attempts }
       };
     });
     const task = stages[r.idx]?.task;

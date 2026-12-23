@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { AI_NAME } from './progress.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
@@ -129,7 +130,8 @@
       const history = steps.filter((s) => s.stage === stage.id);
       const latest = history.at(-1);
       const id = latest?.agent ?? stage.agentId ?? stage.agentIds?.[0];
-      const agent = workerFace(agents, id, latest?.specialist);
+      const spec = latest ? latest.spec : stage.spec;
+      const agent = workerFace(agents, id, spec ? AI_NAME[spec.provider] : latest?.specialist);
       const count = latest
         ? history.filter((s) => s.attempt === latest.attempt).length
         : (stage.agentIds?.length ?? 1);
@@ -140,7 +142,7 @@
           ticket.runstate === 'completed' ||
           (index === ticket.idx && finalGate));
       const focus = index === ticket.idx && !done;
-      return { stage, agent, latest, count, done, focus, skipped };
+      return { stage, agent, spec, latest, count, done, focus, skipped };
     }) ?? []
   );
   function chat(id: string) {
@@ -228,8 +230,8 @@
       onclick={() => (expanded = !expanded)}
     >
       <span class="flex -space-x-2">
-        {#each stages.slice(0, 3) as stage}{#if stage.latest?.spec}<WorkerIdentity
-              spec={stage.latest.spec}
+        {#each stages.slice(0, 3) as stage}{#if stage.spec}<WorkerIdentity
+              spec={stage.spec}
               size={28}
               iconOnly
             />{:else}<AgentFace agent={stage.agent} size={28} />{/if}{/each}
@@ -491,11 +493,10 @@
           <li class="relative">
             {#snippet row()}
               <span class="relative flex">
-                {#if s.latest?.spec}<WorkerIdentity
-                    spec={s.latest.spec}
+                {#if s.spec}<WorkerIdentity spec={s.spec} size={38} iconOnly />{:else}<AgentFace
+                    agent={s.agent}
                     size={38}
-                    iconOnly
-                  />{:else}<AgentFace agent={s.agent} size={38} />{/if}
+                  />{/if}
                 {#if s.done}<span
                     class="absolute end-0 bottom-0 rounded-full bg-status-success text-surface-page p-0.5"
                   >

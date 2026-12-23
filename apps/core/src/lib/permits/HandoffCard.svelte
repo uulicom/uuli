@@ -156,6 +156,13 @@
       {#each batch.tasks as task, i (i)}
         {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
         {@const target = profiles.find((a) => a.id === overrides[i]) ?? chosen}
+        {@const workspace = task.sharedBranch
+          ? 'Shared worktree'
+          : worktrees || (developer && batch.developer === 'isolated')
+            ? 'New worktree'
+            : developer
+              ? 'Project folder'
+              : 'Chat only'}
         <div class="flex items-start gap-3 px-3 py-3">
           <input
             type="checkbox"
@@ -222,13 +229,7 @@
                   <WorkerIdentity
                     textOnly={!!chosen?.icon}
                     spec={{ ...target.spec, mode: stageModes[i] }}
-                    workspace={task.sharedBranch
-                      ? 'Shared worktree'
-                      : worktrees || (developer && batch.developer === 'isolated')
-                        ? 'New worktree'
-                        : developer
-                          ? 'Project folder'
-                          : 'Chat only'}
+                    {workspace}
                   />
                   {#if gates[i] === 'pause'}<span class="text-caption text-content-secondary">
                       Pause
@@ -249,9 +250,11 @@
                       ? chosen.label.split(' · ')[0] + ' · ' + target.label
                       : (chosen?.label ?? batch.provider)} · {target && !target.preferred
                       ? 'Provider defaults'
-                      : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
-                      ? 'Pause for me'
-                      : 'Auto-advance'}{/if}
+                      : modes.find((m) => m.value === stageModes[i])?.label} · {workspace}{gates[
+                      i
+                    ] === 'pause'
+                      ? ' · Pause for me'
+                      : ''}{/if}
                 </span>
               {/if}
             </summary>

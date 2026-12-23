@@ -280,22 +280,26 @@ export async function GET({ url }) {
         )
       ).values()
     ];
-    const stages = source.stages.map((s) => ({
-      id: s.id,
-      name: s.name,
-      role: s.role,
-      goal: s.goal,
-      briefTemplate: s.briefTemplate,
-      gate: s.gate,
-      interaction: s.interaction,
-      parallelism: s.parallelism,
-      workspace: s.workspace.fromStageId === 'parent' ? { mode: 'new_worktree' } : s.workspace,
-      agentId: s.agentId,
-      agentIds: s.agentIds,
-      loop: s.loop,
-      artifactName: s.artifactName,
-      targetOverride: s.targetOverride
-    }));
+    const stages = source.stages.map((s) => {
+      const first = (s as import('#lib/server/workflows/engine.ts').Step).workers?.[0];
+      return {
+        spec: workerSpec(first?.id, first?.target),
+        id: s.id,
+        name: s.name,
+        role: s.role,
+        goal: s.goal,
+        briefTemplate: s.briefTemplate,
+        gate: s.gate,
+        interaction: s.interaction,
+        parallelism: s.parallelism,
+        workspace: s.workspace.fromStageId === 'parent' ? { mode: 'new_worktree' } : s.workspace,
+        agentId: s.agentId,
+        agentIds: s.agentIds,
+        loop: s.loop,
+        artifactName: s.artifactName,
+        targetOverride: s.targetOverride
+      };
+    });
     const usage = `coalesce(sum(e.tokens),0)::float8 as tokens,
         coalesce(sum(e.input_tokens),0)::float8 as "inputTokens",
         coalesce(sum(e.output_tokens),0)::float8 as "outputTokens",
