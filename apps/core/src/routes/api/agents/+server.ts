@@ -14,6 +14,8 @@ import {
   starters
 } from '#lib/server/workflows/library.ts';
 import { workers } from '#lib/server/workflows/active.ts';
+import { workerSpec } from '#lib/server/workflows/spec.ts';
+import type { SpecialistTarget } from '@uuli/contract';
 import { permitAsks } from '#lib/server/ai/permits.ts';
 import { decide, type Step, type BuilderChoice } from '#lib/server/workflows/engine.ts';
 import { parseBuilds, waitingWave } from '#lib/server/workflows/builds.ts';
@@ -278,30 +280,38 @@ export async function GET({ url }) {
         )
       ).values()
     ];
-    const stages = source.stages.map((s) => ({
-      id: s.id,
-      name: s.name,
-      role: s.role,
-      goal: s.goal,
-      briefTemplate: s.briefTemplate,
-      gate: s.gate,
-      interaction: s.interaction,
-      parallelism: s.parallelism,
-      workspace: s.workspace.fromStageId === 'parent' ? { mode: 'new_worktree' } : s.workspace,
-      agentId: s.agentId,
-      agentIds: s.agentIds,
-      loop: s.loop,
-      artifactName: s.artifactName,
-      targetOverride: s.targetOverride
-    }));
+    const stages = source.stages.map((s) => {
+      const first = (s as import('#lib/server/workflows/engine.ts').Step).workers?.[0];
+      return {
+        spec: workerSpec(first?.id, first?.target),
+        id: s.id,
+        name: s.name,
+        role: s.role,
+        goal: s.goal,
+        briefTemplate: s.briefTemplate,
+        gate: s.gate,
+        interaction: s.interaction,
+        parallelism: s.parallelism,
+        workspace: s.workspace.fromStageId === 'parent' ? { mode: 'new_worktree' } : s.workspace,
+        agentId: s.agentId,
+        agentIds: s.agentIds,
+        loop: s.loop,
+        artifactName: s.artifactName,
+        targetOverride: s.targetOverride
+      };
+    });
     const usage = `coalesce(sum(e.tokens),0)::float8 as tokens,
         coalesce(sum(e.input_tokens),0)::float8 as "inputTokens",
         coalesce(sum(e.output_tokens),0)::float8 as "outputTokens",
         coalesce(sum(e.cache_read_tokens),0)::float8 as "cacheReadTokens",
         coalesce(sum(e.cache_write_tokens),0)::float8 as "cacheWriteTokens",
         coalesce(sum(e.ms),0)::float8 as ms`;
-    const steps = await db.query<{ agent: string | null; specialist: string | null }>(
-      `select t.stage_id as stage,t.agent_id as agent,t.stage_attempt as attempt,t.status,
+    const steps = await db.query<{
+      agent: string | null;
+      target: SpecialistTarget;
+      specialist: string | null;
+    }>(
+      `select t.stage_id as stage,t.target,t.agent_id as agent,t.stage_attempt as attempt,t.status,
         t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
         (select a.name from agents a where a.id=t.agent_id) as specialist,
         left(t.receipt->>'summary',2000) as summary,jsonb_array_length(t.receipt->'changedFiles') as files,
@@ -353,8 +363,9 @@ export async function GET({ url }) {
         stages,
         folder: source.folder_id,
         steps: [
-          ...steps.rows.map((step) => ({
+          ...steps.rows.map(({ target, ...step }) => ({
             ...step,
+            spec: workerSpec(step.agent, target),
             specialist: step.specialist ?? starterName(step.agent)
           })),
           ...orchestrator.rows
@@ -372,6 +383,7 @@ export async function GET({ url }) {
   const slots = await capacity();
   const rows = await db.query<
     WaitFields & {
+      target: SpecialistTarget;
       nextId?: string;
       nextName?: string;
       source?: string;
@@ -411,7 +423,7 @@ export async function GET({ url }) {
       case when r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
         r.stages->(r.current_stage_index+1)->'workers'->0->>'id' end as "nextId",
       (select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id') as "nextName",
-      r.batch_id as "batchId", t.target->>'mode' as mode,
+      r.batch_id as "batchId", t.target,t.target->>'mode' as mode,
       exists(select 1 from jsonb_array_elements(r.stages) with ordinality s(step,n)
         where n>r.current_stage_index and step->>'role'='build') as "hasBuilder",
       r.initiative_id as initiative,r.initiative_title as "initiativeTitle",
@@ -468,7 +480,7 @@ export async function GET({ url }) {
   );
   const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
   return json(
-    rows.rows.map(({ paused, siblings, ...r }) => {
+    rows.rows.map(({ paused, siblings, target, ...r }) => {
       const worker = workers.get(r.child);
       if (worker?.task.id === r.task && r.status === 'running') {
         if (questions.has(r.child)) r.status = 'waiting_user';
@@ -508,6 +520,7 @@ export async function GET({ url }) {
           hasDependents: undefined
         }),
         agent: show ? r.agent : null,
+        spec: show ? workerSpec(r.agent, target) : undefined,
         icon: show ? r.icon : undefined,
         specialist: show ? (r.specialist ?? starterName(r.agent)) : undefined,
         model: show ? r.model : undefined,

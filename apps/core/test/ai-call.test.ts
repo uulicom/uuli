@@ -448,9 +448,13 @@ test("with tools on, the login's server settings go in a file only this user can
   assert.ok(!args.includes('--allowedTools'));
   // The asking server's token is in the file, never in argv.
   const asking = seen.body.mcpServers['uuli-ask'] as {
+    timeout: number;
     url: string;
     headers: Record<string, string>;
   };
+  assert.equal(asking.timeout, 2_147_483_000);
+  assert.equal(fake.runs[0].env?.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, String(asking.timeout));
+  assert.equal(fake.runs[0].decisionScope, ASKS.permit.chat ?? ASKS.permit.scope);
   assert.match(asking.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/ask$/);
   const token = asking.headers.Authorization.replace(/^Bearer /, '');
   assert.ok(token.length > 30 && !args.some((a) => a.includes(token)));
@@ -1066,7 +1070,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     };
     assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/local$/);
     assert.equal(server.headers.Authorization, `Bearer ${turn.token}`);
-    assert.equal(run.env?.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, String(32 * 60_000));
+    assert.equal(run.env?.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, String(2_147_483_000));
     assert.equal(seen.fileMode, 0o600);
     assert.ok(!run.args.some((a) => a.includes(turn.token)), 'argv holds the token');
     assert.ok(holds(run.args, ['--allowedTools', 'mcp__uuli-local']));
@@ -1097,11 +1101,11 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     const table = after1(run.args, '-c') ?? '';
     assert.match(
       table,
-      /"uuli-local"=\{url="http:\/\/127\.0\.0\.1:\d+\/mcp\/local\?scope=other",bearer_token_env_var="UULI_LOCAL_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=1920\}/
+      /"uuli-local"=\{url="http:\/\/127\.0\.0\.1:\d+\/mcp\/local\?scope=other",bearer_token_env_var="UULI_LOCAL_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=2147483\}/
     );
     assert.match(
       table,
-      /"uuli-lookups"=\{url="[^"]+\?scope=lookups",[^}]*supports_parallel_tool_calls=true\}/
+      /"uuli-lookups"=\{url="[^"]+\?scope=lookups",[^}]*tool_timeout_sec=2147483,supports_parallel_tool_calls=true\}/
     );
     assert.match(table, /"cal"=\{enabled=false\}/, "the login's own servers stay off");
     assert.ok(!run.args.some((a) => a.includes(turn.token)));

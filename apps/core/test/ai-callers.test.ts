@@ -1056,10 +1056,10 @@ test('"That\'s wrong" binds to the claims an answer used, and none when it used 
     assert.deepEqual(none.refs ?? [], []);
 
     // A reply with nothing to show (only a tool's name, which comes off), with nothing kept or
-    // changed: the turn failed, and a chat says so with Try again. Never a stock line.
+    // changed: the turn failed. Explain how to recover without inventing sources.
     install(() => ({ text: '[read_file]' }));
     const empty = await answerQuestion({ question: 'Do I keep bees?', chat: 'c-bees' });
-    assert.equal(empty.answer, '');
+    assert.match(empty.answer, /Claude stopped before finishing.*Check your connection/);
     assert.equal(empty.failed, true);
     assert.deepEqual(empty.sources, []);
   } finally {

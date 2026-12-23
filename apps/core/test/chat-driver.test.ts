@@ -146,14 +146,14 @@ test('one click only approves its own action, even with identical simultaneous r
   }
 });
 
-test('an expired permission cannot run while the timeout is still queued', async (t) => {
+test('a live permission is still answerable after waking a day later', async (t) => {
   const call = openPermitCall(scope, [], true);
   t.after(() => closePermitCall(call));
   const decision = decide(call, 'mcp__sample__send', { title: 'Example' });
   const [card] = permitAsks();
-  t.mock.method(Date, 'now', () => card.until);
-  assert.equal(answerPermit(card.id, card.code, true), false);
-  assert.equal((await decision).behavior, 'deny');
+  t.mock.method(Date, 'now', () => card.created + 86_400_000);
+  assert.equal(answerPermit(card.id, card.code, true), true);
+  assert.equal((await decision).behavior, 'allow');
   assert.equal(permitAsks().length, 0);
 });
 
@@ -2679,6 +2679,60 @@ test('Codex routes a typed answer to its current turn without answering unrelate
   w.done();
   assert.ok(await result);
 });
+test('Claude withdraws a question explicitly while its connection is still open', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { QUESTION_WITHDRAWN } = await import('../src/lib/server/ai/questions.ts');
+  let reason: unknown;
+  const { child, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'q1',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'AskUserQuestion',
+          input: { questions: [exampleQuestion] },
+          tool_use_id: 'ask1'
+        }
+      });
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Test' }] }
+    }),
+    system: 'Test',
+    schema: null,
+    local: false,
+    ask: async (_, signal) => {
+      const aborted = new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      );
+      push({ type: 'control_cancel_request', request_id: 'q1' });
+      await aborted;
+      reason = signal.reason;
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+      return null;
+    }
+  });
+  assert.ok(
+    await run({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: '/usr/local/bin/claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: () => {}
+    })
+  );
+  assert.equal(reason, QUESTION_WITHDRAWN);
+});
 test('Claude gets choices and a custom answer keyed by the original questions', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const questions = [
@@ -2857,6 +2911,39 @@ test('an async Codex choice is shown once and steered to the running turn', asyn
   assert.equal(count, 1);
   assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
 });
+
+test(
+  'Codex EOF after turn completion invalidates its unanswered async card',
+  { timeout: 5000 },
+  async (t) => {
+    const { askQuestions } = await import('../src/lib/server/ai/permits.ts');
+    const call = openPermitCall(
+      { ...scope, cancelQuestion: () => assert.fail('user did not cancel') },
+      [],
+      true
+    );
+    t.after(() => closePermitCall(call));
+    const w = wire();
+    const result = codexApp({
+      ...base,
+      ask: (questions, signal) => askQuestions(call, 'Codex', questions, signal)
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.ready();
+    w.send('item/completed', { ...ids, item: asyncItem });
+    w.done();
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    w.stdout.end();
+    assert.equal(await result, false);
+    assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, [['Two']]), false);
+    assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+  }
+);
 
 test('an async Codex card outlives the provider turn and continues on the original thread', async () => {
   await enable(false);
@@ -3471,12 +3558,13 @@ test('Claude holds the prompt until the selected sign-in matches, with one check
       local: false,
       input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'private fixture' } })
     });
+    const events: Record<string, unknown>[] = [];
     const answer = run({
       signal: AbortSignal.timeout(4000),
       env: { HOME: process.env.HOME },
       executable: '/usr/local/bin/claude',
       start: () => child as unknown as ReturnType<DriverHost['start']>,
-      emit: () => {},
+      emit: (event) => events.push(event),
       verifyClaude
     });
     if (!sdk) {
@@ -3485,10 +3573,73 @@ test('Claude holds the prompt until the selected sign-in matches, with one check
       confirm.resolve();
     }
     assert.equal(await answer, ok);
+    if (!ok) assert.deepEqual(events, [{ type: 'error', error: 'sign-in' }]);
     assert.equal(sent, ok ? 1 : 0);
     assert.equal(checks, sdk ? 1 : 2);
     stdout.end();
     child.emit('exit', 0);
+  }
+});
+
+test('Claude SDK keeps only the failure category from stderr or a terminal result', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { DriverSummary } = await import('../src/lib/server/ai/driver-summary.ts');
+  const secret = 'private-fixture@example.invalid';
+  for (const source of ['stderr', 'result', 'assistant'] as const) {
+    const stderr = new PassThrough();
+    const { child, push, stdout } = await claudeWire((msg) => {
+      if (msg.type !== 'user') return;
+      if (source === 'stderr') {
+        stderr.write('error: unknown option --eff');
+        stderr.write('ort ' + secret);
+        stdout.end();
+        child.emit('exit', 1);
+        return;
+      }
+      if (source === 'assistant')
+        push({
+          type: 'assistant',
+          error: 'authentication_failed',
+          message: { content: [{ type: 'text', text: secret }] }
+        });
+      push({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: [source === 'result' ? 'Unknown model fable ' + secret : secret]
+      });
+    });
+    const summary = new DriverSummary();
+    const run = claudeSdk({
+      cwd: process.env.HOME!,
+      system: 'fixture',
+      schema: null,
+      local: false,
+      input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'fixture' } })
+    });
+    const events: Record<string, unknown>[] = [];
+    await run({
+      signal: AbortSignal.timeout(4000),
+      env: { HOME: process.env.HOME },
+      executable: 'claude',
+      start: () => Object.assign(child, { stderr }) as unknown as ReturnType<DriverHost['start']>,
+      emit: (e) => {
+        events.push(e);
+        summary.add(e);
+      }
+    });
+    assert.ok(!JSON.stringify(events).includes(secret));
+    assert.ok(
+      summary
+        .stdout()
+        .includes(
+          source === 'stderr' ? 'claude-effort' : source === 'result' ? 'claude-model' : 'sign-in'
+        )
+    );
+    if (source !== 'stderr') {
+      stdout.end();
+      child.emit('exit', 0);
+    }
   }
 });
 

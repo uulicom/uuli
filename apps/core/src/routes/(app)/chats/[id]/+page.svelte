@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
   import {
     openClips,
@@ -436,6 +437,7 @@
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
   type WorkerContext = {
+    spec?: import('#lib/permits/types.ts').WorkerSpec;
     child: string;
     private: boolean;
     idx: number;
@@ -447,6 +449,12 @@
     effort?: string;
   };
   let workerContext = $state<WorkerContext>();
+  const workerSpec = $derived(
+    chat?.private
+      ? undefined
+      : (workerRun?.stages.flatMap((s) => s.attempts).find((a) => a.child === id)?.spec ??
+          (workerContext?.child === id ? workerContext.spec : undefined))
+  );
   $effect(() => {
     const parent = chat?.context?.startsWith('handoff:') && chat.context.slice(8);
     const child = id;
@@ -1649,7 +1657,8 @@
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
       >
         <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
-        {#if workerContext && workerContext.child === id && !chat.private}
+        {#if workerSpec}<WorkerIdentity spec={workerSpec} size={26} />
+        {:else if workerContext && workerContext.child === id && !chat.private}
           <span class="text-content-secondary truncate">
             Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
               workerContext.specialist ?? workerContext.stage,
@@ -2019,6 +2028,8 @@
                 {@const known = specialist ?? room?.retired}
                 {@const author = l.trail?.profileReply ? undefined : (known ?? room?.inactive)}
                 {@const speaker = l.trail?.guest}
+                {@const claudeStop =
+                  l.failed && !speaker && !l.trail?.stopped ? l.trail?.claudeStop : undefined}
                 {#if speaker && !speaker.direct}
                   <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
                     <summary class="cursor-pointer">
@@ -2035,7 +2046,9 @@
                   aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
                 >
-                  {#if speaker || author}
+                  {#if workerSpec && !speaker}
+                    <WorkerIdentity spec={workerSpec} size={32} />
+                  {:else if speaker || author}
                     <a
                       href={agentsLink(chat?.folder_id ?? '')}
                       class="flex w-fit items-center gap-2 text-small text-content-secondary hover:text-accent-label"
@@ -2061,7 +2074,11 @@
                   {:else}
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
-                      <AnswerText text={l.text} line={l.id} open={showPassage} />
+                      {#if !claudeStop}<AnswerText
+                          text={l.text}
+                          line={l.id}
+                          open={showPassage}
+                        />{/if}
                       {#if l.trail?.runs?.length}
                         <nav aria-label="Run details" class="grid gap-1.5 text-small">
                           {#each l.trail.runs as run (run.id)}
@@ -2182,7 +2199,7 @@
                         </Button>
                       </div>
                     {:else if signIn}
-                      {#if retry}
+                      {#snippet reconnect()}
                         {#key l.id}<ChatSignIn
                             chat={id}
                             cli={signIn}
@@ -2193,9 +2210,19 @@
                               : undefined}
                             retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                           />{/key}
+                      {/snippet}
+                      {#if claudeStop}
+                        <InterruptedAnswer
+                          diagnostic={l.trail?.diagnostic}
+                          reason={claudeStop}
+                          children={retry ? reconnect : undefined}
+                        />
+                      {:else if retry}
+                        {@render reconnect()}
                       {/if}
-                    {:else if canRetry || l.trail?.diagnostic}
+                    {:else if claudeStop || canRetry || l.trail?.diagnostic}
                       <InterruptedAnswer
+                        reason={claudeStop}
                         diagnostic={l.trail?.diagnostic}
                         retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                       />

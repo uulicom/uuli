@@ -21,7 +21,7 @@ after(() => useEmbedder(null));
 const { memory } = await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { SYSTEM } = await import('../src/lib/server/ask.ts');
-const { readChat } = await import('../src/lib/server/live/chats.ts');
+const { readChat, searchChats } = await import('../src/lib/server/live/chats.ts');
 const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
 const { OTHER_CHATS, OTHER_CHATS_HEADING, OTHER_CHATS_RULE, answerPieces, laidOut } =
   await import('../src/lib/server/chat/other-chats.ts');
@@ -73,6 +73,38 @@ describe('what is said in one chat reaches the next', () => {
     for (const t of ['chat_messages', 'chats']) await db.query(`delete from ${t}`);
     reply = () => ({ text: 'Fine.' });
     asked = [];
+  });
+
+  test('earlier chats attribute the actual AI per answer, even across switches', async () => {
+    const chat = await createChat({});
+    for (const [i, [provider, model]] of [
+      ['claude', 'opus'],
+      ['codex', 'gpt-5.4'],
+      ['ollama', 'canary-private'],
+      ['agy', 'gemini-4-neon-high']
+    ].entries()) {
+      await db.query(
+        `insert into chat_messages (id, chat_id, role, text, trail, failed)
+         values ($1,$2,'uuli','Stoneware cycle',$3::jsonb,$4)`,
+        [
+          'step-' + i,
+          chat.id,
+          JSON.stringify({ steps: [{ kind: 'ask', provider, model }] }),
+          i === 3
+        ]
+      );
+    }
+    for (const r of [
+      await searchChats({ query: 'stoneware' }, null, new Date()),
+      await readChat({ id: chat.id }, null, new Date())
+    ]) {
+      assert.match(r.lines[0].text, /Answered by Claude \(opus\), Codex \(gpt-5\.4\), Ollama/);
+      assert.match(
+        r.lines.find((l) => l.cite.endsWith('#step-1'))?.passage?.head ?? '',
+        /Answered by Codex \(gpt-5\.4\)/
+      );
+      assert.doesNotMatch(JSON.stringify(r), /canary|gemini|Antigravity/);
+    }
   });
 
   test('a move told in one chat is in a later chat, stamped with when it was said', async () => {

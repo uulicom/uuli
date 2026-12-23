@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
+  import { Refused } from '#lib/api.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import ChainReview from './ChainReview.svelte';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
@@ -37,7 +40,7 @@
               goal: s.goal,
               gate: s.gate ?? 'auto',
               workspace: s.workspace ?? (j ? 'shared_worktree' : 'new_worktree'),
-              mode: preferred(s.agentId, role)
+              mode: s.mode ?? preferred(s.agentId, role)
             };
           }) ?? []
       )
@@ -72,17 +75,22 @@
       developer
     );
   }
-  let stageModes = $state(untrack(() => specialists.map((id) => preferred(id))));
+  let stageModes = $state(
+    untrack(() => specialists.map((id, i) => batch.tasks[i].mode ?? preferred(id)))
+  );
   let worktrees = $state(false);
   let commands = $state(false);
   let autoSave = $state(false);
   let busy = $state(false);
+  let problem = $state('');
+  const durable = $derived(ask.id.startsWith('handoff-'));
   const count = $derived(
     selected.length + (ordered ? ' run' : ' chat') + (selected.length === 1 ? '' : 's')
   );
   async function reply(allow: boolean) {
     if (busy) return;
     busy = true;
+    problem = '';
     try {
       await answer(
         ask,
@@ -107,8 +115,12 @@
           : undefined
       );
       if (allow) void refreshRuns();
-    } catch {
-      toast('This request is no longer waiting. Check the sidebar for any chats that started.');
+    } catch (error) {
+      if (durable && error instanceof Refused && error.status === 409) {
+        problem =
+          'Check the folder and connected profiles, then try again. You can also dismiss this proposal.';
+      } else
+        toast('This request is no longer waiting. Check the sidebar for any chats that started.');
     } finally {
       busy = false;
     }
@@ -120,7 +132,9 @@
   icon="layers"
   label="Hand off"
   title="Choose what to start"
-  meta="Review each brief and who will receive it."
+  meta={durable
+    ? 'Waiting for you. Review each brief, then launch or dismiss.'
+    : 'Review each brief and who will receive it.'}
 >
   <fieldset disabled={busy} class="flex flex-col gap-3 text-small min-w-0">
     {#if batch.tasks.length > 1}
@@ -139,10 +153,17 @@
     <div
       class="grid max-h-[min(48vh,30rem)] overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
     >
-      {#each batch.tasks as task, i (task.title)}
+      {#each batch.tasks as task, i (i)}
         {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
         {@const target = profiles.find((a) => a.id === overrides[i]) ?? chosen}
-        <div class="flex items-start gap-3 px-3 py-2">
+        {@const workspace = task.sharedBranch
+          ? 'Shared worktree'
+          : worktrees || (developer && batch.developer === 'isolated')
+            ? 'New worktree'
+            : developer
+              ? 'Project folder'
+              : 'Chat only'}
+        <div class="flex items-start gap-3 px-3 py-3">
           <input
             type="checkbox"
             class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
@@ -161,16 +182,81 @@
                     ? 'Start a managed preview'
                     : 'Preview needs an isolated worktree'}
                 </span>{/if}
-              <span class="block text-small">
-                {#if task.chain}{summary(chains[i])}{:else}
-                  {chosen && target && overrides[i]
-                    ? chosen.label.split(' · ')[0] + ' · ' + target.label
-                    : (chosen?.label ?? batch.provider)} · {target && !target.preferred
-                    ? 'Provider defaults'
-                    : modes.find((m) => m.value === stageModes[i])?.label} · {gates[i] === 'pause'
-                    ? 'Pause for me'
-                    : 'Auto-advance'}{/if}
-              </span>
+              {#if task.chain && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
+                <span class="mt-2 grid gap-2">
+                  {#each chains[i] as step, index}
+                    {@const who = batch.specialists?.find((a) => a.id === step.agentId)}
+                    <span class="flex gap-2 items-center">
+                      <span class="text-content-secondary text-caption tabular-nums">
+                        {index + 1}
+                      </span>
+                      {#if who?.spec}
+                        <WorkerIdentity
+                          spec={{ ...who.spec, mode: step.mode }}
+                          workspace={step.workspace === 'shared_worktree'
+                            ? 'Shared worktree'
+                            : 'New worktree'}
+                        />
+                      {:else}
+                        {#if who?.icon}
+                          <AgentFace
+                            agent={{ id: who.id, icon: who.icon, name: who.label }}
+                            size={30}
+                          />
+                        {/if}
+                        <span class="text-small">
+                          {who?.label ?? step.role} · {modes.find((m) => m.value === step.mode)
+                            ?.label} · {step.workspace === 'shared_worktree'
+                            ? 'Shared worktree'
+                            : 'New worktree'}
+                        </span>
+                      {/if}
+                      {#if step.gate === 'pause'}<span class="text-caption text-content-secondary">
+                          Pause
+                        </span>{/if}
+                    </span>
+                  {/each}
+                </span>
+              {:else if target?.spec}
+                <span class="mt-1.5 flex items-center gap-2">
+                  {#if chosen?.icon}
+                    <AgentFace
+                      agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                      size={30}
+                    />
+                    <strong>{chosen.label.split(' · ')[0]}</strong>
+                  {/if}
+                  <WorkerIdentity
+                    textOnly={!!chosen?.icon}
+                    spec={{ ...target.spec, mode: stageModes[i] }}
+                    {workspace}
+                  />
+                  {#if gates[i] === 'pause'}<span class="text-caption text-content-secondary">
+                      Pause
+                    </span>{/if}
+                </span>
+              {:else}
+                <span
+                  class="mt-1 flex gap-2 items-center text-small text-content-secondary font-normal"
+                >
+                  {#if !task.chain && chosen?.icon}
+                    <AgentFace
+                      agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                      size={30}
+                    />
+                  {/if}
+                  {#if task.chain}{summary(chains[i])}{:else}
+                    {chosen && target && overrides[i]
+                      ? chosen.label.split(' · ')[0] + ' · ' + target.label
+                      : (chosen?.label ?? batch.provider)} · {target && !target.preferred
+                      ? 'Provider defaults'
+                      : modes.find((m) => m.value === stageModes[i])?.label} · {workspace}{gates[
+                      i
+                    ] === 'pause'
+                      ? ' · Pause for me'
+                      : ''}{/if}
+                </span>
+              {/if}
             </summary>
             <textarea
               class="mt-2 w-full rounded-8 bg-surface-inset p-2"
@@ -322,6 +408,7 @@
         </div>
       {/if}
     {/if}
+    {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
     <div class="action-footer">
       <Button
         size="sm"
@@ -334,7 +421,7 @@
         Launch {count}
       </Button>
       <Button size="sm" variant="secondary" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {durable ? 'Dismiss' : 'Not now'}
       </Button>
     </div>
   </fieldset>

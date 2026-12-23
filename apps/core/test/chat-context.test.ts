@@ -24,7 +24,7 @@ after(() => useEmbedder(null));
 const { Memory, memory } = await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { toolThrough } = await import('./tool-notes.ts');
-const { chatPrompt, UNREACHABLE } = await import('../src/lib/server/ask.ts');
+const { chatPrompt } = await import('../src/lib/server/ask.ts');
 const { createChat, getChat, say, sendNow, stopAnswer, waiting } =
   await import('../src/lib/server/chats.ts');
 const { HELD_LINE } = await import('../src/lib/server/gate/index.ts');
@@ -74,6 +74,62 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     await db.query(`delete from guardrails where not builtin`);
     reply = () => ({ text: 'Fine.' });
     asked = [];
+  });
+
+  test('answering a restored question creates one separate Plan turn without replaying permissions', async () => {
+    const { saveQuestion, restoreQuestions } = await import('../src/lib/server/ai/recovery.ts');
+    const { permitAsks } = await import('../src/lib/server/ai/permits.ts');
+    const { currentTarget } = await import('../src/lib/server/chat-context.ts');
+    const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+    const { id } = await createChat({});
+    const line = crypto.randomUUID();
+    await db.query(
+      "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','Choose a colour')",
+      [line, id]
+    );
+    await saveQuestion(line, id, 'Claude', [
+      { id: 'hidden', question: 'Which shade of blue?', multiple: false, choices: [] }
+    ]);
+    await restoreQuestions();
+    const card = permitAsks().find((c) => c.chat === id && c.recovered)!;
+    assert.ok(card);
+    const submit = (body: object) =>
+      POST({
+        params: { id: card.id },
+        request: new Request('http://localhost/api/permits/' + card.id, {
+          method: 'POST',
+          body: JSON.stringify({
+            code: card.code,
+            chat: id,
+            allow: true,
+            selection: [['Sky blue']],
+            ...body
+          })
+        })
+      } as Parameters<typeof POST>[0]);
+    await assert.rejects(submit({ remember: true }), { status: 400 });
+    await assert.rejects(submit({ chat: 'another' }), { status: 409 });
+    await assert.rejects(submit({ selection: [[]] }), { status: 409 });
+    assert.equal(asked.length, 0);
+    let mode;
+    reply = () => {
+      mode = currentTarget()?.mode;
+      return { text: 'Sky blue selected.' };
+    };
+    assert.equal((await submit({})).status, 200);
+    await assert.rejects(submit({}), { status: 409 });
+    for (let i = 0; i < 400 && waiting(id).thinking; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    assert.equal(waiting(id).thinking, false);
+    assert.equal(asked.length, 1);
+    assert.equal(mode, 'plan');
+    assert.match(asked[0], /Which shade of blue/);
+    assert.match(asked[0], /Sky blue/);
+    assert.ok(!asked[0].includes(card.code));
+    const lines = (await getChat(id))!.messages.filter((m) => m.role === 'you');
+    assert.equal(lines.length, 2);
+    assert.doesNotMatch(lines[1].text, /Which shade/);
+    assert.match(lines[1].text, /Sky blue/);
   });
 
   test('only the managed trigger is marked and outgoing receipts never enter the next model prompt', async () => {
@@ -364,11 +420,17 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     const res = await post(id, { text: 'What is on Saturday?' });
 
     assert.equal(res.status, 200);
-    const failed = ((await res.json()) as { reply: { text: string; failed: boolean } }).reply;
-    assert.deepEqual([failed.text, failed.failed], [UNREACHABLE, true]);
+    const failed = (
+      (await res.json()) as {
+        reply: { text: string; failed: boolean; trail: { claudeStop: string } };
+      }
+    ).reply;
+    assert.equal(failed.failed, true);
+    assert.equal(failed.trail.claudeStop, 'claude-stopped');
+    assert.match(failed.text, /Claude stopped before finishing/);
     reply = () => ({ text: 'The market at 9.' });
     await say(id, 'And Sunday?');
-    assert.ok(!asked[1].includes(UNREACHABLE), 'the failed line is not conversation');
+    assert.ok(!asked[1].includes(failed.text), 'the failed line is not conversation');
     assert.match(asked[1], /They said: What is on Saturday\?/);
   });
 

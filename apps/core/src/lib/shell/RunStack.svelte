@@ -1,4 +1,6 @@
 <script lang="ts">
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { goto } from '$app/navigation';
   import { agentsLink } from '#lib/chats/team.ts';
   import { elapsed } from '#lib/chats/activity.ts';
@@ -24,6 +26,8 @@
   const stages = $derived(layers(run, badge));
   const duration = $derived(elapsed((run.finished ?? now) - run.started));
   const agent = $derived(stages[run.idx].agent);
+  const icon = $derived(stages[run.idx]?.icon);
+  const spec = $derived(stages[run.idx]?.spec);
 </script>
 
 <div
@@ -39,6 +43,10 @@
     title={[title, agent, badge.label, duration].join(' · ')}
   >
     <span class="flex items-center gap-1.5">
+      {#if spec}<WorkerIdentity {spec} iconOnly size={22} />{:else if icon}<AgentFace
+          agent={{ id: run.id, name: agent, icon }}
+          size={22}
+        />{/if}
       <span class="flex-1 truncate text-small font-medium">{title}</span>
       <span class="truncate max-w-[65%] font-medium {badge.tone}">
         <span aria-hidden="true">{badge.mark}</span>
@@ -47,14 +55,18 @@
           </span>{agent}{:else}{badge.label}{/if}
       </span>
     </span>
-    <span class="flex items-center gap-1">
-      {#each stages.length === 1 && badge.label === 'Running' ? [] : stages as stage}
-        <span title={stage.title} class="min-w-0 flex items-center gap-0.5 {stage.tone}">
-          <span class="sr-only">{stage.title}</span>
-          <span aria-hidden="true">{stage.mark}</span>
-          <span aria-hidden="true" class="truncate">{stage.agent}</span>
-        </span>
-      {/each}
+    <span class="flex items-center gap-1" class:ms-7={!!spec || !!icon}>
+      {#if spec && stages.length === 1}<span class="truncate text-content-secondary">
+          {[spec.model, spec.reasoning, spec.mode].filter(Boolean).join(' · ')}
+        </span>{:else}
+        {#each stages.length === 1 && badge.label === 'Running' ? [] : stages as stage}
+          <span title={stage.title} class="min-w-0 flex items-center gap-0.5 {stage.tone}">
+            <span class="sr-only">{stage.title}</span>
+            <span aria-hidden="true">{stage.mark}</span>
+            <span aria-hidden="true" class="truncate">{stage.agent}</span>
+          </span>
+        {/each}
+      {/if}
       <span class="ms-auto shrink-0 tabular-nums text-content-secondary">{duration}</span>
     </span>
   </a>

@@ -35,6 +35,7 @@ type Slot = {
   stop: AbortController;
   timer: ReturnType<typeof setTimeout>;
   parked?: Parked;
+  child?: ReturnType<DriverHost['start']>;
   release?: () => void;
 };
 let idle: Slot | undefined;
@@ -129,7 +130,7 @@ export function warmClaude(
             model: selection.model,
             effort: selection.effort,
             pathToClaudeCodeExecutable: executable,
-            spawnClaudeCodeProcess: ({ args }) => start(args),
+            spawnClaudeCodeProcess: ({ args }) => (slot.child = start(args)),
             persistSession: false,
             settingSources: [],
             strictMcpConfig: true,
@@ -234,6 +235,7 @@ export async function claimClaude(
     record('claude.warm', { phase: 'claimed', ms: Math.round(performance.now() - started) });
     return {
       stream,
+      child: slot.child,
       send: gate.resolve,
       close,
       detach: () => host.signal.removeEventListener('abort', close)

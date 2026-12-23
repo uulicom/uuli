@@ -30,6 +30,8 @@ import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driv
 import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp, nativeCodexArgs, trustedCodexArgs } from './codex-app.ts';
+import { accountIssue, claudeEventIssue, claudeIssue } from './provider-issue.ts';
+import { isClaudeStop, type ClaudeStop } from '../../chats/claude-recovery.ts';
 import { claudeSdk } from './claude-sdk.ts';
 import { GrokSignInRequired, grokTurn, refreshGrokPlanUsage } from './grok.ts';
 import {
@@ -271,14 +273,7 @@ interface Asked extends CallOptions {
 const interactiveChat = (req: Asked) => req.purpose === 'chat' && !!req.permit;
 
 type AiFailure =
-  | LocalStop
-  | 'permission_denied'
-  | 'canceled'
-  | 'failed'
-  | 'timeout'
-  | 'unreadable'
-  | 'sign-in'
-  | 'limit';
+  LocalStop | ClaudeStop | 'permission_denied' | 'canceled' | 'failed' | 'timeout' | 'unreadable';
 export type AiResult<T> =
   | {
       ok: true;
@@ -398,6 +393,15 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     throw new Error("A request's picture was sealed by a different gate");
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const capabilities = providers[req.agent.cli];
+  const claudeChat = req.agent.cli === 'claude' && gate.exit === 'chat' && !!req.permit;
+  if (claudeChat && !sameProfile(access?.agent, req.agent)) {
+    if (req.live) closeTurn(req.live);
+    return { ok: false, why: 'claude-profile', ledgerId: null };
+  }
+  if (claudeChat && req.effort && !claudeEffort(req.effort)) {
+    if (req.live) closeTurn(req.live);
+    return { ok: false, why: 'claude-effort', ledgerId: null };
+  }
   if (
     (!capabilities.isLocal && (access?.privateMode || typeof access?.aiReadsText !== 'boolean')) ||
     (req.schema && !capabilities.supportsStructuredOutput) ||
@@ -442,7 +446,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const driver = inlineDriver(asked.agent);
     if (!driver || !sameProfile(access?.agent, asked.agent)) {
       if (req.live) closeTurn(req.live);
-      return { ok: false, why: 'failed', ledgerId: null };
+      return { ok: false, why: claudeChat ? 'claude-token' : 'failed', ledgerId: null };
     }
     // Restricted or synthetic requests still use the driver, without granting connectors.
     asked.preview =
@@ -461,7 +465,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
         : asked.live.mode !== 'auto'))
   ) {
     closeTurn(asked.live);
-    return { ok: false, why: 'failed', ledgerId: null };
+    return { ok: false, why: claudeChat ? 'claude-session' : 'failed', ledgerId: null };
   }
   const asksTools = asked.tools ?? false;
   const model = asked.model ?? asked.agent.model;
@@ -675,6 +679,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   // The turn's token answers only while this call runs.
   const r = await recorded({ ...start, gate }, async () => {
     const latest = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
+    if (claudeChat && !sameProfile(latest?.agent, asked.agent))
+      return { ok: false as const, why: 'claude-profile' as const, tokens: null };
     if (
       asked.signal?.aborted ||
       (!capabilities.isLocal &&
@@ -1783,6 +1789,7 @@ async function send<T>(
                       }
                     : {})
                 },
+                decisionScope: permit?.chat ?? permit?.scope,
                 ownSetup: !tools && own.length === 0,
                 input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
                 cwd,
@@ -1812,7 +1819,10 @@ async function send<T>(
             ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
             : (result as { result?: unknown } | null)?.result;
       const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
-      const issue = !answer.ok && !out.timedOut ? providerIssue(out, events, result) : undefined;
+      const issue =
+        !answer.ok && !out.timedOut
+          ? providerIssue(out, events, result, req.agent.cli === 'claude')
+          : undefined;
       const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
       if (sent.ok) completed = sent.value;
       return {
@@ -2036,6 +2046,12 @@ async function send<T>(
     if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };
     // Keep paths, prompts and provider output out of the Dev log.
     providerFailure(req.agent.cli, 'startup');
+    if (req.agent.cli === 'claude' && interactiveChat(req))
+      return {
+        ok: false,
+        why: claudeIssue(e instanceof Error ? e.message : '') ?? 'claude-startup',
+        tokens: null
+      };
     return { ok: false, why: 'failed', tokens: null };
   } finally {
     // Every card the call still shows counts as no, and its token answers nothing more.
@@ -2113,11 +2129,18 @@ export function claudeTurn(prompt: string, pictures: { path: string }[]): string
 function providerIssue(
   out: CliOut,
   events: Record<string, unknown>[],
-  result: Record<string, unknown> | null | undefined
+  result: Record<string, unknown> | null | undefined,
+  claude = false
 ) {
   const errors = [out.stderr];
   if (!events.length && !result && out.code !== 0) errors.push(out.stdout);
   for (const event of events.length ? events : result ? [result] : []) {
+    if (claude) {
+      if (event.type === 'error' && typeof event.error === 'string' && isClaudeStop(event.error))
+        return event.error;
+      const issue = claudeEventIssue(event);
+      if (issue) return issue;
+    }
     const nested =
       event.result && typeof event.result === 'object'
         ? (event.result as { status?: unknown; error?: unknown; response?: unknown })
@@ -2145,19 +2168,8 @@ function providerIssue(
       if (typeof field === 'string') errors.push(field);
   }
   const message = errors.join(' ');
-  if (
-    /authentication[_ ](?:failed|error)|refresh[_ ]token[_ ](?:expired|revoked|reused)|refresh token (?:has |was |is )?(?:expired|revoked|(?:already )?(?:been )?(?:used|reused))|please (?:log|sign) in again|invalid_grant|unexpected status 401\b|not (?:logged|signed) in|please (?:run )?(?:\/login|agy login)|login required|unauthenticated|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
-      message
-    )
-  )
-    return 'sign-in';
-  if (
-    /rate[_ -]limit|usage[_ -]limit|unexpected status 429\b|quota[_ -]exceeded|resource[_ ]exhausted|api error:\s*429\b/i.test(
-      message
-    )
-  )
-    return 'limit';
-  return undefined;
+  if (claude) return claudeIssue(message);
+  return accountIssue(message);
 }
 
 function providerFailure(

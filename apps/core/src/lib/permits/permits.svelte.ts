@@ -1,6 +1,7 @@
 // The tools waiting for the user's yes, heard from `/api/permits` while the dashboard is open. A
 // chat shows its own in the chat; the rest show over whatever screen is open (`PermitLayer`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
+import { toast } from '#lib/ui/toast.svelte.ts';
 import { send } from '#lib/api.ts';
 import type { PermitAsk } from './types.ts';
 
@@ -58,15 +59,27 @@ export async function answer(
     | 'always'
     | import('../chats/pull-status.ts').PullStep
 ): Promise<void> {
-  await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
-    allow,
-    code: ask.code,
-    launchScope,
-    launchIndex,
-    selection,
-    ...(remember ? { remember } : {})
-  });
+  const result = await send<{ outcome?: string }>(
+    `/api/permits/${encodeURIComponent(ask.id)}`,
+    'POST',
+    {
+      allow,
+      code: ask.code,
+      ...(ask.recovered && { chat: ask.chat }),
+      launchScope,
+      launchIndex,
+      selection,
+      ...(remember ? { remember } : {})
+    }
+  );
+  if (result?.outcome === 'partial') toast('Some workers could not start. Check Team activity.');
+  if (result?.outcome === 'failed') toast('No workers started. Review the handoff and try again.');
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
+  if (ask.recovered && allow && ask.chat) {
+    const { chats } = await import('#lib/chats/store.svelte.ts');
+    const { refresh } = await import('#lib/chats/thread.ts');
+    void refresh(chats, ask.chat);
+  }
   if (typeof window !== 'undefined')
     window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }

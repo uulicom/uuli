@@ -49,6 +49,7 @@ export type Ticket = {
   cli: string;
   agent?: string;
   specialist?: string;
+  spec?: import('../permits/types.ts').WorkerSpec;
   model?: string;
   effort?: string;
   status: string;
@@ -71,7 +72,9 @@ export type Details = {
   linked: boolean;
   availableChild?: string;
   previews: { name: string; url: string }[];
-  stages: import('@uuli/contract').StageDefinition[];
+  stages: (import('@uuli/contract').StageDefinition & {
+    spec?: import('../permits/types.ts').WorkerSpec;
+  })[];
   folder?: string;
   version: number;
   receipt?: HandoffReceipt;
@@ -85,6 +88,7 @@ export type Details = {
     summary?: string;
     files?: number;
     specialist?: string;
+    spec?: import('../permits/types.ts').WorkerSpec;
     agent: string;
     attempt: number;
     tokens: number;

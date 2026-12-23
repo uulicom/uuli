@@ -1714,7 +1714,8 @@
             {#each activity.get(entry.group) ?? [] as { chat, run } (run ? 'run:' + run.id : chat.id)}
               {@const child = run?.child ? workers.get(run.child) : undefined}
               {@const id = run?.child ?? chat.id}
-              {@const question = permits.asks.find((a) => a.chat === id)?.questions?.[0]?.question}
+              {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
+                ?.questions?.[0]?.question}
               {@const path =
                 tree.find((e) => e.f.id === (run?.folder ?? chat.folder_id))?.path ??
                 'Outside folders'}

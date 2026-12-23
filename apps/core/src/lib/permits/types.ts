@@ -2,12 +2,6 @@
 // (`lib/server/ai/permits.ts`) and the page shows it (`PermitCard.svelte`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 
-/** A pending card's deadline is this far from its original place in the chat. */
-export const PERMIT_WAIT_MS = 5 * 60_000;
-export const NATIVE_WAIT_MS = 45 * 60_000;
-export const permitWait = (local?: PermitAsk['local']) =>
-  local?.nativeCommand || local?.nativeWork ? NATIVE_WAIT_MS : PERMIT_WAIT_MS;
-
 /** One field of what the tool would be sent, its value as text. */
 export interface PermitField {
   name: string;
@@ -36,6 +30,13 @@ export interface ChatSelection {
   commands: boolean;
   autoSave: boolean;
 }
+export type WorkerSpec = {
+  provider: import('@uuli/contract').AgentCli;
+  model?: string;
+  reasoning?: string;
+  mode: import('../chats/models.ts').ChatMode;
+};
+
 export interface ChatBatch {
   folder?: string;
   specialists?: {
@@ -43,6 +44,8 @@ export interface ChatBatch {
     label: string;
     instructions: string;
     profile?: boolean;
+    icon?: string;
+    spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
@@ -53,8 +56,9 @@ export interface ChatBatch {
     preview?: boolean;
     sourceTask?: string;
     sharedBranch?: string;
-    chain?: import('../server/workflows/chain-schema.ts').Proposed[];
+    chain?: import('../server/workflows/chain-schema.ts').ResolvedStage[];
     agentId?: string;
+    mode?: import('../chats/models.ts').ChatMode;
     goal?: string;
     gate?: 'pause' | 'auto';
   }[];
@@ -74,6 +78,8 @@ export interface ProviderQuestion {
 
 export interface PermitAsk {
   questions?: ProviderQuestion[];
+  /** Display only. A reply needs a new turn in the original chat. */
+  recovered?: true;
   id: string;
   /** Sent back with the answer, so only a page that was shown the card can answer it. */
   code: string;
@@ -132,7 +138,6 @@ export interface PermitAsk {
   chats?: ChatBatch;
   launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
-  /** When the card stops waiting and counts as no, in ms since 1970. */
-  until: number;
-  renewable?: boolean;
+  /** Original position in the chat, in milliseconds since 1970. */
+  created: number;
 }

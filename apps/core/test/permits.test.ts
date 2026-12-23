@@ -1,6 +1,6 @@
 // Your AI's tools ask you first (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md): a card
 // on the first call to each tool in a chat, Allow keeps that tool allowed for the chat, Not now and
-// no answer refuse, and Uuli's asking server answers only to the token of a call still running.
+// cancellation refuse, and Uuli's asking server answers only to the token of a call still running.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, mock, test } from 'node:test';
@@ -24,7 +24,6 @@ const {
   NOT_ALLOWED,
   NO_ANSWER,
   NOT_THEIRS,
-  PERMIT_WAIT_MS,
   answerPermit,
   closePermitCall,
   decide,
@@ -73,7 +72,7 @@ test('the first call to a tool shows a card with the server, the tool and exactl
     { name: 'subject', value: INPUT.subject },
     { name: 'body', value: INPUT.body }
   ]);
-  assert.ok(card.until > Date.now() + PERMIT_WAIT_MS - 5_000);
+  assert.ok(card.created > Date.now() - 5_000);
   assert.equal(answerPermit(card.id, card.code, true), true);
   assert.deepEqual(await decision, { behavior: 'allow', updatedInput: INPUT });
   assert.equal(permitAsks().length, 0, 'the card is gone once answered');
@@ -218,7 +217,7 @@ test('Not now refuses that call and remembers nothing: the next call asks again'
   assert.equal((await again).behavior, 'deny');
 });
 
-test('review an expired developer connector call once without repeating or authorizing it', async () => {
+test('a developer connector stays pending overnight without repeating or authorizing it', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   const c = call();
   c.once = true;
@@ -231,29 +230,32 @@ test('review an expired developer connector call once without repeating or autho
   });
   const card = await nextCard(0);
   const original = card.code;
-  mock.timers.tick(PERMIT_WAIT_MS);
-  assert.equal(card.renewable, true);
-  assert.equal(answerPermit(card.id, original, true), false);
-  assert.equal(answerPermit(card.id, card.code, true), false);
-  assert.equal(await permits.rememberPermit(card.id, card.code), false);
-  const paused = card.code;
-  assert.ok(permits.renewPermit(card.id, paused));
-  assert.equal(permits.renewPermit(card.id, paused), false);
-  assert.equal(answerPermit(card.id, paused, true), false);
+  mock.timers.tick(86_400_000);
+  assert.equal(card.code, original);
+  assert.equal(answerPermit(card.id, 'wrong', true), false);
   assert.equal(permitAsks().length, 1);
   assert.ok(answerPermit(card.id, card.code, true));
   assert.deepEqual(await d, { behavior: 'allow', updatedInput: INPUT });
 });
 
-test('no answer within the wait counts as no', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
+test('a question waits across days and accepts exactly one reply', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   const c = call();
-  const d = decide(c, SEND, INPUT);
-  await nextCard(0);
-  mock.timers.tick(PERMIT_WAIT_MS - 1);
-  assert.equal(permitAsks().length, 1, 'still waiting just before the time');
-  mock.timers.tick(1);
-  assert.deepEqual(await d, { behavior: 'deny', message: NO_ANSWER });
+  c.once = true;
+  c.cancelQuestion = () => assert.fail('should not cancel a pending question');
+  const reply = permits.askQuestions(
+    c,
+    'Codex',
+    [{ id: 'q', question: 'Which branch?', choices: [], multiple: false }],
+    new AbortController().signal
+  );
+  const card = await nextCard(0);
+  mock.timers.tick(7 * 86_400_000);
+  assert.equal(permitAsks()[0], card);
+  const answer = () => answerPermit(card.id, card.code, true, undefined, undefined, [['main']]);
+  assert.equal(answer(), true);
+  assert.equal(answer(), false);
+  assert.deepEqual(await reply, [['main']]);
   assert.equal(permitAsks().length, 0);
 });
 

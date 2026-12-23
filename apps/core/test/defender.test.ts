@@ -1,4 +1,4 @@
-// Defender looks for broad browser extensions in the same four Chromium browsers whose history
+// Defender looks for broad browser extensions in the same Chromium browsers whose history
 // Uuli reads, taken from that one list, under the names it showed before. Nothing here reads the
 // real home folder.
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { useThrowawayHome } from './home.ts';
 import { extensionFinding, extensionRoots } from '../src/lib/server/defender.ts';
 
-test("Defender checks each Chromium browser's extensions under the same four names and folders", () => {
+test("Defender checks each Chromium browser's extensions in its own folder", () => {
   if (os === 'linux') {
     assert.deepEqual(extensionRoots('/home/ana'), [
       { browser: 'Microsoft Edge', base: '/home/ana/.config/microsoft-edge' },
@@ -26,6 +26,10 @@ test("Defender checks each Chromium browser's extensions under the same four nam
       browser: 'Brave',
       base: '/Users/ana/Library/Application Support/BraveSoftware/Brave-Browser'
     },
+    { browser: 'Vivaldi', base: '/Users/ana/Library/Application Support/Vivaldi' },
+    { browser: 'Dia', base: '/Users/ana/Library/Application Support/Dia/User Data' },
+    { browser: 'Comet', base: '/Users/ana/Library/Application Support/Comet' },
+    { browser: 'Atlas', base: '/Users/ana/Library/Application Support/com.openai.atlas' },
     { browser: 'Arc', base: '/Users/ana/Library/Application Support/Arc/User Data' }
   ]);
 });

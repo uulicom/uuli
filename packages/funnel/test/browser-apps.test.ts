@@ -11,7 +11,7 @@ import { browserScanner } from '../src/scanners/browser.ts';
 import { ctxFor, sqlite, tempHome } from './helpers.ts';
 
 test('every browser whose history Uuli reads is a browser by its bundle id', () => {
-  assert.equal(BROWSERS.length, 5);
+  assert.equal(new Set(BROWSERS.map((b) => b.id)).size, BROWSERS.length);
   for (const b of BROWSERS) assert.equal(isBrowserBundle(b.bundle), true, b.id);
 });
 
@@ -302,3 +302,70 @@ test('a history whose newest visits could not be copied is named as missed once,
   assert.deepEqual(missed, [{ part: `${chrome?.label} (Default)`, why: 'unreadable' }]);
   assert.equal(items.find((i) => i.kind === 'browser')?.facts?.minutes30d, 1);
 });
+
+test('AI pages retain the service, title and clean address behind Searches and pages', async () => {
+  const home = newHome();
+  const pages = [
+    ['chatgpt.com/c/tide', 'ChatGPT'],
+    ['chat.openai.com/c/clay', 'ChatGPT'],
+    ['claude.ai/chat/tiles', 'Claude'],
+    ['gemini.google.com/app/kiln', 'Gemini'],
+    ['www.perplexity.ai/search?q=ceramics', 'Perplexity'],
+    ['grok.com/c/glaze', 'Grok'],
+    ['grok.com/c/clay', 'Grok']
+  ];
+  chromiumHistory(
+    home,
+    'chrome',
+    pages.map(([path]) => ({
+      url: 'https://' + path + (path.includes('?') ? '&' : '?') + 'utm_source=canary#canary',
+      title: 'Stoneware schedule',
+      at: daysAgo(1)
+    }))
+  );
+  const off = await scan(home);
+  assert.ok(!off.items.some((i) => i.kind === 'page'));
+  const on = await scan(home, { searches: true });
+  for (const [path, service] of pages) {
+    const item = on.items.find((i) => i.facts?.url === 'https://' + path);
+    assert.equal(item?.body, `Stoneware schedule (${service})`);
+    assert.equal(item?.facts?.platform, service.toLowerCase());
+  }
+});
+
+test(
+  'the Mac reads each new Chromium and Gecko profile exactly once',
+  { skip: !BROWSERS.some((b) => b.safari) },
+  async () => {
+    const home = newHome();
+    for (const id of ['vivaldi', 'dia', 'comet', 'atlas'])
+      chromiumHistory(
+        home,
+        id,
+        [{ url: 'https://chatgpt.com/c/' + id, title: 'Kiln ' + id, at: daysAgo(1) }],
+        'Profile 2'
+      );
+    for (const b of BROWSERS.filter((b) => b.firefox)) {
+      const dir = join(home, b.firefox!, '1234abcd.default');
+      mkdirSync(dir, { recursive: true });
+      sqlite(
+        join(dir, 'places.sqlite'),
+        `
+      create table moz_places (id integer primary key,url text,title text);
+      create table moz_historyvisits (id integer primary key,from_visit integer,place_id integer,visit_date integer,visit_type integer,is_local integer);
+      insert into moz_places values (1,'https://claude.ai/chat/${b.id}','Kiln ${b.id}');
+      insert into moz_historyvisits values (1,0,1,${daysAgo(1).getTime() * 1000},1,1);`
+      );
+    }
+    const { items, missed } = await scan(home, { searches: true });
+    assert.deepEqual(missed, []);
+    assert.deepEqual(
+      items
+        .filter((i) => i.kind === 'browser')
+        .map((i) => i.key)
+        .sort(),
+      ['atlas', 'comet', 'dia', 'firefox', 'vivaldi', 'zen']
+    );
+    assert.equal(items.filter((i) => i.kind === 'page').length, 6);
+  }
+);

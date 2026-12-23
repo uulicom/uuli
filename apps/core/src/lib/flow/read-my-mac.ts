@@ -4,6 +4,7 @@ import type { AccessChoice, AgentCli, SourceKind } from '@uuli/contract';
 import type { FeatureId } from '@uuli/platform';
 import type { SourcesAnswer } from '#lib/api.ts';
 import type { Words } from '#lib/platform.ts';
+import { AI_NAME } from '#lib/settings/words.ts';
 import { nextDeep } from '#lib/switches.ts';
 import { pickedAgent, preselectAgent } from './agent-pick.ts';
 
@@ -76,6 +77,8 @@ export function quickChoice({
 }): AccessChoice {
   const saved = data.saved;
   const full = mode === 'connected';
+  const fresh = full && !saved?.sources && !saved?.privateMode;
+  const folders = saved?.folders ?? data.folders.filter((f) => !f.redirected).map((f) => f.path);
   // A switch saved before any choice of what to read (Full Disk Access, an AI pick) leaves a saved
   // choice with no sources or folders: the defaults still stand for those.
   const sources: Partial<Record<SourceKind, boolean>> = {};
@@ -83,32 +86,38 @@ export function quickChoice({
     sources[s.kind] =
       can(s.kind) && (saved?.sources ? !!saved.sources[s.kind] : ON_BY_DEFAULT.includes(s.kind));
   const said = (key: 'messages' | 'calendar') =>
-    can(key) && (answer ? answer.yes : !!saved?.deep?.[key]);
+    can(key) && (answer ? answer.yes : (saved?.deep?.[key] ?? fresh));
   const deep = nextDeep(saved?.deep, {
     messages: said('messages'),
     calendar: said('calendar'),
     fullDisk,
-    documents: saved?.deep?.documents ?? false,
-    searches: can('browser') && !!saved?.deep?.searches,
-    aiPrompts: can('agents') && !!saved?.deep?.aiPrompts,
-    mail: can('mail') && !!saved?.deep?.mail
+    documents:
+      can('files') && (saved?.deep?.documents ?? (fresh && !!sources.files && folders.length > 0)),
+    searches: can('browser') && (saved?.deep?.searches ?? (fresh && !!sources.browser)),
+    aiPrompts: can('agents') && (saved?.deep?.aiPrompts ?? (fresh && !!sources.agents)),
+    aiTurns: saved?.deep?.aiTurns ?? fresh,
+    mail: can('mail') && (saved?.deep?.mail ?? fresh)
   });
   const key = agentKey ?? preselectAgent({ saved, resume: null, agents: data.agents });
   const privateMode = mode === 'private' || saved?.privateMode === true;
   const agent = privateMode ? undefined : pickedAgent(key, saved?.agent);
+  const text = full && !!agent && (saved?.aiReadsText ?? fresh);
+  const reads = text && (saved?.liveReads ?? fresh);
   return {
     sources: { ...sources, messages: deep.messages, calendar: deep.calendar, mail: deep.mail },
     photos: saved?.photos === true,
-    folders: saved?.folders ?? data.folders.filter((f) => !f.redirected).map((f) => f.path),
+    folders,
     agent,
     ...(privateMode ? { privateMode: true } : {}),
     deep,
-    agentTools: !!agent && !!saved?.agentTools,
-    aiReadsText: mode ? full && !!agent : saved?.aiReadsText,
+    agentTools: mode ? text && (saved?.agentTools ?? fresh) : !!agent && !!saved?.agentTools,
+    aiReadsText: mode ? text : saved?.aiReadsText,
     aiSaves: mode ? false : saved?.aiSaves,
-    liveReads: mode ? full && !!agent : saved?.liveReads,
-    liveWrites: mode ? false : saved?.liveWrites,
-    liveCalendar: mode ? false : saved?.liveCalendar,
+    liveReads: mode ? reads : saved?.liveReads,
+    liveWrites: mode ? reads && can('files') && (saved?.liveWrites ?? fresh) : saved?.liveWrites,
+    liveCalendar: mode
+      ? text && deep.calendar && (saved?.liveCalendar ?? fresh)
+      : saved?.liveCalendar,
     // "Let Uuli install tools when you say yes" starts off; an older setup keeps only a yes it gave
     // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
     liveInstalls: saved?.liveInstalls === true
@@ -270,7 +279,7 @@ export function withConnected(
     aiReadsText: picks.text,
     liveReads: picks.text && picks.files,
     liveWrites: picks.text && picks.files && choice.liveWrites === true,
-    liveCalendar: false,
+    liveCalendar: picks.text && choice.deep?.calendar === true && choice.liveCalendar === true,
     aiSaves: false,
     agentTools: picks.text && choice.agentTools === true,
     connectedChosen: now.toISOString()
@@ -313,20 +322,58 @@ export function firstChoice(
 ) {
   const choice = quickChoice({
     ...input,
-    answer: input.data.saved?.sources ? null : { yes: input.can('imessage') },
+    answer:
+      input.data.saved?.sources || input.mode === 'connected'
+        ? null
+        : { yes: input.can('imessage') },
     fullDisk: false
   });
-  const alerts =
-    input.os === 'win32' &&
-    input.mode === 'connected' &&
-    !input.data.saved?.sources &&
-    input.can('messages');
-  const proposed = alerts ? withRead(choice, 'messages', true) : choice;
   return {
-    ...proposed,
-    deep: nextDeep(proposed.deep, { aiTurns: false, mailAttachments: false }),
+    ...choice,
+    deep: nextDeep(choice.deep, { mailAttachments: false }),
     liveInstalls: false
   };
+}
+
+// The short footer describes this setup. The expandable disclosure below it
+// spells out the individual kinds of data and what the selected AI receives.
+export function setupFooter(
+  choice: AccessChoice,
+  picks: ConnectedPicks | undefined,
+  system: Words['system']
+) {
+  const ai = choice.agent ? AI_NAME[choice.agent.cli] : '';
+  if (!choice.agent || !picks?.text) return setupDisclosure(choice, picks, ai, system);
+  const s = choice.sources;
+  const list = (items: string[], conjunction = 'and') =>
+    new Intl.ListFormat('en-US', {
+      type: conjunction === 'and' ? 'conjunction' : 'disjunction'
+    }).format(items);
+  const sources = [
+    s.apps && 'apps',
+    s.files && (choice.deep?.documents ? 'documents' : 'file details'),
+    s.browser && (choice.deep?.searches ? 'browser history' : 'browser details'),
+    s.messages && (system === 'Windows' ? 'chat app alerts' : 'messages'),
+    s.mail && 'mail',
+    s.calendar && 'calendar',
+    s.agents && (choice.deep?.aiPrompts ? 'AI chats' : 'AI session details')
+  ].filter((item): item is string => !!item);
+  if (!sources.length) return setupDisclosure(choice, picks, ai, system);
+  const share = ['the relevant context'];
+  if (picks.names) share.push('names');
+  if (picks.files) share.push('files');
+  const actions = [];
+  if (picks.files && choice.liveWrites) actions.push('edits files');
+  if (choice.deep?.calendar && choice.liveCalendar) actions.push('updates your calendar');
+  if (choice.agentTools) actions.push('uses connected tools');
+  const sort = picks.sort && (s.messages || s.mail);
+  const device = system === 'macOS' ? 'Mac' : 'Computer';
+  return (
+    `Everything stays on your ${device}, and nothing goes to Uuli. ` +
+    `To answer your questions and keep your tasks current, Uuli indexes your ${list(sources)} locally. ` +
+    `When you ask for help${sort ? ' or sort new messages' : ''}, ${ai} only receives ${list(share)} needed for that request` +
+    (actions.length ? `, and only ${list(actions, 'or')} with your approval.` : '.')
+  );
 }
 
 export function setupDisclosure(
@@ -339,7 +386,7 @@ export function setupDisclosure(
   const words = READ_WORDS.filter(([kind]) => s[kind]).map(([kind, word]) => {
     if (kind === 'files') return choice.deep?.documents ? 'document text' : 'file details';
     if (kind === 'browser')
-      return choice.deep?.searches ? 'browsing history and searches' : 'browser details';
+      return choice.deep?.searches ? 'browser page titles, URLs and searches' : 'browser details';
     if (kind === 'mail')
       return choice.deep?.mailAttachments ? 'Apple Mail and attachment text' : 'Apple Mail';
     if (kind === 'messages') return system === 'Windows' ? 'chat app alerts' : 'Messages';
@@ -366,6 +413,11 @@ export function setupDisclosure(
   const share = ['relevant passages, including other people’s words'];
   if (picks.names) share.push('names');
   if (picks.files) share.push('files you ask for');
+  const tools = [
+    ...(picks.files && choice.liveWrites ? ['edit files'] : []),
+    ...(choice.deep?.calendar && choice.liveCalendar ? ['change calendar events'] : []),
+    ...(choice.agentTools ? ['use connected tools'] : [])
+  ];
   return (
     reads +
     ' ' +
@@ -377,7 +429,8 @@ export function setupDisclosure(
       ? system === 'Windows'
         ? ' It also reads new chat alerts to sort them.'
         : ' It also reads new messages to sort them.'
-      : '')
+      : '') +
+    (tools.length ? ' With your approval, it can ' + listed(tools) + '.' : '')
   );
 }
 

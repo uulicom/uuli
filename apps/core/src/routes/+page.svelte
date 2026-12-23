@@ -26,6 +26,7 @@
     firstChoice,
     quickChoice,
     setupDisclosure,
+    setupFooter,
     canStart,
     connectedPicks,
     withConnected,
@@ -292,7 +293,11 @@
           fullDisk: false
         });
       picks = pending.agent
-        ? connectedPicks(pending, false, mode === 'connected' && pending.aiReadsText === true)
+        ? connectedPicks(
+            pending,
+            mode === 'connected' && pending.aiReadsText === true,
+            mode === 'connected' && pending.aiReadsText === true
+          )
         : undefined;
     } catch {
       if (current === revision) error = 'Couldn’t load your sources. Please try again.';
@@ -684,13 +689,18 @@
                 class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
               >
                 <p class="text-small text-content-secondary text-pretty">
-                  {setupDisclosure(
-                    choice,
-                    picks,
-                    choice.agent ? AI_NAME[choice.agent.cli] : '',
-                    w.system
-                  )}
+                  {setupFooter(choice, picks, w.system)}
                 </p>
+                {#if choice.agent && picks?.text}
+                  <details class="text-small">
+                    <summary class="cursor-pointer text-accent-label">
+                      What data is included?
+                    </summary>
+                    <p class="mt-2 text-pretty">
+                      {setupDisclosure(choice, picks, AI_NAME[choice.agent.cli], w.system)}
+                    </p>
+                  </details>
+                {/if}
                 {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
                     class="text-small"
                   >

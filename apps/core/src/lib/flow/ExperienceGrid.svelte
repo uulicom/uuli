@@ -89,9 +89,14 @@
     </SetupInfo>
   </div>
   <div class="text-center">
-    {#if platform.os === 'win32' && selected.id === 'connected' && platform.can('messages')}
+    {#if selected.id === 'connected'}
       <p class="text-small text-content-secondary mb-2">
-        Includes saved chat notification previews. You can turn them off before the scan.
+        Includes document text, browser titles, URLs, searches and all your AI prompts.
+        {#if platform.os === 'win32' && platform.can('messages')}Also includes saved chat
+          notification previews.
+        {:else if platform.os === 'darwin'}Also includes Messages, Calendar and Mail with Mac
+          permission.{/if}
+        You can review sources and tools before the scan.
       </p>
     {/if}
     <Button size="lg" onclick={() => oncontinue(selected.id)}>

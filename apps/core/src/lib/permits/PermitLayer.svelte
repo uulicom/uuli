@@ -12,7 +12,9 @@
    */
   $effect(() => followPermits());
 
-  const here = $derived(permits.asks.filter((a) => !a.chat || a.chat !== permits.shownIn));
+  const here = $derived(
+    permits.asks.filter((a) => !a.recovered && (!a.chat || a.chat !== permits.shownIn))
+  );
 </script>
 
 {#if here.length}

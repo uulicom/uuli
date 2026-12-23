@@ -12,7 +12,7 @@
   import Button from '#lib/ui/Button.svelte';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { Refused, send } from '#lib/api.ts';
+  import { Refused } from '#lib/api.ts';
   import { answer } from './permits.svelte.ts';
   import { scope } from '../chats/permission-switches.ts';
   import type { PermitAsk } from './types.ts';
@@ -20,7 +20,7 @@
   /**
    * One of the user's own tools, waiting for their yes before it runs: the service, the tool and
    * exactly what it would be sent, as plain text. Allow lets that tool run for the rest of the chat
-   * (or this one request); Not now refuses this call only. No answer in time counts as no.
+   * (or this one request); Not now refuses this call only.
    * docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
    */
   let { ask, where = false }: { ask: PermitAsk; where?: boolean } = $props();
@@ -36,14 +36,6 @@
   let confirming = $state(false);
   let busy = $state(false);
   let whole = $state<Record<string, boolean>>({});
-  let now = $state(Date.now());
-
-  $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 15_000);
-    return () => clearInterval(t);
-  });
-
-  const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
   const allowWords = $derived(
     ask.local?.install
       ? 'Install'
@@ -95,20 +87,6 @@
   );
   let selected = $state(-1);
   const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
-  async function renew() {
-    if (busy) return;
-    busy = true;
-    try {
-      await send('/api/permits/' + encodeURIComponent(ask.id), 'POST', {
-        renew: true,
-        code: ask.code
-      });
-    } catch {
-      toast('Couldn’t reopen this request. Check the chat before trying again.');
-    } finally {
-      busy = false;
-    }
-  }
   async function reply(
     allow: boolean,
     remember: boolean | 'chat' = false,
@@ -145,22 +123,7 @@
   }
 </script>
 
-{#if ask.renewable}
-  <ActionCard
-    {busy}
-    icon="app"
-    label="Review expired"
-    title={ask.connection?.label ?? 'Connected tool'}
-  >
-    <p class="text-small">This action hasn’t run. You can review it again for {minutes} min.</p>
-    <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void renew()}>Review again</Button>
-      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Decline
-      </Button>
-    </div>
-  </ActionCard>
-{:else if ask.local?.credential}
+{#if ask.local?.credential}
   {@const prompt = ask.local.credential}
   <ActionCard
     {busy}
@@ -256,7 +219,7 @@
   <ActionCard
     {busy}
     icon="file"
-    label={minutes > 0 ? 'Linear upload · Expires in ' + minutes + ' min' : 'Permission expired'}
+    label="Linear upload"
     title={'Upload ' + file.marker + ' to Linear?'}
     meta={file.format + ' · ' + Math.ceil(file.bytes / 1024) + ' KB · For ' + file.issue}
   >
@@ -394,12 +357,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.nativeWork}
-  <ActionCard
-    {busy}
-    icon="terminal"
-    label={'Auto · Work session · Expires in ' + minutes + ' min'}
-    title={ask.local.title}
-  >
+  <ActionCard {busy} icon="terminal" label="Auto · Work session" title={ask.local.title}>
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
     <dl class="action-detail grid gap-2 text-small">
       {#each fields as field (field.name)}
@@ -481,15 +439,12 @@
         ? 'Uuli Undo does not cover this action.'
         : 'Undo only covers tracked project files.'}
     </p>
-    {#if ask.local.nativeCommand}
+    {#if ask.local.nativeCommand && ask.local.repeat}
       <p class="text-caption text-content-muted">
-        Waiting up to {minutes} more {minutes === 1 ? 'minute' : 'minutes'}.
-        {#if ask.local.repeat}
-          Session approval covers this exact command in this folder.
-          {#if ask.local.repeat.prefix}
-            Prefix approval covers <code>{ask.local.repeat.prefix}</code> alone or with any of these
-            arguments. <code class="wrap-anywhere">{ask.local.repeat.flags}</code>
-          {/if}
+        Session approval covers this exact command in this folder.
+        {#if ask.local.repeat.prefix}
+          Prefix approval covers <code>{ask.local.repeat.prefix}</code> alone or with any of these
+          arguments. <code class="wrap-anywhere">{ask.local.repeat.flags}</code>
         {/if}
       </p>
     {/if}
@@ -572,12 +527,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.pages}
-  <ActionCard
-    {busy}
-    icon="key"
-    label={minutes > 0 ? 'A web page · Expires in ' + minutes + ' min' : 'Permission expired'}
-    title={ask.local.title}
-  >
+  <ActionCard {busy} icon="key" label="A web page" title={ask.local.title}>
     <PageOptions
       {busy}
       choose={(answer) =>
@@ -588,7 +538,7 @@
   <ActionCard
     {busy}
     icon="key"
-    label={minutes > 0 ? 'Computer use · Expires in ' + minutes + ' min' : 'Permission expired'}
+    label="Computer use"
     title={ask.local.title}
     meta={ask.local.detail}
   >
@@ -611,13 +561,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.skills}
-  <ActionCard
-    {busy}
-    icon="key"
-    label={minutes > 0 ? 'Skills · Expires in ' + minutes + ' min' : 'Permission expired'}
-    title={ask.local.title}
-    meta={ask.local.detail}
-  >
+  <ActionCard {busy} icon="key" label="Skills" title={ask.local.title} meta={ask.local.detail}>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow this time</Button>
       <Button variant="secondary" size="sm" disabled={busy} onclick={() => void reply(true, true)}>
@@ -629,13 +573,7 @@
     </div>
   </ActionCard>
 {:else if copy}
-  <ActionCard
-    {busy}
-    icon="key"
-    label={minutes > 0 ? `Chat settings · Expires in ${minutes} min` : 'Permission expired'}
-    title={copy.title}
-    meta={copy.detail}
-  >
+  <ActionCard {busy} icon="key" label="Chat settings" title={copy.title} meta={copy.detail}>
     {#if setup?.setting !== 'connector-reconnect'}
       <p class="text-small text-content-muted">
         Applies to this profile’s chats. Turn off in Settings → Clients.
@@ -670,7 +608,6 @@
                     ? 'Permission for this chat'
                     : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
-    meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
     {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
     {#if ask.local}<p class="text-small text-content-muted">{ask.local.detail}</p>{/if}

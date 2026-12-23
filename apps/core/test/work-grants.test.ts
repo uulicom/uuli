@@ -167,7 +167,7 @@ test('a live worktree handoff owns its continuation even if the client also requ
   const fake = fakeCli(() => ({ text: 'Unexpected.' }));
   useCliRunner(fake.runner);
   offer(id, path, undefined, answerId);
-  const wait = waitForWork(id, 'start', path, new AbortController().signal, () => {}, 5_000);
+  const wait = waitForWork(id, 'start', path, new AbortController().signal, () => {});
   const requestId = workRequest(id, 'start', path);
   const result = await post({
     start: path,

@@ -44,6 +44,8 @@ export interface Step {
   native?: { command?: string; paths?: string[]; output?: string; exit?: number };
   /** The AI actually asked for this answer, even if the user later changes providers. */
   provider?: AgentCli;
+  /** The requested model, when the provider was given one. */
+  model?: string;
   kind:
     | 'read'
     | 'memory'
@@ -140,7 +142,12 @@ export interface PageVisit {
   outcome: 'fetched' | 'cached' | 'unavailable';
 }
 
-export type HandoffAgent = { id: string; name: string; icon: string };
+export type HandoffAgent = {
+  spec?: import('../permits/types.ts').WorkerSpec;
+  id: string;
+  name: string;
+  icon: string;
+};
 export type HandoffCardMeta = {
   direction: 'incoming' | 'outgoing';
   runId: string;
@@ -221,6 +228,7 @@ export interface Trail {
   attachments?: boolean;
   stopped?: boolean;
   signIn?: { cli: AgentCli; id?: string };
+  claudeStop?: import('./claude-recovery.ts').ClaudeStop;
   diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];
   steps: Step[];

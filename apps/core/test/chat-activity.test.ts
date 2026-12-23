@@ -117,7 +117,6 @@ test('read updates stay read across completion and reset for a new run', () => {
 test('file cards and pending approvals stay between the same updates across handoff and reload', async () => {
   const { withCards } = await import('../src/lib/chats/timeline.ts');
   const { threadLines } = await import('../src/lib/chats/thread.ts');
-  const { PERMIT_WAIT_MS } = await import('../src/lib/permits/types.ts');
   const at = (time: number) => new Date(time).toISOString();
   const first: Line = { id: 'q', role: 'you', text: 'Write a plan', created_at: at(100) };
   const more: Line = { id: 'more', role: 'you', text: 'Add a map', created_at: at(500) };
@@ -148,7 +147,7 @@ test('file cards and pending approvals stay between the same updates across hand
     server: 'test',
     tool: 'read',
     fields: [],
-    until: 400 + PERMIT_WAIT_MS
+    created: 400
   };
   const rows = threadLines([first, more], [before, after]);
   const ids = (entries: { id: string }[]) => entries.map((r) => r.id);

@@ -136,12 +136,11 @@ const cache = ((globalThis as { uuliFileSets?: Map<string, ChangeSet> }).uuliFil
 const watchers = ((
   globalThis as { uuliReviewWatchers?: WeakMap<ChangeSet, Set<() => void>> }
 ).uuliReviewWatchers ??= new WeakMap<ChangeSet, Set<() => void>>());
-export function awaitReview(set: ChangeSet, item: Item, signal: AbortSignal, ms: number) {
+export function awaitReview(set: ChangeSet, item: Item, signal: AbortSignal) {
   return new Promise<Item['state']>((resolve) => {
     const updates = watchers.get(set) ?? new Set<() => void>();
     watchers.set(set, updates);
     const end = () => {
-      clearTimeout(timer);
       signal.removeEventListener('abort', end);
       updates.delete(check);
       resolve(item.state);
@@ -149,7 +148,6 @@ export function awaitReview(set: ChangeSet, item: Item, signal: AbortSignal, ms:
     const check = () => {
       if (item.state !== 'waiting' || signal.aborted) end();
     };
-    const timer = setTimeout(end, ms);
     updates.add(check);
     signal.addEventListener('abort', end, { once: true });
     check();

@@ -38,7 +38,8 @@ export async function readText(id: string, gate: Gate): Promise<{ value: Value; 
       [p.conversation, p.kind, p.at, AROUND + 1]
     );
     rows = r.rows.sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
-  } else rows = await mem.itemPassages(p.item);
+  } else if (p.kind === 'prompt') rows = [p];
+  else rows = await mem.itemPassages(p.item);
   if (!gate.passages) rows = rows.filter(byUser);
 
   // Judged before the cut, so a held passage gives its room to the next.

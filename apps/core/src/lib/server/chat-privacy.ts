@@ -29,7 +29,7 @@ export function privateTitle(at: string | Date, now = new Date()): string {
  * covers its thing on the user's screens. Their words are never read for it.
  */
 export async function markedPrivate(
-  rows: TitledChat[],
+  rows: Pick<TitledChat, 'id' | 'title_private'>[],
   db?: Pick<import('@uuli/memory').Db, 'query'>
 ): Promise<Set<string>> {
   const out = new Set(rows.filter((c) => c.title_private === true).map((c) => c.id));
@@ -94,6 +94,10 @@ export async function markPrivate(id: string, on: boolean | null): Promise<boole
   const r = await (
     await memory()
   ).db.query(`update chats set title_private = $2 where id = $1 returning id`, [id, on]);
+  if (r.rows.length && on !== false) {
+    const { forgetPrivateQuestions } = await import('./ai/recovery.ts');
+    await forgetPrivateQuestions(id);
+  }
   return r.rows.length > 0;
 }
 

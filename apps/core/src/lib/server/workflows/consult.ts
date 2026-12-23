@@ -174,6 +174,8 @@ async function replyTo(
         ms: 90000
       });
       if (live && canPropose && !live.canStartChats) proposed = true;
+      if (live?.handoffProposal)
+        return (await import('./proposals.ts')).proposalReceipt(live.handoffProposal);
       if (!result.ok || typeof result.value !== 'string' || !result.value.trim()) error(502);
       return scrubTokens(result.value.trim());
     };

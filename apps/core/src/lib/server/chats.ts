@@ -368,6 +368,7 @@ interface Waiting {
   signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
   screenContext?: string;
+  previousQuestions?: string[];
   spoken?: boolean;
   line: string;
   text: string;
@@ -498,6 +499,7 @@ export async function say(
     handoff?: import('../chats/progress.ts').HandoffCardMeta;
     now?: boolean;
     screenContext?: string;
+    previousQuestions?: string[];
     spoken?: boolean;
     attachments?: ChatAttachment[];
     signal?: AbortSignal;
@@ -514,7 +516,7 @@ export async function say(
     if (!found || opts.signal?.aborted) return null;
     const target = opts.target ?? (await chatTarget(id));
     const busy = live.get(id);
-    if (opts.internalPrompt && busy) return null;
+    if ((opts.internalPrompt || opts.previousQuestions) && busy) return null;
     const { chat, messages } = found;
     const line = randomUUID();
     const insert = (tx: import('@uuli/memory').Tx) =>
@@ -572,6 +574,7 @@ export async function say(
         attachments: opts.attachments,
         spoken: opts.spoken,
         signal: opts.signal,
+        previousQuestions: opts.previousQuestions,
         screenContext: opts.screenContext
       };
       const l = live.get(id);
@@ -604,6 +607,7 @@ export function sendNow(id: string): boolean {
 
 // Keep requests for a different profile, model or effort queued in send order.
 function sameTarget(a: Waiting, b: Waiting) {
+  if (a.previousQuestions || b.previousQuestions) return a === b;
   return JSON.stringify(a.target) === JSON.stringify(b.target);
 }
 
@@ -1042,6 +1046,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 attachments,
                 restarted,
                 spoken: l.asking.some((w) => w.spoken),
+                previousQuestions: l.asking[0].previousQuestions,
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,
                 // A click is consent to the named grant only. Do not quote the
@@ -1103,6 +1108,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           ...(profileReply ? { profileReply: true as const } : {}),
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
+          ...(!stopped && a?.claudeStop ? { claudeStop: a.claudeStop } : {}),
           ...(!stopped && a?.signIn
             ? { signIn: a.signIn }
             : failure && scope()
@@ -1187,6 +1193,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               trail.contextReport ||
               trail.stopped ||
               trail.signIn ||
+              trail.claudeStop ||
               trail.diagnostic ||
               trail.followUps?.length ||
               trail.postIds?.length ||
@@ -1245,6 +1252,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               JSON.stringify(made)
             ]);
             r.rows[0].rules = made;
+            const { forgetPrivateQuestions } = await import('./ai/recovery.ts');
+            await forgetPrivateQuestions(id);
           }
         }
         // A turn that went wrong already says what it did (`wentWrong`). Otherwise what a note could

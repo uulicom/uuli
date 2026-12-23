@@ -1,3 +1,5 @@
+import type { ClaudeStop } from '../../chats/claude-recovery.ts';
+import { claudeEventIssue, claudeIssue } from './provider-issue.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { claudeCounts } from './context-usage.ts';
@@ -15,11 +17,12 @@ import type {
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk';
 
-import { questionsOf, type QuestionHandler } from './questions.ts';
+import { QUESTION_WITHDRAWN, questionsOf, type QuestionHandler } from './questions.ts';
 import { blockedMessage, type NativeBlock } from './native-approval.ts';
 import { claimClaude, claudeGuard } from './claude-warm.ts';
 type ToolCheck = NonNullable<Options['canUseTool']>;
 interface Conversation {
+  child?: ReturnType<import('./chat-driver.ts').DriverHost['start']>;
   stream: Query;
   input: ReturnType<typeof inputStream>;
   control: { check?: ToolCheck };
@@ -147,8 +150,13 @@ export function claudeSdk(turn: Turn): ChatDriver {
   return async (host) => {
     const { start, emit, signal, env, executable, verifyClaude } = host;
     const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
+    const fail = (error: ClaudeStop) => {
+      if (!signal.aborted) emit({ type: 'error', error });
+      return false;
+    };
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
-    if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
+    if (!executable) return fail('claude-startup');
+    if (env.CLAUDE_CODE_OAUTH_TOKEN) return fail('claude-token');
     const { query, getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
     const link = turn.native?.trusted ? turn.native.thread : undefined;
     const resume =
@@ -162,6 +170,13 @@ export function claudeSdk(turn: Turn): ChatDriver {
     const abortController = new AbortController();
     const cancel = () => abortController.abort();
     if (signal.aborted) return false;
+    // Older CLIs report invalid flags only on stderr, sometimes split across writes.
+    let stderr = '';
+    let child: ReturnType<typeof start> | undefined;
+    const capture = (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-4096);
+    };
+    let started = false;
     signal.addEventListener('abort', cancel, { once: true });
     try {
       const lease =
@@ -270,7 +285,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
         outputFormat: turn.schema
           ? { type: 'json_schema', schema: JSON.parse(turn.schema) }
           : undefined,
-        spawnClaudeCodeProcess: ({ args }) => start(args),
+        spawnClaudeCodeProcess: ({ args }) => {
+          child = start(args);
+          child.stderr?.on('data', capture);
+          return child;
+        },
         canUseTool: async (name, input, options) => {
           if (turn.native) lease?.block('request');
           if (
@@ -282,7 +301,26 @@ export function claudeSdk(turn: Turn): ChatDriver {
             return { behavior: 'allow', updatedInput: input };
           if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
             const questions = questionsOf('Claude', input.questions, turn.native?.trusted);
-            const replies = questions && (await turn.ask(questions, options.signal));
+            // Claude cancels on both control_cancel_request and teardown.
+            // Only withdrawal over a still live connection discards the question.
+            const request = new AbortController();
+            const cancelRequest = () => {
+              const connected =
+                !abortController.signal.aborted &&
+                child?.exitCode === null &&
+                !child.killed &&
+                child.stdout.readable &&
+                child.stdin.writable;
+              request.abort(connected ? QUESTION_WITHDRAWN : undefined);
+            };
+            if (options.signal.aborted) cancelRequest();
+            else options.signal.addEventListener('abort', cancelRequest, { once: true });
+            let replies: string[][] | null;
+            try {
+              replies = questions && (await turn.ask(questions, request.signal));
+            } finally {
+              options.signal.removeEventListener('abort', cancelRequest);
+            }
             if (!questions || !replies || options.signal.aborted)
               return { behavior: 'deny', message: 'No answer was provided.' };
             const answers = Object.fromEntries(
@@ -408,6 +446,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         warmed?.close();
         return false;
       }
+      child = old?.child ?? warmed?.child;
       stream = old?.stream ?? warmed?.stream ?? query({ prompt: prompt(), options });
       try {
         if (warmed) {
@@ -417,23 +456,24 @@ export function claudeSdk(turn: Turn): ChatDriver {
         } else if (ready && verifyClaude) {
           const started = performance.now();
           const account = await stream.accountInfo();
-          const ok = await verifyClaude(account.email, signal);
+          const ok =
+            (await verifyClaude(account.email, signal)) &&
+            (!old || (!!account.email && account.email === old.email));
           record('claude.startup', {
             identity: !ok ? 'rejected' : account.email ? 'matched' : 'rechecked',
             ms: Math.round(performance.now() - started)
           });
-          if (!ok || signal.aborted) return false;
+          if (!ok || signal.aborted) return fail('sign-in');
           email = account.email ?? '';
-          if (old && (!email || email !== old.email)) return false;
           if (reusable && turn.warm?.servers) {
             const attached = await stream.setMcpServers(turn.warm.servers);
             if (Object.keys(attached.errors).length || !attached.added.includes('uuli-local'))
-              return false;
+              return fail('claude-startup');
           }
           if (signal.aborted) return false;
           ready.resolve(true);
           if (old && (!lease?.possible || (await additions.send(lease.question)) !== 'sent'))
-            return false;
+            return fail('claude-session');
           if (old) bindSteering();
         }
         // Use the selected login's existing SDK session. Skip transcript
@@ -461,6 +501,17 @@ export function claudeSdk(turn: Turn): ChatDriver {
           if (frame.done) break;
           const event = frame.value;
           observe?.(event);
+          const issue = claudeEventIssue(event);
+          if (event.type !== 'result' && issue) {
+            emit({ type: 'error', error: issue });
+            continue;
+          }
+          if (event.type === 'auth_status' || (event.type === 'assistant' && event.error)) continue;
+          const failedResult =
+            event.type === 'result' &&
+            (event.is_error || event.subtype?.startsWith('error_') || !!issue);
+          if (event.type === 'assistant' || (event.type === 'system' && event.subtype === 'init'))
+            started = true;
           if (
             event.type === 'system' &&
             event.subtype === 'compact_boundary' &&
@@ -491,7 +542,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           )
             lease?.block('tool');
           if (turn.native && event.type === 'system' && event.subtype === 'init') {
-            if (event.cwd !== turn.cwd || !turn.native.current()) return false;
+            if (event.cwd !== turn.cwd || !turn.native.current()) return fail('claude-session');
             if (
               event.permissionMode !==
               (turn.native.reviewMode === 'ask' ? 'default' : (turn.native.reviewMode ?? 'auto'))
@@ -499,7 +550,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
               turn.native.unavailable?.(
                 'Claude did not start in the selected mode. Check your profile.'
               );
-              return false;
+              return fail('claude-settings');
             }
           }
           if (
@@ -563,9 +614,20 @@ export function claudeSdk(turn: Turn): ChatDriver {
             }
             if (window) emit({ type: 'context.window', ...window });
           }
-          if (turn.native && event.type === 'result') {
-            if (resume && event.session_id !== resume) return false;
-            if (!event.is_error) link?.accept(event.session_id);
+          // Preserve usage and connector checks without exposing the provider's error text.
+          if (failedResult) {
+            emit({
+              type: 'result',
+              is_error: true,
+              error: issue ?? claudeIssue(stderr),
+              usage: event.usage,
+              duration_ms: event.duration_ms,
+              duration_api_ms: event.duration_api_ms,
+              num_turns: event.num_turns
+            });
+          } else if (turn.native && event.type === 'result') {
+            if (resume && event.session_id !== resume) return fail('claude-session');
+            link?.accept(event.session_id);
             emit({ ...event, permission_denials: [] });
           } else if (turn.native && event.type === 'user') {
             // Never retain a native tool result in the event log.
@@ -659,6 +721,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
               for (const server of expired) turn.onLoginRequired(server, failed.has(server));
             }
             if (
+              !failedResult &&
               event.subtype === 'success' &&
               email &&
               lease?.possible &&
@@ -676,7 +739,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
                   const stop = old || warmed ? undefined : host.detach();
                   warmed?.detach();
                   lease.offer(
-                    { stream, input: additions, control, email },
+                    { stream, input: additions, control, email, child },
                     () => {
                       additions.close();
                       abortController.abort();
@@ -698,7 +761,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
             return true;
           }
         }
-        return false;
+        return fail(claudeIssue(stderr) ?? (started ? 'claude-stopped' : 'claude-startup'));
       } finally {
         ready?.resolve(false);
         turn.bindInput?.();
@@ -709,7 +772,15 @@ export function claudeSdk(turn: Turn): ChatDriver {
           stream.close();
         }
       }
+    } catch (error) {
+      return fail(
+        claudeIssue(error instanceof Error ? error.message : '') ??
+          claudeIssue(stderr) ??
+          (started ? 'claude-stopped' : 'claude-startup')
+      );
     } finally {
+      child?.stderr?.off('data', capture);
+      stderr = '';
       signal.removeEventListener('abort', cancel);
     }
   };

@@ -127,6 +127,10 @@ try {
   const { recover } = await import('#lib/server/workflows/engine.ts');
   const { activeChats } = await import('#lib/server/chats.ts');
   await recover((await memory()).db, Object.keys(activeChats()));
+  if (!g.uuliPruneClock) {
+    const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');
+    await restoreQuestions();
+  }
   const { drain } = await import('#lib/server/workflows/runtime.ts');
   void drain();
 } catch (e) {
@@ -298,7 +302,15 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (mode === 'attached') return new Response('busy');
       const { chatsRunning } = await import('#lib/server/chats.ts');
       const { previewsRunning } = await import('#lib/server/live/dev-server.ts');
-      const busy = chatsRunning() || previewsRunning() || commandsRunning() || updateGate.writes;
+      const { liveDecisionsPending } = await import('#lib/server/ai/permits.ts');
+      const { queueIdle } = await import('#lib/server/workflows/runtime.ts');
+      const busy =
+        chatsRunning() ||
+        liveDecisionsPending() ||
+        !queueIdle() ||
+        previewsRunning() ||
+        commandsRunning() ||
+        updateGate.writes;
       if (mode === 'replace' && !busy) updateGate.restartingUntil = Date.now() + 5000;
       return new Response(busy ? 'busy' : 'idle', { headers: { 'cache-control': 'no-store' } });
     }

@@ -142,6 +142,7 @@ export interface LiveTurn {
     check: () => Promise<AccessChoice>;
   };
   canStartChats?: boolean;
+  handoffProposal?: string;
   handoffParent?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
@@ -164,6 +165,8 @@ export interface LiveTurn {
   readonly chat: string | null;
   /** What the user typed this turn, as they typed it: a page they gave by its address is read. */
   readonly typed: string;
+  /** Original chat line and deliberate stop, independent of the provider connection. */
+  questionSource?: { line: string; stop?: AbortSignal };
   /** Only user-authored questions in this conversation can supply public search terms. */
   readonly searchQuestions: readonly string[];
   /**

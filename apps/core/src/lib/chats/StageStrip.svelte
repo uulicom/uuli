@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { still } from '../ui/motion.ts';
@@ -66,6 +67,7 @@
         {#each stages as stage, i}
           {@const selected = stage.children.includes(id)}
           {#snippet label()}
+            {#if stage.spec}<WorkerIdentity spec={stage.spec} size={20} iconOnly />{/if}
             {i + 1}. {stage.agent} <span aria-hidden="true" class={stage.tone}>{stage.mark}</span>
           {/snippet}
           {#if stage.attempts.length > 1}

@@ -291,6 +291,15 @@ create table if not exists chat_messages (
   created_at timestamptz not null default now()
 );
 create index if not exists chat_messages_chat on chat_messages (chat_id, created_at);
+-- A question is display text only. Its answer code and the live request never leave memory.
+create table if not exists chat_questions (
+  id text primary key,
+  source text not null references chat_messages(id) on delete cascade,
+  provider text not null,
+  questions jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists chat_questions_source on chat_questions (source);
 -- The checked representation stays outside message history and search.
 create table if not exists chat_attachments (
   message_id text not null references chat_messages(id) on delete cascade,
@@ -724,6 +733,12 @@ create table if not exists workflows (
 );
 create unique index if not exists agents_slug on agents (coalesce(folder_id,''), lower(slug));
 create unique index if not exists workflows_slug on workflows (coalesce(folder_id,''), lower(slug));
+-- A proposal has no authority to run. Removing its source message also removes the request.
+create table if not exists workflow_proposals (
+  id text primary key, source text not null references chat_messages(id) on delete cascade,
+  status text not null, proposal jsonb, created_at timestamptz not null default now()
+);
+create index if not exists proposal_source on workflow_proposals(source);
 create table if not exists workflow_runs (
   id text primary key, batch_id text, folder_id text,
   parent_chat_id text not null references chats(id) on delete cascade,
