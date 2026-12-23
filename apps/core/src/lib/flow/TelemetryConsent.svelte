@@ -4,8 +4,10 @@
   import Icon from '#lib/ui/Icon.svelte';
   let { choose, busy = false }: { choose: (enabled: boolean) => void; busy?: boolean } = $props();
   let prompt: HTMLDialogElement;
+  let question: HTMLHeadingElement;
   onMount(() => {
     prompt.showModal();
+    question.focus({ preventScroll: true });
     return () => prompt.close();
   });
 </script>
@@ -25,7 +27,9 @@
   >
     <Icon name="activity" size={23} />
   </div>
-  <h2 id="report-title" class="text-title font-semibold">Help us make Uuli better?</h2>
+  <h2 bind:this={question} tabindex="-1" id="report-title" class="text-title font-semibold">
+    Help us make Uuli better?
+  </h2>
   <div id="report-info" class="text-reading text-content-secondary mt-2 grid gap-3">
     <p>
       When Uuli or an AI run fails, automatically send Uuli a report with the error code, timing and
@@ -49,6 +53,10 @@
 </dialog>
 
 <style>
+  h2:focus {
+    outline: none;
+  }
+
   dialog::backdrop {
     background: color-mix(in srgb, var(--color-surface-window) 70%, transparent);
     backdrop-filter: blur(5px);
