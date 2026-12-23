@@ -55,8 +55,17 @@
       if (sidebar) {
         if (innerWidth < 640) return;
         await document.fonts.ready;
-        await new Promise((resolve) => setTimeout(resolve, 350));
       }
+      // The badge lives outside the route and can render over a Kit error.
+      // Let the first resize settle and wait for the actual onboarding UI.
+      // The launcher sends another probe while the page is still loading.
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (
+        page.error ||
+        page.status >= 400 ||
+        (page.url.pathname === '/' && !document.querySelector('[data-dev-onboarding-ready]'))
+      )
+        return;
       if (flag?.isConnected && flag.textContent?.includes(label) && flag.offsetWidth) {
         const mid = (selector: string) => {
           const rect = document.querySelector(selector)?.getBoundingClientRect();

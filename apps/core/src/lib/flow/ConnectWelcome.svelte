@@ -414,7 +414,7 @@
     style:block-size={picking ? orbit.height + 'px' : undefined}
   >
     {#if picking}
-      <svg class="traces" viewBox="0 0 {width} {orbit.height}" aria-hidden="true">
+      <svg class="traces" viewBox="0 0 {orbit.width} {orbit.height}" aria-hidden="true">
         {#each Array(44) as _, i (i)}
           <circle
             cx="{(i * 61.8034) % 100}%"

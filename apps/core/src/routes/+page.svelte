@@ -539,6 +539,9 @@
   }
 </script>
 
+{#if import.meta.env.DEV && checked && !loadFailed}
+  <span hidden data-dev-onboarding-ready></span>
+{/if}
 {#if loadFailed}
   <main class="flex h-full flex-col items-center justify-center gap-4">
     <p role="alert">Uuli couldn’t load your saved progress.</p>

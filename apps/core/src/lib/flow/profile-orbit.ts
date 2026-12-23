@@ -75,7 +75,11 @@ function contacts(cards: Point[], cx: number, cy: number): Point[] {
 }
 
 /** Two arcs leave a clear sightline from the mark to each card. A narrow window stacks the arcs. */
-export function profileOrbit(count: number, width: number, capacity = count, compact = false) {
+export function profileOrbit(count: number, measured: number, capacity = count, compact = false) {
+  // WebKitGTK can report zero behind the splash. Until two cards can share
+  // the 16px gutter, use the initial layout. A negative card width makes
+  // the dot count unbounded on a vertical wire.
+  const width = Number.isFinite(measured) && measured > 16 ? measured : 800;
   const narrow = width < 620;
   const half = Math.ceil(count / 2);
   const rows = Math.ceil(capacity / (narrow ? 4 : 2));
@@ -134,7 +138,7 @@ export function profileOrbit(count: number, width: number, capacity = count, com
       dots
     };
   });
-  return { height, card, mark, nodes };
+  return { width, height, card, mark, nodes };
 }
 
 /** Each folder keeps its wire colour across searches and pages. */
