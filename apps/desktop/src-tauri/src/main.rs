@@ -27,6 +27,7 @@ mod renderer;
 mod runtime;
 mod server;
 mod startup;
+mod telemetry;
 use startup::{Issue, Step};
 #[cfg(target_os = "macos")]
 mod update;
@@ -511,6 +512,7 @@ fn start(app: &AppHandle) {
             Err(message) => return startup_error(app, Issue::Storage, message),
         }
     };
+    telemetry::watch_panics(home.clone());
     startup::step(Step::Environment);
     let server = Server {
         #[cfg(target_os = "linux")]

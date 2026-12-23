@@ -114,7 +114,11 @@ test(
 test('every event rejects free text and undeclared properties, including new events', async () => {
   const { z } = await import('zod');
   const { events, frame } = await import('#lib/server/diagnostic-events.ts');
-  const patterns = new Set([String.raw`^\d{1,5}\.\d{1,5}\.\d{1,5}$`, '^[a-f0-9]{12}$']);
+  const patterns = new Set([
+    String.raw`^\d{1,5}\.\d{1,5}\.\d{1,5}$`,
+    '^[a-f0-9]{12}$',
+    '^[A-F0-9]{12}$'
+  ]);
   function inspect(schema: Record<string, unknown>, field: string) {
     if (Array.isArray(schema.anyOf)) {
       for (const branch of schema.anyOf) inspect(branch, field);

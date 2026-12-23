@@ -101,6 +101,22 @@ export const aiEvents = {
     tools: z.boolean(),
     live: z.boolean()
   }),
+  'ai.localIssue': z.strictObject({
+    provider: z.enum(['ollama', 'lmstudio']),
+    kind: z.enum([
+      'http',
+      'chunk',
+      'stream',
+      'incomplete',
+      'context',
+      'tool_args',
+      'tool_repeat',
+      'tool_limit',
+      'network'
+    ]),
+    outcome: z.enum(['recovered', 'failed']),
+    round: count
+  }),
   'ai.ended': z.strictObject({
     provider,
     purpose,
@@ -379,5 +395,9 @@ export const aiEvents = {
     setting: z.enum(['interactive', 'connectors', 'keychain']),
     outcome: z.enum(['enabled', 'declined', 'expired', 'cancelled'])
   }),
-  'mcp.permit': z.strictObject({ ms: count, reason: z.enum(['allow', 'deny']) })
+  'mcp.permit': z.strictObject({
+    ms: count,
+    reason: z.enum(['allow', 'deny', 'expired']),
+    kind: z.enum(['connector', 'file', 'command', 'computer', 'install', 'other']).optional()
+  })
 };

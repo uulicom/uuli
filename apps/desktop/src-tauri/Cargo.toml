@@ -30,6 +30,8 @@ serde_json = "=1.0.157"
 # The window's key, made new at each launch from the system's random source (src/server.rs). The
 # version Tauri already builds. MIT or Apache-2.0.
 getrandom = "=0.3.4"
+# Private symbol IDs, matching the core's truncated SHA-256. Already locked.
+sha2 = "=0.10.9"
 
 [target.'cfg(unix)'.dependencies]
 # Signals to and from Node (src/server.rs).

@@ -13,6 +13,7 @@
 // With no shell (development, a scratch copy, the eval), the core makes its own key, keeps it in
 // `sign-in-key` (0600) in its data folder for the dev shell and the tools, and prints a sign-in link.
 // docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md
+import { readRelease } from './telemetry-release.ts';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,7 +60,7 @@ export function startSignIn(opts: StartSignIn = {}): Promise<void> {
   held.uuliSignIn = signIn;
   signIn.ready =
     signIn.from === 'app'
-      ? keyFrom(opts.stdin ?? process.stdin, SHELL_KEY_MS).then((key) => {
+      ? keyFrom(opts.stdin ?? process.stdin, SHELL_KEY_MS, readRelease).then((key) => {
           signIn.key = key;
           if (!key) console.error('uuli: the app sent no key, so every request is refused');
         })
@@ -70,7 +71,11 @@ export function startSignIn(opts: StartSignIn = {}): Promise<void> {
 }
 
 /** The first line of `stream` when it is a key, or null on anything else, its end or `ms`. */
-export function keyFrom(stream: NodeJS.ReadableStream, ms: number): Promise<string | null> {
+export function keyFrom(
+  stream: NodeJS.ReadableStream,
+  ms: number,
+  suffix?: (line: string) => string | null
+): Promise<string | null> {
   return new Promise((resolve) => {
     let got = '';
     const finish = (key: string | null) => {
@@ -84,7 +89,7 @@ export function keyFrom(stream: NodeJS.ReadableStream, ms: number): Promise<stri
       const end = got.indexOf('\n');
       if (end >= 0) {
         const line = got.slice(0, end).trim();
-        finish(KEY.test(line) ? line : null);
+        finish(KEY.test(line) ? line : (suffix?.(line) ?? null));
       } else if (got.length > 256) finish(null);
     };
     const onEnd = () => finish(null);

@@ -347,7 +347,13 @@ export async function decide(
         call.once && call.chat ? connection : undefined
       );
       record('mcp.permit', {
-        reason: decision.behavior,
+        kind: connection || toolOf(name, call.servers) ? 'connector' : 'other',
+        reason:
+          decision.behavior === 'deny' &&
+          decision.message === NO_ANSWER &&
+          signal?.reason?.name === 'TimeoutError'
+            ? 'expired'
+            : decision.behavior,
         ms: Math.round(performance.now() - start)
       });
       return decision;
@@ -425,6 +431,7 @@ export async function askLocal(
     once: true,
     created: Date.now()
   };
+  const started = performance.now();
   const answer = await waitForAnswer(
     view,
     call,
@@ -436,6 +443,25 @@ export async function askLocal(
     undefined,
     credential
   );
+  record('mcp.permit', {
+    kind: local.install
+      ? 'install'
+      : local.control
+        ? 'computer'
+        : local.command || local.nativeCommand || local.macCommand || local.commands
+          ? 'command'
+          : local.connectionWrite
+            ? 'connector'
+            : local.downloads || local.commit
+              ? 'file'
+              : 'other',
+    reason: answer.allow
+      ? 'allow'
+      : answer.why === NO_ANSWER && signal.reason?.name === 'TimeoutError'
+        ? 'expired'
+        : 'deny',
+    ms: Math.round(performance.now() - started)
+  });
   if (answer.why === NO_ANSWER) return null;
   if (answer.allow) othersEntered(call.scope);
   return answer.allow;

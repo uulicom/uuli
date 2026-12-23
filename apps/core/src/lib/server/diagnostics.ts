@@ -1,3 +1,4 @@
+import { releaseInfo } from './diagnostic-release.ts';
 import { positions } from '../diagnostic-frames.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import { join } from 'node:path';
 import { logsDir } from '@uuli/platform';
 import { desktopDev } from './homes.ts';
 import { openHistory, type History } from './diagnostic-store.ts';
-import { events, releaseInfo, type Fields, type Kind, type Row } from './diagnostic-events.ts';
+import { events, type Fields, type Kind, type Row } from './diagnostic-events.ts';
 
 type Scope = { request: string; span: string; parent?: string; cause: { ai?: string } };
 const context = new AsyncLocalStorage<Scope>();
@@ -72,11 +73,16 @@ export function framesOf(error: unknown) {
     column
   }));
 }
+let observer: ((row: Row) => void) | undefined;
+export function observeDiagnostics(fn: (row: Row) => void) {
+  observer = fn;
+}
 export function record<K extends Kind>(
   event: K,
   data: Fields<K>,
   level: Row['level'] = 'info',
-  frames?: Row['frames']
+  frames?: Row['frames'],
+  observedAt = Date.now()
 ) {
   try {
     const db = history();
@@ -85,25 +91,32 @@ export function record<K extends Kind>(
     if (!parsed.success) return;
     const id = randomUUID();
     const details = parsed.data;
+    if (
+      event === 'app.interrupted' ||
+      (event === 'mcp.live' && 'reason' in details && String(details.reason) === 'failed')
+    )
+      level = 'error';
     if (level === 'error' && !frames) frames = framesOf(new Error()).slice(1);
     const current = scope();
     const reference =
-      level === 'error'
-        ? hash(
-            JSON.stringify([
-              event,
-              'reason' in details ? details.reason : null,
-              'provider' in details ? details.provider : null,
-              'operation' in details ? details.operation : null,
-              'step' in details ? details.step : null,
-              event === 'chat.failed' ? current?.cause.ai : null,
-              event === 'shell.panic' && 'offsets' in details ? details.offsets : null,
-              frames
-            ])
-          ).toUpperCase()
-        : undefined;
+      event === 'app.crash' && 'reference' in details
+        ? details.reference
+        : level === 'error'
+          ? hash(
+              JSON.stringify([
+                event,
+                'reason' in details ? details.reason : null,
+                'provider' in details ? details.provider : null,
+                'operation' in details ? details.operation : null,
+                'step' in details ? details.step : null,
+                event === 'chat.failed' ? current?.cause.ai : null,
+                event === 'shell.panic' && 'offsets' in details ? details.offsets : null,
+                frames
+              ])
+            ).toUpperCase()
+          : undefined;
     const row = {
-      at: new Date().toISOString(),
+      at: new Date(observedAt).toISOString(),
       ...releaseInfo,
       session,
       request: current?.request ?? id,
@@ -117,6 +130,11 @@ export function record<K extends Kind>(
       reference
     };
     if (db.add(row)) {
+      try {
+        observer?.(row as Row);
+      } catch {
+        /* Optional. */
+      }
       if (current && event === 'ai.ended' && 'purpose' in details && details.purpose === 'chat')
         current.cause.ai = reference;
       return reference;

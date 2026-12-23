@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Telemetry from './Telemetry.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { DAY_MS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
@@ -12,6 +13,7 @@
   type History = { available: boolean; bytes: number; days: number; limit: number };
   let history = $state<History | null>();
   let busy = $state<'clear' | 'export' | null>(null);
+  let generation = $state(0);
   let confirming = $state(false);
   let message = $state('');
   const options = [
@@ -57,6 +59,7 @@
     if (busy) return;
     busy = 'clear';
     message = await changeDiagnostics({ action: 'clear' });
+    generation++;
     confirming = false;
     await load();
     busy = null;
@@ -71,6 +74,7 @@
 
 <section id="diagnostics" tabindex="-1" class="grid gap-3">
   <h2 class="text-heading font-semibold">Diagnostics</h2>
+  {#key generation}<Telemetry />{/key}
   {#if history === undefined}
     <p class="text-small text-content-muted" role="status">Checking diagnostics…</p>
   {:else if !history?.available}
@@ -130,7 +134,7 @@
               Uuli saves the ZIP in Downloads. Windows may share or sync this folder. Uuli does not
               upload the report.
             {:else}
-              Uuli saves the ZIP in Downloads. Nothing is sent automatically.
+              Uuli saves the ZIP in Downloads. Exporting doesn’t send it.
             {/if}
           </p>
           <Button
@@ -171,8 +175,8 @@
     }}
   >
     <p>
-      This can’t be undone. Your chats, memory and any reports already saved in Downloads will stay
-      in place.
+      This also clears queued reports and the local copy of the last report sent. Your chats, memory
+      and reports saved in Downloads stay in place.
     </p>
   </Confirm>
 {/if}

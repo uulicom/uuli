@@ -39,7 +39,7 @@ jobs:
         run: node apps/desktop/scripts/mac-draft.mjs plan
 
   # Builds everything, with no signing secret in reach of npm's or Cargo's build code. Its
-  # environment holds one secret: the read-only token for the models.
+  # environment also scopes optional diagnostics credentials to separate trusted steps.
   build:
     needs: plan
     if: github.ref == 'refs/heads/main' && needs.plan.outputs.build == 'true'
@@ -68,6 +68,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # Derive before any dependencies execute. Only the scoped value reaches the shell compiler.
+      - name: Derive a build-specific diagnostics credential
+        if: vars.UULI_RELEASE_TELEMETRY == 'true'
+        id: diagnostics
+        env:
+          UULI_TELEMETRY_MASTER_KEY: ${{ secrets.UULI_TELEMETRY_MASTER_KEY }}
+          UULI_TELEMETRY_SIGNER: ${{ vars.UULI_MAC_TEAM_ID }}
+        run: node apps/desktop/scripts/telemetry-release.mjs derive macos
       - name: Identify the Mac toolchain
         id: tools
         run: |
@@ -84,6 +92,7 @@ jobs:
       # Only main builds populate these caches. Keep the app, staged files,
       # credentials and signing job out of both caches.
       - name: Cache Cargo dependencies for the release target
+        if: vars.UULI_RELEASE_TELEMETRY != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           key: rust-arm64-v1-${{ steps.tools.outputs.sdk }}-${{ steps.tools.outputs.rust }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
@@ -123,8 +132,13 @@ jobs:
       - name: Match release model files to the runtime packs
         run: node packages/models/scripts/check-runtime.ts sources packages/models/assets
       - name: Compile the shell alongside server staging and smoke tests
+        env:
+          SCOPED_TOKEN: ${{ steps.diagnostics.outputs.token }}
+          BUILD_ID: ${{ steps.diagnostics.outputs.build }}
+          TEAM_ID: ${{ vars.UULI_MAC_TEAM_ID }}
         shell: bash
         run: |
+          export -n SCOPED_TOKEN
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
@@ -132,10 +146,16 @@ jobs:
           # separate inputs to the later bundle step. Both must succeed.
           (
             started=$SECONDS
+            if [[ -n "$SCOPED_TOKEN" ]]; then
+              export UULI_TELEMETRY_BUILD_TOKEN="$SCOPED_TOKEN" UULI_TELEMETRY_BUILD="$BUILD_ID"
+              export UULI_TELEMETRY_SIGNER="$TEAM_ID" UULI_TELEMETRY_PLATFORM=macos UULI_TELEMETRY_VERSION="$VERSION"
+            fi
+            unset SCOPED_TOKEN
             node apps/desktop/scripts/sign.ts --compile
             echo "Shell compilation took $((SECONDS - started))s"
           ) &
           shell_pid=$!
+          unset SCOPED_TOKEN
           started=$SECONDS
           stage_status=0
           npm run stage -w @uuli/desktop -- --runtime-packs || stage_status=$?
@@ -151,6 +171,7 @@ jobs:
         shell: bash
         run: |
           symbols=$(node apps/desktop/scripts/symbols.ts collect)
+          echo "dir=$symbols" >> "$GITHUB_OUTPUT"
           if [[ -z "$RECIPIENT" ]]; then
             echo "::warning::No UULI_SYMBOLS_RECIPIENT configured. The runner will discard this build's private symbols."
             exit 0
@@ -167,6 +188,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+      - name: Stage private frame names with collection disabled
+        if: steps.diagnostics.outcome == 'success'
+        env:
+          CI_PUBLISH_TOKEN: ${{ secrets.CI_PUBLISH_TOKEN }}
+          SYMBOL_DIR: ${{ steps.symbols.outputs.dir }}
+        run: node apps/desktop/scripts/telemetry-release.mjs stage macos "$SYMBOL_DIR"
       - name: Pack the stage, Node and the shell for the signing job
         id: pack
         run: |

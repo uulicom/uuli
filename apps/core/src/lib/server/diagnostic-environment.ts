@@ -1,9 +1,10 @@
+import { releaseInfo } from './diagnostic-release.ts';
 import { statfs, readFile, unlink, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { logsDir, run } from '@uuli/platform';
 import { freemem, release, totalmem } from 'node:os';
 import { record } from './diagnostics.ts';
-import { events, version, releaseInfo, type Fields } from './diagnostic-events.ts';
+import { events, version, type Fields } from './diagnostic-events.ts';
 export function environment(): Fields<'app.start'> {
   return {
     ...releaseInfo,
@@ -56,7 +57,19 @@ export async function sampleResources() {
 }
 
 // Only the shell can note a panic or an installer failure after Node has stopped.
+export async function consumeCrash(dir: string) {
+  const file = join(dir, 'telemetry-crash.json');
+  const info = await lstat(file);
+  if (!info.isFile() || info.size > 1024 || info.nlink !== 1) return;
+  const raw = await readFile(file, 'utf8');
+  await unlink(file);
+  if (Date.now() - info.mtimeMs > 7 * 86400000) return;
+  const parsed = events['app.crash'].safeParse(JSON.parse(raw));
+  if (parsed.success) record('app.crash', parsed.data, 'error', [], Math.floor(info.mtimeMs));
+}
+
 export function consumeNative() {
+  if (process.env.UULI_HOME) void consumeCrash(process.env.UULI_HOME).catch(() => {});
   const attempt = Number(process.env.UULI_RESTARTS);
   if (attempt > 0)
     record(

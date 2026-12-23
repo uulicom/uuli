@@ -25,7 +25,7 @@ After that, Uuli is a dashboard:
 - **Its voice, on your Mac.** Uuli uses its bundled Pocket TTS voice by default. You can select ElevenLabs with your own key. Only then do the words spoken go to ElevenLabs.
 - **Open source.** Apache-2.0.
 
-**What leaves your Mac.** Your memory database lives on your Mac. Uuli sends no analytics or crash reports to New Altitude. You choose whether to connect an AI. Depending on your choices, a provider can receive passages, names, window images you request and background requests such as sorting messages or suggesting next steps. Private skips the AI connection. The Mac updater can still contact GitHub.
+**What leaves your Mac.** Your memory database lives on your Mac. Sharing diagnostic reports with New Altitude is optional and off by default. You can inspect the last report in Settings → Diagnostics. You choose whether to connect an AI. Depending on your choices, a provider can receive passages, names, window images you request and background requests such as sorting messages or suggesting next steps. Private skips the AI connection. The Mac updater can still contact GitHub.
 
 Review [privacy settings and destinations](PRIVACY.md), the [generated sharing inventory](docs/sharing.md) and [how to report a security problem](SECURITY.md).
 

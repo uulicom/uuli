@@ -1,3 +1,4 @@
+import { pauseTelemetry, reloadTelemetry } from '#lib/server/telemetry.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -8,6 +9,7 @@ export async function POST({ request }: { request: Request }) {
   const body = await request.json().catch(() => null);
   const mem = await memory();
   if (body?.enterPrivate === true && body?.leavePrivate === undefined) {
+    pauseTelemetry();
     await mem.mergeSetting('access', {
       privateMode: true,
       agent: null,
@@ -41,5 +43,6 @@ export async function POST({ request }: { request: Request }) {
     agentTools: false,
     agent: null
   });
+  await reloadTelemetry(true);
   return json({ ok: true });
 }

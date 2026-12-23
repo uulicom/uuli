@@ -66,6 +66,13 @@
 
   /** What a row opens to: each line a label and its value, counts only. */
   function details(r: EgressRow): [string, string][] {
+    if (r.purpose === 'telemetry')
+      return [
+        ['Request', r.pieces ? 'Diagnostic report' : 'Check release'],
+        ['Diagnostic events', String(r.pieces ?? 0)],
+        ['Bytes', r.bytes.toLocaleString()],
+        ['Status', r.ok === null ? 'Sending' : r.ok ? 'Sent' : 'No answer']
+      ];
     const lines: [string, string][] = [
       ['Tokens', r.tokens === null ? 'Not reported' : r.tokens.toLocaleString()],
       [

@@ -179,6 +179,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'a send carries one message the user approved to its person, through an app the eval never runs; test/ready.test.ts checks its ledger row'
   },
+  telemetry: {
+    unitOnly:
+      'Optional diagnostics are schema checked with no access to tools. See test/telemetry.test.ts.'
+  },
   'provider-login': {
     unitOnly:
       'Only the provider handles sign-in. test/provider-login.test.ts checks the command and ledger with a stand-in.'

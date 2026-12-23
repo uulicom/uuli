@@ -1,0 +1,29 @@
+name: Activate published diagnostics build
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  activate:
+    if: vars.UULI_RELEASE_TELEMETRY == 'true' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    environment: models
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Activate only the already staged build from main
+        env:
+          CI_PUBLISH_TOKEN: ${{ secrets.CI_PUBLISH_TOKEN }}
+          UULI_BUILD_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git merge-base --is-ancestor "$UULI_BUILD_SHA" HEAD
+          VERSION="${RELEASE_TAG#v}" node apps/desktop/scripts/telemetry-release.mjs activate macos

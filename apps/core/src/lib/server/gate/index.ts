@@ -88,6 +88,7 @@ export const EXITS = {
   'voice-list': OWN_WORDS,
   // A package's name to its registry, nothing else (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   install: OWN_WORDS,
+  telemetry: OWN_WORDS,
   'provider-login': OWN_WORDS,
   models: OWN_WORDS,
   'connector-upload': OWN_WORDS,

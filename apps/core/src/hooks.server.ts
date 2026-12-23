@@ -11,6 +11,7 @@ import '#lib/server/developer-env.ts';
 import { startupStep, startupIssue } from '#lib/server/startup.ts';
 import { voiceTrace } from '#lib/server/voice-trace.ts';
 import { history, record, framesOf } from '#lib/server/diagnostics.ts';
+import { prepareTelemetry } from '#lib/server/telemetry.ts';
 import { environment, sampleResources, consumeNative } from '#lib/server/diagnostic-environment.ts';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { updateGate } from '#lib/server/updates.ts';
@@ -79,8 +80,10 @@ try {
   startupIssue(error);
   throw error;
 }
+let beginReporting: ReturnType<typeof prepareTelemetry>;
 if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
   gDiagnostics.uuliDiagnosticsStarted = true;
+  beginReporting = prepareTelemetry(history()!);
   try {
     if (history()?.interrupted()) record('app.interrupted', {}, 'warn');
   } catch {}
@@ -126,6 +129,7 @@ try {
   await (await memory()).finishOpenEgress();
   const { recover } = await import('#lib/server/workflows/engine.ts');
   const { activeChats } = await import('#lib/server/chats.ts');
+  void beginReporting?.(() => !Object.keys(activeChats()).length).catch(() => {});
   await recover((await memory()).db, Object.keys(activeChats()));
   if (!g.uuliPruneClock) {
     const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');

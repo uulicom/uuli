@@ -2,6 +2,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { EXITS } from '../apps/core/src/lib/server/gate/index.ts';
 import { purposeLabel } from '../apps/core/src/lib/server/ai/purposes.ts';
 const destinations = {
+  telemetry: 'telemetry.uuli.com (optional)',
   speech: 'ElevenLabs',
   'voice-list': 'ElevenLabs',
   send: 'Message recipient',
@@ -24,7 +25,11 @@ const lines = [
 for (const [key, p] of Object.entries(EXITS).sort(([a], [b]) => (a < b ? -1 : 1))) {
   const to = destinations[key] ?? (key.startsWith('mcp:') ? 'Connected AI' : 'Selected AI');
   const limits = [
-    p.carries === 'own' ? 'Request or action only' : 'Context allowed',
+    key === 'telemetry'
+      ? 'Validated diagnostic events and release details only'
+      : p.carries === 'own'
+        ? 'Request or action only'
+        : 'Context allowed',
     p.carries === 'data' && p.passages !== 'own' ? 'Can include passages by others' : '',
     p.theirs === 'fence' ? 'Marks quoted material' : '',
     p.calendar ? 'Calendar titles with permission' : '',
