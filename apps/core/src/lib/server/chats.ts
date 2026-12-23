@@ -1252,6 +1252,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               JSON.stringify(made)
             ]);
             r.rows[0].rules = made;
+            const { forgetPrivateQuestions } = await import('./ai/recovery.ts');
+            await forgetPrivateQuestions(id);
           }
         }
         // A turn that went wrong already says what it did (`wentWrong`). Otherwise what a note could

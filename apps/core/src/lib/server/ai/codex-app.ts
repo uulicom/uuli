@@ -126,7 +126,12 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 }
 
 import { displayValue, nativePaths, outputTail, outputWindow } from './native-progress.ts';
-import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
+import {
+  asyncQuestions,
+  questionsOf,
+  QUESTION_WITHDRAWN,
+  type QuestionHandler
+} from './questions.ts';
 export function trustedCodexArgs(githubDirectory?: string) {
   return [
     '--enable',
@@ -995,7 +1000,7 @@ export function codexApp(turn: Turn): ChatDriver {
         if (!thread || p.threadId !== thread) continue;
         if (method === 'serverRequest/resolved') {
           const key = p.requestId as string | number;
-          pending.get(key)?.abort();
+          pending.get(key)?.abort(QUESTION_WITHDRAWN);
           pending.delete(key);
           continue;
         }

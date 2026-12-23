@@ -1119,7 +1119,13 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             const { askQuestions, openPermitCall, closePermitCall } =
               await import('../ai/permits.ts');
             const call = openPermitCall(
-              { scope: 'chat:' + chat, chat, where: 'Workflow', cancelQuestion: () => {} },
+              {
+                scope: 'chat:' + chat,
+                chat,
+                where: 'Workflow',
+                cancelQuestion: () => {},
+                ...(input.kind !== 'approval' ? turn.questionSource : {})
+              },
               [],
               true
             );

@@ -17,11 +17,12 @@ import type {
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk';
 
-import { questionsOf, type QuestionHandler } from './questions.ts';
+import { QUESTION_WITHDRAWN, questionsOf, type QuestionHandler } from './questions.ts';
 import { blockedMessage, type NativeBlock } from './native-approval.ts';
 import { claimClaude, claudeGuard } from './claude-warm.ts';
 type ToolCheck = NonNullable<Options['canUseTool']>;
 interface Conversation {
+  child?: ReturnType<import('./chat-driver.ts').DriverHost['start']>;
   stream: Query;
   input: ReturnType<typeof inputStream>;
   control: { check?: ToolCheck };
@@ -300,7 +301,26 @@ export function claudeSdk(turn: Turn): ChatDriver {
             return { behavior: 'allow', updatedInput: input };
           if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
             const questions = questionsOf('Claude', input.questions, turn.native?.trusted);
-            const replies = questions && (await turn.ask(questions, options.signal));
+            // Claude cancels on both control_cancel_request and teardown.
+            // Only withdrawal over a still live connection discards the question.
+            const request = new AbortController();
+            const cancelRequest = () => {
+              const connected =
+                !abortController.signal.aborted &&
+                child?.exitCode === null &&
+                !child.killed &&
+                child.stdout.readable &&
+                child.stdin.writable;
+              request.abort(connected ? QUESTION_WITHDRAWN : undefined);
+            };
+            if (options.signal.aborted) cancelRequest();
+            else options.signal.addEventListener('abort', cancelRequest, { once: true });
+            let replies: string[][] | null;
+            try {
+              replies = questions && (await turn.ask(questions, request.signal));
+            } finally {
+              options.signal.removeEventListener('abort', cancelRequest);
+            }
             if (!questions || !replies || options.signal.aborted)
               return { behavior: 'deny', message: 'No answer was provided.' };
             const answers = Object.fromEntries(
@@ -426,6 +446,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         warmed?.close();
         return false;
       }
+      child = old?.child ?? warmed?.child;
       stream = old?.stream ?? warmed?.stream ?? query({ prompt: prompt(), options });
       try {
         if (warmed) {
@@ -718,7 +739,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
                   const stop = old || warmed ? undefined : host.detach();
                   warmed?.detach();
                   lease.offer(
-                    { stream, input: additions, control, email },
+                    { stream, input: additions, control, email, child },
                     () => {
                       additions.close();
                       abortController.abort();

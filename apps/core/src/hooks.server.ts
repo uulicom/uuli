@@ -127,6 +127,10 @@ try {
   const { recover } = await import('#lib/server/workflows/engine.ts');
   const { activeChats } = await import('#lib/server/chats.ts');
   await recover((await memory()).db, Object.keys(activeChats()));
+  if (!g.uuliPruneClock) {
+    const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');
+    await restoreQuestions();
+  }
   const { drain } = await import('#lib/server/workflows/runtime.ts');
   void drain();
 } catch (e) {

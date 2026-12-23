@@ -78,6 +78,8 @@ export interface ProviderQuestion {
 
 export interface PermitAsk {
   questions?: ProviderQuestion[];
+  /** Display only. A reply needs a new turn in the original chat. */
+  recovered?: true;
   id: string;
   /** Sent back with the answer, so only a page that was shown the card can answer it. */
   code: string;
