@@ -315,6 +315,10 @@ describe('what may start a process or fetch', () => {
    * prompt; a new file that starts a process joins this list with its reason, or the guard fails.
    */
   const PROCESS_FILES: Record<string, string> = {
+    'apps/core/src/lib/server/ai/provider-install.ts':
+      'On an explicit Mac install request, sh or bash reads the verified provider installer from stdin',
+    'packages/platform/src/path-list.ts':
+      'Outside the desktop and sandbox, the login shell prints PATH using a fixed command',
     'packages/models/src/background.ts':
       'runs one local search and classification process with no inherited environment',
     'packages/models/src/speech.ts':
@@ -365,6 +369,10 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
+    'apps/core/src/lib/server/ai/provider-install.ts#install':
+      'On an explicit Mac install request, sh or bash reads the verified provider installer from stdin',
+    'packages/platform/src/path-list.ts#loginPath':
+      'Outside the desktop and sandbox, the login shell prints PATH using a fixed command',
     'apps/core/src/lib/server/live/mac-command.ts#prepareMacCommand':
       'One reviewed Mac command, or one user-approved absolute tool path and exact arguments with a scoped Keychain token',
     'packages/models/src/background.ts#start':
