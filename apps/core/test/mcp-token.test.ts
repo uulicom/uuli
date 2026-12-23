@@ -1,4 +1,4 @@
-import { mcpToken } from './mcp-fixture.ts';
+import { mcpToken, bridgeReply } from './mcp-fixture.ts';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -80,7 +80,9 @@ test('profiles have independent secrets, permissions and revocation', async () =
   assert.equal(await authenticate(one), null);
   assert.equal(await (await memory()).getSetting('mcp-token'), null);
 });
-test('Connect gives Claude a helper that reads the Keychain, never the token', async () => {
+const windows = process.platform === 'win32';
+
+test('Connect gives Claude a credential helper, never the token', async () => {
   const boundary = secretStore();
   useSecretStore(memorySecrets());
   const token = await mcpToken();
@@ -93,6 +95,16 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
   readyClaude();
   _useConnectRunner(async (cmd, args, _env, input) => {
     runs.push({ cmd, args, input });
+    if (cmd === process.execPath) {
+      assert.deepEqual(
+        input
+          ?.trim()
+          .split('\n')
+          .map((line) => JSON.parse(line).method),
+        ['initialize', 'notifications/initialized', 'tools/list']
+      );
+      return bridgeReply();
+    }
     if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
     if (args[1] === 'add-json')
       writeFileSync(file, JSON.stringify({ mcpServers: { uuli: JSON.parse(args[5]) } }));
@@ -115,13 +127,15 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     assert.equal(((await res.json()) as { ok: boolean }).ok, true);
     assert.deepEqual(
       runs.map(({ cmd, args }) =>
-        [cmd, ...(args[1] === 'add-json' ? args.slice(0, 5) : args)].join(' ')
+        cmd === process.execPath
+          ? 'probe stdio'
+          : [cmd, ...(args[1] === 'add-json' ? args.slice(0, 5) : args)].join(' ')
       ),
       [
         'claude auth status --json',
         'claude mcp remove --scope user uuli',
         'claude mcp add-json --scope user uuli',
-        'claude mcp get uuli'
+        windows ? 'probe stdio' : 'claude mcp get uuli'
       ]
     );
     for (const r of runs) {
@@ -130,13 +144,19 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     }
     assert.equal(runs[2].input, undefined);
     const added = JSON.parse(runs[2].args[5]) as Record<string, string>;
-    assert.equal(added.type, 'http');
-    assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
-    assert.match(
-      added.headersHelper,
-      /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
-    );
-
+    if (windows) {
+      assert.equal(added.type, 'stdio');
+      assert.equal(added.command, process.execPath);
+      assert.deepEqual(added.args, runs[3].args);
+      assert.equal(runs[3].args.at(-1), '4700');
+    } else {
+      assert.equal(added.type, 'http');
+      assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
+      assert.match(
+        added.headersHelper,
+        /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
+      );
+    }
     const keyInFile = async (servers: Record<string, unknown>) => {
       // In the home Uuli reads: Uuli refuses a config folder anywhere else.
       const profile = mkdtempSync(join(process.env.UULI_SCAN_HOME ?? dir, '.claude-'));
@@ -170,7 +190,8 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   const agent = { cli: 'claude' as const, profileDir };
   const url = new URL('http://127.0.0.1:4700/api/connect');
   const prior = JSON.parse(
-    _claudeAddArgs('darwin', 'http://127.0.0.1:4600/mcp', '', profileId(agent)).args[5]
+    _claudeAddArgs(windows ? 'win32' : 'darwin', 'http://127.0.0.1:4600/mcp', profileId(agent))
+      .args[5]
   );
   const save = (uuli?: unknown) => writeFileSync(file, JSON.stringify({ mcpServers: { uuli } }));
   const commands: string[][] = [];
@@ -184,13 +205,21 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   readyClaude();
   _useConnectRunner(async (_cmd, args, _env, input) => {
     if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
+    if (_cmd === process.execPath) {
+      commands.push(['bridge', 'probe']);
+      return bridgeReply();
+    }
     commands.push(args);
     assert.equal(input, undefined);
     if (args[1] === 'remove') save();
     if (args[1] === 'add-json') {
       if (args[5] === '-') return { ok: false, out: 'Invalid configuration: : Invalid input' };
       const server = JSON.parse(args[5]);
-      if (server.url === prior.url ? rejectRestore : rejectNew)
+      if (
+        (windows ? server.args?.at(-1) === '4600' : server.url === prior.url)
+          ? rejectRestore
+          : rejectNew
+      )
         return { ok: false, out: 'private CLI detail' };
       save(server);
     }
@@ -206,17 +235,21 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
     assert.equal((await connect()).ok, true);
     assert.deepEqual(
       commands.map((a) => a[1]),
-      ['add-json', 'get']
+      ['add-json', windows ? 'probe' : 'get']
     );
     assert.equal((await connect()).ok, true);
     assert.deepEqual(
       commands.map((a) => a[1]),
-      ['get']
+      [windows ? 'probe' : 'get']
     );
     rejectNew = true;
     for (const old of [
       prior,
-      { type: 'http', url: prior.url, headers: { Authorization: 'Bearer old-secret' } }
+      {
+        type: 'http',
+        url: 'http://127.0.0.1:4600/mcp',
+        headers: { Authorization: 'Bearer old-secret' }
+      }
     ]) {
       save(old);
       const response = await connect();
@@ -251,32 +284,26 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   }
 });
 
-test('Claude receives one keyless JSON argument on the Mac and the existing Windows header on Windows', () => {
+test('Claude receives one keyless JSON argument with the system credential reader', () => {
   const url = 'http://127.0.0.1:4600/mcp';
-  const token = 'a-fictional-token';
-  const mac = _claudeAddArgs('darwin', url, token, 'a'.repeat(32));
-  assert.equal(mac.args.length, 6);
-  assert.deepEqual(mac.args.slice(0, 5), ['mcp', 'add-json', '--scope', 'user', 'uuli']);
+  const id = 'a'.repeat(32);
+  const mac = _claudeAddArgs('darwin', url, id);
+  const pc = _claudeAddArgs('win32', url, id);
+  for (const command of [mac, pc]) {
+    assert.equal(command.args.length, 6);
+    assert.deepEqual(command.args.slice(0, 5), ['mcp', 'add-json', '--scope', 'user', 'uuli']);
+    assert.doesNotMatch(command.args[5], /Bearer [\w.-]{20,}/);
+    assert.equal(command.input, undefined);
+  }
   assert.match(
     mac.args[5],
     /"headersHelper":".*find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
   );
-  assert.ok(!mac.args.some((a) => a.includes(token)), 'no Mac argument holds the token');
-  assert.equal(mac.input, undefined);
-  const pc = _claudeAddArgs('win32', url, token, 'a'.repeat(32));
-  assert.deepEqual(pc.args, [
-    'mcp',
-    'add',
-    '--scope',
-    'user',
-    '--transport',
-    'http',
-    'uuli',
-    url,
-    '--header',
-    `Authorization: Bearer ${token}`
-  ]);
-  assert.equal(pc.input, undefined, 'nothing goes in on stdin on Windows');
+  assert.deepEqual(JSON.parse(pc.args[5]), {
+    type: 'stdio',
+    command: process.execPath,
+    args: ['--disable-sigusr1', join(process.cwd(), 'mcp-bridge.mjs'), id, '4600']
+  });
 });
 
 for (const cli of ['codex', 'grok']) {
@@ -392,7 +419,7 @@ test('signed-out profiles get instructions before any registration changes', asy
   }
 });
 
-test('Dev checks all three sign-ins without touching the installed MCP registrations', async () => {
+test('Dev checks supported sign-ins without touching the installed MCP registrations', async () => {
   const { handleMcp } = await import('../src/lib/server/mcp.ts');
   const before = process.env.VITE_UULI_DESKTOP_DEV;
   const calls: string[] = [];
@@ -407,7 +434,9 @@ test('Dev checks all three sign-ins without touching the installed MCP registrat
     throw new Error('Dev tried to manage an external connection');
   });
   try {
-    for (const cli of ['claude', 'codex', 'grok']) {
+    for (const cli of process.platform === 'darwin'
+      ? ['claude', 'codex', 'grok']
+      : ['claude', 'codex']) {
       const profileDir = join(dir, 'home', '.' + cli);
       mkdirSync(profileDir, { recursive: true });
       if (cli === 'grok')

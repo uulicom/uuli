@@ -11,7 +11,7 @@ test('the latest file state takes precedence over a stale approval message', () 
   const sets = [{ items }] as WorkSet[];
   assert.equal(saveReceipt(sets), '');
   items[1].state = 'applied';
-  assert.equal(saveReceipt(sets), '2 files saved on this Mac');
+  assert.equal(saveReceipt(sets), '2 files saved on this computer');
   items[0].state = 'undone';
   assert.equal(saveReceipt(sets), '');
 });

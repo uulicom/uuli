@@ -1,9 +1,10 @@
 // Where Uuli keeps its data and its logs on each system, and where the user's
 // everyday folders (Desktop, Documents and the rest) really are. The Mac shell
 // (apps/desktop) uses the same data and log folders, so the two must change together.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { posix, win32 } from 'node:path';
+import { isSandboxed } from './sandbox.ts';
 import { run } from './exec.ts';
 import { os, type Os } from './os.ts';
 
@@ -46,6 +47,28 @@ export function logsDir(w: Where = {}): string {
   if (o === 'win32')
     return path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Uuli', 'Logs');
   return path.join(env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'Uuli');
+}
+
+/**
+ * Windows can redirect everyday folders to a file share, including the host
+ * of a VM. Do not even probe a share for existence before the person picks it.
+ * A link inside the profile can lead to the same place. Stop at the first link.
+ */
+export async function redirectedFolder(folder: string, home = homedir(), system: Os = os) {
+  if (system !== 'win32') return false;
+  if (!/^[a-z]:[\\/]/i.test(folder) || !/^[a-z]:[\\/]/i.test(home)) return true;
+  const tail = win32.relative(home, folder);
+  if (!tail || win32.isAbsolute(tail) || tail === '..' || tail.startsWith('..\\')) return true;
+  let path = home;
+  for (const name of tail.split(win32.sep)) {
+    path = win32.join(path, name);
+    try {
+      if ((await lstat(path)).isSymbolicLink()) return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+  }
+  return false;
 }
 
 /** The everyday folders, by what they hold. */
@@ -110,7 +133,10 @@ function isOwnHome(home: string, o: Os): boolean {
  */
 export async function userFolder(kind: UserFolderKind, w: Where = {}): Promise<string> {
   const { o, env, home, path } = resolveWhere(w);
-  const own = isOwnHome(home, o);
+  // On Windows, changing USERPROFILE also changes homedir() but leaves HKCU
+  // pointed at the signed-in user. Never import their redirected folders in a fixture.
+  const own =
+    isOwnHome(home, o) && !(o === 'win32' && (isSandboxed() || process.env.UULI_SCAN_HOME));
   if (kind === 'screenshots') {
     const known = o === 'win32' && own && shellFolderPaths(await shellFoldersExport(), env)[kind];
     return known || path.join(await userFolder('pictures', w), 'Screenshots');

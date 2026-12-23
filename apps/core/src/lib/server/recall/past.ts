@@ -2,6 +2,7 @@
 // never words (docs/decisions/2026-12-09_the-ai-asks-for-a-day-by-its-date.md). Builds what is sent
 // for them: the day hour by hour, its app time and its calendar, or for a day Uuli did not note,
 // why, and what it keeps word for word from that date.
+import { here } from '../words.ts';
 import {
   addDays,
   dayOf,
@@ -257,7 +258,9 @@ export async function keptFrom(
       text: `What Uuli keeps word for word from ${opts.said}: ${[...counts]
         .sort((a, b) => b[1] - a[1])
         .map(([k, n]) => `${n} ${n === 1 ? k : (KIND_PLURAL[k] ?? k)}`)
-        .join(', ')}. These come from the Mac's own history and files, not from noting the day.`,
+        .join(
+          ', '
+        )}. These come from the ${here.computer}'s own history and files, not from noting the day.`,
       cite: cite('day')
     }
   ];

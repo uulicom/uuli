@@ -81,7 +81,7 @@
 <svelte:window ondragover={preventFileNavigation} ondrop={preventFileNavigation} />
 <svelte:document oncopy={copySelection} />
 
-<div class="relative h-full">
+<div class="relative h-full" class:sample-screen={platform.sample && page.url.pathname !== '/'}>
   {#if page.route.id === '/' || page.route.id?.startsWith('/(app)/')}
     <Horizon />
   {/if}
@@ -89,7 +89,9 @@
   {#if !import.meta.env.DEV && typeof location !== 'undefined' && ['/', '/home'].includes(location.pathname)}
     <ModelDownload />
   {/if}
-  {#if devProfile && page.url.pathname !== '/pill'}
+  {#if platform.sample}
+    <div class="dev-flag">Garden club sample · Cleared on close</div>
+  {:else if devProfile && page.url.pathname !== '/pill'}
     <div class="dev-flag">
       Uuli Dev · {devProfile === 'fresh'
         ? 'Fresh start'
@@ -100,6 +102,14 @@
 </div>
 
 <style>
+  .sample-screen {
+    /* Reserve space so the sample label never covers navigation or search. */
+    padding-block-start: 1.3125rem;
+  }
+  .sample-screen .dev-flag {
+    max-inline-size: calc(100vw - 1rem);
+  }
+
   .dev-flag {
     position: fixed;
     z-index: 9999;

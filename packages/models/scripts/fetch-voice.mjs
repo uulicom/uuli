@@ -193,7 +193,11 @@ async function fetchModel() {
 }
 
 const args = process.argv.slice(2);
-const targets = [`${process.platform}-${process.arch}`];
+const targets = [
+  process.platform === 'win32' && process.arch === 'arm64'
+    ? 'win32-x64'
+    : `${process.platform}-${process.arch}`
+];
 for (let i = 0; i < args.length; i++)
   if (args[i] === '--target' && args[i + 1]) targets.push(args[++i]);
 

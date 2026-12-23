@@ -5,14 +5,32 @@
 // folders needs none of this and works everywhere.
 import { renameSync } from 'node:fs';
 import { os } from '../os.ts';
+import { powershellJson } from '../powershell.ts';
 import * as windows from './files-windows.ts';
 import { runAction } from './run.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
-/** Native macOS folder dialog. No shell, project data or input paths in the script. */
+// The picker only returns a path. The live-writes route checks the folder,
+// shows it in the editor and waits for a separate click to grant access.
+const PICK_WINDOWS = `Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$picker = New-Object System.Windows.Forms.FolderBrowserDialog
+try {
+  $picker.Description = 'Choose a project folder for Uuli'
+  $picker.ShowNewFolderButton = $false
+  $path = if ($picker.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $picker.SelectedPath } else { '' }
+  ConvertTo-Json -InputObject $path -Compress
+} finally { $picker.Dispose() }`;
+
+/** Native folder dialog. No project data or input paths in either script. */
 export async function chooseProjectFolder(): Promise<string | null | Unavailable> {
   const off = unavailable('choose-folder');
   if (off) return off;
+  if (os === 'win32') {
+    const chosen = await powershellJson(PICK_WINDOWS, 300_000);
+    if (typeof chosen !== 'string') throw new Error('Could not open the project folder picker.');
+    return chosen || null;
+  }
   const script = [
     'activate',
     'try',

@@ -400,7 +400,7 @@
           ignored files. Your branch and commits stay in Git.
         </p>
       {:else}
-        <p>Your worktree, branch and edits stay on this Mac.</p>
+        <p>Your worktree, branch and edits stay on this computer.</p>
       {/if}
     {:else}
       <p>Session permissions end. Your files stay in this folder.</p>

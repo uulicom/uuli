@@ -1,3 +1,4 @@
+import { here } from '#lib/server/words.ts';
 import { mediaOf } from '#lib/server/live/media.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { shown } from '#lib/server/live/scope.ts';
@@ -153,7 +154,10 @@ export async function POST({ params, request }) {
     return json(
       ok
         ? { ok: true }
-        : { ok: false, message: 'Could not open this saved version. Check the file in Finder.' }
+        : {
+            ok: false,
+            message: `Could not open this saved version. Check the file in ${here.fileManager}.`
+          }
     );
   }
   for (const how of ['open', 'show'] as const) {
@@ -169,7 +173,9 @@ export async function POST({ params, request }) {
       });
     const done = how === 'open' ? await openItem(t.path) : await showInFolder(t.path);
     return json(
-      done === true ? { ok: true } : { ok: false, message: 'This Mac could not open it just now.' }
+      done === true
+        ? { ok: true }
+        : { ok: false, message: 'This computer could not open it just now.' }
     );
   }
   if (

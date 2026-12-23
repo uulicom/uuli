@@ -8,7 +8,7 @@
     highlighted,
     sectionFor,
     settingGroup,
-    settings
+    settingsFor
   } from '#lib/settings/catalog.ts';
   import Diagnostics from '#lib/settings/Diagnostics.svelte';
   import Overview from '#lib/settings/Overview.svelte';
@@ -33,6 +33,7 @@
   import CollectionSettings from '#lib/settings/CollectionSettings.svelte';
   import Notices from '#lib/settings/Notices.svelte';
   import VoiceSettings from '#lib/settings/VoiceSettings.svelte';
+  import MicTest from '#lib/voice/MicTest.svelte';
   import DictationModels from '#lib/settings/DictationModels.svelte';
   import Vocabulary from '#lib/settings/Vocabulary.svelte';
   import Setup from '#lib/flow/Setup.svelte';
@@ -73,6 +74,7 @@
   const connection = new ProviderConnection();
   onDestroy(connection.cancel);
   const w = $derived(platform.words);
+  const settings = $derived(settingsFor(platform.os));
 
   let builtins = $state<Guardrail[]>([]);
   let rules = $state<Guardrail[]>([]);
@@ -614,18 +616,20 @@
             href="/settings#messages"
             class="text-status-busy text-small justify-self-start hover:underline"
           >
-            Manage Messages, Calendar and Mail ›
+            {platform.os === 'win32'
+              ? 'Manage chat app alerts'
+              : 'Manage Messages, Calendar and Mail'} ›
           </a>
         </section>
         <section class="grid gap-3">
           <h2 class="text-heading font-semibold">Promises & reminders</h2>
-          <div id="due" tabindex="-1"><Notices /></div>
+          {#if platform.os === 'darwin'}<div id="due" tabindex="-1"><Notices /></div>{/if}
           <div id="late" tabindex="-1"><Slipping /></div>
         </section>
       {:else if section === 'sources'}
         <section class="grid gap-3">
           {@render heading(
-            'Conversations & calendar',
+            platform.os === 'win32' ? 'Chat app alerts' : 'Conversations & calendar',
             'Chat alerts include available notification previews. Uuli cannot read a full Slack workspace from alerts.'
           )}
           <CollectionSettings sources />
@@ -647,7 +651,14 @@
           <ReadSources />
         </section>
       {:else if section === 'connect'}
-        {#if privateMode}
+        {#if platform.sample}
+          <section id="private-mode" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Private mode',
+              'The garden sample uses local search and fictional files. Open regular Uuli to choose an AI provider and chat with Mira or another agent.'
+            )}
+          </section>
+        {:else if privateMode}
           <section id="private-mode" tabindex="-1" class="grid gap-3">
             <h2 class="text-heading font-semibold">Private mode</h2>
             <p class="text-content-secondary max-w-[36rem]">
@@ -734,8 +745,12 @@
                         >
                           {a.installing ? 'Continue setup' : 'Install'}
                         </Button>
-                      {:else if p.setup && platform.os !== 'darwin'}
-                        <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
+                      {:else if p.setup && !platform.interactiveSignIn}
+                        <span class="text-small">
+                          Run <code>{p.setup}</code> in {platform.os === 'win32'
+                            ? 'PowerShell'
+                            : 'Terminal'}.
+                        </span>
                         <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
                       {:else}
                         {#if s.connected}
@@ -821,60 +836,82 @@
         {#key profileRevision}<ProfileGrants {fullText} {privateMode} refresh={loadClients} />{/key}
       {:else if section === 'actions'}
         <section class="grid gap-3">
-          <h2 class="text-heading font-semibold">Files, installs & calendar</h2>
+          <h2 class="text-heading font-semibold">
+            {platform.os === 'win32' ? 'Files' : 'Files, installs & calendar'}
+          </h2>
           <div class="card divide-border-subtle divide-y">
-            <AppPermissions />
+            {#if platform.os === 'darwin'}<AppPermissions />{/if}
             <div id="files" tabindex="-1"><LiveReads bind:checked={liveReads} save /></div>
             <div id="write" tabindex="-1"><LiveWrites readsOn={liveReads} save /></div>
-            <div id="install" tabindex="-1"><LiveInstalls /></div>
-            <div id="events" tabindex="-1"><LiveCalendar /></div>
+            {#if platform.os === 'darwin'}
+              <div id="install" tabindex="-1"><LiveInstalls /></div>
+              <div id="events" tabindex="-1"><LiveCalendar /></div>
+            {/if}
           </div>
         </section>
         {#if platform.macDesktop}<DeveloperTools />{/if}
         {#if platform.macDesktop}<div id="project-credentials" tabindex="-1">
             <Credentials />
           </div>{/if}
-        <section id="permissions" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            w.computer + ' permissions',
-            'Review system access in ' + w.settingsApp + '.'
-          )}
-          <Setup target={destination} />
-        </section>
+        {#if platform.can('setup-permissions')}
+          <section id="permissions" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              w.computer + ' permissions',
+              'Review system access in ' + w.settingsApp + '.'
+            )}
+            <Setup target={destination} />
+          </section>
+        {/if}
       {:else if section === 'voice'}
-        <section id="pill" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Heads-up display',
-            devProfile
-              ? 'These settings apply only to this Dev profile. Sharing a window is a separate choice.'
-              : 'Choose how to reach Uuli from other apps. Sharing a window is a separate choice.'
-          )}
-          {#if platform.os === 'darwin'}
+        {#if platform.os === 'win32'}
+          <section id="pill" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Ask Uuli from another app',
+              platform.sample
+                ? 'Only regular Uuli uses the Ctrl+Alt+U shortcut. The garden sample stays separate from your other apps.'
+                : 'Press Ctrl+Alt+U to open the floating panel. In supported apps, select text first to ask about it. You can review the selection before you send it.'
+            )}
+          </section>
+          <section id="microphone" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Test your microphone',
+              'Chats use your default Windows input. Choose it in Settings → System → Sound. This test shows the volume level without recording.'
+            )}
+            <div class="card p-4"><MicTest disabled={false} /></div>
+          </section>
+        {:else if platform.os === 'darwin'}
+          <section id="pill" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Heads-up display',
+              devProfile
+                ? 'These settings apply only to this Dev profile. Sharing a window is a separate choice.'
+                : 'Choose how to reach Uuli from other apps. Sharing a window is a separate choice.'
+            )}
             <a
               href="/home/voice"
               class="text-accent-label text-small inline-flex w-fit items-center gap-1.5 font-semibold hover:underline"
             >
               Walk through voice setup <Icon name="arrow-right" size={14} />
             </a>
-          {/if}
-          <div class="card divide-border-subtle divide-y">
-            <HeadsUpDisplay /><PillSees />
-          </div>
-        </section>
-        <section id="dictation-models" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Dictation models',
-            'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
-          )}
-          <DictationModels />
-        </section>
-        <section id="vocabulary" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Custom vocabulary',
-            'Choose how Dictation spells names and phrases. Corrections stay on this Mac and apply only to the Dictation shortcut.'
-          )}
-          <Vocabulary />
-        </section>
+            <div class="card divide-border-subtle divide-y">
+              <HeadsUpDisplay /><PillSees />
+            </div>
+          </section>
+          <section id="dictation-models" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Dictation models',
+              'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+            )}
+            <DictationModels />
+          </section>
+          <section id="vocabulary" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Custom vocabulary',
+              'Choose how Dictation spells names and phrases. Corrections stay on this Mac and apply only to the Dictation shortcut.'
+            )}
+            <Vocabulary />
+          </section>
+        {/if}
         <section id="speech" tabindex="-1" class="grid gap-3">
           {@render heading(
             'Uuli’s voice',
@@ -882,7 +919,9 @@
           )}
           <VoiceSettings />
         </section>
-        <section id="updates" tabindex="-1" class="grid gap-3"><Updates /></section>
+        {#if platform.os === 'darwin'}<section id="updates" tabindex="-1" class="grid gap-3">
+            <Updates />
+          </section>{/if}
         <div id="reactions" tabindex="-1"><Reactions /></div>
       {:else if section === 'privacy'}
         <section
@@ -1020,7 +1059,7 @@
             'Your data',
             'Bring in what you kept in Open Brain, or save everything you told Uuli to a file only your password opens.'
           )}
-          <Vault />
+          {#if platform.os === 'darwin'}<Vault />{/if}
           <YourData />
         </section>
       {:else if section === 'help'}

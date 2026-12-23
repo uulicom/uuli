@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
   import { MicrophoneError } from './inputs.ts';
@@ -66,7 +67,9 @@
         reason instanceof MicrophoneError
           ? reason.message
           : reason instanceof DOMException && reason.name === 'NotAllowedError'
-            ? 'Allow Uuli under System Settings → Privacy & Security → Microphone, then try again.'
+            ? platform.os === 'win32'
+              ? 'Allow microphone access for desktop apps in Windows Settings → Privacy & security → Microphone, then try again.'
+              : 'Allow Uuli under System Settings → Privacy & Security → Microphone, then try again.'
             : 'Couldn’t test this microphone. Check the input and try again.';
     }
   }

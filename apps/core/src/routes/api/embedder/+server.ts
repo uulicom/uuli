@@ -16,6 +16,6 @@ export async function POST({ request }) {
   if (!isEmbedderName(body.model))
     return json({ ok: false, why: 'Unknown model.' }, { status: 400 });
   const ok = await switchEmbedder(body.model);
-  if (!ok) return json({ ok: false, why: 'That model is not on this Mac.' }, { status: 409 });
+  if (!ok) return json({ ok: false, why: 'That model is not on this computer.' }, { status: 409 });
   return json({ ok: true, ...embedderState() });
 }

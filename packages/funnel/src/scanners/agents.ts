@@ -102,7 +102,7 @@ export const agentsScanner: Scanner = {
   kind: 'agents',
   label: 'AI agents',
   reads:
-    'How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this Mac only.',
+    'How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this computer only.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const cutoff = ctx.now.getTime() - 30 * DAY_MS;
     const items: RawItem[] = [];

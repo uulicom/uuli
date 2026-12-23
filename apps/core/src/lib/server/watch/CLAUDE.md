@@ -7,9 +7,11 @@ What each source reads, and the cursors it keeps: `../sources/CLAUDE.md`.
 **The watcher** (`sweep.ts`)
 
 - Started from `hooks.server.ts` unless `UULI_NO_WATCH=1`. Every 2 minutes, plus the front app every 20 s (Mac `lsappinfo`, elsewhere the platform's `frontApp`; no clock where the system lacks it).
+- `inbox.ts` checks modification stamps for enabled inboxes and their SQLite write-ahead logs every three seconds. Windows checks only chat notifications. A changed stamp schedules the normal guarded read. A breather clears the baseline and the next full sweep captures it again.
 - Its clocks call through `globalThis.uuliWatch.tick`, which each module load replaces, so a code change under `vite dev` applies on the next sweep.
 - Each source checks its capability row and reads nothing where it does not work.
 - The sweep reads each source into the log in turn (`sources/`: `messages`, `visits`, `files`, `agents`, `calendar`, `front.ts`), the door guards it, and processors build the day and list (`processors/`: `moments.ts`, `commitments.ts`, `people.ts`, and writing's processor). Every source read runs the whole processor list after it.
+- Pausing or switching off ends the current app stretch immediately and invalidates any look still waiting for the window manager.
 - Turning the watcher back on, or a breather ending, moves the sources' and the day processors' places to now, so the gap is never read (`skipGap`).
 - Each sweep also reads up to 500 passages for meaning (`passages/embed.ts`) and notes the day's time zone (`life/place.ts`).
 - Calendar events and AI sessions pass the door like every event, on every string they would store (each calendar field; a session's project name).

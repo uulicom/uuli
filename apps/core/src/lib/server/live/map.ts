@@ -3,6 +3,7 @@
 // what is off in Settings; and what the user keeps from their AI, by category name only. Built from counts and dates, never from
 // a word of what is kept, so it says what there is to look up and nothing of what it says.
 // docs/decisions/2026-12-09_a-chat-gets-the-question-a-map-and-the-tools.md
+import { here } from '../words.ts';
 import { sourceSettings } from '#lib/capabilities.ts';
 import type { AccessChoice, SensitiveCategory } from '@uuli/contract';
 import { memory, type Memory } from '@uuli/memory';
@@ -11,8 +12,7 @@ import type { Part } from '../gate/types.ts';
 import type { TurnTools } from './turn.ts';
 
 /** The heading the map goes under. */
-export const MAP_HEADING =
-  'What Uuli keeps on this Mac (counts and dates only: look inside with the tools)';
+export const MAP_HEADING = `What Uuli keeps on this ${here.computer} (counts and dates only: look inside with the tools)`;
 
 /** A kind of passage as the map names it, by its source and kind. */
 const KIND_NAMES: Record<string, string> = {

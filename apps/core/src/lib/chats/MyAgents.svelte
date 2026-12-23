@@ -3,6 +3,7 @@
   import { DropdownMenu } from 'bits-ui';
   import type { AgentDefinition } from '@uuli/contract';
   import Button from '#lib/ui/Button.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import {
     agentsLink,
@@ -106,7 +107,11 @@
       </Button>
     </div>
   {/if}
-  {#if !library.profiles.length}
+  {#if platform.sample}
+    <p class="text-content-secondary">
+      Open regular Uuli to connect an AI and chat with Mira or another agent.
+    </p>
+  {:else if !library.profiles.length}
     <p>
       Connect <a class="text-accent-label underline" href="/settings#profiles">an AI profile</a> to get
       started.
@@ -197,50 +202,52 @@
           />{/key}
       </div>
     {/if}
-    <div class="mt-8 border-t border-border-subtle pt-6">
-      <div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-display text-level-3 font-semibold">Work with a team</h2>
-        <a
-          class="flex items-center gap-2 text-body font-medium text-accent-label hover:underline"
-          href={agentsLink(folder, 'workflows')}
-        >
-          All workflows <Icon name="arrow-right" size={16} />
-        </a>
-      </div>
-      <div
-        class="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]"
-      >
-        {#each starters as flow}
-          {@const review = flow.slug === 'pr-review'}
-          {@const missing = flow.stages.some((s) => missingAgents(s, all).length)}
+    {#if platform.can('live-commands')}
+      <div class="mt-8 border-t border-border-subtle pt-6">
+        <div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-display text-level-3 font-semibold">Work with a team</h2>
           <a
-            class="flex items-center gap-4 rounded-14 border border-border-subtle p-4 hover:border-accent-line hover:bg-surface-card-hover"
-            href={agentsLink(folder, 'workflows', missing ? undefined : flow.id)}
+            class="flex items-center gap-2 text-body font-medium text-accent-label hover:underline"
+            href={agentsLink(folder, 'workflows')}
           >
-            <span class="flex -space-x-2">
-              {#each participants(flow, all) as agent}<span
-                  class="flex rounded-full ring-2 ring-surface-card"
-                >
-                  <AgentFace {agent} size={34} />
-                </span>{/each}
-            </span>
-            <div class="me-auto">
-              <h3 class="text-body font-semibold">
-                {review ? 'Review a change' : flow.name}
-              </h3>
-              <p class="mt-0.5 text-small text-content-secondary">
-                {#if missing}<span class="text-status-caution-label">
-                    Needs an agent
-                  </span>{:else}{review
-                    ? 'Get a second opinion'
-                    : 'Define the feature, then build it'}{/if}
-              </p>
-            </div>
-            <Icon name="chevron-right" size={16} />
+            All workflows <Icon name="arrow-right" size={16} />
           </a>
-        {/each}
+        </div>
+        <div
+          class="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]"
+        >
+          {#each starters as flow}
+            {@const review = flow.slug === 'pr-review'}
+            {@const missing = flow.stages.some((s) => missingAgents(s, all).length)}
+            <a
+              class="flex items-center gap-4 rounded-14 border border-border-subtle p-4 hover:border-accent-line hover:bg-surface-card-hover"
+              href={agentsLink(folder, 'workflows', missing ? undefined : flow.id)}
+            >
+              <span class="flex -space-x-2">
+                {#each participants(flow, all) as agent}<span
+                    class="flex rounded-full ring-2 ring-surface-card"
+                  >
+                    <AgentFace {agent} size={34} />
+                  </span>{/each}
+              </span>
+              <div class="me-auto">
+                <h3 class="text-body font-semibold">
+                  {review ? 'Review a change' : flow.name}
+                </h3>
+                <p class="mt-0.5 text-small text-content-secondary">
+                  {#if missing}<span class="text-status-caution-label">
+                      Needs an agent
+                    </span>{:else}{review
+                      ? 'Get a second opinion'
+                      : 'Define the feature, then build it'}{/if}
+                </p>
+              </div>
+              <Icon name="chevron-right" size={16} />
+            </a>
+          {/each}
+        </div>
       </div>
-    </div>
+    {/if}
   {/if}
 </div>
 {#if removing}<RemoveAgent

@@ -3,6 +3,7 @@ import type { AccessChoice } from '@uuli/contract';
 import { callAi } from '../ai/call.ts';
 import { openGate } from '../gate/index.ts';
 import { directory, draft } from '../../connections.ts';
+import { supportedConfig } from './catalog.ts';
 import { searchWeb } from '../live/web-search.ts';
 import { record } from '../diagnostics.ts';
 export const aiDraft = draft.refine(({ config }) => {
@@ -33,7 +34,9 @@ export async function assist(question: string, signal: AbortSignal) {
     const evidence = lookup?.lines[0]?.text;
     const { system, prompt } = await gate.seal({
       system: [
-        'Draft one MCP connection as JSON only. Prefer an official hosted URL from this directory. Include docsUrl, a suggested account label and a short description. Never include credentials. For other services prefer official HTTPS with OAuth or bearer, else an official local config {command:"npx" or "uvx",args:[package],docsUrl,secretEnvKeys:[]}. Return null when uncertain.',
+        process.platform === 'win32'
+          ? 'Draft one remote MCP connection as JSON only. Prefer an official hosted HTTPS URL from the directory. Include docsUrl, a suggested account label and a short description. Never include credentials or suggest a local command. Return null without a verified HTTPS service.'
+          : 'Draft one MCP connection as JSON only. Prefer an official hosted URL from this directory. Include docsUrl, a suggested account label and a short description. Never include credentials. For other services prefer official HTTPS with OAuth or bearer, else an official local config {command:"npx" or "uvx",args:[package],docsUrl,secretEnvKeys:[]}. Return null when uncertain.',
         JSON.stringify(directory)
       ],
       prompt: [{ theirs: question }, ...(evidence ? [{ theirs: evidence }] : [])]
@@ -50,6 +53,7 @@ export async function assist(question: string, signal: AbortSignal) {
     const proposal = aiDraft.parse(
       JSON.parse(result.value.trim().replace(/^\x60{3}(json)?|\x60{3}$/g, ''))
     );
+    if (!supportedConfig(proposal.config)) throw Error();
     ok = true;
     return proposal;
   } finally {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, READ_FAILED } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -54,7 +55,11 @@
   }
 
   /** Said in place of the switch's reach when the AI cannot stop to ask. */
-  const NEEDS_CLAUDE = 'Use connected tools in chats for Codex apps.';
+  const needsClaude = $derived(
+    platform.os === 'win32'
+      ? 'Only Claude Code can ask before running these tools on Windows.'
+      : 'Use connected tools in chats for Codex apps.'
+  );
 
   const MORE =
     'Ask your AI to block time on your calendar, for example. Each tool asks you once in a chat before it first runs, showing exactly what it would send. Background work (the reveal, sorting your messages, drafts in other apps) never gets them. Chats and file tools have separate permissions.';
@@ -77,7 +82,7 @@
           With this on, a chat or a Change on your list can use them when you ask. Each tool asks
           you once in a chat before it first runs. Background work never gets them.
         {:else}
-          {NEEDS_CLAUDE}
+          {needsClaude}
         {/if}
         Off, your AI uses none of its own tools; Uuli's own, to open and change files, follow their own
         switches.
@@ -111,7 +116,7 @@
             it runs.{:else}Allow tools for Make and changes to your list.{/if} Background work never uses
           them.
         {:else}
-          {NEEDS_CLAUDE}
+          {needsClaude}
         {/if}
       </div>
       <div

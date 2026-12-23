@@ -4,7 +4,8 @@
     "publisher": "New Altitude",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "compression": "zlib"
       }
     }
   }

@@ -12,7 +12,7 @@ import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { withPausedIdle, type LiveTurn } from '../live/turn.ts';
 import { said, type LiveRead } from '../live/lines.ts';
 import { accounts } from './store.ts';
-import { discover, resultLimit } from './catalog.ts';
+import { discover, resultLimit, supportedConfig } from './catalog.ts';
 import { run, ToolFailure } from './hub.ts';
 
 export type Scope = Account & { folder: string; access: 'read' | 'write' };
@@ -44,6 +44,7 @@ export async function resolveConnections(
   if (id && !agent && !(worker && id.startsWith('inline-'))) return [];
   const role = worker?.run.stages[worker.run.current_stage_index]?.role;
   return (await accounts()).flatMap((a) => {
+    if (!supportedConfig(a.config)) return [];
     const level = effective(
       grants[a.id],
       a.kind,

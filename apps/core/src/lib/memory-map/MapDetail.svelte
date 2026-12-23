@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { MemoryNode } from '@uuli/contract';
   import SourceGlyph from '#lib/reveal/SourceGlyph.svelte';
-  import { SOURCE_LABEL, joinNames, splitNumbers, valueBreaks } from '#lib/reveal/sources.ts';
+  import { sourceLabel, joinNames, splitNumbers, valueBreaks } from '#lib/reveal/sources.ts';
   import {
     bucketsOf,
     factName,
@@ -60,7 +61,7 @@
           : node.type === 'topic'
             ? 'Topic'
             : node.source
-              ? SOURCE_LABEL[node.source]
+              ? sourceLabel(node.source, platform.words)
               : 'Item'
   );
   const sentence = $derived('text' in node && node.text ? node.text : '');
@@ -179,7 +180,7 @@
           />
         </svg>
       </span>
-      {joinNames(sources.map((s) => SOURCE_LABEL[s]))} agree
+      {joinNames(sources.map((s) => sourceLabel(s, platform.words)))} agree
     </p>
   {/if}
 

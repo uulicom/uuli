@@ -121,6 +121,10 @@ function notStarted(file: string, args: string[]): ChildProcess {
  */
 export function spawnTool(name: string, args: string[], opts: SpawnOptions = {}): ChildProcess {
   if (os !== 'win32') return spawn(name, args, opts);
+  // Uuli's own stdio bridge is launched by this exact Node binary. Do not
+  // resolve another node.exe on PATH or accept any other absolute command.
+  if (name === process.execPath)
+    return spawn(process.execPath, args, { ...opts, windowsHide: true });
   const dirs = envPath(opts.env ?? process.env).split(delimiterOf(os));
   const tool = findTool(name, dirs);
   if (!tool) return notStarted(name, args);

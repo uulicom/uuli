@@ -2,6 +2,7 @@
   import { DAY_MS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { get } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { fieldValue } from '#lib/keepers/custom-due.ts';
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
@@ -84,8 +85,8 @@
           <h3 class="text-body font-semibold">Export a report</h3>
           <p class="text-small text-content-secondary mt-1 max-w-[40rem]">
             The ZIP shows which features ran, when they ran and what went wrong. It includes app and
-            macOS versions, timings and counts. It leaves out chat text, file contents, people’s
-            names, paths and passwords.
+            operating system versions, timings and counts. It leaves out chat text, file contents,
+            people’s names, paths and passwords.
           </p>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -125,7 +126,12 @@
         {/if}
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-small text-content-muted">
-            Uuli saves the ZIP in Downloads. Nothing is sent automatically.
+            {#if platform.os === 'win32'}
+              Uuli saves the ZIP in Downloads. Windows may share or sync this folder. Uuli does not
+              upload the report.
+            {:else}
+              Uuli saves the ZIP in Downloads. Nothing is sent automatically.
+            {/if}
           </p>
           <Button
             busy={busy === 'export'}

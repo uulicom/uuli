@@ -25,7 +25,7 @@
   import { Participants } from '#lib/chats/participants.svelte.ts';
   import AgentInvite from '#lib/chats/AgentInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
-  import { roleLabel, agentsLink } from '#lib/chats/team.ts';
+  import { roleLabel, agentsLink, limitedGuest } from '#lib/chats/team.ts';
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import { handoffId } from '#lib/chats/sidebar-runs.ts';
@@ -87,6 +87,7 @@
     sentTime,
     type ThreadLine,
     refresh,
+    answeringGuests,
     repeatPrompt,
     type DoneButton,
     type LineAction
@@ -226,6 +227,7 @@
   let selected = $state<Selection>();
   let signInId = $state<string>();
   let chatAI = $state<AgentCli>();
+  let limitedChat = $state<string>();
   let plan = $state<{ chat: string; usage: PlanUsage }>();
 
   let savingModel = $state(false);
@@ -405,6 +407,11 @@
     return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
   }
   const addressed = $derived(invite?.addresses().agents ?? []);
+  const restrictedGuest = $derived(
+    guest
+      ? limitedGuest(room?.library, [guest])
+      : limitedGuest(invite?.addresses().library, addressed)
+  );
   async function approveGuest(always: boolean, brief: string) {
     const current = room;
     const proposal = invitation;
@@ -447,7 +454,9 @@
     };
   });
   let workflowChoices = $state<{ id: string; slug: string; name: string }[]>([]);
-  const workflowPrefix = $derived(/^\/([a-z0-9-]*)$/i.exec(text)?.[1]);
+  const workflowPrefix = $derived(
+    platform.can('live-commands') ? /^\/([a-z0-9-]*)$/i.exec(text)?.[1] : undefined
+  );
   $effect(() => {
     const folder = chat?.folder_id;
     if (!folder || workflowPrefix === undefined) {
@@ -839,7 +848,15 @@
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel || sampling) return;
+    if (platform.sample) {
+      toast('The garden sample keeps this as a draft until you close it.');
+      return;
+    }
     if (discussion.busy) return;
+    if (restrictedGuest && (q === undefined || guest)) {
+      toast('Guest questions need full text access. Your message is still here.');
+      return;
+    }
     if (q === undefined && invite) {
       const targets = invite.addresses();
       if (targets.loading) {
@@ -1041,8 +1058,13 @@
   }
 
   function repeat(line: Line) {
+    const guests = answeringGuests(lines, line.id);
+    if (guests.length) {
+      void discussion.askAgain(guests);
+      return;
+    }
     const answer = lines
-      .slice(lines.indexOf(line) + 1)
+      .slice(lines.findIndex((l) => l.id === line.id) + 1)
       .find((l) => l.role === 'uuli' && !l.trail?.handoff);
     const prompt = repeatPrompt(line, answer);
     if (!prompt.attach) {
@@ -2047,6 +2069,18 @@
                           line={l.id}
                           answered={l.trail?.cardActions?.map((a) => a.key) ?? []}
                         />{/key}
+                    {:else if l === lastLine && !thinking && !l.failed && !l.trail?.handledAccess && !l.trail?.stopped}
+                      {#key l.id}
+                        {#await get<{ choice: string | null }>('/api/settings/permissions?setup') then setup}
+                          {#if setup.choice === 'liveReads'}
+                            <LiveReadsAsk chat={id} line={l.id} />
+                          {:else if setup.choice === 'liveWrites'}
+                            <LiveWritesAsk chat={id} line={l.id} />
+                          {/if}
+                        {:catch}
+                          <!-- If the profile cannot be checked, offer no change. -->
+                        {/await}
+                      {/key}
                     {/if}
                     {#if l.trail?.asides?.length}
                       <!-- Uuli's own lines about the answer: beside it, never written into it. -->
@@ -2055,7 +2089,8 @@
                   {/if}
                   {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
                     {@const retry = l.id === lines.at(-1)?.id && !thinking}
-                    {@const canRetry = retry && !l.trail?.attachments && !l.trail?.reviewed}
+                    {@const canRetry =
+                      retry && !speaker && !l.trail?.attachments && !l.trail?.reviewed}
                     {#if retry && l.trail?.reviewed}
                       <p class="text-small text-content-secondary">
                         Uuli didn’t keep the reviewed text. Enter it again to retry.
@@ -2072,7 +2107,16 @@
                     {@const signIn =
                       l.trail?.signIn?.cli ??
                       (used && l.text === signInMessage(used) ? used : undefined)}
-                    {#if signIn}
+                    {#if speaker?.direct && retry}
+                      <div>
+                        <Button
+                          disabled={!!discussion.busy}
+                          onclick={() => void discussion.askAgain([speaker])}
+                        >
+                          Ask {speaker.name} again
+                        </Button>
+                      </div>
+                    {:else if signIn}
                       {#if retry}
                         {#key l.id}<ChatSignIn
                             chat={id}
@@ -2165,7 +2209,7 @@
                             {#each l.trail.pages as visit}
                               <p>
                                 {visit.host ?? 'Page'} · {visit.outcome === 'cached'
-                                  ? 'Read from this Mac'
+                                  ? `Read from this ${w.computer}`
                                   : visit.outcome === 'fetched'
                                     ? 'Fetched from site'
                                     : 'Unavailable'}
@@ -2341,7 +2385,13 @@
                 class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
               >
                 <div>
-                  {#if specialist}
+                  {#if platform.sample}
+                    <h2 class="text-heading font-semibold">Try a draft</h2>
+                    <p class="text-content-muted text-body mt-1">
+                      Type a message to see how it fits. The sample clears your draft when you close
+                      it.
+                    </p>
+                  {:else if specialist}
                     <AgentFace agent={specialist} size={74} />
                     <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
                     <p class="text-content-secondary mt-1">{roleLabel(specialist)}</p>
@@ -2353,7 +2403,7 @@
                   {/if}
                 </div>
                 <div class="flex flex-wrap justify-center gap-1.5">
-                  {#each room ? [] : SUGGEST as s (s)}
+                  {#each room || platform.sample ? [] : SUGGEST as s (s)}
                     <Chip onclick={() => submit(s)}>{s}</Chip>
                   {/each}
                 </div>
@@ -2535,7 +2585,7 @@
         {/snippet}
         {#if transcribing}
           <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
-            Transcribing on this Mac…
+            Transcribing on this {w.computer}…
           </p>
         {:else if transcript}
           <ActionCard
@@ -2554,10 +2604,6 @@
               </Button>
             </div>
           </ActionCard>
-        {/if}
-        {#if !requested.length && lastLine && !thinking && !lastLine.failed && !lastLine.trail?.handledAccess}
-          <LiveReadsAsk chat={id} line={lastLine.id} />
-          <LiveWritesAsk chat={id} line={lastLine.id} />
         {/if}
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
         {#if platform.macDesktop}<PullBar chat={id} />{/if}
@@ -2607,7 +2653,7 @@
             </div>
           {/if}
           <div class="flex flex-wrap items-center gap-2">
-            {#if chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
+            {#if !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
               {#key id + ':' + chat.folder_id}
                 {@const original = unfinished('chat:' + id)}
                 <AgentInvite
@@ -2626,7 +2672,7 @@
                 />
               {/key}
             {/if}
-            {#if chat?.folder_id && !text && !composer.files.length && !thinking}
+            {#if platform.can('live-commands') && chat?.folder_id && !text && !composer.files.length && !thinking}
               <button
                 type="button"
                 class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
@@ -2703,7 +2749,9 @@
                   type="submit"
                   variant={wrong ? 'quiet' : 'primary'}
                   class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                  disabled={!!discussion.busy ||
+                  disabled={platform.sample ||
+                    !!discussion.busy ||
+                    !!restrictedGuest ||
                     sampling ||
                     savingModel ||
                     (!text.trim() && !composer.files.length)}
@@ -2729,7 +2777,7 @@
               {#if guest}{AI_NAME[guest.target.cli]} · Guest{/if}
             </div>
           {/if}
-          {#if (guest || addressed.length) && !discussion.busy}
+          {#if (guest || addressed.length) && !discussion.busy && !restrictedGuest}
             <label class="flex items-center gap-2 text-caption text-content-secondary">
               <input
                 type="checkbox"
@@ -2744,7 +2792,8 @@
                 disabled={thinking}
                 bind:saving={savingModel}
                 failure={lastLine?.failed ? lastLine.id : undefined}
-                onchange={(cli, notice, usage) => {
+                onchange={(cli, notice, usage, limited) => {
+                  limitedChat = limited ? id : undefined;
                   plan = usage ? { chat: id, usage } : undefined;
                   chatAI = cli;
                   signInId = notice;
@@ -2759,12 +2808,32 @@
             <span class="text-status-danger-label" role="status">{composerWarning}</span>
           {:else if thinking}
             Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+          {:else if platform.sample}
+            <LinkLine line={NO_AI_LINE} />
           {:else if selected?.privateMode}
             AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
               Review settings
             </a>
           {:else if selected && !currentAI}
             <LinkLine line={NO_AI_LINE} />
+          {:else if restrictedGuest}
+            <span role="status">
+              {restrictedGuest.name} needs full text access to join as a guest.
+              <a class="text-accent-label hover:underline" href={agentsLink(roomFolder)}>
+                Chat directly in Agents
+              </a>
+              or
+              <a class="text-accent-label hover:underline" href="/settings#full-text">
+                review access
+              </a>.
+            </span>
+          {:else if currentAI && limitedChat === id && !guest && !addressed.length}
+            <span>
+              Earlier messages stay out of this request.
+              <a class="text-accent-label hover:underline" href="/settings#full-text">
+                Review full text access
+              </a>
+            </span>
           {/if}
           {#key id}
             <ContextMeter

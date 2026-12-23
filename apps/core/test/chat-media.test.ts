@@ -55,8 +55,14 @@ test('only the owning chat can display or download a referenced image, including
   const path = join(folder(id), image.id + '.png');
   assert.equal(image.width, 1);
   assert.equal(image.height, 1);
-  assert.equal((await stat(folder(id))).mode & 0o777, 0o700);
-  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  const dir = await stat(folder(id));
+  const file = await stat(path);
+  assert.ok(dir.isDirectory() && file.isFile());
+  // Windows reports synthetic mode bits. Exercise the owning-chat checks on both systems.
+  if (process.platform !== 'win32') {
+    assert.equal(dir.mode & 0o777, 0o700);
+    assert.equal(file.mode & 0o777, 0o600);
+  }
   assert.deepEqual(await readdir(folder(id)), [image.id + '.png']);
   assert.equal((await get(id, image.id)).status, 404);
   const { db } = await memory();

@@ -1,6 +1,7 @@
 // What the user seems to care about, from plain rules over signals Uuli already keeps: how they
 // answer people, who they keep in touch with, when they stop working, where their time goes. Each
 // care has plain evidence and a 0 to 100 score. Pure functions, each rule tested on its own.
+import { here } from '../words.ts';
 import { createHash } from 'node:crypto';
 import { dayOf, daysBetween, HOUR_MS, weekdayOf } from '@uuli/contract';
 
@@ -227,7 +228,7 @@ export function timeCares(spans: UseSpan[], from: number, now: number): Inferred
         statement: 'Weekends are yours',
         question: 'Should work wait until Monday?',
         evidence: [
-          `Under 20 minutes of work apps on ${free} of ${used.length} weekend days you used the Mac.`
+          `Under 20 minutes of work apps on ${free} of ${used.length} weekend days you used the ${here.computer}.`
         ],
         score: clamp(30 + 45 * frac + Math.min(10, used.length * 2), 0, 88)
       });

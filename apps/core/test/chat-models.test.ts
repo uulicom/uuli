@@ -496,6 +496,15 @@ test('alternate logins never inherit primary permissions or silently fall back',
     assert.equal(await fullTextAllowed(chatAccess(access)), true);
   });
   await mem.setSetting('profile-text:' + p.id, false);
+  const roster = await catalog();
+  assert.equal(roster.profiles.find((profile) => profile.id === p.id)?.limited, true);
+  assert.equal(
+    roster.profiles.find((profile) => profile.id === roster.primary)?.limited,
+    undefined
+  );
+  const menu = await catalog(chat.id);
+  assert.equal(menu.profiles.find((profile) => profile.id === p.id)?.limited, true);
+  assert.equal(menu.profiles.find((profile) => profile.id === menu.primary)?.limited, undefined);
   await withChatTarget(target, async () => {
     assert.equal(chatAccess(access)?.agent?.profileDir, other);
     assert.equal(chatAccess(access)?.agentTools, false);
@@ -572,6 +581,22 @@ test('a folder can opt out of connectors independently of isolation and AI setti
   await assert.rejects(saveDefaults(folder, { connectors: 'false' }), { status: 400 });
   await deleteFolder(folder, { chats: 'delete' });
   assert.equal(await mem.getSetting(connectorKey(chat.id)), null);
+});
+
+test('a desktop without a command sandbox only offers Plan and Ask me', async () => {
+  const { chatModes, modes } = await import('#lib/chats/models.ts');
+  assert.deepEqual(
+    chatModes(false).map((m) => m.value),
+    ['plan', 'ask']
+  );
+  assert.deepEqual(chatModes(true), modes);
+  const saved = chatModes(false, 'auto');
+  assert.deepEqual(
+    saved.map((m) => m.value),
+    ['plan', 'ask', 'auto']
+  );
+  assert.deepEqual(saved.at(-1), { value: 'auto', label: '🚀 Auto (saved)', disabled: true });
+  assert.deepEqual(chatModes(true, 'auto'), modes);
 });
 
 test('modes stay with a supported profile and never become global defaults', async (t) => {

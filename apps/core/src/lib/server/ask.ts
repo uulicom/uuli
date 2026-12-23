@@ -449,22 +449,27 @@ async function gather(
   // rest. An AI with no tools gets recall as before
   // (docs/decisions/2026-12-09_a-chat-gets-the-question-a-map-and-the-tools.md).
   const lean = list && !!live;
-  progress?.looking();
   const working = refs ?? [];
-  const recalled = await recall(
-    { question: q, purpose: 'chat', budget },
-    {
-      gate,
-      now,
-      context,
-      withText: true,
-      earlier,
-      ...(working.length ? { refs: working } : {}),
-      ...(lean ? { core: true as const } : {}),
-      ...(trace ? { trace: true } : {})
-    }
-  );
-  progress?.found(recalled);
+  // The limited prompt is built from the question and counts by gate.seal. No
+  // saved words can be used, so avoid searching them or loading the embedder.
+  let recalled: Recalled = { evidence: [], withheld: [], omitted: [], gaps: [] };
+  if (gate.fullText) {
+    progress?.looking();
+    recalled = await recall(
+      { question: q, purpose: 'chat', budget },
+      {
+        gate,
+        now,
+        context,
+        withText: true,
+        earlier,
+        ...(working.length ? { refs: working } : {}),
+        ...(lean ? { core: true as const } : {}),
+        ...(trace ? { trace: true } : {})
+      }
+    );
+    progress?.found(recalled);
+  }
   // Stand-ins made from here on are not recall's: other chats' first.
   const heldFrom: HeldFrom[] = [{ at: gate.standIns.size, section: 'other-chats' }];
   const states = chat ? (await import('./live/calendar.ts')).cardStates(chat) : [];
@@ -528,7 +533,7 @@ async function gather(
     cards.push(
       'Earlier attachments in this chat, oldest first. Each snapshot is fixed at upload. ' +
         'For a simple update or hypothetical, calculate from established results and the latest corrections directly. ' +
-        'Only if original details are missing or verification is requested, use read_attachment by number. Never search the Mac, memory or other chats to reconstruct an attachment. Ask for reattachment if unavailable. ' +
+        `Only if original details are missing or verification is requested, use read_attachment by number. Never search the ${here.computer}, memory or other chats to reconstruct an attachment. Ask for reattachment if unavailable. ` +
         snapshots
           .slice(-12)
           .map(
@@ -1131,7 +1136,10 @@ async function answerTurn(
   const recallStart = performance.now();
   const g = log
     ? await log.local(
-        { purpose: 'recall', label: 'Recall on this Mac (the embedding model, no AI)' },
+        {
+          purpose: 'recall',
+          label: `Recall on this ${here.computer} (the embedding model, no AI)`
+        },
         () => gather(input, { trace: true })
       )
     : await gather(input, { trace: false });

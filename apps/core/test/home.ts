@@ -26,6 +26,13 @@ export function useThrowawayHome(tag: string, options: HomeOptions = {}): string
     HOME: join(dir, 'login'),
     UULI_HOME: join(dir, 'uuli')
   };
+  if (process.platform === 'win32') {
+    // Windows resolves the home and browser profiles independently of HOME.
+    folders.USERPROFILE = folders.HOME;
+    folders.APPDATA = join(folders.HOME, 'AppData', 'Roaming');
+    folders.LOCALAPPDATA = join(folders.HOME, 'AppData', 'Local');
+    if (options.tmp) folders.TEMP = folders.TMP = join(dir, 'tmp');
+  }
   if (options.scan) folders.UULI_SCAN_HOME = join(dir, 'home');
   if (options.tmp) folders.TMPDIR = join(dir, 'tmp');
   const kept = Object.fromEntries(

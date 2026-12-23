@@ -1,3 +1,4 @@
+import { here } from '../words.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 // The gate on every way out. Each call that sends what Uuli knows off the Mac opens one gate for
 // its exit: sources pass `keep`, and what leaves passes `seal` (an AI request) or `sealValue` (an
@@ -233,8 +234,7 @@ export const ownAi = (exit: Exit): boolean => OWN_AI.has(exit) || exit.startsWit
  * How the held line ends: what the AI may say of what was held, and never that it is not there. In
  * a piece it writes, what was held is left out with one line saying so, never a placeholder.
  */
-export const HELD_LINE =
-  'The omitted context was withheld from this request. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their Mac. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
+export const HELD_LINE = `The omitted context was withheld from this request. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their ${here.computer}. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.`;
 
 /** Omitted context is reported to the AI by count. */
 export function heldLine(held: Withheld[], _exit?: Exit): string {
@@ -479,13 +479,9 @@ export async function openGate<E extends Exit>(
     );
     const { docs, messages, days } = rows[0];
     return (
-      'Full text is turned off. Uuli holds ' +
-      docs +
-      ' document passages and ' +
-      messages +
-      ' message passages across ' +
-      days +
-      ' days. Only counts are available.'
+      `Full text is turned off. Uuli holds ${docs} document passage${docs === 1 ? '' : 's'} and ` +
+      `${messages} message passage${messages === 1 ? '' : 's'} across ${days} day${days === 1 ? '' : 's'}. ` +
+      'Only counts are available.'
     );
   }
   // A line is judged once per gate, so a line kept by a source and sealed again counts once.

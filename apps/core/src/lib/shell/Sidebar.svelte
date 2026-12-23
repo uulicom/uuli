@@ -15,7 +15,7 @@
   import {
     groupCount,
     placeNotices,
-    PLACES,
+    placesFor,
     railPlaces as primary,
     type Notice,
     type Place
@@ -119,8 +119,9 @@
     else return;
     e.preventDefault();
   }
-  const extra = PLACES.filter((p) => p.group === 'you' && !primary.includes(p));
-  const mac = PLACES.filter((p) => p.group === 'mac');
+  const places = $derived(placesFor(w.system));
+  const extra = $derived(places.filter((p) => p.group === 'you' && !primary.includes(p)));
+  const mac = $derived(places.filter((p) => p.group === 'mac'));
   const moreActive = $derived([...extra, ...mac].some((p) => here(p.href)));
   const rail =
     'shortcut pressable relative isolate grid size-9 shrink-0 place-items-center rounded-10 text-content-secondary hover:bg-surface-card-hover hover:text-content-primary aria-[current=page]:text-accent-label aria-[current=page]:bg-accent-surface';
@@ -269,8 +270,8 @@
       </DropdownMenu.Root>
       <div class="flex-1"></div>
     </Breather>
-    <div class="relative z-40"><KeepAwake /></div>
-    {#each PLACES.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
+    {#if platform.os === 'darwin'}<div class="relative z-40"><KeepAwake /></div>{/if}
+    {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
   <ChatList {faces} hereMark={here_mark} />
 </aside>

@@ -1,3 +1,5 @@
+import { platform } from '../platform.svelte.ts';
+
 export type Appearance = 'system' | 'light' | 'dark';
 const key = 'uuli.appearance';
 
@@ -31,15 +33,21 @@ export function chooseAppearance(value: Appearance) {
   } catch {
     // The current window still works with storage disabled.
   }
+  syncShell();
+}
+
+function syncShell() {
   const shell = (
     window as Window & {
       __TAURI_INTERNALS__?: {
+        metadata: { currentWindow: { label: string } };
         invoke(command: string, args: { choice: Appearance }): Promise<unknown>;
       };
     }
   ).__TAURI_INTERNALS__;
-  // The Mac shell also styles its startup window and the screen selection toolbar.
-  void shell?.invoke('set_appearance', { choice: value }).catch(() => {});
+  if (shell?.metadata.currentWindow.label === 'main') {
+    void shell.invoke('set_appearance', { choice: appearance.choice }).catch(() => {});
+  }
 }
 
 export function watchAppearance() {
@@ -50,6 +58,8 @@ export function watchAppearance() {
     apply();
   }
   apply();
+  // Windows draws its own title bar. Restore the choice from this profile on each launch.
+  if (platform.os === 'win32') syncShell();
   system.addEventListener('change', apply);
   window.addEventListener('storage', sync);
   return () => {

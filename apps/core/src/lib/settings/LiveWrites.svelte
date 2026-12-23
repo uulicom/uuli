@@ -53,7 +53,9 @@
   let busy = $state(false);
   let refused = $state('');
   const w = $derived(platform.words);
-  const permissionHelp = $derived(fileWritePrerequisite(readsOn, checked));
+  const permissionHelp = $derived(
+    fileWritePrerequisite(readsOn, checked, false, platform.can('live-commands'))
+  );
 
   async function load() {
     try {
@@ -124,8 +126,12 @@
       await load();
   }
 
-  const MORE =
-    'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed. Work sessions ask separately before running checks and commands.';
+  const MORE = $derived(
+    'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed.' +
+      (platform.can('live-commands')
+        ? ' Work sessions ask separately before running checks and commands.'
+        : '')
+  );
 </script>
 
 {#if compact}
@@ -133,8 +139,9 @@
     <div class="min-w-0">
       <div class="text-small font-semibold">{writeSwitch}</div>
       <div class="text-content-muted text-caption mt-0.5 max-w-[40rem]">
-        Uuli can change files in folders you allow and in a repo during a work session. You can
-        review pending changes in chat and undo completed ones.
+        Uuli can change files in folders you allow{platform.can('live-commands')
+          ? ' and in a repo during a work session'
+          : ''}. You can review pending changes in chat and undo completed ones.
       </div>
     </div>
     <Toggle bind:checked label={writeSwitch} onchange={changed} />
@@ -158,8 +165,9 @@
           {#if failed}
             {READ_FAILED}
           {:else}
-            Uuli can make changes you request in the folders below and in a repo during a work
-            session. When a change needs your approval, you can review it in chat first.
+            Uuli can make changes you request in the folders below{platform.can('live-commands')
+              ? ' and in a repo during a work session'
+              : ''}. When a change needs your approval, you can review it in chat first.
             {permissionHelp}
           {/if}
         </div>
@@ -176,24 +184,26 @@
     {/if}
     {#if checked && !failed}
       {#if save}
-        <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
-          <div class="text-small flex items-center justify-between gap-3">
-            <div>
-              <div class="font-medium">Start work sessions in isolated worktrees</div>
-              <p class="text-caption text-content-muted">
-                Give each chat a separate Git branch and folder. You can override this in folder
-                settings or when starting work.
-              </p>
+        {#if platform.macDesktop}
+          <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
+            <div class="text-small flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium">Start work sessions in isolated worktrees</div>
+                <p class="text-caption text-content-muted">
+                  Give each chat a separate Git branch and folder. You can override this in folder
+                  settings or when starting work.
+                </p>
+              </div>
+              <Toggle
+                bind:checked={isolated}
+                label="Start work sessions in isolated worktrees"
+                disabled={busy}
+                onchange={isolation}
+              />
             </div>
-            <Toggle
-              bind:checked={isolated}
-              label="Start work sessions in isolated worktrees"
-              disabled={busy}
-              onchange={isolation}
-            />
+            {#if readsOn}<Worktrees />{/if}
           </div>
-          {#if platform.macDesktop && readsOn}<Worktrees />{/if}
-        </div>
+        {/if}
         <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
           <div class="text-small font-medium">Shortcuts for direct requests</div>
           <p class="text-caption text-content-muted">

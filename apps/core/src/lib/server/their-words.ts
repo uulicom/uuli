@@ -9,6 +9,7 @@
 // The rule is said in the tool's description and above the blocks in every answer.
 // docs/decisions/2026-11-25_your-ai-reads-their-words-fenced-and-closes-with-undo.md,
 // docs/decisions/2026-12-09_everything-found-is-fenced-and-names-match-as-written.md
+import { here } from './words.ts';
 import { randomBytes } from 'node:crypto';
 
 /** The most of one person's words a block carries. */
@@ -85,7 +86,7 @@ export type Mask = (kind: MaskKind, real: string) => string;
  * For words that never come back through Uuli (the MCP server, whose answers the person reads in
  * their own AI): what kind of thing was there, never its words.
  */
-export const KEPT_ON_MAC: Mask = (kind) => `[${kind} kept on this Mac]`;
+export const KEPT_ON_MAC: Mask = (kind) => `[${kind} kept on this ${here.computer}]`;
 
 // Preserve the link and long-number stand-ins for third-party messages.
 export function maskRuns(text: string, mask: Mask, opts: { links?: boolean } = {}): string {

@@ -203,6 +203,24 @@ export function notTheirLoginRule(name: string | null | undefined): string {
 /** Claude Code's switch that leaves the login's claude.ai connectors out of a call. */
 export const CLAUDEAI_CONNECTORS_OFF = { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } as const;
 
+// A clean launch still needs to find Windows, the selected user's default
+// settings and writable temp folders. Windows environment names ignore case.
+const windowsPaths = new Set([
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'TMP',
+  'TEMP'
+]);
+export function windowsProfileEnv(env: NodeJS.ProcessEnv, os = process.platform) {
+  if (os !== 'win32') return {};
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => windowsPaths.has(key.toUpperCase()))
+  );
+}
+
 /** The environment for a call that carries a prompt: the login's, less its own instructions and memory. */
 export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
   const env = agentEnv(agent, path);
@@ -227,6 +245,9 @@ export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
           ? []
           : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
   ]);
-  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => keys.has(k)));
+  const clean = {
+    ...windowsProfileEnv(env),
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => keys.has(k)))
+  };
   return agent.cli === 'claude' ? { ...clean, ...CLAUDE_PERSONAL_OFF } : clean;
 }

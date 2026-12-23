@@ -1,5 +1,5 @@
 // The one line for every place that needs the person's AI when none is picked. It names where the
-// AI is picked: Settings, under Your AI, where "Uuli answers with" sets it. No Svelte and no
+// AI is picked: Settings, under AI providers. No Svelte and no
 // server code, so the server's answers and the pages import the same words.
 
 /**
@@ -9,8 +9,9 @@
 export const NO_AI_LINE = {
   before: 'Uuli has no AI to use yet. Pick one in ',
   text: 'Settings',
-  after: ', under Your AI.',
-  href: '/settings#connect'
+  after: ', under AI providers.',
+  href: '/settings#connect',
+  sampleText: 'AI is off in the garden sample. Open regular Uuli to choose a provider.'
 };
 
 /** The same line as plain text: what the server answers, and what the floating panel shows. */

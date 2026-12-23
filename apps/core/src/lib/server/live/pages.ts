@@ -7,6 +7,7 @@
 // address the AI makes up could carry what it read to any site.
 // docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md
 // docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md
+import { here } from '../words.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { DAY_MS, dateWords, dayOf } from '@uuli/contract';
 import { pageAddress, pageText } from '@uuli/funnel';
@@ -170,7 +171,7 @@ export async function readPage(
   if (fresh)
     return {
       page: { host: new URL(address).hostname, outcome: 'cached' },
-      heading: 'A page Uuli read from its site before, kept on this Mac',
+      heading: `A page Uuli read from its site before, kept on this ${here.computer}`,
       lines: linesOf(kept.rows),
       notes: [
         `Uuli read ${address} on ${dateWords(dayOf(new Date(kept.rows[0].added)))}; nothing was asked of the site now.`

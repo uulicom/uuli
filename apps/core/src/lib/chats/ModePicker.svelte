@@ -5,7 +5,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
-  import { faster, modes, type ChatMode, type ModeScope } from './models.ts';
+  import { chatModes, faster, modes, type ChatMode, type ModeScope } from './models.ts';
   let {
     value,
     chat,
@@ -27,6 +27,8 @@
   let compare: HTMLDialogElement;
   let pending = $state<{ mode: ChatMode; scope: ModeScope } | undefined>();
   let loading = $state(false);
+  const commands = $derived(platform.can('live-commands'));
+  const choices = $derived(chatModes(commands, value));
   const detail: Record<ChatMode, string> = {
     plan: 'Inspect files, search and propose next steps. No project edits, commands or app actions. Connected tools are limited to verified Linear lookups.',
     ask: 'Use your existing approvals. Review new requests as they come up. This is the default.',
@@ -59,7 +61,7 @@
     size="sm"
     class={style}
     disabled={locked || loading}
-    options={modes}
+    options={choices}
     {value}
     onchange={select}
   />
@@ -92,10 +94,12 @@
     </button>
   </header>
   <p class="text-small text-content-secondary px-5 pb-3">
-    {provider} · Auto uses your provider’s automatic review when supported. Other modes use Uuli’s controls.
+    {provider} · {commands
+      ? 'Auto uses your provider’s automatic review when supported. Other modes use Uuli’s controls.'
+      : 'Choose how Uuli handles requests. Work sessions and commands are unavailable on this computer.'}
   </p>
   <div class="mx-3 grid gap-1">
-    {#each modes as mode (mode.value)}
+    {#each choices as mode (mode.value)}
       <section class="rounded-10 px-3 py-2 {value === mode.value ? 'bg-surface-card-hover' : ''}">
         <h3 class="text-small flex items-center justify-between font-semibold">
           {mode.label}
@@ -104,7 +108,11 @@
             </span>{/if}
         </h3>
         <p class="text-small text-content-secondary mt-1">
-          {detail[mode.value]}{#if mode.value === 'auto' && platform.macDesktop}{' '}
+          {#if !commands && faster(mode.value)}
+            Work sessions are unavailable on this computer. {#if mode.value === 'auto'}Auto can
+              still allow public page reads.{/if}
+            Choose Ask me to remove this shortcut.
+          {:else}{detail[mode.value]}{/if}{#if mode.value === 'auto' && platform.macDesktop}{' '}
             In a trusted work session, you can let your provider run its own tools and review commands.
             Uuli can also check out a PR, run a local server and open the preview in your chosen browser.
             It can publish commits and merge when green on explicit request.{/if}

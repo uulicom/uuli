@@ -17,7 +17,8 @@ import {
   writeFileSync
 } from 'node:fs';
 import { codexImages } from './codex-images.ts';
-import { mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, realpath, stat } from 'node:fs/promises';
+import { releaseProviderTemp } from './provider-temp.ts';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
@@ -95,7 +96,7 @@ export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
   try {
     await runCli(run);
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    releaseProviderTemp(cwd);
   }
 }
 

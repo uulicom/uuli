@@ -226,10 +226,7 @@
     </div>{/if}
   <div class="min-h-0 flex-1">
     {#if off}
-      <Page
-        title="Your people"
-        lede="{off}: your people come from the faces you name in Apple Photos."
-      />
+      <Page title="Your people" lede={off} />
     {:else if data}
       {#key load}
         <PeopleView

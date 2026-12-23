@@ -6,6 +6,7 @@
 // answers differently the second time (DNS rebinding) cannot reach this Mac. A scan copy reads its
 // invented `.example` pages from its own home instead and never touches the network.
 // docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md
+import { here } from '../words.ts';
 import { lookup } from 'node:dns/promises';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -32,7 +33,7 @@ export type GotPage =
 /** Uuli's own words for each way a page could not be read. */
 export const PAGE_WORDS = {
   notWeb: 'Uuli reads only web pages, with an address that starts http or https.',
-  local: 'That address is on this Mac or its own network, so Uuli did not open it.',
+  local: `That address is on this ${here.computer} or its own network, so Uuli did not open it.`,
   scratch: 'This copy of Uuli reads only the invented pages in its own home, never the internet.',
   missing: 'That page is not there.',
   notPage: 'That address is a file, not a page Uuli can read.',
@@ -125,7 +126,7 @@ export async function localHost(
 export class PrivateAddress extends Error {
   readonly code = 'UULI_PRIVATE_ADDRESS';
   constructor(host: string) {
-    super(`${host} resolves to this Mac or its own network`);
+    super(`${host} resolves to this ${here.computer} or its own network`);
   }
 }
 

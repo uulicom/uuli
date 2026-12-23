@@ -16,6 +16,7 @@ import {
   type FocusSpan
 } from '@uuli/funnel';
 import { memory, type Memory } from '@uuli/memory';
+import { available } from '@uuli/platform';
 import { withDiskNow } from '../full-disk.ts';
 import { NO_HOME, readHome } from '../homes.ts';
 import { currentFront } from '../sources/front.ts';
@@ -47,7 +48,7 @@ const asItem = (app: string): RawItem => ({
  * Whether Screen Time is there to copy: on; off (no or empty AppUsage stream); no access (switch
  * off or read refused); or unreadable (any other failure, never put down to Full Disk Access).
  */
-export type ScreenTime = 'on' | 'off' | 'no-access' | 'unreadable';
+export type ScreenTime = 'on' | 'off' | 'no-access' | 'unreadable' | 'unsupported';
 
 /** What each failed read of the record means: only a refused one is Full Disk Access. */
 const NOT_READ = {
@@ -184,6 +185,7 @@ export async function importAppHistory(
   now = new Date(),
   opts: { force?: boolean; read?: typeof readBiomeUsage } = {}
 ): Promise<ScreenTime> {
+  if (!available('screen-time') && !opts.read) return 'unsupported';
   const state = (g.uuliAppHistory ??= { at: 0, namesAt: 0 });
   if (!opts.force && state.screenTime && now.getTime() - state.at < IMPORT_EVERY_MS)
     return state.screenTime;
@@ -281,7 +283,7 @@ export async function appSpans(
   const cur = currentFront(now.getTime());
   if (cur && collecting(await watchState(), now))
     watched.push({ app: cur.app, start: cur.since, end: cur.end });
-  const use = await activeUse(now).catch(() => null);
+  const use = screenTime === 'unsupported' ? null : await activeUse(now).catch(() => null);
   const raw: AppSpan[] = [
     ...history.rows.map((r) => ({
       app: r.app,

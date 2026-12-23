@@ -137,7 +137,7 @@ export const messagesScanner: Scanner = {
   label: 'Messages',
   reads:
     os === 'win32'
-      ? 'Alerts from chat apps such as Slack, Teams and Discord: who you talk with, when, and what about. Understood on this PC.'
+      ? 'Alerts from chat apps such as Slack, Teams and Discord: who you talk with, when, and what about. Understood on this computer.'
       : 'Messages, WhatsApp, and alerts from Slack, Teams and Signal: who you talk with, when, and what about. Understood on this Mac.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     if (!ctx.deep.messages) throw new ScanSkipped('Messages is off');

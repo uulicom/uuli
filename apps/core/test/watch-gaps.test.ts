@@ -61,7 +61,7 @@ async function readAll(source: Source, ctx: ReadContext, since?: string): Promis
 // ---------------------------------------------------------------------------
 // Pages visited
 
-const chromiumTime = (d: Date) => (Math.floor(d.getTime() / 1000) + 11_644_473_600) * 1_000_000;
+const chromiumTime = (d: Date) => (d.getTime() + 11_644_473_600_000) * 1000;
 /** The time a Chromium browser gives back for `d`: whole seconds. */
 const chromeAt = (d: Date) => new Date(Math.floor(d.getTime() / 1000) * 1000).toISOString();
 
@@ -85,6 +85,49 @@ function chromiumHistory(home: string, place: string, times: Date[]) {
 
 const CHROME = join('Library', 'Application Support', 'Google', 'Chrome');
 const EDGE = join('Library', 'Application Support', 'Microsoft Edge');
+
+test('the empty read on resume cannot reopen a breather on the next browser sweep', async () => {
+  const home = newHome();
+  const resume = new Date(Math.floor(Date.now() / 1000) * 1000 - 180_000 + 500);
+  const switches = { browser: true, searches: true };
+  const first = context(home, resume, { switches });
+  assert.deepEqual(await readAll(visitsSource, first.ctx, resume.toISOString()), []);
+  // History may be flushed after the pause ends, even within the same second.
+  chromiumHistory(
+    home,
+    EDGE,
+    [-2600, -1, 0, 1, 2000].map((ms) => new Date(resume.getTime() + ms))
+  );
+  const next = context(home, new Date(resume.getTime() + 2 * MINUTE), { switches });
+  const visits = await readAll(visitsSource, next.ctx, first.cursors[0]);
+  assert.deepEqual(
+    visits.map((v) => v.body.title),
+    ['Page 4', 'Page 5']
+  );
+  assert.deepEqual(first.cursors, [resume.toISOString()]);
+});
+
+test('Safari respects the fractional second when a breather ends', async () => {
+  const home = newHome();
+  const safari = join(home, 'Library', 'Safari');
+  mkdirSync(safari, { recursive: true });
+  const resume = new Date('2026-01-01T12:00:00.500Z');
+  const cut = (resume.getTime() - 978_307_200_000) / 1000;
+  execFileSync('/usr/bin/sqlite3', [join(safari, 'History.db')], {
+    input: `create table history_items (id integer primary key, url text);
+      create table history_visits (id integer primary key, history_item integer, visit_time real, title text);
+      insert into history_items values (1, 'https://example.org/');
+      insert into history_visits values (1, 1, ${cut - 0.001}, 'Before'), (2, 1, ${cut}, 'At'), (3, 1, ${cut + 0.001}, 'After');`
+  });
+  const { ctx } = context(home, new Date(resume.getTime() + MINUTE), {
+    switches: { browser: true, searches: true }
+  });
+  const visits = await readAll(visitsSource, ctx, resume.toISOString());
+  assert.deepEqual(
+    visits.map((v) => v.body.title),
+    ['After']
+  );
+});
 
 test("visits never move the cursor past a capped file's unread rows", async () => {
   const home = newHome();

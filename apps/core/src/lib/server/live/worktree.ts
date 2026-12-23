@@ -1301,8 +1301,9 @@ export async function beginWork(
     const connectors = (await mem.getSetting<boolean>(connectorKey(chat))) !== false;
     if (!isolated) return startSession(chat, path, access, Date.now(), undefined, connectors);
     const a = addable(path, access);
-    if (!a.ok || a.kind !== 'code' || !readHome() || boxMissing())
-      return failure('Choose an available Git project on this Mac.');
+    if (boxMissing()) return failure('Work sessions are unavailable on this computer.');
+    if (!a.ok || a.kind !== 'code' || !readHome())
+      return failure('Choose an available Git project on this computer.');
     let tree: Worktree;
     if (mode === 'resume') {
       const saved = await mem.getSetting<Worktree>(treeKey(chat));

@@ -281,7 +281,9 @@
   {@render children()}
 </div>
 <div
-  class="flex shrink-0 items-center {toolbar ? 'gap-2 flex-wrap' : 'flex-col justify-end gap-0.5'}"
+  class="flex shrink-0 items-center {toolbar
+    ? 'gap-2 flex-wrap'
+    : 'compose-actions flex-col justify-end gap-0.5'}"
 >
   <input
     hidden
@@ -320,3 +322,12 @@
 
   {@render actions()}
 </div>
+
+<style>
+  @media (min-width: 760px) and (max-height: 720px) {
+    .compose-actions {
+      flex-direction: row;
+      align-items: flex-end;
+    }
+  }
+</style>

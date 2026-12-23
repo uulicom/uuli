@@ -332,7 +332,7 @@
         </div>
       {/if}
       <p class="text-caption text-content-muted">
-        Uuli keeps this report on your Mac. Input includes cached tokens when reported.
+        Uuli keeps this report on your computer. Input includes cached tokens when reported.
       </p>
     </div>
   {:else if !failed}

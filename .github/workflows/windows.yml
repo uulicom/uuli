@@ -1,0 +1,71 @@
+name: Windows preview
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test Windows sources, permissions, accounts and voice
+        run: >-
+          node --experimental-test-module-mocks --test --test-concurrency=2
+          packages/platform/test/*.test.ts
+          packages/funnel/test/*windows*.test.ts
+          apps/core/test/windows-paths.test.ts
+          apps/core/test/windows-reveal.test.ts
+          apps/core/test/windows-diagnostics.test.ts
+          apps/core/test/diagnostic-export.test.ts
+          apps/core/test/windows-tools.test.ts
+          apps/core/test/windows-vault.test.ts
+          apps/core/test/watch-windows.test.ts
+          apps/core/test/first-run.test.ts
+          apps/core/test/setup-progress.test.ts
+          apps/core/test/code-folders.test.ts
+          apps/core/test/settings-search.test.ts
+          apps/core/test/connections.test.ts
+          apps/core/test/connection-oauth.test.ts
+          apps/core/test/connector-writes.test.ts
+          apps/core/test/chat-order.test.ts
+          apps/core/test/chat-progress.test.ts
+          apps/core/test/sidebar.test.ts
+          apps/core/test/quick-find.test.ts
+          apps/core/test/drafts.test.ts
+          apps/core/test/task-space.test.ts
+          apps/core/test/mcp-token.test.ts
+          apps/core/test/own-profile.test.ts
+          apps/core/test/provider-login.test.ts
+          apps/core/test/provider-cleanup.test.ts
+          apps/core/test/voice-listen.test.ts
+          apps/core/test/words.test.ts
+          apps/core/test/server-words.test.ts
+          apps/core/test/organize.test.ts
+          apps/core/test/chat-media.test.ts
+          apps/core/test/settings-calendar.test.ts
+          apps/core/test/list-states.test.ts
+          packages/models/test/shipping.test.ts
+          apps/desktop/test/windows-sample.test.ts
+      - name: Test installer checks with fictional files
+        run: node --test --test-name-pattern=Windows apps/desktop/test/check-bundle.test.ts
+      # Pull requests need neither a private model archive nor a signing identity.
+      - name: Start and stop the staged Windows app with a temporary profile
+        run: npm run stage -w @uuli/desktop
+      - name: Test the Windows desktop shell
+        run: cargo test --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml --target x86_64-pc-windows-msvc

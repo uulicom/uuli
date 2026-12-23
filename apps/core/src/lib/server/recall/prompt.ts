@@ -29,7 +29,7 @@ export const HEADINGS = {
   passages: 'Word for word, from what Uuli keeps (documents, pages, messages, prompts)',
   reveal: 'Who the user is',
   // What a chat's read tools gave during the turn (`live/`), sent again with a re-ask.
-  opened: 'Read just now, on this Mac'
+  opened: `Read just now, on this ${here.computer}`
 } as const;
 export type Section = keyof typeof HEADINGS;
 

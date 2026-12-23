@@ -69,7 +69,7 @@ const one = (kind: string) => items.find((i) => i.kind === kind);
 test('hardware, Windows version and locale, in the Mac item kinds', () => {
   assert.equal(one('hardware')?.label, 'Contoso Ridge 14');
   assert.equal(one('hardware')?.facts?.memory, '32 GB');
-  assert.equal(one('os')?.text, 'This PC runs Windows 11 Pro (build 26200).');
+  assert.equal(one('os')?.text, 'This computer runs Windows 11 Pro (build 26200).');
   assert.equal(one('locale')?.label, 'en-NZ');
 });
 
@@ -129,6 +129,32 @@ test('the Desktop is counted where Windows keeps it, only when it was picked', a
     undefined
   );
 });
+
+test(
+  'a redirected Documents folder is left alone unless chosen',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    let probes = 0;
+    const dir = join(home, '..', 'redirected-fixture');
+    const mock = async () => ({
+      manufacturer: 'Virtual',
+      model: 'Ridge',
+      documents: dir,
+      os: 'Windows',
+      build: '1',
+      locale: 'en',
+      run: [],
+      bluetooth: [],
+      usb: [],
+      displays: []
+    });
+    await windowsSystemItems(ctxFor(home, []), mock, async () => {
+      probes++;
+      return new Set();
+    });
+    assert.equal(probes, 0);
+  }
+);
 
 test('a PowerShell profile kept only in the cloud is never opened and is counted', async () => {
   const profile = join(home, 'Docs', 'PowerShell', 'Microsoft.PowerShell_profile.ps1');

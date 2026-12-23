@@ -1,5 +1,6 @@
 // One storyteller writes the whole arc. A separate reader checks direct messages
 // for explicit relationships. The broader reveal supplies investigated examples.
+import { here } from '../words.ts';
 import { isLocalStop } from '../ai/local-stop.ts';
 import { revealHelp } from '#lib/capabilities.ts';
 import type {
@@ -31,7 +32,7 @@ import { writerEvidence, type References } from './writer-evidence.ts';
 import { firstPersonClose, guessesRelationship, NARRATION } from './narration.ts';
 import { todayLine } from '../today.ts';
 
-const SAFE = `Never mention money, health, their home address, home security, religion, politics, sexuality, job searches, other people's jobs, legal matters or bodies. Name a person only as the evidence names them. In narration prefer the supplied personal name or numbered contact label. The Mac restores a contact number to the person's name. A role in parentheses gives context; use the role alone when there is no name or number. A family nickname, contact-card label, greeting or sign-off can reflect a child's perspective or the speaker's household vocabulary. Never promote it into a personal name or a relationship to the user. A third person mentioned in a message is distinct from its sender and recipient. Describe a relationship, in any language, when the user confirmed it or a line explicitly states how the identified contact and user are related. When a line states who someone is, say it plainly; never ask about a relationship a line states, and never ask who someone is to them. Never work it out from how they talk or what they arrange: someone who swaps weekends or sorts school runs with them may not be a partner, and someone they help may not be a friend. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Call someone a partner only when the evidence calls them one or the user confirmed it. With no word, say what they do together, and put the evidence in "because". Who matters most comes from what the words show (thanks, care, time and plans together), never from how often someone writes: a co-parent in another home, a boss or a school can fill the messages with arrangements. Someone they live apart from is never who they lean on or are closest to unless their words say so. Never ask what someone is called or for a name to use: you see people by a label on purpose, and Uuli shows the user their names. Keep dates in the private evidence only. No em-dashes.`;
+const SAFE = `Never mention money, health, their home address, home security, religion, politics, sexuality, job searches, other people's jobs, legal matters or bodies. Name a person only as the evidence names them. In narration prefer the supplied personal name or numbered contact label. The ${here.computer} restores a contact number to the person's name. A role in parentheses gives context; use the role alone when there is no name or number. A family nickname, contact-card label, greeting or sign-off can reflect a child's perspective or the speaker's household vocabulary. Never promote it into a personal name or a relationship to the user. A third person mentioned in a message is distinct from its sender and recipient. Describe a relationship, in any language, when the user confirmed it or a line explicitly states how the identified contact and user are related. When a line states who someone is, say it plainly; never ask about a relationship a line states, and never ask who someone is to them. Never work it out from how they talk or what they arrange: someone who swaps weekends or sorts school runs with them may not be a partner, and someone they help may not be a friend. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Call someone a partner only when the evidence calls them one or the user confirmed it. With no word, say what they do together, and put the evidence in "because". Who matters most comes from what the words show (thanks, care, time and plans together), never from how often someone writes: a co-parent in another home, a boss or a school can fill the messages with arrangements. Someone they live apart from is never who they lean on or are closest to unless their words say so. Never ask what someone is called or for a name to use: you see people by a label on purpose, and Uuli shows the user their names. Keep dates in the private evidence only. No em-dashes.`;
 
 const VOICE = `How Uuli speaks (this matters more than anything else):
 - Speak warmly and stay within what the evidence actually shows. Never rank people by importance. A conclusion about a person rests on what the words show, not on how many there are.
@@ -60,7 +61,7 @@ Before keeping a reflection, ask whether it adds anything beyond the two facts, 
 
 ${VOICE}
 
-Never infer what this Mac is mainly used for or how much of their life is work. Volume reflects coverage. Consider relationships, interests, personal routines and work separately. No quota for any of them.
+Never infer what this ${here.computer} is mainly used for or how much of their life is work. Volume reflects coverage. Consider relationships, interests, personal routines and work separately. No quota for any of them.
 Each "because" entry copies the numbered line's integer "ref". A subject measures only what repeats on that line. A context describes a broader pattern such as a conversation or cluster. Give one short receipt per supporting line, with its date or range in "when". Each Mirror truth needs two distinct recurring subjects. Never promote details from context into habits.
 
 Tell one ${study ? 'connected' : 'short'} story addressing the listener as "you", the way a perceptive friend tells someone something they recognize about themselves. Choose a thread that two independent patterns genuinely share. If they have no common thread, let a change of scene show a contrast. Never invent a motive, feeling, relationship, cause, scene or dialogue to tie them together.
@@ -742,7 +743,10 @@ export function assemble(
         id: oid,
         claim: t.spoken,
         evidence: t.because.map((x) => ({ source: x.source, detail: `${x.when}: ${x.detail}` })),
-        why: sourcesLine(t.because.map((x) => x.source)),
+        why: sourcesLine(
+          t.because.map((x) => x.source),
+          here
+        ),
         confidence: t.confidence,
         bucket: BUCKET[id] ?? 'work',
         highlights: [],

@@ -1,11 +1,12 @@
 // Start only after a successful scan and a separate opt-in.
 import type { RunEvent, AccessChoice } from '@uuli/contract';
+import { os } from '@uuli/platform';
 import { mayNote } from '../flow/day-choice.ts';
 
 async function startIfAllowed() {
   const { memory } = await import('@uuli/memory');
   const saved = await (await memory()).getSetting<AccessChoice>('access');
-  if (mayNote(saved, true)) await (await import('./watch/sweep.ts')).setWatch('on');
+  if (mayNote(saved, true, os)) await (await import('./watch/sweep.ts')).setWatch('on');
 }
 
 /** The part of a run this needs: whether it ended, what it said, and a way to listen. */

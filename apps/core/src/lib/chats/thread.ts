@@ -262,6 +262,19 @@ export function lineActions(
   return actions;
 }
 
+/** A direct mention can have several consecutive answers, including failures. */
+export function answeringGuests(lines: Line[], question: string) {
+  const guests: NonNullable<Trail['guest']>[] = [];
+  const start = lines.findIndex((l) => l.id === question && l.role === 'you');
+  if (start >= 0)
+    for (const line of lines.slice(start + 1)) {
+      const guest = line.trail?.guest;
+      if (!guest?.direct || line.role !== 'uuli') break;
+      guests.push(guest);
+    }
+  return guests;
+}
+
 /** Run again starts a new request. A saved snapshot is never silently attached as a new upload. */
 export function repeatPrompt(line: Line, answer?: Line) {
   const files =

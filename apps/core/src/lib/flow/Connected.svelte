@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AccessChoice } from '@uuli/contract';
+  import { platform } from '#lib/platform.svelte.ts';
   import { untrack } from 'svelte';
 
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -68,15 +69,15 @@
       {
         key: 'files',
         title: 'Open files when you ask',
-        on: 'Your AI can read files on this Mac during a chat. Changes need separate permission.',
-        off: 'Chats cannot open files on your Mac.'
+        on: `Your AI can read files on this ${platform.words.computer} during a chat. Changes need separate permission.`,
+        off: `Chats cannot open files on your ${platform.words.computer}.`
       }
     ];
     if (sorts)
       all.push({
         key: 'sort',
-        title: `${ai} sorts new messages`,
-        on: `As messages arrive, ${ai} reads the new lines to keep your list current.`,
+        title: `${ai} sorts new ${platform.os === 'win32' ? 'chat alerts' : 'messages'}`,
+        on: `As ${platform.os === 'win32' ? 'alerts' : 'messages'} arrive, ${ai} reads the new lines to keep your list current.`,
         off: 'Tasks only shows what you add. Asks and promises in your messages go unnoticed.'
       });
     return picks.text ? all : all.slice(0, 1);
@@ -125,6 +126,6 @@
 
   <p class="text-content-muted text-small max-w-[32rem]">
     Nothing goes to us. What goes to {ai} is covered by {vendor}’s terms for your plan. Settings,
-    What left this Mac, lists every time something leaves.
+    What left this {platform.words.computer}, lists every time something leaves.
   </p>
 </div>

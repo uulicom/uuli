@@ -1,10 +1,25 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isSandboxed } from '@uuli/platform';
+import { record } from '../diagnostics.ts';
 
 let swept = false;
+
+// Windows can keep the working directory locked after the driver has its
+// answer. Retry just the deletion in the background. Never replay the request
+// or replace its result, even when the directory stays locked.
+export function releaseProviderTemp(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    void rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).then(
+      () => record('provider.cleanup', { outcome: 'recovered' }),
+      () => record('provider.cleanup', { outcome: 'failed' }, 'warn')
+    );
+  }
+}
 
 // Older builds left no owner information. Never infer ownership from age alone.
 export async function cleanProviderTemps(root: string, now = Date.now()) {

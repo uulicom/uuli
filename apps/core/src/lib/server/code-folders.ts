@@ -7,7 +7,7 @@ import { readdir } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { os, powershellJson } from '@uuli/platform';
 import { readableNow } from './folder-access.ts';
-import { NO_HOME, readHome } from './homes.ts';
+import { limitedToHome, NO_HOME, readHome } from './homes.ts';
 
 /**
  * Folders never worth walking: system data, media libraries, caches, the Trash. AppData (whose
@@ -113,7 +113,13 @@ export async function codeFoldersUnder(bases: Base[], maxDepth = 4): Promise<Cod
     for (const e of entries) {
       if (!e.isDirectory() || e.isSymbolicLink()) continue;
       if (e.name.startsWith('.') || SKIP.has(e.name) || e.name.endsWith('.app')) continue;
-      if (drive && depth === 0 && (DRIVE_SKIP.has(e.name) || e.name.startsWith('$'))) continue;
+      // Parallels exposes host folders under the fixed drive's Mac directory.
+      if (
+        drive &&
+        depth === 0 &&
+        (DRIVE_SKIP.has(e.name) || e.name.toLowerCase() === 'mac' || e.name.startsWith('$'))
+      )
+        continue;
       await walk({ path: base, drive, until, skip }, join(dir, e.name), depth + 1);
     }
   };
@@ -142,7 +148,7 @@ async function walkEverywhere(closed: string[]): Promise<CodeFolder[]> {
   const deadline = Date.now() + BUDGET_MS;
   // PowerShell and the drives' roots get a second each before the home folder, which can take
   // the whole budget.
-  const drives = await fixedDrives(1000);
+  const drives = limitedToHome() ? [] : await fixedDrives(1000);
   const rootsUntil = Math.min(deadline, Date.now() + 1000);
   const skip = (dir: string) => closed.includes(dir);
   return codeFoldersUnder([
@@ -159,7 +165,7 @@ export async function findCodeFolders(
   walk: (closed: string[]) => Promise<CodeFolder[]> = walkEverywhere
 ): Promise<CodeFolder[]> {
   const closed = await closedNow(readHome() ?? NO_HOME);
-  const key = closed.join('\n');
+  const key = JSON.stringify([readHome(), limitedToHome(), closed]);
   if (cache && cache.key === key && Date.now() - cache.at < 10 * 60_000) return cache.folders;
   walking ??= walk(closed)
     .then((folders) => {

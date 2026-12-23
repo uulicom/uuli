@@ -29,6 +29,7 @@ import {
   type Due
 } from '@uuli/contract';
 import { memory, type Db } from '@uuli/memory';
+import { available } from '@uuli/platform';
 import type { CalendarDiffers } from '#lib/keepers/types.ts';
 import { calendarChangesOn } from '../live/calendar-turn.ts';
 import { sameTextKey } from './held-about.ts';
@@ -282,6 +283,8 @@ export async function withCalendar<
     event_ref?: string | null;
   }
 >(rows: K[], now = new Date()): Promise<(K & { calendar_differs: CalendarDiffers | null })[]> {
+  // A restored event is historical. Without a calendar reader there is no current time to compare.
+  if (!available('calendar')) return rows.map((k) => ({ ...k, calendar_differs: null }));
   const linked = rows.flatMap((k) => {
     const due = dueFrom(k.due ? new Date(k.due).toISOString() : null, (k.due_day as Day) ?? null);
     return k.event_ref && due ? [{ id: k.id, event_ref: k.event_ref, due }] : [];
@@ -344,6 +347,7 @@ const LIST_AHEAD_DAYS = 120;
  * logged, so a plan finds its event after a chat moved it too.
  */
 export async function calendarForList(db: Db, now = new Date()): Promise<StandingEvent[]> {
+  if (!available('calendar')) return [];
   const r = await db.query(
     `select 1 from keepers where kind = 'plan' and status in ('open', 'maybe-changed')
        and (due is not null or due_day is not null) limit 1`

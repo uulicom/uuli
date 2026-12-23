@@ -140,7 +140,7 @@
         : f === 'address' && b.uses.address
           ? `${b.uses.address.label}, from your card.`
           : shown(f)
-            ? 'Uuli found this on your Mac.'
+            ? 'Uuli found this on your computer.'
             : '';
 
   let root = $state<HTMLElement | null>(null);

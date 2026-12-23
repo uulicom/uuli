@@ -247,6 +247,70 @@ function turnFor(said: string) {
 }
 
 describe('an item and its calendar event', () => {
+  if (process.platform === 'win32') {
+    test('a restored calendar record cannot offer a live comparison or a move on Windows', async () => {
+      const now = new Date();
+      const event = 'tea@' + TEA.getTime();
+      await (
+        await memory()
+      ).replaceCalendarAhead({
+        from: now.toISOString(),
+        to: new Date(TEA.getTime() + 86_400_000).toISOString(),
+        readAt: now.toISOString(),
+        rows: [
+          {
+            id: event,
+            series: null,
+            title: 'Tea with Mirela',
+            at: TEA.toISOString(),
+            end: new Date(TEA.getTime() + 3_600_000).toISOString(),
+            allDay: false,
+            day: null,
+            calendar: 'Home',
+            location: null,
+            invited: false,
+            cancelled: false,
+            people: 0,
+            readAt: now.toISOString(),
+            node: 'n-tea'
+          }
+        ]
+      });
+      await item('k-tea', {
+        kind: 'plan',
+        title: 'Tea with Mirela',
+        due_day: addDays(dayOf(TEA), 7),
+        event_ref: linked.eventRefOf(event)
+      });
+      const [k] = await linked.withCalendar([(await listRow('k-tea'))!]);
+      assert.equal(k.calendar_differs, null);
+      assert.deepEqual(await linked.calendarForList(await db()), []);
+      assert.equal(await linked.followOnCalendar('k-tea', { chat: CHAT, line: LINE }), null);
+      const { POST } = await import('../src/routes/api/keepers/calendar/+server.ts');
+      const r = await POST({
+        request: new Request('http://localhost/api/keepers/calendar', {
+          method: 'POST',
+          body: JSON.stringify({ id: 'k-tea', fix: 'event' })
+        })
+      } as Parameters<typeof POST>[0]);
+      assert.equal((await r.json()).ok, false);
+      assert.equal((await row('k-tea')).event_ref, linked.eventRefOf(event));
+    });
+
+    test('Windows can still export an all-day task to a new calendar file', async () => {
+      await item('k-export', {
+        kind: 'plan',
+        title: 'Bring seeds, labels and tea',
+        due_day: '2027-03-14'
+      });
+      const { ics } = await import('../src/lib/server/watch/keepers.ts');
+      const file = ics((await listRow('k-export'))!);
+      assert.ok(file.includes('DTSTART;VALUE=DATE:20270314\r\nDTEND;VALUE=DATE:20270315'));
+      assert.ok(file.includes('SUMMARY:Bring seeds\\, labels and tea'));
+    });
+    return;
+  }
+
   test('disagree after the item moves: the row says where the calendar has it, and Fix moves the event with Undo', async () => {
     const occurrence = await teaOnCalendar();
     await item('k-tea', {

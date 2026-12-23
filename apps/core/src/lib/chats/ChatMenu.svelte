@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import ToolbarMenu from './ToolbarMenu.svelte';
   import Icon from '../ui/Icon.svelte';
   let {
@@ -38,7 +39,7 @@
     <Icon name="search" size={17} />Find in chat<kbd
       class="ms-auto text-content-muted text-caption"
     >
-      ⌘F
+      {platform.shortcut.label('F')}
     </kbd>
   </button>
   <button class={item} aria-expanded={saving} onclick={() => choose(save)}>

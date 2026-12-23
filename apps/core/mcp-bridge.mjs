@@ -1,4 +1,4 @@
-// Codex and Grok launch this with Uuli's Node, including from Finder launches.
+// Connected AI apps launch this with Uuli's Node. The registration names a profile, never a key.
 // stdout belongs to JSON-RPC. Never print a key, a request or a command failure.
 import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
@@ -16,12 +16,18 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(1);
  * @param {boolean} initialize
  */
 async function forward(line, initialize) {
-  const token = execFileSync(
-    '/usr/bin/security',
-    ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', 'uuli-' + profile, '-w'],
-    { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }
-  ).trim();
-  if (!token) throw new Error();
+  const account = 'uuli-' + profile;
+  const token =
+    process.platform === 'win32'
+      ? await (
+          await import('@uuli/platform')
+        ).readSecret({ service: 'ai.uuli.mcp', account }, { strict: true })
+      : execFileSync(
+          '/usr/bin/security',
+          ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', account, '-w'],
+          { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }
+        ).trim();
+  if (typeof token !== 'string' || !token || !token.startsWith(profile + '.')) throw new Error();
   // Only initialization is safe to retry while Uuli starts. Never replay a tool call.
   for (const delay of [0, 200, 400, 800, 1600]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));

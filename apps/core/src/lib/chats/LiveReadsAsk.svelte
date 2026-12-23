@@ -14,16 +14,9 @@
    * screen, so this never shows there.
    */
   let { chat, line }: { chat: string; line: string } = $props();
-  let show = $state(false);
+  let show = $state(true);
   let busy = $state(false);
   const w = $derived(platform.words);
-
-  $effect(() => {
-    void fetch('/api/live-reads')
-      .then((r) => (r.ok ? (r.json() as Promise<{ asked: boolean; picked: boolean }>) : null))
-      .then((j) => (show = !!j && !j.asked && j.picked))
-      .catch(() => {});
-  });
 
   async function answer(on: boolean) {
     busy = true;
@@ -53,14 +46,19 @@
   <ActionCard
     {busy}
     icon="eye"
-    label="Permission requested"
+    label="File access"
     title="Let Uuli open files when you ask?"
     class="mx-auto mb-2 w-full max-w-[44rem]"
   >
     <p class="text-small min-w-0 flex-1">
-      This lets Uuli open files when you ask: a file, a folder, a repo's history, your calendar,
-      messages and mail, on this {w.computer}, for that one question. Never keys or passwords, and
-      nothing it opens is kept.
+      {#if platform.os === 'win32'}
+        On future questions, Uuli can open files and folders, read repository history or check saved
+        chat alerts when you ask. You can change this in Settings under Actions & permissions.
+      {:else}
+        This lets Uuli open files when you ask: a file, a folder, a repo's history, your calendar,
+        messages and mail, on this {w.computer}, for that one question. Never keys or passwords, and
+        nothing it opens is kept.
+      {/if}
     </p>
     <div class="action-footer">
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void answer(false)}>

@@ -17,6 +17,12 @@ export type TeamLibrary = {
   notes?: Record<string, string>;
 };
 
+export function limitedGuest(library: TeamLibrary | undefined, guests: AgentDefinition[]) {
+  return guests.find((a) =>
+    library?.profiles.some((p) => p.id === a.target.profileId && p.limited)
+  );
+}
+
 export function roleLabel(a: AgentDefinition) {
   if (a.summary && a.summary !== a.instructions) return a.summary;
   return agentRole(a.role);

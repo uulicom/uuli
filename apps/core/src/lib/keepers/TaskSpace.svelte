@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { startChat } from '#lib/chats/store.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -98,7 +99,7 @@
       });
       if (!result.ok) toast(result.said ?? 'File unavailable.');
     } catch {
-      toast('Finder couldn’t show this file.');
+      toast(platform.words.fileManager + ' couldn’t show this file.');
     }
   }
   $effect(() => {
@@ -132,7 +133,7 @@
     role="group"
     aria-label="Task details"
   >
-    {#each sections as name}
+    {#each sections.filter((name) => name !== 'Messages' || platform.can('send-message') || data?.messages) as name}
       {@const count =
         name === 'Notes'
           ? data?.notes.length
@@ -287,7 +288,7 @@
                 class="text-start me-auto text-accent-label"
                 onclick={() => show(link.file)}
               >
-                {link.title} · Show in Finder
+                {link.title} · Show in {platform.words.fileManager}
               </button>
             {:else}<span class="me-auto">File unavailable</span>{/if}
             <Button
@@ -301,7 +302,12 @@
           </div>
         {:else}{#if archived && data}<p>No files attached.</p>{/if}{/each}
       {:else}
-        <TaskMessages id={k.id} {archived} {draft} {reveal} />
+        <TaskMessages
+          id={k.id}
+          archived={archived || !platform.can('send-message')}
+          {draft}
+          {reveal}
+        />
       {/if}
     </div>
   {/key}

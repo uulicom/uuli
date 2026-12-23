@@ -1,6 +1,5 @@
 <script lang="ts">
   import { clock, dateWords, dueWords, weekdayOf, WEEKDAYS, type Day } from '@uuli/contract';
-  import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import type { MomentsToForget } from '#lib/api.ts';
@@ -12,6 +11,7 @@
   import KeepOrForget from '#lib/memory/KeepOrForget.svelte';
   import { PRIVATE_ITEM, type KeeperView } from '#lib/keepers/types.ts';
   import { plural } from '#lib/settings/words.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { watch } from '#lib/shell/watch.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
@@ -73,8 +73,12 @@
   let openGroup = $state<string | null>(null);
   let loaded = $state(false);
 
-  async function load() {
-    const r = await fetch(date ? `/api/day?date=${date}` : '/api/day');
+  let request = 0;
+  let shownSweep: string | null | undefined;
+  async function load(day = date) {
+    const id = ++request;
+    const sweep = watch.view?.lastSweep;
+    const r = await fetch(day ? `/api/day?date=${day}` : '/api/day');
     if (!r.ok) return;
     const j = (await r.json()) as {
       day: Day;
@@ -84,6 +88,8 @@
       keepers: KeeperView[];
       days: { day: Day; n: number }[];
     };
+    if (id !== request) return;
+    shownSweep = sweep;
     date = j.day;
     today = j.today;
     current = j.current;
@@ -105,7 +111,14 @@
   );
   const todayNoon = $derived(today ? new Date(`${today}T12:00:00`) : null);
 
-  onMount(load);
+  // Follow the existing shell poll. Leave a selected historical day alone.
+  $effect(() => {
+    const sweep = watch.view?.lastSweep;
+    if (!loaded || (isToday && sweep !== shownSweep)) {
+      // Keep the last good view during a restart. The next status poll retries.
+      void load(null).catch(() => {});
+    }
+  });
   // Rows that are simply here when the screen opens do not play in or glide.
   $effect(() => settle());
 
@@ -291,16 +304,18 @@
 
 <Page title={isToday ? 'Your day so far' : label} {lede} width="wide">
   {#snippet actions()}
-    <Button
-      onclick={() =>
-        startChat(
-          isToday ? 'Tell me about my day' : `Tell me about ${label}`,
-          date ? `day:${date}` : undefined
-        )}
-    >
-      <Icon name="sparkle" size={16} />
-      Tell me about {isToday ? 'my day' : 'this day'}
-    </Button>
+    {#if !platform.sample}
+      <Button
+        onclick={() =>
+          startChat(
+            isToday ? 'Tell me about my day' : `Tell me about ${label}`,
+            date ? `day:${date}` : undefined
+          )}
+      >
+        <Icon name="sparkle" size={16} />
+        Tell me about {isToday ? 'my day' : 'this day'}
+      </Button>
+    {/if}
   {/snippet}
 
   {#if tabs.length > 1}
@@ -320,7 +335,7 @@
     </div>
   {/if}
 
-  <TitlesOffer />
+  {#if !platform.sample}<TitlesOffer />{/if}
 
   {#if moments.length}
     {#key date}
@@ -487,9 +502,11 @@
         </ol>
       {:else if loaded}
         <Empty icon="day" title="Nothing noted {isToday ? 'yet today' : 'on this day'}.">
-          {isToday
-            ? emptyTodayLine(watch.view)
-            : 'Uuli was not noting your day then, or you discarded what it noted.'}
+          {platform.sample
+            ? 'The garden sample only uses fictional activity. Open regular Uuli to start noting your day.'
+            : isToday
+              ? emptyTodayLine(watch.view)
+              : 'Uuli was not noting your day then, or you discarded what it noted.'}
         </Empty>
       {/if}
     </Section>

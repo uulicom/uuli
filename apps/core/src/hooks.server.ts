@@ -22,6 +22,7 @@ import { foreignHost } from '#lib/server/local-only.ts';
 import { fromShell, lock, startSignIn } from '#lib/server/sign-in.ts';
 import { restoreDevPage, whileCommandsRun, commandsRunning } from '#lib/server/live/guard.ts';
 import { recoverPreviewProcesses, shutdownPreviews } from '#lib/server/live/preview-process.ts';
+import { connectionLifetime } from '#lib/server/connections/lifetime.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
@@ -30,7 +31,7 @@ import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
-import { desktopDev, isScratchCopy, macDesktop } from '#lib/server/homes.ts';
+import { desktopDev, installedWindows, isScratchCopy, macDesktop } from '#lib/server/homes.ts';
 import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
@@ -56,10 +57,7 @@ if (process.env.UULI_APP === '1') {
     shell.uuliClosingHooks = true;
     let closing: Promise<unknown> | undefined;
     const shutdownServices = () =>
-      (closing ??= Promise.allSettled([
-        shutdownPreviews(),
-        import('#lib/server/connections/hub.ts').then((m) => m.shutdown())
-      ]));
+      (closing ??= Promise.allSettled([shutdownPreviews(), connectionLifetime.shutdown?.()]));
     const quit = () => void shutdownServices().finally(() => process.exit(0));
     process.once('sveltekit:shutdown', quit);
     process.stdin.once('close', quit).resume();
@@ -214,7 +212,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (
     event.url.pathname === '/api/connections/callback' &&
     event.request.method === 'GET' &&
-    macDesktop() &&
+    (macDesktop() || installedWindows()) &&
     !foreignHost(event.request)
   )
     return (await import('#lib/server/connections/oauth.ts')).callback(event.url);

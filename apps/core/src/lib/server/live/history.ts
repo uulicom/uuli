@@ -12,6 +12,7 @@
 // on its way out, as every tool's lines are. A row held matched all the same: it is counted by
 // kind, so the answer never says nothing matched when something did. Nothing is stored; each call
 // is its own row in What left this Mac. Decision: docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md.
+import { here } from '../words.ts';
 import { sourceSettings } from '#lib/capabilities.ts';
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -300,7 +301,9 @@ export async function searchHistory(
     ...refused
       .filter((b) => b !== 'Safari' || !safariDenied)
       .map((b) => `${b}'s history could not be read.`),
-    ...(!files.length ? ['No browser on this Mac keeps a history Uuli can read.'] : []),
+    ...(!files.length
+      ? [`No browser on this ${here.computer} keeps a history Uuli can read.`]
+      : []),
     ...(held
       ? [`${held} left out by their own rules or because they asked Uuli to forget it.`]
       : []),

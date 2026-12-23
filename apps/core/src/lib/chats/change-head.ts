@@ -236,5 +236,7 @@ export function saveReceipt(sets: WorkSet[] | undefined) {
       ?.flatMap((set) => set.items)
       .filter((item) => !item.previewOnly && ['create', 'write', 'edit'].includes(item.kind)) ?? [];
   if (!items.length || !items.every((i) => i.state === 'applied')) return '';
-  return items.length === 1 ? 'File saved on this Mac' : items.length + ' files saved on this Mac';
+  return items.length === 1
+    ? 'File saved on this computer'
+    : items.length + ' files saved on this computer';
 }

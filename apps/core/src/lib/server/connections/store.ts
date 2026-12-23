@@ -5,9 +5,11 @@ import { mkdir, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readSecret, saveSecret, deleteSecret } from '../secrets.ts';
 import type { Account } from '../../connections.ts';
-import { create, oauthClient } from './catalog.ts';
+import { create, oauthClient, supportedConfig } from './catalog.ts';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { z } from 'zod';
+import { readWindowsVault, saveWindowsVault, removeWindowsVault } from './windows-vault.ts';
+export { CredentialTooLarge } from './windows-vault.ts';
 export type Vault = {
   values: Record<string, string>;
   client?: Parameters<NonNullable<OAuthClientProvider['saveClientInformation']>>[0];
@@ -45,18 +47,19 @@ async function erase(items: Item[]) {
 }
 async function clearVault(id: string) {
   const root = key(id);
+  if (process.platform === 'win32') return removeWindowsVault(root);
   const raw = await read(root);
   // Keep the pointer until deletion finishes so removal can be retried.
   if (raw !== null) await erase([...parts(root, raw), root]);
 }
 export async function vault(id: string): Promise<Vault> {
   const root = key(id);
-  const raw = await read(root);
+  const raw = process.platform === 'win32' ? await readWindowsVault(root) : await read(root);
   if (!raw) throw Error();
   if (raw.startsWith('{')) {
     // Older Gmail and Slack accounts stored their registered client in values.
     const data: Vault = JSON.parse(raw);
-    if (data.values.client_id && data.values.client_secret) {
+    if (!data.client && data.values.client_id && data.values.client_secret) {
       data.client = oauthClient.parse({
         client_id: data.values.client_id,
         client_secret: data.values.client_secret
@@ -78,6 +81,7 @@ export async function vault(id: string): Promise<Vault> {
 }
 export async function save(id: string, data: Vault) {
   const root = key(id);
+  if (process.platform === 'win32') return saveWindowsVault(root, JSON.stringify(data));
   const old = parts(root, await read(root));
   const encoded = Buffer.from(JSON.stringify(data)).toString('base64');
   const next =
@@ -131,6 +135,7 @@ export async function accounts(id?: string) {
 }
 export async function add(input: unknown) {
   const { slug, kind, label, description, config, secrets, client } = create.parse(input);
+  if (!supportedConfig(config)) throw Error();
   const id = randomUUID();
   try {
     await save(id, { values: secrets, client, preregistered: !!client });

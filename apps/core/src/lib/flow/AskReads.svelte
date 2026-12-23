@@ -72,6 +72,13 @@
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
   {#if !needsDisk}
     <h1 class="text-level-2 font-bold tracking-tight text-balance">May Uuli read your {what}?</h1>
+    {#if platform.os === 'win32'}
+      <p class="text-content-secondary text-body max-w-[30rem] text-balance">
+        Uuli can read recent notification previews from supported chat apps on this computer. These
+        previews leave out most of a conversation, including your replies. You can choose ongoing
+        updates separately.
+      </p>
+    {/if}
     <div class="flex flex-wrap justify-center gap-3 pt-1">
       <Button size="lg" busy={checking} onclick={yes}>Yes</Button>
       <Button
@@ -91,8 +98,12 @@
           class="text-content-secondary text-body text-balance"
           role="status"
         >
-          Without this access, Uuli won’t be able to help you keep track of what people have asked
-          you for or the commitments you’ve made.
+          {#if platform.os === 'win32'}
+            You can still add tasks yourself. Uuli may miss requests in chat alerts.
+          {:else}
+            Without this access, Uuli won’t be able to help you keep track of what people have asked
+            you for or the commitments you’ve made.
+          {/if}
         </p>
         <Button
           variant="secondary"

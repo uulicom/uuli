@@ -10,7 +10,7 @@ import { wordsFor, type Words } from './platform.ts';
  * nothing more. A PC reads chat alerts only.
  */
 export function messagesHeard(w: Words): string {
-  const others = w.computer === 'PC' ? "other people's chat alerts" : "other people's words";
+  const others = w.system === 'Windows' ? "other people's chat alerts" : "other people's words";
   return `Kept on this ${w.computer}, word for word; your AI reads them for what you ask, ${others} marked as theirs.`;
 }
 

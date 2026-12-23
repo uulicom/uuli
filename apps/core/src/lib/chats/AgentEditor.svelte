@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import type { AgentDefinition } from '@uuli/contract';
   import { Refused, send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -34,11 +35,15 @@
   import { defaultRule, directory, serviceName } from '../connections.ts';
   const initial = untrack(() => agent);
   const editing = initial && !untrack(() => copy);
-  const modes = [
+  const modes = $derived([
     { value: 'plan', label: 'Plan' },
     { value: 'ask', label: 'Ask me' },
-    { value: 'auto', label: 'Auto' }
-  ];
+    ...(platform.can('live-commands')
+      ? [{ value: 'auto', label: 'Auto' }]
+      : initial?.target.mode === 'auto'
+        ? [{ value: 'auto', label: 'Auto (saved)', disabled: true }]
+        : [])
+  ]);
   const styles = [
     { id: 'uuli', label: 'Uuli style' },
     { id: 'custom', label: 'My style' }
@@ -544,7 +549,9 @@
           </p>
         {:else if mode === 'auto'}
           <p class="text-small text-content-secondary">
-            Auto starts at Ask me until you select Auto for a stage.
+            {platform.can('live-commands')
+              ? 'Auto starts at Ask me until you select Auto for a stage.'
+              : 'This agent uses Ask me on this computer.'}
           </p>
         {/if}
       </div>

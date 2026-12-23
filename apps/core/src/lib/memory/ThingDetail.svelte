@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { ToldRow } from '#lib/api.ts';
   import NotRight from '#lib/truth/NotRight.svelte';
   import type { SourceKind } from '@uuli/contract';
   import type { AroundLookup, DetailNode } from '#lib/memory-map/types.ts';
   import SourceGlyph from '#lib/reveal/SourceGlyph.svelte';
-  import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
+  import { sourceLabel } from '#lib/reveal/sources.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import KeepOrForget from './KeepOrForget.svelte';
@@ -222,8 +223,8 @@
         <p class="text-content-secondary text-small font-medium">How Uuli knows</p>
         {#if receipts.length}
           <p class="text-content-muted text-caption mt-0.5">
-            {count(receipts.length, 'place')} on this Mac, from
-            {list(sources.map((s) => SOURCE_LABEL[s]))}.
+            {count(receipts.length, 'place')} on this computer, from
+            {list(sources.map((s) => sourceLabel(s, platform.words)))}.
           </p>
           <ul class="mt-2 flex flex-col gap-1.5">
             {#each receipts.slice(0, 5) as r (r.id)}
@@ -249,7 +250,7 @@
                 {/if}
                 {#if r.source}
                   <span class="text-content-muted text-caption shrink-0">
-                    {SOURCE_LABEL[r.source]}
+                    {sourceLabel(r.source, platform.words)}
                   </span>
                 {/if}
               </li>

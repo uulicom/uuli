@@ -99,7 +99,7 @@ export function quickChoice({
   return {
     sources: { ...sources, messages: deep.messages, calendar: deep.calendar, mail: deep.mail },
     photos: saved?.photos === true,
-    folders: saved?.folders ?? data.folders.map((f) => f.path),
+    folders: saved?.folders ?? data.folders.filter((f) => !f.redirected).map((f) => f.path),
     agent,
     ...(privateMode ? { privateMode: true } : {}),
     deep,
@@ -191,16 +191,18 @@ const READ_WORDS: [SourceKind, string][] = [
 export function readsLine(
   choice: AccessChoice,
   agents: Pick<SourcesAnswer['agents'][number], 'cli' | 'label'>[],
-  w: Pick<Words, 'computer'>
+  w: Pick<Words, 'computer'> & Partial<Pick<Words, 'system'>>
 ): string {
-  const words = READ_WORDS.filter(([kind]) => choice.sources[kind]).map(([, word]) => word);
+  const words = READ_WORDS.filter(([kind]) => choice.sources[kind]).map(([kind, word]) =>
+    kind === 'messages' && w.system === 'Windows' ? 'chat app alerts' : word
+  );
   if (choice.sources.agents && choice.deep?.aiPrompts)
     words.push(
       choice.deep.aiTurns ? 'messages you type to your AI' : 'first prompts in your AI sessions'
     );
   const what = words.length ? `your ${listed(words)}` : 'what you picked';
   const reads = `Uuli will read ${what} on this ${w.computer}.`;
-  if (!choice.agent) return reads + ' Your reveal stays on this Mac.';
+  if (!choice.agent) return reads + ` Your reveal stays on this ${w.computer}.`;
   const ai = agents.find((a) => a.cli === choice.agent?.cli)?.label ?? 'your AI';
   return (
     reads +
@@ -215,7 +217,10 @@ export function readsLine(
 /** The question's words for what this computer can read: "messages and calendar". */
 export function readsAsked(can: (id: FeatureId) => boolean): string {
   return listed(
-    [can('messages') && 'messages', can('calendar') && 'calendar'].filter(Boolean) as string[]
+    [
+      can('messages') && (can('imessage') ? 'messages' : 'chat app alerts'),
+      can('calendar') && 'calendar'
+    ].filter(Boolean) as string[]
   );
 }
 
@@ -292,9 +297,9 @@ export function vendorOf(cli: AgentCli): string {
       : cli === 'agy'
         ? 'Google'
         : cli === 'lmstudio'
-          ? 'LM Studio (local on this Mac)'
+          ? 'LM Studio (local on this computer)'
           : cli === 'ollama'
-            ? 'Ollama (local on this Mac)'
+            ? 'Ollama (local on this computer)'
             : 'OpenAI';
 }
 
@@ -307,7 +312,8 @@ export function firstChoice(
 ) {
   const choice = quickChoice({
     ...input,
-    answer: input.data.saved?.sources ? null : { yes: true },
+    // Windows reads notification previews only when selected in the review.
+    answer: input.data.saved?.sources ? null : { yes: input.can('imessage') },
     fullDisk: false
   });
   return {
@@ -320,7 +326,8 @@ export function firstChoice(
 export function setupDisclosure(
   choice: AccessChoice,
   picks: ConnectedPicks | undefined,
-  ai: string
+  ai: string,
+  system?: Words['system']
 ) {
   const s = choice.sources;
   const words = READ_WORDS.filter(([kind]) => s[kind]).map(([kind, word]) => {
@@ -329,7 +336,7 @@ export function setupDisclosure(
       return choice.deep?.searches ? 'browsing history and searches' : 'browser details';
     if (kind === 'mail')
       return choice.deep?.mailAttachments ? 'Apple Mail and attachment text' : 'Apple Mail';
-    if (kind === 'messages') return 'Messages';
+    if (kind === 'messages') return system === 'Windows' ? 'chat app alerts' : 'Messages';
     if (kind === 'calendar') return 'Calendar';
     return word;
   });
@@ -360,7 +367,11 @@ export function setupDisclosure(
     ' can receive ' +
     listed(share) +
     '.' +
-    (picks.sort && (s.messages || s.mail) ? ' It also reads new messages to sort them.' : '')
+    (picks.sort && (s.messages || s.mail)
+      ? system === 'Windows'
+        ? ' It also reads new chat alerts to sort them.'
+        : ' It also reads new messages to sort them.'
+      : '')
   );
 }
 

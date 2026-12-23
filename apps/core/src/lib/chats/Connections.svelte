@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '../platform.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { get, send, Refused } from '../api.ts';
   import {
@@ -28,6 +29,7 @@
     resolved?: Record<string, string>;
   };
   const api = '/api/connections';
+  const windows = $derived(platform.os === 'win32');
   let data = $state<{ redirectUrl?: string; accounts: Account[]; folders: Folder[] }>({
     accounts: [],
     folders: []
@@ -143,6 +145,10 @@
   });
   function edit(d: Draft & { slug?: string }, id = '', values: Record<string, string> = {}) {
     const { kind, label, description, config } = d;
+    if (windows && 'command' in config) {
+      problem = 'Choose a remote HTTPS address. Local MCP commands are unavailable on Windows.';
+      return;
+    }
     review = { kind, label, description, config: $state.snapshot(config) };
     preset = directory.some((item) => item === d) || (!!id && !!directoryMatch(d));
     copied = '';
@@ -188,14 +194,16 @@
       const status = cause instanceof Refused ? cause.status : 0;
       problem =
         status === 403
-          ? 'Open Uuli for Mac or daily Dev to manage connections.'
-          : status === 409
-            ? 'That name is taken. Change the account name or its slug in Advanced settings.'
-            : status === 502
-              ? 'The connection test failed. Check the server and sign-in details, then try again.'
-              : status === 400
-                ? 'Check the account details and required fields.'
-                : 'Couldn’t reach Uuli. Try again.';
+          ? 'Open the installed Uuli app to manage connections.'
+          : status === 413
+            ? 'This sign-in is too large for Uuli to save on Windows. Try another sign-in method.'
+            : status === 409
+              ? 'That name is taken. Change the account name or its slug in Advanced settings.'
+              : status === 502
+                ? 'The connection test failed. Check the server and sign-in details, then try again.'
+                : status === 400
+                  ? 'Check the account details and required fields.'
+                  : 'Couldn’t reach Uuli. Try again.';
     } finally {
       await load();
       busy = false;
@@ -228,8 +236,9 @@
       edit(p.draft, '', p.secrets);
       raw = '';
     } catch {
-      problem =
-        'Check the selected server’s URL or command in the MCP JSON. Keep secrets out of URLs and command arguments.';
+      problem = windows
+        ? 'Check the selected server’s HTTPS address in the MCP JSON. Keep secrets out of URLs.'
+        : 'Check the selected server’s URL or command in the MCP JSON. Keep secrets out of URLs and command arguments.';
     }
   }
   function connect() {
@@ -353,7 +362,9 @@
       </h2>
       {#if !folder && !adding && loaded}
         <p class="mt-1 text-content-secondary">
-          {#if data.accounts.length}
+          {#if platform.sample}
+            Open regular Uuli to connect an account. The garden sample uses fictional data.
+          {:else if data.accounts.length}
             <span class="font-semibold text-accent-label">
               {connected} of {data.accounts.length}
             </span>
@@ -368,7 +379,7 @@
         Manage accounts
       </a>
     {:else if !adding}<Button
-        disabled={busy}
+        disabled={busy || platform.sample}
         onclick={() => {
           adding = true;
           void focusHeading();
@@ -380,6 +391,12 @@
       <Button variant="quiet" size="sm" onclick={reset}>Cancel</Button>
     {/if}
   </div>
+  {#if windows && !folder && !review}
+    <p class="text-small text-content-secondary">
+      Windows connects to remote MCP servers over HTTPS. Local commands are unavailable. Sign-in
+      details stay in Windows Credential Manager.
+    </p>
+  {/if}
   {#if loadFailed}
     <div class="flex flex-wrap items-center gap-2 text-status-caution-label" role="alert">
       {loaded
@@ -397,7 +414,8 @@
       </p>
     {:else if data.accounts.length}
       <p class="text-small text-content-secondary">
-        Changes save immediately. Read &amp; write allows automatic changes in Developer Mode Auto.
+        Changes save immediately.
+        {#if !windows}Read &amp; write allows automatic changes in Developer Mode Auto.{/if}
       </p>
     {/if}
     {#each data.folders.filter((f) => f.id === folder) as f}
@@ -518,8 +536,8 @@
                   </label>{/if}
               {:else}
                 <p class="@lg:col-span-2">
-                  Local commands run as you with Mac and network access. They can install software.
-                  Only use a publisher you trust. Keep secrets out of arguments.
+                  Local commands run as you with access to this {platform.words.computer} and the network.
+                  They can install software. Only use a publisher you trust. Keep secrets out of arguments.
                 </p>
                 <label class="grid gap-1 text-small font-medium">
                   Command<input class={field} bind:value={c.command} />
@@ -553,7 +571,7 @@
                 {:else if review?.kind === 'slack'}Open Basic Information in your Slack app and find
                   App Credentials.
                 {:else}Only enter credentials if your service requires a registered OAuth client.{/if}
-                Credentials are stored in Keychain.
+                Credentials are stored in {platform.words.keychain}.
               </p>
               {#if data.redirectUrl}
                 <div>Register this redirect URL</div>
@@ -583,7 +601,8 @@
           {#if !preset}{@render technical(review)}{/if}
           {#if oauth && (!preset || registered)}{@render credentials()}{/if}
           {#each keys(c) as k}<label class="grid gap-1 text-small font-medium">
-              {known && review.kind === 'github' ? 'Personal access token' : k} · Keychain<input
+              {known && review.kind === 'github' ? 'Personal access token' : k} · {platform.words
+                .keychain}<input
                 class={field}
                 type="password"
                 autocomplete="off"
@@ -638,21 +657,23 @@
                 config: { url: '', auth: 'none' }
               })}
           >
-            Remote HTTP / SSE
+            Remote HTTPS / SSE
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onclick={() =>
-              edit({
-                label: 'Custom',
-                kind: 'custom',
-                description: 'Local tools',
-                config: { command: '', args: [] }
-              })}
-          >
-            Local Stdio
-          </Button>
+          {#if !windows}
+            <Button
+              variant="secondary"
+              size="sm"
+              onclick={() =>
+                edit({
+                  label: 'Custom',
+                  kind: 'custom',
+                  description: 'Local tools',
+                  config: { command: '', args: [] }
+                })}
+            >
+              Local Stdio
+            </Button>
+          {/if}
           <label class="grid gap-1 text-small font-medium">
             Paste MCP JSON<textarea
               class={field}
@@ -739,7 +760,11 @@
           <Icon name="app" size={28} />
           <h3 class="text-heading font-semibold">No accounts yet</h3>
           <p class="max-w-sm text-content-secondary">
-            Choose an app from the directory or add a custom MCP server. Folder access starts off.
+            {#if platform.sample}
+              Connected accounts stay off in this sample.
+            {:else}
+              Choose an app from the directory or add a custom MCP server. Folder access starts off.
+            {/if}
           </p>
         </div>
       {:else if data.accounts.length}
@@ -820,8 +845,8 @@
                     <Icon name="chevron-right" size={15} />
                   </summary>
                   <p class="text-small text-content-secondary">
-                    New accounts start off. Read &amp; write permits automatic changes in Developer
-                    Mode Auto. Changes save immediately.
+                    New accounts start off. Changes save immediately.
+                    {#if !windows}Read &amp; write permits automatic changes in Developer Mode Auto.{/if}
                   </p>
                   {#if !data.folders.length}<p>
                       Create a chat folder to enable this account.
@@ -968,8 +993,8 @@
       removing = undefined;
     }}
   >
-    This deletes this account’s credentials and local data from this Mac and removes access in every
-    folder. You can’t undo this.
+    This deletes this account’s credentials and local data from this {platform.words.computer} and removes
+    access in every folder. You can’t undo this.
   </Confirm>
 {/if}
 

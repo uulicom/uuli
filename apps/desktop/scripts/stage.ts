@@ -13,7 +13,7 @@
 //   stage/server/bin/uuli-read-scan        the scan reader (Vision text recognition), on the Mac
 //   stage/server/bin/uuli-screen           the pill's one picture of a window or region, on the Mac
 //
-// It stages for the platform it runs on, an Apple Silicon Mac or Windows x64,
+// It stages for the platform it runs on, an Apple Silicon Mac or Windows x64 or Arm64,
 // and copies this Node (Node 24) to src-tauri/binaries/node-<target triple>
 // (`.exe` on Windows), the sidecar the app carries. `--smoke` then starts the
 // staged core on port 4690 with a throwaway home and checks that /api/health
@@ -37,9 +37,10 @@ import {
 } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { stageWindowsModels } from './windows-models.ts';
 import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
 import { readManifest } from '../../../packages/models/scripts/shipping.ts';
 
@@ -50,14 +51,15 @@ import { readManifest } from '../../../packages/models/scripts/shipping.ts';
  */
 const TRIPLES: Record<string, string> = {
   'darwin-arm64': 'aarch64-apple-darwin',
-  'win32-x64': 'x86_64-pc-windows-msvc'
+  'win32-x64': 'x86_64-pc-windows-msvc',
+  'win32-arm64': 'aarch64-pc-windows-msvc'
 };
 const WINDOWS = process.platform === 'win32';
 
 const ROOT = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
 const DESKTOP = join(ROOT, 'apps', 'desktop');
 const STAGE = join(DESKTOP, 'stage', 'server');
-const TRIPLE = TRIPLES[`${process.platform}-${process.arch}`];
+export const TRIPLE = TRIPLES[`${process.platform}-${process.arch}`];
 const NODE_BIN = join(DESKTOP, 'src-tauri', 'binaries', `node-${TRIPLE}${WINDOWS ? '.exe' : ''}`);
 const SCOPE = '@uuli/';
 /** Parts of a workspace package the server never reads. */
@@ -198,8 +200,8 @@ function stageSharpStub(): void {
 }
 
 /** onnxruntime-node ships every platform's library. The app needs this one's. */
-function pruneOnnx(): void {
-  const napi = join(STAGE, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
+function pruneOnnx(dir: string): void {
+  const napi = join(dir, 'bin', 'napi-v6');
   if (!existsSync(napi)) return;
   for (const platform of readdirSync(napi)) {
     if (platform !== process.platform) {
@@ -313,7 +315,12 @@ const pinnedFiles = dictation
   ? dictationFiles[dictation].files.map(([file]) => join('dictation', dictation, file))
   : [];
 
-export function stagesModelFile(relativePath: string): boolean {
+export function stagesModelFile(
+  relativePath: string,
+  target = `${process.platform}-${process.arch}`
+): boolean {
+  const [family, name] = relativePath.split(sep);
+  if (family === 'pocket-tts' && /^(darwin|win32|linux)-/.test(name)) return name === target;
   if (relativePath === evaluationModel || relativePath.startsWith(evaluationModel + sep))
     return false;
   return !relativePath.startsWith(voiceDir + sep) || relativePath === voiceFile;
@@ -343,6 +350,10 @@ function stageModels(): void {
   // Worktrees can share these weights through links. The bundler needs the files themselves.
   const packs = process.argv.includes('--runtime-packs');
   const to = join(STAGE, 'packages', 'models', 'assets');
+  if (WINDOWS) {
+    if (packs) throw Error('Runtime pack downloads are not configured on Windows.');
+    return stageWindowsModels(from, to);
+  }
   cpSync(from, to, {
     recursive: true,
     dereference: true,
@@ -476,7 +487,7 @@ function stageScanHelper(): void {
 function stageNode(): void {
   if (!TRIPLE) {
     throw new Error(
-      `Stage on an Apple Silicon Mac or on Windows x64 (this is ${process.platform} ${process.arch}).`
+      `Stage on an Apple Silicon Mac or on Windows x64 or Arm64 (this is ${process.platform} ${process.arch}).`
     );
   }
   if (!process.version.startsWith('v24.')) {
@@ -546,10 +557,18 @@ async function smoke(withPostgres: boolean): Promise<void> {
         ORIGIN: `http://127.0.0.1:${port}`,
         HOME: home,
         USERPROFILE: home,
+        // Windows resolves the profile and the log directory independently.
+        ...(WINDOWS
+          ? {
+              APPDATA: join(home, 'AppData', 'Roaming'),
+              LOCALAPPDATA: join(home, 'AppData', 'Local')
+            }
+          : {}),
         UULI_DIAGNOSTICS: '1',
         UULI_APP: '1',
         UULI_HOME: home,
         UULI_RESOURCES: dirname(STAGE),
+        SHUTDOWN_TIMEOUT: '1',
         BODY_SIZE_LIMIT: '50M'
       },
       // A held stdin, as the app gives it: the server quits when it closes.
@@ -594,7 +613,32 @@ async function smoke(withPostgres: boolean): Promise<void> {
           await checkChatDefaults(chat);
           console.log('Smoke: desktop chat tools are available with permissions off.');
         }
-        if (!WINDOWS) {
+        if (WINDOWS) {
+          const caps = await fetch(`http://127.0.0.1:${port}/api/platform`, { headers }).then((r) =>
+            r.json()
+          );
+          if (
+            caps.os !== 'win32' ||
+            !caps.interactiveSignIn ||
+            !caps.features.alerts.available ||
+            !caps.features['choose-folder'].available ||
+            caps.features.mail.available ||
+            caps.features['live-commands'].available ||
+            caps.macDesktop
+          )
+            throw Error('Unexpected Windows permissions.');
+          const log = join(
+            home,
+            'AppData',
+            'Local',
+            'Uuli',
+            'Logs',
+            'Diagnostics',
+            'history.sqlite'
+          );
+          if (!existsSync(log)) throw Error('Windows diagnostics missing from the temporary home.');
+          console.log('Smoke: Windows features, permissions and temporary diagnostics match.');
+        } else {
           const diagnostics = `http://127.0.0.1:${port}/api/diagnostics`;
           const locked = await fetch(diagnostics);
           if (locked.status !== 401) throw Error('Diagnostics require the window key.');
@@ -633,7 +677,7 @@ async function smoke(withPostgres: boolean): Promise<void> {
     const quit = await new Promise((r) => {
       if (child.exitCode !== null) return r(true);
       child.once('exit', () => r(true));
-      setTimeout(() => r(false), 10_000);
+      setTimeout(() => r(false), 10_000).unref();
     });
     if (!quit) {
       child.kill('SIGKILL');
@@ -657,7 +701,9 @@ if (import.meta.main) {
   mkdirSync(STAGE, { recursive: true });
   const ws = workspaces();
   const copied = copyDependencies(ws);
-  pruneOnnx();
+  // Transformers and @uuli/models can require different versions. Prune the
+  // nested copy too, or the installer contains libraries for every other OS.
+  for (const dir of copied) if (basename(dir) === 'onnxruntime-node') pruneOnnx(stagePath(dir));
   pruneKoffi();
   for (const [name, dir] of ws) stageWorkspace(name, dir);
   stageCore();

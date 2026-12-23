@@ -12,17 +12,8 @@
    * answer is saved, so it is never asked again; Settings, Your AI changes it later.
    */
   let { chat, line }: { chat: string; line: string } = $props();
-  let show = $state(false);
+  let show = $state(true);
   let busy = $state(false);
-
-  $effect(() => {
-    void fetch('/api/live-writes')
-      .then((r) =>
-        r.ok ? (r.json() as Promise<{ asked: boolean; picked: boolean; reads: boolean }>) : null
-      )
-      .then((j) => (show = !!j && !j.asked && j.picked && j.reads))
-      .catch(() => {});
-  });
 
   async function answer(on: boolean) {
     busy = true;
@@ -52,7 +43,7 @@
   <ActionCard
     {busy}
     icon="pencil"
-    label="Permission requested"
+    label="File changes"
     title="Let Uuli change files when you ask?"
     class="mx-auto mb-2 w-full max-w-[44rem]"
   >

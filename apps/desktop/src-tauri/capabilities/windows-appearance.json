@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows-appearance",
+  "description": "Let Uuli's main window set the Windows title bar theme.",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": ["allow-set-appearance"]
+}

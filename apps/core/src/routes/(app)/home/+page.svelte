@@ -1,5 +1,6 @@
 <script lang="ts">
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
+  import { palette } from '#lib/shell/palette.svelte.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { api } from '#lib/api.ts';
@@ -212,7 +213,9 @@
    * one fits.
    */
   const examples = $derived(
-    kept.loaded ? exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id)) : []
+    kept.loaded && !platform.sample
+      ? exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id))
+      : []
   );
   /**
    * Writes a reply on an item, as the person asked: a reply, never the plan Get it ready may pick
@@ -280,7 +283,9 @@
         <p class="text-content-muted text-small">{today}</p>
       </div>
       <p class="text-content-secondary text-reading mt-1.5" aria-live="polite">
-        {#if !kept.loaded || !watch.view}
+        {#if platform.sample}
+          Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
+        {:else if !kept.loaded || !watch.view}
           &nbsp;
         {:else if !watch.view.on}
           {HOME_OFF.before}
@@ -312,61 +317,73 @@
       </p>
     </header>
 
-    <form
-      class="in-turn field focus-within:border-accent-line flex flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
-      style:--i="1"
-      aria-label="Ask Uuli"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void go();
-      }}
-    >
-      <div class="flex min-w-0 gap-2">
-        <Attachments {composer} {box} disabled={starting}>
-          <div class="flex min-w-0 flex-1 items-start gap-2">
-            <textarea
-              bind:this={box}
-              bind:value={composer.text}
-              rows="1"
-              disabled={starting}
-              onkeydown={(e) => {
-                if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-                e.preventDefault();
-                void go();
-              }}
-              placeholder="Ask Uuli anything"
-              aria-label="Start a chat with Uuli"
-              class="composer-scroll text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none self-stretch bg-transparent py-1.5 pe-2 outline-none [field-sizing:content]"
-            ></textarea>
-            {#if !composer.text && !composer.files.length && !starting}
+    {#if platform.sample}
+      <button
+        type="button"
+        class="field pressable flex items-center gap-3 px-4 py-3 text-start text-body hover:bg-surface-card-hover"
+        aria-haspopup="dialog"
+        onclick={() => (palette.open = true)}
+      >
+        <Icon name="search" size={17} /> Search the garden club sample
+        <kbd class="ms-auto text-small text-content-muted">{platform.shortcut.label('K')}</kbd>
+      </button>
+    {:else}
+      <form
+        class="in-turn field focus-within:border-accent-line flex flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+        style:--i="1"
+        aria-label="Ask Uuli"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void go();
+        }}
+      >
+        <div class="flex min-w-0 gap-2">
+          <Attachments {composer} {box} disabled={starting}>
+            <div class="flex min-w-0 flex-1 items-start gap-2">
+              <textarea
+                bind:this={box}
+                bind:value={composer.text}
+                rows="1"
+                disabled={starting}
+                onkeydown={(e) => {
+                  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+                  e.preventDefault();
+                  void go();
+                }}
+                placeholder="Ask Uuli anything"
+                aria-label="Start a chat with Uuli"
+                class="composer-scroll text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none self-stretch bg-transparent py-1.5 pe-2 outline-none [field-sizing:content]"
+              ></textarea>
+              {#if !composer.text && !composer.files.length && !starting}
+                <button
+                  type="button"
+                  aria-keyshortcuts={platform.shortcut.aria('N')}
+                  class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
+                  onclick={() => void startChat('', undefined, undefined, homeChoice)}
+                >
+                  <span class="hidden sm:inline">New chat</span>
+                  <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
+                    {platform.shortcut.label('N')}
+                  </kbd>
+                </button>
+              {/if}
+            </div>
+            {#snippet actions()}
               <button
-                type="button"
-                aria-keyshortcuts={platform.shortcut.aria('N')}
-                class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
-                onclick={() => void startChat('', undefined, undefined, homeChoice)}
+                type="submit"
+                class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
+                disabled={starting || (!composer.text.trim() && !composer.files.length)}
+                aria-label="Start the chat"
+                title="Start the chat"
               >
-                <span class="hidden sm:inline">New chat</span>
-                <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
-                  {platform.shortcut.label('N')}
-                </kbd>
+                <Icon name="send" size={17} stroke={2} />
               </button>
-            {/if}
-          </div>
-          {#snippet actions()}
-            <button
-              type="submit"
-              class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
-              disabled={starting || (!composer.text.trim() && !composer.files.length)}
-              aria-label="Start the chat"
-              title="Start the chat"
-            >
-              <Icon name="send" size={17} stroke={2} />
-            </button>
-          {/snippet}
-        </Attachments>
-      </div>
-      <ModelPicker disabled={starting} bind:home={homeChoice} />
-    </form>
+            {/snippet}
+          </Attachments>
+        </div>
+        <ModelPicker disabled={starting} bind:home={homeChoice} />
+      </form>
+    {/if}
     {#if boxed}
       <div class="card flex flex-col gap-2 px-3 py-2.5">
         <p class="text-small font-medium">{boxed.title}</p>

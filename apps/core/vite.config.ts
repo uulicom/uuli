@@ -4,6 +4,7 @@ import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, isRunnableDevEnvironment, type Plugin } from 'vite';
+import desktop from '../desktop/src-tauri/tauri.conf.json' with { type: 'json' };
 
 // Uuli's core: the UI, the funnel's server side, memory and the MCP server, in
 // one SvelteKit app on 127.0.0.1. Port 4600 unless UULI_PORT or PORT says otherwise.
@@ -54,6 +55,7 @@ const privateMaps: typeof node = {
 
 export default defineConfig(({ command }) => ({
   define: {
+    __UULI_VERSION__: JSON.stringify(desktop.version),
     __UULI_BUILD__: JSON.stringify(
       (process.env.UULI_BUILD_SHA ?? process.env.GITHUB_SHA)?.slice(0, 12) ?? null
     ),
