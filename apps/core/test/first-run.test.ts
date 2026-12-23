@@ -186,7 +186,7 @@ describe('choosing scan contents', () => {
     can: MAC,
     answer: { yes: false },
     fullDisk: true,
-    mode: 'connected',
+    mode: 'balanced',
     agentKey: 'claude|/home/ada/.claude'
   });
 
@@ -288,18 +288,18 @@ test('running the reveal again keeps the chosen model for that login', () => {
 describe('readsLine', () => {
   const MAC_WORDS = { computer: 'Mac' } as const;
 
-  test('the three starting points keep changes off and deeper reads optional', () => {
+  test('only Fully connected proposes tools and deeper reads', () => {
     for (const mode of ['private', 'balanced', 'connected'] as const) {
       const c = quickChoice({ mode, data: DATA, can: MAC, answer: { yes: false }, fullDisk: true });
       assert.equal(!!c.agent, mode !== 'private');
       assert.equal(c.privateMode === true, mode === 'private');
       assert.equal(c.aiReadsText, mode === 'connected');
       assert.equal(c.liveReads, mode === 'connected');
-      assert.equal(c.liveWrites, false);
-      assert.equal(c.liveCalendar, false);
+      assert.equal(c.liveWrites, mode === 'connected');
+      assert.equal(c.liveCalendar, false, 'respects a declined calendar');
       assert.equal(c.aiSaves, false);
-      assert.equal(c.deep?.searches, false);
-      assert.equal(c.deep?.mail, false);
+      assert.equal(c.deep?.searches, mode === 'connected');
+      assert.equal(c.deep?.mail, mode === 'connected');
       assert.match(
         readsLine(c, DATA.agents, MAC_WORDS),
         mode === 'private'
@@ -523,7 +523,7 @@ test('Linux presets cannot propose unavailable sources or start day notes automa
       assert.equal(choice.deep[key], false);
     }
     assert.equal(choice.aiReadsText, mode === 'connected');
-    assert.equal(choice.liveWrites, false);
+    assert.equal(choice.liveWrites, mode === 'connected');
     assert.equal(choice.liveInstalls, false);
     assert.equal(mayNote(choice, false, 'linux'), false);
     assert.doesNotMatch(summary, /\b(Mac|Messages|Calendar|Mail|music)\b/);
@@ -531,7 +531,7 @@ test('Linux presets cannot propose unavailable sources or start day notes automa
   }
 });
 
-test('Go names personal sources and the selected profile gets only the proposed sharing', async () => {
+test('Get Started names personal sources and the selected profile gets only the proposed sharing', async () => {
   const { firstChoice, setupDisclosure, connectedPicks, withConnected, canStart } =
     await import('../src/lib/flow/read-my-mac.ts');
   assert.match(PRIVACY_MODES[0].benefit, /time and tokens/);
@@ -544,14 +544,14 @@ test('Go names personal sources and the selected profile gets only the proposed 
     });
     const picks = connectedPicks(c, false, c.aiReadsText === true);
     const summary = setupDisclosure(c, picks, 'Codex');
-    assert.match(summary, /Messages and Calendar|Messages, Calendar/);
+    assert.match(summary, /Messages(?: and |, (?:Apple Mail, )?)Calendar/);
     assert.equal(c.deep.messages, true);
     assert.equal(c.deep.calendar, true);
-    assert.equal(c.deep.mail, false);
+    assert.equal(c.deep.mail, mode === 'connected');
     assert.equal(c.deep.mailAttachments, false);
-    assert.equal(c.deep.aiTurns, false);
+    assert.equal(c.deep.aiTurns, mode === 'connected');
     assert.equal(c.liveInstalls, false);
-    assert.equal(c.liveWrites, false);
+    assert.equal(c.liveWrites, mode === 'connected');
     assert.equal(c.aiReadsText, mode === 'connected');
     assert.equal(c.agent?.profileDir, mode === 'private' ? undefined : '/example/studio');
     assert.match(
@@ -598,4 +598,58 @@ test('permission review follows the selected folders and protected sources', asy
     requiresPermission({ ...choice, folders: [] }, { fullDisk: false, folders: rows }),
     false
   );
+});
+
+test('Fully connected previews every supported tool and preserves custom exclusions', async () => {
+  const { firstChoice, connectedPicks, withConnected, setupDisclosure, canStart } =
+    await import('../src/lib/flow/read-my-mac.ts');
+  const opts = {
+    data: DATA,
+    mode: 'connected' as const,
+    can: MAC,
+    agentKey: 'claude|/home/ada/.claude'
+  };
+  const base = firstChoice(opts);
+  const picks = connectedPicks(base);
+  assert.deepEqual(picks, { text: true, files: true, names: true, sort: true });
+  const choice = withConnected(base, picks, new Date());
+  for (const k of [
+    'documents',
+    'searches',
+    'aiPrompts',
+    'aiTurns',
+    'messages',
+    'calendar',
+    'mail'
+  ] as const)
+    assert.equal(choice.deep?.[k], true, k);
+  for (const k of ['liveReads', 'liveWrites', 'liveCalendar', 'agentTools', 'aiReadsText'] as const)
+    assert.equal(choice[k], true, k);
+  assert.equal(choice.deep?.mailAttachments, false);
+  assert.equal(choice.liveInstalls, false);
+  const summary = setupDisclosure(choice, picks, 'Claude');
+  for (const word of [
+    'document text',
+    'page titles',
+    'URLs',
+    'searches',
+    'all your AI prompts',
+    'edit files',
+    'calendar events',
+    'connected tools'
+  ])
+    assert.ok(summary.includes(word), word);
+  const off = withConnected(base, { ...picks, text: false }, new Date());
+  for (const k of ['liveReads', 'liveWrites', 'liveCalendar', 'agentTools'] as const)
+    assert.equal(off[k], false, k);
+  const prior = firstChoice({
+    ...opts,
+    data: { ...DATA, saved: withRead(off, 'aiPrompts', false) }
+  });
+  assert.equal(prior.deep.aiTurns, false);
+  assert.equal(prior.liveWrites, false);
+  assert.equal(prior.agentTools, false);
+  const none = firstChoice({ ...opts, data: { ...DATA, folders: [] } });
+  assert.equal(none.deep.documents, false);
+  assert.equal(canStart(none), true);
 });

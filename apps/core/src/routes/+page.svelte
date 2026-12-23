@@ -292,7 +292,11 @@
           fullDisk: false
         });
       picks = pending.agent
-        ? connectedPicks(pending, false, mode === 'connected' && pending.aiReadsText === true)
+        ? connectedPicks(
+            pending,
+            mode === 'connected' && pending.aiReadsText === true,
+            mode === 'connected' && pending.aiReadsText === true
+          )
         : undefined;
     } catch {
       if (current === revision) error = 'Couldn’t load your sources. Please try again.';

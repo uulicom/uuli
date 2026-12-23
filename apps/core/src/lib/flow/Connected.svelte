@@ -16,6 +16,7 @@
     ai,
     shareNames,
     saved,
+    ontool,
     onchange
   }: {
     /** The choice so far, with an AI picked: this step is skipped when the AI is None. */
@@ -24,6 +25,7 @@
     ai: string;
     shareNames: boolean;
     saved?: ConnectedPicks;
+    ontool: (key: 'liveWrites' | 'liveCalendar' | 'agentTools', on: boolean) => void;
     onchange: (picks: ConnectedPicks) => void;
   } = $props();
 
@@ -86,12 +88,34 @@
     return picks.text ? all : all.slice(0, 1);
   });
 
+  const tools = $derived([
+    {
+      key: 'liveWrites',
+      title: 'Create and edit files',
+      detail: 'Review proposed changes before they are applied.',
+      visible: picks.files && platform.can('files')
+    },
+    {
+      key: 'liveCalendar',
+      title: 'Change calendar events',
+      detail: 'Removing an event always needs your approval.',
+      visible: !!choice.deep?.calendar && platform.can('calendar')
+    },
+    {
+      key: 'agentTools',
+      title: 'Use connected tools',
+      detail: 'Review requests from your AI to use its integrations.',
+      visible: true
+    }
+  ] as const);
+  const shown = $derived(tools.filter((tool) => picks.text && tool.visible));
   const left = $derived(
     experienceLeft(
       picks,
       rows.map((r) => r.key)
     )
   );
+  const enabled = $derived(left.on + shown.filter((tool) => choice[tool.key]).length);
 </script>
 
 <div class="mx-auto flex w-full max-w-[42rem] flex-col items-center gap-2 text-center">
@@ -101,7 +125,9 @@
     your writing have separate controls.
   </p>
   {#if platform.os !== 'linux' || left.of > 1}
-    <p class="text-small text-content-secondary" aria-live="polite">{left.words}</p>
+    <p class="text-small text-content-secondary" aria-live="polite">
+      {enabled} of {left.of + shown.length} permissions selected
+    </p>
   {/if}
 
   <div class="card divide-border-subtle w-full divide-y text-start">
@@ -124,6 +150,19 @@
             picks = { ...picks, [row.key]: value };
             onchange(picks);
           }}
+        />
+      </div>
+    {/each}
+    {#each shown as tool (tool.key)}
+      <div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">{tool.title}</div>
+          <div class="text-small mt-0.5 text-content-secondary">{tool.detail}</div>
+        </div>
+        <Toggle
+          label={tool.title}
+          checked={!!choice[tool.key]}
+          onchange={(on) => ontool(tool.key, on)}
         />
       </div>
     {/each}

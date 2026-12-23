@@ -93,7 +93,7 @@
           : 'Page titles, web addresses and searches in your browser history.',
     aiPrompts: choice.deep?.aiTurns
       ? 'Messages you typed in your AI sessions, excluding replies.'
-      : 'The first message you typed in each Claude Code, Codex or Grok Build session.',
+      : 'The first message you typed in each Claude Code, Codex, Grok Build, Cursor or Antigravity session.',
     messages: w.chats.reads,
     calendar: 'Event titles, times and attendee counts from your calendars.',
     mail: !platform.can('mail')
@@ -409,14 +409,12 @@
           ai={AI_NAME[choice.agent.cli]}
           shareNames={false}
           saved={picks}
+          ontool={(key, on) => (choice = { ...choice, [key]: on })}
           onchange={(next) => (picks = next)}
         />
       {/if}
     </div>
     <div class="flex shrink-0 flex-col items-center gap-2.5 pb-3">
-      {#if firstRun}<p class="text-center text-small text-content-secondary max-w-[42rem]">
-          {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '', w.system)}
-        </p>{/if}
       {#if count === 0 && !firstRun}
         <p class="text-content-secondary text-small" role="status">Choose at least one source.</p>
       {:else if selected('documents') && !places}
@@ -425,9 +423,12 @@
         </p>
       {/if}
       <Button size="lg" disabled={!canStart(choice)} busy={checking} onclick={start}>
-        {firstRun ? 'Save & Go' : 'Get to know me'}
+        {firstRun ? 'Get Started' : 'Get to know me'}
       </Button>
       {#if firstRun}<Button variant="quiet" disabled={checking} onclick={onback}>Back</Button>{/if}
+      {#if firstRun}<footer class="text-center text-small text-content-secondary max-w-[42rem]">
+          {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '', w.system)}
+        </footer>{/if}
     </div>
   {/if}
 </div>
