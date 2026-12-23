@@ -1,66 +1,58 @@
 import { test } from 'node:test';
-import { createHmac, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
-useThrowawayHome('telemetry-roundtrip');
-const { upload } = await import('../src/lib/server/ai/telemetry-upload.ts');
-const { payload } = await import('../src/lib/server/telemetry-payload.ts');
+
+const dir = useThrowawayHome('telemetry-roundtrip');
+const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+const { record, withHistory } = await import('#lib/server/diagnostics.ts');
+const { prepareTelemetry, changeSharing, sharingStatus } = await import('#lib/server/telemetry.ts');
 const { memory } = await import('@uuli/memory');
 
 test(
-  'optional local integration with a synthetic release and a disposable collector',
-  { skip: process.env.UULI_TEST_COLLECTOR !== '1' },
+  'opt-in through automatic delivery, local receipt and egress ledger',
+  { skip: process.env.UULI_TEST_COLLECTOR !== '1', timeout: 65000 },
   async () => {
-    const build = 'aabbccddeeff',
-      version = '0.0.16',
-      platform = 'macos';
-    const target = {
-      build,
-      version,
-      channel: 'dev' as const,
-      endpoint: 'http://127.0.0.1:8787',
-      token: createHmac('sha256', 'synthetic-local-test-master-key-0001')
-        .update(version + ':' + build + ':' + platform)
-        .digest('hex')
-    };
-    const now = Date.now();
-    const report = payload(
-      target,
-      {
-        platform,
-        arch: 'arm64',
-        osVersion: '14.0',
-        memoryGB: 8,
-        resources: { diskGB: '20+', pressure: 'normal', rssMB: 160, freeMemory: '20+' }
-      },
-      'crash',
-      {
-        at: new Date(now).toISOString(),
-        version,
-        build,
-        session: randomUUID(),
-        request: randomUUID(),
-        span: randomUUID(),
-        uptimeMs: 1,
-        level: 'error',
-        event: 'app.interrupted',
-        data: {},
-        reference: 'AABBCCDDEEFF'
-      },
-      [],
-      randomUUID(),
-      now
-    );
-    const result = await upload(
-      target,
-      JSON.stringify(report),
-      new AbortController().signal,
-      async () => true
-    );
-    assert.equal(result, 'sent');
-    assert.deepEqual(
-      (await (await memory()).egress({ limit: 2 })).map((row) => row.pieces),
-      [1, 0]
-    );
+    // Never accept a remote host, a real release or an existing profile for this test.
+    const endpoint = process.env.UULI_TELEMETRY_URL ?? 'http://127.0.0.1:8787';
+    assert.match(endpoint, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
+    process.env.UULI_TELEMETRY_URL = endpoint;
+    const db = openHistory(join(dir, 'Diagnostics'));
+    try {
+      await withHistory(db, async () => {
+        const begin = prepareTelemetry(db);
+        assert.ok(begin);
+        await begin(() => true);
+        assert.equal((await sharingStatus()).enabled, false);
+        assert.equal(await changeSharing(true, false), true);
+        const reference = 'AABBCCDDEEFF';
+        const hashedFile = 'abcdef012345';
+        record('app.crash', { signalOrCode: -1, hashedFile, line: 41, reference }, 'error', []);
+        // Let the real debounce, consent check, challenge and upload complete.
+        const deadline = Date.now() + 50000;
+        let last = (await sharingStatus()).last;
+        while (!last && Date.now() < deadline) {
+          await wait(300);
+          last = (await sharingStatus()).last;
+        }
+        assert.ok(last, 'No receipt from the local collector');
+        const report = JSON.parse(last);
+        assert.equal(report.reference, reference);
+        assert.equal(report.app.channel, 'dev');
+        assert.equal(report.summary.topFrame, hashedFile + ':41');
+        const entries = await (await memory()).egress({ limit: 2 });
+        assert.deepEqual(
+          entries.map((row) => row.pieces),
+          [1, 0]
+        );
+        assert.ok(
+          entries.every((row) => row.purpose === 'telemetry' && row.to === new URL(endpoint).host)
+        );
+        await changeSharing(false, false);
+      });
+    } finally {
+      db.close();
+    }
   }
 );
