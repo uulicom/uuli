@@ -493,16 +493,22 @@ describe('callAi integration with Antigravity', () => {
     const { createChat, say } = await import('../src/lib/server/chats.ts');
     const { turnOf } = await import('../src/lib/server/live/turn.ts');
     const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
-    const dev = process.env.VITE_UULI_DESKTOP_DEV;
-    const previous = process.env.UULI_AGY_PROMPT;
+    const keys = [
+      'VITE_UULI_DESKTOP_DEV',
+      'UULI_AGY_PROMPT',
+      'UULI_DIAGNOSTICS',
+      'UULI_APP',
+      'UULI_TOKEN_METRICS'
+    ];
+    const env = new Map(keys.map((key) => [key, process.env[key]]));
     const { useReactor } = await import('@uuli/models');
     useReactor(async () => null);
     t.after(() => {
       useReactor(null);
-      if (dev === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
-      else process.env.VITE_UULI_DESKTOP_DEV = dev;
-      if (previous === undefined) delete process.env.UULI_AGY_PROMPT;
-      else process.env.UULI_AGY_PROMPT = previous;
+      for (const [key, value] of env) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       useAgyUsageReader(null);
       useAgyModelLister(null);
     });
@@ -525,23 +531,39 @@ describe('callAi integration with Antigravity', () => {
         );
         results.push(JSON.stringify(res.content));
       }
+      if (catalog?.spec.tools.some((tool) => tool.name === 'capability_help')) {
+        const res = await catalog.call(
+          'capability_help',
+          { topics: ['list'] },
+          new AbortController().signal
+        );
+        results.push(JSON.stringify(res.content));
+      }
       const stdout = JSON.stringify({
         event: 'result',
         result: { status: 'SUCCESS', response: 'Ready' }
       });
       return { code: 0, timedOut: false, stdout, stderr: '' };
     });
-    for (const full of [false, true]) {
-      if (full) process.env.UULI_AGY_PROMPT = 'original';
+    for (const variant of [undefined, 'original', 'help']) {
+      if (variant === 'help')
+        Object.assign(process.env, {
+          UULI_APP: '1',
+          UULI_DIAGNOSTICS: '1',
+          UULI_TOKEN_METRICS: '1'
+        });
+      if (variant) process.env.UULI_AGY_PROMPT = variant;
       else delete process.env.UULI_AGY_PROMPT;
       const { id } = await createChat({});
       await say(id, 'Where are settings?');
     }
-    assert.equal(inputs.length, 2);
+    assert.equal(inputs.length, 3);
+    assert.match(inputs[2], /capability_help/);
     assert.match(inputs[0], /uuli_help/);
     assert.doesNotMatch(inputs[1], /uuli_help/);
     assert.ok(inputs[0].length < 0.7 * inputs[1].length, inputs.map((s) => s.length).join(', '));
-    assert.equal(results.length, 1);
+    assert.equal(results.length, 2);
+    assert.match(results[1], /Uuli v1 list/);
     assert.match(results[0], /Sources & folders/);
   });
 

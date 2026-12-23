@@ -488,7 +488,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     throw new Error(`A call for ${asked.purpose} may not read this ${here.computer}`);
   // The only place the tools rule is added, so it is sent once and only with tools on.
   const variant =
-    live && asked.preview && interactiveChat(asked) && !live.tools.makeIdea
+    live &&
+    (asked.preview || asked.agent.cli === 'agy') &&
+    interactiveChat(asked) &&
+    !live.tools.makeIdea
       ? promptVariant(asked.agent.cli)
       : 'original';
   const help = new Map<string, string>();
