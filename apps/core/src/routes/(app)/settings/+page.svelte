@@ -365,7 +365,7 @@
           profile.account = agent?.profiles.find((p) => p.dir === profile.dir)?.account ?? null;
       }
       // Keep first-time logins on the setup card until there is a usable profile.
-      if (platform.os === 'linux') {
+      if (platform.os === 'linux' || clients.some((a) => a.profiles.some((p) => p.issue))) {
         agents = agents.map((agent) => ({
           ...agent,
           profiles: agent.profiles.filter((p) =>
@@ -373,7 +373,9 @@
               (c) =>
                 c.cli === agent.cli &&
                 !c.install &&
-                c.profiles.some((q) => q.dir === p.dir && !q.setup)
+                c.profiles.some(
+                  (q) => q.dir === p.dir && !q.issue && (platform.os !== 'linux' || !q.setup)
+                )
             )
           )
         }));
@@ -382,7 +384,7 @@
       for (const a of clients)
         for (const p of a.profiles) {
           status[`${a.cli}|${p.dir}`] = {};
-          if (!a.install && !p.setup) check(a.cli, p.dir);
+          if (!a.install && !p.setup && !p.issue) check(a.cli, p.dir);
         }
     } catch {
       failed = true;
@@ -456,6 +458,23 @@
   async function remove(id: string) {
     await runSave(() => api.deleteGuardrail(id), toast);
     await load();
+  }
+
+  let repairing = $state('');
+  async function fixPermissions(cli: WelcomeAgent['cli'], dir: string, revision: string) {
+    if (repairing) return;
+    repairing = cli + '|' + dir;
+    try {
+      const result = await api.repairProfile(cli, dir, revision).catch(() => null);
+      await loadClients();
+      if (result?.ok) {
+        profileRevision++;
+        window.dispatchEvent(new Event('uuli-chat-models'));
+        toast('Folder permissions fixed.');
+      } else toast('Uuli couldn’t fix this folder. Check its permissions and try again.');
+    } finally {
+      repairing = '';
+    }
   }
 
   async function connect(cli: WelcomeAgent['cli'], dir: string) {
@@ -759,16 +778,51 @@
                       <div class="min-w-0 flex-1 basis-40">
                         <div class="text-body font-medium">{a.label}</div>
                         <div class="text-content-muted text-small mt-0.5 truncate">
-                          {a.install ? 'Not installed' : p.label}{p.account
+                          {a.install ? 'Not installed' : p.issue ? p.dir : p.label}{!p.issue &&
+                          p.account
                             ? ` · ${p.account}`
                             : ''}
                         </div>
                       </div>
-                      {#if a.install}
+                      {#if p.issue}
+                        {#if p.issue.revision}
+                          {@const revision = p.issue.revision}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            busy={repairing === a.cli + '|' + p.dir}
+                            disabled={!!repairing ||
+                              installing ||
+                              Object.values(status).some((s) => s.busy)}
+                            onclick={() => fixPermissions(a.cli, p.dir, revision)}
+                          >
+                            Fix permissions
+                          </Button>
+                          <p class="text-content-secondary text-small w-full">
+                            This folder allows group changes. Fixing permissions removes group write
+                            access from this folder only. Your files and sign-in stay the same.
+                          </p>
+                        {:else}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={!!repairing}
+                            onclick={loadClients}
+                          >
+                            Check again
+                          </Button>
+                          <p class="text-content-secondary text-small w-full">
+                            Check folder access. Use a profile folder you own that others can’t
+                            change.
+                          </p>
+                        {/if}
+                      {:else if a.install}
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={installing || Object.values(status).some((s) => s.busy)}
+                          disabled={!!repairing ||
+                            installing ||
+                            Object.values(status).some((s) => s.busy)}
                           onclick={() => (provider = a)}
                         >
                           {a.installing ? 'Continue setup' : 'Install'}
@@ -792,7 +846,9 @@
                           size="sm"
                           variant={s.connected ? 'quiet' : 'secondary'}
                           busy={s.busy}
-                          disabled={installing || Object.values(status).some((s) => s.busy)}
+                          disabled={!!repairing ||
+                            installing ||
+                            Object.values(status).some((s) => s.busy)}
                           onclick={() => connect(a.cli, p.dir)}
                         >
                           {s.connected ? 'Reconnect' : p.setup ? 'Sign in' : 'Connect'}

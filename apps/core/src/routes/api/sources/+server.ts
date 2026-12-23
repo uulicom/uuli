@@ -1,3 +1,4 @@
+import { profileIssue } from '#lib/server/profile-permissions.ts';
 import { installationChoices } from '#lib/server/ai/provider-install.ts';
 import { existsSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
@@ -90,6 +91,15 @@ export async function GET(event?: { url: URL }) {
                         : agent.cli === 'claude'
                           ? 'claude auth login'
                           : 'codex login'
+              });
+            } else if (agent.path && home !== NO_HOME) {
+              profiles.push({
+                ...profile,
+                account: null,
+                connected: false,
+                primary: false,
+                transcriptBytes: 0,
+                issue: await profileIssue(home, profile.dir)
               });
             }
             continue;

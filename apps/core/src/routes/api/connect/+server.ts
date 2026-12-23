@@ -1,3 +1,4 @@
+import { repairProfile } from '#lib/server/profile-permissions.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { chatTarget, chatAgent, idOf, localWithoutFolder } from '#lib/server/chat-models.ts';
@@ -651,6 +652,21 @@ export async function POST({ request, url }) {
     );
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
     error(400, 'Connect from Uuli on this computer.');
+  if (asked?.action === 'repair-profile') {
+    const home = readHome();
+    if (
+      !home ||
+      os === 'win32' ||
+      (!standIn && (home !== homedir() || isSandboxed() || process.env.UULI_APP !== '1')) ||
+      request.headers.get('origin') !== url.origin ||
+      request.headers.get('content-type')?.split(';')[0] !== 'application/json'
+    )
+      error(403, 'Fix permissions in Uuli on this computer.');
+    const ok = await repairProfile(home, asked.cli, asked.profileDir, asked.revision).catch(
+      () => false
+    );
+    return json({ ok });
+  }
   const interactive = asked?.interactive === true;
   // Checking a Linux chat login never issues an MCP grant, starts an MCP
   // helper or edits the provider's configuration. The post-login check uses

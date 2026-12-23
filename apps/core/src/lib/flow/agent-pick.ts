@@ -10,6 +10,7 @@ type ProfileCard = {
   key: string;
   agent: { install?: boolean; installing?: string };
   setup?: string;
+  issue?: { revision?: string };
 };
 
 /** One pass through all matching pages. Setup and browser sign-in require a separate click. */
@@ -18,7 +19,8 @@ export function connectionQueue<T extends ProfileCard>(
   connected: Record<string, boolean>
 ) {
   return matches.filter(
-    ({ key, agent, setup }) => !connected[key] && !agent.install && !agent.installing && !setup
+    ({ key, agent, setup, issue }) =>
+      !issue && !connected[key] && !agent.install && !agent.installing && !setup
   );
 }
 

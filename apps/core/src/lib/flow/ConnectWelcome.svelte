@@ -39,7 +39,15 @@
     locked?: boolean;
   } = $props();
 
-  let profiles = $state<{ agent: WelcomeAgent; dir: string; key: string; setup?: string }[]>([]);
+  let profiles = $state<
+    {
+      agent: WelcomeAgent;
+      dir: string;
+      key: string;
+      setup?: string;
+      issue?: WelcomeAgent['profiles'][number]['issue'];
+    }[]
+  >([]);
   // A verified login can answer a chat without an MCP registration. Keep
   // these results separate even when the person changes the checkbox.
   let registerApps = $state(false);
@@ -78,6 +86,8 @@
   );
   const pageStart = $derived(page * pageSize);
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
+  const needsFix = $derived(visible.some((p) => p.issue?.revision));
+  const manual = $derived(visible.some((p) => p.issue && !p.issue.revision));
   const orbit = $derived(
     profileOrbit(
       visible.length,
@@ -138,12 +148,23 @@
       const available = await findProfiles();
       const found = [...offeredAgents(available), ...available.filter((a) => a.install)];
       const detected = found.flatMap((agent) =>
-        agent.profiles.map(({ dir, setup, connected, primary, transcriptBytes = 0 }, order) => {
-          const key = loginKey(agent.cli, dir);
-          registered[key] = !agent.install && (registered[key] || connected);
-          checked[key] = !agent.install && (checked[key] || connected);
-          return { agent, dir, key, setup, order, transcriptBytes, primary: connected && primary };
-        })
+        agent.profiles.map(
+          ({ dir, setup, issue, connected, primary, transcriptBytes = 0 }, order) => {
+            const key = loginKey(agent.cli, dir);
+            registered[key] = !issue && !agent.install && (registered[key] || connected);
+            checked[key] = !issue && !agent.install && (checked[key] || connected);
+            return {
+              agent,
+              dir,
+              key,
+              setup,
+              issue,
+              order,
+              transcriptBytes,
+              primary: connected && primary
+            };
+          }
+        )
       );
       profiles = detected.sort(
         (a, b) => b.transcriptBytes - a.transcriptBytes || a.order - b.order
@@ -209,7 +230,7 @@
   function installed(agent: WelcomeAgent) {
     const dir = agent.profiles[0].dir;
     const position = profiles.findIndex(
-      (p) => p.agent.cli === agent.cli && p.dir === dir && p.agent.path
+      (p) => p.agent.cli === agent.cli && p.dir === dir && p.agent.path && !p.issue
     );
     if (loadFailed || position < 0) {
       message = 'Couldn’t find the new profile. Check the installation and try again.';
@@ -219,6 +240,26 @@
     search = '';
     page = Math.floor(position / pageSize);
     void connect(profiles[position].agent, dir);
+  }
+
+  async function fixPermissions(agent: WelcomeAgent, dir: string, revision: string) {
+    if (blocked || loading) return;
+    busy = loginKey(agent.cli, dir);
+    const key = busy;
+    message = '';
+    try {
+      const result = await api.repairProfile(agent.cli, dir, revision).catch(() => null);
+      await discover();
+      const position = matches.findIndex((p) => p.key === key);
+      if (position >= 0) page = Math.floor(position / pageSize);
+      if (!loadFailed)
+        message =
+          result?.ok && position >= 0 && !matches[position].issue
+            ? `Permissions fixed. Select ${agent.label} to continue.`
+            : 'Uuli couldn’t fix this folder. Check its permissions and try again.';
+    } finally {
+      busy = '';
+    }
   }
 
   async function connect(agent: WelcomeAgent, dir: string) {
@@ -506,7 +547,7 @@
         </button>
       {/if}
       <div class="deck" bind:this={deck}>
-        {#each visible as { agent, dir, key, setup }, i (key)}
+        {#each visible as { agent, dir, key, setup, issue }, i (key)}
           {@const node = orbit.nodes[i]}
           {@const adding = installing && key === installingKey}
           {@const linked = connections[key]}
@@ -516,27 +557,34 @@
             class="station"
             class:linked
             class:selected
+            class:attention={!!issue}
             class:claude={agent.cli === 'claude'}
             style:inset-inline-start="{node.x}px"
             style:inset-block-start="{node.y}px"
             style:inline-size="{orbit.card}px"
-            disabled={blocked || loading}
+            disabled={blocked || loading || (!!issue && !issue.revision)}
+            aria-describedby={issue ? id + '-permissions' : undefined}
             aria-busy={adding || busy === key}
             title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
-            aria-label="{agent.install
-              ? 'Install'
-              : setup && !linked
-                ? 'Sign in'
-                : linked
-                  ? selected
-                    ? 'Uuli’s primary AI'
-                    : 'Set as Uuli’s primary AI'
-                  : chatOnly
-                    ? 'Choose'
-                    : 'Connect'}: {agent.label}{agent.install
+            aria-label="{issue
+              ? issue.revision
+                ? 'Fix folder permissions'
+                : 'Check folder access'
+              : agent.install
+                ? 'Install'
+                : setup && !linked
+                  ? 'Sign in'
+                  : linked
+                    ? selected
+                      ? 'Uuli’s primary AI'
+                      : 'Set as Uuli’s primary AI'
+                    : chatOnly
+                      ? 'Choose'
+                      : 'Connect'}: {agent.label}{agent.install
               ? ''
               : ', ' + (dir || 'Default profile')}"
-            onclick={() => connect(agent, dir)}
+            onclick={() =>
+              issue?.revision ? fixPermissions(agent, dir, issue.revision) : connect(agent, dir)}
           >
             {#if selected}
               <span class="primary-tag">
@@ -562,11 +610,20 @@
                     lmstudio: `Local on this ${platform.words.computer}`,
                     ollama: `Local on this ${platform.words.computer}`
                   }[agent.cli]
-                : profileLabel(agent, dir)}
+                : issue
+                  ? profileName(
+                      dir,
+                      agent.profiles.map((p) => p.dir)
+                    )
+                  : profileLabel(agent, dir)}
             </span>
             <span class="card-state">
-              <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-              {#if adding}Installing…{:else if agent.install}{agent.installing
+              <Icon name={issue ? 'alert' : linked ? 'check' : 'plus'} size={13} stroke={2.25} />
+              {#if issue}{busy === key
+                  ? 'Fixing…'
+                  : issue.revision
+                    ? 'Fix permissions'
+                    : 'Check folder access'}{:else if adding}Installing…{:else if agent.install}{agent.installing
                   ? 'Continue setup'
                   : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
                 in{:else if linked && !selected}
@@ -614,6 +671,24 @@
           {message}
         {/if}
       </div>
+      {#if !loading && !loadFailed && (needsFix || manual)}
+        <div id={id + '-permissions'} class="text-small text-content-secondary max-w-[35rem]">
+          {#if needsFix}
+            <p>
+              Some profile folders allow group changes. <strong>Fix permissions</strong> removes group
+              write access only on the folder you select. Your files and sign-in stay the same.
+            </p>
+          {/if}
+          {#if manual}
+            <p>
+              For profiles marked “Check folder access”, choose a folder you own that others can’t
+              change. <button type="button" class="underline" disabled={blocked} onclick={discover}>
+                Check again
+              </button>
+            </p>
+          {/if}
+        </div>
+      {/if}
       <SignInProgress {connection} />
       {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
       {#if chosen && oncontinue}
@@ -1051,6 +1126,9 @@
     color: var(--color-content-secondary);
     font-size: var(--text-caption);
     font-weight: 550;
+  }
+  .attention .card-state {
+    color: var(--color-accent-label);
   }
   .linked .card-state {
     color: var(--provider);
