@@ -9,6 +9,9 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     CONTENT,
+    canStart,
+    setupDisclosure,
+    type ConnectedPicks,
     PERSONAL,
     READ_SOURCE,
     withContent,
@@ -16,6 +19,9 @@
     withSource,
     type ReadField
   } from './read-my-mac.ts';
+  import Connected from './Connected.svelte';
+  import { AI_NAME } from '#lib/settings/words.ts';
+  import { nextDeep } from '#lib/switches.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
   import SetupInfo from './SetupInfo.svelte';
   import { platform } from '#lib/platform.svelte.ts';
@@ -29,6 +35,9 @@
 
   let {
     firstRun = false,
+    picks = $bindable(),
+    checking = false,
+    onback,
     onsettings,
     noteDay = $bindable(false),
     onstart,
@@ -37,6 +46,9 @@
     choice = $bindable()
   }: {
     firstRun?: boolean;
+    picks?: ConnectedPicks;
+    checking?: boolean;
+    onback?: () => void;
     onsettings: () => void;
     noteDay?: boolean;
     onstart: (choice: AccessChoice) => void;
@@ -168,12 +180,27 @@
       onchange={(on) => (choice = withRead(choice, key, on))}
     />
   </div>
+  {#if firstRun && selected(key) && (key === 'aiPrompts' || key === 'mail')}
+    {@const child = key === 'mail' ? 'mailAttachments' : 'aiTurns'}
+    {@const title =
+      child === 'aiTurns' ? 'Include every prompt you type' : 'Include text from Mail attachments'}
+    <div class="ms-4 flex min-h-10 justify-between items-center text-small gap-3">
+      {title}
+      <Toggle
+        label={title}
+        checked={!!choice.deep?.[child]}
+        onchange={(on) => (choice = { ...choice, deep: nextDeep(choice.deep, { [child]: on }) })}
+      />
+    </div>
+  {/if}
 {/snippet}
 
 <div class="mx-auto flex w-full max-w-[54rem] flex-col gap-4">
   <header class="flex flex-col items-center gap-1 text-center">
     <h1 class="text-level-2 font-bold">Choose what Uuli reads</h1>
-    <p class="text-content-secondary text-body">{writer}</p>
+    <p class="text-content-secondary text-body">
+      {firstRun ? 'Choose sources, folders and what to share before the first scan.' : writer}
+    </p>
   </header>
 
   {#if error}
@@ -323,14 +350,26 @@
           </div>
         </details>
       {/if}
-      {#if platform.can('full-disk-access') && disk.granted === false && (selected('mail') || selected('messages') || selected('calendar') || selected('searches'))}
+      {#if !firstRun && platform.can('full-disk-access') && disk.granted === false && (selected('mail') || selected('messages') || selected('calendar') || selected('searches'))}
         <div class="text-small flex min-h-11 items-center justify-between gap-2">
           <span>Some sources need Full Disk Access.</span>
           <Button size="sm" variant="secondary" onclick={onsettings}>Open Settings</Button>
         </div>
       {/if}
     </div>
+    {#if firstRun && choice.agent}
+      <Connected
+        choice={{ ...choice, agent: choice.agent }}
+        ai={AI_NAME[choice.agent.cli]}
+        shareNames={false}
+        saved={picks}
+        onchange={(next) => (picks = next)}
+      />
+    {/if}
     <div class="flex flex-col items-center gap-2.5 pb-3">
+      {#if firstRun}<p class="text-center text-small text-content-secondary max-w-[42rem]">
+          {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '')}
+        </p>{/if}
       {#if count === 0}
         <p class="text-content-secondary text-small" role="status">Choose at least one source.</p>
       {:else if selected('documents') && !places}
@@ -338,13 +377,10 @@
           Choose a folder to read document text.
         </p>
       {/if}
-      <Button
-        size="lg"
-        disabled={count === 0 || (selected('documents') && !places)}
-        onclick={start}
-      >
-        Get to know me
+      <Button size="lg" disabled={!canStart(choice)} busy={checking} onclick={start}>
+        {firstRun ? 'Save & Go' : 'Get to know me'}
       </Button>
+      {#if firstRun}<Button variant="quiet" disabled={checking} onclick={onback}>Back</Button>{/if}
     </div>
   {/if}
 </div>

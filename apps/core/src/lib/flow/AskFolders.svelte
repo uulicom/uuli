@@ -6,6 +6,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     FOLDER_LINE,
+    selectedFolders,
     folderAccess,
     askFolder,
     skipFolders,
@@ -19,10 +20,16 @@
    * question for each, one at a time; Skip leaves them out until they allow them in Settings.
    */
   let {
+    choice,
     ondone,
     onsettings,
     allowing = $bindable()
-  }: { ondone: () => void; onsettings: () => void; allowing: boolean } = $props();
+  }: {
+    choice: import('@uuli/contract').AccessChoice;
+    ondone: (granted: boolean) => void;
+    onsettings: () => void;
+    allowing: boolean;
+  } = $props();
 
   const w = $derived(platform.words);
   let rows = $state<FolderRow[]>([]);
@@ -32,6 +39,8 @@
   let wentToSettings = false;
   let asking = $state(false);
   let active = true;
+  let skipping = $state(false);
+  let skipFailed = $state(false);
 
   const answered = $derived(
     rows.length > 0 && rows.every((r) => r.access === 'allowed' || r.access === 'denied')
@@ -44,14 +53,15 @@
       return;
     }
     if (!active) return;
-    rows = now.folders;
+    rows = selectedFolders(choice, now.folders);
     fullDisk = now.fullDisk;
-    if (fullDisk) ondone();
+    if (fullDisk && wentToSettings && !allowing) ondone(true);
   }
 
   /** macOS shows one question at a time, so the folders are asked in turn. */
   async function allow() {
     if (asking || !rows.length) return;
+    wentToSettings = false;
     allowing = true;
     asking = true;
     for (const row of rows) {
@@ -68,11 +78,16 @@
       row.access = a;
     }
     asking = false;
+    if (active && answered) ondone(false);
   }
 
   async function skip() {
-    await skipFolders();
-    ondone();
+    if (skipping) return;
+    skipping = true;
+    wentToSettings = false;
+    skipFailed = !(await skipFolders());
+    skipping = false;
+    if (active && !skipFailed) ondone(false);
   }
 
   function settings() {
@@ -99,19 +114,20 @@
 </script>
 
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
-  <h1 class="text-level-2 font-bold tracking-tight">Let Uuli see your files</h1>
-  <p class="text-content-secondary text-body">
-    Your Documents, Desktop and Downloads show Uuli what you work on. {w.system} asks before any app reads
-    them. Uuli reads names and dates, keeps them on this {w.computer}, and reads document text only
-    in the folders you pick.
+  <h1 class="text-level-2 font-bold tracking-tight">Allow access on your Mac</h1>
+  <p class="text-content-secondary text-body text-balance">
+    Full Disk Access lets Uuli read protected sources like Messages, Calendar, Apple Mail and
+    Safari. Uuli will only scan what you selected.
   </p>
-
+  {#if skipFailed}<p class="text-status-danger-label text-small" role="alert">
+      Couldn’t save your folder choice. Try skipping again.
+    </p>{/if}
   {#if !allowing}
-    <div class="flex flex-col items-center gap-2 pt-1">
-      <Button size="lg" onclick={settings}>Turn on Full Disk Access</Button>
-      <p class="text-content-muted text-small max-w-[30rem]">
-        One switch in {w.settingsApp} covers these folders, Screen Time and Safari.
+    <div class="card flex flex-col items-center gap-3 p-6">
+      <p class="text-body font-medium">
+        In Privacy &amp; Security, turn on Full Disk Access for Uuli.
       </p>
+      <Button size="lg" disabled={skipping} onclick={settings}>Open {w.settingsApp}</Button>
       {#if notYet}
         <p class="text-content-secondary text-small max-w-[30rem]" role="status">
           Full Disk Access is still off for Uuli. Check the switch in {w.settingsApp}, or allow just
@@ -122,10 +138,15 @@
           {FULL_DISK_RETURN}
         </p>
       {/if}
-      <Button variant="secondary" disabled={!rows.length} onclick={allow}>
-        Allow just these folders
-      </Button>
-      <Button variant="quiet" onclick={skip}>Skip</Button>
+      {#if rows.some((row) => row.access === 'unknown' || row.access === 'skipped')}
+        <Button variant="secondary" disabled={skipping} onclick={allow}>
+          Allow just {rows.map((row) => row.name).join(', ')}
+        </Button>
+      {/if}
+      <Button variant="quiet" busy={skipping} onclick={skip}>Skip for now and go</Button>
+      <p class="text-small text-content-secondary">
+        Skipping uses only what your Mac already allows.
+      </p>
     </div>
   {:else}
     <ul class="card flex w-full flex-col p-1.5 text-start" aria-label="Your folders">
@@ -152,10 +173,12 @@
       </p>
     {/if}
     {#if !answered && !asking && rows.length}
-      <Button size="lg" onclick={allow}>Continue with the remaining folders</Button>
-      <Button variant="quiet" onclick={skip}>Skip the remaining folders</Button>
+      <Button size="lg" disabled={skipping} onclick={allow}>
+        Continue with the remaining folders
+      </Button>
+      <Button variant="quiet" busy={skipping} onclick={skip}>Skip the remaining folders</Button>
     {:else}
-      <Button size="lg" disabled={!answered} onclick={ondone}>Continue</Button>
+      <Button size="lg" disabled={!answered} onclick={() => ondone(false)}>Continue</Button>
     {/if}
   {/if}
 </div>

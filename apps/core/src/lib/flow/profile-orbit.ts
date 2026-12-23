@@ -75,13 +75,14 @@ function contacts(cards: Point[], cx: number, cy: number): Point[] {
 }
 
 /** Two arcs leave a clear sightline from the mark to each card. A narrow window stacks the arcs. */
-export function profileOrbit(count: number, width: number, capacity = count) {
+export function profileOrbit(count: number, width: number, capacity = count, compact = false) {
   const narrow = width < 620;
   const half = Math.ceil(count / 2);
   const rows = Math.ceil(capacity / (narrow ? 4 : 2));
-  const height = count === 0 ? 238 : narrow ? 222 + rows * 270 : Math.max(324, rows * 146 + 60);
+  const height =
+    count === 0 ? 238 : narrow ? 222 + rows * 270 : Math.max(225, rows * (compact ? 94 : 107) + 15);
   const card = Math.min(narrow ? 204 : 220, narrow ? (width - 16) / 2 : width * 0.265);
-  const mark = Math.min(narrow ? 144 : 176, width * 0.25 + (narrow ? 32 : 0));
+  const mark = Math.min(132, width * 0.25 + (narrow ? 32 : 0));
   const cx = width / 2;
   const cy = height / 2;
   const cards = Array.from({ length: count }, (_, i) => {
@@ -97,7 +98,8 @@ export function profileOrbit(count: number, width: number, capacity = count) {
       x = single ? cx : slot % 2 ? width - card / 2 - 3 : card / 2 + 3;
       y = first ? 70 + row * 135 : height - 70 - (Math.ceil(size / 2) - row - 1) * 135;
     } else {
-      const t = size === 1 ? 0 : ((2 * slot) / (size - 1) - 1) * (1 - 138 / height);
+      const t =
+        size === 1 ? 0 : ((2 * slot) / (size - 1) - 1) * (1 - (compact ? 101 : 112) / height);
       x = cx + across * (cx - card / 2 - 9) * Math.sqrt(1 - t * t * 0.55);
       y = cy + t * cy;
     }
@@ -112,7 +114,7 @@ export function profileOrbit(count: number, width: number, capacity = count) {
     const dy = y - sy;
     const length = Math.hypot(dx, dy) || 1;
     // The card covers the end of the trail. Size the dots along the part that shows.
-    const covered = Math.min(card / (2 * Math.abs(dx / length)), 59 / Math.abs(dy / length));
+    const covered = Math.min(card / (2 * Math.abs(dx / length)), 45 / Math.abs(dy / length));
     const reach = Math.max(0, length - covered);
     const count = Math.max(1, Math.floor(reach / 12));
     const dots = Array.from({ length: count }, (_, j) => {

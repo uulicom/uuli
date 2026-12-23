@@ -64,3 +64,20 @@ export function preselectAgent({
   const first = offeredAgents(agents)[0];
   return first ? loginKey(first.cli, first.profiles[0].dir) : NO_AI;
 }
+
+/** Keep enough of the parent path to distinguish profiles with the same folder name. */
+export function profileName(dir: string, folders: string[]) {
+  if (!dir) return 'Default profile';
+  const parts = dir.split(/[\\/]/).filter(Boolean);
+  for (let n = 1; n < parts.length; n++) {
+    const suffix = parts.slice(-n).join('/');
+    if (
+      !folders.some(
+        (other) =>
+          other !== dir && other.split(/[\\/]/).filter(Boolean).slice(-n).join('/') === suffix
+      )
+    )
+      return suffix;
+  }
+  return dir;
+}

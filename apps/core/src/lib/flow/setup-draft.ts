@@ -88,3 +88,11 @@ export const setupDraft = z
 export type SetupDraft = Omit<z.infer<typeof setupDraft>, 'pending'> & {
   pending: AccessChoice | null;
 };
+
+/** Keep version 1 compatible. Older permission pages resume on the review step.
+ * A live permission check belongs only to the window where Go was pressed. */
+export function resumeScreen(draft: SetupDraft) {
+  if (draft.scanning) return 'run';
+  if (draft.screen === 'landing' || draft.screen === 'access') return draft.screen;
+  return 'ready';
+}

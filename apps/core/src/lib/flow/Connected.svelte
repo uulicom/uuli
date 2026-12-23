@@ -1,15 +1,9 @@
 <script lang="ts">
   import type { AccessChoice } from '@uuli/contract';
   import { untrack } from 'svelte';
-  import Button from '#lib/ui/Button.svelte';
+
   import Toggle from '#lib/ui/Toggle.svelte';
-  import {
-    connectedPicks,
-    experienceLeft,
-    NONE_CONNECTED,
-    vendorOf,
-    type ConnectedPicks
-  } from './read-my-mac.ts';
+  import { connectedPicks, experienceLeft, vendorOf, type ConnectedPicks } from './read-my-mac.ts';
 
   /**
    * "Choose what your AI can use": the setup step that says plainly why the sensitive switches
@@ -21,8 +15,7 @@
     ai,
     shareNames,
     saved,
-    onchange,
-    ondone
+    onchange
   }: {
     /** The choice so far, with an AI picked: this step is skipped when the AI is None. */
     choice: AccessChoice & { agent: NonNullable<AccessChoice['agent']> };
@@ -31,7 +24,6 @@
     shareNames: boolean;
     saved?: ConnectedPicks;
     onchange: (picks: ConnectedPicks) => void;
-    ondone: (choice: AccessChoice, picks: ConnectedPicks) => void;
   } = $props();
 
   interface Row {
@@ -98,8 +90,8 @@
   );
 </script>
 
-<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
-  <h1 class="text-level-2 font-bold tracking-tight">Choose what your AI can use</h1>
+<div class="mx-auto flex w-full max-w-[42rem] flex-col items-center gap-2 text-center">
+  <h2 class="text-title font-semibold tracking-tight">What your AI can use</h2>
   <p class="text-content-secondary text-body">
     Review what {ai} can see and do. You can change them in Settings. Learning from chats and studying
     your writing have separate controls.
@@ -135,10 +127,4 @@
     Nothing goes to us. What goes to {ai} is covered by {vendor}’s terms for your plan. Settings,
     What left this Mac, lists every time something leaves.
   </p>
-  <div class="flex flex-col items-center gap-2 pt-1">
-    <Button size="lg" onclick={() => ondone(choice, picks)}>Continue</Button>
-    <Button variant="quiet" onclick={() => ondone(choice, NONE_CONNECTED)}>
-      Turn them all off
-    </Button>
-  </div>
 </div>
