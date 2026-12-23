@@ -139,11 +139,14 @@ async function startOne(
     const requested = pick?.mode ?? 'ask';
     if (pick && !['ask', 'plan'].includes(requested) && !developer) throw Error();
     const selected = pick
-      ? await checkedChoice({
-          profile: pick.profileId,
-          override: { model: pick.model ?? '', effort: pick.effort ?? '' },
-          mode: supportsAuto(pick.cli) ? requested : undefined
-        })
+      ? await checkedChoice(
+          {
+            profile: pick.profileId,
+            override: { model: pick.model ?? '', effort: pick.effort ?? '' },
+            mode: supportsAuto(pick.cli) ? requested : undefined
+          },
+          'worker'
+        )
       : { ...where.choice, ...mode };
     if (pick && selected.mode === 'auto' && project)
       Object.assign(selected, { autoProject: project.shown });

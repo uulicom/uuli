@@ -7,6 +7,16 @@ type Pause = () => () => void;
 const tools = new AsyncLocalStorage<Pause[]>();
 const providers = new Map<string, Set<Pause>>();
 
+export function watchDecisions(scope: string, pause: Pause) {
+  const group = providers.get(scope) ?? new Set<Pause>();
+  group.add(pause);
+  providers.set(scope, group);
+  return () => {
+    group.delete(pause);
+    if (!group.size && providers.get(scope) === group) providers.delete(scope);
+  };
+}
+
 /** Keep the remaining execution budget across any number of overlapping questions. */
 export function activeDeadline(ms: number, expire: () => void, scope?: string) {
   let remaining = ms;
@@ -18,11 +28,7 @@ export function activeDeadline(ms: number, expire: () => void, scope?: string) {
   function stop() {
     stopped = true;
     clearTimeout(timer);
-    if (scope) {
-      const group = providers.get(scope);
-      group?.delete(pause);
-      if (!group?.size) providers.delete(scope);
-    }
+    unregister?.();
   }
 
   function finish() {
@@ -42,11 +48,7 @@ export function activeDeadline(ms: number, expire: () => void, scope?: string) {
     };
   }
 
-  if (scope) {
-    const group = providers.get(scope) ?? new Set<Pause>();
-    group.add(pause);
-    providers.set(scope, group);
-  }
+  const unregister = scope ? watchDecisions(scope, pause) : undefined;
   return {
     stop,
     run: <T>(work: () => T) => tools.run([...(tools.getStore() ?? []), pause], work)

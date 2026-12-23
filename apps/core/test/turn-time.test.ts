@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { pauseForDecision } from '#lib/server/decision-time.ts';
 import { TurnTime } from '#lib/server/ai/turn-time.ts';
 
 test('quiet interactive startup and reasoning have no expiry timer', (t) => {
@@ -63,6 +64,59 @@ test('Codex image, wait and helper steps count as work while the stream is quiet
     assert.equal(time.metrics().lastActivity, 'tool');
     time.event({ type: 'item.started', item: { type: 'plan', id: 'plan' } });
     assert.equal(time.metrics().lastActivity, 'output');
+    time.stop();
+  }
+});
+
+test('worker silence resets on output, pauses for concurrent tools and approvals, then expires once', (t) => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const time = new TurnTime(Date.now, 100, 'worker');
+  let expired = 0;
+  time.start(() => expired++);
+  clock.tick(90);
+  time.event({ type: 'turn.started' });
+  for (let i = 0; i < 6; i++) {
+    clock.tick(90);
+    time.event({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { thinking: '…' } }
+    });
+  }
+  assert.equal(time.metrics().lastActivity, 'output');
+  const resume = pauseForDecision('worker');
+  const item = { type: 'command_execution', id: 'tool' };
+  time.event({ type: 'item.started', item });
+  clock.tick(3600000);
+  time.event({ type: 'item.completed', item });
+  clock.tick(3600000);
+  resume();
+  clock.tick(99);
+  assert.equal(expired, 0);
+  time.event({ type: 'ping' });
+  clock.tick(1);
+  assert.equal(expired, 1);
+  assert.deepEqual(time.metrics(), { idleMs: 100, lastActivity: 'tool' });
+  clock.tick(10000);
+  assert.equal(expired, 1);
+});
+
+test('only workers stop after two idle failures on one turn, after any open decision', () => {
+  for (const limit of [undefined, 240000]) {
+    const time = new TurnTime(Date.now, limit);
+    let expired = false;
+    time.start(() => {
+      expired = true;
+    });
+    const idle = { type: 'agy.stream', reason: 'idle' };
+    time.event(idle);
+    time.event({ type: 'agy.stream', reason: 'error' });
+    assert.equal(expired, false);
+    const done = time.pauseIdle();
+    time.event(idle);
+    assert.equal(expired, false);
+    done();
+    assert.equal(expired, !!limit);
     time.stop();
   }
 });

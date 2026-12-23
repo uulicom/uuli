@@ -188,10 +188,32 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
     assert.equal(worker.proposal?.builds?.[1].wave, 2);
     assert.deepEqual(worker.proposal?.builds?.[1].scopePaths, ['src/ui']);
     assert.deepEqual(worker.run.artifacts, {});
-    assert.match(
-      await invoke('report_handoff', { summary: 'Done', outcome: 'completed' }),
-      /Result received.*user alignment/
-    );
+    const { withHistory } = await import('../src/lib/server/diagnostics.ts');
+    const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
+    const history = openHistory(join(root, 'handoff'));
+    try {
+      const delivered = await withHistory(history, () =>
+        invoke('report_handoff', { summary: 'Done', outcome: 'completed' })
+      );
+      assert.match(delivered, /Result received.*user alignment/);
+      const { result } = JSON.parse(delivered);
+      assert.ok(!result.isError);
+      assert.equal(result._meta['uuli/outcome'], 'changed');
+      assert.ok(
+        history
+          .read(0)
+          .some(
+            (row) =>
+              row.event === 'mcp.live' &&
+              'tool' in row.data &&
+              'reason' in row.data &&
+              row.data.tool === 'report_handoff' &&
+              row.data.reason === 'changed'
+          )
+      );
+    } finally {
+      history.close();
+    }
     assert.equal(worker.report?.summary, 'Done');
     const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
     const { collectReceipt } = await import('../src/lib/server/workflows/runtime.ts');

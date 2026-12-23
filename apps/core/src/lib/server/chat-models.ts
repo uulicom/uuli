@@ -155,11 +155,20 @@ export function validChoice(p: ChatProfile, raw: unknown): ModelChoice | null {
   return { model, effort };
 }
 
+// Resolve worker defaults before the choice is saved, so the label, approvals
+// and actual provider request all identify the same reasoning level.
+export function workerEffort(profile: ChatProfile, pick: ModelChoice) {
+  return profile.cli === 'agy' && modelOf(profile, pick)?.efforts.includes('medium')
+    ? 'medium'
+    : '';
+}
+
 export async function checkedChoice(
   raw: unknown,
-  settings = false,
+  context: boolean | 'worker' = false,
   inheritAuto = false
 ): Promise<ChatChoice> {
+  const settings = context === true;
   const { profile, override, mode } = object(raw);
   const { profiles, primary } = await catalog();
   const p = profiles.find((p) => p.id === profile);
@@ -175,6 +184,7 @@ export async function checkedChoice(
   const pick = validChoice(p, override);
   if (!pick || (settings && pick.effort === 'persistent'))
     error(400, 'Check the model and reasoning level.');
+  if (context === 'worker' && !pick.effort) pick.effort = workerEffort(p, pick);
   return { ...choice, override: pick };
 }
 
