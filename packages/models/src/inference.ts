@@ -29,6 +29,10 @@ function extractor(model: string) {
       return fe;
     }) as unknown as Promise<FeatureExtractor>;
     active = { model, extractor: loading };
+    // Share in-flight loads, but let a later request retry after a missing or repaired pack.
+    void loading.catch(() => {
+      if (active?.extractor === loading) active = undefined;
+    });
   }
   return active.extractor;
 }

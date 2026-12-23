@@ -46,3 +46,30 @@ test('a text gets a bit-identical vector alone and inside a batch, as a document
   });
   assert.deepEqual(JSON.parse(out), [], 'these texts got a different vector inside the batch');
 });
+
+test('a failed extractor load can recover in the same model process when weights arrive', () => {
+  const inference = new URL('../src/inference.ts', import.meta.url).href;
+  const env: NodeJS.ProcessEnv = { ...process.env, UULI_SANDBOX: '1' };
+  delete env.NODE_TEST_CONTEXT;
+  const retry = `
+    import assert from 'node:assert/strict';
+    import { mkdtempSync, rmSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { tmpdir } from 'node:os';
+    import { infer } from ${JSON.stringify(inference)};
+    import { assetsDir, embedderSpec } from ${JSON.stringify(MODELS)};
+    const { model, pooling, dims } = embedderSpec();
+    const request = { kind: 'embed', model, pooling, texts: ['Sample for retry'] };
+    const empty = mkdtempSync(join(tmpdir(), 'uuli-no-weights-'));
+    try {
+      const failed = infer({...request, assets: empty});
+      await assert.rejects(failed);
+      const result = await infer({...request, assets: assetsDir()});
+      assert.equal(result.data.length,dims);
+      assert.ok(result.data.every(Number.isFinite));
+    } finally {
+      rmSync(empty, {recursive:true,force:true});
+    }
+  `;
+  execFileSync(process.execPath, ['--input-type=module', '-e', retry], { env, timeout: 30000 });
+});

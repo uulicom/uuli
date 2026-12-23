@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, classify, digest, operate, prepareSearch } from '../scripts/dev-all/state.mjs';
-import { repeatable } from '../scripts/dev-all/guest.mjs';
+import { repeatable, prepareMacSearch } from '../scripts/dev-all/guest.mjs';
 import { eligible, restore, sources } from '../scripts/dev-all/snapshot.mjs';
 
 test('only workspace source and build manifests can be included', () => {
@@ -170,4 +170,31 @@ test('guest staging publishes both search models together and retries safely', a
   await assert.rejects(prepareSearch(dir, cache, fake(true)), /invalid pack/);
   assert.deepEqual(readdirSync(root), ['assets']);
   assert.deepEqual(readdirSync(join(root, 'assets')).sort(), ['english', 'search']);
+});
+
+test('Mac preflight links shared weights for new worktrees and rejects missing or unusable models', async (t) => {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'dev-search-')));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, 'feature');
+  const assets = join(root, 'packages/models/assets');
+  const shared = join(temp, 'main/packages/models/assets');
+  mkdirSync(join(root, 'packages/models'), { recursive: true });
+  const probe = async (file: string) => {
+    if (file === 'git') return join(temp, 'main/.git');
+    assert.equal(realpathSync(assets), shared);
+    return '';
+  };
+  await assert.rejects(prepareMacSearch(root, probe), /Missing Mac Dev models/);
+  mkdirSync(shared, { recursive: true });
+  await prepareMacSearch(root, probe);
+  await prepareMacSearch(root, probe);
+  rmSync(assets);
+  mkdirSync(assets);
+  await assert.rejects(
+    prepareMacSearch(root, async () => {
+      throw Error('bad weights');
+    }),
+    /cannot run local search/
+  );
+  assert.equal(realpathSync(assets), assets);
 });

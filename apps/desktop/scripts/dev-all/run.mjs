@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 
 import { parseArgs } from 'node:util';
 import { home, operate, save, stop } from './state.mjs';
-import { guest, guests, run } from './guest.mjs';
+import { guest, guests, run, prepareMacSearch } from './guest.mjs';
 import { snapshot, restore } from './snapshot.mjs';
 
 const root = realpathSync(resolve(import.meta.dirname, '../../../..'));
@@ -135,6 +135,7 @@ async function mac(record, log) {
   mkdirSync(directory, { recursive: true });
   save(join(directory, 'snapshot.json'), record.assets.common.manifest);
   const kind = await control('plan');
+  await prepareMacSearch(root);
   log(kind + ' update');
   const npm = (action) =>
     run('npm', ['run', 'dev:' + action, '-w', '@uuli/desktop'], null, { cwd: root });
