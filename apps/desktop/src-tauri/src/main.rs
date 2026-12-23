@@ -10,6 +10,8 @@ mod appearance;
 #[cfg(target_os = "macos")]
 mod artifact;
 mod awake;
+#[cfg(any(test, not(target_os = "macos")))]
+mod desktop_frame;
 mod env;
 mod menu;
 #[cfg(target_os = "linux")]
@@ -214,8 +216,10 @@ fn main() {
             // Closing Uuli hides it. The core keeps running, so its MCP
             // server still answers the owner's AI.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                #[cfg(target_os = "macos")]
                 if window.label() == MAIN {
+                    #[cfg(not(target_os = "macos"))]
+                    desktop_frame::save(window.app_handle());
+                    #[cfg(target_os = "macos")]
                     window_frame::save(window.app_handle());
                 }
                 if window.label() == LOADING && startup::stopped() {
@@ -312,6 +316,8 @@ fn main() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } if !desktop_dev(app) && !windows_sample() => api.prevent_exit(),
+        #[cfg(not(target_os = "macos"))]
+        RunEvent::ExitRequested { .. } => desktop_frame::save(app),
         // Keep AppKit responsive until the core has stopped and the vault is closed.
         // Tauri restarts cannot be deferred. They use the final Exit fallback below.
         #[cfg(target_os = "macos")]
@@ -637,7 +643,13 @@ fn show_loading(app: &AppHandle) {
         .visible(false)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+    #[cfg(windows)]
+    let builder = builder.visible(false);
     if let Ok(_loading) = builder.build() {
+        #[cfg(not(target_os = "macos"))]
+        desktop_frame::restore(&_loading, true);
+        #[cfg(windows)]
+        let _ = _loading.show();
         #[cfg(target_os = "macos")]
         window_frame::show(&_loading, true);
     }
@@ -698,9 +710,15 @@ fn open_main(app: &AppHandle, url: &Url) {
         .visible(false)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+    #[cfg(windows)]
+    let builder = builder.visible(false);
     let built = builder.build();
     match built {
         Ok(window) => {
+            #[cfg(not(target_os = "macos"))]
+            desktop_frame::restore(&window, false);
+            #[cfg(windows)]
+            let _ = window.show();
             #[cfg(debug_assertions)]
             if desktop_dev(app) && url.port() == Some(4610) {
                 dev_control::watch(app.clone());

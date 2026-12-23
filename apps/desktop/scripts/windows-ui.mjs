@@ -243,14 +243,14 @@ async function exercise(app, page, shots, draftFile) {
   await check('welcome');
   await button('Start sample').click();
   const alerts = page.getByRole('switch', { name: 'Read chat app alerts', exact: true });
-  const go = button('Go, read my computer');
+  const go = button('Get Started');
   await go.waitFor();
-  assert.equal(await alerts.getAttribute('aria-checked'), 'false');
-  await check('alerts');
-  await alerts.click();
+  assert.equal(await alerts.count(), 0);
   await button('Customize what Uuli touches').click();
   await page.getByRole('heading', { name: 'Choose what Uuli reads' }).waitFor();
   const sources = page.getByRole('switch', { name: 'Chat app alerts', exact: true });
+  assert.equal(await sources.getAttribute('aria-checked'), 'false');
+  await sources.click();
   assert.equal(await sources.getAttribute('aria-checked'), 'true');
   assert.equal(await page.getByRole('switch', { name: /calendar|mail|note my day/i }).count(), 0);
   await check('customize');
@@ -259,7 +259,7 @@ async function exercise(app, page, shots, draftFile) {
     .getByRole('button', { name: 'Back' })
     .click();
   await go.waitFor();
-  assert.equal(await alerts.getAttribute('aria-checked'), 'true');
+  assert.equal(await alerts.count(), 0);
   await page.getByText(/Uuli will read .*chat app alerts/).waitFor();
   await check('read');
   await go.click();

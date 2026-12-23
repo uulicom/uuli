@@ -154,7 +154,9 @@ case "$action" in
       fail "Missing Dev installation"
     sha256sum --quiet -c SHA256SUMS
     # Use the desktop manager's display and bus. Parallels runs in a background session.
-    systemd-run --user --collect --quiet --property=Type=exec \
+    # Native Wayland has no global window coordinates. Prefer XWayland for
+    # this Dev launch when available. Keep the native backend as fallback.
+    systemd-run --user --collect --quiet --setenv=GDK_BACKEND=x11,wayland --property=Type=exec \
       --working-directory="$root/src" "$bin/uuli"
     ;;
   *) fail "Unknown action" ;;

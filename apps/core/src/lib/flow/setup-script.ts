@@ -13,7 +13,7 @@ export const SETUP_SCRIPT = {
   profiles: [
     'Choose an AI profile, or install a provider here.',
     'Already signed in? Choose Connect all, and watch each profile light up.',
-    'Check what Uuli will read, then choose Go. You can customize every switch first.'
+    'Check what Uuli will read, then choose Get Started. You can customize every switch first.'
   ],
   ask: [
     'Want a hand keeping track of promises?',
@@ -72,7 +72,7 @@ export type SetupStep = keyof typeof SETUP_SCRIPT;
 const LINUX_PROFILES = [
   'Choose an installed profile to check its sign-in.',
   'You can connect your AI apps to Uuli separately in Settings.',
-  'Check what Uuli will read, then choose Go. You can customize every switch first.'
+  SETUP_SCRIPT.profiles[2]
 ];
 
 export function setupLine(step: string, beat: number, os?: string): string | undefined {

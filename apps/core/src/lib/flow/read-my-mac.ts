@@ -303,22 +303,28 @@ export function vendorOf(cli: AgentCli, computer: Words['computer'] = 'Mac'): st
             : 'OpenAI';
 }
 
-// First-run proposals stay in the local draft until the person presses Go.
+// First-run proposals stay in the local draft until the person chooses Get Started.
 export function firstChoice(
   input: Pick<Parameters<typeof quickChoice>[0], 'data' | 'can'> & {
     mode: PrivacyMode;
+    os?: string;
     agentKey: string;
   }
 ) {
   const choice = quickChoice({
     ...input,
-    // Windows reads notification previews only when selected in the review.
     answer: input.data.saved?.sources ? null : { yes: input.can('imessage') },
     fullDisk: false
   });
+  const alerts =
+    input.os === 'win32' &&
+    input.mode === 'connected' &&
+    !input.data.saved?.sources &&
+    input.can('messages');
+  const proposed = alerts ? withRead(choice, 'messages', true) : choice;
   return {
-    ...choice,
-    deep: nextDeep(choice.deep, { aiTurns: false, mailAttachments: false }),
+    ...proposed,
+    deep: nextDeep(proposed.deep, { aiTurns: false, mailAttachments: false }),
     liveInstalls: false
   };
 }

@@ -471,27 +471,39 @@ test('the meter drops as switches go off', async () => {
   );
 });
 
-test('Windows setup keeps redirected folders and chat alerts out until chosen', async () => {
+test('Windows defaults chat alerts only for Fully connected and leaves redirected folders off', async () => {
   const { firstChoice, setupDisclosure } = await import('../src/lib/flow/read-my-mac.ts');
   const shared = { ...DATA.folders[0], path: 'Z:\\Documents', redirected: true };
   const data = { ...DATA, folders: [...DATA.folders, shared] };
   for (const { id: mode } of PRIVACY_MODES) {
     const choice = firstChoice({
       mode,
+      os: 'win32',
       data,
       agentKey: mode === 'private' ? 'none' : 'codex|C:\\studio',
       can: (id) => !['mail', 'calendar', 'imessage'].includes(id)
     });
     const summary = (c: AccessChoice) => setupDisclosure(c, undefined, 'Codex', 'Windows');
     assert.equal(choice.folders.includes(shared.path), false);
-    assert.equal(choice.deep.messages, false);
-    assert.equal(choice.sources.messages, false);
-    assert.doesNotMatch(summary(choice), /alerts|Messages|Calendar|Mac\b|Apple Mail/);
+    assert.equal(choice.deep.messages, mode === 'connected');
+    assert.equal(choice.sources.messages, mode === 'connected');
+    assert.equal(summary(choice).includes('chat app alerts'), mode === 'connected');
+    assert.doesNotMatch(summary(choice), /Messages|Calendar|Mac\b|Apple Mail/);
     const selected = withRead(choice, 'messages', true);
     assert.equal(selected.deep?.messages, true);
     assert.match(summary(selected), /chat app alerts/);
     assert.doesNotMatch(summary(selected), /Messages|Calendar|Mac\b|Apple Mail/);
-    assert.equal(summary(withRead(selected, 'messages', false)), summary(choice));
+    const off = withRead(selected, 'messages', false);
+    assert.doesNotMatch(summary(off), /chat app alerts/);
+    const again = firstChoice({
+      mode: 'connected',
+      os: 'win32',
+      data: { ...data, saved: off },
+      agentKey: 'codex',
+      can: (id) => id === 'messages'
+    });
+    assert.equal(again.sources.messages, false);
+    assert.equal(again.deep.messages, false);
   }
 });
 

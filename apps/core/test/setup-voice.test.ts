@@ -30,6 +30,7 @@ test('the Linux profile guide describes installed profiles and optional connecti
   assert.match(lines.join(' '), /sign-in/);
   assert.match(lines.join(' '), /separately/);
   assert.doesNotMatch(lines.join(' '), /install a provider|Mac|Connect all/);
+  assert.match(lines[2] ?? '', /Get Started/);
   assert.equal(setupLine('profiles', lines.length, 'linux'), undefined);
   assert.equal(setupLine('profiles', 0, 'darwin'), SETUP_SCRIPT.profiles[0]);
 });

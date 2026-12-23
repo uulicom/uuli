@@ -25,7 +25,6 @@
     PRIVACY_MODES,
     firstChoice,
     quickChoice,
-    withRead,
     setupDisclosure,
     canStart,
     connectedPicks,
@@ -40,7 +39,6 @@
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import Toggle from '#lib/ui/Toggle.svelte';
   import Toasts from '#lib/ui/Toasts.svelte';
   import { ms, settle } from '#lib/ui/motion.ts';
 
@@ -277,7 +275,13 @@
     try {
       const data = await api.sources();
       if (current !== revision) return;
-      pending = firstChoice({ data, can: (id) => platform.can(id), agentKey: key, mode });
+      pending = firstChoice({
+        data,
+        can: (id) => platform.can(id),
+        agentKey: key,
+        mode,
+        os: platform.os
+      });
       if (answer)
         pending = quickChoice({
           data,
@@ -655,39 +659,6 @@
             {/if}
             {#if pending}
               {@const choice = pending}
-              {#if platform.os === 'win32' && platform.can('messages')}
-                <div
-                  class="flex w-full max-w-md items-center justify-between gap-3 rounded-12 bg-surface-card p-3 text-start"
-                >
-                  <div>
-                    <p class="text-body font-medium">{w.chats.read}</p>
-                    <p class="text-small text-content-secondary">
-                      {platform.sample
-                        ? 'Include two fictional alerts from Slack and Teams.'
-                        : 'Include saved notification previews from chat apps. Some alerts may be missing or cut short.'}
-                    </p>
-                  </div>
-                  <Toggle
-                    label={w.chats.read}
-                    checked={!!choice.sources.messages}
-                    disabled={checking || preparing}
-                    onchange={(on) => (pending = withRead(choice, 'messages', on))}
-                  />
-                </div>
-              {/if}
-              <p class="text-small text-content-secondary text-balance">
-                {setupDisclosure(
-                  choice,
-                  picks,
-                  choice.agent ? AI_NAME[choice.agent.cli] : '',
-                  w.system
-                )}
-              </p>
-              {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
-                  class="text-small"
-                >
-                  Note my day will start after the scan.
-                </p>{/if}
               <Button
                 size="lg"
                 busy={checking}
@@ -696,7 +667,7 @@
                   (mode !== 'private' && readyKey !== agentKey)}
                 onclick={() => go(choice, 'ready')}
               >
-                Go, read my {w.computer}<Icon name="arrow-right" size={16} />
+                Get Started<Icon name="arrow-right" size={16} />
               </Button>
               <Button
                 variant="quiet"
@@ -709,6 +680,23 @@
               >
                 Customize what Uuli touches
               </Button>
+              <footer
+                class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
+              >
+                <p class="text-small text-content-secondary text-pretty">
+                  {setupDisclosure(
+                    choice,
+                    picks,
+                    choice.agent ? AI_NAME[choice.agent.cli] : '',
+                    w.system
+                  )}
+                </p>
+                {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
+                    class="text-small"
+                  >
+                    Note my day will start after the scan.
+                  </p>{/if}
+              </footer>
             {:else if preparing}<p role="status">Checking your sources…</p>{/if}
           </div>
         {/if}

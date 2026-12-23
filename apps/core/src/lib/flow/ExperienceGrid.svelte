@@ -89,6 +89,11 @@
     </SetupInfo>
   </div>
   <div class="text-center">
+    {#if platform.os === 'win32' && selected.id === 'connected' && platform.can('messages')}
+      <p class="text-small text-content-secondary mb-2">
+        Includes saved chat notification previews. You can turn them off before the scan.
+      </p>
+    {/if}
     <Button size="lg" onclick={() => oncontinue(selected.id)}>
       Continue with {selected.title}<Icon name="arrow-right" size={16} />
     </Button>
