@@ -2,10 +2,10 @@
   import { platform } from '#lib/platform.svelte.ts';
   import type { AccessChoice, Guardrail, Reveal, RunEvent } from '@uuli/contract';
   import { goto } from '$app/navigation';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
-  import type { SetupDraft } from '#lib/flow/setup-draft.ts';
+  import { resumeScreen, type SetupDraft } from '#lib/flow/setup-draft.ts';
   import { setupProgress } from '#lib/flow/setup-progress.ts';
   import { api, get, followRun, saveSwitches, type RevealPosition } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -15,14 +15,19 @@
   import Access from '#lib/flow/Access.svelte';
   import AskFolders from '#lib/flow/AskFolders.svelte';
   import ConnectWelcome from '#lib/flow/ConnectWelcome.svelte';
-  import { loginKey, NO_AI } from '#lib/flow/agent-pick.ts';
-  import AskReads from '#lib/flow/AskReads.svelte';
-  import { folderAccess, needsAsking } from '#lib/flow/folder-access.ts';
-  import Connected from '#lib/flow/Connected.svelte';
+  import { loginKey, NO_AI, pickedAgent } from '#lib/flow/agent-pick.ts';
+  import { nextDeep } from '#lib/switches.ts';
+  import { folderAccess, requiresPermission } from '#lib/flow/folder-access.ts';
+
   import { AI_NAME } from '#lib/settings/words.ts';
   import ReadMyMac from '#lib/flow/ReadMyMac.svelte';
   import {
     PRIVACY_MODES,
+    firstChoice,
+    quickChoice,
+    setupDisclosure,
+    canStart,
+    connectedPicks,
     withConnected,
     type ConnectedPicks,
     type PrivacyMode,
@@ -39,14 +44,12 @@
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
 
-  type Screen = 'landing' | 'ask' | 'folders' | 'ready' | 'access' | 'connect' | 'run' | 'reveal';
-  /** The access choice carries through the optional AI permissions step. */
+  type Screen = 'landing' | 'folders' | 'ready' | 'access' | 'run' | 'reveal';
+  // Source and sharing choices stay local until Go. See docs/decisions/2026-12-22_fast-onboarding-presets.md
   let pending = $state<AccessChoice | null>(null);
   // Draft exclusions travel with the scan choices until the user starts the run.
   let guards = $state<Guardrail[]>([]);
   let guardOn = $state<Record<string, boolean>>({});
-  let nameChoice = $state<Promise<boolean>>();
-  /** Back from AI permissions returns to the screen where the person chose access. */
   let pickedOn = $state<'ready' | 'access'>('ready');
   /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
   import { mayNote } from '#lib/flow/day-choice.ts';
@@ -78,15 +81,18 @@
     'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
   let error = $state('');
   let muted = $state(false);
-  let askDetail = $state<'disk' | 'skip' | null>(null);
+
   let allowing = $state(false);
 
   /** Whether this visit is a first run, which asks about messages and the calendar, or a run again. */
   let mode = $state<PrivacyMode>();
   let preview = $state<PrivacyMode>();
   let firstRun = $state(false);
-  /** This first run asks about Desktop, Documents and Downloads: macOS has not been asked yet. */
-  let asksFolders = $state(false);
+  // Check the current OS grant only after Go.
+  let checking = $state(false);
+  let readyKey = $state<string>();
+  let preparing = $state(false);
+  let revision = 0;
   let agentKey = $state<string>();
   let picks = $state<SetupDraft['picks']>();
   const progress = setupProgress();
@@ -109,16 +115,23 @@
     }
     void progress.save({
       version: 1,
-      screen: screen === 'run' ? (pending?.agent ? 'connect' : pickedOn) : screen,
+      screen:
+        screen === 'run'
+          ? pending?.agent
+            ? 'connect'
+            : pickedOn
+          : screen === 'folders'
+            ? 'ready'
+            : screen,
       scanning: screen === 'run',
       mode,
       preview,
       agentKey,
       muted,
-      askDetail: screen === 'ask' ? askDetail : null,
-      allowing: screen === 'folders' && allowing,
+      askDetail: null,
+      allowing: false,
       answer,
-      asksFolders,
+      asksFolders: false,
       noteDay,
       pending: screen === 'landing' ? null : pending,
       guardOn,
@@ -140,10 +153,13 @@
     canResume = true;
     if (!draft) return;
     muted = draft.muted;
-    mode = draft.mode;
+    previousMode = mode = draft.mode;
     preview = draft.preview;
     agentKey = draft.agentKey;
-    if (draft.screen === 'landing') return;
+    if (draft.screen === 'landing') {
+      firstRun = !!mode;
+      return;
+    }
     // Never fall back to another login if the selected profile disappeared during a restart.
     if (agentKey !== NO_AI) {
       const agents = await api.detectedAgents();
@@ -152,52 +168,38 @@
           (a) => a.path && !a.install && a.profiles.some((p) => loginKey(a.cli, p.dir) === agentKey)
         )
       ) {
+        firstRun = true;
         toast('Choose an AI profile again. Uuli couldn’t find the one you picked.');
         return;
       }
     }
     firstRun = true;
-    askDetail = draft.askDetail;
     answer = draft.answer;
-    asksFolders = draft.asksFolders;
-    allowing = draft.allowing;
     noteDay = draft.noteDay;
     pending = draft.pending;
     guardOn = draft.guardOn;
     pickedOn = draft.pickedOn;
     picks = draft.picks;
-    if (draft.screen === 'connect') nameChoice = api.shareNames();
+    if (pending?.agent && !picks) picks = connectedPicks(pending, false, false);
     interrupted = !!draft.scanning;
-    screen = interrupted ? 'run' : draft.screen;
+    // Old permission and connection steps reopen for review, never for automatic action.
+    screen = resumeScreen(draft);
+    if (!interrupted && !pending && agentKey) void prepare(agentKey);
   }
 
-  const askReads = $derived(platform.can('messages') || platform.can('calendar'));
-  // The first run as a short path: where you are in it, and one step back, always in reach. The
-  // full access screen stands in the "Read my Mac" step.
-  // The first run asks how connected Uuli should be, when an AI is picked to connect to.
-  const asksConnected = $derived(firstRun && !!pending?.agent);
   const PATH = $derived<Screen[]>(
-    firstRun
-      ? [
-          ...(askReads ? (['ask'] as Screen[]) : []),
-          ...(asksFolders ? (['folders'] as Screen[]) : []),
-          'ready',
-          ...(asksConnected ? (['connect'] as Screen[]) : []),
-          'run'
-        ]
-      : ['ready', 'run']
+    firstRun ? ['landing', 'ready', 'folders', 'run'] : ['ready', 'run']
   );
   const PATH_WORDS: Record<string, string> = {
-    ask: 'Messages and calendar',
-    folders: 'Your files',
-    ready: 'What Uuli reads',
-    access: 'What Uuli reads',
-    connect: 'Your AI',
+    landing: 'Choose a mode',
+    folders: 'Mac permissions',
+    ready: 'Review',
+    access: 'Your choices',
     run: 'Getting to know you'
   };
   const at = $derived(PATH.indexOf(screen === 'access' ? 'ready' : screen));
   const pickingAI = $derived(
-    screen === 'landing' &&
+    (screen === 'landing' || (firstRun && screen === 'ready')) &&
       (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
   );
   const comparing = $derived(pickingAI && !mode);
@@ -210,11 +212,9 @@
   const narration = $derived.by((): SetupStep | null => {
     if (!checked || screen === 'reveal' || interrupted) return null;
     if (comparing) return 'compare';
-    if (choosingAI) return 'profiles';
+    if (choosingAI) return mode === 'private' ? 'ready' : 'profiles';
     if (screen === 'landing') return null;
-    if (screen === 'ask') return askDetail ?? (platform.can('calendar') ? 'ask' : 'alerts');
-    if (screen === 'folders' && allowing) return 'files';
-    if (screen === 'ready' && firstRun && mode === 'connected') return 'more';
+    if (screen === 'folders') return allowing ? 'files' : 'disk';
     return screen;
   });
 
@@ -223,53 +223,107 @@
   });
 
   function back() {
-    askDetail = null;
+    if (checking) return;
+    revision++;
+    preparing = false;
+    error = '';
+    readyKey = undefined;
     allowing = false;
-    if (screen === 'ask') screen = 'landing';
-    else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
-    else if (screen === 'ready')
-      screen = firstRun ? (asksFolders ? 'folders' : askReads ? 'ask' : 'landing') : 'landing';
-    else if (screen === 'access') screen = 'ready';
-    else if (screen === 'connect') screen = pickedOn;
-    // Private skips the AI picker. Its first step can be Ask or Ready, depending on platform.
-    if (screen === 'landing' && mode === 'private') mode = undefined;
+    if (screen === 'access' || screen === 'folders') screen = 'ready';
+    else {
+      screen = 'landing';
+      mode = undefined;
+    }
   }
 
   function choosePrivacy(next: PrivacyMode) {
-    preview = next;
-    mode = next;
-    if (next === 'private') begin(NO_AI);
-  }
-
-  function begin(key: string) {
-    if (key === NO_AI && mode !== 'private') return;
-    agentKey = key;
-    firstRun = true;
-    asksFolders = false;
-    picks = undefined;
-    noteDay = false;
-    answer = null;
-    pending = null;
-    guards = [];
-    guardOn = {};
-    // Where neither can be read, there is nothing to ask.
-    screen = askReads ? 'ask' : 'ready';
-  }
-
-  /**
-   * After the messages question: Desktop, Documents and Downloads, when macOS has not been asked
-   * about them and Full Disk Access does not cover them. Otherwise straight on.
-   */
-  async function afterAsk() {
-    if (platform.can('full-disk-access')) {
-      try {
-        asksFolders = asksFolders || needsAsking(await folderAccess());
-      } catch {
-        // The core is restarting: Read my Mac asks for them as the run starts.
-      }
+    if (previousMode !== next) {
+      pending = null;
+      picks = undefined;
+      agentKey = undefined;
+      noteDay = false;
+      guards = [];
+      guardOn = {};
+      answer = null;
     }
-    if (screen !== 'ask') return;
-    screen = asksFolders ? 'folders' : 'ready';
+    preview = mode = previousMode = next;
+    firstRun = true;
+    screen = next === 'private' || pending ? 'ready' : 'landing';
+    if (next === 'private') void prepare(NO_AI);
+  }
+  let previousMode = $state<PrivacyMode>();
+
+  async function prepare(key: string) {
+    if (!mode) return;
+    const current = ++revision;
+    agentKey = key;
+    screen = 'ready';
+    if (pending) {
+      pending = { ...pending, agent: pickedAgent(key, pending.agent) };
+      return;
+    }
+    preparing = true;
+    error = '';
+    try {
+      const data = await api.sources();
+      if (current !== revision) return;
+      pending = firstChoice({ data, can: (id) => platform.can(id), agentKey: key, mode });
+      if (answer)
+        pending = quickChoice({
+          data,
+          can: (id) => platform.can(id),
+          agentKey: key,
+          mode,
+          answer,
+          fullDisk: false
+        });
+      picks = pending.agent
+        ? connectedPicks(pending, false, mode === 'connected' && pending.aiReadsText === true)
+        : undefined;
+    } catch {
+      if (current === revision) error = 'Couldn’t load your sources. Please try again.';
+    } finally {
+      if (current === revision) preparing = false;
+    }
+  }
+
+  $effect(() => {
+    if (choosingAI && readyKey && mode !== 'private' && readyKey !== agentKey)
+      void untrack(() => prepare(readyKey!));
+  });
+
+  async function go(choice: AccessChoice, from: 'access' | 'ready') {
+    if (checking || !canStart(choice)) return;
+    pickedOn = from;
+    pending = choice;
+    checking = true;
+    error = '';
+    try {
+      if (platform.can('full-disk-access')) {
+        const [disk, folders] = await Promise.all([
+          get<{ granted: boolean }>('/api/fulldisk'),
+          folderAccess()
+        ]);
+        if (!disk.granted && !folders.fullDisk && requiresPermission(choice, folders)) {
+          allowing = false;
+          screen = 'folders';
+          return;
+        }
+        choice = {
+          ...choice,
+          deep: nextDeep(choice.deep, { fullDisk: disk.granted || folders.fullDisk })
+        };
+      }
+      restartScan(choice);
+    } catch {
+      error = 'Couldn’t check Mac permissions. Please try again.';
+    } finally {
+      checking = false;
+    }
+  }
+  function finishPermissions(granted: boolean) {
+    if (screen !== 'folders' || !pending) return;
+    restartScan({ ...pending, deep: nextDeep(pending.deep, { fullDisk: granted }) });
   }
 
   function runAgain() {
@@ -327,10 +381,7 @@
     pending = choice;
     pickedOn = on;
     agentKey = choice.agent ? loginKey(choice.agent.cli, choice.agent.profileDir) : NO_AI;
-    if (firstRun && choice.agent) {
-      nameChoice = api.shareNames();
-      screen = 'connect';
-    } else if (firstRun)
+    if (firstRun)
       void start(
         {
           ...choice,
@@ -444,8 +495,10 @@
     progress.reset();
     canResume = true;
     firstRun = false;
-    asksFolders = false;
-    askDetail = null;
+    previousMode = undefined;
+    readyKey = undefined;
+    revision++;
+    preparing = false;
     allowing = false;
     noteDay = false;
     answer = null;
@@ -485,11 +538,12 @@
   <RevealScreen {reveal} {position} first={fresh} />
 {:else if checked}
   <main
-    class:steps={at >= 0}
+    class:steps={!pickingAI && at >= 0}
+    class:review={choosingAI}
     bind:this={onboarding}
     class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
   >
-    {#if at >= 0 || pickingAI}
+    {#if (at >= 0 && screen !== 'landing') || pickingAI}
       <nav
         class="setup-progress bg-surface-window/80 fixed z-50 flex h-8 items-center gap-2 rounded-full px-1 backdrop-blur-md"
         aria-label="Getting started"
@@ -500,20 +554,24 @@
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
             aria-label={choosingAI ? 'Back to privacy choices' : 'Back'}
-            onclickcapture={() => {
-              if (choosingAI) mode = undefined;
-              else back();
-            }}
+            onclick={back}
+            disabled={checking}
           >
             <Icon name="chevron-right" size={15} class="rotate-180 rtl:rotate-0" />
             Back
           </button>
         {/if}
         {#if comparing}
-          <span class="text-content-secondary text-small ps-2.5" role="status">Choose a mode</span>
+          <span class="text-content-secondary text-small ps-2.5" role="status">
+            1 of 2 · Choose a mode
+          </span>
         {:else if choosingAI}
           <span class="step-label text-content-secondary text-small" role="status">
-            {PRIVACY_MODES.find((item) => item.id === mode)?.title}
+            2 of 2 · {PRIVACY_MODES.find((item) => item.id === mode)?.title}
+          </span>
+        {:else if firstRun}
+          <span class="step-label text-content-secondary text-small" role="status">
+            {PATH_WORDS[screen]}
           </span>
         {:else}
           <ol class="flex items-center gap-1.5 ps-1" aria-label="Step {at + 1} of {PATH.length}">
@@ -548,17 +606,66 @@
     {/if}
 
     <div class="flex w-full shrink-0 flex-col items-center">
-      {#if pickingAI || at >= 0}
+      {#if pickingAI || (at >= 0 && screen !== 'landing')}
         <ConnectWelcome
           {comparing}
-          picking={choosingAI}
+          picking={choosingAI && mode !== 'private'}
+          locked={checking || preparing}
           working={screen === 'run' && !held}
           initialKey={agentKey}
-          oncontinue={begin}
+          onready={(key) => (readyKey = key)}
           notice={rebuilt ? REBUILT_LINE : undefined}
         />
         {#if comparing}
           <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+          {#if rebuilt}<p class="text-small mt-2">{REBUILT_LINE}</p>{/if}
+        {:else if choosingAI}
+          <div class="mx-auto flex w-full max-w-[44rem] flex-col items-center gap-2 text-center">
+            {#if mode === 'private'}
+              <h1 class="text-display font-bold tracking-tight mt-4">Ready for local search</h1>
+              <p class="text-body text-content-secondary mb-3">
+                Search your memory without connecting an AI.
+              </p>
+            {/if}
+            {#if error}<p role="alert" class="text-status-danger-label text-body">{error}</p>
+              {#if !pending && agentKey}<Button
+                  variant="secondary"
+                  onclick={() => prepare(agentKey!)}
+                >
+                  Try again
+                </Button>{/if}
+            {/if}
+            {#if pending}
+              {@const choice = pending}
+              <p class="text-small text-content-secondary text-balance">
+                {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '')}
+              </p>
+              {#if noteDay && mayNote(choice, true)}<p class="text-small">
+                  Note my day will start after the scan.
+                </p>{/if}
+              <Button
+                size="lg"
+                busy={checking}
+                disabled={!canStart(choice) ||
+                  preparing ||
+                  (mode !== 'private' && readyKey !== agentKey)}
+                onclick={() => go(choice, 'ready')}
+              >
+                Go, read my {w.computer}<Icon name="arrow-right" size={16} />
+              </Button>
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={checking || (mode !== 'private' && readyKey !== agentKey)}
+                onclick={() => {
+                  error = '';
+                  screen = 'access';
+                }}
+              >
+                Customize what Uuli touches
+              </Button>
+            {:else if preparing}<p role="status">Checking your sources…</p>{/if}
+          </div>
         {/if}
       {/if}
 
@@ -601,28 +708,20 @@
             </Button>
           </div>
         {/if}
-      {:else if screen === 'ask'}
+      {:else if screen === 'folders' && pending}
         <div class="w-full pt-6" in:fly={arrive}>
-          <AskReads
+          <AskFolders
+            choice={pending}
             onsettings={settings}
-            bind:detail={askDetail}
-            onanswer={(yes) => {
-              if (!yes) noteDay = false;
-              answer = { yes };
-              pending = null;
-              void afterAsk();
-            }}
+            bind:allowing
+            ondone={finishPermissions}
           />
         </div>
-      {:else if screen === 'folders'}
-        <div class="w-full pt-6" in:fly={arrive}>
-          <AskFolders onsettings={settings} bind:allowing ondone={() => (screen = 'ready')} />
-        </div>
-      {:else if screen === 'ready'}
+      {:else if screen === 'ready' && !firstRun}
         <div class="w-full pt-6" in:fly={arrive}>
           {#if error}
             <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
-              The run stopped: {error}
+              {error}
             </p>
           {/if}
           <ReadMyMac
@@ -644,7 +743,7 @@
         <div class="w-full pt-6" in:fly={arrive}>
           {#if error}
             <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
-              The run stopped: {error}
+              {error}
             </p>
           {/if}
           {#if pending}
@@ -652,32 +751,16 @@
               onsettings={settings}
               {firstRun}
               bind:noteDay
-              onstart={(choice) => chooseAccess(choice, 'access')}
+              bind:picks
+              {checking}
+              onback={back}
+              onstart={(choice) =>
+                firstRun ? go(choice, 'access') : chooseAccess(choice, 'access')}
               bind:choice={pending}
               bind:guards
               bind:guardOn
             />
           {/if}
-        </div>
-      {:else if screen === 'connect' && pending?.agent && nameChoice}
-        <div class="w-full pt-6" in:fly={arrive}>
-          {#await nameChoice}
-            <p role="status">Loading your sharing preferences…</p>
-          {:then shareNames}
-            <Connected
-              saved={picks}
-              onchange={(next) => (picks = next)}
-              {shareNames}
-              choice={{ ...pending, agent: pending.agent }}
-              ai={AI_NAME[pending.agent.cli]}
-              ondone={startConnected}
-            />
-          {:catch}
-            <p role="alert">Uuli couldn’t read your sharing preferences.</p>
-            <button class="underline" onclick={() => (nameChoice = api.shareNames())}>
-              Try again
-            </button>
-          {/await}
         </div>
       {:else if screen === 'run' && interrupted && pending}
         {@const choice = pending}
@@ -686,12 +769,12 @@
           <p class="text-body text-content-secondary">
             Uuli saved your choices. Restart the scan to finish your reveal.
           </p>
-          <Button size="lg" onclick={() => restartScan(choice)}>Restart scan</Button>
+          <Button size="lg" onclick={() => go(choice, 'ready')}>Restart scan</Button>
           <Button
             variant="quiet"
             onclick={() => {
               interrupted = false;
-              screen = choice.agent ? 'connect' : pickedOn;
+              screen = 'ready';
             }}
           >
             Review choices
@@ -722,6 +805,9 @@
 <style>
   .setup {
     padding-block: max(2.75rem, calc(44px * var(--title-scale, 1)));
+  }
+  .setup.review {
+    padding-block: 2.6rem 1rem;
   }
   .setup-progress {
     inset-block-start: calc(20px * var(--title-scale, 1));

@@ -417,3 +417,72 @@ test('the meter drops as switches go off', async () => {
     'a switch not shown does not count'
   );
 });
+
+test('Go names personal sources and the selected profile gets only the proposed sharing', async () => {
+  const { firstChoice, setupDisclosure, connectedPicks, withConnected, canStart } =
+    await import('../src/lib/flow/read-my-mac.ts');
+  assert.match(PRIVACY_MODES[0].benefit, /time and tokens/);
+  for (const { id: mode } of PRIVACY_MODES) {
+    const c = firstChoice({
+      mode,
+      agentKey: mode === 'private' ? 'none' : 'codex|/example/studio',
+      data: DATA,
+      can: MAC
+    });
+    const picks = connectedPicks(c, false, c.aiReadsText === true);
+    const summary = setupDisclosure(c, picks, 'Codex');
+    assert.match(summary, /Messages and Calendar|Messages, Calendar/);
+    assert.equal(c.deep.messages, true);
+    assert.equal(c.deep.calendar, true);
+    assert.equal(c.deep.mail, false);
+    assert.equal(c.deep.mailAttachments, false);
+    assert.equal(c.deep.aiTurns, false);
+    assert.equal(c.liveInstalls, false);
+    assert.equal(c.liveWrites, false);
+    assert.equal(c.aiReadsText, mode === 'connected');
+    assert.equal(c.agent?.profileDir, mode === 'private' ? undefined : '/example/studio');
+    assert.match(
+      summary,
+      mode === 'private' ? /No AI connected/ : mode === 'balanced' ? /selected text/ : /passages/
+    );
+    assert.equal(canStart(c), true);
+    assert.equal(canStart({ ...c, sources: {} }), false);
+    assert.equal(canStart({ ...c, folders: [], deep: { ...c.deep, documents: true } }), false);
+    const adjusted = withRead(withRead(c, 'messages', false), 'mail', true);
+    const off = { ...picks, text: false };
+    const completed = withConnected(adjusted, off, new Date());
+    assert.doesNotMatch(setupDisclosure(completed, off, 'Codex'), /Messages|passages/);
+    assert.match(setupDisclosure(completed, off, 'Codex'), /Apple Mail/);
+    assert.equal(completed.liveReads, false);
+  }
+});
+
+test('profile names distinguish duplicate folders on different pages', async () => {
+  const { profileName } = await import('../src/lib/flow/agent-pick.ts');
+  const dirs = ['/a/first/.codex', '/a/second/.codex', '/home/dev/.codex-work'];
+  assert.deepEqual(
+    dirs.map((dir) => profileName(dir, dirs)),
+    ['first/.codex', 'second/.codex', '.codex-work']
+  );
+  assert.equal(profileName('', dirs), 'Default profile');
+});
+
+test('permission review follows the selected folders and protected sources', async () => {
+  const { requiresPermission, selectedFolders } = await import('../src/lib/flow/folder-access.ts');
+  const status = {
+    fullDisk: false,
+    folders: [
+      { name: 'Desktop', id: 'desktop', access: 'unknown' },
+      { name: 'Documents', id: 'documents', access: 'unknown' }
+    ]
+  } as const;
+  const rows = [...status.folders];
+  const choice = { folders: ['/Users/example/Documents/work'], sources: { files: true } };
+  assert.deepEqual(selectedFolders(choice, rows), [rows[1]]);
+  assert.equal(requiresPermission(choice, { fullDisk: false, folders: rows }), true);
+  assert.equal(requiresPermission(choice, { fullDisk: true, folders: rows }), false);
+  assert.equal(
+    requiresPermission({ ...choice, folders: [] }, { fullDisk: false, folders: rows }),
+    false
+  );
+});

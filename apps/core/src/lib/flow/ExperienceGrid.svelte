@@ -1,422 +1,185 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { ms } from '#lib/ui/motion.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import SetupInfo from './SetupInfo.svelte';
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
-  import Icon from '#lib/ui/Icon.svelte';
 
   let {
     preview = $bindable(),
     oncontinue
-  }: { preview?: PrivacyMode; oncontinue: (choice: PrivacyMode) => void } = $props();
-  const returning = untrack(() => !!preview);
-  const selected = $derived(PRIVACY_MODES.find((item) => item.id === preview));
-  const features = [
-    {
-      label: 'Connect your AI',
-      help: 'Choose an AI account to use with Uuli. Your mode controls what Uuli can send. Private keeps AI providers off.',
-      connected: true,
-      balanced: true,
-      private: false
-    },
-    {
-      label: 'Chat with your AI',
-      help: 'Ask a question or get help with a draft. Balanced sends your question, text you select and counts. Fully connected can also include relevant passages from your memory.',
-      connected: true,
-      balanced: true,
-      private: false
-    },
-    { label: 'AI uses saved passages', connected: true, balanced: false, private: false },
-    { label: 'Search your memory', connected: true, balanced: true, private: true }
-  ] as const;
+  }: {
+    preview?: PrivacyMode;
+    oncontinue: (choice: PrivacyMode) => void;
+  } = $props();
+  const selected = $derived(PRIVACY_MODES.find((item) => item.id === preview) ?? PRIVACY_MODES[0]);
+  const team = [
+    ['architect', 'Leo'],
+    ['pm', 'Mira'],
+    ['builder', 'Byte'],
+    ['reviewer', 'Scout']
+  ];
 </script>
 
-{#snippet info(title: string, description: string)}
-  <SetupInfo {title}>
-    <p>{description}</p>
-    <p>If you connect an AI, its provider may keep what it receives.</p>
-    <a
-      class="text-content-link font-medium underline underline-offset-2"
-      href="https://uuli.com/zero-data-retention-for-ai"
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      Zero data retention options by provider
-    </a>
-  </SetupInfo>
-{/snippet}
-
-<section class="compare" class:rise-in={!returning} class:returning aria-labelledby="privacy-title">
-  <header>
-    <h1 id="privacy-title">How should Uuli work for you?</h1>
-    <p class="text-content-secondary text-body">
-      <strong class="text-content-primary">
-        All modes store your memories on this computer.
-      </strong>
+<section class="compare rise-in" aria-labelledby="privacy-title">
+  <header class="text-center">
+    <div class="flex justify-center items-end" aria-hidden="true">
+      {#each team as [role, name], i}
+        <span class="portrait-wrap" style:animation-delay={ms(80 * i) + 'ms'}>
+          <AgentFace
+            agent={{ id: 'builtin-' + role, name, icon: 'portrait:' + role }}
+            size={i === 1 || i === 2 ? 62 : 50}
+          />
+        </span>
+      {/each}
+    </div>
+    <h1 id="privacy-title" class="font-bold tracking-tight mt-3">How should Uuli help you?</h1>
+    <p class="text-content-secondary text-body mt-1">
+      Your memory lives on this {platform.words.computer} in every mode. You can change modes anytime.
     </p>
   </header>
-  <div class="sheet">
-    <table aria-label="Compare privacy modes">
-      <thead>
-        <tr>
-          <th scope="col" class="choose">Choose a mode</th>
-          {#each PRIVACY_MODES as item (item.id)}
-            <th
-              scope="col"
-              class:featured={item.id === 'connected'}
-              class:chosen={preview === item.id}
-            >
-              <label>
-                <span class="flex items-center gap-2">
-                  <input
-                    id={'mode-' + item.id}
-                    name="privacy"
-                    type="radio"
-                    aria-label={item.title}
-                    checked={preview === item.id}
-                    value={item.id}
-                    onchangecapture={() => (preview = item.id)}
-                    class="accent-accent size-4 shrink-0"
-                  />
-                  <strong>{item.title}</strong>
-                </span>
-                <span class="benefit" class:highlight={item.id === 'connected'}>
-                  {item.benefit}
-                </span>
-              </label>
-            </th>
-          {/each}
-        </tr>
-      </thead>
-      <tbody>
-        {#each features as row}
-          <tr>
-            <th scope="row">
-              {#if 'help' in row}
-                <span class="inline-flex items-center gap-1">
-                  {row.label}{@render info(row.label, row.help)}
-                </span>
-              {:else}
-                {row.label}
-              {/if}
-            </th>
-            {#each PRIVACY_MODES as item}
-              <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
-                <label for={'mode-' + item.id} class="answer" class:yes={row[item.id]}>
-                  <Icon name={row[item.id] ? 'check' : 'x'} size={15} stroke={2.2} />
-                  {row[item.id] ? 'Yes' : 'No'}
-                </label>
-              </td>
-            {/each}
-          </tr>
-        {/each}
-        <tr>
-          <th scope="row">Your reveal</th>
-          {#each PRIVACY_MODES as item}
-            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
-              {#if item.id === 'connected'}
-                <div class="reveal">
-                  <label for={'mode-' + item.id}>Written by your AI</label>
-                  {@render info(
-                    'Written by your AI',
-                    'Your AI turns a summary and relevant passages into a portrait of your work and interests. In Balanced and Private, Uuli builds this reveal locally.'
-                  )}
-                </div>
-              {:else}
-                <label for={'mode-' + item.id}>Built locally by Uuli</label>
-              {/if}
-            </td>
-          {/each}
-        </tr>
-        <tr>
-          <th scope="row">What your AI receives</th>
-          {#each PRIVACY_MODES as item}
-            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
-              <label for={'mode-' + item.id}>{item.shared}</label>
-            </td>
-          {/each}
-        </tr>
-        <tr class="sample">
-          <th scope="row">
-            <span class="text-content-muted text-caption mb-1 block">Example</span>“What did I
-            promise for Friday?”
-          </th>
-          {#each PRIVACY_MODES as item}
-            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
-              <label for={'mode-' + item.id}>{item.example}</label>
-            </td>
-          {/each}
-        </tr>
-      </tbody>
-    </table>
+  <div class="options" role="group" aria-label="Choose a mode">
+    {#each PRIVACY_MODES as item}
+      {@const active = item === selected}
+      <button
+        type="button"
+        class="option text-start"
+        aria-pressed={active}
+        onclick={() => (preview = item.id)}
+      >
+        <span class="flex items-center justify-between gap-2">
+          <span class="text-level-4 font-semibold tracking-tight">{item.title}</span>
+          <span class="indicator">
+            {#if active}<Icon name="check" size={14} />{/if}
+          </span>
+        </span>
+        <span class="text-small text-content-secondary">{item.benefit}</span>
+        <span class="detail text-small text-content-secondary">
+          <strong class="block text-content-primary mb-1 font-medium">
+            What your AI receives
+          </strong>{item.shared}
+        </span>
+      </button>
+    {/each}
   </div>
-  <footer>
-    <button
-      type="button"
-      class="pressable bg-action-primary text-action-primary-label hover:bg-action-primary-hover text-reading inline-flex h-11 items-center gap-2 rounded-12 px-6 font-semibold disabled:opacity-45"
-      disabled={!selected}
-      onclickcapture={() => {
-        if (selected) oncontinue(selected.id);
-      }}
-    >
-      {selected ? 'Continue with ' + selected.title : 'Choose a mode to continue'}<Icon
-        name="arrow-right"
-        size={16}
-      />
-    </button>
-    <nav aria-label="Legal" class="text-content-muted text-small flex items-center gap-3">
+  <div class="example flex items-center gap-3 rounded-12 bg-surface-inset px-4 py-3 text-small">
+    <span class="text-accent-label"><Icon name={selected.icon} size={19} /></span>
+    <div class="flex-1" aria-live="polite">
+      <strong class="font-semibold">What did I promise for Friday?</strong>
+      {#key selected.id}<p class="mt-1 text-content-secondary" in:fade={{ duration: ms(175) }}>
+          {selected.example}
+        </p>{/key}
+    </div>
+    <SetupInfo title="What your AI receives">
+      <p>{selected.detail}</p>
+      <p>If you connect an AI, its provider may keep what it receives.</p>
       <a
-        class="hover:text-content-primary underline underline-offset-2"
-        href="https://uuli.com/privacy-policy"
+        class="text-content-link font-medium underline underline-offset-2"
+        href="https://uuli.com/zero-data-retention-for-ai"
         target="_blank"
         rel="noopener noreferrer"
       >
-        Privacy Policy
+        Zero data retention options by provider
       </a>
-      <span aria-hidden="true">·</span>
-      <a
-        class="hover:text-content-primary underline underline-offset-2"
-        href="https://uuli.com/terms-of-service"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Terms of Service
-      </a>
-    </nav>
-  </footer>
+    </SetupInfo>
+  </div>
+  <div class="text-center">
+    <Button size="lg" onclick={() => oncontinue(selected.id)}>
+      Continue with {selected.title}<Icon name="arrow-right" size={16} />
+    </Button>
+  </div>
 </section>
 
 <style>
   .compare {
-    inline-size: min(100%, 65rem);
-    margin-inline: auto;
+    inline-size: min(100%, 61rem);
     display: grid;
-    gap: clamp(0.8rem, 2.5vh, 1.4rem);
-  }
-  .returning > * {
-    animation: compare-in var(--motion-base) var(--ease-out-soft) var(--motion-fast) both;
-  }
-  .returning header {
-    animation-delay: calc(var(--motion-fast) + var(--motion-step));
-  }
-  @keyframes compare-in {
-    from {
-      opacity: 0;
-      translate: 0 0.4rem;
-    }
-    to {
-      opacity: 1;
-      translate: 0 0;
-    }
-  }
-  header,
-  footer {
-    display: grid;
-    justify-items: center;
-    text-align: center;
-    gap: 0.56rem;
+    gap: clamp(1rem, 3vh, 1.65rem);
   }
   h1 {
-    font-size: clamp(1.75rem, 3.6vw, 2.65rem);
-    font-weight: 740;
-    letter-spacing: -0.045em;
-    line-height: 1.08;
+    font-size: clamp(1.85rem, 3.5vw, 2.65rem);
+    line-height: 1.15;
+    letter-spacing: -0.04em;
   }
-  .sheet {
-    border-radius: var(--radius-16);
+  .portrait-wrap {
+    display: grid;
+    border-radius: 50%;
+    box-shadow: 0 0 0 3px var(--color-surface-window);
+  }
+  .portrait-wrap + .portrait-wrap {
+    margin-inline-start: -8px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .portrait-wrap {
+      animation: join var(--motion-slow) var(--ease-out-soft) both;
+    }
+    @keyframes join {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.9);
+      }
+    }
+  }
+  .options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(0.65rem, 1.45vw, 1.25rem);
+  }
+  .option {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    gap: 0.65rem;
+    padding: clamp(1rem, 1.8vw, 1.5rem);
+    border-radius: 1rem;
     border: 1px solid var(--color-border-control);
-    background: color-mix(in srgb, var(--color-surface-card) 88%, transparent);
-    backdrop-filter: blur(18px);
-    overflow: clip;
+    background: var(--color-surface-card);
+    transition:
+      background-color var(--motion-base),
+      border-color var(--motion-base);
   }
-  table {
-    inline-size: 100%;
-    table-layout: fixed;
-    border-collapse: separate;
-    border-spacing: 0;
-    text-align: start;
-    font-size: var(--text-small);
-    line-height: 1.4;
+  .option:hover {
+    border-color: var(--color-accent);
   }
-  th,
-  td {
-    text-align: start;
-    vertical-align: middle;
+  .option[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent-surface) 65%, var(--color-surface-card));
   }
-  th {
-    font-weight: 550;
+  .option[aria-pressed='true'] > :first-child {
+    color: var(--color-accent-label);
   }
-  th:first-child {
-    inline-size: 20%;
-    padding-inline: clamp(0.5rem, 1.8vw, 1.25rem);
-    padding-block: 0.45rem;
+  .indicator {
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    inline-size: 1.2rem;
+    block-size: 1.2rem;
+    border: 1px solid var(--color-border-control);
+    flex: none;
   }
-  thead th {
-    background: var(--color-surface-inset);
+  [aria-pressed='true'] .indicator {
+    background: var(--color-accent);
+    color: var(--color-action-primary-label);
+    border-color: transparent;
   }
-  thead strong {
-    font-size: clamp(0.96rem, 1.8vw, 1.17rem);
-    letter-spacing: -0.025em;
-  }
-  thead label {
-    padding-block: 0.9rem;
-  }
-  .choose {
-    font-size: var(--text-body);
-  }
-  .benefit {
-    display: block;
-    font-weight: 450;
-    color: var(--color-content-secondary);
-    margin-block-start: 0.15rem;
-  }
-  .highlight {
-    color: var(--color-band-2);
-  }
-  tbody :is(td, th) {
+  .detail {
     border-block-start: 1px solid var(--color-border-subtle);
+    padding-block-start: 0.8rem;
   }
-  tr > :not(:first-child) {
-    border-inline-start: 1px solid var(--color-border-subtle);
+  .example {
+    min-block-size: 4.5rem;
   }
-  label {
-    display: block;
-    cursor: pointer;
-    padding: 0.56rem clamp(0.6rem, 1.5vw, 1.15rem);
-  }
-  td {
-    color: var(--color-content-secondary);
-  }
-  .reveal {
-    display: flex;
-    align-items: center;
-    padding-inline-end: 0.4rem;
-  }
-  .reveal label {
-    padding-inline-end: 0.25rem;
-  }
-  .answer {
-    display: flex;
-    align-items: center;
-    gap: 0.42rem;
-    font-weight: 550;
-  }
-  .yes {
-    color: var(--color-status-success-label);
-  }
-  .sample {
-    background: color-mix(in srgb, var(--color-surface-inset) 48%, transparent);
-  }
-  .sample td {
-    color: var(--color-content-primary);
-  }
-  .featured {
-    background-image: linear-gradient(
-      105deg,
-      color-mix(in srgb, var(--color-band-4) 12%, transparent),
-      color-mix(in srgb, var(--color-band-4) 4%, transparent)
-    );
-  }
-  thead th.featured {
-    background-image: linear-gradient(
-      110deg,
-      color-mix(in srgb, var(--color-band-4) 19%, transparent),
-      color-mix(in srgb, var(--color-band-3) 8%, transparent)
-    );
-  }
-  thead th.featured {
-    position: relative;
-  }
-  thead th.featured::before {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    inset-block-start: 0;
-    block-size: 3px;
-    pointer-events: none;
-    background: linear-gradient(
-      90deg,
-      var(--color-band-1),
-      var(--color-band-2) 40%,
-      var(--color-band-4)
-    );
-  }
-  table:has(.chosen) .featured:not(.chosen) {
-    background-image: none;
-  }
-  table:has(.chosen) .featured:not(.chosen)::before {
-    content: none;
-  }
-  .chosen {
-    background-color: var(--color-accent-surface);
-  }
-  thead th.chosen {
-    background-color: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-card));
-  }
-  :is(td, thead th:has(label)):not(.chosen):hover {
-    background-color: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-card));
-  }
-  @media (max-height: 800px) and (min-width: 701px) {
-    .compare {
-      gap: 0.85rem;
+  @media (max-width: 43rem) {
+    .options {
+      grid-template-columns: 1fr;
     }
-    label {
-      padding-block: 0.42rem;
-    }
-    thead label {
-      padding-block: 0.65rem;
-    }
-  }
-  @media (max-width: 700px) {
-    .compare {
-      min-inline-size: 0;
-    }
-    table,
-    thead,
-    tbody {
-      display: block;
-    }
-    tr {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    th:first-child {
-      grid-column: 1/-1;
-      inline-size: 100%;
-      text-align: center;
-    }
-    thead label > span:first-child,
-    .answer {
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-    }
-    label {
-      padding: 0.5rem;
-      overflow-wrap: anywhere;
-    }
-    .reveal {
-      flex-direction: column;
-      padding: 0;
-      text-align: center;
-    }
-    .reveal label {
-      padding: 0.5rem 0.5rem 0;
-    }
-    .benefit {
-      text-align: center;
-      font-size: var(--text-caption);
-    }
-    th,
-    td {
-      font-size: var(--text-caption);
-    }
-    .answer {
-      flex-direction: row;
-      justify-content: center;
-    }
-    .sample span {
-      display: inline;
-      margin-inline-end: 0.4rem;
+    .option {
+      grid-template-rows: auto;
+      gap: 0.45rem;
     }
   }
 </style>

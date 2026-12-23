@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Reveal } from '@uuli/contract';
 import { useThrowawayHome } from './home.ts';
 import { revealProgress, setupProgress } from '#lib/flow/setup-progress.ts';
-import type { SetupDraft } from '#lib/flow/setup-draft.ts';
+import { resumeScreen, type SetupDraft } from '#lib/flow/setup-draft.ts';
 
 useThrowawayHome('setup-progress', { closeMemory: true });
 const { memory } = await import('@uuli/memory');
@@ -206,4 +206,28 @@ test('a fast skip waits for a pending beat and persists completion last', async 
   first.resolve(new Response());
   assert.equal(await finished, true);
   assert.deepEqual(sent, ['intro', null]);
+});
+
+test('Go and Customize resume the exact profile and switches without a system grant', async () => {
+  for (const screen of ['ready', 'access'] as const) {
+    const draft = {
+      ...sharing,
+      screen,
+      picks: { names: false, text: true, files: false, sort: false }
+    };
+    await put(draft);
+    const restored = await read();
+    assert.deepEqual(restored, {
+      ...draft,
+      pending: { ...draft.pending, deep: { ...draft.pending!.deep, fullDisk: false } }
+    });
+  }
+  await put(null);
+});
+
+test('reopening setup restores review, never a folder prompt or an automatic restart', () => {
+  for (const screen of ['ask', 'folders', 'ready', 'connect'] as const)
+    assert.equal(resumeScreen({ ...sharing, screen }), 'ready');
+  assert.equal(resumeScreen({ ...sharing, screen: 'access' }), 'access');
+  assert.equal(resumeScreen({ ...sharing, scanning: true }), 'run');
 });

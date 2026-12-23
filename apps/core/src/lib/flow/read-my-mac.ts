@@ -12,7 +12,7 @@ export const PRIVACY_MODES = [
     id: 'connected',
     title: 'Fully connected',
     icon: 'sparkle',
-    benefit: 'Best for personalized answers',
+    benefit: 'Uuli finds context for you. Fewer follow-ups can save time and tokens.',
     detail: 'Your AI writes your reveal and answers using the sources you approve.',
     example: '“You promised the team a revised deck by noon. The review is at 2 pm on Friday.”',
     shared: 'Your request, names, relevant passages and files you ask it to read.'
@@ -21,19 +21,19 @@ export const PRIVACY_MODES = [
     id: 'balanced',
     title: 'Balanced',
     icon: 'chat',
-    benefit: 'AI help with text you pick',
+    benefit: 'You choose the context. You may need to share more as you go.',
     detail: 'Uuli builds your reveal locally. Your AI can help with a question or a selection.',
     example: '“Share the team’s message and I can pull out the deadline and draft a reply.”',
-    shared: 'Your question, selected text and counts. No automatic sharing of saved passages.'
+    shared: 'Your question, selected text and counts. Your first summary stays local.'
   },
   {
     id: 'private',
     title: 'Private',
     icon: 'search',
-    benefit: 'Local search without AI',
+    benefit: 'Search and summarize locally. No AI chat or token use.',
     detail: 'Uuli builds your reveal locally. Search your memory yourself, without AI chat.',
     example: 'Search for “Friday” and read the matching messages to find what you promised.',
-    shared: 'Nothing. Leave Private mode to connect or use an external AI.'
+    shared: 'Nothing. Your searches and results stay on this computer.'
   }
 ] as const;
 export type PrivacyMode = (typeof PRIVACY_MODES)[number]['id'];
@@ -296,4 +296,77 @@ export function vendorOf(cli: AgentCli): string {
           : cli === 'ollama'
             ? 'Ollama (local on this Mac)'
             : 'OpenAI';
+}
+
+// First-run proposals stay in the local draft until the person presses Go.
+export function firstChoice(
+  input: Pick<Parameters<typeof quickChoice>[0], 'data' | 'can'> & {
+    mode: PrivacyMode;
+    agentKey: string;
+  }
+) {
+  const choice = quickChoice({
+    ...input,
+    answer: input.data.saved?.sources ? null : { yes: true },
+    fullDisk: false
+  });
+  return {
+    ...choice,
+    deep: nextDeep(choice.deep, { aiTurns: false, mailAttachments: false }),
+    liveInstalls: false
+  };
+}
+
+export function setupDisclosure(
+  choice: AccessChoice,
+  picks: ConnectedPicks | undefined,
+  ai: string
+) {
+  const s = choice.sources;
+  const words = READ_WORDS.filter(([kind]) => s[kind]).map(([kind, word]) => {
+    if (kind === 'files') return choice.deep?.documents ? 'document text' : 'file details';
+    if (kind === 'browser')
+      return choice.deep?.searches ? 'browsing history and searches' : 'browser details';
+    if (kind === 'mail')
+      return choice.deep?.mailAttachments ? 'Apple Mail and attachment text' : 'Apple Mail';
+    if (kind === 'messages') return 'Messages';
+    if (kind === 'calendar') return 'Calendar';
+    return word;
+  });
+  if (s.agents)
+    words.push(
+      choice.deep?.aiPrompts
+        ? choice.deep.aiTurns
+          ? 'all your AI prompts'
+          : 'first AI prompts'
+        : 'AI session details'
+    );
+  if (s.screenshots) words.push('screenshots');
+  if (s.music) words.push('music');
+  if (s.system || s.tools) words.push('system details');
+  if (choice.photos) words.push('photos');
+  const reads = words.length
+    ? 'Uuli will read ' + listed(words) + '.'
+    : 'Choose at least one source.';
+  if (!choice.agent) return reads + ' No AI connected. Your results stay on this computer.';
+  if (!picks?.text) return reads + ' ' + ai + ' gets only your question, selected text and counts.';
+  const share = ['relevant passages, including other people’s words'];
+  if (picks.names) share.push('names');
+  if (picks.files) share.push('files you ask for');
+  return (
+    reads +
+    ' ' +
+    ai +
+    ' can receive ' +
+    listed(share) +
+    '.' +
+    (picks.sort && (s.messages || s.mail) ? ' It also reads new messages to sort them.' : '')
+  );
+}
+
+export function canStart(choice: AccessChoice) {
+  return (
+    Object.values(choice.sources).some(Boolean) &&
+    !(choice.deep?.documents && !choice.folders.length)
+  );
 }

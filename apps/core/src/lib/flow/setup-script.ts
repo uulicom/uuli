@@ -13,7 +13,7 @@ export const SETUP_SCRIPT = {
   profiles: [
     'Choose an AI profile, or install a provider here.',
     'Already signed in? Choose Connect all, and watch each profile light up.',
-    'Pick the AI you want to use most, then continue.'
+    'Check what Uuli will read, then choose Go. You can customize every switch first.'
   ],
   ask: [
     'Want a hand keeping track of promises?',
@@ -32,7 +32,7 @@ export const SETUP_SCRIPT = {
     'Your Mac needs one more permission.',
     'Open System Settings, and switch on Full Disk Access for Uuli.',
     FULL_DISK_RETURN,
-    "If you go on without it, I'll wait until you turn it on."
+    'You can also allow just your folders or skip to scan what is available.'
   ],
   folders: [
     "Your Desktop, Documents, and Downloads help me understand what you're working on.",
@@ -40,7 +40,7 @@ export const SETUP_SCRIPT = {
     FULL_DISK_RETURN,
     'You can allow just these folders, or skip this step.'
   ],
-  files: ['Your Mac will ask about each folder.', 'Choose which ones to allow, then continue.'],
+  files: ['Your Mac will ask about each folder.', 'After you answer, the scan will start.'],
   ready: [
     "I'm ready to get to know you.",
     "I'll spend a few minutes learning from the sources you choose, then show you what I found.",
@@ -50,12 +50,12 @@ export const SETUP_SCRIPT = {
     "I'm ready to get to know you.",
     'For more context, you can include document text, browsing history, searches, and first AI prompts.',
     'You can include Apple Mail too, or turn on all the scan options shown here.',
-    "You'll review AI sharing next."
+    'Review sharing under Customize what Uuli touches.'
   ],
   access: [
     'These switches control what I read on this computer.',
     'You can also choose folders, or tell me which topics to leave out of drafts.',
-    "When you're happy with your choices, select Get to know me."
+    'Select Save and Go to start with these choices.'
   ],
   connect: [
     "Here's what your AI can use.",

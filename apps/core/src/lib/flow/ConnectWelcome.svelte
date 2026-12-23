@@ -8,7 +8,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
   import { profileOrbit, wireColor } from './profile-orbit.ts';
-  import { connectionQueue, loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
+  import { connectionQueue, profileName, loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   import ProviderInstall from './ProviderInstall.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
@@ -23,7 +23,9 @@
     findProfiles = api.detectedAgents,
     addConnection = api.connect,
     notice,
-    oncontinue
+    oncontinue,
+    onready,
+    locked = false
   }: {
     comparing?: boolean;
     picking?: boolean;
@@ -32,7 +34,9 @@
     findProfiles?: typeof api.detectedAgents;
     addConnection?: typeof api.connect;
     notice?: string;
-    oncontinue: (key: string) => void;
+    oncontinue?: (key: string) => void;
+    onready?: (key: string | undefined) => void;
+    locked?: boolean;
   } = $props();
 
   let profiles = $state<{ agent: WelcomeAgent; dir: string; key: string; setup?: string }[]>([]);
@@ -64,9 +68,12 @@
   );
   const pageStart = $derived(page * pageSize);
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
-  const orbit = $derived(profileOrbit(visible.length, width, Math.min(pageSize, matches.length)));
+  let viewport = $state(820);
+  const orbit = $derived(
+    profileOrbit(visible.length, width, Math.min(pageSize, matches.length), viewport <= 688)
+  );
   let phase = $state<'leaving' | 'arriving' | null>(null);
-  const blocked = $derived(!!busy || batch || installing || !!provider || !!phase);
+  const blocked = $derived(locked || !!busy || batch || installing || !!provider || !!phase);
   const queue = $derived(connectionQueue(matches, connections));
   const allLinked = $derived(
     matches.some((p) => connections[p.key]) &&
@@ -93,6 +100,9 @@
   const colors = $derived(new Map(profiles.map((p, i) => [p.key, wireColor(i, profiles.length)])));
   const connectedCount = $derived(profiles.filter((p) => connections[p.key]).length);
   const chosen = $derived(profiles.find((p) => p.key === primaryKey && connections[p.key]));
+  $effect(() => {
+    if (picking) onready?.(blocked || loading ? undefined : chosen?.key);
+  });
   const pause = (duration: number) => new Promise<void>((done) => setTimeout(done, duration));
 
   async function discover() {
@@ -117,8 +127,12 @@
         message = 'An installation is underway. Select the provider to continue setup.';
       }
       if (primaryKey === NO_AI)
-        primaryKey = initialKey ?? detected.find((p) => p.primary)?.key ?? NO_AI;
-      page = Math.max(0, Math.floor(matches.findIndex((p) => p.key === initialKey) / pageSize));
+        primaryKey =
+          initialKey ??
+          detected.find((p) => p.primary)?.key ??
+          detected.find((p) => connections[p.key])?.key ??
+          NO_AI;
+      page = Math.max(0, Math.floor(matches.findIndex((p) => p.key === primaryKey) / pageSize));
     } catch {
       loadFailed = true;
     } finally {
@@ -259,6 +273,7 @@
   }
 </script>
 
+<svelte:window bind:innerHeight={viewport} />
 <section
   bind:this={welcome}
   class="welcome"
@@ -269,12 +284,13 @@
   {#if picking}
     <header class="text-center" bind:clientWidth={width}>
       <h1 id="connect-title">Connect your AI</h1>
-      <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
-        {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
-          Choose or install an AI for Uuli Dev. Sign in through your browser if needed.
+      <p class="text-small text-content-secondary mt-1">
+        {#if chosen}
+          <span class="primary-path" title={chosen.dir}>
+            Primary · {chosen.agent.label} · {chosen.dir || 'Default profile'}
+          </span>
         {:else}
-          Choose or install an AI for Uuli. To let an AI app ask Uuli about you, allow reading for
-          its profile in Settings.
+          Connect a profile or install an app. Choose a connected profile to make it primary.
         {/if}
       </p>
     </header>
@@ -434,7 +450,7 @@
             style:inline-size="{orbit.card}px"
             disabled={blocked || loading}
             aria-busy={adding || busy === key}
-            title={agent.install ? 'Install ' + agent.label : dir}
+            title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
             aria-label="{agent.install
               ? 'Install'
               : setup && !linked
@@ -443,12 +459,14 @@
                   ? selected
                     ? 'Uuli’s primary AI'
                     : 'Set as Uuli’s primary AI'
-                  : 'Connect'}: {agent.label}{agent.install ? '' : ', ' + dir}"
+                  : 'Connect'}: {agent.label}{agent.install
+              ? ''
+              : ', ' + (dir || 'Default profile')}"
             onclick={() => connect(agent, dir)}
           >
             {#if selected}
               <span class="primary-tag">
-                <Icon name="sparkle" size={15} stroke={2.5} />Uuli’s primary AI
+                <Icon name="sparkle" size={15} stroke={2.5} />Primary
               </span>
             {/if}
             <span class="identity">
@@ -470,9 +488,10 @@
                     lmstudio: 'Local on this Mac',
                     ollama: 'Local on this Mac'
                   }[agent.cli]
-                : agent.cli === 'ollama' || agent.cli === 'lmstudio'
-                  ? 'Local · 127.0.0.1'
-                  : dir}
+                : profileName(
+                    dir,
+                    agent.profiles.map((p) => p.dir)
+                  )}
             </span>
             <span class="card-state">
               <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
@@ -507,17 +526,15 @@
           No supported AI apps found. Go back to choose Private to use Uuli without AI.
         {:else if message}
           {message}
-        {:else if connectedCount}
-          If your AI app was already open, reload its tools or start a new session.
         {/if}
       </div>
       <SignInProgress {connection} />
       {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
-      {#if chosen}
+      {#if chosen && oncontinue}
         {#if !visible.some((p) => p.key === chosen.key)}
           <p class="text-caption text-content-secondary">Uuli’s primary AI · {chosen.dir}</p>
         {/if}
-        <Button size="lg" disabled={blocked} onclick={() => oncontinue(primaryKey)}>
+        <Button size="lg" disabled={blocked} onclick={() => oncontinue?.(primaryKey)}>
           Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
         </Button>
       {/if}
@@ -534,7 +551,7 @@
   .welcome {
     inline-size: min(100%, 58rem);
     margin-inline: auto;
-    padding-block: 1.5rem;
+    padding-block: 0.25rem;
   }
   /* The cards open around the elephant. The title appears once the mark has passed it. */
   .welcome:not(.docked) .sky {
@@ -552,7 +569,7 @@
     }
   }
   header h1 {
-    font-size: clamp(var(--text-display), 4.5vw, 3.6rem);
+    font-size: clamp(1.65rem, 3vw, 2.2rem);
     line-height: 1.04;
     font-weight: 740;
     letter-spacing: -0.05em;
@@ -566,10 +583,10 @@
     inline-size: fit-content;
     max-inline-size: 100%;
     justify-content: center;
-    margin-block-start: 0.85rem;
+    margin-block-start: 0.5rem;
   }
   .welcome:has(.profile-nav) {
-    padding-block: 0.5rem;
+    padding-block: 0.15rem;
   }
   .find {
     display: inline-flex;
@@ -592,7 +609,7 @@
   .sky {
     position: relative;
     isolation: isolate;
-    margin-block: 1.4rem 0.5rem;
+    margin-block: 0.55rem 0.1rem;
     background:
       radial-gradient(
         ellipse at 44% 50%,
@@ -757,7 +774,10 @@
     margin-block-end: 0.6rem;
   }
   .comparing .slot {
-    inline-size: 180px;
+    inline-size: 0;
+  }
+  .welcome.comparing + .mark {
+    opacity: 0;
   }
   .mark :global(svg) {
     inline-size: 100%;
@@ -790,9 +810,11 @@
     --provider: var(--color-provider-codex);
     display: grid;
     align-content: center;
-    gap: 0.5rem;
-    min-block-size: 7.35rem;
-    padding: 0.85rem 1rem;
+    gap: 0.25rem;
+    min-block-size: 5.6rem;
+    min-inline-size: 0;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.55rem 0.8rem;
     text-align: start;
     border-radius: var(--radius-16);
     border: 1px solid var(--color-border-control);
@@ -802,7 +824,7 @@
       var(--color-surface-sunken)
     );
     color: var(--color-content-primary);
-    box-shadow: var(--shadow-2);
+    box-shadow: var(--shadow-1);
     cursor: pointer;
     transition:
       border-color var(--motion-base),
@@ -831,6 +853,16 @@
   .station.selected {
     border-color: var(--provider);
   }
+  @media (max-height: 43rem) {
+    .station {
+      min-block-size: 4.85rem;
+      padding-block: 0.35rem;
+      gap: 0.12rem;
+    }
+    .sky {
+      margin-block: 0.35rem;
+    }
+  }
   .identity,
   .card-state {
     display: flex;
@@ -845,7 +877,7 @@
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    inline-size: 2.2rem;
+    inline-size: 1.65rem;
     aspect-ratio: 1;
     border-radius: var(--radius-10);
     background: var(--color-surface-inset);
@@ -868,13 +900,17 @@
     background: color-mix(in srgb, var(--provider) 15%, var(--color-surface-window));
     color: var(--provider);
   }
-  .folder {
-    display: -webkit-box;
-    line-clamp: 2;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .primary-path {
     overflow-wrap: anywhere;
+    font-size: var(--text-caption);
+    font-weight: 500;
+  }
+  .folder {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    direction: ltr;
     color: var(--color-content-secondary);
     font: var(--text-caption)/1.35 var(--font-mono);
   }
@@ -897,23 +933,17 @@
     gap: 0.35rem;
     padding: 0.22rem 0.65rem;
     border-radius: var(--radius-16);
-    background: linear-gradient(
-      105deg,
-      var(--color-band-1),
-      var(--color-band-2) 42%,
-      var(--color-band-3) 77%,
-      var(--color-band-4)
-    );
-    box-shadow:
-      0 0 0 2px var(--color-surface-window),
-      0 2px 12px color-mix(in srgb, var(--color-band-3) 37%, transparent);
-    color: var(--color-content-inverted);
+    background: var(--color-accent);
+    color: var(--color-action-primary-label);
     font: 760 var(--text-caption)/1.3 var(--font-sans);
     white-space: nowrap;
   }
   .primary-action,
   .station[aria-busy='true'] .card-state {
     color: var(--color-accent);
+  }
+  .primary-action {
+    display: none;
   }
   .station:is(:hover, :focus) .connected-label {
     display: none;
