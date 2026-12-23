@@ -90,7 +90,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
       r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
       (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
       (select jsonb_agg(jsonb_build_object('id',stage->>'id','role',stage->>'role','name',stage->>'name',
-        'target',stage->'workers'->0->'target'-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
+        'target',(stage->'workers'->0->'target')-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
         from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
         left join agents a on a.id=stage->'workers'->0->>'id') as stages,
       (select jsonb_agg(jsonb_build_object('stage',t.stage_id,'child',c.id,

@@ -50,6 +50,7 @@ export interface ChatBatch {
     label: string;
     instructions: string;
     profile?: boolean;
+    icon?: string;
     spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
     preferred?: import('../chats/models.ts').ChatMode;
@@ -63,6 +64,7 @@ export interface ChatBatch {
     sharedBranch?: string;
     chain?: import('../server/workflows/chain-schema.ts').ResolvedStage[];
     agentId?: string;
+    mode?: import('../chats/models.ts').ChatMode;
     goal?: string;
     gate?: 'pause' | 'auto';
   }[];

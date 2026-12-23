@@ -18,7 +18,6 @@ import { chatTarget, chatChoiceKey, idOf } from '../chat-models.ts';
 import { aimedAtAi } from '../their-words.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat } from '../chats.ts';
-
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { said, waitingFor } from './lines.ts';
@@ -31,7 +30,7 @@ import { addable } from './write-scope.ts';
 async function destination(parent: string, line: string, turn?: LiveTurn) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access || access.privateMode || access.aiReadsText === false) return;
+  if (!access?.liveReads || access.privateMode || access.aiReadsText === false) return;
   // A large source conversation can have hundreds of review cards. Recheck only
   // the source row and request identity as each approved worker starts.
   const source = (
@@ -254,7 +253,7 @@ export async function handoffBrief(chat: string, parent: string) {
     join chats c on c.id=t.child_chat_id
     where t.child_chat_id=$1 and r.parent_chat_id=$2 and c.context=$3
       and c.folder_id is not distinct from r.folder_id and c.archived_at is null
-      and t.agent_id is not null and t.agent_id not like 'inline-%'
+      and t.agent_id is not null
       and (t.stage_id in ('parallel','handoff') or t.stage_id like 'chain-%') order by t.stage_attempt desc limit 1`,
     [chat, parent, 'handoff:' + parent]
   );
@@ -289,14 +288,23 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
   let tasks: ChatBatch['tasks'] = [];
   for (const { chain, agentId, provider, model, reasoning, mode, ...task } of requested) {
     if (chain && (agentId || provider || model || reasoning || mode))
-      return said('Choose workers in the chain, not on its parent task.');
+      return {
+        ...said(
+          'Specify each worker inside the chain. Remove the worker fields from the parent task.'
+        ),
+        refused: true as const
+      };
     if (chain) {
       const stages: NonNullable<ChatBatch['tasks'][number]['chain']> = [];
       for (const stage of chain) {
         const worker = resolveWorker(stage, profiles, agents, !!where.developer?.isolated);
-        if (!worker.agentId) return said(worker.problem ?? 'Choose a worker for every stage.');
+        if (!worker.agentId)
+          return {
+            ...said(worker.problem ?? 'Choose a worker for every stage.'),
+            refused: true as const
+          };
         const { role, goal, workspace, gate } = stage;
-        stages.push({ agentId: worker.agentId, role, goal, workspace, gate });
+        stages.push({ agentId: worker.agentId, role, goal, workspace, gate, mode: stage.mode });
       }
       tasks.push({ ...task, chain: stages });
     } else {
@@ -306,8 +314,10 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
         agents,
         !!where.developer
       );
-      if (worker.problem) return said(worker.problem);
-      tasks.push(worker.agentId ? { ...task, agentId: worker.agentId } : task);
+      if (worker.problem) return { ...said(worker.problem), refused: true as const };
+      tasks.push(
+        worker.agentId ? { ...task, agentId: worker.agentId, ...(mode && { mode }) } : task
+      );
     }
   }
   if (tasks.some((t) => t.chain && (t.preview || t.sourceTask)))
@@ -381,9 +391,16 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
             {
               id: a.id,
               role: a.role,
+              icon: a.id.startsWith('inline-') ? undefined : a.icon,
               spec: workerSpec(a.id, a.target),
               preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
-              label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
+              label: [
+                a.name,
+                !a.id.startsWith('inline-') && AI_NAME[profile.cli],
+                profile.label,
+                a.target.model,
+                a.target.effort
+              ]
                 .filter(Boolean)
                 .join(' · '),
               profile: a.id.startsWith('inline-'),
@@ -455,8 +472,7 @@ export async function prepareLaunch(
   return async (): Promise<'failed' | 'started' | 'partial'> => {
     const signal = new AbortController().signal;
     const batchId = randomUUID();
-    const started: number[] = [];
-    const queued: number[] = [];
+    let accepted = 0;
     const indices = choice.selected.filter((i) => tasks[i].chain);
     if (indices.length) {
       const items = indices.map((i) => ({
@@ -482,7 +498,7 @@ export async function prepareLaunch(
         notes,
         signal
       );
-      started.push(...indices.map((i) => i + 1));
+      accepted += indices.length;
     }
     // Serialise only setup (Git shares repository metadata). Accepted turns run concurrently.
     for (const i of choice.selected) {
@@ -522,13 +538,11 @@ export async function prepareLaunch(
         signal,
         batchId,
         specialist,
-        choice.gates?.[i],
+        choice.gates?.[i] ?? tasks[i].gate,
         shared
       ).catch(() => false);
-      if (status === 'queued') queued.push(i + 1);
-      else if (status) started.push(i + 1);
+      if (status) accepted++;
     }
-    const accepted = started.length + queued.length;
     const outcome = !accepted
       ? 'failed'
       : accepted === choice.selected.length
