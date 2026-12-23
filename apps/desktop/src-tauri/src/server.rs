@@ -196,6 +196,9 @@ impl Server {
             if QUITTING.load(SeqCst) {
                 return Ok(());
             }
+            if let Ok(exit) = &status {
+                crate::telemetry::unexpected_exit(&self.home, exit);
+            }
             previous = status.as_ref().ok().and_then(|s| s.code());
             let status = previous.map_or_else(|| "signal".to_string(), |code| code.to_string());
             note(&self.log, &format!("node stopped: {status}"));
@@ -230,6 +233,13 @@ impl Server {
         // Let macOS reclaim large temporary buffers after Core startup.
         #[cfg(target_os = "macos")]
         command.env("MallocLargeCache", "0");
+        if self.dev {
+            if let Ok(url) = std::env::var("UULI_TELEMETRY_URL") {
+                if crate::telemetry::loopback(&url) {
+                    command.env("UULI_TELEMETRY_URL", url);
+                }
+            }
+        }
         command.env("UULI_RESTARTS", attempt.to_string());
         if let Some(code) = previous {
             command.env("UULI_PREVIOUS_EXIT", code.to_string());
@@ -306,7 +316,7 @@ impl Server {
         // The key first, before the job object takes stdin on Windows. The
         // core waits for this line before it serves anything.
         if let (Some(stdin), Some(key)) = (child.stdin.as_mut(), key()) {
-            if writeln!(stdin, "{key}").is_err() {
+            if crate::telemetry::send_key(stdin, key, self.dev).is_err() {
                 note(&self.log, "could not give the core its key");
             }
         }

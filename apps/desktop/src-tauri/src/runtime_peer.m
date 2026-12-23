@@ -43,3 +43,21 @@ int uuli_runtime_peer(int fd) {
         return match;
     }
 }
+
+// Only the Developer ID Application certificate for this release's team.
+int uuli_telemetry_verified(const char *team) {
+    @autoreleasepool {
+        NSString *rule = [NSString stringWithFormat:
+            @"anchor apple generic and certificate leaf[subject.OU] = \"%s\" and "
+             "certificate leaf[field.1.2.840.113635.100.6.1.13] exists", team];
+        SecCodeRef code = NULL;
+        SecRequirementRef requirement = NULL;
+        BOOL ok = SecCodeCopySelf(kSecCSDefaultFlags, &code) == errSecSuccess &&
+            SecRequirementCreateWithString((__bridge CFStringRef)rule, kSecCSDefaultFlags,
+                                           &requirement) == errSecSuccess &&
+            SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
+        if (requirement) CFRelease(requirement);
+        if (code) CFRelease(code);
+        return ok ? 1 : 0;
+    }
+}

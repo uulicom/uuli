@@ -25,7 +25,15 @@ fn windows_resources() {
 
 fn main() {
     #[cfg(windows)]
-    windows_resources();
+    {
+        windows_resources();
+        println!("cargo:rerun-if-changed=src/telemetry_verify.c");
+        cc::Build::new()
+            .file("src/telemetry_verify.c")
+            .compile("telemetry_verify");
+        println!("cargo:rustc-link-lib=wintrust");
+        println!("cargo:rustc-link-lib=crypt32");
+    }
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/awake.m");
