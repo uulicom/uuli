@@ -1,7 +1,9 @@
 // Runs as the desktop user on each OS. No listeners and no saved shell credentials.
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   writeFileSync,
   renameSync,
@@ -124,6 +126,25 @@ export function check(dir, manifest) {
       throw Error('Snapshot mismatch at ' + p);
   }
 }
+// The source archive intentionally excludes weights. Prepare both embedding
+// spaces before stopping Dev, including English for existing profiles.
+export async function prepareSearch(dir, cache, modelStore) {
+  const base = join(dir, 'packages/models');
+  const view = mkdtempSync(join(base, '.search-'));
+  try {
+    const store = modelStore(cache, view, async (url, receive) => {
+      appendFileSync(join(cache, 'downloads.log'), new Date().toISOString() + ' ' + url + '\n');
+      await receive();
+    });
+    for (const pack of ['search', 'english']) await store.ensure(pack);
+    const assets = join(base, 'assets');
+    // Only the incoming, disposable staging copy can be a retry.
+    rmSync(assets, { recursive: true, force: true });
+    renameSync(view, assets);
+  } finally {
+    rmSync(view, { recursive: true, force: true });
+  }
+}
 function linkWorkspaces(dir) {
   if (process.platform !== 'win32') return;
   const scope = join(dir, 'node_modules/@uuli');
@@ -174,7 +195,15 @@ export async function operate(action, id, platform, source = current, sidebar = 
   if (action === 'plan') {
     check(mac ? source : incoming, next);
 
-    return (kind === 'hot' && !running() ? 'core' : kind) + (reuse ? ' reuse' : '');
+    const plan = kind === 'hot' && !running() ? 'core' : kind;
+    if (!mac && plan !== 'hot') {
+      const runtime = 'packages/models/src/runtime.ts';
+      if (!next.files[runtime] || !next.files['packages/models/runtime.json'])
+        throw Error('Missing local search runtime in Dev snapshot');
+      const { modelStore } = await import(pathToFileURL(join(incoming, runtime)).href);
+      await prepareSearch(incoming, join(home, 'search-cache'), modelStore);
+    }
+    return plan + (reuse ? ' reuse' : '');
   }
   if (action === 'activate') {
     check(mac ? source : incoming, next);
