@@ -81,6 +81,7 @@ test('profiles have independent secrets, permissions and revocation', async () =
   assert.equal(await (await memory()).getSetting('mcp-token'), null);
 });
 const windows = process.platform === 'win32';
+const system = windows ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin';
 
 test('Connect gives Claude a credential helper, never the token', async () => {
   const boundary = secretStore();
@@ -154,7 +155,9 @@ test('Connect gives Claude a credential helper, never the token', async () => {
       assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
       assert.match(
         added.headersHelper,
-        /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
+        system === 'linux'
+          ? /secret-tool lookup -- uuli-service ai\.uuli\.mcp uuli-account uuli-[a-f0-9]{32}/
+          : /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
       );
     }
     const keyInFile = async (servers: Record<string, unknown>) => {
@@ -190,8 +193,7 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   const agent = { cli: 'claude' as const, profileDir };
   const url = new URL('http://127.0.0.1:4700/api/connect');
   const prior = JSON.parse(
-    _claudeAddArgs(windows ? 'win32' : 'darwin', 'http://127.0.0.1:4600/mcp', profileId(agent))
-      .args[5]
+    _claudeAddArgs(system, 'http://127.0.0.1:4600/mcp', profileId(agent)).args[5]
   );
   const save = (uuli?: unknown) => writeFileSync(file, JSON.stringify({ mcpServers: { uuli } }));
   const commands: string[][] = [];

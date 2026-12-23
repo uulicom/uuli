@@ -39,7 +39,7 @@ export function appHelp(w: Words, inline = false, connectionHelp?: string): stri
   const linux = w.system === 'Linux';
   const windows = w.system === 'Windows';
   const shortcuts = linux
-    ? 'Use Ctrl+K to find things or navigate. The Linux preview supports local files and selected app and browser activity. Do not offer the floating panel, live calendar, messaging, installers or shell commands.'
+    ? 'Use Ctrl+K to find things or navigate. In Settings > AI providers > Sharing & tools, choose whether your AI can use names. The Linux preview supports local files and selected app and browser activity. Do not offer the floating panel, live calendar, messaging, installers or shell commands.'
     : windows
       ? 'Use Ctrl+K to find things or navigate. Press Ctrl+Alt+U to open the floating panel over another app.'
       : 'Use Command K on Mac to find things or navigate. The floating panel over another app opens on Mac with Control + Option + U.';
@@ -51,7 +51,6 @@ export function appHelp(w: Words, inline = false, connectionHelp?: string): stri
     .map((p) => {
       if (linux && p.href === '/defender')
         return p.label + ' (check screen lock, app protection and firewall status)';
-      if (linux && p.href === '/people') return p.label + ' (choose whether your AI can use names)';
       return p.label + ' (' + p.help + ')';
     })
     .join('; ');

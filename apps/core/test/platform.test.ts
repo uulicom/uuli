@@ -352,7 +352,7 @@ describe('what each screen says on each computer', () => {
     );
     const help = appHelp(w);
     assert.match(help, /check screen lock/);
-    assert.match(help, /AI can use names/);
+    assert.match(help, /Sharing & tools, choose whether your AI can use names/);
   });
 
   test('the sources line says what Uuli reads by their switches, and what an answer cannot do', () => {
