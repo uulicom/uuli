@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { api, type WelcomeAgent } from '#lib/api.ts';
-  import { MARK_HEIGHT, MARK_WIDTH } from '#lib/brand/mark.ts';
+  import ProviderSky from './ProviderSky.svelte';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
-  import { profileOrbit, wireColor } from './profile-orbit.ts';
+
   import { connectionQueue, profileName, loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   import ProviderInstall from './ProviderInstall.svelte';
@@ -24,6 +24,8 @@
     addConnection = api.connect,
     notice,
     oncontinue,
+    actions,
+    details,
     onready,
     locked = false
   }: {
@@ -34,6 +36,8 @@
     findProfiles?: typeof api.detectedAgents;
     addConnection?: typeof api.connect;
     notice?: string;
+    actions?: Snippet;
+    details?: Snippet;
     oncontinue?: (key: string) => void;
     onready?: (key: string | undefined) => void;
     locked?: boolean;
@@ -67,19 +71,17 @@
   let loading = $state(true);
   let loadFailed = $state(false);
   let message = $state('');
-  let width = $state(800);
-  let viewport = $state(820);
-  const compact = $derived(platform.linuxDesktop && width >= 620 && viewport < 900);
   let footer = $state<HTMLElement>();
   const id = $props.id();
   const pageSize = 6;
   let page = $state(0);
   let search = $state('');
-  let welcome: HTMLElement;
-  let slot: HTMLDivElement;
-  let mark: HTMLDivElement;
   let requested = false;
-  let enteredSetup = $state(false);
+  let highlight = $state('');
+  function turnPage(step: number) {
+    const next = page + step;
+    if (!blocked && next >= 0 && next * pageSize < matches.length) page = next;
+  }
   const query = $derived(search.trim().toLowerCase());
   const matches = $derived(
     profiles.filter((p) => (p.agent.label + ' ' + p.dir).toLowerCase().includes(query))
@@ -88,51 +90,22 @@
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
   const needsFix = $derived(visible.some((p) => p.issue?.revision));
   const manual = $derived(visible.some((p) => p.issue && !p.issue.revision));
-  const orbit = $derived(
-    profileOrbit(
-      visible.length,
-      width,
-      Math.min(pageSize, matches.length),
-      viewport <= 688 || compact
-    )
-  );
-  let phase = $state<'leaving' | 'arriving' | null>(null);
-  const blocked = $derived(locked || !!busy || batch || installing || !!provider || !!phase);
+  const blocked = $derived(locked || !!busy || batch || installing || !!provider);
   const queue = $derived(connectionQueue(matches, connections));
-  const allLinked = $derived(
-    matches.some((p) => connections[p.key]) &&
-      matches.every((p) => p.agent.install || connections[p.key])
-  );
-  let direction = $state(1);
-  let deck = $state<HTMLDivElement>();
-  async function turnPage(step: number) {
-    const next = page + step;
-    if (blocked || next < 0 || next * pageSize >= matches.length) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      page = next;
-      return;
-    }
-    direction = step;
-    for (const part of ['leaving', 'arriving'] as const) {
-      if (part === 'arriving') page = next;
-      phase = part;
-      await tick();
-      await deck?.getAnimations()[0]?.finished.catch(() => {});
-    }
-    phase = null;
-  }
-  const colors = $derived(new Map(profiles.map((p, i) => [p.key, wireColor(i, profiles.length)])));
   const connectedCount = $derived(profiles.filter((p) => connections[p.key]).length);
   const chosen = $derived(profiles.find((p) => p.key === primaryKey && connections[p.key]));
   function profileLabel(agent: WelcomeAgent, dir: string) {
-    if (platform.linuxDesktop) {
-      if (agent.cli === 'ollama' || agent.cli === 'lmstudio') return 'Local · 127.0.0.1';
-      if (agent.profiles.length === 1) return agent.profiles[0].label || 'Default profile';
-    }
-    return profileName(
+    if (platform.linuxDesktop && (agent.cli === 'ollama' || agent.cli === 'lmstudio'))
+      return 'Local · 127.0.0.1';
+    const name = profileName(
       dir,
       agent.profiles.map((p) => p.dir)
     );
+    // Only abbreviate paths rooted directly under a recognizable home directory.
+    const homePath = dir
+      .replaceAll('\\', '/')
+      .match(/^(?:[A-Z]:\/Users|\/Users|\/home)\/[^/]+\/(\..+)$/i);
+    return homePath ? '~/' + homePath[1] : name;
   }
   $effect(() => {
     if (picking) onready?.(blocked || loading ? undefined : chosen?.key);
@@ -192,7 +165,7 @@
       if (!requested) void discover();
     } else {
       if (batch) stopping = true;
-      if (!comparing) enteredSetup = true;
+
       provider = undefined;
       if (profiles.some((p) => p.agent.installing)) requested = false;
     }
@@ -201,26 +174,6 @@
   // The installer outlives its card. Rediscover on return even if the progress UI has unmounted.
   $effect(() => {
     if (installing) requested = false;
-  });
-
-  // The layout owns the empty slot. The elephant stays in one coordinate system outside it,
-  // so WebKit can reverse its transition from the exact position currently on screen.
-  onMount(() => {
-    const container = mark.offsetParent as HTMLElement;
-    const place = () => {
-      const target = slot.getBoundingClientRect();
-      if (!target.width) return;
-      const top = target.top - container.getBoundingClientRect().top + container.scrollTop;
-      mark.style.transform = `translateY(${top}px) scale(${target.width / mark.offsetWidth})`;
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(slot);
-    observer.observe(welcome);
-    observer.observe(container);
-    // A taller question moves the centred group even when the mark is the same size.
-    observer.observe(mark.parentElement!);
-    return () => observer.disconnect();
   });
 
   $effect(() => {
@@ -353,889 +306,541 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={viewport} />
-<section
-  bind:this={welcome}
-  class="welcome"
-  class:comparing
-  class:compact={compact && picking}
-  class:docked={!picking}
-  aria-labelledby={picking ? 'connect-title' : undefined}
->
-  {#if picking}
-    <header class="text-center" bind:clientWidth={width}>
-      <h1 id="connect-title">{chatOnly ? 'Choose your AI' : 'Connect your AI'}</h1>
-      <p class="text-small text-content-secondary mt-1">
-        {#if chosen}
-          <span class="primary-path" title={chosen.dir}>
-            Primary · {chosen.agent.label} · {platform.linuxDesktop
-              ? profileLabel(chosen.agent, chosen.dir)
-              : chosen.dir || 'Default profile'}
-          </span>
-        {:else if platform.os === 'win32'}
-          Choose a profile on this computer. Uuli will help you sign in if needed.
-        {:else if chatOnly}
-          Choose a profile to check its sign-in for chat in Uuli.
-        {:else if platform.linuxDesktop}
-          Connect a profile to let its app ask Uuli for context.
-        {:else}
-          Connect a profile or install an app. Choose a connected profile to make it primary.
-        {/if}
-      </p>
-      {#if platform.linuxDesktop && profiles.length}
-        <details class="text-small text-content-secondary mt-1">
-          <summary class="cursor-pointer text-accent-label">
-            {registerApps ? 'AI app access · Connect for context' : 'AI app access'}
-          </summary>
-          <label class="mt-2 inline-flex items-center gap-2">
-            <input
-              type="checkbox"
-              class="size-4 accent-(--color-accent)"
-              disabled={blocked || loading}
-              bind:checked={registerApps}
-              onchange={() => (message = '')}
-            />
-            Also let these apps ask Uuli for context
-          </label>
-        </details>
-      {/if}
-    </header>
-
-    {#if profiles.length > pageSize}
-      <nav class="profile-nav" aria-label="Find an AI profile">
-        <label class="find">
-          <Icon name="search" size={15} />
-          <input
-            type="search"
-            aria-label="Find a profile"
-            placeholder="Find a profile or folder"
-            value={search}
-            disabled={blocked}
-            oninput={(e) => {
-              search = e.currentTarget.value;
-              page = 0;
-            }}
-          />
-        </label>
-        <span class="range" role="status">
-          {matches.length
-            ? `${pageStart + 1}–${pageStart + visible.length} of ${matches.length}`
-            : '0 matches'} · {connectedCount}
-          {chatOnly ? 'ready' : 'connected'}
-        </span>
-        <div class="flex gap-1">
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label="Previous profiles"
-            disabled={blocked || page === 0}
-            onclick={() => turnPage(-1)}
-          >
-            <Icon name="chevron-right" size={14} class="rotate-180" />
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label="Next profiles"
-            disabled={blocked || pageStart + pageSize >= matches.length}
-            onclick={() => turnPage(1)}
-          >
-            <Icon name="chevron-right" size={14} />
-          </Button>
-        </div>
-      </nav>
+{#snippet badge(agent: WelcomeAgent, linked: boolean)}
+  <span class="emblem" class:claude={agent.cli === 'claude'} class:linked aria-hidden="true">
+    {#if agent.cli === 'agy' && linked}
+      <img src="/agy-mark.svg" alt="" />
+    {:else}
+      <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
     {/if}
-  {/if}
-
-  <div
-    class="sky"
-    class:leaving={phase === 'leaving'}
-    class:arriving={phase === 'arriving'}
-    style:--turn="{direction * 55}deg"
-    style:block-size={picking ? orbit.height + 'px' : undefined}
-  >
-    {#if picking}
-      <svg class="traces" viewBox="0 0 {orbit.width} {orbit.height}" aria-hidden="true">
-        {#each Array(44) as _, i (i)}
-          <circle
-            cx="{(i * 61.8034) % 100}%"
-            cy="{(i * i * 7.13 + 17) % 100}%"
-            r={i % 5 === 0 ? 1.3 : 0.8}
-            class="star"
-          />
-        {/each}
-        {#each visible as { key }, i (key)}
-          {@const node = orbit.nodes[i]}
-          <linearGradient
-            id="{id}-wire-{i}"
-            gradientUnits="userSpaceOnUse"
-            x1={node.sx}
-            y1={node.sy}
-            x2={node.x}
-            y2={node.y}
-          >
-            <stop stop-color={node.originColor} />
-            <stop offset=".72" stop-color={colors.get(key)} />
-          </linearGradient>
-          {#if connections[key] || zap === key}
-            <g
-              class="current"
-              class:igniting={zap === key}
-              fill="url(#{id}-wire-{i})"
-              style:--wire-color={colors.get(key)}
-            >
-              {#each node.dots as dot, j (j)}
-                <circle
-                  cx={dot.x}
-                  cy={dot.y}
-                  r={dot.r}
-                  style:--arrival="{(j / node.dots.length) * 250}ms"
-                  style:--pulse="{(j / node.dots.length) * 1.1 - 2.4}s"
-                />
-              {/each}
-            </g>
-          {:else}
-            <line x1={node.sx} y1={node.sy} x2={node.x} y2={node.y} class="guide" />
-          {/if}
-        {/each}
-      </svg>
-    {/if}
-
-    <div
-      class="slot"
-      bind:this={slot}
-      style:aspect-ratio={MARK_WIDTH / MARK_HEIGHT}
-      style:inline-size={picking ? orbit.mark + 'px' : undefined}
-      aria-hidden="true"
-    ></div>
-
-    {#if picking}
-      {#if !loading && !loadFailed && (batch || queue.length || allLinked)}
-        <button
-          type="button"
-          class="connect-all pressable"
-          style:inset-block-start={`calc(50% + ${(orbit.mark * MARK_HEIGHT) / MARK_WIDTH / 2 + 12}px)`}
-          disabled={batch ? stopping : blocked || allLinked}
-          title={batch
-            ? 'Finish the current profile and stop'
-            : allLinked
-              ? chatOnly
-                ? 'All profiles ready'
-                : 'All profiles connected'
-              : `${chatOnly ? 'Check' : 'Connect'} signed-in profiles across all matching pages (${queue.length})`}
-          onclick={() => (batch ? (stopping = true) : connectAll())}
-        >
-          <Icon
-            name={allLinked && !batch ? 'check' : 'bolt'}
-            size={16}
-            stroke={2.2}
-            class="text-band-1"
-          />
-          {batch
-            ? stopping
-              ? 'Stopping…'
-              : 'Stop'
-            : allLinked
-              ? readyLabel
-              : query
-                ? chatOnly
-                  ? 'Check matches'
-                  : 'Connect matches'
-                : chatOnly
-                  ? 'Check all'
-                  : 'Connect all'}
-        </button>
-      {/if}
-      <div class="deck" bind:this={deck}>
-        {#each visible as { agent, dir, key, setup, issue }, i (key)}
-          {@const node = orbit.nodes[i]}
-          {@const adding = installing && key === installingKey}
-          {@const linked = connections[key]}
-          {@const selected = linked && chosen?.key === key}
-          <button
-            type="button"
-            class="station"
-            class:linked
-            class:selected
-            class:attention={!!issue}
-            class:claude={agent.cli === 'claude'}
-            style:inset-inline-start="{node.x}px"
-            style:inset-block-start="{node.y}px"
-            style:inline-size="{orbit.card}px"
-            disabled={blocked || loading || (!!issue && !issue.revision)}
-            aria-describedby={issue ? id + '-permissions' : undefined}
-            aria-busy={adding || busy === key}
-            title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
-            aria-label="{issue
-              ? issue.revision
-                ? 'Fix folder permissions'
-                : 'Check folder access'
-              : agent.install
-                ? 'Install'
-                : setup && !linked
-                  ? 'Sign in'
-                  : linked
-                    ? selected
-                      ? 'Uuli’s primary AI'
-                      : 'Set as Uuli’s primary AI'
-                    : chatOnly
-                      ? 'Choose'
-                      : 'Connect'}: {agent.label}{agent.install
-              ? ''
-              : ', ' + (dir || 'Default profile')}"
-            onclick={() =>
-              issue?.revision ? fixPermissions(agent, dir, issue.revision) : connect(agent, dir)}
-          >
-            {#if selected}
-              <span class="primary-tag">
-                <Icon name="sparkle" size={15} stroke={2.5} />Primary
-              </span>
-            {/if}
-            <span class="identity">
-              <span class="emblem" aria-hidden="true">
-                {#if agent.cli === 'agy' && linked}
-                  <img src="/agy-mark.svg" alt="" />
-                {:else}
-                  <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
-                {/if}
-              </span>
-              <span class="name">{agent.label}</span>
-            </span>
-            <span class="folder">
-              {agent.install
-                ? {
-                    claude: 'Anthropic',
-                    codex: 'OpenAI',
-                    grok: 'xAI',
-                    agy: 'Google',
-                    lmstudio: `Local on this ${platform.words.computer}`,
-                    ollama: `Local on this ${platform.words.computer}`
-                  }[agent.cli]
-                : issue
-                  ? profileName(
-                      dir,
-                      agent.profiles.map((p) => p.dir)
-                    )
-                  : profileLabel(agent, dir)}
-            </span>
-            <span class="card-state">
-              <Icon name={issue ? 'alert' : linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-              {#if issue}{busy === key
-                  ? 'Fixing…'
-                  : issue.revision
-                    ? 'Fix permissions'
-                    : 'Check folder access'}{:else if adding}Installing…{:else if agent.install}{agent.installing
-                  ? 'Continue setup'
-                  : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
-                in{:else if linked && !selected}
-                <span class="connected-label">{readyLabel}</span><span class="primary-action">
-                  Make primary
-                </span>
+  </span>
+{/snippet}
+{#if picking}
+  <section class="welcome" aria-labelledby="connect-title">
+    <ProviderSky {visible} {connections} {primaryKey} {highlight} {busy} {zap} emblem={badge} />
+    <div class="pane">
+      <div class="content">
+        <header>
+          <h1 id="connect-title">{chatOnly ? 'Choose your AI' : 'Connect your AI'}</h1>
+          <p class="text-content-secondary text-body mt-2">
+            {#if chosen}
+              {#if visible.some((p) => p.key === chosen.key)}
+                Select a {chatOnly ? 'ready' : 'connected'} profile to make it primary.
               {:else}
-                {busy === key && !linked
-                  ? chatOnly
-                    ? 'Checking…'
-                    : 'Connecting…'
-                  : linked
-                    ? readyLabel
-                    : chatOnly
-                      ? 'Choose'
-                      : 'Connect'}
+                Primary · {chosen.agent.label} · {profileLabel(chosen.agent, chosen.dir)}
               {/if}
+            {:else if chatOnly}
+              Choose a profile to check its sign-in for chat in Uuli.
+            {:else if platform.linuxDesktop}
+              Connect a profile to let its app ask Uuli for context.
+            {:else}
+              Choose the profile Uuli should use by default.
+            {/if}
+          </p>
+          {#if platform.linuxDesktop && profiles.length}
+            <details class="text-small text-content-secondary mt-1">
+              <summary class="cursor-pointer text-accent-label">
+                {registerApps ? 'AI app access · Connect for context' : 'AI app access'}
+              </summary>
+              <label class="mt-2 inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  class="size-4 accent-(--color-accent)"
+                  disabled={blocked || loading}
+                  bind:checked={registerApps}
+                  onchange={() => (message = '')}
+                />
+                Also let these apps ask Uuli for context
+              </label>
+            </details>
+          {/if}
+        </header>
+
+        {#if profiles.length > pageSize}
+          <nav class="profile-nav" aria-label="Find an AI profile">
+            <label class="find">
+              <Icon name="search" size={15} />
+              <input
+                type="search"
+                aria-label="Find a profile"
+                placeholder="Find a profile or folder"
+                value={search}
+                disabled={blocked}
+                oninput={(e) => {
+                  search = e.currentTarget.value;
+                  page = 0;
+                }}
+              />
+            </label>
+            <span class="range" role="status">
+              {matches.length
+                ? `${pageStart + 1}–${pageStart + visible.length} of ${matches.length}`
+                : '0 matches'} · {connectedCount}
+              {chatOnly ? 'ready' : 'connected'}
             </span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </div>
-
-  {#if picking}
-    <ProviderInstall bind:provider bind:busy={installing} refresh={discover} ready={installed} />
-    <footer bind:this={footer} class="flex flex-col items-center gap-3 text-center">
-      <div class="text-small text-content-secondary max-w-[35rem]" role="status">
-        {#if loading}
-          Looking for AI profiles on this {platform.words.computer}…
-        {:else if loadFailed}
-          Uuli couldn’t check for AI profiles. <button class="underline" onclick={discover}>
-            Try again
-          </button>
-        {:else if !profiles.length}
-          {#if platform.os === 'linux'}
-            No AI found. Install and sign in to Codex, Claude Code, Antigravity or Grok Build, or
-            start a local model.
-            <button class="underline" onclick={discover}>Check again</button>
-            <p class="mt-2">To use Uuli without AI, go back and choose Private.</p>
-          {:else}
-            No supported AI apps found. Go back to choose Private to use Uuli without AI.
-          {/if}
-        {:else if message}
-          {message}
+            <div class="flex gap-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="Previous profiles"
+                disabled={blocked || page === 0}
+                onclick={() => turnPage(-1)}
+              >
+                <Icon name="chevron-right" size={14} class="rotate-180" />
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="Next profiles"
+                disabled={blocked || pageStart + pageSize >= matches.length}
+                onclick={() => turnPage(1)}
+              >
+                <Icon name="chevron-right" size={14} />
+              </Button>
+            </div>
+          </nav>
         {/if}
-      </div>
-      {#if !loading && !loadFailed && (needsFix || manual)}
-        <div id={id + '-permissions'} class="text-small text-content-secondary max-w-[35rem]">
-          {#if needsFix}
-            <p>
-              Some profile folders allow group changes. <strong>Fix permissions</strong> removes group
-              write access only on the folder you select. Your files and sign-in stay the same.
-            </p>
+
+        <div class="deck">
+          {#if query && !matches.length}
+            <p class="text-small text-content-secondary py-4">No profiles match this search.</p>
           {/if}
-          {#if manual}
-            <p>
-              For profiles marked “Check folder access”, choose a folder you own that others can’t
-              change. <button type="button" class="underline" disabled={blocked} onclick={discover}>
-                Check again
-              </button>
-            </p>
-          {/if}
+          {#each visible as { agent, dir, key, setup, issue } (key)}
+            {@const adding = installing && key === installingKey}
+            {@const linked = connections[key]}
+            {@const selected = linked && chosen?.key === key}
+            <button
+              type="button"
+              class="station"
+              class:linked
+              class:selected
+              class:attention={!!issue}
+              onpointerenter={() => (highlight = key)}
+              onpointerleave={() => (highlight = '')}
+              onfocus={() => (highlight = key)}
+              onblur={() => (highlight = '')}
+              disabled={blocked || loading || (!!issue && !issue.revision)}
+              aria-describedby={issue ? id + '-permissions' : undefined}
+              aria-busy={adding || busy === key}
+              title={agent.install ? 'Install ' + agent.label : dir || 'Default profile'}
+              aria-label="{issue
+                ? issue.revision
+                  ? 'Fix folder permissions'
+                  : 'Check folder access'
+                : agent.install
+                  ? 'Install'
+                  : setup && !linked
+                    ? 'Sign in'
+                    : linked
+                      ? selected
+                        ? 'Uuli’s primary AI'
+                        : 'Set as Uuli’s primary AI'
+                      : chatOnly
+                        ? 'Choose'
+                        : 'Connect'}: {agent.label}{agent.install
+                ? ''
+                : ', ' + (dir || 'Default profile')}"
+              onclick={() =>
+                issue?.revision ? fixPermissions(agent, dir, issue.revision) : connect(agent, dir)}
+            >
+              {@render badge(agent, !!linked)}
+              <span class="copy">
+                <span class="name">{agent.label}</span>
+                <span class="folder">
+                  {agent.install ? 'Not installed' : profileLabel(agent, dir)}
+                </span>
+              </span>
+              {#if selected}
+                <span class="primary-tag"><Icon name="sparkle" size={15} /> Primary</span>
+              {:else}
+                <span class="card-state">
+                  <Icon name={issue ? 'lock' : linked ? 'check' : 'plus'} size={13} stroke={2.25} />
+                  {#if issue}{busy === key
+                      ? 'Fixing…'
+                      : issue.revision
+                        ? 'Fix permissions'
+                        : 'Check folder access'}{:else if adding}Installing…{:else if agent.install}{agent.installing
+                      ? 'Continue setup'
+                      : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
+                    in{:else if linked && !selected}
+                    <span class="connected-label">{readyLabel}</span><span class="primary-action">
+                      Make primary
+                    </span>
+                  {:else}
+                    {busy === key && !linked
+                      ? chatOnly
+                        ? 'Checking…'
+                        : 'Connecting…'
+                      : linked
+                        ? readyLabel
+                        : chatOnly
+                          ? 'Choose'
+                          : 'Connect'}
+                  {/if}
+                </span>
+              {/if}
+            </button>
+          {/each}
         </div>
-      {/if}
-      <SignInProgress {connection} />
-      {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
-      {#if chosen && oncontinue}
-        {#if !visible.some((p) => p.key === chosen.key)}
-          <p class="text-caption text-content-secondary">Uuli’s primary AI · {chosen.dir}</p>
-        {/if}
-        <Button size="lg" disabled={blocked} onclick={() => oncontinue?.(primaryKey)}>
-          Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
-        </Button>
-      {/if}
-    </footer>
-  {/if}
-</section>
+        <div class="actions">
+          {#if !loading && !loadFailed && (batch || queue.length > 0)}
+            <button
+              type="button"
+              class="connect-all pressable"
+              disabled={batch ? stopping : blocked}
+              title={batch
+                ? 'Finish the current profile and stop'
+                : `${chatOnly ? 'Check' : 'Connect'} signed-in profiles across all matching pages (${queue.length})`}
+              onclick={() => (batch ? (stopping = true) : connectAll())}
+            >
+              <Icon name="bolt" size={16} stroke={2.2} class="text-band-1" />
+              {batch
+                ? stopping
+                  ? 'Stopping…'
+                  : 'Stop'
+                : query
+                  ? chatOnly
+                    ? 'Check matches'
+                    : 'Connect matches'
+                  : chatOnly
+                    ? 'Check all'
+                    : 'Connect all'}
+              {#if !batch}
+                ({queue.length}){/if}
+            </button>
+          {/if}
+          {#if chosen && oncontinue}
+            {#if !visible.some((p) => p.key === chosen.key)}
+              <p class="text-caption text-content-secondary">Uuli’s primary AI · {chosen.dir}</p>
+            {/if}
+            <Button size="lg" disabled={blocked} onclick={() => oncontinue?.(primaryKey)}>
+              Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
+            </Button>
+          {/if}
 
-<div
-  class="mark"
-  bind:this={mark}
-  class:pinned={platform.os === 'linux'}
-  class:charging={!!busy && !zap}
-  class:firing={!!zap}
->
-  <UuliDraw playing={!enteredSetup || working} loop={working} class="main-mark" />
-  {#if busy}<UuliDraw playing={false} label="" class="charge-light" />{/if}
-</div>
+          {@render actions?.()}
+        </div>
+        <ProviderInstall
+          bind:provider
+          bind:busy={installing}
+          refresh={discover}
+          ready={installed}
+        />
+        <div bind:this={footer} class="notes flex flex-col items-center gap-2 text-center">
+          <div class="text-small text-content-secondary max-w-[35rem]" role="status">
+            {#if loading}
+              Looking for AI profiles on this {platform.words.computer}…
+            {:else if loadFailed}
+              Uuli couldn’t check for AI profiles. <button class="underline" onclick={discover}>
+                Try again
+              </button>
+            {:else if !profiles.length}
+              {#if platform.os === 'linux'}
+                No AI found. Install and sign in to Codex, Claude Code, Antigravity or Grok Build,
+                or start a local model.
+                <button class="underline" onclick={discover}>Check again</button>
+                <p class="mt-2">To use Uuli without AI, go back and choose Private.</p>
+              {:else}
+                No supported AI apps found. Go back to choose Private to use Uuli without AI.
+              {/if}
+            {:else if message}
+              {message}
+            {/if}
+          </div>
+          {#if !loading && !loadFailed && (needsFix || manual)}
+            <div id={id + '-permissions'} class="text-small text-content-secondary max-w-[35rem]">
+              {#if needsFix}
+                <p>
+                  <strong>Fix permissions</strong> removes group write access only on the selected folder.
+                  Your files and sign-in stay the same.
+                </p>
+              {/if}
+              {#if manual}
+                <p>
+                  For profiles marked “Check folder access”, choose a folder you own that others
+                  can’t change. <button
+                    type="button"
+                    class="underline"
+                    disabled={blocked}
+                    onclick={discover}
+                  >
+                    Check again
+                  </button>
+                </p>
+              {/if}
+            </div>
+          {/if}
+          <SignInProgress {connection} />
+          {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
+
+          {@render details?.()}
+        </div>
+      </div>
+    </div>
+  </section>
+{:else if !comparing}
+  <div class="docked"><UuliDraw playing={working} loop={working} /></div>
+{/if}
 
 <style>
   .welcome {
-    inline-size: min(100%, 58rem);
-    margin-inline: auto;
-    padding-block: 0.25rem;
-  }
-  /* The cards open around the elephant. The title appears once the mark has passed it. */
-  .welcome:not(.docked) .sky {
-    animation: welcome-in var(--motion-slow) ease-out both;
-  }
-  .welcome :is(header, nav, footer, .traces) {
-    animation: welcome-in var(--motion-base) var(--ease-out-soft) var(--motion-fast) both;
-  }
-  @keyframes welcome-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  header h1 {
-    font-size: clamp(1.65rem, 3vw, 2.2rem);
-    line-height: 1.04;
-    font-weight: 740;
-    letter-spacing: -0.05em;
-  }
-  .profile-nav {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    margin-inline: auto;
-    inline-size: fit-content;
-    max-inline-size: 100%;
-    justify-content: center;
-    margin-block-start: 0.5rem;
-  }
-  .welcome:has(.profile-nav) {
-    padding-block: 0.15rem;
-  }
-  .find {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    color: var(--color-content-secondary);
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-8);
-    padding: 0.35rem 0.55rem;
-  }
-  .find input {
-    font-size: var(--text-small);
-    inline-size: 11rem;
-  }
-  .range {
-    font-size: var(--text-caption);
-    color: var(--color-content-secondary);
-    font-variant-numeric: tabular-nums;
-  }
-  .sky {
-    position: relative;
-    isolation: isolate;
-    margin-block: 0.55rem 0.1rem;
-    background:
-      radial-gradient(
-        ellipse at 44% 50%,
-        color-mix(in srgb, var(--color-band-2) 6%, transparent),
-        transparent 50%
-      ),
-      radial-gradient(
-        ellipse at 59% 50%,
-        color-mix(in srgb, var(--color-band-4) 5%, transparent),
-        transparent 52%
-      );
-  }
-  .connect-all {
-    position: absolute;
-    z-index: 1;
-    inset-inline-start: 50%;
-    translate: -50% 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    white-space: nowrap;
-    padding-inline: 0.8rem;
-    min-block-size: 2rem;
-    border-radius: 999px;
-    background: var(--color-surface-card);
-    border: 1px solid var(--color-accent-line);
-    color: var(--color-content-primary);
-    box-shadow: var(--shadow-1);
-    font-size: var(--text-small);
-    font-weight: 600;
-  }
-  .connect-all:enabled:hover {
-    background: var(--color-surface-card-hover);
-    border-color: var(--color-accent);
-  }
-  .deck {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    transition: scale var(--motion-slow) var(--ease-out-soft);
-    scale: 1;
-    @starting-style {
-      scale: 0.94;
-    }
-  }
-  .deck .station {
-    pointer-events: auto;
-  }
-  .sky:where(.leaving, .arriving) {
-    overflow: clip;
-  }
-  .leaving .deck {
-    animation: orbit-out 270ms cubic-bezier(0.45, 0, 0.9, 0.55) both;
-  }
-  .arriving .deck {
-    animation: orbit-in 360ms var(--ease-out-soft) both;
-  }
-  .leaving .station {
-    animation: counter-out 270ms cubic-bezier(0.45, 0, 0.9, 0.55) both;
-  }
-  .arriving .station {
-    animation: counter-in 360ms var(--ease-out-soft) both;
-  }
-  .leaving :is(.guide, .current) {
-    animation: unwire 85ms ease-out both;
-  }
-  .arriving :is(.guide, .current) {
-    animation: unwire 120ms 190ms ease-in reverse both;
-  }
-  @keyframes orbit-out {
-    to {
-      transform: rotate(var(--turn)) scale(0.66);
-      opacity: 0;
-    }
-  }
-  @keyframes orbit-in {
-    from {
-      transform: rotate(calc(-1 * var(--turn))) scale(0.66);
-      opacity: 0;
-    }
-  }
-  @keyframes counter-out {
-    to {
-      rotate: calc(-1 * var(--turn));
-    }
-  }
-  @keyframes counter-in {
-    from {
-      rotate: var(--turn);
-    }
-  }
-  @keyframes unwire {
-    to {
-      opacity: 0;
-    }
-  }
-  .traces {
-    position: absolute;
-    inset: 0;
     inline-size: 100%;
     block-size: 100%;
-    overflow: visible;
-    pointer-events: none;
+    min-block-size: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(31rem, 54%);
+    grid-template-rows: minmax(0, 1fr);
   }
-  .star {
-    fill: var(--color-content-secondary);
-    opacity: 0.48;
+  .pane {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    min-inline-size: 0;
+    background: var(--color-surface-page);
+    border-inline-start: 1px solid var(--color-border-subtle);
+    padding: clamp(3.2rem, 7vh, 5rem) clamp(1.5rem, 5vw, 5.5rem) 2rem;
+    scroll-padding-block: 2rem;
   }
-  .guide {
-    stroke: var(--color-border-control);
-    stroke-dasharray: 1 5;
-    stroke-linecap: round;
-  }
-  .current {
-    filter: drop-shadow(0 0 3px var(--wire-color));
-  }
-  .current circle {
-    animation: glow-dot 2.4s ease-in-out var(--pulse) infinite;
-  }
-  .current.igniting circle {
-    animation: light-dot 170ms ease-out var(--arrival) both;
-  }
-  .slot,
-  .station {
-    position: absolute;
-    translate: -50% -50%;
-  }
-  .slot {
-    inset-inline-start: 50%;
-    inset-block-start: 50%;
-  }
-  .mark {
-    position: absolute;
-    z-index: 2;
-    inset-inline-start: 50%;
-    inset-block-start: 0;
-    translate: -50% 0;
-    inline-size: 180px;
-    pointer-events: none;
-    transform-origin: center top;
-    transition: transform var(--motion-slow) cubic-bezier(0.32, 0, 0.16, 1);
-  }
-  /* WebKitGTK otherwise moves the logo through Check all when a profile becomes
-     ready, and through the next heading when setup gets taller. */
-  .mark.pinned {
-    transition: none;
-  }
-  .welcome.docked {
-    position: relative;
-    z-index: 1;
-    pointer-events: none;
-    padding: 0;
+  .content {
+    inline-size: 100%;
+    max-inline-size: 33rem;
+    min-inline-size: 0;
+    margin: auto;
     flex-shrink: 0;
   }
-  .docked .sky {
-    margin: 0;
-    background: none;
+  h1 {
+    font: 720 clamp(1.8rem, 3.1vw, 2.35rem)/1.22 var(--font-display);
+    letter-spacing: -0.035em;
   }
-  .docked .slot {
-    position: relative;
-    inset: auto;
-    translate: none;
-    inline-size: clamp(4rem, 10vh, 6rem);
-    margin-inline: auto;
+  header p {
+    overflow-wrap: anywhere;
   }
-  .welcome.comparing {
-    margin-block-end: 0.6rem;
+  .profile-nav,
+  .find,
+  .actions,
+  .card-state,
+  .primary-tag,
+  .connect-all {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
   }
-  .comparing .slot {
-    inline-size: 0;
+  .profile-nav,
+  .actions {
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
   }
-  .welcome.comparing + .mark {
-    opacity: 0;
+  .profile-nav {
+    margin-block-start: 1rem;
   }
-  @media (max-height: 720px) and (min-width: 701px) {
-    .welcome.comparing {
-      margin-block-end: 0.25rem;
-    }
-    .comparing .slot {
-      inline-size: 4rem;
-    }
+  .range {
+    color: var(--color-content-secondary);
+    font-size: var(--text-caption);
   }
-  .mark :global(svg) {
+  .find {
+    background: var(--color-surface-window);
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-10);
+    padding: 0.5rem;
+    color: var(--color-content-secondary);
+    flex: 1;
+    min-inline-size: 9rem;
+  }
+  .find input {
     inline-size: 100%;
+    min-inline-size: 0;
+    font-size: var(--text-small);
   }
-  .mark :global(.charge-light) {
-    position: absolute;
-    inset: 0;
-    filter: brightness(1.9) saturate(0.65);
-    mask: linear-gradient(
-        105deg,
-        transparent 27%,
-        var(--color-content-primary) 49%,
-        transparent 70%
-      )
-      100% 0 / 300% 100%;
+  .deck {
+    margin-block: clamp(0.9rem, 3vh, 2rem) clamp(1.15rem, 4vh, 2.75rem);
   }
-  .charging :global(.main-mark) {
-    animation: gather 0.54s ease-in both;
-  }
-  .charging :global(.charge-light) {
-    animation: sweep 0.76s ease-in-out infinite;
-  }
-  .firing :global(.main-mark) {
-    animation: release 0.5s ease-out both;
-  }
-  .firing :global(.charge-light) {
-    opacity: 0;
+  .profile-nav + .deck {
+    margin-block-start: 0.5rem;
   }
   .station {
-    display: grid;
-    align-content: center;
-    gap: 0.25rem;
-    min-block-size: 5.6rem;
+    display: flex;
+    gap: 0.875rem;
+    inline-size: 100%;
     min-inline-size: 0;
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0.55rem 0.8rem;
+    align-items: center;
     text-align: start;
-    border-radius: var(--radius-16);
-    border: 1px solid var(--color-border-control);
-    background: linear-gradient(
-      135deg,
-      var(--color-surface-card-hover),
-      var(--color-surface-sunken)
-    );
-    color: var(--color-content-primary);
-    box-shadow: var(--shadow-1);
+    border-block-end: 1px solid var(--color-border-subtle);
+    padding-block: clamp(0.58rem, 1.9vh, 1.2rem);
     cursor: pointer;
-    transition:
-      border-color var(--motion-base),
-      background var(--motion-base),
-      scale var(--motion-fast);
   }
-  .welcome.compact {
-    padding-block: 0.25rem;
+  .station:disabled,
+  .connect-all:disabled {
+    cursor: default;
   }
-  .compact header h1 {
-    font-size: clamp(1.6rem, 3.4vw, 2.25rem);
+  .station:focus-visible {
+    outline-offset: 3px;
+    border-radius: var(--radius-10);
   }
-  .compact header p {
-    margin-inline: auto;
-    margin-block-start: 0.375rem;
-    max-inline-size: 42rem;
-  }
-  .compact .sky {
-    margin-block: 0.75rem 0.25rem;
-  }
-  .compact .station {
-    padding: 0.45rem 0.8rem;
+  .copy {
+    display: grid;
+    flex: 1;
+    min-inline-size: 0;
     gap: 0.2rem;
-    min-block-size: 5.5rem;
   }
-  .compact .folder {
-    display: block;
+  .folder,
+  .name {
+    overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .compact footer [role='status']:empty {
-    display: none;
-  }
-  .station:enabled:hover,
-  .station:focus-visible {
-    border-color: var(--color-accent);
-    scale: 1.025;
-  }
-  .station:enabled:active {
-    scale: 0.98;
-  }
-  .station.linked {
-    border-color: color-mix(in srgb, var(--color-accent) 54%, var(--color-surface-card));
-    background: linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--color-accent) 13%, var(--color-surface-card)),
-      var(--color-surface-sunken)
-    );
-  }
-  .station.selected {
-    border-color: var(--color-accent);
-  }
-  @media (max-height: 43rem) {
-    .station {
-      min-block-size: 4.85rem;
-      padding-block: 0.35rem;
-      gap: 0.12rem;
-    }
-    .sky {
-      margin-block: 0.35rem;
-    }
-  }
-  .identity,
-  .card-state {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
+  .folder {
+    color: var(--color-content-muted);
+    font: var(--text-caption)/1.5 var(--font-mono);
+    direction: ltr;
   }
   .name {
-    font-size: var(--text-heading);
-    font-weight: 650;
+    color: var(--color-content-primary);
+    font-size: var(--text-reading);
+    font-weight: 620;
   }
   .emblem {
     display: grid;
     place-items: center;
-    flex-shrink: 0;
-    inline-size: 1.65rem;
+    border-radius: var(--radius-12);
+    inline-size: var(--badge-size, 2.65rem);
     aspect-ratio: 1;
-    border-radius: var(--radius-10);
-    background: var(--color-surface-inset);
+    flex-shrink: 0;
     color: var(--color-content-secondary);
-    transition:
-      color var(--motion-base),
-      background var(--motion-base);
+  }
+  .station .emblem {
+    background: var(--color-surface-well);
   }
   .emblem img,
   .glyph {
-    inline-size: 70%;
+    inline-size: 62%;
     aspect-ratio: 1;
   }
   .glyph {
     background: currentColor;
     mask: var(--symbol) center / contain no-repeat;
   }
-  .linked .emblem {
-    background: var(--color-provider-codex);
-    color: var(--color-content-inverted);
+  .emblem.linked {
+    color: var(--color-content-primary);
   }
-  .linked .emblem:has(img) {
-    background: var(--color-surface-inset);
-  }
-  .linked.claude .emblem {
-    background: color-mix(
-      in srgb,
-      var(--color-provider-claude-mark) 15%,
-      var(--color-surface-window)
-    );
+  .emblem.claude.linked {
     color: var(--color-provider-claude-mark);
   }
-  .primary-path {
-    overflow-wrap: anywhere;
-    font-size: var(--text-caption);
-    font-weight: 500;
+  .station .emblem.claude.linked {
+    background: color-mix(
+      in srgb,
+      var(--color-provider-claude-mark) 12%,
+      var(--color-surface-window)
+    );
   }
-  .folder {
-    display: block;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    direction: ltr;
-    color: var(--color-content-secondary);
-    font: var(--text-caption)/1.35 var(--font-mono);
-  }
-  .card-state {
-    gap: 0.25rem;
-    color: var(--color-content-secondary);
-    font-size: var(--text-caption);
-    font-weight: 550;
-  }
-  .attention .card-state,
-  .linked .card-state {
+
+  .card-state,
+  .connect-all,
+  .primary-tag {
+    font-size: var(--text-small);
+    font-weight: 560;
     color: var(--color-accent-label);
+    padding: 0.45rem 0.78rem;
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-10);
+    flex-shrink: 0;
   }
   .primary-tag {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0.8rem;
-    translate: 0 -50%;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.22rem 0.65rem;
-    border-radius: var(--radius-16);
-    background: var(--color-accent);
-    color: var(--color-action-primary-label);
-    font: 760 var(--text-caption)/1.3 var(--font-sans);
-    white-space: nowrap;
+    border-color: transparent;
+    background: var(--color-accent-surface);
+    border-radius: 999px;
+    font-size: var(--text-caption);
+  }
+  .linked .card-state {
+    border-color: transparent;
+    color: var(--color-status-success-label);
+  }
+  .station:enabled:is(:hover, :focus-visible) .card-state,
+  .connect-all:enabled:hover {
+    background: var(--color-accent-surface);
+    border-color: var(--color-accent-line);
+    color: var(--color-accent-label);
   }
   .primary-action,
-  .station[aria-busy='true'] .card-state {
-    color: var(--color-accent);
-  }
-  .primary-action {
+  .station:enabled:is(:hover, :focus-visible) .connected-label {
     display: none;
   }
-  .station:is(:hover, :focus) .connected-label {
-    display: none;
-  }
-  .station:is(:hover, :focus) .primary-action {
+  .station:enabled:is(:hover, :focus-visible) .primary-action {
     display: inline;
   }
-  @media (hover: none) {
-    .connected-label {
-      display: none;
-    }
-    .primary-action {
-      display: inline;
-    }
+  .connect-all {
+    margin-inline-end: auto;
+    min-block-size: 2.65rem;
+    color: var(--color-content-primary);
+    padding-inline: 1rem;
+    cursor: pointer;
   }
-  @keyframes glow-dot {
-    0%,
-    42%,
-    100% {
-      opacity: 0.72;
-    }
-    65% {
-      opacity: 1;
-    }
+  .actions {
+    justify-content: flex-end;
   }
-  @keyframes light-dot {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+
+  .notes {
+    margin-block-start: 0.9rem;
   }
-  @keyframes gather {
-    from {
-      filter: brightness(1);
-    }
-    to {
-      filter: brightness(1.5) drop-shadow(0 0 8px var(--color-band-2))
-        drop-shadow(0 0 18px var(--color-band-3));
-    }
+  .notes [role='status']:empty {
+    display: none;
   }
-  @keyframes sweep {
-    from {
-      mask-position: 100% 0;
-    }
-    to {
-      mask-position: 0% 0;
-    }
+  .docked {
+    inline-size: clamp(4rem, 10vh, 6rem);
+    margin-inline: auto;
   }
-  @keyframes release {
-    from {
-      filter: brightness(1.6) drop-shadow(0 0 12px var(--color-band-1));
-    }
-    to {
-      filter: brightness(1);
-    }
+  .docked :global(svg) {
+    inline-size: 100%;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .mark :global(.charge-light) {
-      display: none;
-    }
-    .sky .deck,
-    .sky .station,
-    .sky :is(.guide, .current),
-    .current.igniting circle,
-    .current circle,
-    .mark :global(.main-mark) {
-      animation: none;
+  @media (max-height: 760px) {
+    .pane {
+      padding-block: 2.85rem 1rem;
     }
     .station {
-      transition: none;
+      padding-block: 0.54rem;
     }
-    .station:enabled:hover,
-    .station:enabled:active,
-    .station:focus-visible {
-      scale: 1;
+    .emblem {
+      inline-size: var(--badge-size, 2.25rem);
+    }
+    .deck {
+      margin-block: 0.7rem 1rem;
+    }
+    .notes {
+      margin-block-start: 0.6rem;
+    }
+  }
+  @media (max-width: 760px) {
+    .welcome {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: clamp(8rem, 27vh, 14rem) auto;
+      overflow: auto;
+    }
+    .pane {
+      overflow: visible;
+      padding: 1.25rem;
+      border-inline-start: none;
+      border-block-start: 1px solid var(--color-border-subtle);
+    }
+    .content {
+      margin-block-start: 0;
+    }
+    .station {
+      gap: 0.55rem;
+    }
+    .emblem {
+      inline-size: var(--badge-size, 2rem);
+    }
+    .card-state {
+      padding: 0.38rem 0.5rem;
+    }
+    .name {
+      font-size: var(--text-body);
+    }
+    .actions {
+      justify-content: center;
+    }
+    .connect-all {
+      margin-inline-end: 0;
     }
   }
 </style>
