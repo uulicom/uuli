@@ -1,7 +1,7 @@
 // Browser: what you read and look for on the web, from each browser's history
 // database and bookmarks. Each database is copied to a temp folder, queried
 // read-only, and the copy is deleted in a finally. Chromium browsers are read
-// on every system, Safari on the Mac and Firefox Places on Linux.
+// on every system, Safari on the Mac and Firefox Places on the Mac and Linux.
 //
 // Every amount is active minutes, never raw visits (2026-12-08): the distinct minutes in which
 // a site, page or hour had at least one visit. A chess game that loads 46 URLs in 3 minutes
@@ -54,7 +54,7 @@ interface BrowserDef {
   chromium?: string;
   /** Safari's History.db, relative to home. */
   safari?: string;
-  /** Firefox profile root in a Linux home. */
+  /** Gecko profile root, relative to home. */
   firefox?: string;
 }
 
@@ -112,7 +112,42 @@ const KNOWN: {
     label: 'Firefox',
     bundle: 'org.mozilla.firefox',
     engine: 'firefox',
-    at: { linux: '.mozilla/firefox' }
+    at: { darwin: 'Library/Application Support/Firefox/Profiles', linux: '.mozilla/firefox' }
+  },
+  {
+    id: 'zen',
+    label: 'Zen',
+    bundle: 'app.zen-browser.zen',
+    engine: 'firefox',
+    at: { darwin: 'Library/Application Support/zen/Profiles' }
+  },
+  {
+    id: 'vivaldi',
+    label: 'Vivaldi',
+    bundle: 'com.vivaldi.Vivaldi',
+    engine: 'chromium',
+    at: { darwin: 'Library/Application Support/Vivaldi' }
+  },
+  {
+    id: 'dia',
+    label: 'Dia',
+    bundle: 'company.thebrowser.dia',
+    engine: 'chromium',
+    at: { darwin: 'Library/Application Support/Dia/User Data' }
+  },
+  {
+    id: 'comet',
+    label: 'Comet',
+    bundle: 'ai.perplexity.comet',
+    engine: 'chromium',
+    at: { darwin: 'Library/Application Support/Comet' }
+  },
+  {
+    id: 'atlas',
+    label: 'Atlas',
+    bundle: 'com.openai.atlas',
+    engine: 'chromium',
+    at: { darwin: 'Library/Application Support/com.openai.atlas' }
   },
   // Arc on Windows installs as a store package whose folder name is not a known fixed path.
   {
@@ -160,16 +195,11 @@ const BROWSER_FAMILIES: readonly string[] = [
   'org.kde.falkon',
   'org.mozilla.nightly',
   'org.mozilla.firefoxdeveloperedition',
-  'com.vivaldi.Vivaldi',
   'com.operasoftware.Opera',
   'com.operasoftware.OperaGX',
-  'company.thebrowser.dia',
   'com.kagi.kagimacOS',
-  'app.zen-browser.zen',
   'com.duckduckgo.macos.browser',
-  'ai.perplexity.comet',
   'org.torproject.torbrowser',
-  'com.openai.atlas',
   'net.waterfox.waterfox',
   'io.gitlab.librewolf-community',
   'msedge.exe',
@@ -430,7 +460,18 @@ export interface PlatformDef {
   profiles?: boolean;
 }
 
+const WEB_AI = [
+  { id: 'chatgpt', label: 'ChatGPT', hosts: ['chatgpt.com', 'chat.openai.com'] },
+  { id: 'claude', label: 'Claude', hosts: ['claude.ai'] },
+  { id: 'gemini', label: 'Gemini', hosts: ['gemini.google.com'] },
+  { id: 'perplexity', label: 'Perplexity', hosts: ['perplexity.ai'] },
+  { id: 'grok', label: 'Grok', hosts: ['grok.com'] }
+];
+
+const AI_BY_ID = new Map(WEB_AI.map((p) => [p.id, p.label]));
+
 export const PLATFORMS: PlatformDef[] = [
+  ...WEB_AI,
   { id: 'instagram', label: 'Instagram', domains: ['instagram.com'], profiles: true },
   { id: 'facebook', label: 'Facebook', domains: ['facebook.com', 'fb.com'], profiles: true },
   { id: 'x', label: 'X', domains: ['x.com', 'twitter.com'], profiles: true },
@@ -594,7 +635,7 @@ function tidy(text: string): string {
 export type PageRead =
   | {
       kind: 'page';
-      /** Registrable domain: 'nytimes.com'. */
+      /** Registrable domain, or the exact host of a web AI service. */
       site: string;
       content: string;
       platform?: string;
@@ -686,13 +727,14 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'skip' };
   const host = normalizeHost(url.hostname);
   if (!host) return { kind: 'skip' };
-  const site = registrableDomain(host);
+  const service = WEB_AI.find((p) => p.hosts.includes(host));
+  const site = service ? host : registrableDomain(host);
 
   const term = searchTermOf(url);
-  if (term !== null || isSearchPage(url)) return { kind: 'search', term };
+  if (!service && (term !== null || isSearchPage(url))) return { kind: 'search', term };
   if (COMMS_HOSTS.has(host) || COMMS_DOMAINS.has(site)) return PRIVATE;
 
-  const platform = platformOf(host);
+  const platform = service ?? platformOf(host);
   const pid = platform?.id;
   const seg = url.pathname.split('/').filter(Boolean);
   const first = (seg[0] ?? '').toLowerCase();
@@ -902,7 +944,7 @@ const packagedProfiles: Record<string, string[]> = {
 };
 
 export async function chromiumRoots(home: string, base: string) {
-  if (os !== 'linux') return [join(home, base)];
+  if (os === 'win32') return [join(home, base)];
   const root = await realpath(home).catch(() => null);
   if (!root) return [];
   const paths = [];
@@ -922,7 +964,7 @@ export async function chromiumProfiles(userData: string): Promise<string[]> {
 }
 
 async function safeProfiles(candidates: string[]) {
-  if (os !== 'linux') return candidates;
+  if (os === 'win32') return candidates;
   const profiles: string[] = [];
   for (const profile of candidates) {
     const info = await Promise.all(
@@ -930,7 +972,8 @@ async function safeProfiles(candidates: string[]) {
         lstat(join(profile, name)).catch(() => null)
       )
     );
-    if (info.every((entry) => !entry || entry.isFile())) profiles.push(profile);
+    if (info.every((entry) => !entry || entry.isFile() || (os === 'darwin' && entry.isDirectory())))
+      profiles.push(profile);
   }
   return profiles;
 }
@@ -945,13 +988,16 @@ function profilesIn(r: ListResult, userData: string): string[] {
 
 /** Firefox profile databases only. No paths from profiles.ini or links out of the home. */
 export async function firefoxHistories(home: string, base = '.mozilla/firefox') {
-  const roots = [
-    base,
-    '.config/mozilla/firefox',
-    'snap/firefox/common/.mozilla/firefox',
-    '.var/app/org.mozilla.firefox/.mozilla/firefox',
-    '.var/app/org.mozilla.firefox/config/mozilla/firefox'
-  ];
+  const roots =
+    base === '.mozilla/firefox'
+      ? [
+          base,
+          '.config/mozilla/firefox',
+          'snap/firefox/common/.mozilla/firefox',
+          '.var/app/org.mozilla.firefox/.mozilla/firefox',
+          '.var/app/org.mozilla.firefox/config/mozilla/firefox'
+        ]
+      : [base];
   const found: string[] = [];
   const realHome = await realpath(home).catch(() => null);
   if (!realHome) return found;
@@ -1070,7 +1116,7 @@ export type HeldPage = 'profile' | 'private' | 'untitled';
 
 /** One history row as a chat's search_history may give it, or why it is held. */
 export type HistoryRow =
-  | { kind: 'page'; title: string; site: string; address: string | null }
+  | { kind: 'page'; title: string; site: string; address: string | null; service?: string }
   | { kind: 'search'; term: string | null }
   | { kind: 'held'; why: HeldPage };
 
@@ -1085,7 +1131,14 @@ export function historyRow(rawUrl: string, rawTitle: string): HistoryRow {
   if (read.kind === 'search') return { kind: 'search', term: read.term };
   if (read.kind === 'profile') return { kind: 'held', why: 'profile' };
   if (read.kind === 'skip') return { kind: 'held', why: read.why ?? 'untitled' };
-  return { kind: 'page', title: read.content, site: read.site, address: keptAddress(read, rawUrl) };
+  const service = read.platform && AI_BY_ID.get(read.platform);
+  return {
+    kind: 'page',
+    title: read.content,
+    site: read.site,
+    address: keptAddress(read, rawUrl),
+    ...(service ? { service } : {})
+  };
 }
 
 interface PageVisits {
@@ -1095,13 +1148,19 @@ interface PageVisits {
   times: number[];
 }
 
+// Different AI conversations often share a title. Keep a separate hit for each clean address.
+function pageKey(page: Pick<PageHit, 'platform' | 'content'>, address?: string | null) {
+  const title = page.content.toLowerCase();
+  return address && page.platform && AI_BY_ID.has(page.platform) ? title + '\n' + address : title;
+}
+
 function addPage(
   g: Gathered,
   read: PageHit,
   { dwell, last, times }: PageVisits,
   address?: string | null
 ): PageAgg {
-  const key = `${read.site}\n${read.content.toLowerCase()}`;
+  const key = `${read.site}\n${pageKey(read, address)}`;
   const p = g.pages.get(key) ?? {
     site: read.site,
     content: read.content,
@@ -1210,11 +1269,15 @@ async function gatherPages(
     const cols = line.split('\t');
     if (cols.length < 6) continue;
     const [id, url, title, rawMinutes, rawLast, rawDwell, rawTimes] = cols;
-    // A URL the browser recorded as a search: its title holds the query, so it is never a page.
-    if (keywordIds.has(id)) continue;
+    // Web AI sessions can also appear in the browser's keyword table.
+    const read = readPage(url, title);
+    if (
+      keywordIds.has(id) &&
+      !(read.kind === 'page' && read.platform && AI_BY_ID.has(read.platform))
+    )
+      continue;
     const minutes = Number(rawMinutes) || 0;
     const last = toMs(Number(rawLast));
-    const read = readPage(url, title);
     if (read.kind === 'search') {
       if (read.term) addSearch(g, read.term, minutes, last, visitTimes(rawTimes, toMs));
     } else if (read.kind === 'profile') {
@@ -1571,6 +1634,7 @@ export const browserScanner: Scanner = {
       if (minutes > 0) facts.dwellMinutes = minutes;
       const tokens = new Set<string>();
       if (name && /[a-z]/.test(name)) tokens.add(name);
+      if (p.platform && AI_BY_ID.has(p.platform)) tokens.add(p.platform);
       if (p.community) tokens.add(p.community.slice(2));
       // Folder words go in tokens so the guardrails see them too.
       if (p.folder) for (const t of tokensFromName(p.folder)) tokens.add(t);
@@ -1579,7 +1643,7 @@ export const browserScanner: Scanner = {
       items.push({
         source: 'browser',
         kind: 'page',
-        key: `${p.site}:${shortHash(p.content.toLowerCase())}`,
+        key: `${p.site}:${shortHash(pageKey(p, p.url))}`,
         label: shorten(p.content),
         text: p.bookmark
           ? `A page on ${p.site} you bookmarked${p.folder ? ` in the folder "${p.folder}"` : ''}${n ? `, ${visited}` : ''}.`

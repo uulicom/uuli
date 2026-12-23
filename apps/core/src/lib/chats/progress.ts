@@ -44,6 +44,8 @@ export interface Step {
   native?: { command?: string; paths?: string[]; output?: string; exit?: number };
   /** The AI actually asked for this answer, even if the user later changes providers. */
   provider?: AgentCli;
+  /** The requested model, when the provider was given one. */
+  model?: string;
   kind:
     | 'read'
     | 'memory'

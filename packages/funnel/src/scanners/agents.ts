@@ -1,4 +1,4 @@
-// Agents: Claude Code, Codex and Grok Build activity, from file names and modified times.
+// AI session activity, from file names and modified times.
 // The counts never open a session file; only the AI prompts switch lets
 // `prompts.ts` read what the user typed in them. Never a CLAUDE.md, MEMORY.md,
 // any "memory" folder or ~/.codex/memories.
@@ -18,6 +18,7 @@ import {
 import { GENERIC_PATH_WORDS, STOP_WORDS } from '../tokens.ts';
 import type { ScanContext, Scanner } from '../types.ts';
 import { AI_FOLDERS } from '../util/never-read.ts';
+import { LOCAL_APPS, localSessions } from './local-sessions.ts';
 import { readPrompts, readTurns, type TurnStats } from './prompts.ts';
 
 interface SessionFile {
@@ -102,24 +103,25 @@ function emptyHours(): Record<string, number> {
 export const agentsScanner: Scanner = {
   kind: 'agents',
   label: 'AI agents',
-  reads: `How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this ${machine} only.`,
+  reads: `Session counts from file dates for Claude Code, Codex, Grok Build, Cursor, Antigravity and ChatGPT Desktop. ChatGPT Desktop gives dates only. With AI prompts on, the first thing you typed in each session, read on this ${machine} only.`,
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const cutoff = ctx.now.getTime() - 30 * DAY_MS;
     const items: RawItem[] = [];
     // What the user typed: every turn with every message on, else each first prompt. Read first,
     // so each project below is built with its typed counts.
+    const local = await localSessions(ctx.home);
     let typed: RawItem[] = [];
     let byFolder: TurnStats['byFolder'] = {};
     if (ctx.deep.aiPrompts && ctx.deep.aiTurns) {
-      const read = await readTurns(ctx);
+      const read = await readTurns(ctx, local);
       typed = read.items;
       byFolder = read.stats.byFolder;
-    } else if (ctx.deep.aiPrompts) typed = (await readPrompts(ctx)).items;
+    } else if (ctx.deep.aiPrompts) typed = (await readPrompts(ctx, local)).items;
     else ctx.log('prompts skipped (AI prompts switch is off)');
     const hours = emptyHours();
     let hourTotal = 0;
     // A session's hour is when it started, not when it was last written.
-    const addHour = (f: SessionFile) => {
+    const addHour = (f: Pick<SessionFile, 'birth'>) => {
       hours[`h${String(new Date(f.birth).getHours()).padStart(2, '0')}`]++;
       hourTotal++;
     };
@@ -255,6 +257,24 @@ export const agentsScanner: Scanner = {
         weight: recent.length,
         facts: { sessions30d: recent.length },
         tokens: ['grok']
+      });
+    }
+
+    for (const [key, label] of Object.entries(LOCAL_APPS)) {
+      const recent = local.filter(
+        (f) => f.cli === key && f.mtime >= cutoff && f.mtime <= ctx.now.getTime()
+      );
+      if (!recent.length) continue;
+      recent.forEach(addHour);
+      items.push({
+        source: 'agents',
+        kind: 'agent',
+        key,
+        label,
+        text: `${fmt(recent.length)} ${label} sessions in the last 30 days.`,
+        weight: recent.length,
+        facts: { sessions30d: recent.length },
+        tokens: [label.toLowerCase()]
       });
     }
 

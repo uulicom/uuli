@@ -1460,7 +1460,7 @@ async function answerTurn(
       ...(!gate.fullText ? { limited: true } : {})
     };
   }
-  progress?.asking(agent.cli, ownTools);
+  progress?.asking(agent.cli, ownTools, target?.model ?? agent.model);
   progress?.shaped();
   const canSetUp =
     currentTarget()?.mode !== 'plan' &&

@@ -246,12 +246,7 @@ async function doRefresh(): Promise<WritingState['last']> {
             text: p.body,
             at: p.at ?? now.toISOString(),
             origin: String(p.facts?.cli ?? 'AI'),
-            app:
-              p.facts?.cli === 'grok'
-                ? 'Grok Build'
-                : p.facts?.cli === 'codex'
-                  ? 'Codex'
-                  : 'Claude Code',
+            app: String(p.facts?.app ?? 'AI'),
             conversation: String(p.facts?.project ?? ''),
             conversationName: String(p.facts?.project ?? '') || undefined,
             nativeId: p.key

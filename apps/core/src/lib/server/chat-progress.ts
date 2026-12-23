@@ -361,11 +361,15 @@ export class AnswerProgress {
   }
 
   /** Right before the AI is asked. */
-  asking(cli: AgentCli, tools: boolean): void {
+  asking(cli: AgentCli, tools: boolean, model?: string): void {
     this.safely(() => {
       this.provider = cli;
-      this.begin('ask', `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`).provider =
-        cli;
+      const step = this.begin(
+        'ask',
+        `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`
+      );
+      step.provider = cli;
+      if (model) step.model = model;
     });
   }
 

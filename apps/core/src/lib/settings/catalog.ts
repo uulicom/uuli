@@ -491,7 +491,7 @@ export const settings = [
     'first-prompt',
     'What you ask your AI',
     'Read the first message in each AI session.',
-    'claude codex grok prompts',
+    'claude codex grok cursor antigravity prompts',
     'prompts'
   ),
   entry(
@@ -499,7 +499,7 @@ export const settings = [
     'all-prompts',
     'Everything you type to your AI',
     'Include every message you type in AI sessions.',
-    'claude codex grok all prompts',
+    'claude codex grok cursor antigravity all prompts',
     'prompts'
   ),
   entry(
@@ -700,8 +700,9 @@ const linuxLabels: Record<string, Partial<Pick<Setting, 'title' | 'about' | 'ali
   },
   'source-agents': {
     about:
-      'Count local Claude Code, Codex and Grok Build sessions. Your day shows Claude Code projects.',
-    aliases: 'claude code codex grok build ai sessions project activity'
+      'Count local Claude Code, Codex and Grok Build sessions, plus Cursor, Antigravity and ChatGPT Desktop activity. ChatGPT Desktop gives dates only. Your day shows Claude Code projects.',
+    aliases:
+      'claude code codex grok build cursor antigravity chatgpt desktop ai sessions project activity'
   },
   'source-browser': {
     about: 'Read visits from supported browsers and Chromium bookmarks during setup.',

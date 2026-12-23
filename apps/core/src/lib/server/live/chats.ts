@@ -19,6 +19,8 @@ import { DAY_MS, dayOf } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { embed, similarity } from '@uuli/models';
 import { onScale } from '@uuli/models/scale';
+import { requestedModel } from '../diagnostic-ai.ts';
+import { AI_NAME } from '#lib/chats/progress.ts';
 import { withDrafts } from '#lib/draft-cards.ts';
 import { shownChats } from '../chat-privacy.ts';
 import { stillSaid } from '../chat/other-chats.ts';
@@ -61,6 +63,7 @@ interface Row {
   text: string;
   created_at: Date | string;
   noted: { id?: string }[] | null;
+  answer: Answer | null;
 }
 
 /** A line found, with its rank: the better of its words and its meaning. */
@@ -78,9 +81,25 @@ interface ChatHead {
   first: string | null;
   last: string | null;
   lastAt: number;
+  answeredBy: string[];
 }
 
-const ROW_COLUMNS = `m.id, m.chat_id, m.role, m.text, m.created_at, m.noted`;
+// Use the answer's own last successful ask, even after a model or profile change.
+type Answer = { provider?: string; model?: string };
+const ANSWER = `case when m.role = 'uuli' then coalesce(
+  jsonb_path_query_array(m.trail, '$.steps[*] ? (@.kind == "ask" && exists(@.provider) && (!exists(@.failed) || @.failed == false))') -> -1,
+  jsonb_build_object('provider', m.trail->'contextReport'->>'provider')
+) end`;
+const ROW_COLUMNS = `m.id, m.chat_id, m.role, m.text, m.created_at, m.noted, ${ANSWER} as answer`;
+
+function answeredBy(answer: Answer | null): string {
+  const provider = answer?.provider;
+  if (typeof provider !== 'string' || !Object.hasOwn(AI_NAME, provider)) return '';
+  const name = AI_NAME[provider as keyof typeof AI_NAME];
+  const model = requestedModel(answer?.model);
+  // A local model can be named by the user. Keep free text and file paths out of headings.
+  return model !== 'default' && model !== 'other' ? `${name} (${model})` : name;
+}
 
 // Keep line numbers, search and read_chat aligned with the visible conversation.
 const CONVERSATION = `not m.failed and m.trail->'handoff'->>'direction' is distinct from 'outgoing'
@@ -162,9 +181,11 @@ async function headsOf(ids: string[]): Promise<Map<string, ChatHead>> {
     lines: number;
     first_at: Date | string | null;
     last_at: Date | string | null;
+    answers: (Answer | null)[] | null;
   }>(
     `select c.id, c.title, c.created_at, c.title_private, count(m.id)::int as lines,
-       min(m.created_at) as first_at, max(m.created_at) as last_at
+       min(m.created_at) as first_at, max(m.created_at) as last_at,
+       jsonb_agg(distinct ${ANSWER}) filter (where m.role = 'uuli') as answers
      from chats c left join chat_messages m on m.chat_id = c.id and ${CONVERSATION}
      where c.id = any($1::text[]) group by c.id`,
     [ids]
@@ -183,7 +204,8 @@ async function headsOf(ids: string[]): Promise<Map<string, ChatHead>> {
           lines: c.lines,
           first: first ? dayOf(first) : null,
           last: last ? dayOf(last) : null,
-          lastAt: last?.getTime() ?? 0
+          lastAt: last?.getTime() ?? 0,
+          answeredBy: [...new Set((c.answers ?? []).map(answeredBy).filter(Boolean))].sort()
         }
       ];
     })
@@ -212,9 +234,10 @@ const cut = (text: string, max: number): string =>
 /** The chat's own line naming it: its id, lines and days, and that it is private. No stored word. */
 function headLine(c: ChatHead): LiveLine {
   const days = c.first && c.last ? (c.first === c.last ? c.first : `${c.first} to ${c.last}`) : '';
+  const by = c.answeredBy.length ? `. Answered by ${c.answeredBy.join(', ')}` : '';
   return {
     cite: `chat:${c.id}`,
-    text: `Chat ${c.id}: ${c.lines} ${c.lines === 1 ? 'line' : 'lines'}${days ? `, ${days}` : ''}${c.private ? `, marked private (shown as "${c.title}")` : ''}`,
+    text: `Chat ${c.id}: ${c.lines} ${c.lines === 1 ? 'line' : 'lines'}${days ? `, ${days}` : ''}${c.private ? `, marked private (shown as "${c.title}")` : ''}${by}`,
     label: 'An earlier chat'
   };
 }
@@ -241,8 +264,9 @@ function titleLine(c: ChatHead): LiveLine[] {
 function chatLine(row: Row, place: number, of: number, now: Date, max: number): LiveLine {
   const at = new Date(row.created_at);
   const mine = row.role === 'you';
+  const by = answeredBy(row.answer);
   const passage: PassagePart = {
-    head: `chat ${row.chat_id} · line ${place} of ${of} · ${whenSaid(at, now)}`,
+    head: `chat ${row.chat_id} · line ${place} of ${of} · ${whenSaid(at, now)}${by ? ` · Answered by ${by}` : ''}`,
     passage: cut(row.text, max),
     mine,
     ...(mine ? {} : { message: true, who: 'Uuli' })
@@ -443,7 +467,7 @@ export function registerChats(
     'search_chats' satisfies ChatTool,
     {
       title: 'Search their earlier chats',
-      description: `Finds what was said in the user's earlier chats with Uuli (never this one), by words and by meaning: what they told, chose, agreed, did or asked for there, and what you answered. Newest chats first, each with its id, title and days, and its best lines with who said each and when. days looks back only that far. Use read_chat with an id to read a chat whole. ${FENCED}`,
+      description: `Finds what was said in the user's earlier chats with Uuli (never this one), by words and by meaning: what they told, chose, agreed, did or asked for there, and what you answered. Newest chats first, each with its id, title, days, which AI answered when recorded, and its best lines with who said each and when. Use days to limit how far back to look. Use read_chat with an id to check individual answers if the AI changed. ${FENCED}`,
       inputSchema: {
         query: z.string().describe('What to find, in a few words'),
         days: z.number().int().min(1).max(EARLIER_CHATS.days).optional(),
@@ -461,7 +485,7 @@ export function registerChats(
     'read_chat' satisfies ChatTool,
     {
       title: 'Read one earlier chat',
-      description: `One of the user's earlier chats with Uuli, including its draft cards, in the order it was said, each line with who said it and when: by its id from search_chats. Up to ${EARLIER_CHATS.readChars.toLocaleString('en')} characters a call; when more follows, the answer says the from to read on with. ${FENCED}`,
+      description: `One of the user's earlier chats with Uuli, including its draft cards, in the order it was said, each line with who said it, when and which AI answered when recorded. Open it by its id from search_chats. Up to ${EARLIER_CHATS.readChars.toLocaleString('en')} characters a call; when more follows, the answer says the from to read on with. ${FENCED}`,
       inputSchema: {
         id: z.string().describe("The chat's id, from search_chats"),
         from: z.number().int().min(1).optional().describe('The line to start at; 1 when left out')

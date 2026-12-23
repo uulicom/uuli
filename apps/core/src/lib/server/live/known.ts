@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises';
 import { check, titlesOnlyAt } from './scope.ts';
 import { type AccessChoice, DAY_MS, dueStart } from '@uuli/contract';
 import { memory, type PassageRow } from '@uuli/memory';
-import { EXITS, isPassage, type Gate } from '../gate/index.ts';
+import { EXITS, FULL_TEXT_NOTICE, isPassage, type Gate } from '../gate/index.ts';
 import { filesOfDocs } from '../kept-search.ts';
 import type { PassagePart } from '../gate/types.ts';
 import { passagePart } from '../passages/part.ts';
@@ -17,6 +17,7 @@ import { sheetLines, type SheetLine } from '../recall/sheet-lines.ts';
 import { calendarSource } from '../sources/calendar.ts';
 import { lastWindowRead } from '../sources/read.ts';
 import { factSheet } from '../truth/sheet.ts';
+import { recallSettings } from './recall-settings.ts';
 import { said, type LiveLine, type LiveRead } from './lines.ts';
 
 /** The longest range one calendar read covers. */
@@ -225,7 +226,9 @@ export async function searchMemory(
     signal?: AbortSignal;
   } = {}
 ): Promise<LiveRead> {
+  if (!gate.fullText) return said(FULL_TEXT_NOTICE);
   const { items, notes, documents } = await searchContext(query, gate, now, opts);
+  notes.push(...recallSettings(await (await memory()).getSetting<AccessChoice>('access')));
   opts.signal?.throwIfAborted();
   const lines: LiveLine[] = items.map(({ n: _number, searchScore: _rank, ...e }) => ({
     ...e,
