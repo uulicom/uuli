@@ -2858,6 +2858,39 @@ test('an async Codex choice is shown once and steered to the running turn', asyn
   assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
 });
 
+test(
+  'Codex EOF after turn completion invalidates its unanswered async card',
+  { timeout: 5000 },
+  async (t) => {
+    const { askQuestions } = await import('../src/lib/server/ai/permits.ts');
+    const call = openPermitCall(
+      { ...scope, cancelQuestion: () => assert.fail('user did not cancel') },
+      [],
+      true
+    );
+    t.after(() => closePermitCall(call));
+    const w = wire();
+    const result = codexApp({
+      ...base,
+      ask: (questions, signal) => askQuestions(call, 'Codex', questions, signal)
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.ready();
+    w.send('item/completed', { ...ids, item: asyncItem });
+    w.done();
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    w.stdout.end();
+    assert.equal(await result, false);
+    assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, [['Two']]), false);
+    assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+  }
+);
+
 test('an async Codex card outlives the provider turn and continues on the original thread', async () => {
   await enable(false);
   useCliRunner(async (run) => {

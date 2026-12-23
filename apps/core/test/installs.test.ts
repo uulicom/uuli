@@ -17,8 +17,7 @@ const home = join(dir, 'home');
 const repo = join(home, 'Code', 'kestrel');
 
 const { memory } = await import('@uuli/memory');
-const { permitAsks, answerPermit, PERMIT_WAIT_MS } =
-  await import('../src/lib/server/ai/permits.ts');
+const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
 const { handleLocalMcp, TOOL_MS } = await import('../src/lib/server/live/server.ts');
 const { closeTurn, openTurn } = await import('../src/lib/server/live/turn.ts');
 const inst = await import('../src/lib/server/live/installs.ts');
@@ -205,7 +204,7 @@ describe('in-turn install approval', () => {
       assert.ok(paused, 'The idle clock is paused during the run');
       return simulate(argv);
     };
-    assert.ok(TOOL_MS.install_tool >= inst.INSTALL_MS + PERMIT_WAIT_MS + 30_000);
+    assert.ok(TOOL_MS.install_tool >= inst.INSTALL_MS + 360_000);
     const count = async () =>
       (
         await (
