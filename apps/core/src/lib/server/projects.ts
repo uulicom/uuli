@@ -4,8 +4,7 @@ import type { AccessChoice } from '@uuli/contract';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { join, basename, isAbsolute } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { run } from '@uuli/platform';
 import { z } from 'zod';
 import { projectSlug, type Project, type ProjectChat } from '../chats/projects.ts';
 import { readHome } from './homes.ts';
@@ -21,6 +20,8 @@ import {
 } from './folder-defaults.ts';
 import { activeChats } from './chats.ts';
 import { shownChats } from './chat-privacy.ts';
+import { logApproval } from './approval-history.ts';
+import { faster, type ChatChoice } from '../chats/models.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { saveProjectIcon, collectProjectIcon } from './workflows/identity.ts';
 import { approvedRepoConfig } from './repo-config.ts';
@@ -55,7 +56,14 @@ export const projectChange = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('link'), chat: ref, id: id.nullable() }),
   z.strictObject({ action: z.literal('folder'), folder: ref, id }),
-  z.strictObject({ action: z.literal('prepare'), chat: ref, id, proposal: ref, code: ref })
+  z.strictObject({
+    action: z.literal('prepare'),
+    chat: ref,
+    id,
+    proposal: ref,
+    code: ref,
+    switchToAsk: z.literal(true).optional()
+  })
 ]);
 export async function registeredProject(value: string) {
   const project = await (await memory()).getSetting<Project>(key(idOf(value)));
@@ -134,13 +142,14 @@ export async function createRoot(title: string, access: AccessChoice | null) {
     GIT_TERMINAL_PROMPT: '0',
     HOME: dir
   };
-  const git = (...args: string[]) =>
-    promisify(execFile)(process.platform === 'win32' ? 'git.exe' : '/usr/bin/git', args, {
-      cwd: dir,
-      env,
-      timeout: 15000,
-      windowsHide: true
-    });
+  const git = async (...args: string[]) => {
+    const options = { cwd: dir, env, timeoutMs: 15000 };
+    const result =
+      process.platform === 'win32'
+        ? await run('git.exe', args, options)
+        : await run('/usr/bin/git', args, options);
+    if (!result.ok) throw Error();
+  };
   try {
     await git('init', '--template=', '--initial-branch=main', '.');
     await git(
@@ -185,7 +194,7 @@ async function savePaths(paths: string[], access: AccessChoice | null, title?: s
   });
   return { id: items[0].id };
 }
-async function attach(tx: Tx, chat: string, p: Project | null) {
+async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
   const current = (
     await tx.query<{ context: string | null; folder_id: string | null }>(
       'select context,folder_id from chats where id=$1 and archived_at is null for update',
@@ -193,16 +202,20 @@ async function attach(tx: Tx, chat: string, p: Project | null) {
     )
   ).rows[0];
   if (!current || current.context?.startsWith('handoff:')) error(409, 'Choose the parent chat.');
-  const status = await tx.query(
-    `select 1 from settings where key=$1 or (key=$2 and value->>'mode' in ('auto','approve','edits'))
- union all select 1 from workflow_runs where parent_chat_id=$3 and status not in ('completed','failed','cancelled','stopped')`,
-    [treeKey(chat), chatChoiceKey(chat), chat]
+  if (Object.hasOwn(activeChats(), chat))
+    error(409, 'Wait for this chat to finish replying, then try again.');
+  if (sessionOf(chat)) error(409, 'Close the work session in this chat, then try again.');
+  const {
+    rows: [locks]
+  } = await tx.query<{ tree: boolean; workflow: boolean }>(
+    `select exists(select 1 from settings where key=$1 and value <> 'null'::jsonb) as tree,
+    exists(select 1 from workflow_runs where parent_chat_id=$2 and status not in ('completed','failed','cancelled','stopped')) as workflow`,
+    [treeKey(chat), chat]
   );
-  if (status.rows.length || sessionOf(chat) || Object.hasOwn(activeChats(), chat))
-    error(
-      409,
-      'Finish active work, close the work session and switch to Ask me before changing projects.'
-    );
+  if (locks.tree)
+    error(409, 'This chat has a worktree. Finish or remove it before linking another project.');
+  if (locks.workflow)
+    error(409, 'Open Runs and finish or stop the unfinished runs in this chat, then try again.');
   if (current.folder_id) {
     const { defaults } = await resolvedFolder(tx, current.folder_id);
     if (defaults.developer && defaults.project !== p?.path)
@@ -210,6 +223,30 @@ async function attach(tx: Tx, chat: string, p: Project | null) {
         409,
         'This folder has Developer Mode enabled. Use a separate chat outside it for a different project.'
       );
+  }
+  // A new workspace must never inherit approvals for the previous location.
+  // Only the handoff's explicit confirmation may narrow this chat's mode.
+  const choiceKey = chatChoiceKey(chat);
+  const choice = (
+    await tx.query<{ value: ChatChoice | null }>(
+      'select value from settings where key=$1 for update',
+      [choiceKey]
+    )
+  ).rows[0]?.value;
+  const resetMode = faster(choice?.mode);
+  if (resetMode) {
+    if (!switchToAsk) {
+      const problem = {
+        message:
+          'Switch this chat to Ask me before linking a project. This keeps existing approvals out of the new workspace.',
+        needsAskMode: true
+      };
+      error(409, problem);
+    }
+    await tx.query(
+      "update settings set value=jsonb_set(value - 'autoProject', '{mode}', to_jsonb('ask'::text)) where key=$1",
+      [choiceKey]
+    );
   }
   await tx.query('delete from settings where key=any($1::text[])', [
     [projectKey(chat), isolationKey(chat)]
@@ -221,6 +258,7 @@ async function attach(tx: Tx, chat: string, p: Project | null) {
       isolationKey(chat),
       JSON.stringify(p.code)
     ]);
+  return resetMode;
 }
 export async function changeProject(body: z.infer<typeof projectChange>) {
   const mem = await memory();
@@ -261,9 +299,11 @@ export async function changeProject(body: z.infer<typeof projectChange>) {
   } else {
     if (body.action === 'prepare') {
       const { prepareProject } = await import('./workflows/proposals.ts');
-      await prepareProject(body.proposal, body.code, body.chat, p!.path, (tx) =>
-        attach(tx, body.chat, p)
-      );
+      let switched = false;
+      await prepareProject(body.proposal, body.code, body.chat, p!.path, async (tx) => {
+        switched = await attach(tx, body.chat, p, body.switchToAsk);
+      });
+      if (switched) await logApproval(body.chat, 'chat-mode', 'revoked', 'chat');
     } else await mem.db.transaction((tx) => attach(tx, body.chat, p));
   }
   return { id: body.id };

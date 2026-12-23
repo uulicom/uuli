@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ownAxes } from './fake-embed.ts';
-import { matchesProject, projectSlug } from '../src/lib/chats/projects.ts';
+import { handoffName, matchesProject, projectSlug } from '../src/lib/chats/projects.ts';
 const root = useThrowawayHome('projects', { scan: true, closeMemory: true });
 const home = join(root, 'home');
 const { memory } = await import('@uuli/memory');
@@ -14,6 +14,15 @@ const { createChat } = await import('#lib/server/chats.ts');
 const { createFolder } = await import('#lib/server/chat-folders.ts');
 const { folderKey, projectKey, treeKey } = await import('#lib/server/folder-defaults.ts');
 const mem = await memory();
+test('project names describe the goal and fall back to a visible topic, not run labels', () => {
+  const label = 'WX-1 · Neon → Astra → Opus';
+  const topic = 'Can you build a multi-agent orchestration test?';
+  assert.equal(handoffName('Model comparison', topic), 'Model comparison');
+  assert.equal(handoffName(label, topic), 'Multi-agent orchestration test');
+  assert.equal(handoffName(undefined, topic), 'Multi-agent orchestration test');
+  assert.equal(handoffName(label, 'Private chat, 23 Dec'), 'Team project');
+  assert.equal(handoffName('Run 3', 'New chat'), 'Team project');
+});
 test('folder defaults, chat overrides and private titles use the same library', async () => {
   assert.equal(projectSlug('../Apple / Pear'), 'apple-pear');
   assert.ok(matchesProject('path one', 'One', '~/Path'));
@@ -132,21 +141,51 @@ test(
         mode: 'ask'
       }
     ] as const;
-    const result = await startChats(turn, [
-      { title: 'Orchard labels', brief: 'Make labels', chain: [...chain] }
-    ]);
+    const { chatChoiceKey, idOf } = await import('#lib/server/chat-models.ts');
+    const key = chatChoiceKey(parent);
+    const profile = idOf(agent);
+    const original = { profile, mode: 'auto', autoProject: '~/Different' };
+    await mem.setSetting(key, original);
+    const result = await startChats(
+      turn,
+      [{ title: 'WX-1 · Plan → Build', brief: 'Make labels', chain: [...chain] }],
+      'Orchard labels'
+    );
     const read = () => permitAsks().find((a) => a.chat === parent)!;
     const card = read();
     assert.ok(card?.chats?.needsProject, JSON.stringify(result));
+    assert.equal(card.chats.projectName, 'Orchard labels');
     removeHandoff(card.id);
     await restoreHandoffs();
     const restored = read();
     const { id } = await changeProject({ action: 'create', name: 'Orchard labels' });
     assert.ok(id);
-    const prepare = (code: string) =>
-      changeProject({ action: 'prepare', chat: parent, id, proposal: restored.id, code });
-    await assert.rejects(prepare(card.code), { status: 409 });
-    await prepare(restored.code);
+    const prepare = (code: string, switchToAsk?: true) =>
+      changeProject({
+        action: 'prepare',
+        chat: parent,
+        id,
+        proposal: restored.id,
+        code,
+        switchToAsk
+      });
+    await assert.rejects(prepare(card.code, true), { status: 409 });
+    await assert.rejects(prepare(restored.code), (e: unknown) => {
+      const err = e as { status: number; body: { needsAskMode?: boolean; message: string } };
+      return err.status === 409 && err.body.needsAskMode === true;
+    });
+    assert.deepEqual(await mem.getSetting(key), original);
+    assert.ok(read().chats?.needsProject);
+    assert.ok(!(await mem.getSetting(projectKey(parent))));
+    await mem.setSetting(treeKey(parent), { folder: 'locked' });
+    await assert.rejects(prepare(restored.code, true), (e: unknown) => {
+      const err = e as { status: number; body: { needsAskMode?: boolean; message: string } };
+      return err.status === 409 && /worktree/.test(err.body.message);
+    });
+    assert.deepEqual(await mem.getSetting(key), original);
+    await mem.db.query('delete from settings where key=$1', [treeKey(parent)]);
+    await prepare(restored.code, true);
+    assert.deepEqual(await mem.getSetting(key), { profile, mode: 'ask' });
     const ready = read();
     assert.equal(ready.chats?.needsProject, undefined);
     assert.equal(ready.chats?.project, '~/Uuli/Projects/orchard-labels');

@@ -2,8 +2,13 @@
   import ProjectPicker from '#lib/chats/ProjectPicker.svelte';
   import ProjectConfig from '#lib/chats/ProjectConfig.svelte';
   import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
-  import { library as projects, projectAction } from '#lib/chats/projects.svelte.ts';
-  import { projectPath, projectSlug } from '#lib/chats/projects.ts';
+  import {
+    library as projects,
+    projectAction,
+    ProjectModeConflict
+  } from '#lib/chats/projects.svelte.ts';
+  import { chats } from '#lib/chats/store.svelte.ts';
+  import { handoffName, projectPath, projectSlug } from '#lib/chats/projects.ts';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { Refused } from '#lib/api.ts';
@@ -131,30 +136,45 @@
     }
   }
   let choosing = $state(false);
-  let proposedName = $state(untrack(() => batch.tasks[0]?.title.trim().slice(0, 70) ?? ''));
-  let createdId = $state('');
-  async function prepare(id: string) {
-    await projectAction({
-      action: 'prepare',
-      chat: ask.chat,
-      proposal: ask.id,
-      code: ask.code,
-      id
-    });
-    choosing = false;
-  }
-  async function create() {
+  let proposedName = $state(
+    untrack(() => {
+      const parent = chats.list.find((c) => c.id === ask.chat);
+      return handoffName(batch.projectName, parent?.private ? undefined : parent?.title);
+    })
+  );
+  let selectedProject = $state('');
+  let needsAskMode = $state(false);
+  const chosen = $derived(projects.projects.find((p) => p.id === selectedProject));
+  async function prepare(existing?: string) {
     if (busy) return;
     busy = true;
-    problem = '';
+    if (existing) {
+      selectProject(existing);
+      choosing = false;
+    }
     try {
-      if (!createdId) createdId = await projectAction({ action: 'create', name: proposedName });
-      await prepare(createdId);
+      if (!selectedProject)
+        selectProject(await projectAction({ action: 'create', name: proposedName }));
+      await projectAction({
+        action: 'prepare',
+        chat: ask.chat,
+        proposal: ask.id,
+        code: ask.code,
+        id: selectedProject,
+        ...(needsAskMode && { switchToAsk: true })
+      });
+      problem = '';
     } catch (e) {
+      needsAskMode = e instanceof ProjectModeConflict;
       problem = e instanceof Error ? e.message : 'Could not prepare the handoff.';
     } finally {
       busy = false;
     }
+  }
+  function selectProject(id: string) {
+    selectedProject = id;
+    needsAskMode = false;
+    problem = '';
   }
 </script>
 
@@ -163,50 +183,95 @@
     {busy}
     icon="box"
     label="Team handoff"
-    title="Create a project for this chat?"
+    title={selectedProject ? 'Link this project to the chat?' : 'Create a project for this chat?'}
     meta="Give the team a place to work. Your chat stays here."
   >
     <div class="grid gap-3 text-small">
-      {#each batch.tasks as task}
-        <div class="flex flex-wrap items-center gap-2">
-          {#each task.chain ?? [] as step, i}
-            {@const agent = batch.specialists?.find((a) => a.id === step.agentId)}
-            {#if i}<span aria-hidden="true">→</span>{/if}
-            <span class="rounded-8 bg-accent-surface px-2 py-1 font-medium text-accent-label">
-              {agent?.label.split(' · ')[0] ?? step.role}
-            </span>
+      <details open={batch.tasks.length === 1}>
+        <summary class="cursor-pointer font-medium text-accent-label">
+          Review {batch.tasks.length} proposed {batch.tasks.length === 1 ? 'run' : 'runs'}
+        </summary>
+        <div class="mt-2 grid max-h-52 gap-2 overflow-auto">
+          {#each batch.tasks as task}
+            <div class="flex flex-wrap items-center gap-2">
+              {#each task.chain ?? [] as step, i}
+                {@const agent = batch.specialists?.find((a) => a.id === step.agentId)}
+                {#if i}<span aria-hidden="true">→</span>{/if}
+                <span class="rounded-8 bg-accent-surface px-2 py-1 font-medium text-accent-label">
+                  {agent?.label.split(' · ')[0] ?? step.role}
+                </span>
+              {/each}
+            </div>
+            <details>
+              <summary class="cursor-pointer text-accent-label">{task.title}</summary>
+              <p class="mt-2 whitespace-pre-wrap wrap-anywhere">{task.brief}</p>
+            </details>
           {/each}
         </div>
-        <details>
-          <summary class="cursor-pointer text-accent-label">{task.title}</summary>
-          <p class="mt-2 whitespace-pre-wrap wrap-anywhere">{task.brief}</p>
-        </details>
-      {/each}
+      </details>
       <div class="flex items-center gap-3">
-        <ProjectIcon name={proposedName || 'Project'} size={38} />
-        <div class="grid min-w-0 flex-1 gap-1">
-          <input
-            class="field h-8 px-2"
-            bind:value={proposedName}
-            aria-label="Project name"
-            maxlength="80"
-            disabled={busy || !!createdId}
+        {#if selectedProject}
+          <ProjectIcon
+            name={chosen?.name || proposedName}
+            icon={chosen?.icon || chosen?.repoIcon}
+            size={38}
           />
-          <p class="font-mono text-content-secondary wrap-anywhere">{projectPath(proposedName)}</p>
-        </div>
+          <div class="grid min-w-0 flex-1 gap-1">
+            <strong class="wrap-anywhere">{chosen?.name || proposedName}</strong>
+            <p class="font-mono text-content-secondary wrap-anywhere">
+              {chosen?.path ?? projectPath(proposedName)}
+            </p>
+          </div>
+        {:else}
+          <ProjectIcon name={proposedName || 'Project'} size={38} />
+          <div class="grid min-w-0 flex-1 gap-1">
+            <input
+              class="field h-8 px-2"
+              bind:value={proposedName}
+              aria-label="Project name"
+              maxlength="80"
+              disabled={busy}
+            />
+            <p class="font-mono text-content-secondary wrap-anywhere">
+              {projectPath(proposedName)}
+            </p>
+          </div>
+        {/if}
       </div>
-      <p class="text-content-secondary">
-        Uuli will create a local Git repository with an empty first commit. You’ll review the steps
-        before launching.
-      </p>
-      {#if problem}<p role="alert">{problem}</p>{/if}
-      <div class="flex flex-wrap items-center justify-end gap-2">
-        <Button variant="quiet" disabled={busy} onclick={() => (choosing = true)}>
-          Use existing project
+      {#if !selectedProject}
+        <p class="text-content-secondary">
+          Uuli will create a local Git repository with an empty first commit. You’ll review the
+          steps before launching.
+        </p>
+      {/if}
+      {#if problem}<p class="rounded-8 bg-surface-inset px-3 py-2 font-medium" role="alert">
+          {problem}
+        </p>{/if}
+      <div class="flex flex-wrap items-center justify-end gap-1">
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={busy}
+          class="me-auto"
+          onclick={() => (choosing = true)}
+        >
+          {selectedProject ? 'Change project' : 'Use existing project'}
         </Button>
-        <Button variant="quiet" disabled={busy} onclick={() => reply(false)}>Dismiss</Button>
-        <Button {busy} disabled={!projectSlug(proposedName)} onclick={create}>
-          {createdId ? 'Continue' : 'Create project'}
+        <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
+          Dismiss
+        </Button>
+        <Button
+          size="sm"
+          class={needsAskMode ? 'w-full mt-1' : ''}
+          {busy}
+          disabled={!selectedProject && !projectSlug(proposedName)}
+          onclick={() => prepare()}
+        >
+          {needsAskMode
+            ? 'Switch to Ask me and continue'
+            : selectedProject
+              ? 'Try again'
+              : 'Create project'}
         </Button>
       </div>
     </div>

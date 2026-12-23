@@ -657,6 +657,14 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
         description:
           'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. Use this directly instead of asking for advice. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal instead of a single worker. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
         inputSchema: {
+          projectName: z
+            .string()
+            .trim()
+            .max(64)
+            .optional()
+            .describe(
+              'Suggest a short, plain project name summarizing the shared goal across all tasks, e.g. Family holiday survey. Omit run numbers, worker names, models, secrets and paths.'
+            ),
           tasks: z
             .array(
               z.object({
@@ -686,14 +694,14 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
             .max(16)
         }
       },
-      ({ tasks }) =>
+      ({ tasks, projectName }) =>
         answer(turn, name, async () => {
           const proposed = turn.guest
             ? tasks.map((t) =>
                 t.agentId || t.provider || t.chain ? t : { ...t, agentId: turn.guest!.id }
               )
             : tasks;
-          return (await import('./start-chats.ts')).startChats(turn, proposed);
+          return (await import('./start-chats.ts')).startChats(turn, proposed, projectName);
         })
     );
 }

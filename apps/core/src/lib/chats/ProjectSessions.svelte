@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dateWords } from '@uuli/contract';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -12,7 +13,6 @@
   let busy = $state('');
   let problem = $state('');
   let selected = $state<ProjectSession>();
-  const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   $effect(() => {
     const target = path;
@@ -85,7 +85,7 @@
             <span class="min-w-0">
               <span class="font-medium">{session.provider}</span>
               <span class="ms-1 text-small text-content-secondary">
-                {formatter.format(session.updatedAt)}
+                {dateWords(new Date(session.updatedAt))}
               </span>
               <span class="mt-0.5 block font-mono text-caption text-content-muted wrap-anywhere">
                 {session.id}

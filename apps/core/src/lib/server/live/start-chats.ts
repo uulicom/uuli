@@ -280,7 +280,7 @@ export type Proposal = {
   shared?: import('../workflows/store.ts').Handoff['shared'];
 };
 
-export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
+export async function startChats(turn: LiveTurn, requested: RequestTask[], projectName?: string) {
   const parent = turn.chat;
   const line = turn.list?.line;
   if (!turn.canStartChats || !parent || !line || turn.closed || turn.signal.aborted)
@@ -399,7 +399,11 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
   if (tasks.some((t) => hasToken(t.brief)))
     return said('Omit sensitive or withheld details from the goal.');
   const batch: ChatBatch = {
-    ...(needsProject && { needsProject: true }),
+    ...(needsProject && {
+      needsProject: true,
+      projectName:
+        projectName && !hasToken(projectName) && !aimedAtAi(projectName) ? projectName : undefined
+    }),
     folder: where.folder,
     specialists: agents.flatMap((a) => {
       const profile = profiles.find((p) => p.id === a.target.profileId && p.cli === a.target.cli);

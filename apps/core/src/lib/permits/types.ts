@@ -39,6 +39,7 @@ export type WorkerSpec = {
 
 export interface ChatBatch {
   needsProject?: boolean;
+  projectName?: string;
   folder?: string;
   specialists?: {
     id: string;

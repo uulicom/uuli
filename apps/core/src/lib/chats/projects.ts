@@ -40,3 +40,23 @@ export function matchesProject(q: string, ...parts: string[]) {
     .split(/\s+/)
     .every((w) => haystack.includes(w));
 }
+
+// Older handoffs have no name. Use the visible parent topic, never a run title or brief.
+export function handoffName(suggestion?: string, topic?: string) {
+  for (const raw of [suggestion, topic]) {
+    if (!raw || /[\p{C}\/\\→]|->|^\s*(?:run|task|stage|[a-z]{1,6}-)\s*#?\d/iu.test(raw)) continue;
+    const name = raw
+      .trim()
+      .replace(/^(?:can|could|would) you (?:please )?(?:help me )?/i, '')
+      .replace(
+        /^(?:please )?(?:build|make|create|design|implement|write) (?:me )?(?:(?:an?|the) )?/i,
+        ''
+      )
+      .replace(/(?:[.!?,;…]|\s)+$/u, '')
+      .replace(/\s+/g, ' ');
+    if (!projectSlug(name) || /^(?:private chat|new chat|untitled)\b/i.test(name)) continue;
+    const short = name.length > 64 ? name.slice(0, 64).replace(/\s+\S*$/, '') : name;
+    return short.charAt(0).toUpperCase() + short.slice(1);
+  }
+  return 'Team project';
+}

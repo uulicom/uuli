@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { dateWords, dayOf } from '@uuli/contract';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -91,8 +93,7 @@
   );
   const folderNames = $derived([...new Set(inProject.map((c) => c.folder_id || '-'))]);
   const byId = $derived(new Map(library.projects.map((p) => [p.id, p])));
-  const when = (s: string) =>
-    new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const when = (s: string) => dateWords(dayOf(new Date(s)));
   async function act(change: () => Promise<unknown>, success = '') {
     if (busy) return;
     busy = true;
@@ -235,16 +236,17 @@
                 {t.path}
               </a>{/each}
             <div class="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Choose folder"
-                class="field h-9 min-w-0 flex-1 px-2"
+              <Dropdown
+                label="Choose folder"
+                class="min-w-0 flex-1"
                 bind:value={folder}
-              >
-                <option value="">Choose folder…</option>
-                {#each tree.filter((t) => !library.defaults[t.f.id]) as t}<option value={t.f.id}>
-                    {t.path}
-                  </option>{/each}
-              </select>
+                options={[
+                  { value: '', label: 'Choose folder…' },
+                  ...tree
+                    .filter((t) => !library.defaults[t.f.id])
+                    .map((t) => ({ value: t.f.id, label: t.path }))
+                ]}
+              />
               <Button
                 variant="secondary"
                 disabled={!folder || busy}
@@ -265,18 +267,28 @@
               Change the working project for one chat. It stays in its original folder.
             </p>
             <div class="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Choose chat"
-                class="field h-9 min-w-0 flex-1 px-2"
+              <Dropdown
+                label="Choose chat"
+                class="min-w-0 flex-1"
                 bind:value={chat}
-              >
-                <option value="">Choose chat…</option>
-                {#each chats.list.filter((c) => !c.archived_at && !c.context?.startsWith('handoff:') && !inProject.some((r) => r.id === c.id)) as c}<option
-                    value={c.id}
-                  >
-                    {c.title || 'New chat'} · {paths.get(c.folder_id ?? '') ?? 'Outside folders'}
-                  </option>{/each}
-              </select>
+                options={[
+                  { value: '', label: 'Choose chat…' },
+                  ...chats.list
+                    .filter(
+                      (c) =>
+                        !c.archived_at &&
+                        !c.context?.startsWith('handoff:') &&
+                        !inProject.some((r) => r.id === c.id)
+                    )
+                    .map((c) => ({
+                      value: c.id,
+                      label:
+                        (c.title || 'New chat') +
+                        ' · ' +
+                        (paths.get(c.folder_id ?? '') ?? 'Outside folders')
+                    }))
+                ]}
+              />
               <Button
                 variant="secondary"
                 disabled={!chat || busy}
@@ -306,15 +318,15 @@
             /><kbd class="rounded-6 bg-surface-inset px-1.5 text-small">/</kbd>
           </label>
           {#if current && folderNames.length > 1}
-            <select
-              class="field h-10 max-w-48 px-2"
-              aria-label="Filter by folder"
+            <Dropdown
+              label="Filter by folder"
+              class="max-w-48"
               bind:value={filter}
-            >
-              <option value="">All folders</option>{#each folderNames as f}<option value={f}>
-                  {paths.get(f) ?? 'Outside folders'}
-                </option>{/each}
-            </select>
+              options={[
+                { value: '', label: 'All folders' },
+                ...folderNames.map((f) => ({ value: f, label: paths.get(f) ?? 'Outside folders' }))
+              ]}
+            />
           {/if}
         </div>
         {#if !current}
