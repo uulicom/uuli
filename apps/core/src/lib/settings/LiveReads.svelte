@@ -44,7 +44,7 @@
 
   const windows = $derived(platform.os === 'win32');
   const computerReads =
-    "For one question, Uuli can open files in your home folder and folders you pick, read a repo's history and search chat alerts you allowed. It can read a public web page you ask about without signing in.";
+    "For one question, Uuli can open files in your home folder and folders you pick, read a repo's history, open your past sessions in other AI apps and search chat alerts you allowed. It can read a public web page you ask about without signing in.";
   const MORE = $derived(
     windows
       ? 'Uuli skips hidden settings, AppData, keys, passwords and its own data. It keeps the text of a web page you ask it to read and lists the address in What left this computer.'
@@ -93,8 +93,9 @@
         {:else}
           A chat can open files and folders in your home folder and the folders you picked, and read
           your calendar and messages, and your mail with Read my mail on, for the question you
-          asked. A web page you ask about is read from its own site. Off, a chat answers only from
-          what Uuli already keeps.
+          asked. It can also open your past sessions in other AI apps, such as Claude Code and
+          Codex, with their replies, commands and output. A web page you ask about is read from its
+          own site. Off, a chat answers only from what Uuli already keeps.
         {/if}
       </div>
     </div>

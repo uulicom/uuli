@@ -36,6 +36,20 @@ export { extractText, imageText, readableImage, readableKind } from './scanners/
 export { readScan, scanHelper, SCAN_MS, SCAN_PAGES } from './scanners/scan-text.ts';
 export { gitEnv } from './util/git-commits.ts';
 export {
+  findIn,
+  folderOf,
+  listTranscripts,
+  placeOf,
+  placeText,
+  readBackward,
+  readForward,
+  SESSION_APPS,
+  type Entry,
+  type SessionApp,
+  type SessionProfile,
+  type Transcript
+} from './sessions/transcripts.ts';
+export {
   tokensFromName,
   tokensFromPath,
   registrableDomain,

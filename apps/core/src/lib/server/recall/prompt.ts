@@ -85,7 +85,9 @@ const SECTION_OF = {
   install: 'opened',
   rule: 'opened',
   // A line of an earlier chat, found or read whole (`live/chats.ts`).
-  chat: 'opened'
+  chat: 'opened',
+  // Part of one of the user's own AI sessions (`live/ai-sessions.ts`).
+  session: 'opened'
 } as const satisfies Record<string, Section>;
 export type CitePrefix = keyof typeof SECTION_OF;
 /** A cite as a line carries it: a prefix alone, or the prefix and the id it rests on. */

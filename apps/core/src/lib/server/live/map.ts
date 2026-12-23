@@ -134,6 +134,11 @@ export async function storedMap(o: {
     ...(chats?.n
       ? [`Earlier chats with Uuli: ${span(chats.n, chats.a, chats.b)} (search_chats, read_chat)`]
       : []),
+    ...(o.reach.files
+      ? [
+          'Their past sessions in Claude Code, Codex and other AI apps, whole (search_ai_sessions, list_ai_sessions, read_ai_session)'
+        ]
+      : []),
     ...(o.reach.calendar && !kept.some((l) => l.startsWith(KIND_NAMES['calendar/event']))
       ? ['Calendar: on (read_calendar, any dates)']
       : []),

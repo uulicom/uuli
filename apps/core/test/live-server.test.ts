@@ -495,11 +495,14 @@ describe('the local endpoint', () => {
     const names = body.result.tools.map((t) => t.name).sort();
     closeTurn(turn);
     assert.deepEqual(names, [
+      'list_ai_sessions',
       'list_folder',
+      'read_ai_session',
       'read_file',
       'read_page',
       'read_text',
       'repo_history',
+      'search_ai_sessions',
       'search_files',
       'search_memory'
     ]);

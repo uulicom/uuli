@@ -52,12 +52,14 @@
   >
     <p class="text-small min-w-0 flex-1">
       {#if platform.os === 'win32'}
-        On future questions, Uuli can open files and folders, read repository history or check saved
-        chat alerts when you ask. You can change this in Settings under Actions & permissions.
+        On future questions, Uuli can open files and folders, read repository history, open past
+        sessions in your other AI apps or check saved chat alerts when you ask. You can change this
+        in Settings under Actions & permissions.
       {:else}
         This lets Uuli open files when you ask: a file, a folder, a repo's history, your calendar,
-        messages and mail, on this {w.computer}, for that one question. Never keys or passwords, and
-        nothing it opens is kept.
+        messages and mail, or a past session in another AI app, on this {w.computer}, for that one
+        question. It never opens key or password files. A session can show a key you or a command
+        printed there. Nothing it opens is kept.
       {/if}
     </p>
     <div class="action-footer">

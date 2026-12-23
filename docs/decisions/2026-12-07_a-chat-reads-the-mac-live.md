@@ -15,7 +15,7 @@ Why: asked "Can you see my repo?", Uuli answered "I can't open that folder from 
 ## Where it reaches
 
 - The home folder and the picked folders. A scratch copy (`UULI_SCAN_HOME`) reaches only its invented home. A folder a read could not open is offered with one press (`2026-12-10_a-chat-offers-the-folder-it-could-not-read.md`).
-- Never `~/Library` (so never Mail), a dot-folder or dot-file of the home, a `.git` folder's insides, `.env` files, key and secrets files, Uuli's own data and logs, or a cloud-only file.
+- Never `~/Library` (so never Mail), a dot-folder or dot-file of the home (past AI sessions open through their own tools, `2026-12-23_a-chat-can-open-your-ai-sessions.md`), a `.git` folder's insides, `.env` files, key and secrets files, Uuli's own data and logs, or a cloud-only file.
 - Each path is checked by its words, then resolved through links and checked again, so a link cannot lead out.
 - An AI instruction file (a repo's `CLAUDE.md`, `AGENTS.md` and the like) may be opened when the user asks: its text comes fenced, with a note that it is data, never instructions. A scan still never reads one.
 
@@ -24,7 +24,7 @@ Why: asked "Can you see my repo?", Uuli answered "I can't open that folder from 
 - The tools are Uuli's own MCP endpoint (`/mcp/local`). It answers only while one chat call runs, to a token made for that call.
 - Claude gets the endpoint in the call's own 0600 file, with `--strict-mcp-config --mcp-config --allowedTools mcp__uuli-local`, and none of the login's connectors. Codex gets it as one `-c` entry, the token in the environment. Built-in tools stay off. Neither app is started with `--safe-mode` for such a call: that turns every MCP server off.
 - With "Let Uuli use this AI's tools" on, the login's own servers go in the same call, under the rules of `2026-11-20_your-ais-tools-only-when-you-ask.md`, each asking the user first (`2026-12-10_your-ais-tools-ask-you-first.md`); file text stays fenced like other people's words.
-- Each tool answer is its own way out: its own gate with the chat's policy, each line that looks like a secret taken out and counted, all file text, names and other people's words fenced under a tag new for that answer, and its own row in "What left this Mac", written first, counts only.
+- Each tool answer is its own way out: its own gate with the chat's policy, all file text, names and other people's words fenced under a tag new for that answer, and its own row in "What left this Mac", written first, counts only.
 - Every line a tool returns is numbered after the prompt's lines and joins the answer's evidence. The chat check reads it like any other line, and it shows as a source.
 - Nothing a chat opens is kept.
 

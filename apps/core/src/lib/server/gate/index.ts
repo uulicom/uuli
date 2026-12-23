@@ -210,6 +210,11 @@ export const EXITS = {
   'live:search_chats': ASKED,
   'live:read_attachment': ASKED,
   'live:read_chat': ASKED,
+  // Their own AI sessions: transcript text fenced as a file's is, code and commands included
+  // (docs/decisions/2026-12-23_a-chat-can-open-your-ai-sessions.md).
+  'live:list_ai_sessions': ASKED,
+  'live:search_ai_sessions': ASKED,
+  'live:read_ai_session': ASKED,
   // A piece for the user to send is checked inside its call; the voice for one reader, the user's
   // own lines judged as they leave (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
   'live:draft': ASKED,
