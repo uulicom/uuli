@@ -147,9 +147,11 @@ export function modelStore(
         // Only a complete archive matching the signed digest reaches the system extractor.
         await new Promise<void>((resolve, reject) => {
           execFile(
-            '/usr/bin/tar',
+            process.platform === 'win32'
+              ? join(process.env.SystemRoot!, 'System32', 'tar.exe')
+              : '/usr/bin/tar',
             ['-xzf', part, '-C', staging],
-            { env: {}, timeout: 120000 },
+            { env: {}, timeout: 120000, windowsHide: true },
             (err) => (err ? reject(err) : resolve())
           );
         });
@@ -173,7 +175,7 @@ export function modelStore(
     for (const folder of folders) {
       const link = join(view, folder);
       await mkdir(dirname(link), { recursive: true });
-      await symlink(join(root, folder), link);
+      await symlink(join(root, folder), link, process.platform === 'win32' ? 'junction' : 'dir');
     }
     ready.add(key);
     progress.set(key, pack.bytes);

@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  symlinkSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { check, classify, digest, operate } from '../scripts/dev-all/state.mjs';
+import { check, classify, digest, operate, prepareSearch } from '../scripts/dev-all/state.mjs';
 import { repeatable } from '../scripts/dev-all/guest.mjs';
 import { eligible, restore, sources } from '../scripts/dev-all/snapshot.mjs';
 
@@ -140,4 +148,26 @@ test('retry transport errors once and leave acknowledged jobs alone', async () =
     /Build failed/
   );
   assert.equal(attempts, 4);
+});
+
+test('guest staging publishes both search models together and retries safely', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'uuli-search-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'packages/models');
+  mkdirSync(root, { recursive: true });
+  const cache = join(dir, 'cache');
+  const fake = (fail: boolean) => (folder: string, view: string) => ({
+    async ensure(key: string) {
+      assert.equal(folder, cache);
+      if (fail && key === 'english') throw Error('invalid pack');
+      writeFileSync(join(view, key), 'verified');
+    }
+  });
+  await assert.rejects(prepareSearch(dir, cache, fake(true)), /invalid pack/);
+  assert.deepEqual(readdirSync(root), []);
+  await prepareSearch(dir, cache, fake(false));
+  await prepareSearch(dir, cache, fake(false));
+  await assert.rejects(prepareSearch(dir, cache, fake(true)), /invalid pack/);
+  assert.deepEqual(readdirSync(root), ['assets']);
+  assert.deepEqual(readdirSync(join(root, 'assets')).sort(), ['english', 'search']);
 });
