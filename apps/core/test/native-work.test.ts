@@ -117,7 +117,8 @@ for (const cli of ['codex', 'claude', 'grok'] as const)
         approval.fields.find((f) => f.name === 'Command')?.value,
         'npm run build\nnpm test\t-- --help'
       );
-      assert.ok(approval.until > Date.now() + 40 * 60_000);
+      assert.ok(approval.created <= Date.now());
+      assert.equal('until' in approval, false);
       assert.equal(approval.local.repeat, undefined);
       assert.ok(!answerPermit(approval.id, approval.code, true, undefined, undefined, 'prefix'));
       assert.ok(answerPermit(approval.id, approval.code, true));
