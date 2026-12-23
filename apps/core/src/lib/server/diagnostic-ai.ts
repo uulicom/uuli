@@ -302,7 +302,9 @@ export const aiEvents = {
     ]),
     outcome: z.enum(['completed', 'failed'])
   }),
-  'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
+  'chat.handoff': z.strictObject({
+    outcome: z.enum(['waiting', 'declined', 'failed', 'partial', 'started'])
+  }),
   'chat.developer': z.strictObject({
     provider,
     reason: z.enum([

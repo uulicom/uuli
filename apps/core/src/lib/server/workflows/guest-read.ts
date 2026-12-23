@@ -294,10 +294,12 @@ export async function guestReceipts(db: Tx, chat: string): Promise<string> {
 
 export async function guestStatus(db: Tx, chat: string): Promise<LiveRead> {
   const runs = await recentRuns(db, chat, true);
-  if (!runs.length) return said('No recent runs are available for this chat.');
+  const { proposalNotes } = await import('./proposals.ts');
+  const notes = await proposalNotes(db, chat);
+  if (!runs.length && !notes.length) return said('No recent runs are available for this chat.');
   return {
     heading: 'Workflow progress',
-    notes: [],
+    notes,
     lines: runs.map((passage) => ({
       cite: 'change:chats',
       text: '',

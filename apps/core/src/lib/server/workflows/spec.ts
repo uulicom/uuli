@@ -1,0 +1,107 @@
+import type { AgentDefinition, SpecialistTarget } from '@uuli/contract';
+import type { ChatProfile } from '../../chats/models.ts';
+import { faster, reasoningOf, supportsAuto } from '../../chats/models.ts';
+import { AI_NAME } from '../../chats/progress.ts';
+import type { WorkerSpec } from '../../permits/types.ts';
+import { validChoice } from '../chat-models.ts';
+import type { Proposed } from './chain-schema.ts';
+
+// Only public model choices belong on worker cards. Never expose the profile ID.
+export function workerSpec(
+  id: string | null | undefined,
+  target?: SpecialistTarget
+): WorkerSpec | undefined {
+  if ((id && !id.startsWith('inline-')) || !target?.cli) return;
+  return {
+    provider: target.cli,
+    model: target.model || undefined,
+    reasoning: target.effort || undefined,
+    mode: target.mode ?? 'ask'
+  };
+}
+
+export function addProfile(agents: AgentDefinition[], target: SpecialistTarget) {
+  const id = 'inline-' + agents.length;
+  agents.push({
+    id,
+    name: AI_NAME[target.cli],
+    slug: 'inline',
+    role: 'custom',
+    icon: 'layers',
+    summary: '',
+    instructions: '',
+    scope: 'global',
+    createdAt: '',
+    updatedAt: '',
+    target
+  });
+  return id;
+}
+
+export type RequestedWorker = Pick<
+  Proposed,
+  'agentId' | 'provider' | 'model' | 'reasoning' | 'mode'
+>;
+
+export function resolveWorker(
+  requested: RequestedWorker,
+  profiles: ChatProfile[],
+  agents: AgentDefinition[],
+  developer: boolean
+): { agentId?: string; problem?: string } {
+  const { agentId, provider, model, reasoning, mode } = requested;
+  if (!provider) {
+    if (model || reasoning || mode)
+      return { problem: 'Specify a provider to choose a model, reasoning level or mode.' };
+    if (agentId && (agentId.startsWith('inline-') || !agents.some((a) => a.id === agentId)))
+      return {
+        problem: 'Choose a saved agent available in this folder or specify a connected provider.'
+      };
+    return { agentId };
+  }
+  if (agentId) return { problem: 'Choose either an agentId or a provider for each worker.' };
+  const name = AI_NAME[provider];
+  const connected = profiles.filter((p) => p.cli === provider && !p.signInId && !p.limited);
+  if (!connected.length)
+    return {
+      problem: `Connect ${name} in Settings > Your AI and allow full text before proposing this handoff.`
+    };
+  const local = !supportsAuto(provider);
+  if (local && mode && mode !== 'ask')
+    return { problem: `${name} uses its default mode. Omit mode for this worker.` };
+  if (faster(mode) && !developer)
+    return {
+      problem:
+        'This mode needs Developer Mode for the project. Choose Ask or Plan, or enable Developer Mode in folder settings.'
+    };
+  for (const profile of connected) {
+    if (local && !profile.models.length) continue;
+    const choice = validChoice(profile, {
+      model: model ?? profile.saved.model,
+      effort: reasoning ?? (model ? '' : profile.saved.effort)
+    });
+    if (!choice || choice.effort === 'persistent') continue;
+    const target: SpecialistTarget = {
+      cli: provider,
+      profileId: profile.id,
+      model: choice.model || profile.inherited.model,
+      effort: reasoningOf(profile, choice),
+      mode: mode ?? 'ask'
+    };
+    if (!validChoice(profile, { model: target.model, effort: target.effort })) continue;
+    const match = agents.find(
+      (a) =>
+        a.id.startsWith('inline-') &&
+        a.target.profileId === target.profileId &&
+        a.target.model === target.model &&
+        a.target.effort === target.effort &&
+        a.target.mode === target.mode
+    );
+    return { agentId: match?.id ?? addProfile(agents, target) };
+  }
+  if (local && !connected.some((p) => p.models.length))
+    return { problem: `Start ${name} and load a model before proposing this handoff.` };
+  return {
+    problem: `Choose an available ${name} model and reasoning level from the chat model picker.`
+  };
+}

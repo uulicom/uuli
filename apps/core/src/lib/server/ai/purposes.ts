@@ -270,7 +270,7 @@ export const LIVE_TOOLS = {
   propose_stage_complete: { label: 'Your chat proposed a stage result', does: 'offer' },
   reply_to_worker: { label: 'Your chat suggested worker guidance', does: 'offer' },
   escalate_to_user: { label: 'Your chat asked for your decision', does: 'offer' },
-  start_chats: { label: 'Your chat requested separate chats', does: 'change' },
+  start_chats: { label: 'Your chat requested separate chats', does: 'offer' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },
   ask_question: { label: 'Your chat asked for a decision', does: 'keep' },
   show_image: { label: 'Your chat displayed a local image', does: 'keep' },

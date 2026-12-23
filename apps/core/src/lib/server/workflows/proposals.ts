@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto';
+import { memory, type Tx } from '@uuli/memory';
+import { handoffCard, showHandoff, removeHandoff } from '../ai/permits.ts';
+import { permitAudit } from '../approval-history.ts';
+import { record } from '../diagnostics.ts';
+import type { Proposal } from '../live/start-chats.ts';
+import { reviewSelection } from './chain-schema.ts';
+
+export const waiting =
+  'Handoff proposal saved and waiting for the user to click Launch. Stop here and wait. Do not claim runs started or completed, or extrapolate results.';
+
+export async function saveProposal(source: string, proposal: Proposal) {
+  const id = 'handoff-' + randomUUID();
+  await (
+    await memory()
+  ).db.query(
+    "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3)",
+    [id, source, JSON.stringify(proposal)]
+  );
+  showHandoff(id, proposal.parent, proposal.batch);
+  record('chat.handoff', { outcome: 'waiting' });
+  return id;
+}
+
+// Boot never replays a turn or starts work. The stream restores only a review card.
+export async function restoreHandoffs() {
+  const { db } = await memory();
+  const { rows } = await db.query<{ id: string; chat: string; batch: Proposal['batch'] }>(
+    `select p.id, m.chat_id as chat, p.proposal->'batch' as batch
+    from workflow_proposals p join chat_messages m on m.id=p.source
+    join chats c on c.id=m.chat_id where p.status='waiting' and c.archived_at is null order by p.created_at`
+  );
+  for (const row of rows) showHandoff(row.id, row.chat, row.batch);
+}
+
+export async function proposalNotes(db: Tx, parent: string) {
+  const { rows } = await db.query<{ status: string }>(
+    `select p.status from workflow_proposals p
+    join chat_messages m on m.id=p.source where m.chat_id=$1 and p.status in ('waiting','declined','failed','launching')
+    order by p.created_at desc limit 10`,
+    [parent]
+  );
+  return rows.map((r) =>
+    r.status === 'waiting'
+      ? 'A handoff is waiting for Launch. It has no results.'
+      : r.status === 'declined'
+        ? 'The user declined a handoff. No workers started for it.'
+        : r.status === 'launching'
+          ? 'Launch was requested. Check worker status before reporting results.'
+          : 'A handoff could not start.'
+  );
+}
+
+export async function proposalReceipt(id: string) {
+  const { rows } = await (
+    await memory()
+  ).db.query<{ status: string }>('select status from workflow_proposals where id=$1', [id]);
+  switch (rows[0]?.status) {
+    case 'waiting':
+      return 'I saved the handoff for review. Click Launch to start the selected workers or Cancel to dismiss it.';
+    case 'declined':
+      return 'You cancelled the handoff. No workers started.';
+    case 'failed':
+      return 'The handoff could not start. Check the project and AI settings.';
+    default:
+      return 'You approved the handoff. Check Activity for progress and results.';
+  }
+}
+
+export async function answerHandoff(id: string, code: string, allow: boolean, selection?: unknown) {
+  const view = handoffCard(id, code);
+  if (!view?.chats || (!allow && selection !== undefined)) return false;
+  const choice = allow ? reviewSelection(view.chats, selection) : undefined;
+  if (allow && !choice) return false;
+  const { db } = await memory();
+  let launch: (() => Promise<'started' | 'failed' | 'partial'>) | undefined;
+  if (choice) {
+    const { rows } = await db.query<{ proposal: Proposal; source: string }>(
+      "select proposal,source from workflow_proposals where id=$1 and status='waiting'",
+      [id]
+    );
+    if (!rows.length) return false;
+    const { prepareLaunch } = await import('../live/start-chats.ts');
+    launch = await prepareLaunch(rows[0].source, rows[0].proposal, choice).catch(() => undefined);
+    if (!launch) return 'stale';
+  }
+  // Claim exactly once, even if two windows approved the same review concurrently.
+  const claim = await db.query(
+    "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' returning id",
+    [id, allow ? 'launching' : 'declined']
+  );
+  if (!claim.rows.length) return false;
+  removeHandoff(id);
+  await permitAudit({ ...view, chats: { ...view.chats, choice } })(allow ? 'allowed' : 'declined');
+  const outcome = launch ? await launch().catch(() => 'failed' as const) : 'declined';
+  if (allow) await db.query('update workflow_proposals set status=$2 where id=$1', [id, outcome]);
+  record('chat.handoff', { outcome });
+  return outcome;
+}

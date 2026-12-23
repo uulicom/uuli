@@ -2,29 +2,33 @@ import { agentInstructions } from '../../chats/agent-personality.ts';
 import { randomUUID } from 'node:crypto';
 import { track, roster } from '../workflows/store.ts';
 import { folderDefaults } from '../folder-defaults.ts';
-import { catalog, checkedChoice } from '../chat-models.ts';
+import { catalog, checkedChoice, validChoice } from '../chat-models.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import type { AgentDefinition, AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { ChatChoice } from '../../chats/models.ts';
 import { type ChatBatch } from '../../permits/types.ts';
-import { askChats } from '../ai/permits.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { saveProposal, waiting } from '../workflows/proposals.ts';
+import { addProfile, resolveWorker, workerSpec, type RequestedWorker } from '../workflows/spec.ts';
+import type { Proposed } from '../workflows/chain-schema.ts';
+import { AI_NAME } from '../../chats/progress.ts';
 import { sameProfile } from '../chat-context.ts';
 import { chatTarget, chatChoiceKey, idOf } from '../chat-models.ts';
 import { aimedAtAi } from '../their-words.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat } from '../chats.ts';
-import { record } from '../diagnostics.ts';
+
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
-import { said, type LiveRead } from './lines.ts';
+import { said, waitingFor } from './lines.ts';
 import { sessionOf } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 import { preferredBase, worktreeMissing } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
 // Resolve the destination here. The model can supply only text, never a profile, path or grant.
-async function destination(parent: string, turn: LiveTurn) {
+async function destination(parent: string, line: string, turn?: LiveTurn) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access || access.privateMode || access.aiReadsText === false) return;
@@ -32,24 +36,24 @@ async function destination(parent: string, turn: LiveTurn) {
   // the source row and request identity as each approved worker starts.
   const source = (
     await mem.db.query<Chat>(
-      "select c.* from chats c join chat_messages m on m.chat_id=c.id where c.id=$1 and m.id=$2 and m.role='you'",
-      [parent, turn.list?.line]
+      "select c.* from chats c join chat_messages m on m.chat_id=c.id where c.id=$1 and m.id=$2 and m.role='you' and c.archived_at is null",
+      [parent, line]
     )
   ).rows[0];
   if (!source) return;
   const target = await chatTarget(parent);
   if (!target) return;
-  if (turn.guest) {
+  if (turn?.guest) {
     // A different provider can propose work. The saved parent profile still owns dispatch.
     if (idOf(target.agent) !== turn.guest.parentProfile || source.context?.startsWith('handoff:'))
       return;
     await turn.guest.check();
-  } else if (!sameProfile(turn.agent, target.agent)) return;
+  } else if (turn && !sameProfile(turn.agent, target.agent)) return;
   const choice = (await mem.getSetting<ChatChoice>(chatChoiceKey(parent))) ?? {
     profile: idOf(target.agent)
   };
   const hidden = (await markedPrivate([source])).has(parent);
-  if (turn.guest && hidden) return;
+  if (turn?.guest && hidden) return;
   const session = sessionOf(parent);
   const path =
     session?.worktree?.source ??
@@ -74,6 +78,7 @@ async function destination(parent: string, turn: LiveTurn) {
             isolated: developer.defaults.isolated !== false
           }
         : undefined,
+    context: source.context,
     connectors,
     folder: source.folder_id ?? undefined,
     folderProject: source.folder_id ? (await folderDefaults(source.folder_id)).project : undefined,
@@ -181,7 +186,7 @@ async function startOne(
           brief: task.brief,
           isolated: choice.worktrees || !!(developer && developer.isolated),
           gate,
-          agentId: specialist?.id.startsWith('inline-') ? undefined : specialist?.id,
+          agentId: specialist?.id,
           target: {
             profileId: selected.profile,
             cli: resolved.agent.cli,
@@ -256,18 +261,55 @@ export async function handoffBrief(chat: string, parent: string) {
   return rows[0]?.brief;
 }
 
-export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
+type RequestTask = Omit<ChatBatch['tasks'][number], 'chain'> &
+  RequestedWorker & { chain?: Proposed[] };
+export type Proposal = {
+  parent: string;
+  where: Destination;
+  batch: ChatBatch;
+  agents: AgentDefinition[];
+  notes?: Record<string, string>;
+  shared?: import('../workflows/store.ts').Handoff['shared'];
+};
+
+export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
   const parent = turn.chat;
-  if (!turn.canStartChats || !parent || turn.closed || turn.signal.aborted)
+  const line = turn.list?.line;
+  if (!turn.canStartChats || !parent || !line || turn.closed || turn.signal.aborted)
     return said('Separate chats are unavailable in this turn.');
   if (
-    new Set(tasks.map((t) => t.title.toLowerCase())).size !== tasks.length ||
-    tasks.some((t) => hasToken(t.title + t.brief) || /[\r\n]/.test(t.title))
+    new Set(requested.map((t) => t.title.toLowerCase())).size !== requested.length ||
+    requested.some((t) => hasToken(t.title + t.brief) || /[\r\n]/.test(t.title))
   )
     return said('Use distinct titles and omit sensitive or withheld details from each handoff.');
-  const where = await destination(parent, turn);
+  const where = await destination(parent, line, turn);
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
+  const { profiles, agents } = await availableAgents(where.folder);
+  let tasks: ChatBatch['tasks'] = [];
+  for (const { chain, agentId, provider, model, reasoning, mode, ...task } of requested) {
+    if (chain && (agentId || provider || model || reasoning || mode))
+      return said('Choose workers in the chain, not on its parent task.');
+    if (chain) {
+      const stages: NonNullable<ChatBatch['tasks'][number]['chain']> = [];
+      for (const stage of chain) {
+        const worker = resolveWorker(stage, profiles, agents, !!where.developer?.isolated);
+        if (!worker.agentId) return said(worker.problem ?? 'Choose a worker for every stage.');
+        const { role, goal, workspace, gate } = stage;
+        stages.push({ agentId: worker.agentId, role, goal, workspace, gate });
+      }
+      tasks.push({ ...task, chain: stages });
+    } else {
+      const worker = resolveWorker(
+        { agentId, provider, model, reasoning, mode },
+        profiles,
+        agents,
+        !!where.developer
+      );
+      if (worker.problem) return said(worker.problem);
+      tasks.push(worker.agentId ? { ...task, agentId: worker.agentId } : task);
+    }
+  }
   if (tasks.some((t) => t.chain && (t.preview || t.sourceTask)))
     return said(
       'Use one specialist task without a chain to continue a checkout or start a preview.'
@@ -286,7 +328,6 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     shared = { task, folder: tree.folder, branch: tree.branch };
     tasks = [{ ...tasks[0], sharedBranch: tree.branch }];
   }
-  const { profiles, agents } = await availableAgents(where.folder);
   if (tasks.some((t) => t.chain)) {
     if (
       where.hidden ||
@@ -309,28 +350,18 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
             t.chain.some((s) => hasToken(s.goal) || !agents.some((a) => a.id === s.agentId)))
       )
     )
-      return said('Use saved agents in each chain, omit task agentId and start in a new worktree.');
+      return said('Start each chain in a new worktree and omit withheld details.');
   }
-  if (tasks.some((t) => t.agentId && !agents.some((a) => a.id === t.agentId)))
-    return said(
-      'Choose a saved agent available in this folder or omit agentId for user selection.'
-    );
   const notes = where.folder ? (await folderDefaults(where.folder)).agentNotes : undefined;
   for (const profile of profiles) {
     for (const model of [{ id: '', efforts: [] as string[] }, ...profile.models]) {
       for (const effort of ['', ...model.efforts.filter((x) => x !== 'persistent')]) {
-        agents.push({
-          id: 'inline-' + agents.length,
-          name: 'Profile',
-          slug: 'inline',
-          role: 'custom',
-          icon: 'layers',
-          summary: '',
-          instructions: '',
-          scope: 'global',
-          createdAt: '',
-          updatedAt: '',
-          target: { profileId: profile.id, cli: profile.cli, model: model.id, effort, mode: 'plan' }
+        addProfile(agents, {
+          profileId: profile.id,
+          cli: profile.cli,
+          model: model.id,
+          effort,
+          mode: 'plan'
         });
       }
     }
@@ -350,6 +381,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
             {
               id: a.id,
               role: a.role,
+              spec: workerSpec(a.id, a.target),
               preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
               label: [a.name, profile.cli, profile.label, a.target.model, a.target.effort]
                 .filter(Boolean)
@@ -365,17 +397,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
         : [];
     }),
     tasks,
-    provider:
-      (
-        {
-          claude: 'Claude',
-          codex: 'Codex',
-          grok: 'Grok',
-          agy: 'Antigravity',
-          lmstudio: 'LM Studio',
-          ollama: 'Ollama'
-        } as Record<string, string>
-      )[turn.agent.cli] ?? turn.agent.cli,
+    provider: AI_NAME[turn.agent.cli],
     project: where.project?.shown,
     developer: where.developer ? (where.developer.isolated ? 'isolated' : 'direct') : undefined,
     base:
@@ -383,122 +405,135 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
       { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
   // At most one batch per turn, even when a driver retries the tool or issues concurrent calls.
-  if (!turn.canStartChats) return said('This turn already requested separate chats.');
+  if (!turn.canStartChats || turn.closed || turn.signal.aborted)
+    return said('This turn cannot request more handoffs.');
   turn.canStartChats = false;
-  const result = await askChats(parent, batch, turn.signal);
-  const choice = batch.choice;
-  if (!result.allow || !choice) {
-    record('chat.handoff', { outcome: 'declined' });
-    return said('No chats started. The request was declined or expired.');
+  turn.handoffProposal = await saveProposal(line, { parent, where, batch, agents, notes, shared });
+  return waitingFor(waiting);
+}
+
+export async function prepareLaunch(
+  line: string,
+  { parent, where, batch, agents, notes, shared }: Proposal,
+  choice: NonNullable<ChatBatch['choice']>
+) {
+  const tasks = batch.tasks;
+  const currentDestination = async () => {
+    const current = await destination(parent, line);
+    return !!current && isDeepStrictEqual(JSON.parse(JSON.stringify(current)), where);
+  };
+  if (!(await currentDestination())) return;
+  if (shared) {
+    if (!choice.developer || !where.project) return;
+    const { shareableCheckout } = await import('../workflows/handoff.ts');
+    const tree = await shareableCheckout(parent, shared.task, where.project.path);
+    if (!tree || tree.folder !== shared.folder || tree.branch !== shared.branch) return;
   }
-  if (shared && !choice.developer)
-    return said('The approved worktree is required. No work started.');
-  const batchId = randomUUID();
-  const started: number[] = [];
-  const queued: number[] = [];
-  const indices = choice.selected.filter((i) => tasks[i].chain);
-  if (indices.length) {
-    const current = await destination(parent, turn);
-    const items = indices.map((i) => ({
-      title: tasks[i].title,
-      brief: choice.briefs?.[i] ?? tasks[i].brief,
-      chain: choice.chains![i]
-    }));
-    if (
-      !where.folder ||
-      !where.folderProject ||
-      JSON.stringify(current) !== JSON.stringify(where) ||
-      items.some((item) => hasToken(item.brief))
-    )
-      return said('The destination or brief changed. No runs started.');
-    const { launchChains } = await import('../workflows/chains.ts');
-    await launchChains(
-      parent,
-      where.folder,
-      where.folderProject,
-      batchId,
-      items,
-      agents,
-      notes,
-      turn.signal
-    );
-    started.push(...indices.map((i) => i + 1));
-  }
-  // Serialise only setup (Git shares repository metadata). Accepted turns run concurrently.
+  const available = await availableAgents(where.folder);
+  const ids = new Set<string>();
   for (const i of choice.selected) {
-    if (tasks[i].chain) continue;
-    const current = await destination(parent, turn).catch(() => undefined);
-    if (turn.signal.aborted || JSON.stringify(current) !== JSON.stringify(where)) break;
-    const key = choice.specialists?.[i];
-    const saved = agents.find((a) => a.id === key);
-    const override = choice.overrides?.[i];
-    const target = override ? agents.find((a) => a.id === override)?.target : saved?.target;
-    if (
-      override &&
-      (!target || !override.startsWith('inline-') || !saved || saved.id.startsWith('inline-'))
-    )
-      break;
-    const specialist =
-      saved && target
-        ? {
-            ...saved,
-            target: {
-              ...target,
-              mode: choice.modes?.[i] ?? (saved.target.mode === 'plan' ? 'plan' : 'ask')
-            }
-          }
-        : undefined;
-    const instructions = batch.specialists?.find((a) => a.id === key)?.instructions;
-    if (key && (!specialist || instructions === undefined)) break;
-    const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief].filter(Boolean).join('\n\n');
-    if (hasToken(brief)) break;
-    const reviewed = { title: tasks[i].title, brief, preview: tasks[i].preview };
-    const status = await startOne(
-      parent,
-      where,
-      reviewed,
-      choice,
-      turn.signal,
-      batchId,
-      specialist,
-      choice.gates?.[i],
-      shared
-    ).catch(() => false);
-    if (status === 'queued') queued.push(i + 1);
-    else if (status) started.push(i + 1);
+    const task = tasks[i];
+    if (hasToken(choice.briefs?.[i] ?? task.brief)) return;
+    if (task.chain) {
+      for (const step of choice.chains![i]) ids.add(step.agentId);
+    } else {
+      const key = choice.specialists?.[i] ?? task.agentId;
+      if (key) ids.add(key);
+      const override = choice.overrides?.[i];
+      if (override) ids.add(override);
+    }
   }
-  const accepted = started.length + queued.length;
-  const outcome = !accepted
-    ? 'failed'
-    : accepted === choice.selected.length
-      ? 'started'
-      : 'partial';
-  record('chat.handoff', { outcome });
-  if (!accepted)
-    return {
-      ...said(
-        'No chats started. Check the project, current AI and sidebar for setup errors. Do not retry automatically.'
-      ),
-      failed: true
-    } satisfies LiveRead;
-  return {
-    heading: 'Separate chats',
-    lines: [
-      {
-        cite: 'change:chats',
-        text:
-          'Started ' +
-          started.length +
-          ' of ' +
-          choice.selected.length +
-          ' selected chats. Started task numbers (in original order): ' +
-          started.join(', ') +
-          '.' +
-          (queued.length ? ' Queued task numbers: ' + queued.join(', ') + '.' : '')
-      }
-    ],
-    notes: [
-      'Check each chat in the sidebar for progress or approvals. Do not claim completion or retry skipped tasks.'
-    ]
-  } satisfies LiveRead;
+  for (const id of ids) {
+    const agent = agents.find((a) => a.id === id);
+    if (!agent || (!id.startsWith('inline-') && !available.agents.some((a) => a.id === id))) return;
+    const t = agent.target;
+    const profile = available.profiles.find(
+      (p) => p.id === t.profileId && p.cli === t.cli && !p.limited
+    );
+    if (!profile || !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' })) return;
+  }
+  return async (): Promise<'failed' | 'started' | 'partial'> => {
+    const signal = new AbortController().signal;
+    const batchId = randomUUID();
+    const started: number[] = [];
+    const queued: number[] = [];
+    const indices = choice.selected.filter((i) => tasks[i].chain);
+    if (indices.length) {
+      const items = indices.map((i) => ({
+        title: tasks[i].title,
+        brief: choice.briefs?.[i] ?? tasks[i].brief,
+        chain: choice.chains![i]
+      }));
+      if (
+        !where.folder ||
+        !where.folderProject ||
+        !(await currentDestination()) ||
+        items.some((item) => hasToken(item.brief))
+      )
+        return 'failed' as const;
+      const { launchChains } = await import('../workflows/chains.ts');
+      await launchChains(
+        parent,
+        where.folder,
+        where.folderProject,
+        batchId,
+        items,
+        agents,
+        notes,
+        signal
+      );
+      started.push(...indices.map((i) => i + 1));
+    }
+    // Serialise only setup (Git shares repository metadata). Accepted turns run concurrently.
+    for (const i of choice.selected) {
+      if (tasks[i].chain) continue;
+      if (!(await currentDestination().catch(() => false))) break;
+      const key = choice.specialists?.[i] ?? tasks[i].agentId;
+      const saved = agents.find((a) => a.id === key);
+      const override = choice.overrides?.[i];
+      const target = override ? agents.find((a) => a.id === override)?.target : saved?.target;
+      if (
+        override &&
+        (!target || !override.startsWith('inline-') || !saved || saved.id.startsWith('inline-'))
+      )
+        break;
+      const specialist =
+        saved && target
+          ? {
+              ...saved,
+              target: {
+                ...target,
+                mode: choice.modes?.[i] ?? (saved.target.mode === 'plan' ? 'plan' : 'ask')
+              }
+            }
+          : undefined;
+      const instructions = batch.specialists?.find((a) => a.id === key)?.instructions;
+      if (key && (!specialist || instructions === undefined)) break;
+      const brief = [instructions, choice.briefs?.[i] ?? tasks[i].brief]
+        .filter(Boolean)
+        .join('\n\n');
+      if (hasToken(brief)) break;
+      const reviewed = { title: tasks[i].title, brief, preview: tasks[i].preview };
+      const status = await startOne(
+        parent,
+        where,
+        reviewed,
+        choice,
+        signal,
+        batchId,
+        specialist,
+        choice.gates?.[i],
+        shared
+      ).catch(() => false);
+      if (status === 'queued') queued.push(i + 1);
+      else if (status) started.push(i + 1);
+    }
+    const accepted = started.length + queued.length;
+    const outcome = !accepted
+      ? 'failed'
+      : accepted === choice.selected.length
+        ? 'started'
+        : 'partial';
+    return outcome;
+  };
 }

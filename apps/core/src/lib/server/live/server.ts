@@ -1,6 +1,6 @@
 import { available, os } from '@uuli/platform';
 import { here } from '../words.ts';
-import { proposedChain } from '../workflows/chain-schema.ts';
+import { proposedChain, workerFields } from '../workflows/chain-schema.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
@@ -648,7 +648,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
       {
         title: 'Start separate chats',
         description:
-          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. Use this directly instead of asking for advice. The user must approve before launch. For ordered delegation give each task a chain of stages with agentId and goal instead of a single agentId. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. Use this directly instead of asking for advice. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal instead of a single worker. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
         inputSchema: {
           tasks: z
             .array(
@@ -670,7 +670,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
                     'Only when continuing an existing checkout, give its completed task ID from handoff_status for a shared worktree. Use one task without a chain.'
                   ),
                 chain: proposedChain.optional(),
-                agentId: z.string().min(1).max(100).optional(),
+                ...workerFields,
                 goal: z.string().trim().min(1).max(2000).optional(),
                 gate: z.enum(['pause', 'auto']).optional()
               })
@@ -682,7 +682,9 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
       ({ tasks }) =>
         answer(turn, name, async () => {
           const proposed = turn.guest
-            ? tasks.map((t) => (t.agentId || t.chain ? t : { ...t, agentId: turn.guest!.id }))
+            ? tasks.map((t) =>
+                t.agentId || t.provider || t.chain ? t : { ...t, agentId: turn.guest!.id }
+              )
             : tasks;
           return (await import('./start-chats.ts')).startChats(turn, proposed);
         })
@@ -1233,7 +1235,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
               (w) =>
                 w.task.id + (w.answerQuestion ? ' checking a specification question' : ' active')
             );
-          const notes = [...statuses.rows.map((r) => r.n + ' ' + r.status), ...tasks];
+          const { proposalNotes } = await import('../workflows/proposals.ts');
+          const notes = [
+            ...(await proposalNotes(db, chat)),
+            ...statuses.rows.map((r) => r.n + ' ' + r.status),
+            ...tasks
+          ];
           if (!notes.length) return said('No runs.');
           const seen = new Set<string>();
           return {

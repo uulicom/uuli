@@ -1,4 +1,5 @@
-import type { AgentCli, RunStatus, TaskStatus } from '@uuli/contract';
+import { workerSpec } from './spec.ts';
+import type { SpecialistTarget, AgentCli, RunStatus, TaskStatus } from '@uuli/contract';
 import type { Db } from '@uuli/memory';
 import { AI_NAME } from '../../chats/progress.ts';
 import type { SidebarRun } from '../../chats/sidebar-runs.ts';
@@ -42,6 +43,7 @@ export function waitReason(row: WaitFields, capacity: Capacity): WaitReason | un
 }
 
 type Task = {
+  target?: SpecialistTarget;
   taskId: string;
   started: number | null;
   finished: number | null;
@@ -66,7 +68,14 @@ type Row = {
   waitingWave?: number;
   started: Date;
   updated: Date;
-  stages: { id: string; role?: string; name: string; agent?: string; specialist?: string }[];
+  stages: {
+    id: string;
+    role?: string;
+    name: string;
+    target?: SpecialistTarget;
+    agent?: string;
+    specialist?: string;
+  }[];
   tasks: Task[];
 };
 
@@ -81,7 +90,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
       r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
       (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
       (select jsonb_agg(jsonb_build_object('id',stage->>'id','role',stage->>'role','name',stage->>'name',
-        'agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
+        'target',stage->'workers'->0->'target'-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name) order by n)
         from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
         left join agents a on a.id=stage->'workers'->0->>'id') as stages,
       (select jsonb_agg(jsonb_build_object('stage',t.stage_id,'child',c.id,
@@ -90,7 +99,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
           'lastHandoff',case when c.id=$1 then (
             select m.id from chat_messages m where m.chat_id=c.id and m.trail ? 'handoff'
             order by m.created_at desc limit 1) end,
-          'agent',t.agent_id,'name',a.name,'status',t.status,'attempt',t.stage_attempt,
+          'target',t.target-'profileId','agent',t.agent_id,'name',a.name,'status',t.status,'attempt',t.stage_attempt,
           'cli',t.target->>'cli','reset',(t.escalation->>'reset')::float8)
           order by t.created_at desc,t.stage_attempt desc,
             array_position(array(select stage->>'id' from jsonb_array_elements(r.stages) stage),t.stage_id) desc,t.id)
@@ -130,7 +139,11 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
         latest.find((t) => t.status !== 'completed') ??
         latest[0];
       const children = [...new Set([task, ...tasks].flatMap((t) => (t?.child ? [t.child] : [])))];
+      const spec = task
+        ? workerSpec(task.agent, task.target)
+        : workerSpec(stage.agent, stage.target);
       const agent =
+        (spec && AI_NAME[spec.provider]) ??
         task?.name ??
         starterName(task?.agent) ??
         stage.specialist ??
@@ -142,13 +155,17 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
           attempt: t.attempt,
           child: t.child ?? undefined,
           status: t.status,
+          spec: workerSpec(t.agent, t.target),
           agent: t.name ?? starterName(t.agent) ?? agent,
           started: t.started ?? undefined,
           finished: t.finished ?? undefined,
           lastHandoff: t.lastHandoff ?? undefined
         }))
         .sort((a, b) => a.attempt - b.attempt);
-      return { task, layer: { name: stage.name, role: stage.role, agent, children, attempts } };
+      return {
+        task,
+        layer: { name: stage.name, role: stage.role, agent, spec, children, attempts }
+      };
     });
     const task = stages[r.idx]?.task;
     if (!task) continue;

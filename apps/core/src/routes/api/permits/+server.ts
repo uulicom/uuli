@@ -20,7 +20,9 @@ export function GET(event?: { url: URL }) {
   const enc = new TextEncoder();
   let stop: (() => void) | null = null;
   const stream = new ReadableStream({
-    start(controller) {
+    async start(controller) {
+      const { restoreHandoffs } = await import('#lib/server/workflows/proposals.ts');
+      await restoreHandoffs();
       stop = watchPermits((asks: PermitAsk[]) => {
         try {
           controller.enqueue(enc.encode(`data: ${JSON.stringify(asks)}\n\n`));
