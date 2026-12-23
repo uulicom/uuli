@@ -1,6 +1,6 @@
 import type { DecisionEntry, DecisionReceipt, FollowUp } from './progress.ts';
 import { commandOnly } from './change-head.ts';
-import { permitWait, type PermitAsk } from '../permits/types.ts';
+import type { PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
 import type { WorkSet } from './work.svelte.ts';
 
@@ -91,7 +91,7 @@ export function withCards(
     const boundaries = [
       ...cards.map((c) => c.at),
       ...rows.slice(start, end).map(sentTime),
-      ...pending.map((p) => p.until - permitWait(p.local))
+      ...pending.map((p) => p.created)
     ]
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
@@ -111,7 +111,7 @@ export function withCards(
     for (const permit of pending)
       cards.push({
         id: 'permit-' + permit.id,
-        at: permit.until - permitWait(permit.local),
+        at: permit.created,
         permit
       });
     const events: { at: number; seq?: number; entry: ThreadLine | Card }[] = [];

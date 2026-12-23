@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentFace from '#lib/chats/AgentFace.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { Refused } from '#lib/api.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
@@ -39,7 +40,7 @@
               goal: s.goal,
               gate: s.gate ?? 'auto',
               workspace: s.workspace ?? (j ? 'shared_worktree' : 'new_worktree'),
-              mode: preferred(s.agentId, role)
+              mode: s.mode ?? preferred(s.agentId, role)
             };
           }) ?? []
       )
@@ -74,7 +75,9 @@
       developer
     );
   }
-  let stageModes = $state(untrack(() => specialists.map((id) => preferred(id))));
+  let stageModes = $state(
+    untrack(() => specialists.map((id, i) => batch.tasks[i].mode ?? preferred(id)))
+  );
   let worktrees = $state(false);
   let commands = $state(false);
   let autoSave = $state(false);
@@ -172,7 +175,7 @@
                     ? 'Start a managed preview'
                     : 'Preview needs an isolated worktree'}
                 </span>{/if}
-              {#if task.chain && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && a.spec) )}
+              {#if task.chain && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
                 <span class="mt-2 grid gap-2">
                   {#each chains[i] as step, index}
                     {@const who = batch.specialists?.find((a) => a.id === step.agentId)}
@@ -188,8 +191,15 @@
                             : 'New worktree'}
                         />
                       {:else}
+                        {#if who?.icon}
+                          <AgentFace
+                            agent={{ id: who.id, icon: who.icon, name: who.label }}
+                            size={30}
+                          />
+                        {/if}
                         <span class="text-small">
-                          {who?.label ?? step.role} · {step.workspace === 'shared_worktree'
+                          {who?.label ?? step.role} · {modes.find((m) => m.value === step.mode)
+                            ?.label} · {step.workspace === 'shared_worktree'
                             ? 'Shared worktree'
                             : 'New worktree'}
                         </span>
@@ -200,10 +210,18 @@
                     </span>
                   {/each}
                 </span>
-              {:else if chosen?.spec}
+              {:else if target?.spec}
                 <span class="mt-1.5 flex items-center gap-2">
+                  {#if chosen?.icon}
+                    <AgentFace
+                      agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                      size={30}
+                    />
+                    <strong>{chosen.label.split(' · ')[0]}</strong>
+                  {/if}
                   <WorkerIdentity
-                    spec={{ ...chosen.spec, mode: stageModes[i] }}
+                    textOnly={!!chosen?.icon}
+                    spec={{ ...target.spec, mode: stageModes[i] }}
                     workspace={task.sharedBranch
                       ? 'Shared worktree'
                       : worktrees || (developer && batch.developer === 'isolated')
@@ -217,7 +235,15 @@
                     </span>{/if}
                 </span>
               {:else}
-                <span class="block text-small text-content-secondary font-normal">
+                <span
+                  class="mt-1 flex gap-2 items-center text-small text-content-secondary font-normal"
+                >
+                  {#if !task.chain && chosen?.icon}
+                    <AgentFace
+                      agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                      size={30}
+                    />
+                  {/if}
                   {#if task.chain}{summary(chains[i])}{:else}
                     {chosen && target && overrides[i]
                       ? chosen.label.split(' · ')[0] + ' · ' + target.label

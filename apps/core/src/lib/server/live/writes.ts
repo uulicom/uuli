@@ -4,7 +4,7 @@ import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
 import { awaitReview } from './changes.ts';
-import { PERMIT_WAIT_MS } from '../../permits/types.ts';
+import { pauseForDecision } from '../decision-time.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
 // page), move and delete any file, and in a work session run the
 // repo's checks and shell commands in the box and commit. Each answer is Uuli's own line saying
@@ -455,7 +455,8 @@ async function change(
     ...(inSession && w.onChange
       ? {
           review: async (): Promise<LiveRead | undefined> => {
-            const state = await awaitReview(set, item, turn.signal, PERMIT_WAIT_MS);
+            const resumeBudget = pauseForDecision(turn.chat ?? null);
+            const state = await awaitReview(set, item, turn.signal).finally(resumeBudget);
             if (turn.signal.aborted || state === 'waiting') return;
             w.onChange?.(set);
             if (state !== 'applied')

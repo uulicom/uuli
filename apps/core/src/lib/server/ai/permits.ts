@@ -1,3 +1,4 @@
+import { pauseForDecision } from '../decision-time.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
 import { validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
@@ -6,13 +7,11 @@ import { scope as diagnosticScope, resume, span, record } from '../diagnostics.t
 // it. A yes holds for that tool in that chat until someone else's words enter the chat after it,
 // or a call names a target the yes did not show (a recipient, an address, a path). Claude Code
 // asks Uuli through `--permission-prompt-tool` (the `uuli-ask` server, `permit-server.ts`); Uuli
-// shows a card where the call came from and waits for the answer. No answer within
-// `PERMIT_WAIT_MS`, or the call ending, is no.
+// shows a card where the call came from and waits for the answer. A live request waits until answered or cancelled.
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   PERMIT_WAIT_MS,
-  permitWait,
   type ChatSetup,
   type PermitAsk,
   type PermitField
@@ -21,7 +20,7 @@ import { PERMIT_SERVER } from '../agent-tools.ts';
 import { othersCount, othersEntered } from '../live/taint.ts';
 import { localUrl } from '../live/turn.ts';
 
-/** How long a card waits for the user before it counts as no. */
+/** Legacy tool execution budget. Never a deadline for the person answering. */
 export { PERMIT_WAIT_MS };
 
 /** The most characters of a tool's input a card carries; the rest is cut and said so. */
@@ -67,9 +66,9 @@ export type PermitDecision =
 /** Said to the AI when the user did not allow a tool. */
 export const NOT_ALLOWED =
   'The user did not allow this tool just now. Do not try it again in this answer; tell them what you would have done.';
-/** Said to the AI when the card waited past its time or the call ended. */
+/** Said to the AI when the call ended without an answer. */
 export const NO_ANSWER =
-  'The user did not answer in time, so the tool did not run. Do not try it again in this answer; tell them what you would have done.';
+  'The request ended without an answer, so the tool did not run. Do not try it again in this answer; tell them what you would have done.';
 /** Said to the AI for a tool that is not one of the user's own. */
 export const NOT_THEIRS = "Only the user's own connected tools may run here.";
 
@@ -83,7 +82,6 @@ export interface ConnectionPermission {
 export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
 
 interface Pending {
-  renew?: () => boolean;
   credential?: (selection: unknown) => boolean;
   reply?: (answers: string[][]) => void;
   connection?: ConnectionPermission;
@@ -396,7 +394,7 @@ async function permission(
     tool: parts.tool,
     fields,
     ...(cut ? { cut: true } : {}),
-    until: Date.now() + PERMIT_WAIT_MS
+    created: Date.now()
   };
   const answer = await waitForAnswer(view, call, name, targets, signal, connection);
   if (answer.allow && call.once) {
@@ -428,7 +426,7 @@ export async function askLocal(
     local,
     fields,
     once: true,
-    until: Date.now() + permitWait(local)
+    created: Date.now()
   };
   const answer = await waitForAnswer(
     view,
@@ -464,7 +462,7 @@ export async function askUpload(
     fields: [],
     upload,
     once: true,
-    until: Date.now() + PERMIT_WAIT_MS
+    created: Date.now()
   };
   const answer = await waitForAnswer(view, call, 'upload', new Set(), signal, undefined, saveLocal);
   if (answer.allow) othersEntered(call.scope);
@@ -485,7 +483,7 @@ export async function askChatSetup(chat: string, setup: ChatSetup, signal: Abort
       fields: [],
       setup,
       once: true,
-      until: Date.now() + PERMIT_WAIT_MS
+      created: Date.now()
     };
     return await waitForAnswer(view, call, '', new Set(), signal);
   } finally {
@@ -518,7 +516,7 @@ async function askOnce(
         ...request,
         fields: [],
         once: true,
-        until: Date.now() + PERMIT_WAIT_MS
+        created: Date.now()
       },
       call,
       '',
@@ -548,7 +546,7 @@ export async function askQuestions(
     questions,
     fields: [],
     once: true,
-    until: Date.now() + PERMIT_WAIT_MS
+    created: Date.now()
   };
   let replies: string[][] | null = null;
   const answer = await waitForAnswer(
@@ -581,6 +579,7 @@ function waitForAnswer(
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {
+      const resumeBudget = pauseForDecision(call.chat ?? call.scope);
       const audit = view.questions ? null : permitAudit(view);
       let done = false;
       const settle = (
@@ -591,18 +590,12 @@ function waitForAnswer(
       ) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        resumeBudget();
         signal?.removeEventListener('abort', gone);
         state.pending.delete(id);
         tell();
         if (!audit) return resolve({ allow: yes, why });
-        const decision = yes
-          ? 'allowed'
-          : why === NO_ANSWER
-            ? Date.now() >= view.until
-              ? 'expired'
-              : 'cancelled'
-            : 'declined';
+        const decision = yes ? 'allowed' : why === NO_ANSWER ? 'cancelled' : 'declined';
         void audit(decision, saved ?? launchScope).then((recorded) => {
           if (
             !recorded &&
@@ -622,40 +615,6 @@ function waitForAnswer(
           resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
         });
       };
-      const expire = () => settle(false, NO_ANSWER);
-      // Keep the original unexecuted connector call alive for one review window.
-      // Rotate the card code both on expiry and renewal so stale approvals fail.
-      let timer = setTimeout(() => {
-        const pending = state.pending.get(id);
-        if (
-          !pending ||
-          pending.saving ||
-          !call.developer ||
-          !call.once ||
-          !connection ||
-          call.closed ||
-          signal?.aborted ||
-          Date.now() >= view.until + PERMIT_WAIT_MS
-        )
-          return expire();
-        view.renewable = true;
-        view.code = randomBytes(18).toString('base64url');
-        view.until += PERMIT_WAIT_MS;
-        timer = setTimeout(expire, Math.max(0, view.until - Date.now()));
-        pending.renew = () => {
-          if (done || call.closed || signal?.aborted || Date.now() >= view.until || !view.renewable)
-            return false;
-          clearTimeout(timer);
-          delete view.renewable;
-          delete pending.renew;
-          view.code = randomBytes(18).toString('base64url');
-          view.until = Date.now() + PERMIT_WAIT_MS;
-          timer = setTimeout(expire, PERMIT_WAIT_MS);
-          tell();
-          return true;
-        };
-        tell();
-      }, permitWait(view.local));
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
       state.pending.set(id, {
@@ -687,11 +646,6 @@ function ran(scope: string, name: string, d: PermitDecision): PermitDecision {
   return d;
 }
 
-export function renewPermit(id: string, code: string) {
-  const pending = state.pending.get(id);
-  return !!(pending?.renew && sameCode(pending.view.code, code) && pending.renew());
-}
-
 /**
  * The user's answer to one card, checked against the card's own code. Allow keeps the tool
  * allowed in the chat (or the one Make or Change) for the targets its card showed, until someone
@@ -708,12 +662,10 @@ export function answerPermit(
 ): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
-  // The timer may still be queued when the Mac wakes from sleep.
-  if (p.call.closed || Date.now() >= p.view.until) {
+  if (p.call.closed) {
     p.settle(false, NO_ANSWER);
     return false;
   }
-  if (p.view.renewable && allow) return false;
   if (launchScope && (!allow || !p.view.launch)) return false;
   if (allow && p.view.launch) {
     const index = launchIndex ?? (p.view.launch.choices.length === 1 ? 0 : -1);
@@ -768,7 +720,6 @@ export function answerPermit(
         other !== p &&
         !other.call.once &&
         !other.call.closed &&
-        Date.now() < other.view.until &&
         other.call.scope === p.call.scope &&
         other.name === p.name &&
         within(other.targets, p.targets)
@@ -805,14 +756,13 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   if (
     !p ||
     p.saving ||
-    p.view.renewable ||
     p.view.local?.credential ||
     p.view.questions ||
     !sameCode(p.view.code, code) ||
     (chatOnly && !p.view.local?.navigation && !p.view.local?.pages)
   )
     return false;
-  const current = () => state.pending.get(id) === p && !p.call.closed && Date.now() < p.view.until;
+  const current = () => state.pending.get(id) === p && !p.call.closed;
   if (!current()) return false;
   p.saving = true;
   try {
@@ -823,7 +773,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
       }
       if (p.view.local?.pages) {
         for (const other of [...state.pending.values()]) {
-          if (other.call === p.call && other.view.local?.pages && Date.now() < other.view.until)
+          if (other.call === p.call && other.view.local?.pages)
             other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
         }
       } else p.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
@@ -834,12 +784,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
       `You chose to always allow all ${p.connection.display.label} tools for this ${p.connection.display.provider} profile.`
     );
     for (const other of [...state.pending.values()]) {
-      if (
-        other.call === p.call &&
-        !other.view.renewable &&
-        other.connection?.id === p.connection.id &&
-        Date.now() < other.view.until
-      )
+      if (other.call === p.call && other.connection?.id === p.connection.id)
         other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
     }
     return true;
@@ -873,7 +818,12 @@ export function forgetPermits(scope: string): void {
 
 // Launch cards outlive the provider call. Only the public review and a fresh
 // per-process response code enter the permit stream (including the HUD).
-export function showHandoff(id: string, chat: string, chats: NonNullable<PermitAsk['chats']>) {
+export function showHandoff(
+  id: string,
+  chat: string,
+  chats: NonNullable<PermitAsk['chats']>,
+  created = Date.now()
+) {
   if (state.handoffs.has(id)) return;
   state.handoffs.set(id, {
     id,
@@ -885,7 +835,7 @@ export function showHandoff(id: string, chat: string, chats: NonNullable<PermitA
     tool: 'handoff_work',
     fields: [],
     once: true,
-    until: Number.MAX_SAFE_INTEGER
+    created
   });
   tell();
 }

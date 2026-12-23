@@ -146,14 +146,14 @@ test('one click only approves its own action, even with identical simultaneous r
   }
 });
 
-test('an expired permission cannot run while the timeout is still queued', async (t) => {
+test('a live permission is still answerable after waking a day later', async (t) => {
   const call = openPermitCall(scope, [], true);
   t.after(() => closePermitCall(call));
   const decision = decide(call, 'mcp__sample__send', { title: 'Example' });
   const [card] = permitAsks();
-  t.mock.method(Date, 'now', () => card.until);
-  assert.equal(answerPermit(card.id, card.code, true), false);
-  assert.equal((await decision).behavior, 'deny');
+  t.mock.method(Date, 'now', () => card.created + 86_400_000);
+  assert.equal(answerPermit(card.id, card.code, true), true);
+  assert.equal((await decision).behavior, 'allow');
   assert.equal(permitAsks().length, 0);
 });
 

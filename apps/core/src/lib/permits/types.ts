@@ -2,12 +2,8 @@
 // (`lib/server/ai/permits.ts`) and the page shows it (`PermitCard.svelte`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 
-/** A pending card's deadline is this far from its original place in the chat. */
+/** Base budget for tool execution. Human decisions have no deadline. */
 export const PERMIT_WAIT_MS = 5 * 60_000;
-export const NATIVE_WAIT_MS = 45 * 60_000;
-export const permitWait = (local?: PermitAsk['local']) =>
-  local?.nativeCommand || local?.nativeWork ? NATIVE_WAIT_MS : PERMIT_WAIT_MS;
-
 /** One field of what the tool would be sent, its value as text. */
 export interface PermitField {
   name: string;
@@ -142,7 +138,6 @@ export interface PermitAsk {
   chats?: ChatBatch;
   launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
-  /** When the card stops waiting and counts as no, in ms since 1970. */
-  until: number;
-  renewable?: boolean;
+  /** Original position in the chat, in milliseconds since 1970. */
+  created: number;
 }

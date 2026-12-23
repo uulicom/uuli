@@ -36,7 +36,7 @@
       await answer(ask, send, false, undefined, undefined, send ? replies : undefined);
     } catch {
       problem = send
-        ? 'Couldn’t send this answer. Check for sensitive text or an expired question.'
+        ? 'Couldn’t send this answer. Check for sensitive text or a cancelled request.'
         : 'Couldn’t stop the turn. Check whether it has already ended.';
     } finally {
       busy = false;
