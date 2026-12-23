@@ -1,3 +1,4 @@
+import { claudeMessage, isClaudeStop } from '../../chats/claude-recovery.ts';
 import { isLocalStop, localStops } from './local-stop.ts';
 import { AI_NAME, signInMessage } from '../../chats/progress.ts';
 import { record } from '../diagnostics.ts';
@@ -58,6 +59,14 @@ export function trackRequest(agent: AgentChoice) {
       result.why !== 'sign-in'
     )
       return;
+    // A chat setting or one declined request says nothing about background availability.
+    if (
+      !result.ok &&
+      result.why.startsWith('claude-') &&
+      result.why !== 'claude-startup' &&
+      result.why !== 'claude-stopped'
+    )
+      return;
     // A late result must not undo a newer success, failure or browser login.
     const state = profiles.get(k);
     if (state && state.completed > started) return;
@@ -107,6 +116,7 @@ export function providerMessage(
   why: string,
   fallback = "Your AI didn't answer just now. Try again."
 ) {
+  if (agent.cli === 'claude' && isClaudeStop(why)) return claudeMessage(why);
   if (isLocalStop(why)) return localStops[why];
   if (why === 'sign-in') return signInMessage(agent.cli);
   const name = AI_NAME[agent.cli];

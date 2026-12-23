@@ -226,6 +226,7 @@ export interface Trail {
   attachments?: boolean;
   stopped?: boolean;
   signIn?: { cli: AgentCli; id?: string };
+  claudeStop?: import('./claude-recovery.ts').ClaudeStop;
   diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];
   steps: Step[];

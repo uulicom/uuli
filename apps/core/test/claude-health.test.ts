@@ -156,3 +156,84 @@ test('failed Claude authentication gives a local reveal without resending the su
   assert.equal(fake.runs.length, 1);
   assert.doesNotMatch(JSON.stringify(latest), /Private detail/);
 });
+
+test('Claude startup and result failures give one safe next step without replaying the chat', async (t) => {
+  const mem = await memory();
+  await mem.setSetting('access', { agent, aiReadsText: true, sources: {}, folders: [] });
+  useEmbedder(async (texts) => texts.map(() => [1, ...Array(383).fill(0)]));
+  t.after(() => {
+    useCliRunner(null);
+    useEmbedder(null);
+  });
+  const secret = 'fixture@example.invalid';
+  const cases = [
+    [{ error: 'sign-in', type: 'error' }, 'sign-in', /Reconnect Claude/],
+    [{ errors: ['OAuth token has expired'] }, 'sign-in', /AI providers/],
+    [
+      { type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } },
+      'limit',
+      /limit resets/
+    ],
+    [{ type: 'assistant', error: 'model_not_found' }, 'claude-model', /another model/],
+    [
+      { result: 'There is an issue with the selected model (fable).' },
+      'claude-model',
+      /another model/
+    ],
+    [{ errors: ['--effort xhigh is not supported'] }, 'claude-effort', /Lower the reasoning/],
+    [{ result: 'This model does not support max effort' }, 'claude-effort', /Lower the reasoning/],
+    [{ startup_failure_reason: 'config_file_invalid' }, 'claude-settings', /profile settings/],
+    [{ startup_failure_reason: 'resume_target_not_found' }, 'claude-session', /new chat/],
+    [{ stop_reason: 'refusal' }, 'claude-refused', /new message/],
+    [{ result: 'Unknown provider failure' }, 'claude-stopped', /connection/]
+  ] as const;
+  for (const [event, reason, next] of cases) {
+    const stdout = JSON.stringify({ type: 'result', is_error: true, result: secret, ...event });
+    const fake = fakeCli(() => ({ code: 1, stdout }));
+    useCliRunner(fake.runner);
+    const chat = await answerQuestion({
+      chat: 'pottery',
+      question: 'How is my pottery class going?'
+    });
+    assert.equal(chat.failed, true);
+    assert.equal(chat.claudeStop, reason, stdout);
+    assert.match(chat.answer, next);
+    assert.ok(!chat.answer.includes(secret));
+    assert.equal(fake.runs.length, 1);
+    assert.equal(chat.signIn?.cli, reason === 'sign-in' ? 'claude' : undefined);
+  }
+});
+
+test('a stale Claude pin or unsupported effort never reaches the runner', async (t) => {
+  const { withChatTarget } = await import('#lib/server/chat-context.ts');
+  const { callAi } = await import('#lib/server/ai/call.ts');
+  const { sealedAsk } = await import('./fake-cli.ts');
+  const mem = await memory();
+  await mem.setSetting('access', { agent, aiReadsText: true, sources: {}, folders: [] });
+  const fake = fakeCli(() => ({ text: 'unexpected' }));
+  useCliRunner(fake.runner);
+  t.after(() => useCliRunner(null));
+  const stale = { ...agent, profileDir: join(root, 'removed') };
+  const chat = await withChatTarget(
+    { primary: stale, agent: stale, model: undefined, effort: undefined },
+    () => answerQuestion({ chat: 'pottery', question: 'How are classes?' })
+  );
+  assert.equal(chat.claudeStop, 'claude-profile');
+  assert.match(chat.answer, /AI profile/);
+  const req = {
+    ...(await sealedAsk('chat', 'fixture', 'question')),
+    ms: 5000,
+    permit: { scope: 'chat:pottery', chat: 'pottery', where: 'A chat' }
+  };
+  assert.deepEqual(await callAi({ ...req, agent: stale }), {
+    ok: false,
+    why: 'claude-profile',
+    ledgerId: null
+  });
+  assert.deepEqual(await callAi({ ...req, agent, effort: 'unsupported' }), {
+    ok: false,
+    why: 'claude-effort',
+    ledgerId: null
+  });
+  assert.equal(fake.runs.length, 0);
+});
