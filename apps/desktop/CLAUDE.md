@@ -1,5 +1,7 @@
 # apps/desktop
 
+- `scripts/dev-all/CLAUDE.md`. How to update and verify Daily Dev across Mac and the Parallels guests.
+
 Uuli for the Mac. It also builds unsigned Windows x64 and Arm64 previews (`docs/decisions/2026-12-22_windows-preview.md`). A Tauri v2 shell in Rust that runs the core server
 (`apps/core`, built with adapter-node) on a bundled Node and shows it in a
 window. The app ships for Apple Silicon, macOS 13 or later. Bundle id

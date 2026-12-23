@@ -185,7 +185,7 @@
 -->
 <aside
   id="sidebar"
-  class="relative z-30 flex h-full shrink-0 pt-12 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
+  class="relative z-30 flex h-full shrink-0 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
   style:inline-size="{width}px"
@@ -212,9 +212,13 @@
         : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
     ></span>
   </div>
+  <!-- Only Mac window controls and the narrow drawer's menu need the first row. -->
   <nav
     aria-label="Uuli shortcuts"
-    class="rail border-border-subtle flex w-[3.35rem] shrink-0 flex-col items-center gap-1 border-e"
+    class="rail border-border-subtle flex w-[3.35rem] shrink-0 flex-col items-center gap-1 border-e {platform.os ===
+    'darwin'
+      ? 'mt-12'
+      : 'mt-1 max-sm:mt-12'}"
   >
     <Breather>
       {#each primary as p (p.href)}

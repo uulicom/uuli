@@ -1253,7 +1253,7 @@
 {/snippet}
 
 <div
-  class="group/chats flex min-w-0 min-h-0 flex-1 flex-col ps-2.5 gap-0.5 select-none"
+  class="group/chats mt-12 flex min-w-0 min-h-0 flex-1 flex-col ps-2.5 gap-0.5 select-none"
   data-selecting={selecting}
   role="group"
   aria-label="Chats"

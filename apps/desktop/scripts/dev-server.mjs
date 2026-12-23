@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 
 const { profile, port } = configureDev(
   process.env,
-  join(homedir(), 'Library/Application Support'),
+  join(homedir(), process.platform === 'darwin' ? 'Library/Application Support' : '.uuli-dev-all'),
   tmpdir()
 );
 // Label the actual checkout. Keep its parent folders out of the window.
@@ -20,3 +20,11 @@ const vite = await createServer({
   clearScreen: false
 });
 await vite.listen();
+
+// Ask the mounted window to confirm each deployment, including CSS-only updates.
+if (profile === 'daily') {
+  const { watchFile } = await import('node:fs');
+  watchFile(join(homedir(), '.uuli-dev-all/probe.json'), { persistent: false, interval: 500 }, () =>
+    vite.ws.send({ type: 'custom', event: 'uuli:build', data: {} })
+  );
+}

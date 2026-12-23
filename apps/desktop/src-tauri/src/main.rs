@@ -55,11 +55,13 @@ const LOADING: &str = "loading";
 #[cfg(not(target_os = "macos"))]
 const BACKGROUND: Color = Color(0x12, 0x16, 0x1f, 0xff);
 
-// Only the locally built Mac launcher has this identifier. Release builds always use
+#[cfg(debug_assertions)]
+mod dev_control;
+
+// Only the locally built Dev launcher has this identifier. Release builds always use
 // the bundled server, even if the environment of the calling shell is different.
 fn desktop_dev(app: &AppHandle) -> bool {
-    cfg!(all(target_os = "macos", debug_assertions))
-        && app.config().identifier == "ai.uuli.desktop.dev"
+    cfg!(debug_assertions) && app.config().identifier == "ai.uuli.desktop.dev"
 }
 
 // The garden sample has its own port and data. Leave the tray, selection
@@ -150,7 +152,12 @@ fn main() {
             if desktop_dev(&handle) {
                 let fresh = std::env::args_os().any(|arg| arg == "--fresh");
                 let name = if fresh { "fresh.log" } else { "core.log" };
-                let _ = SHELL_LOG.set(env::home().join("Library/Logs/Uuli Dev").join(name));
+                let folder = if cfg!(target_os = "macos") {
+                    "Library/Logs/Uuli Dev"
+                } else {
+                    ".uuli-dev-all/logs"
+                };
+                let _ = SHELL_LOG.set(env::home().join(folder).join(name));
             }
             #[cfg(target_os = "macos")]
             appearance::restore(&handle);
@@ -354,7 +361,8 @@ fn start(app: &AppHandle) {
     };
     startup::step(Step::Checking);
     show_loading(app);
-    if (!dev || fresh) && server::port_taken(port) {
+    let shared_runtime = cfg!(target_os = "macos") && dev && !fresh;
+    if !shared_runtime && server::port_taken(port) {
         return startup_error(
             app,
             Issue::Busy,
@@ -370,7 +378,15 @@ fn start(app: &AppHandle) {
         );
     };
     let paths = if dev {
-        dev_path("../../..").map(|repo| (repo.clone(), repo))
+        if cfg!(target_os = "macos") {
+            dev_path("../../..")
+        } else {
+            let root = env::home().join(".uuli-dev-all/src");
+            root.join("apps/desktop/scripts/dev-server.mjs")
+                .is_file()
+                .then_some(root)
+        }
+        .map(|repo| (repo.clone(), repo))
     } else {
         resources(app).map(|dir| (dir.join("server"), dir))
     };
@@ -382,9 +398,18 @@ fn start(app: &AppHandle) {
         );
     };
 
+    // Daily Windows builds reuse the launcher's hash-checked Node copy so
+    // native rebuilds keep the same firewall identity.
+    #[cfg(all(windows, debug_assertions))]
+    let node = if dev {
+        dev_control::windows_node().unwrap_or(node)
+    } else {
+        node
+    };
+
     // A new key for this launch: the windows sign in with it, and Node gets it
     // on its stdin.
-    if !dev || fresh {
+    if !shared_runtime {
         match server::new_key() {
             Ok(key) => server::set_key(key),
             Err(_) => {
@@ -399,7 +424,11 @@ fn start(app: &AppHandle) {
             };
             std::env::temp_dir().join(format!("uuli-dev-{id}"))
         } else {
-            env::home().join("Library/Application Support/Uuli Dev")
+            env::home().join(if cfg!(target_os = "macos") {
+                "Library/Application Support/Uuli Dev"
+            } else {
+                ".uuli-dev-all/Uuli Dev"
+            })
         };
         (home, shell_log().to_path_buf())
     } else {
@@ -437,7 +466,7 @@ fn start(app: &AppHandle) {
         code,
         resources,
         port,
-        path: if dev && !fresh {
+        path: if shared_runtime {
             String::new()
         } else {
             env::login_path()
@@ -591,6 +620,10 @@ fn open_main(app: &AppHandle, url: &Url) {
     let built = builder.build();
     match built {
         Ok(window) => {
+            #[cfg(debug_assertions)]
+            if desktop_dev(app) && url.port() == Some(4610) {
+                dev_control::watch(app.clone());
+            }
             #[cfg(target_os = "macos")]
             if desktop_dev(app) {
                 let _ = window.set_badge_label(Some("DEV".into()));

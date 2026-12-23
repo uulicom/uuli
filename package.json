@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "dev:all": "node apps/desktop/scripts/dev-all/run.mjs",
     "dev": "turbo run dev --ui=stream",
     "build": "turbo run build",
     "lint": "npm run format:check && turbo run lint",
