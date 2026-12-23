@@ -35,7 +35,12 @@ export const sections = [
     'Set boundaries for drafts, manage your data and restore an export.'
   ],
   ['activity', 'Activity & undo', 'clock', 'Review AI requests and changes you can undo.'],
-  ['help', 'Help & support', 'info', 'Save a report on this Mac and choose whether to share it.']
+  [
+    'help',
+    'Help & support',
+    'info',
+    'Save a report on this computer and choose whether to share it.'
+  ]
 ] as const satisfies readonly (readonly [string, string, IconName, string])[];
 
 export type Section = (typeof sections)[number][0];
@@ -692,10 +697,66 @@ function match(word: string, term: string) {
   return word === term ? 2 : word.startsWith(term) ? 1 : 0;
 }
 
-const index = settings.map((item) => ({
-  item,
-  fields: [item.title, item.aliases, item.about, settingGroup(item)].map(words)
-}));
+// Both search paths and the overview use the same labels as the controls.
+const windowsSettings = settings.map((item) => {
+  switch (item.id) {
+    case 'messages':
+      return entry(
+        'sources',
+        'messages',
+        'Read chat app alerts',
+        'Read available notification previews from chat apps.',
+        'messages slack teams discord'
+      );
+    case 'sort':
+      return { ...item, about: 'Let my AI sort what Uuli flags in chat app alerts.' };
+    case 'microphone':
+      return entry(
+        'voice',
+        'microphone',
+        'Test your microphone',
+        'Check the default Windows audio input for chat.',
+        'mic sound volume'
+      );
+    case 'pill':
+      return entry(
+        'voice',
+        'pill',
+        'Ask Uuli from another app',
+        'Open the floating panel with Ctrl+Alt+U.',
+        'keyboard panel shortcut selection'
+      );
+    case 'left':
+      return { ...item, title: 'What left this computer' };
+    default:
+      return item;
+  }
+});
+
+export const settingsFor = (os: string) => (os === 'win32' ? windowsSettings : settings);
+
+const indexed = (rows: Setting[]) =>
+  rows.map((item) => ({
+    item,
+    fields: [item.title, item.aliases, item.about, settingGroup(item)].map(words)
+  }));
+const index = indexed(settings);
+const windowsIndex = indexed(windowsSettings);
+
+// Controls implemented by the Mac shell or its system services. Keep them out of
+// results on Windows, including the children of the two Mac-only groups.
+const macControls = new Set([
+  'calendar',
+  'mail',
+  'source-music',
+  'install',
+  'events',
+  'permissions',
+  'dictation-models',
+  'vocabulary',
+  'updates',
+  'due'
+]);
 
 export function availableSetting(
   id: string,
@@ -705,6 +766,14 @@ export function availableSetting(
 ) {
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
   if (id === 'debug') return dev;
+  if (os === 'win32' && id === 'microphone') return true;
+  if (
+    os === 'win32' &&
+    (macControls.has(id) ||
+      id.startsWith('permission-') ||
+      settings.some((row) => row.id === id && row.parent === 'pill'))
+  )
+    return false;
   if (id === 'vault') return !dev && os === 'darwin';
   if (id === 'window-titles') return os === 'win32';
   if (id === 'attachments') return os === 'darwin';
@@ -721,7 +790,7 @@ export function findSettings(
   if (!search.length) return [];
   const title = words(query).join(' ');
   const ranked = [];
-  for (const { item, fields } of index) {
+  for (const { item, fields } of os === 'win32' ? windowsIndex : index) {
     if (!availableSetting(item.id, dev, os, macDesktop)) continue;
     let score = 0;
     for (const term of search) {

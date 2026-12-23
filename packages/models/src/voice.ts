@@ -35,7 +35,12 @@ export interface UuliVoiceFiles {
 /** The program, model and voice for this system, or null when any of them is missing. */
 export function uuliVoiceFiles(): UuliVoiceFiles | null {
   const root = join(bundledAssets(), 'pocket-tts');
-  const target = `${process.platform}-${process.arch}`;
+  // The speech engine runs in a separate process. Windows 11 on Arm can
+  // run the checked x64 program alongside the native server and ONNX runtime.
+  const target =
+    process.platform === 'win32' && process.arch === 'arm64'
+      ? 'win32-x64'
+      : `${process.platform}-${process.arch}`;
   if (!POCKET_TTS_TARGETS[target]) return null;
   const program = join(
     root,

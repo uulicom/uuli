@@ -1544,11 +1544,11 @@ describe('no AI picked', () => {
     assert.equal(rows.rows[0].n, 0, 'nothing was written to the ledger');
   });
 
-  test('the no-AI line links Settings under Your AI and reads the same with the link as without', () => {
+  test('the no-AI line links to AI providers and reads the same with the link as without', () => {
     assert.equal(NO_AI_LINE.text, 'Settings');
     assert.equal(NO_AI_LINE.href, '/settings#connect');
     assert.equal(NO_AI_LINE.before + NO_AI_LINE.text + NO_AI_LINE.after, NO_AI);
-    assert.equal(NO_AI, 'Uuli has no AI to use yet. Pick one in Settings, under Your AI.');
+    assert.equal(NO_AI, 'Uuli has no AI to use yet. Pick one in Settings, under AI providers.');
   });
 });
 

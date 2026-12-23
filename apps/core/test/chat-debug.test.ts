@@ -528,7 +528,10 @@ describe('the chat debug trace', () => {
       ]
     );
     assert.equal(trace.calls[0].purpose, 'recall');
-    assert.match(trace.calls[0].label, /^Recall on this Mac/);
+    assert.match(
+      trace.calls[0].label,
+      process.platform === 'darwin' ? /^Recall on this Mac/ : /^Recall on this computer/
+    );
     const answer = trace.calls[1];
     assert.equal(answer.prompt, asked[0].input);
     assert.equal(answer.ok, true);

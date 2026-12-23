@@ -409,7 +409,7 @@ export const BUCKETS = [
   { slug: 'play', name: 'Play', about: 'Games, shows, music you listen to' },
   { slug: 'people', name: 'Communication', about: 'How and where you talk to people' },
   { slug: 'rhythm', name: 'Rhythm', about: 'When you work, rest and switch' },
-  { slug: 'machine', name: 'Your Mac', about: 'Hardware, setup and how you keep it' },
+  { slug: 'machine', name: 'Your computer', about: 'Hardware, setup and how you keep it' },
   { slug: 'web', name: 'The web', about: 'Sites you live on' }
 ] as const;
 

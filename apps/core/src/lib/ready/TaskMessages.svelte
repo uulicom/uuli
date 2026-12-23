@@ -2,6 +2,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { get, send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import { approveSend, ready } from '#lib/ready/ready.svelte.ts';
@@ -188,7 +189,10 @@
       </div>
     {/if}
   {/if}
-  {#if !data.reading}<p class="text-caption text-content-secondary">
+  {#if !platform.can('send-message')}<p class="text-caption text-content-secondary">
+      Saved messages are read-only on this computer.
+    </p>
+  {:else if !data.reading}<p class="text-caption text-content-secondary">
       Replies appear here when Uuli can read Messages. You can change access in Settings.
     </p>{/if}
   {#each data.messages as m (m.id)}

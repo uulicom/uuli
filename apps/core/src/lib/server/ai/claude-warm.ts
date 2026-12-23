@@ -1,4 +1,4 @@
-import { statSync, rmSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import type {
   Options,
   SpareProcess,
@@ -9,7 +9,7 @@ import type {
 import { installedMac } from '../homes.ts';
 import type { AgentChoice } from '@uuli/contract';
 import type { DriverHost } from './chat-driver.ts';
-import { providerTemp } from './provider-temp.ts';
+import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
 import type { CliRun, CliOut } from './run.ts';
 import { CLAUDEAI_CONNECTORS_OFF, claudeSignIn } from '../agent-env.ts';
 import { LIVE_SERVER_MS } from '../agent-tools.ts';
@@ -165,7 +165,7 @@ export function warmClaude(
       if (idle === slot)
         record('claude.warm', { phase: 'failed', ms: Math.round(performance.now() - started) });
       discard(slot);
-      rmSync(cwd, { recursive: true, force: true });
+      releaseProviderTemp(cwd);
     });
 }
 

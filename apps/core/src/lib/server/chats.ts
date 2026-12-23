@@ -94,7 +94,7 @@ export interface ChatMessage {
   created_at: string;
 }
 
-const titleOf = (text: string) => {
+export const titleOf = (text: string) => {
   const t = text.replace(/\s+/g, ' ').trim();
   return t.length > 48 ? `${t.slice(0, 47).trimEnd()}…` : t || 'New chat';
 };
@@ -686,7 +686,9 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
   const { chat, messages } = found;
   const last = messages.at(-1);
   if (!last || last.id !== answer || last.role !== 'uuli') return null;
-  if (!last.failed || last.trail?.attachments || last.trail?.reviewed) return null;
+  // A guest's question belongs to that guest. A normal retry would send it to the host.
+  if (!last.failed || last.trail?.attachments || last.trail?.reviewed || last.trail?.guest)
+    return null;
   // The lines it answered: the user's, back to the answer before it.
   const lines: ChatMessage[] = [];
   for (const m of messages.slice(0, -1).reverse()) {
@@ -1153,7 +1155,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               if (alt) image.alt = alt;
               (trail.images ??= []).push(image);
             } catch {
-              (trail.asides ??= []).push({ text: 'An image could not be saved on this Mac.' });
+              (trail.asides ??= []).push({ text: 'An image could not be saved on this computer.' });
             }
           }
           generated.length = 0;

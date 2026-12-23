@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, READ_FAILED, type ToldRow } from '#lib/api.ts';
-  import { AI_READS, SWITCHES, type AiReads } from '#lib/switches.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { AI_READS, switchText, type AiReads } from '#lib/switches.ts';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -16,8 +17,8 @@
    */
 
   const LEARN = 'Learn from my chats';
-  const PROMPTS = SWITCHES.aiPrompts;
-  const TURNS = SWITCHES.aiTurns;
+  const PROMPTS = $derived(switchText('aiPrompts', platform.words));
+  const TURNS = $derived(switchText('aiTurns', platform.words));
 
   let loaded = $state(false);
   let failed = $state(false);

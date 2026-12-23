@@ -1,3 +1,4 @@
+import { here } from '../words.ts';
 import { existsSync, lstatSync, statSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
@@ -122,7 +123,7 @@ export async function repoHistory(
     passage: { passage: text, head, mine: false, file: true }
   });
   const result = (body: string): LiveRead => ({
-    heading: 'Read just now, on this Mac',
+    heading: `Read just now, on this ${here.computer}`,
     lines: [line(`repo:${where}#${what}`, `Git ${what} · ${where}`, cutLine(body, 12000))],
     notes: []
   });
@@ -229,7 +230,7 @@ export async function repoHistory(
         at: date
       };
     });
-    return { heading: 'Read just now, on this Mac', lines, notes: [] };
+    return { heading: `Read just now, on this ${here.computer}`, lines, notes: [] };
   }
   if (what === 'status') {
     const r = await git(['status', '--porcelain=v1', '--branch', '--untracked-files=normal']);
@@ -244,7 +245,7 @@ export async function repoHistory(
         : 'Nothing changed since the last commit.'
     ].join('\n');
     return {
-      heading: 'Read just now, on this Mac',
+      heading: `Read just now, on this ${here.computer}`,
       lines: [line(`repo:${where}#status`, `Repo state · ${where} · read just now`, text)],
       notes: []
     };
@@ -253,7 +254,7 @@ export async function repoHistory(
   if (!r.ok && !r.stdout) return said("Git could not read that repo's changes.");
   const text = r.stdout.trim() || 'Nothing changed since the last commit.';
   return {
-    heading: 'Read just now, on this Mac',
+    heading: `Read just now, on this ${here.computer}`,
     lines: [
       line(
         `repo:${where}#changes`,

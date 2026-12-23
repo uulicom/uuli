@@ -92,6 +92,23 @@ test('it fetches the named files, leaves the voice and other systems out, and st
   assert.deepEqual(stamp.files, ['models.tar', 'pocket-tts.tar']);
 });
 
+test('Windows keeps only the reviewed x64 speech engine on both architectures', async () => {
+  await fetchShipping({
+    manifest: fakeRelease(),
+    assets,
+    download: downloader(),
+    target: 'win32-x64'
+  });
+  assert.ok(existsSync(join(assets, 'pocket-tts/win32-x64/pocket-tts.exe')));
+  assert.ok(!existsSync(join(assets, 'pocket-tts/darwin-arm64')));
+  assert.ok(!existsSync(join(assets, 'pocket-tts/voices')));
+});
+
+test('Windows tar listings accept CRLF but refuse drive names, backslashes and alternate streams', () => {
+  const bad = ['C:/outside', '..\\outside', 'dir/notes:stream'];
+  assert.deepEqual(badEntries(['good/file', ...bad, ''].join('\r\n')), bad);
+});
+
 test('it refuses a file whose SHA-256 is not the pinned one', async () => {
   const manifest = fakeRelease();
   manifest.assets[0].sha256 = 'a'.repeat(64);

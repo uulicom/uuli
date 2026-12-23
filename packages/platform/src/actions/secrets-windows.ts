@@ -22,6 +22,7 @@ interface Credential {
 
 const win = bindings((k) => {
   const advapi32 = k.load('advapi32.dll');
+  const kernel32 = k.load('kernel32.dll');
   k.struct('CREDENTIALW', {
     Flags: 'uint32_t',
     Type: 'uint32_t',
@@ -40,6 +41,7 @@ const win = bindings((k) => {
     decode: (ptr: unknown): Credential => k.decode(ptr, 'CREDENTIALW'),
     blob: (c: Credential): Buffer =>
       Buffer.from(k.decode(c.CredentialBlob, 'uint8_t', c.CredentialBlobSize) as Uint8Array),
+    GetLastError: kernel32.func('uint32_t __stdcall GetLastError()') as () => number,
     CredWriteW: advapi32.func('bool __stdcall CredWriteW(CREDENTIALW *cred, uint32_t flags)') as (
       cred: object,
       flags: number
@@ -56,10 +58,15 @@ const win = bindings((k) => {
 
 const target = (id: SecretId) => `${id.service}:${id.account}`;
 
-export async function readSecret(id: SecretId): Promise<string | null> {
+export async function readSecret(id: SecretId, strict = false): Promise<string | null> {
   const w = await win();
   const out: [unknown] = [null];
-  if (!w.CredReadW(target(id), CRED_TYPE_GENERIC, 0, out)) return null;
+  if (!w.CredReadW(target(id), CRED_TYPE_GENERIC, 0, out)) {
+    const ERROR_NOT_FOUND = 1168;
+    if (strict && w.GetLastError() !== ERROR_NOT_FOUND)
+      throw new Error('Windows Credential Manager could not be read.');
+    return null;
+  }
   try {
     return w.blob(w.decode(out[0])).toString('utf8').trim() || null;
   } finally {

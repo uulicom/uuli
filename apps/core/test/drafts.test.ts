@@ -2,7 +2,7 @@
 // to iCloud, Make's drafts go through the journal, and Show in Finder opens only a drafts folder.
 // A made-up home and memory, and a stand-in AI app.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { mock, test } from 'node:test';
 import type { AccessChoice } from '@uuli/contract';
@@ -93,7 +93,7 @@ test("Make says where kept pieces are in this computer's words, and nothing whil
   );
   assert.equal(
     keptWhere(true, wordsFor('PC')),
-    "Kept pieces are files in Uuli's own folder on this PC, because your Documents folder syncs to the cloud."
+    "Kept pieces are files in Uuli's own folder on this computer, because your Documents folder syncs to the cloud."
   );
 });
 
@@ -680,8 +680,29 @@ test('in a test, a draft is never written at the real home, even when HOME was p
   } finally {
     process.env.HOME = kept;
   }
+  for (const key of ['UULI_HOME', 'UULI_SCAN_HOME'] as const) {
+    const original = process.env[key]!;
+    try {
+      process.env[key] = join(userInfo().homedir, 'Documents');
+      await assert.rejects(draftsDir(), /real home/);
+    } finally {
+      process.env[key] = original;
+    }
+  }
   assert.ok((await draftsDir()).dir.length > 0, 'the throwaway home still works');
 });
+
+// Windows can create a hard link without the extra permission for symbolic links.
+function replaceWithLink(target: string, file: string) {
+  rmSync(file);
+  try {
+    symlinkSync(target, file);
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM')
+      throw error;
+    linkSync(target, file);
+  }
+}
 
 test('Make reopens the saved version by its journal ID, including older and same-title drafts', async () => {
   const first = await saveDraft('My notes', 'First version');
@@ -696,8 +717,7 @@ test('Make reopens the saved version by its journal ID, including older and same
   writeFileSync(first.file, '# My notes\n\nEdited on disk.');
   assert.equal((await (await get('id=' + first.batchId)).json()).draft.body, 'Edited on disk.');
   assert.equal((await get('id=../other.md')).status, 404);
-  rmSync(first.file);
-  symlinkSync(second.file, first.file);
+  replaceWithLink(second.file, first.file);
   assert.equal((await get('id=' + first.batchId)).status, 404);
   rmSync(first.file);
   assert.equal((await get('id=' + first.batchId)).status, 404);
@@ -741,11 +761,45 @@ test('stale edits, stale undo and files replaced by links leave the current cont
   assert.equal((await patch(saved.batchId, draft.revision, { undo: draft.undo })).status, 409);
   assert.equal(readFileSync(saved.file, 'utf8'), 'Edited in another app');
   const target = await saveDraft('Different file', 'Keep');
-  rmSync(saved.file);
-  symlinkSync(target.file, saved.file);
+  replaceWithLink(target.file, saved.file);
   assert.equal((await patch(saved.batchId, target.revision, { body: 'Later' })).status, 404);
   assert.equal((await patch(target.file, target.revision, { body: 'Later' })).status, 404);
   assert.equal(readFileSync(target.file, 'utf8'), '# Different file\n\nKeep\n');
+});
+
+test('reopening during two saves returns a complete draft and keeps one undo', async () => {
+  const saved = await saveDraft('Shift rota', 'Original');
+  const read = () => draftRoute({ url: new URL('http://localhost/api/draft?id=' + saved.batchId) });
+  const [one, two, ...opened] = await Promise.all([
+    patch(saved.batchId, saved.revision, { body: 'Monday' }),
+    patch(saved.batchId, saved.revision, { body: 'Tuesday' }),
+    ...Array.from({ length: 6 }, read)
+  ]);
+  assert.deepEqual([one.status, two.status].sort(), [200, 409]);
+  const { draft } = await (one.ok ? one : two).json();
+  assert.ok(draft.body === 'Monday' || draft.body === 'Tuesday');
+  for (const response of opened) {
+    assert.equal(response.status, 200);
+    const { draft: view } = await response.json();
+    assert.ok(view.body === 'Original\n' || view.body === draft.body);
+  }
+  assert.equal((await (await read()).json()).draft.body, draft.body);
+  assert.equal((await patch(saved.batchId, draft.revision, { undo: draft.undo })).status, 200);
+  assert.equal((await (await read()).json()).draft.body, 'Original\n');
+});
+
+test('a draft with another hard link stays out of search and edits until it has one name', async () => {
+  const saved = await saveDraft('Only copy', 'Unchanged');
+  const other = join(home, 'other.md');
+  linkSync(saved.file, other);
+  const list = async () =>
+    (await (await draftRoute({ url: new URL('http://localhost/api/draft?saved') })).json()).drafts;
+  const match = (draft: { id: string }) => draft.id === saved.batchId;
+  assert.equal((await list()).some(match), false);
+  assert.equal((await patch(saved.batchId, saved.revision, { body: 'Later' })).status, 404);
+  assert.equal(readFileSync(other, 'utf8'), '# Only copy\n\nUnchanged\n');
+  rmSync(other);
+  assert.equal((await list()).some(match), true);
 });
 
 test('a brief in the local iCloud fallback edits the same file', async () => {

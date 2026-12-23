@@ -2,6 +2,7 @@
 // discovers chat-capable models (filtering out embedding-only models), resolves real context
 // lengths for options.num_ctx, streams responses and bridges Ollama tool_calls into Uuli's
 // authenticated localCatalog (/mcp/local) tools.
+import { here } from '../words.ts';
 import { readFileSync } from 'node:fs';
 import type { TokenCounts, ToolUse } from '@uuli/contract';
 import type { ModelOption } from '../../chats/models.ts';
@@ -238,7 +239,7 @@ export async function ollamaReady(): Promise<{
         ok: false,
         reachable: false,
         models: 0,
-        message: 'Start Ollama on this Mac, then choose Connect again.'
+        message: `Start Ollama on this ${here.computer}, then choose Connect again.`
       };
     }
     const models = await listOllamaModels({ fresh: true });
@@ -257,7 +258,7 @@ export async function ollamaReady(): Promise<{
       ok: false,
       reachable: false,
       models: 0,
-      message: 'Start Ollama on this Mac, then choose Connect again.'
+      message: `Start Ollama on this ${here.computer}, then choose Connect again.`
     };
   }
 }

@@ -401,7 +401,7 @@ export function agentFromPick(
   if (!isPick(asked)) return { refused: 'agent: not None or { cli, profileDir }' };
   const ai = detected.find((a) => a.cli === asked.cli && a.path);
   const profile = ai?.profiles.find((p) => p.dir === asked.profileDir);
-  if (!ai || !profile) return { refused: 'agent: not an AI on this Mac' };
+  if (!ai || !profile) return { refused: 'agent: not an AI on this computer' };
   return { agent: { cli: ai.cli, profileDir: profile.dir || undefined } };
 }
 

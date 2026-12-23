@@ -9,7 +9,7 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { providerHealth } from './ai/health.ts';
 import { pageAccess } from './live/page-access.ts';
-import { profileId, grants } from './mcp-grants.ts';
+import { fullTextAllowed, profileId, grants } from './mcp-grants.ts';
 import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
@@ -96,6 +96,9 @@ export async function catalog(chat?: string) {
         .filter((p) => !access.privateMode || isLocalProvider(p.agent.cli))
         .map(async (p) => {
           const profile = await details(p.agent, p.label);
+          // The agent picker uses the same profiles without a chat ID. A guest may
+          // have a different sharing choice from the host of this conversation.
+          if (!(await fullTextAllowed(access, p.agent))) profile.limited = true;
           if (profile.signInId) clearPlan(p.agent);
           else if (chat) {
             profile.usage = planUsage(p.agent);

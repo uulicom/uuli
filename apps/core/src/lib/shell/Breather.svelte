@@ -49,18 +49,20 @@
   href="/home"
   class="pressable relative mt-1 mb-2 shrink-0 rounded-full dark:ring-1 dark:ring-border-control"
   aria-label="Uuli, home"
-  title={!v
-    ? 'Uuli'
-    : mode === 'on'
-      ? 'Noting your day'
-      : mode === 'paused'
-        ? until
-          ? 'On a breather until ' + until
-          : 'On a breather'
-        : 'Not noting your day'}
+  title={platform.sample
+    ? 'Garden club sample'
+    : !v
+      ? 'Uuli'
+      : mode === 'on'
+        ? 'Noting your day'
+        : mode === 'paused'
+          ? until
+            ? 'On a breather until ' + until
+            : 'On a breather'
+          : 'Not noting your day'}
 >
   <MarkCircle size={30} label="" />
-  {#if v}
+  {#if v && !platform.sample}
     <span
       class="absolute -end-0.5 -bottom-0.5 grid size-3.5 place-items-center rounded-full border-2 border-surface-window {mode ===
       'on'
@@ -79,7 +81,7 @@
   {/if}
 </a>
 {@render children()}
-{#if v}
+{#if v && !platform.sample}
   <span class="sr-only" role="status">
     {mode === 'on'
       ? 'Uuli is noting your day'
@@ -122,8 +124,10 @@
         ? until
           ? 'Paused until ' + until + ' · Resume now'
           : 'Resume noting your day'
-        : 'Start noting messages, pages, files, the app in front and your calendar on this ' +
-          w.computer}
+        : platform.os === 'win32'
+          ? 'Start noting the app in front, file changes, browsing and chat alerts according to your settings.'
+          : 'Start noting messages, pages, files, the app in front and your calendar on this ' +
+            w.computer}
       onclick={() => (mode === 'paused' ? back() : setWatch({ action: 'on' }))}
     >
       <Icon name="play" size={18} />

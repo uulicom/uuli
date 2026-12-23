@@ -125,6 +125,9 @@ export function countryName(code: string): string {
 
 /** The zone's city as people say it: "America/Los_Angeles" is Los Angeles. */
 export function zoneCity(zone: string): string {
+  // IANA's fixed-offset Etc names use the POSIX sign, opposite to a clock offset.
+  const fixed = /^Etc\/GMT([+-])(\d{1,2})$/.exec(zone);
+  if (fixed) return 'UTC' + (fixed[1] === '+' ? '-' : '+') + fixed[2];
   return (zone.split('/').pop() ?? zone).replace(/_/g, ' ');
 }
 

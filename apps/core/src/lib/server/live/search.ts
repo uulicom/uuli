@@ -1,6 +1,7 @@
 // A chat's file search: names, text, or both, in one folder (the home by default). Spotlight on a
 // real home, `git grep` inside a repo, and a bounded walk in a scratch copy or when Spotlight gives
 // nothing. Every hit passes `check`; at most `HITS_MAX` come back.
+import { here } from '../words.ts';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -232,5 +233,5 @@ export async function searchFiles(
       : []),
     'Open a hit with read_file to read around it.'
   ];
-  return { heading: 'Read just now, on this Mac', lines, notes };
+  return { heading: `Read just now, on this ${here.computer}`, lines, notes };
 }

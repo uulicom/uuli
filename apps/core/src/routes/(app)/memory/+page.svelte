@@ -26,7 +26,7 @@
   import StillOpen from '#lib/memory/StillOpen.svelte';
   import { stillOpen } from '#lib/memory/still-open.ts';
   import { platform } from '#lib/platform.svelte.ts';
-  import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
+  import { sourceLabel } from '#lib/reveal/sources.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
@@ -315,7 +315,7 @@
             : 'Uuli guessed this'
           : selNode?.type === 'item'
             ? selNode.source
-              ? `Seen in ${SOURCE_LABEL[selNode.source]}`
+              ? `Seen in ${sourceLabel(selNode.source, platform.words)}`
               : `Something on this ${w.computer}`
             : undefined
   );
@@ -699,7 +699,9 @@
                 {#each seenShown as g (g.source ?? 'elsewhere')}
                   <article class="card flex flex-col gap-2.5 px-4 py-3.5">
                     <h3 class="text-body font-semibold">
-                      {g.source ? SOURCE_LABEL[g.source] : `Elsewhere on this ${w.computer}`}
+                      {g.source
+                        ? sourceLabel(g.source, platform.words)
+                        : `Elsewhere on this ${w.computer}`}
                       <span class="text-content-muted text-small ms-1 font-normal">
                         {g.things.length}
                       </span>

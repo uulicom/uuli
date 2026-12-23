@@ -15,6 +15,11 @@ const win = bindings((k) => {
   const version = k.load('version.dll');
   const childProc = k.proto('bool __stdcall UuliChildProc(void *hwnd, intptr_t lParam)');
   return {
+    address: (handle: Hwnd) => k.address(handle),
+    GetLastInputInfo: user32.func('bool __stdcall GetLastInputInfo(void *info)') as (
+      info: Buffer
+    ) => boolean,
+    GetTickCount: kernel32.func('uint32_t __stdcall GetTickCount()') as () => number,
     decodeText: (ptr: unknown, chars: number): string => k.decode(ptr, 'char16_t', chars),
     decodeWords: (ptr: unknown, n: number): number[] => k.decode(ptr, 'uint16_t', n),
     GetForegroundWindow: user32.func('void * __stdcall GetForegroundWindow()') as () => Hwnd,
@@ -130,12 +135,52 @@ export async function frontWindow(): Promise<Hwnd | null> {
   return (await win()).GetForegroundWindow() || null;
 }
 
-export async function frontApp(): Promise<string | null> {
-  const hwnd = await frontWindow();
-  return hwnd ? windowApp(hwnd) : null;
+// Both clocks are 32-bit milliseconds since boot. A wrap is normal after about
+// 49 days. GetLastInputInfo can briefly run ahead of the system clock.
+export function elapsedInputMs(now: number, last: number): number {
+  const elapsed = (now - last) >>> 0;
+  return elapsed > 0xffff_ffff - 1_000 ? 0 : elapsed;
 }
 
-export async function frontWindowTitle(): Promise<string | null> {
+/** Time since input in this session. No keyboard or pointer events are requested. */
+export async function idleMs(): Promise<number | null> {
+  const w = await win();
+  const info = Buffer.alloc(8);
+  info.writeUInt32LE(info.length); // LASTINPUTINFO.cbSize, then dwTime
+  return w.GetLastInputInfo(info) ? elapsedInputMs(w.GetTickCount(), info.readUInt32LE(4)) : null;
+}
+
+export async function frontApp(): Promise<string | null> {
   const hwnd = await frontWindow();
-  return hwnd ? windowTitle(hwnd) : null;
+  const image = hwnd ? await windowImage(hwnd) : null;
+  if (!image || /^(?:LockApp|LogonUI|winlogon)\.exe$|\.scr$/i.test(win32.basename(image)))
+    return null;
+  return nameOf(await win(), image);
+}
+
+/** Check both the translated display name and the executable, including Edge's fallback name. */
+export function browserWindow(name: string, program: string): boolean {
+  return /\b(edge|msedge|iexplore|chrome|chromium|brave|firefox|opera|vivaldi|arc|safari|browser|waterfox|librewolf|zen|floorp|thorium|duckduckgo)\b/i.test(
+    name + ' ' + program
+  );
+}
+
+export async function frontWindowTitle(expectedApp?: string, pages = true): Promise<string | null> {
+  const w = await win();
+  const hwnd = w.GetForegroundWindow();
+  if (!hwnd) return null;
+  const pid = pidOf(w, hwnd);
+  const image = pid && (await windowImage(hwnd));
+  if (!image) return null;
+  const app = nameOf(w, image);
+  if (expectedApp !== undefined && app !== expectedApp) return null;
+  if (!pages && browserWindow(app, win32.basename(image))) return null;
+  // A focus change must never attach the next app's title to this sample.
+  const sameWindow = () => {
+    const current = w.GetForegroundWindow();
+    return current && w.address(current) === w.address(hwnd) && pidOf(w, current) === pid;
+  };
+  if (!sameWindow()) return null;
+  const title = await windowTitle(hwnd);
+  return sameWindow() && (await windowImage(hwnd)) === image ? title : null;
 }

@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { Observation } from '@uuli/contract';
   import { attentionWords } from './chapters.ts';
   import { RESOLVE_MS, type Field } from './field.ts';
   import SourceGlyph from './SourceGlyph.svelte';
   import {
-    SOURCE_LABEL,
+    sourceLabel,
     distinctSources,
     joinNames,
     readHeroes,
@@ -70,7 +71,7 @@
   const sources = $derived(distinctSources(evidence));
   const agree = $derived(sources.length >= 2);
   const verdict = $derived.by(() => {
-    const names = joinNames(sources.map((s) => SOURCE_LABEL[s]));
+    const names = joinNames(sources.map((s) => sourceLabel(s, platform.words)));
     if (browse) {
       if (playful) return agree ? `${names}: both true at once` : `From ${names}`;
       return agree ? `${names} agree` : `From ${names}`;
@@ -188,7 +189,9 @@
         >
           <span class="mark" bind:this={markEls[i]}><SourceGlyph source={item.source} /></span>
           <span class="text">
-            <span class={browse ? 'rv-eyebrow' : 'source'}>{SOURCE_LABEL[item.source]}</span>
+            <span class={browse ? 'rv-eyebrow' : 'source'}>
+              {sourceLabel(item.source, platform.words)}
+            </span>
             <span class="detail" class:sr={!browse}>
               {#each splitNumbers(item.detail) as part, p (p)}{#if part.kind === 'words'}{part.text}{:else}<strong
                     class:date={part.kind === 'date'}
@@ -265,7 +268,7 @@
       </p>
       {#if browse}
         <p class="why rv-wait" class:rv-a-rise={cue >= 4} style:--d="{delay.seal + 220}ms">
-          {whyLine(observation)}
+          {whyLine(observation, platform.words)}
         </p>
         {#if share}
           <p class="share rv-wait" class:rv-a-rise={cue >= 4} style:--d="{delay.seal + 300}ms">

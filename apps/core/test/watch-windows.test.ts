@@ -27,6 +27,8 @@ const started: string[] = [];
 /** What the watcher passed to the title reader, while the window titles block runs. */
 const passed: { allowedOnWindows: boolean }[] = [];
 let titlesBlock = false;
+let idle = 0;
+let onTitle: (() => Promise<void>) | undefined;
 
 mock.module('@uuli/platform', {
   exports: {
@@ -47,10 +49,12 @@ mock.module('@uuli/platform', {
     },
     // The window titles block stands in for Windows' window manager, the one place that reads a
     // title; every other block reaches the platform's own readers, as before the merge.
+    windowsIdleMs: async () => idle,
     frontApp: async () => (titlesBlock ? 'Notepad' : platform.frontApp()),
     frontWindowTitle: async (yes: { allowedOnWindows: boolean }) => {
       if (!titlesBlock) return platform.frontWindowTitle(yes);
       passed.push(yes);
+      await onTitle?.();
       return null;
     }
   }
@@ -58,8 +62,10 @@ mock.module('@uuli/platform', {
 const { BROWSERS, WINDOWS_NOTIFICATIONS_DB } = await import('@uuli/funnel');
 const { Memory, memory } = await import('@uuli/memory');
 type Memory = (typeof Memory)['prototype'];
-const { setWatch, sweepNow, watchState } = await import('../src/lib/server/watch/sweep.ts');
-const { sampleFront } = await import('../src/lib/server/sources/front.ts');
+const { checkInboxes, setWatch, sweepNow, watchState } =
+  await import('../src/lib/server/watch/sweep.ts');
+const { sampleFront, currentFront, IDLE_AWAY_MS } =
+  await import('../src/lib/server/sources/front.ts');
 const { GET, POST } = await import('../src/routes/api/window-titles/+server.ts');
 const { agentIcon } = await import('../src/lib/server/agent-icon.ts');
 const { readVisits } = await import('../src/lib/server/sources/visits.ts');
@@ -87,6 +93,26 @@ function history(profileDir: string, visits: { url: string; title: string; at: n
   });
   db.close();
 }
+
+test('Windows history respects the instant a breather ends within a second', async () => {
+  const home = join(dir, 'breather');
+  const edge = BROWSERS.find((b) => b.label === 'Microsoft Edge');
+  assert.ok(edge?.chromium);
+  const resume = Math.floor(NOW / 1000) * 1000 - 1500;
+  history(
+    join(home, edge.chromium, 'Default'),
+    [-1, 0, 1].map((ms) => ({
+      url: `https://example.org/page/${ms}`,
+      title: String(ms),
+      at: resume + ms
+    }))
+  );
+  const { visits } = await readVisits(home, new Date(resume), { titles: true });
+  assert.deepEqual(
+    visits.map((v) => v.title),
+    ['1']
+  );
+});
 
 test('on Windows, pages since the cursor come from every profile the browser scanner reads', async () => {
   const home = join(dir, 'home');
@@ -304,8 +330,16 @@ function untilNoticed(folder: string, name: string, bound = 30_000): Promise<voi
  * the watcher opens. The probe is dated a minute back, so no sweep counts it as a change.
  */
 async function watching(folder: string) {
-  file(join(folder, 'probe.txt'), NOW - 60_000);
-  await untilNoticed(folder, 'probe.txt');
+  // A single write can land before the OS starts delivering notices. Repeat only the
+  // backdated readiness probe. The changes tested below still happen exactly once.
+  const probe = () => file(join(folder, 'probe.txt'), NOW - 60_000);
+  probe();
+  const again = setInterval(probe, 250);
+  try {
+    await untilNoticed(folder, 'probe.txt');
+  } finally {
+    clearInterval(again);
+  }
 }
 
 test(
@@ -391,17 +425,25 @@ test('a picked AppData is neither watched nor walked', async () => {
 test(
   'a picked folder on another drive is noted, though every folder never noted is on this one',
   { skip: process.platform !== 'win32' && 'only Windows paths carry a drive' },
-  () => {
-    const never = neverNoted();
-    const here = parse(never[0]).root.toUpperCase();
-    const other = here === 'D:\\' ? 'E:\\' : 'D:\\';
-    assert.ok(
-      never.every((root) => parse(root).root.toUpperCase() === here),
-      'the folders never noted share one drive'
-    );
-    assert.equal(within(join(never[0], 'db'), never), true, 'inside one of them');
-    assert.equal(within(join(other, 'code', 'garden'), never), false, 'on another drive');
-  }
+  () =>
+    withEnv(
+      {
+        UULI_SCAN_HOME: join(dir, 'profile'),
+        LOCALAPPDATA: join(dir, 'profile', 'AppData', 'Local')
+      },
+      async () => {
+        const never = neverNoted();
+        assert.ok(never.includes(join(dir, 'profile', 'AppData')));
+        const here = parse(never[0]).root.toUpperCase();
+        const other = here === 'D:\\' ? 'E:\\' : 'D:\\';
+        assert.ok(
+          never.every((root) => parse(root).root.toUpperCase() === here),
+          'the folders never noted share one drive'
+        );
+        assert.equal(within(join(never[0], 'db'), never), true, 'inside one of them');
+        assert.equal(within(join(other, 'code', 'garden'), never), false, 'on another drive');
+      }
+    )
 );
 
 test(
@@ -678,6 +720,50 @@ describe('chat app alerts on Windows', () => {
     await sweepEnded();
   });
 
+  test('new Windows chat previews are read between sweeps, only while allowed and once per change', async () => {
+    const store = join(home, WINDOWS_NOTIFICATIONS_DB);
+    const db = new DatabaseSync(store);
+    try {
+      db.exec('pragma journal_mode=wal;');
+      const add = (id: number) =>
+        db
+          .prepare('insert into Notification values (?, 1, ?, ?, ?)')
+          .run(
+            id,
+            'toast',
+            Buffer.from(
+              '<toast><visual><binding><text>Mara Quill</text><text>Bring seeds for the garden.</text></binding></visual></toast>'
+            ),
+            fileTime(Date.now() - 1000)
+          );
+      await set(true, {}, 9);
+      await sweepNow();
+      copied.length = 0;
+      await checkInboxes();
+      assert.ok(!copied.includes(store), 'no copy for an unchanged database');
+      add(11);
+      await checkInboxes();
+      assert.equal(await alertRow(), 11);
+      const copies = copied.length;
+      assert.ok(copied.includes(store));
+      await checkInboxes();
+      assert.equal(copied.length, copies);
+      await set(false, {}, 11);
+      add(12);
+      await checkInboxes();
+      assert.equal(await alertRow(), 11);
+      assert.equal(copied.length, copies, 'nothing read with alerts disabled');
+      await set(true, { pausedUntil: '9999-12-31T00:00:00.000Z' }, 11);
+      await sweepNow();
+      add(13);
+      await checkInboxes();
+      assert.equal(await alertRow(), 11);
+      assert.equal(copied.length, copies, 'nothing read while paused');
+    } finally {
+      db.close();
+    }
+  });
+
   /** A resume starts a sweep of its own; it ends before the next test, and this folder, go. */
   async function sweepEnded() {
     const g = globalThis as { uuliWatch?: { running?: boolean } };
@@ -716,24 +802,76 @@ describe('Note window titles', () => {
   test('until the person answers, Your day asks and the watcher passes no yes', async () => {
     await (await memory()).setSetting('watch', { on: true, pausedUntil: null, cursors: {} });
     assert.deepEqual(await answer(), { answered: false, on: false });
-    assert.deepEqual(await nextLook(), { allowedOnWindows: false });
+    assert.deepEqual(await nextLook(), {
+      allowedOnWindows: false,
+      expectedApp: 'Notepad',
+      pages: false
+    });
   });
 
   test('Turn on is kept, the offer does not come back, and the watcher passes the yes', async () => {
     assert.equal((await post({ on: true })).status, 200);
     assert.deepEqual(await answer(), { answered: true, on: true });
-    assert.deepEqual(await nextLook(), { allowedOnWindows: true });
+    assert.deepEqual(await nextLook(), {
+      allowedOnWindows: true,
+      expectedApp: 'Notepad',
+      pages: false
+    });
   });
 
   test('Not now is kept too, and the watcher passes no yes', async () => {
     assert.equal((await post({ on: false })).status, 200);
     assert.deepEqual(await answer(), { answered: true, on: false });
-    assert.deepEqual(await nextLook(), { allowedOnWindows: false });
+    assert.deepEqual(await nextLook(), {
+      allowedOnWindows: false,
+      expectedApp: 'Notepad',
+      pages: false
+    });
+  });
+
+  test('idle time and an explicit no to apps stop sampling before looking at a title', async () => {
+    passed.length = 0;
+    assert.equal(currentFront()?.app, 'Notepad');
+    idle = IDLE_AWAY_MS;
+    await sampleFront();
+    idle = 0;
+    assert.equal(currentFront(), null);
+    await (await memory()).setSetting('access', { sources: { apps: false } });
+    await sampleFront();
+    assert.equal(currentFront(), null);
+    assert.deepEqual(passed, []);
   });
 
   test('an answer that is not true or false is refused and changes nothing', async () => {
     assert.equal((await post({ on: 'yes' })).status, 400);
     assert.deepEqual(await answer(), { answered: true, on: false });
+  });
+
+  test('a breather or off ends the current app immediately, even between looks', async () => {
+    for (const action of ['pause', 'off'] as const) {
+      await (await memory()).setSetting('access', { sources: { apps: true } });
+      await (await memory()).setSetting('watch', { on: true, pausedUntil: null });
+      await sampleFront();
+      assert.equal(currentFront()?.app, 'Notepad');
+      await setWatch(action);
+      assert.equal(currentFront(), null);
+    }
+  });
+
+  test('a look still waiting for a window cannot restart app time during a breather', async () => {
+    await (await memory()).setSetting('access', { sources: { apps: true } });
+    await (await memory()).setSetting('watch', { on: false, pausedUntil: null });
+    await sampleFront();
+    await (await memory()).setSetting('watch', { on: true, titles: true, pausedUntil: null });
+    onTitle = async () => {
+      await setWatch('pause');
+    };
+    try {
+      await sampleFront();
+      assert.equal(currentFront(), null);
+    } finally {
+      onTitle = undefined;
+    }
   });
 });
 

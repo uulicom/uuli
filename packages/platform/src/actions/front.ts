@@ -11,6 +11,11 @@ import { os } from '../os.ts';
 import * as windows from './front-windows.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
+/** Milliseconds since input in the current Windows session, or null when unknown. */
+export async function windowsIdleMs(): Promise<number | null> {
+  return os === 'win32' ? windows.idleMs() : null;
+}
+
 /** The name of the app in front, or null when there is none. */
 export async function frontApp(): Promise<string | null | Unavailable> {
   const off = unavailable('watch-front-app');
@@ -30,13 +35,18 @@ export async function frontApp(): Promise<string | null | Unavailable> {
  * Accessibility, or on Windows unless `allowedOnWindows` (the person's "Note window titles").
  */
 export async function frontWindowTitle({
-  allowedOnWindows
+  allowedOnWindows,
+  expectedApp,
+  pages
 }: {
   allowedOnWindows: boolean;
+  /** Capture only the previously sampled app, and skip browser titles when pages are off. */
+  expectedApp?: string;
+  pages?: boolean;
 }): Promise<string | null | Unavailable> {
   const off = unavailable('watch-window-titles');
   if (off) return off;
-  if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle() : null;
+  if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle(expectedApp, pages) : null;
   const r = await run(
     '/usr/bin/osascript',
     [

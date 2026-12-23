@@ -44,7 +44,7 @@ test('counts screenshots in Pictures by modified date: in total, in 30 days and 
     kind: 'screenshots',
     key: 'screenshots',
     label: 'Screenshots',
-    text: '5 screenshots on this PC, 3 in the last 30 days.',
+    text: '5 screenshots on this computer, 3 in the last 30 days.',
     weight: 5,
     facts: { total: 5, last30d: 3 }
   });

@@ -1,5 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { platform } from '#lib/platform.svelte.ts';
+  import LinkLine from '#lib/ui/LinkLine.svelte';
+  import { NO_AI_LINE } from '#lib/no-ai.ts';
   import { get, send } from '#lib/api.ts';
   import ModePicker from './ModePicker.svelte';
   import type { ModeScope, PlanUsage } from './models.ts';
@@ -32,7 +35,12 @@
     disabled?: boolean;
     saving?: boolean;
     failure?: string;
-    onchange?: (agent: AgentCli | undefined, signInId?: string, usage?: PlanUsage) => void;
+    onchange?: (
+      agent: AgentCli | undefined,
+      signInId?: string,
+      usage?: PlanUsage,
+      limited?: boolean
+    ) => void;
     home?: ChatChoice | null;
   } = $props();
 
@@ -93,7 +101,7 @@
     };
   });
   $effect(() => {
-    onchange?.(active?.cli, active?.signInId, active?.usage);
+    onchange?.(active?.cli, active?.signInId, active?.usage, active?.limited);
   });
 
   async function choose(
@@ -261,7 +269,7 @@
               void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
           />
         {/key}
-        {#if chat && data.offer?.profile === profile.id && !choice?.mode}
+        {#if platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
           <button
             type="button"
             class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
@@ -325,4 +333,8 @@
   >
     Couldn’t load AI choices. Try again
   </button>
+{:else if data && !chat && !defaults && platform.os === 'win32'}
+  <p class="pb-1 text-small text-content-secondary">
+    <LinkLine line={NO_AI_LINE} /> Search this computer with {platform.shortcut.label('K')}.
+  </p>
 {/if}

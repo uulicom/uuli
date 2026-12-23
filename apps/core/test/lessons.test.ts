@@ -182,6 +182,20 @@ async function met() {
   } satisfies Reveal);
 }
 
+test('What matters displays only the sealed counts when full text is off', async () => {
+  const { memory } = await import('@uuli/memory');
+  const mem = await memory();
+  await met();
+  for (const privateMode of [true, false]) {
+    await mem.mergeSetting('access', { privateMode, aiReadsText: false });
+    const summary = await heard();
+    assert.equal(summary.met, true);
+    assert.deepEqual(summary.parts, []);
+    assert.equal(summary.left.length, 1);
+    assert.match(summary.left[0], /^Full text is turned off\..*Only counts are available\.$/);
+  }
+});
+
 test("What your AI hears shows what who_am_i sends, and Undo on That's wrong puts the claim back", async (t) => {
   await namesOff(t);
   const { memory } = await import('@uuli/memory');

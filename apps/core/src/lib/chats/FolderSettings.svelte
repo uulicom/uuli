@@ -19,6 +19,7 @@
     developerApproval,
     defaultEfforts,
     modes,
+    chatModes,
     supportsAuto,
     type ChatMode,
     modelOf,
@@ -80,6 +81,7 @@
   let source = $state(initial.project ?? '');
   const tabs = ['General', 'Development environment', 'CLI access'] as const;
   const enabled = $derived(platform.macDesktop && !ids);
+  const workSessions = $derived(platform.can('live-commands'));
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
   let globalIsolation = $state<boolean>();
@@ -379,6 +381,10 @@
       Inspect and plan without making changes.
     {:else if mode === 'ask'}
       Use existing approvals and ask before granting new access.
+    {:else if !workSessions}
+      This saved mode requires a work session for project changes. Work sessions are unavailable on
+      this computer.
+      {#if mode === 'auto'}Auto can still allow public page reads.{/if}
     {:else}
       {#if mode === 'edits'}
         Uuli saves ordinary edits in approved checkouts, even after reading outside sources.
@@ -501,7 +507,7 @@
             : 'Off'}
         </label>
       {/if}
-      {#if checkout}
+      {#if checkout && workSessions}
         <label class={row}>
           <input type="checkbox" class={box} bind:checked={useCheckout} />
           Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
@@ -556,28 +562,32 @@
             {#if specialists.length}
               <details class="mb-5">
                 <summary class="cursor-pointer text-accent-label">
-                  Workflow and agent notes for this folder
+                  {workSessions
+                    ? 'Workflow and agent notes for this folder'
+                    : 'Agent notes for this folder'}
                 </summary>
-                <label class="grid gap-2 py-2">
-                  Default workflow
-                  <Dropdown
-                    bind:value={defaultWorkflowId}
-                    label="Default workflow"
-                    options={[
-                      { value: '', label: 'Choose at launch' },
-                      ...workflows.map((w) => ({ value: w.id, label: w.name }))
-                    ]}
-                  />
-                </label>
-                <label>
-                  Concurrent workers <input
-                    type="number"
-                    min="1"
-                    max="16"
-                    placeholder="3"
-                    bind:value={maxConcurrentWorkers}
-                  />
-                </label>
+                {#if workSessions}
+                  <label class="grid gap-2 py-2">
+                    Default workflow
+                    <Dropdown
+                      bind:value={defaultWorkflowId}
+                      label="Default workflow"
+                      options={[
+                        { value: '', label: 'Choose at launch' },
+                        ...workflows.map((w) => ({ value: w.id, label: w.name }))
+                      ]}
+                    />
+                  </label>
+                  <label>
+                    Concurrent workers <input
+                      type="number"
+                      min="1"
+                      max="16"
+                      placeholder="3"
+                      bind:value={maxConcurrentWorkers}
+                    />
+                  </label>
+                {/if}
                 {#each specialists as specialist (specialist.id)}
                   <label class="grid gap-1 mt-3">
                     {specialist.name}
@@ -593,7 +603,7 @@
             <div class="grid items-start gap-5 @3xl:grid-cols-2">
               <section class={section}>
                 <h2 class="font-semibold text-base text-content-primary">
-                  Project &amp; work sessions
+                  {workSessions ? 'Project & work sessions' : 'Project'}
                 </h2>
                 <div class="flex flex-col gap-2">
                   <div class="flex items-end gap-2">
@@ -676,14 +686,14 @@
                     </p>
                   </div>
                 {/snippet}
-                {#if developer}
+                {#if workSessions && developer}
                   <details>
                     <summary class="cursor-pointer font-medium text-accent-label mb-2">
                       Advanced work session settings
                     </summary>
                     {@render sessionSettings()}
                   </details>
-                {:else}
+                {:else if workSessions}
                   {@render sessionSettings()}
                 {/if}
                 {#if enabled && project.trim()}
@@ -760,7 +770,10 @@
                         label="Chat mode"
                         value={mode}
                         onchange={pickMode}
-                        options={[{ value: '', label: 'Uuli default · Ask me' }, ...modes]}
+                        options={[
+                          { value: '', label: 'Uuli default · Ask me' },
+                          ...chatModes(workSessions, mode)
+                        ]}
                       />
                     {/if}
                   {/if}

@@ -32,6 +32,7 @@ const ON_WINDOWS: FeatureId[] = [
   'system',
   'screenshots',
   'secrets',
+  'choose-folder',
   'show-in-folder',
   'add-to-calendar',
   'system-voice',

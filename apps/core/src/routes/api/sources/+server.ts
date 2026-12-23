@@ -8,11 +8,11 @@ import { defaultProfileDir, describeSources, detectAgents, profileLabelFor } fro
 import { memory } from '@uuli/memory';
 import { sourceTile } from '#lib/switches.ts';
 import { modelsPresent } from '@uuli/models';
-import { userFolder } from '@uuli/platform';
+import { redirectedFolder, userFolder } from '@uuli/platform';
 import { ownProfileDir } from '#lib/server/agent-env.ts';
 import type { WelcomeAgent } from '#lib/api.ts';
 import { findCodeFolders } from '#lib/server/code-folders.ts';
-import { isScratchCopy, NO_HOME, readHome } from '#lib/server/homes.ts';
+import { limitedToHome, NO_HOME, readHome, windowsSample } from '#lib/server/homes.ts';
 
 /** The everyday places the access screen offers, by the name the person sees. */
 const EVERYDAY = [
@@ -112,23 +112,24 @@ export async function GET(event?: { url: URL }) {
     return json(access?.privateMode ? clients : installationChoices(clients));
   }
   // A scratch copy offers only folders inside its own home, never this Mac's.
-  const scratch = isScratchCopy();
+  const scratch = limitedToHome();
   // Everyday folders where the system keeps them (OneDrive may move them on Windows); code
   // folders found where repositories really are.
   const everyday = (
     await Promise.all(
-      EVERYDAY.map(async ({ name, folder }) => ({
-        name,
-        path: scratch ? join(home, name) : await userFolder(folder),
-        kind: 'everyday' as const
-      }))
+      EVERYDAY.map(async ({ name, folder }) => {
+        const path = scratch ? join(home, name) : await userFolder(folder);
+        const redirected = !scratch && (await redirectedFolder(path, home));
+        return { name, path, kind: 'everyday' as const, ...(redirected ? { redirected } : {}) };
+      })
     )
-  ).filter((f) => existsSync(f.path));
+  ).filter((f) => f.redirected || existsSync(f.path));
   const code = (await findCodeFolders())
     .filter((c) => !scratch || c.path.startsWith(home + sep))
     .filter((c) => !everyday.some((e) => e.path === c.path))
     .map((c) => ({ ...c, kind: 'code' as const }));
-  const folders = [...everyday, ...code];
+  // Two redirected known folders can have the same path. Offer the physical folder once.
+  const folders = [...new Map([...everyday, ...code].map((f) => [f.path, f])).values()];
   const mem = await memory();
   const [agents, saved] = await Promise.all([
     detectAgents({ home }),
@@ -138,7 +139,9 @@ export async function GET(event?: { url: URL }) {
   // found login is, so Settings and the start screen find it among the logins.
   const agent = saved?.agent;
   return json({
-    sources: describeSources(),
+    sources: describeSources().filter(
+      (s) => !windowsSample() || ['files', 'browser', 'messages'].includes(s.kind)
+    ),
     agents,
     folders,
     saved:

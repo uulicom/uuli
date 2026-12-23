@@ -30,7 +30,7 @@
       toast(
         on
           ? `${nameOf(f.path)}: titles and dates only.${gone ? ` Uuli let go of ${gone} kept ${gone === 1 ? 'passage' : 'passages'} of its text.` : ''}`
-          : `${nameOf(f.path)}: Uuli reads its documents again at the next read.`
+          : `${nameOf(f.path)} now follows your Inside documents setting.`
       );
     } catch {
       f.titlesOnly = !on;
@@ -50,7 +50,7 @@
           <div class="text-content-muted text-small mt-0.5">
             {f.titlesOnly
               ? 'Titles and dates only. Uuli never opens these files, and a chat lists them without reading them.'
-              : 'Names and dates, and with documents on, what is inside.'}
+              : 'Turn on for titles and dates only. Otherwise, your Inside documents setting applies.'}
           </div>
         </div>
         <Toggle

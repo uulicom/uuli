@@ -13,7 +13,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import Section from '#lib/ui/Section.svelte';
+  import Page from '#lib/ui/Page.svelte';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -32,6 +32,7 @@
   let toldSince = $state(0);
   let looking = $state(false);
   let loaded = $state(false);
+  let hasAI = $state(false);
   let error = $state('');
   /** The open insight, by its id. */
   let open = $state<string | null>(null);
@@ -50,7 +51,9 @@
 
   onMount(async () => {
     try {
-      show((await api.mirror()).mirror);
+      const result = await api.mirror();
+      hasAI = result.hasAI;
+      show(result.mirror);
       loaded = true;
     } catch {
       error = READ_FAILED;
@@ -60,18 +63,22 @@
   async function look() {
     looking = true;
     error = '';
-    const r = await fetch('/api/mirror', { method: 'POST' });
-    // A refusal's body may not be JSON; busy still resets and the error line shows.
-    const j = await r.json().catch(() => ({}));
-    looking = false;
-    if (!r.ok) {
-      error = j.error ?? 'Your AI did not answer just now.';
-      // A Forget meanwhile may have taken insights this card still shows.
-      show((await api.mirror()).mirror);
-      return;
+    try {
+      const r = await fetch('/api/mirror', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.mirror) {
+        error = j.error ?? 'Your AI did not answer just now.';
+        // A Forget meanwhile may have taken insights this card still shows.
+        show((await api.mirror()).mirror);
+        return;
+      }
+      show(j.mirror);
+      open = null;
+    } catch {
+      error = READ_FAILED;
+    } finally {
+      looking = false;
     }
-    show(j.mirror);
-    open = null;
   }
 
   /** "Reopen": Undo on the change that replaced it, then the card shows the Mirror as it now is. */
@@ -95,20 +102,19 @@
   };
 </script>
 
-<Section
-  title="The Mirror"
-  about="What your world says about you, that you might not see yourself."
->
+<Page title="The Mirror" lede="Your AI looks for patterns in what Uuli knows about you.">
   {#snippet actions()}
-    <Button
-      size="sm"
-      busy={looking}
-      variant={insights.length || !loaded ? 'secondary' : 'primary'}
-      onclick={look}
-    >
-      {#if insights.length && !looking}<Icon name="refresh" size={14} />{/if}
-      {insights.length ? 'Look again' : 'What do you see in me?'}
-    </Button>
+    {#if hasAI}
+      <Button
+        size="sm"
+        busy={looking}
+        variant={insights.length || !loaded ? 'secondary' : 'primary'}
+        onclick={look}
+      >
+        {#if insights.length && !looking}<Icon name="refresh" size={14} />{/if}
+        {insights.length ? 'Look again' : 'What do you see in me?'}
+      </Button>
+    {/if}
   {/snippet}
 
   {#if looking}
@@ -128,6 +134,11 @@
       {#if error === NO_AI}<LinkLine line={NO_AI_LINE} />{:else}{error}{/if}
     </p>{/if}
 
+  {#if loaded && !hasAI}
+    <Empty icon="sparkle" title="Connect an AI to get a new reflection.">
+      <LinkLine line={NO_AI_LINE} />
+    </Empty>
+  {/if}
   {#if insights.length}
     <ol class="flex flex-col gap-3">
       {#each held as i, n (i.id)}
@@ -204,7 +215,7 @@
         {/if}
       </p>
     {/if}
-  {:else if loaded && !looking}
+  {:else if loaded && hasAI && !looking && !error}
     <Empty icon="sparkle" title="Uuli has not looked yet.">
       Ask, and your AI reads the patterns in what Uuli knows and tells you five things it sees. It
       takes about a minute.
@@ -235,4 +246,4 @@
       {/each}
     </ul>
   {/if}
-</Section>
+</Page>

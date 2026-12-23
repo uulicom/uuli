@@ -17,6 +17,7 @@
     type Where
   } from '#lib/buckets/types.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Count from '#lib/ui/Count.svelte';
   import Empty from '#lib/ui/Empty.svelte';
@@ -391,9 +392,14 @@
       {:else}
         <div class="max-w-[46rem]">
           <Empty icon="layers" title="No buckets yet.">
-            Run Uuli again, or press Suggest again. Uuli finds them from who owns your code, your
-            Slack workspaces, your browser profiles and calendars, your own addresses and your
-            family. Or make one of your own.
+            {#if platform.os === 'win32'}
+              Make a bucket for work, family or a project. With an AI connected, choose Suggest
+              again to look for groups in your browser profiles and code projects.
+            {:else}
+              Run Uuli again, or press Suggest again. Uuli finds them from who owns your code, your
+              Slack workspaces, your browser profiles and calendars, your own addresses and your
+              family. Or make one of your own.
+            {/if}
           </Empty>
         </div>
       {/if}
@@ -460,9 +466,9 @@
 
     {#if by && live.length}
       <p class="text-content-muted text-small">
-        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your Mac. Drag
-        anything from one bucket onto another to move it. Your choices, and the buckets you make, stay
-        when they are suggested again.
+        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your computer.
+        Drag anything from one bucket onto another to move it. Your choices, and the buckets you make,
+        stay when they are suggested again.
       </p>
     {/if}
   </div>

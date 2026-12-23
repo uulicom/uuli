@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import type { folderAccess } from '#lib/server/folder-defaults.ts';
   import Icon from '#lib/ui/Icon.svelte';
   let { id, inline = true }: { id: string; inline?: boolean } = $props();
@@ -14,24 +15,30 @@
   {#await access}
     <span role="status">Checking access…</span>
   {:then data}
-    <div class="flex items-center gap-2">
-      <Icon name="terminal" size={15} />Developer Mode
-      <strong class="ms-auto">
-        {data.developer === 'off'
-          ? 'Off'
-          : data.developer === 'stale'
-            ? 'Check settings'
-            : data.developer === 'profile'
-              ? 'One profile'
-              : data.from
-                ? 'Inherited'
-                : 'On'}
-      </strong>
-    </div>
-    {#if data.developer !== 'off'}<span class="-mt-1 ps-6 text-content-muted">
-        {data.from ? 'From ' + data.from : 'Set here'}
-      </span>{/if}
-    <div class="border-t border-border-subtle pt-2 flex items-center gap-2">
+    {#if platform.can('live-commands')}
+      <div class="flex items-center gap-2">
+        <Icon name="terminal" size={15} />Developer Mode
+        <strong class="ms-auto">
+          {data.developer === 'off'
+            ? 'Off'
+            : data.developer === 'stale'
+              ? 'Check settings'
+              : data.developer === 'profile'
+                ? 'One profile'
+                : data.from
+                  ? 'Inherited'
+                  : 'On'}
+        </strong>
+      </div>
+      {#if data.developer !== 'off'}<span class="-mt-1 ps-6 text-content-muted">
+          {data.from ? 'From ' + data.from : 'Set here'}
+        </span>{/if}
+    {/if}
+    <div
+      class="flex items-center gap-2 {platform.can('live-commands')
+        ? 'border-t border-border-subtle pt-2'
+        : ''}"
+    >
       <Icon name="key" size={15} />Folder connections<strong class="ms-auto">
         {data.entries.length}
       </strong>

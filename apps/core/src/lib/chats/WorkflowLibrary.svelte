@@ -6,6 +6,7 @@
   import { AI_NAME } from './progress.ts';
   import { Refused, send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { agentsLink, missingAgents, type TeamLibrary } from './team.ts';
@@ -36,7 +37,8 @@
   let template = $state<WorkflowDefinition>();
   let draft = $state<Draft>();
   let updating = $state(false);
-  let launching = $state(untrack(() => initial));
+  const runnable = $derived(platform.can('live-commands'));
+  let launching = $state(untrack(() => (runnable ? initial : undefined)));
   let prompt = $state('');
   let profile = $state(untrack(() => library.profiles[0]?.id ?? ''));
   let problem = $state('');
@@ -118,7 +120,12 @@
       <div>
         <h1 class="font-display text-display font-semibold">Workflows</h1>
         <p class="mt-1 text-content-secondary">
-          Save a sequence of steps for your agents to repeat.
+          {#if runnable}
+            Save a sequence of steps for your agents to repeat.
+          {:else}
+            You can create and edit workflow steps. Running a workflow requires an isolated project
+            checkout, which is unavailable on {platform.words.system}.
+          {/if}
         </p>
       </div>
       <Button onclick={() => (creating = true)} disabled={!library.agents.length}>
@@ -179,6 +186,13 @@
                 >
                   Assign agent
                 </Button>
+              {:else if !runnable}
+                <Button
+                  variant="secondary"
+                  onclick={() => edit(flow, (flow.folderId ?? '') === folder)}
+                >
+                  {(flow.folderId ?? '') === folder ? 'Edit steps' : 'Customize a copy'}
+                </Button>
               {:else}
                 <Button variant="secondary" onclick={() => (launching = flow.id)}>
                   Use workflow <Icon name="arrow-right" size={15} />
@@ -220,9 +234,9 @@
           <p class="p-6 text-content-secondary">Create a workflow to get started.</p>
         {/each}
       </div>
-      <p class="flex items-center gap-2 text-small text-content-secondary">
-        <Icon name="info" size={16} />You can also save a run as a workflow from Activity.
-      </p>
+      {#if runnable}<p class="flex items-center gap-2 text-small text-content-secondary">
+          <Icon name="info" size={16} />You can also save a run as a workflow from Activity.
+        </p>{/if}
     {:else}<p>Connect an AI profile to start working with a team.</p>{/if}
   </section>
   {#if creating}
@@ -284,7 +298,7 @@
         </Button>
       </div>
     </WorkflowDialog>
-  {:else if launching !== undefined}
+  {:else if runnable && launching !== undefined}
     {#if library.project && folder}
       <BatchLauncher
         {folder}

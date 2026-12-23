@@ -229,7 +229,7 @@
           {#if warning.missing}Free {warning.total === null
               ? 'more space'
               : videoBytes(warning.missing) + ' more'} and try again.
-          {:else}This download could leave less than 256 MB free on your Mac.{/if}
+          {:else}This download could leave less than 256 MB free on your computer.{/if}
         {:else}Play loads a temporary copy from {source}.{/if}
       </p>
     </div>

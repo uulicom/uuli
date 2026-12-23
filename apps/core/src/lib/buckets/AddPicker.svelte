@@ -172,7 +172,7 @@
       {#if loaded}
         <p class="text-content-muted text-small px-1.5 py-1">
           {q.trim()
-            ? `Uuli has not seen anything called "${q.trim()}" on your Mac.`
+            ? `Uuli has not seen anything called "${q.trim()}" on your computer.`
             : 'Uuli has nothing to offer yet. Run Uuli first.'}
         </p>
       {/if}

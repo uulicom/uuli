@@ -3,6 +3,7 @@ import { json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { startRun } from '#lib/server/pipeline.ts';
 
+import { os } from '@uuli/platform';
 import { mayNote } from '#lib/flow/day-choice.ts';
 
 export async function POST({ request, url }) {
@@ -14,7 +15,7 @@ export async function POST({ request, url }) {
   }
   const run = startRun(choice, {
     holdAfterRun: true,
-    noteDay: mayNote(choice, url.searchParams.get('note') === 'opt-in')
+    noteDay: mayNote(choice, url.searchParams.get('note') === 'opt-in', os)
   });
 
   return json({ id: run.id });

@@ -6,7 +6,7 @@
 // (a part, a window or the whole screen), so there is no kinds item.
 import { join } from 'node:path';
 import { monthOf, type RawItem } from '@uuli/contract';
-import { userFolder } from '@uuli/platform';
+import { redirectedFolder, userFolder } from '@uuli/platform';
 import { mapLimit } from '../../util/exec.ts';
 import { DAY_MS, fmt, list, statOrNull } from '../../util/fs.ts';
 import { ScanSkipped, type ScanContext, type Scanner } from '../../types.ts';
@@ -37,6 +37,8 @@ export const windowsScreenshotsScanner: Scanner = {
   reads: 'How many screenshots you take, per month. Never the images.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const folder = await userFolder('screenshots', { home: ctx.home });
+    if (await redirectedFolder(folder, ctx.home))
+      throw new ScanSkipped('Screenshots is a redirected folder');
     const dates = await screenshotDates(folder);
     // From the start of the day 30 days ago, as the Mac's `$time.today(-30)`.
     const since = new Date(ctx.now);
@@ -50,7 +52,7 @@ export const windowsScreenshotsScanner: Scanner = {
         kind: 'screenshots',
         key: 'screenshots',
         label: 'Screenshots',
-        text: `${fmt(total)} screenshots on this PC, ${fmt(recent)} in the last 30 days.`,
+        text: `${fmt(total)} screenshots on this computer, ${fmt(recent)} in the last 30 days.`,
         weight: total,
         facts: { total, last30d: recent }
       }

@@ -27,7 +27,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dictationFiles } from '../src/dictation-files.ts';
 import { installModel, intact } from '../src/model-files.ts';
-import { fetchShipping, readManifest } from './shipping.ts';
+import { fetchShipping, readManifest, WINDOWS_VOICE_TARGET } from './shipping.ts';
 
 const REPO = 'uulicom/uuli-models';
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
@@ -91,6 +91,7 @@ if (args.includes('--shipping')) {
     await fetchShipping({
       manifest,
       assets,
+      target: process.platform === 'win32' ? WINDOWS_VOICE_TARGET : undefined,
       log: console.log,
       download: (tag, names, into) => {
         const patterns = names.flatMap((name) => ['--pattern', name]);

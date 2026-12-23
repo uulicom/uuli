@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import MediaPreview from './MediaPreview.svelte';
@@ -65,7 +66,7 @@
     edit: 'Changed',
     write: 'Rewrote',
     create: 'New file',
-    delete: 'Moved to Trash',
+    delete: `Moved to ${platform.words.trash}`,
     move: 'Moved',
     command: 'Ran',
     check: 'Ran the check',
@@ -267,7 +268,7 @@
 {#if removal}
   <Confirm
     title={removal.path
-      ? 'Remove this saved file from your Mac?'
+      ? 'Remove this saved file from your computer?'
       : 'Undo these changes and remove newly saved files?'}
     confirm={removal.path ? 'Remove saved file' : 'Undo changes'}
     oncancel={() => (removal = undefined)}
@@ -486,7 +487,7 @@
                   disabled={blocked}
                   onclick={() => void show({ show: i.id })}
                 >
-                  <Icon name="folder" size={15} /> Show in Finder
+                  <Icon name="folder" size={15} /> Show in {platform.words.fileManager}
                 </Button>
               {/if}
               {#if toggle}

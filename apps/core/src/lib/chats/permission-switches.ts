@@ -24,7 +24,7 @@ export const scope: Record<Permission, string> = {
   agentTools:
     'Claude can use its connected tools. Each tool asks for approval before its first use in a chat.',
   writingStudy:
-    'Uuli keeps up to a year of sent messages from allowed sources on this Mac and sends samples to your AI. Turning this off clears the examples and style guide.',
+    'Uuli keeps up to a year of sent messages from allowed sources on this computer and sends samples to your AI. Turning this off clears the examples and style guide.',
   noteDay:
     'Keep checking allowed sources and tracking the app in front until you pause or turn this off.',
   aiSort:

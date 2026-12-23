@@ -1031,6 +1031,50 @@ test('external memory help distinguishes passive imports and requires a click fo
   assert.match(systemOf(client.runs.at(-1)!), /Saving is on/);
 });
 
+test('a counts-only chat skips local retrieval and does not send the prior conversation', async () => {
+  const { AnswerProgress } = await import('#lib/server/chat-progress.ts');
+  const mem = await memory();
+  await mem.setSetting('access', { ...ACCESS, aiReadsText: false });
+  const question = 'Can you repeat the number?';
+  const progress = new AnswerProgress(question, []);
+  const client = fakeCli(() => ({ value: { answer: 'Please repeat it.', sources: [] } }));
+  useCliRunner(client.runner);
+  const result = await answerQuestion({
+    chat: 'counts-only',
+    question,
+    progress,
+    history: [{ role: 'you', text: 'Marigold number 379.' }]
+  });
+  assert.equal(result.answer, 'Please repeat it.');
+  assert.equal(client.runs.length, 1);
+  assert.doesNotMatch(JSON.stringify(client.runs[0]), /Marigold number/);
+  assert.equal(
+    progress.view().steps.some((s) => s.kind === 'memory'),
+    false
+  );
+});
+
+test('a legacy chat only offers file access when the profile can save the choice', async () => {
+  const { GET } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const mem = await memory();
+  const url = new URL('http://localhost/api/settings/permissions?setup');
+  async function offered(access: Partial<AccessChoice>) {
+    await mem.setSetting('access', access);
+    const response = await GET({ url });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  }
+  const missing = { ...ACCESS, liveReads: undefined };
+  assert.deepEqual(await offered({}), { choice: null });
+  assert.deepEqual(await offered({ ...missing, privateMode: true }), { choice: null });
+  assert.deepEqual(await offered({ ...missing, aiReadsText: false }), { choice: null });
+  assert.deepEqual(await offered(missing), { choice: 'liveReads' });
+  assert.deepEqual(await offered({ ...ACCESS, liveReads: false }), { choice: null });
+  assert.deepEqual(await offered(ACCESS), { choice: 'liveWrites' });
+  assert.deepEqual(await offered({ ...ACCESS, liveWrites: false }), { choice: null });
+  assert.deepEqual(await offered({ ...ACCESS, liveWrites: true }), { choice: null });
+});
+
 test('a permission request offers a switch and grants nothing', async () => {
   const mem = await memory();
   const client = fakeCli(() => ({

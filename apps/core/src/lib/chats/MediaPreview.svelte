@@ -304,7 +304,7 @@
     {#if failed}
       <p class="text-small text-content-secondary p-3">
         {media.type === 'video'
-          ? 'This video could not play here. Try opening the file on your Mac.'
+          ? 'This video could not play here. Try opening the file on your computer.'
           : 'Preview unavailable.'}
         <Button size="sm" variant="secondary" onclick={() => retry++}>Try again</Button>
       </p>

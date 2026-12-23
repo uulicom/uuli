@@ -33,7 +33,7 @@ export function controlApproval(asks: readonly PermitAsk[]) {
   if (action === 'fill') return 'Waiting for your approval to fill a field';
 }
 
-export const FILE_RECEIPT = 'Uuli applied the file change on this Mac.';
+export const FILE_RECEIPT = 'Uuli applied the file change on this computer.';
 export const WEB_TIMEOUT =
   'Web search timed out. No findings were returned. Continue with confirmed information and leave unverified details open.';
 export const WEB_LIMIT =

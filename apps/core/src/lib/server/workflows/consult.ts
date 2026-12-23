@@ -7,6 +7,7 @@ import { callAi } from '../ai/call.ts';
 import { openGate } from '../gate/index.ts';
 import { hasToken, scrubTokens } from '../gate/stand-ins.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
+import { titleOf } from '../chats.ts';
 import { openTurn, type LiveTurn } from '../live/turn.ts';
 import { ownWords } from '../chat/own-words.ts';
 import { guestReceipts } from './guest-read.ts';
@@ -366,6 +367,11 @@ export async function consult(
         [id, chat.context, chat.folder_id, tail]
       );
       if (!saved.rows.length) error(409, 'The conversation changed.');
+      if (!trail && !tail && (!chat.title || chat.title === 'New chat'))
+        await tx.query('update chats set title=$2 where id=$1 and not title_renamed', [
+          id,
+          titleOf(text)
+        ]);
       if (trail)
         await tx.query(
           `insert into chat_messages(id,chat_id,role,text,trail,failed,others_read,created_at) select $1,$2,'uuli',$3,$4::jsonb,$5,true,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond') from chat_messages where chat_id=$2`,

@@ -758,7 +758,7 @@ pub fn observe_panics() {
 
 #[cfg(test)]
 mod tests {
-    use super::{get, is_key, new_key, private_dir, request_head, sign_in_with, REPLY_LIMIT};
+    use super::{get, is_key, new_key, request_head, sign_in_with, REPLY_LIMIT};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -788,6 +788,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn uuli_folders_open_to_this_login_alone() {
+        use super::private_dir;
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("uuli-private-{}", std::process::id()));
         let dir = root.join("home");

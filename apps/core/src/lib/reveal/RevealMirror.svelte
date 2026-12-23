@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { Observation } from '@uuli/contract';
   import type { ChapterView } from './chapters.ts';
   import RevealCaption from './RevealCaption.svelte';
-  import { distinctSources, joinNames, SOURCE_LABEL } from './sources.ts';
+  import { distinctSources, joinNames, sourceLabel } from './sources.ts';
 
   let {
     chapter,
@@ -20,7 +21,9 @@
 
   const position = $derived(chapter.observations.findIndex((o) => o.id === observation?.id) + 1);
   const sources = $derived(
-    joinNames(distinctSources(observation?.evidence ?? []).map((s) => SOURCE_LABEL[s]))
+    joinNames(
+      distinctSources(observation?.evidence ?? []).map((s) => sourceLabel(s, platform.words))
+    )
   );
 </script>
 

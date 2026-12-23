@@ -1,9 +1,11 @@
 import { json } from '@sveltejs/kit';
 import { canEmbed, embed, embedderName, embedOne, similarity } from '@uuli/models';
-import { settings } from '#lib/settings/catalog.ts';
+import { availableSetting, settingsFor } from '#lib/settings/catalog.ts';
 
 // Only the public catalog is indexed. A search never reads memory or starts a model download.
-const rows = settings.filter((row) => row.id !== 'debug');
+const rows = settingsFor(process.platform).filter((row) =>
+  availableSetting(row.id, false, process.platform)
+);
 let cache: { model: string; vectors: Promise<number[][]> } | undefined;
 
 async function related(query: string, signal: AbortSignal) {

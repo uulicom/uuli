@@ -1,10 +1,17 @@
-// On the Mac, check only the modification stamps of enabled inboxes. SQLite writes can land
+// Check only the modification stamps of enabled inboxes. SQLite writes can land
 // entirely in the WAL. Checking by name also catches a replaced database or a recreated WAL.
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
-import { ENVELOPE_INDEX, IMESSAGE_DB, mailRoot, NOTIFICATIONS_DB, WHATSAPP_DB } from '@uuli/funnel';
-import { available } from '@uuli/platform';
+import {
+  ENVELOPE_INDEX,
+  IMESSAGE_DB,
+  mailRoot,
+  NOTIFICATIONS_DB,
+  WHATSAPP_DB,
+  WINDOWS_NOTIFICATIONS_DB
+} from '@uuli/funnel';
+import { available, os } from '@uuli/platform';
 import type { WatchState } from './state.ts';
 
 export const INBOX_MS = 3000;
@@ -34,7 +41,7 @@ export async function inboxStamps(
     const files = [
       ...(available('imessage') ? [IMESSAGE_DB] : []),
       ...(available('whatsapp') ? [WHATSAPP_DB] : []),
-      ...(available('alerts') ? [NOTIFICATIONS_DB] : [])
+      ...(available('alerts') ? [os === 'win32' ? WINDOWS_NOTIFICATIONS_DB : NOTIFICATIONS_DB] : [])
     ];
     current.messages = await stamps(files.map((path) => join(home, path)));
   }

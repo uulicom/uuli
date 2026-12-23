@@ -30,7 +30,7 @@ Uuli is supported on the Mac only: Apple Silicon, macOS 13 or later. The Windows
 
 ## Known gaps
 
-- On Windows (experimental), Connect writes the MCP token into Claude's settings file, not the keychain.
+- The experimental [Windows preview](docs/windows-data.md) keeps tokens in Windows Credential Manager. Programs running under the same Windows account may read them. Check for registrations from older builds which put a token in Claude’s settings. Reconnect each profile. The Windows preview relies on the user account for access to local memory.
 
 ## Check the models in a Mac release
 

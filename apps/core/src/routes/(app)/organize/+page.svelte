@@ -49,7 +49,8 @@
       .sort((a, b) => b.bytes - a.bytes)
   );
   const biggest = $derived(Math.max(1, ...(plan?.groups ?? []).map((g) => g.bytes)));
-  const current = $derived(plan?.groups.find((g) => g.id === selected) ?? null);
+  // The action and its confirmation must always belong to a visible group.
+  const current = $derived(shownGroups.find((g) => g.id === selected) ?? shownGroups[0]);
   const totalFiles = $derived((plan?.groups ?? []).reduce((s, g) => s + g.count, 0));
 
   const groupsWord = (n: number) => (n === 1 ? '1 group' : `${n} groups`);
@@ -71,7 +72,8 @@
     failed = false;
     try {
       plan = await organize.plan();
-      selected = [...(plan?.groups ?? [])].sort((a, b) => b.bytes - a.bytes)[0]?.id ?? null;
+      if (filter !== 'all' && !kinds.includes(filter)) filter = 'all';
+      selected = null;
     } catch {
       failed = true;
     }
@@ -165,11 +167,11 @@
           <li class="in-turn" style:--i={Math.min(gi, 10)}>
             <button
               type="button"
-              aria-pressed={selected === g.id}
+              aria-pressed={current?.id === g.id}
               class="row relative isolate flex w-full items-start gap-3 px-3 py-2.5 text-start"
               onclick={() => (selected = g.id)}
             >
-              {#if selected === g.id}
+              {#if current?.id === g.id}
                 <!-- One marker for "the group you are looking at": it glides to the next. -->
                 <span
                   class="bg-surface-card-hover absolute inset-0 -z-10 rounded-10"

@@ -13,13 +13,16 @@
     "stage": "node scripts/stage.ts --smoke",
     "bundle": "node scripts/stage.ts && node scripts/sign.ts",
     "verify": "node scripts/sign.ts --verify",
-    "bundle:windows": "node scripts/stage.ts && tauri build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.nsis.conf.json",
+    "sample:windows": "node scripts/windows-sample.mjs",
+    "test:windows-ui": "node --disable-sigusr1 scripts/windows-ui.mjs",
+    "bundle:windows": "node scripts/bundle-windows.ts",
     "tauri": "tauri",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml && node --test \"test/*.test.ts\"",
     "check-types": "cargo check --manifest-path src-tauri/Cargo.toml --all-targets",
     "lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo fmt --manifest-path src-tauri/Cargo.toml --check"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.13.1"
+    "@tauri-apps/cli": "2.13.1",
+    "playwright-core": "1.66.1"
   }
 }

@@ -22,8 +22,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** packages/models/shipping.json */
 export const MANIFEST = join(HERE, '..', 'shipping.json');
-/** The system a release is built for. Pocket TTS programs for others are left out. */
+/** Default for the Mac release. Both Windows architectures use the x64 voice program. */
 export const SHIP_TARGET = 'darwin-arm64';
+export const WINDOWS_VOICE_TARGET = 'win32-x64';
 
 export interface ShippingAsset {
   name: string;
@@ -74,12 +75,14 @@ export function shippingNames(m: ShippingManifest): string[] {
 /** A tar's entries that hold a voice or leave the folder they are unpacked into. */
 export function badEntries(listing: string): string[] {
   return listing
-    .split('\n')
+    .split(/\r?\n/)
     .filter(
       (entry) =>
         /(^|\/)voices(\/|$)/.test(entry) ||
         /voice-testing/i.test(entry) ||
         entry.startsWith('/') ||
+        entry.includes('\\') ||
+        entry.includes(':') ||
         entry.split('/').includes('..')
     );
 }
@@ -112,7 +115,7 @@ export async function checkDownloads(dir: string, m: ShippingManifest): Promise<
     if (
       /^uuli-voice-[a-f0-9]{8}\.tar$/.test(asset.name) &&
       m.speechFiles[voice] &&
-      listing === voice + '\n'
+      (listing === voice + '\n' || listing === voice + '\r\n')
     ) {
       const bytes = execFileSync('tar', ['-xOf', file, voice], { maxBuffer: 32 * 1024 * 1024 });
       if (createHash('sha256').update(bytes).digest('hex') !== m.speechFiles[voice])
@@ -137,9 +140,10 @@ export async function fetchShipping(options: {
   manifest: ShippingManifest;
   assets: string;
   download: Download;
+  target?: typeof SHIP_TARGET | typeof WINDOWS_VOICE_TARGET;
   log?: (line: string) => void;
 }): Promise<void> {
-  const { manifest: m, assets, download, log = () => {} } = options;
+  const { manifest: m, assets, download, target = SHIP_TARGET, log = () => {} } = options;
   const names = shippingNames(m);
   if (existsSync(assets) && readdirSync(assets).length > 0)
     throw new Error(`${assets} already holds files. A release fetches into an empty folder.`);
@@ -162,7 +166,7 @@ export async function fetchShipping(options: {
     }
     const tts = join(assets, 'pocket-tts');
     for (const name of existsSync(tts) ? readdirSync(tts) : []) {
-      if (/^(darwin|linux|win32)-/.test(name) && name !== SHIP_TARGET) {
+      if (/^(darwin|linux|win32)-/.test(name) && name !== target) {
         log(`  leaving out pocket-tts/${name}`);
         rmSync(join(tts, name), { recursive: true, force: true });
       }

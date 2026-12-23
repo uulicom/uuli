@@ -14,6 +14,7 @@
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
+  import BuildLabel from './BuildLabel.svelte';
   import { folderItemCount, runBadge, type SidebarRun } from '#lib/chats/sidebar-runs.ts';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
@@ -1771,6 +1772,7 @@
       {/if}
     {/if}
   </ul>
+  <BuildLabel />
 </div>
 
 {#if menu}

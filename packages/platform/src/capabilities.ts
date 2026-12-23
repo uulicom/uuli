@@ -92,7 +92,7 @@ const NAMED = {
   'organize-trash': { label: 'Moving files to the Trash', on: MAC_AND_WINDOWS },
   'organize-in-use': { label: 'Checking a file is not open or locked', on: MAC_AND_WINDOWS },
   'account-name': { label: "Your name from this computer's account", on: MAC_AND_WINDOWS },
-  'choose-folder': { label: 'Choosing a project folder', on: MAC },
+  'choose-folder': { label: 'Choosing a project folder', on: MAC_AND_WINDOWS },
   'show-in-folder': { label: 'Showing a file in its folder', on: MAC_AND_WINDOWS },
   'open-item': { label: 'Opening a file or link', on: EVERYWHERE },
   'open-app': { label: 'Opening the app a message came from', on: MAC },

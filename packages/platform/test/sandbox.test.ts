@@ -106,6 +106,13 @@ test('a secret goes to the keychain on stdin, never on the command line', async 
   // Outside a sandbox `saveSecret` reaches the system keychain. Every process start is caught,
   // and `runAction` is a stand-in that records what it was given, so nothing real is run.
   catchStarts(t);
+  // This test exercises the macOS security CLI. Never let a host-specific
+  // native store handle the synthetic slot while the sandbox is disabled.
+  const platform = await import('../src/os.ts');
+  mock.module('../src/os.ts', { exports: { ...platform, os: 'darwin' } });
+  mock.module('../src/actions/secrets-windows.ts', {
+    exports: { saveSecret: () => assert.fail('no native credential write in a CLI test') }
+  });
   const calls: { file: string; args: string[]; input?: string }[] = [];
   mock.module('../src/actions/run.ts', {
     exports: {
@@ -125,7 +132,7 @@ test('a secret goes to the keychain on stdin, never on the command line', async 
   delete process.env.NODE_TEST_CONTEXT;
   delete process.env.UULI_SANDBOX;
   try {
-    const id = { service: 'ai.uuli.elevenlabs', account: 'uuli', label: 'Uuli' };
+    const id = { service: 'ai.uuli.sandbox-test', account: 'fictional', label: 'Uuli test' };
     await saveSecret(id, 'k-test');
     assert.equal(await saveSecret(id, '"'.repeat(2048)), false);
     assert.equal(await saveSecret(id, 'é'.repeat(2048)), false);

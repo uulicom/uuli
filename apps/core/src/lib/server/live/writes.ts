@@ -1,3 +1,4 @@
+import { here } from '../words.ts';
 import { checkoutSettings } from '../folder-defaults.ts';
 import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
@@ -385,7 +386,7 @@ async function change(
     w.onChange?.(set);
     return {
       appliedFile: true,
-      heading: 'Changed just now, on this Mac',
+      heading: `Changed just now, on this ${here.computer}`,
       lines: [
         changeLine(
           where,
@@ -466,7 +467,7 @@ async function change(
               };
             return {
               appliedFile: true,
-              heading: 'Approved on this Mac',
+              heading: `Approved on this ${here.computer}`,
               lines: [
                 changeLine(
                   where,
@@ -481,7 +482,7 @@ async function change(
           }
         }
       : {}),
-    heading: 'Proposal sent to the file card on this Mac',
+    heading: `Proposal sent to the file card on this ${here.computer}`,
     lines: [
       changeLine(
         where,
@@ -727,7 +728,7 @@ export async function moveFile(
   w.onChange?.(set);
   return {
     waiting: true,
-    heading: 'Proposal sent to the file card on this Mac',
+    heading: `Proposal sent to the file card on this ${here.computer}`,
     lines: [
       changeLine(
         fromShown,
@@ -863,7 +864,7 @@ export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPur
   const where = shown(repo, r.home);
   return {
     waiting: true,
-    heading: 'Offered just now, on this Mac',
+    heading: `Offered just now, on this ${here.computer}`,
     lines: [
       changeLine(
         where,

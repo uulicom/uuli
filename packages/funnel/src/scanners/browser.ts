@@ -1202,7 +1202,8 @@ export const browserScanner: Scanner = {
   kind: 'browser',
   label: 'Sites you visit',
   reads:
-    'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, including query values. Never the names of people whose profiles you looked at. Safari needs Full Disk Access.',
+    'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, including query values. Never the names of people whose profiles you looked at.' +
+    (os === 'darwin' ? ' Safari needs Full Disk Access.' : ''),
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const window30: ScanWindow = {
       since: new Date(ctx.now.getTime() - 30 * 86_400_000),

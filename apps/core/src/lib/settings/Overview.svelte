@@ -6,7 +6,7 @@
   import { appearance, chooseAppearance, type Appearance } from './appearance.svelte.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import { platform } from '#lib/platform.svelte.ts';
-  import { settings } from './catalog.ts';
+  import { settingsFor } from './catalog.ts';
   const modes: { id: Appearance; label: string }[] = [
     { id: 'system', label: 'System' },
     { id: 'light', label: 'Light' },
@@ -50,7 +50,7 @@
 </script>
 
 {#snippet row(id: string, icon: IconName, value = '', cta = false)}
-  {@const item = settings.find((r) => r.id === id)!}
+  {@const item = settingsFor(platform.os).find((r) => r.id === id)!}
   <a
     class="hover:bg-surface-inset/60 flex flex-wrap items-center gap-3 px-4 py-4"
     href="/settings#{id}"
@@ -166,11 +166,13 @@
     {@render row('pill', 'mic')}
     {@render row('track', 'refresh', tracking)}
     {@render row('sort', 'list', sorting)}
-    {@render row(
-      'due',
-      'clock',
-      !info ? 'Review' : info.due ? 'Up to ' + info.due + ' a day' : 'Off'
-    )}
+    {#if platform.os === 'darwin'}
+      {@render row(
+        'due',
+        'clock',
+        !info ? 'Review' : info.due ? 'Up to ' + info.due + ' a day' : 'Off'
+      )}
+    {/if}
   </div>
 </section>
 <section>

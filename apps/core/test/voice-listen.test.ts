@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { setVoicePlatform } from '../src/lib/voice/inputs.ts';
 import { hasSpeech } from '../src/lib/voice/speech.ts';
 import { openMicMeter } from '../src/lib/voice/mic-test.ts';
 import { Listener, SpeechModelError, transcribe } from '../src/lib/voice/listen.ts';
@@ -289,6 +290,23 @@ test('cancelling while permission is pending releases the stream without recordi
   mic.signalReady();
   assert.equal(output.notes.length, 1);
   assert.deepEqual(calls, ['request', 'release']);
+});
+
+test('WebView2 uses the default Windows input without calling the Mac picker', async (t) => {
+  const { stub, calls } = microphone(t);
+  setVoicePlatform('win32');
+  t.after(() => setVoicePlatform('darwin'));
+  stub(globalThis, '__TAURI_INTERNALS__', {
+    invoke: () => assert.fail('unexpected native picker')
+  });
+  const mic = new Listener();
+  await mic.start();
+  mic.cancel();
+  const controller = new AbortController();
+  assert.ok(await openMicMeter(controller.signal));
+  controller.abort();
+  assert.equal(calls.filter((call) => call === 'request').length, 2);
+  assert.equal(calls.filter((call) => call === 'release').length, 2);
 });
 
 test('pill, chat and mic test request the exact WebKit input matching the saved Mac device', async (t) => {

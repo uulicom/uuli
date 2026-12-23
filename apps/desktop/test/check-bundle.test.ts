@@ -2,13 +2,14 @@
 // carry fails it. No real app, models or signing.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
 import { shipsWithPacks, stagesModelFile } from '../scripts/stage.ts';
-import { NEEDED, checkApp, checkServer } from '../scripts/check-bundle.ts';
+import { stageWindowsModels, windowsModels } from '../scripts/windows-models.ts';
+import { NEEDED, checkApp, checkServer, checkWindowsServer } from '../scripts/check-bundle.ts';
 import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
 
 const MODELS = 'packages/models/assets';
@@ -62,6 +63,36 @@ afterEach(() => rmSync(work, { recursive: true, force: true }));
 
 const check = () => checkServer(server, manifest);
 
+test('Windows staging copies only reviewed engines, models and voices', () => {
+  const pins = windowsModels();
+  assert.ok(pins.has('pocket-tts/win32-x64/pocket-tts.exe'));
+  assert.ok(pins.has('pocket-tts/voices/uuli.safetensors'));
+  assert.ok(pins.has('dictation/parakeet-v2/encoder-model.int8.onnx'));
+  assert.ok(pins.has('Xenova/multilingual-e5-small/tokenizer.json'));
+  assert.ok(![...pins.keys()].some((p) => /decima|darwin|multilingual-e5-base/.test(p)));
+  const engine = 'pocket-tts/win32-x64/pocket-tts.exe';
+  put(MODELS + '/' + engine);
+  put(MODELS + '/pocket-tts/voices/private.safetensors');
+  put(MODELS + '/dictation/private.wav');
+  const dest = join(work, 'models');
+  stageWindowsModels(join(server, MODELS), dest);
+  assert.ok(existsSync(join(dest, engine)));
+  assert.ok(!existsSync(join(dest, 'pocket-tts/voices/private.safetensors')));
+  assert.ok(!existsSync(join(dest, 'pocket-tts/darwin-arm64')));
+  assert.ok(!existsSync(join(dest, 'dictation/private.wav')));
+});
+
+test('Windows preflight rejects tampered, missing and extra files and a leaked key', async () => {
+  put(MODELS + '/pocket-tts/win32-x64/pocket-tts.exe', 'different');
+  put(MODELS + '/private.onnx');
+  put('test.key', '-----BEGIN PRIVATE KEY-----');
+  const errors = await checkWindowsServer(server);
+  assert.ok(errors.includes('Changed Windows model file: pocket-tts/win32-x64/pocket-tts.exe'));
+  assert.ok(errors.includes('Missing Windows model file: dictation/parakeet-v2/vocab.txt'));
+  assert.ok(errors.includes('Unexpected model file: private.onnx'));
+  assert.ok(errors.includes('a key, certificate or keychain: test.key'));
+});
+
 test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
 });
@@ -86,6 +117,15 @@ test('a pack-based release keeps the signed engine, approved voice and pinned di
   ]);
   put('setup-clips/extra.m4a');
   assert.equal((await check()).length, 1);
+});
+
+test('a full Windows bundle only takes the Windows speech engine and approved voice', () => {
+  const stage = (...path: string[]) => stagesModelFile(join('pocket-tts', ...path), 'win32-x64');
+  assert.equal(stage('darwin-arm64'), false);
+  assert.equal(stage('linux-x64', 'pocket-tts'), false);
+  assert.equal(stage('win32-x64', 'pocket-tts.exe'), true);
+  assert.equal(stage('voices', 'uuli.safetensors'), true);
+  assert.equal(stage('voices', 'alternate.safetensors'), false);
 });
 
 test('a full development bundle keeps both supported embedders and leaves out the evaluation model', async () => {

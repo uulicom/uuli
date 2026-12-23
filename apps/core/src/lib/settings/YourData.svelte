@@ -60,18 +60,24 @@
   async function doRestore() {
     if (!restoreFile) return;
     restoring = true;
-    const r = (await post('/api/restore', {
-      content: await restoreFile.text(),
-      password: restorePassword
-    })) as { ok: boolean; why?: string; restored?: Record<string, number> };
-    restoring = false;
-    if (!r.ok) {
-      restoreSaid = r.why ?? 'Uuli could not restore that file.';
-      return;
+    restoreSaid = '';
+    try {
+      const r = (await post('/api/restore', {
+        content: await restoreFile.text(),
+        password: restorePassword
+      })) as { ok: boolean; why?: string; restored?: Record<string, number> };
+      if (!r.ok) {
+        restoreSaid = r.why ?? 'Uuli could not restore that file.';
+        return;
+      }
+      const n = Object.values(r.restored ?? {}).reduce((a, b) => a + b, 0);
+      restoreSaid = n ? `Brought back ${n} things.` : 'Everything in it was here already.';
+      restorePassword = '';
+    } catch {
+      restoreSaid = 'Uuli could not read that file. Choose the export again.';
+    } finally {
+      restoring = false;
     }
-    const n = Object.values(r.restored ?? {}).reduce((a, b) => a + b, 0);
-    restoreSaid = n ? `Brought back ${n} things.` : 'Everything in it was here already.';
-    restorePassword = '';
   }
 </script>
 
@@ -112,7 +118,9 @@
     />
     <Button variant="secondary" size="sm" disabled={exporting} onclick={doExport}>Export</Button>
   </div>
-  {#if exportSaid}<div class="text-small text-content-secondary">{exportSaid}</div>{/if}
+  {#if exportSaid}<div role="status" class="text-small text-content-secondary wrap-anywhere">
+      {exportSaid}
+    </div>{/if}
 </div>
 
 <div id="restore" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
@@ -124,7 +132,8 @@
     <input
       type="file"
       accept=".uuli"
-      class="text-small"
+      class="text-small max-w-full"
+      disabled={restoring}
       onchange={(e) => (restoreFile = (e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
       aria-label="Export file to restore"
     />
@@ -132,6 +141,7 @@
       type="password"
       class="field text-small h-8 min-w-0 flex-1 px-2"
       placeholder="Its password"
+      disabled={restoring}
       autocomplete="current-password"
       bind:value={restorePassword}
       aria-label="The export's password"
@@ -145,5 +155,7 @@
       Restore
     </Button>
   </div>
-  {#if restoreSaid}<div class="text-small text-content-secondary">{restoreSaid}</div>{/if}
+  {#if restoreSaid}<div role="status" class="text-small text-content-secondary wrap-anywhere">
+      {restoreSaid}
+    </div>{/if}
 </div>

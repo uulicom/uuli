@@ -21,6 +21,7 @@ const drive = join(root, 'drive');
 repo(home, 'projects', 'orchard');
 repo(home, 'Windows', 'tiles');
 repo(drive, 'code', 'alpha');
+repo(drive, 'Mac', 'Home', 'garden');
 repo(drive, 'code', 'team', 'beta');
 repo(drive, 'code', 'team', 'gamma');
 repo(drive, 'Windows', 'System32');

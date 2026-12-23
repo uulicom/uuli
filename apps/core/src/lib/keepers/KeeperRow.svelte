@@ -192,7 +192,10 @@
               }
             }}
             disabled={!platform.can('add-to-calendar') || !!calendarChange}
-            title={platform.why('add-to-calendar') ?? 'Puts it on your calendar, with Undo'}
+            title={platform.why('add-to-calendar') ??
+              (platform.os === 'win32'
+                ? 'Open an event file and review it in your calendar app'
+                : 'Puts it on your calendar, with Undo')}
           >
             <Icon name="calendar" size={14} />
             {calendarChange ? 'On your calendar' : 'Add to Calendar'}

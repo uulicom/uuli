@@ -1,3 +1,12 @@
+import type { Os } from '@uuli/platform';
+
+// A WebView2 window exposes Tauri just as WebKit does, but only the Mac
+// shell has the native microphone picker. Use the Windows default device.
+let nativePicker = true;
+export function setVoicePlatform(os: Os) {
+  nativePicker = os === 'darwin';
+}
+
 type Microphone = { uid: string; name: string };
 export type Inputs = {
   inputs: (Microphone & { system: boolean })[];
@@ -6,6 +15,7 @@ export type Inputs = {
 
 type Bridge = { invoke(command: string, args: { uid?: string }): Promise<Inputs> };
 export function voiceInputs(uid?: string) {
+  if (!nativePicker) return;
   const bridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
   return bridge?.invoke('voice_inputs', uid === undefined ? {} : { uid });
 }

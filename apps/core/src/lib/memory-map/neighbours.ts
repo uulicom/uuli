@@ -6,7 +6,8 @@ import {
   type MemoryNode,
   type SourceKind
 } from '@uuli/contract';
-import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
+import { sourceLabel } from '#lib/reveal/sources.ts';
+import type { Words } from '#lib/platform.ts';
 import type { Scene } from './layout.ts';
 import { KIND_BUCKET, KIND_ENTITY, type DetailNode, type Neighbourhood } from './types.ts';
 
@@ -90,7 +91,12 @@ const TYPE_ORDER = { bucket: 0, entity: 1, topic: 2, observation: 3, item: 4 } a
  * from the endpoint's answer when it has arrived (it can name things the map
  * was not sent), and from the map itself until then.
  */
-export function rowsFor(scene: Scene, id: string, detail: Neighbourhood | null): Row[] {
+export function rowsFor(
+  scene: Scene,
+  id: string,
+  detail: Neighbourhood | null,
+  words?: Words
+): Row[] {
   const known = new Map<string, MemoryNode | DetailNode>();
   for (const n of scene.nodes) known.set(n.id, n);
   for (const n of detail?.nodes ?? []) if (!n.hidden) known.set(n.id, n);
@@ -125,7 +131,7 @@ export function rowsFor(scene: Scene, id: string, detail: Neighbourhood | null):
     else if (n.type === 'entity') sub = `Seen across sources · ${where}`;
     else if (n.type === 'topic') sub = `A topic you return to · ${where}`;
     else if (n.type === 'observation') sub = `What Uuli concluded · ${where}`;
-    else if (n.source) sub = `${SOURCE_LABEL[n.source]} · ${where}`;
+    else if (n.source) sub = `${sourceLabel(n.source, words)} · ${where}`;
     rows.push({ id: other, label: n.label, sub, type: n.type, source: n.source, via, where });
   };
   const direct = [...(next.get(id) ?? [])]

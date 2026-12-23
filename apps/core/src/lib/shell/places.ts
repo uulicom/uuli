@@ -120,7 +120,7 @@ export const PLACES: Place[] = [
   {
     href: '/mirror',
     label: 'The Mirror',
-    help: 'revisit what your Mac says about you',
+    help: 'revisit what Uuli learned about you',
     icon: 'eye',
     group: 'mac',
     words: ['mirror', 'reflect', 'who am i', 'look again']
@@ -150,6 +150,11 @@ export const PLACES: Place[] = [
     words: ['voice', 'rules', 'guardrails', 'privacy', 'connect', 'ai']
   }
 ];
+
+/** Surfaces offered both in navigation and in the AI's directions. */
+export function placesFor(system: string): Place[] {
+  return system === 'macOS' ? PLACES : PLACES.filter((place) => place.href !== '/people');
+}
 
 export const railPlaces = PLACES.filter((p) =>
   ['/home', '/list', '/agents', '/agents?tab=connections'].includes(p.href)

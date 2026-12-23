@@ -1,7 +1,16 @@
 import { toolTokens } from '../tool-tokens.ts';
 import { compactSchema } from '../tool-schema.ts';
 import { z } from 'zod';
-import { draft, slug, keys, type Tool } from '../../connections.ts';
+import { draft, slug, keys, type Tool, type Account, https } from '../../connections.ts';
+/** Windows supports reviewed HTTPS accounts. Check both new and saved
+ * configurations, including databases restored from another computer. */
+export function supportedConfig(config: Account['config'], os = process.platform) {
+  return (
+    os !== 'win32' ||
+    (!('command' in config) && 'url' in config && https.safeParse(config.url).success)
+  );
+}
+
 const credential = z
   .string()
   .trim()

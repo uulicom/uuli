@@ -50,7 +50,13 @@ export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
 export interface SourcesAnswer {
   sources: SourceInfo[];
   agents: DetectedAgent[];
-  folders: { name: string; path: string; kind: 'everyday' | 'code'; repos?: number }[];
+  folders: {
+    name: string;
+    path: string;
+    kind: 'everyday' | 'code';
+    repos?: number;
+    redirected?: boolean;
+  }[];
   saved: AccessChoice | null;
   /** The saved AI's login as its choice in Settings names it: set exactly when `saved` has an AI. */
   savedLogin: string | null;
@@ -227,7 +233,7 @@ export const api = {
   /** "That's wrong" on an answer also answers `offer`: an open item its words say is done, or null. */
   correct: (c: AnswerCorrection) =>
     send<{ ok: boolean; offer?: MarkDone | null }>('/api/truth', 'POST', c),
-  mirror: () => get<{ mirror: MirrorView }>('/api/mirror'),
+  mirror: () => get<{ mirror: MirrorView; hasAI: boolean }>('/api/mirror'),
   /** With `noteDay`, noting the day starts when the run is done: a separate choice at setup. */
   startRun: (choice: AccessChoice, opts: { noteDay?: boolean } = {}) =>
     send<{ id: string }>(`/api/run${opts.noteDay ? '?note=opt-in' : ''}`, 'POST', choice),

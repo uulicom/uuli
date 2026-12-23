@@ -1,9 +1,10 @@
 import type { Evidence, Observation, SourceKind } from '@uuli/contract';
+import type { Words } from '#lib/platform.ts';
 
 /** What a source is called on screen. Short, and a person's word for it, not the scanner's. */
 export const SOURCE_LABEL: Record<SourceKind, string> = {
   apps: 'Apps',
-  system: 'This Mac',
+  system: 'This computer',
   tools: 'Tools',
   git: 'Git history',
   agents: 'AI agents',
@@ -15,6 +16,12 @@ export const SOURCE_LABEL: Record<SourceKind, string> = {
   calendar: 'Calendar',
   mail: 'Mail'
 };
+
+export function sourceLabel(source: SourceKind, words?: Words): string {
+  return source === 'messages' && words?.system === 'Windows'
+    ? words.chats.name
+    : (SOURCE_LABEL[source] ?? source);
+}
 
 /** The distinct sources behind a set of evidence, in the order they appear. */
 export function distinctSources(evidence: Evidence[]): SourceKind[] {
@@ -28,16 +35,18 @@ export function joinNames(names: string[]): string {
 }
 
 /** Why a claim is in, from its sources: "Calendar and Messages agree.", "From Messages." */
-export function sourcesLine(sources: SourceKind[]): string {
-  const names = [...new Set(sources)].map((s) => SOURCE_LABEL[s] ?? s);
+export function sourcesLine(sources: SourceKind[], words?: Words): string {
+  const names = [...new Set(sources)].map((s) => sourceLabel(s, words));
   if (!names.length) return '';
   return names.length > 1 ? `${joinNames(names)} agree.` : `From ${names[0]}.`;
 }
 
 /** The line under a claim: its own why, or its sources where the why is a note for developers. */
-export function whyLine(o: Pick<Observation, 'why' | 'evidence'>): string {
+export function whyLine(o: Pick<Observation, 'why' | 'evidence'>, words?: Words): string {
   const why = o.why?.trim() ?? '';
-  return why && !/reveal lab/i.test(why) ? why : sourcesLine(distinctSources(o.evidence ?? []));
+  return why && !/reveal lab/i.test(why)
+    ? why
+    : sourcesLine(distinctSources(o.evidence ?? []), words);
 }
 
 /** An ISO date, "2026-11-19": one date to a reader, never three numbers. */

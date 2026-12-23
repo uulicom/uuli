@@ -178,6 +178,7 @@ export const aiEvents = {
   }),
   'sort.retry': z.strictObject({ provider, attempt: count, items: count }),
   'provider.retries': z.strictObject({ provider, retries: count }),
+  'provider.cleanup': z.strictObject({ outcome: z.enum(['recovered', 'failed']) }),
   'provider.failure': z.strictObject({
     provider,
     reason: z.enum(['startup', 'permission', 'sign-in', 'arguments', 'configuration', 'exit'])

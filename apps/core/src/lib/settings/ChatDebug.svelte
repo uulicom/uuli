@@ -37,9 +37,9 @@
     {failed}
     save={api.setChatDebug}
   >
-    For developers. While on, each chat answer keeps, on this Mac, what was sent to your AI word for
-    word, what was held back or cut from it, and the tools it called, and shows them under "What
-    this turn saw". Traces stay until you clear them, delete their chat or forget anything.
+    For developers. While on, each chat answer keeps, on this computer, what was sent to your AI
+    word for word, what was held back or cut from it, and the tools it called, and shows them under
+    "What this turn saw". Traces stay until you clear them, delete their chat or forget anything.
     {#snippet below()}
       <div class="mt-2">
         <Button variant="quiet" size="sm" busy={clearing} onclick={() => void clear()}>

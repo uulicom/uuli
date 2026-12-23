@@ -289,6 +289,8 @@
           <span class="primary-path" title={chosen.dir}>
             Primary · {chosen.agent.label} · {chosen.dir || 'Default profile'}
           </span>
+        {:else if platform.os === 'win32'}
+          Choose a profile on this computer. Uuli will help you sign in if needed.
         {:else}
           Connect a profile or install an app. Choose a connected profile to make it primary.
         {/if}
@@ -485,8 +487,8 @@
                     codex: 'OpenAI',
                     grok: 'xAI',
                     agy: 'Google',
-                    lmstudio: 'Local on this Mac',
-                    ollama: 'Local on this Mac'
+                    lmstudio: `Local on this ${platform.words.computer}`,
+                    ollama: `Local on this ${platform.words.computer}`
                   }[agent.cli]
                 : profileName(
                     dir,
@@ -523,7 +525,12 @@
             Try again
           </button>
         {:else if !profiles.length}
-          No supported AI apps found. Go back to choose Private to use Uuli without AI.
+          {#if platform.os === 'win32'}
+            Uuli couldn’t find an AI command-line tool. Install Claude Code, Codex or Antigravity
+            CLI for Windows and restart Uuli, or go back and choose Private to use Uuli without AI.
+          {:else}
+            No supported AI apps found. Go back to choose Private to use Uuli without AI.
+          {/if}
         {:else if message}
           {message}
         {/if}
@@ -778,6 +785,11 @@
   }
   .welcome.comparing + .mark {
     opacity: 0;
+  }
+  @media (min-width: 701px) and (max-height: 720px) {
+    .comparing .slot {
+      inline-size: 5rem;
+    }
   }
   .mark :global(svg) {
     inline-size: 100%;

@@ -1,4 +1,31 @@
+// On Windows on Arm, Tauri's resource compiler lookup can miss a versioned SDK
+// even when Cargo has already found MSVC. Use the SDK selected for this build,
+// without changing the user's PATH or overriding an explicit resource compiler.
+#[cfg(windows)]
+fn windows_resources() {
+    use std::env;
+    let target = env::var("TARGET").expect("Cargo target");
+    if env::var_os("RC").is_some() {
+        return;
+    }
+    let Some(compiler) = cc::windows_registry::find_tool(&target, "cl.exe") else {
+        return;
+    };
+    for (key, value) in compiler.get_envs() {
+        if key.to_string_lossy().eq_ignore_ascii_case("PATH") {
+            if let Some(rc) = env::split_paths(value)
+                .map(|dir| dir.join("rc.exe"))
+                .find(|file| file.is_file())
+            {
+                env::set_var("RC", rc);
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    windows_resources();
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/awake.m");

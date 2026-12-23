@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { json } from '@sveltejs/kit';
 import { addDays, dueDay, dueFrom, dueStart, HOUR_MS, startOfDay } from '@uuli/contract';
 import { memory, uuliHome } from '@uuli/memory';
-import { addToCalendar, isSandboxed, isUnavailable } from '@uuli/platform';
+import { addToCalendar, available, isSandboxed, isUnavailable } from '@uuli/platform';
 import { isScratchCopy } from '#lib/server/homes.ts';
 import { aheadIdOf, newChange, whenSaid } from '#lib/server/live/calendar.ts';
 import {
@@ -82,6 +82,8 @@ export async function POST({ request }) {
  * docs/decisions/2026-12-08_your-list-says-what-state-each-thing-is-in.md
  */
 async function fixEvent(id: string | undefined) {
+  if (!available('calendar'))
+    return json({ ok: false, why: 'To change an existing event, open it in your calendar app.' });
   const k = id ? await listRow(id) : null;
   const due = k ? dueFrom(k.due, k.due_day) : null;
   if (!k || !due) return json({ ok: false, why: NOT_ADDED.noTime }, { status: 404 });

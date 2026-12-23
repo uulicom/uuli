@@ -14,7 +14,9 @@ import { isScratchCopy, readHome } from '../homes.ts';
 export const REFUSED = {
   outside: 'That place is outside what Uuli opens: your home folder and the folders you picked.',
   library:
-    'Uuli never opens the Library folder: it holds Mail, Messages, keychains and app data. Ask about your messages or calendar instead.',
+    os === 'win32'
+      ? 'Uuli never opens AppData. It contains private app data and account settings.'
+      : 'Uuli never opens the Library folder: it holds Mail, Messages, keychains and app data. Ask about your messages or calendar instead.',
   dot: 'This path is private. For installed skills, use list_skills or use_skill if available.',
   git: "Uuli never opens a repo's .git folder. Ask for the repo's history instead.",
   secret: 'Uuli never opens protected key or environment files.',
@@ -89,7 +91,7 @@ export function roots(access: Pick<AccessChoice, 'folders'> | null): string[] {
 export function expand(path: string, home: string): string {
   const p = path.trim();
   if (p === '~' || p === '') return home;
-  if (p.startsWith('~/')) return join(home, p.slice(2));
+  if (p.startsWith('~/') || (os === 'win32' && p.startsWith('~\\'))) return join(home, p.slice(2));
   return isAbsolute(p) ? p : join(home, p);
 }
 
@@ -105,24 +107,41 @@ export function shown(path: string, home: string | null): string {
   return path;
 }
 
+/** A drive path without DOS devices, ambiguous suffixes or secondary data streams. */
+export function ordinaryWindowsPath(path: string): boolean {
+  if (!/^[a-z]:[\\/]/i.test(path)) return false;
+  return path
+    .slice(3)
+    .split(/[\\/]/)
+    .every(
+      (part) =>
+        !/[:<>|?*"\x00-\x1f]|[ .]$/.test(part) &&
+        !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)
+    );
+}
+
 /**
  * Why one real path is refused, or null when it may be read. `homeReal` is the real home. `bytes`
  * is the size of a file on its way to a path that does not exist yet (a move's new place); a file
  * that is there is judged by its own size.
  */
 export function refusalOf(path: string, homeReal: string, bytes?: number): Refusal | null {
+  // Match Windows' case-insensitive names, even for a destination that does
+  // not exist yet. Never open alternate streams, device names or aliased paths.
+  if (os === 'win32' && !ordinaryWindowsPath(path)) return 'outside';
   const own = [uuliHome(), logsDir()].map(real);
   if (own.some((o) => inside(o, path))) return 'uuli';
   if (inside(homeReal, path)) {
     const first = relative(homeReal, path).split(sep)[0] ?? '';
-    if (first === 'Library' || (os === 'win32' && first === 'AppData')) return 'library';
+    if (first === 'Library' || (os === 'win32' && first.toLowerCase() === 'appdata'))
+      return 'library';
     if (first.startsWith('.')) return 'dot';
     // A scan copy's invented web pages stand in for sites, read only through read_page.
     if (process.env.UULI_SCAN_HOME && inside(join(homeReal, 'Sites', 'web'), path))
       return 'outside';
   }
   const parts = path.split(sep);
-  if (parts.includes('.git')) return 'git';
+  if (parts.some((p) => (os === 'win32' ? p.toLowerCase() : p) === '.git')) return 'git';
   const name = basename(path);
   // The funnel's one key rule, with the file's size: a Keynote deck is not a key.
   if (credentialName(name, bytesOf(path, name) ?? bytes) || KEY_STORE.test(name)) return 'secret';
