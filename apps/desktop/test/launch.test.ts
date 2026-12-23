@@ -6,15 +6,34 @@ import { runInNewContext } from 'node:vm';
 test('the splash offers only the announced version and lets me leave during download', async () => {
   const elements: Record<
     string,
-    { textContent: string; hidden: boolean; onclick?: () => Promise<void> }
+    {
+      textContent: string;
+      hidden: boolean;
+      onclick?: () => Promise<void>;
+      attrs: Map<string, string>;
+      setAttribute(key: string, value: string): void;
+      removeAttribute(key: string): void;
+    }
   > = {};
   const document = {
     getElementById(id: string) {
-      return (elements[id] = { textContent: '', hidden: true });
+      const attrs = new Map<string, string>();
+      return (elements[id] = {
+        textContent: '',
+        hidden: true,
+        attrs,
+        setAttribute(k: string, v: string) {
+          attrs.set(k, String(v));
+        },
+        removeAttribute(k: string) {
+          attrs.delete(k);
+        }
+      });
     }
   };
   let poll: () => Promise<void>;
   let phase = 'checking';
+  let progress: { percent: number | null; detail: string; note: string } | null = null;
   const choices: string[] = [];
   const shell = {
     async invoke(name: string, { action, version }: { action: string; version: string | null }) {
@@ -24,7 +43,7 @@ test('the splash offers only the announced version and lets me leave during down
         choices.push(action);
         phase = action === 'install' ? 'downloading' : 'open';
       }
-      return { phase, version: phase === 'checking' ? '' : '1.2.3' };
+      return { phase, progress, version: phase === 'checking' ? '' : '1.2.3' };
     }
   };
   runInNewContext(readFileSync(new URL('../loading/launch.js', import.meta.url), 'utf8'), {
@@ -38,15 +57,30 @@ test('the splash offers only the announced version and lets me leave during down
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(elements.open.hidden, false);
   assert.equal(elements.install.hidden, true);
+  assert.equal(elements.transfer.hidden, true);
   phase = 'offer';
+  progress = { percent: 64, detail: '128.0 MB of 200.0 MB · 8.4 MB/s', note: '' };
   await poll!();
   assert.match(elements.title.textContent, /1[.]2[.]3/);
   assert.equal(elements.install.hidden, false);
   assert.deepEqual(choices, []);
+  assert.equal(elements.transfer.hidden, false);
+  assert.equal(elements.arc.attrs.get('stroke-dashoffset'), '36');
+  assert.equal(elements.transfer.attrs.get('aria-valuenow'), '64');
+  assert.equal(elements.percent.textContent, '64%');
+  assert.equal(elements.bytes.textContent, progress.detail);
   await elements.install.onclick!();
+  progress = { percent: null, detail: '140.0 MB', note: 'No data for 10+ seconds.' };
+  await poll!();
+  assert.equal(elements.transfer.attrs.has('aria-valuenow'), false);
+  assert.equal(elements.percent.hidden, true);
+  assert.equal(elements.note.textContent, progress.note);
+  assert.equal(elements.bytes.textContent, progress.detail);
   assert.equal(elements.install.hidden, true);
   assert.equal(elements.open.hidden, false);
   await elements.open.onclick!();
+  assert.equal(elements.transfer.hidden, true);
+  assert.equal(elements.note.hidden, true);
   assert.deepEqual(choices, ['install', 'open']);
   assert.equal(elements.open.hidden, true);
 });

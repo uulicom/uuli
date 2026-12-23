@@ -10,6 +10,29 @@
   const save = document.getElementById('export');
   const result = document.getElementById('result');
   const elapsed = document.getElementById('elapsed');
+  const transfer = document.getElementById('transfer');
+  const arc = document.getElementById('arc');
+  const percent = document.getElementById('percent');
+  const bytes = document.getElementById('bytes');
+  const note = document.getElementById('note');
+
+  function showDownload(data) {
+    transfer.hidden = !data;
+    note.hidden = !data?.note;
+    if (!data) return;
+    if (note.textContent !== data.note) note.textContent = data.note;
+    if (bytes.textContent !== data.detail) bytes.textContent = data.detail;
+    const known = data.percent != null;
+    percent.hidden = !known;
+    if (known) {
+      percent.textContent = data.percent + '%';
+      transfer.setAttribute('aria-valuenow', data.percent);
+    } else {
+      transfer.removeAttribute('aria-valuenow');
+    }
+    transfer.setAttribute('aria-valuetext', data.detail);
+    arc.setAttribute('stroke-dashoffset', 100 - (data.percent ?? 25));
+  }
   const steps = {
     checking: 'Checking whether Uuli is already open',
     files: 'Checking the files Uuli needs',
@@ -84,6 +107,7 @@
       return;
     }
     const { phase } = state;
+    showDownload(phase === 'offer' || phase === 'downloading' ? state.progress : null);
     if (phase === 'waiting' && state.startup) {
       progress(state.startup);
       if (!state.startup.stopped) timer = setTimeout(() => refresh('status'), 200);
@@ -107,7 +131,10 @@
           `Installing Uuli ${version}…`,
           'Uuli will reopen when the update is complete.'
         ],
-        failed: ['Uuli couldn’t update right now', 'Try again in Settings under Software updates.'],
+        failed: [
+          state.failure || 'Uuli couldn’t update right now',
+          'Try again in Settings under Software updates.'
+        ],
         open: ['Opening Uuli…', '']
       }[phase];
       if (copy) {
