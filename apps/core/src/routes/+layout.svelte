@@ -12,6 +12,7 @@
   import { copySelection } from '#lib/ui/copy-selection.ts';
   import { isFileDrag } from '#lib/chats/attachments.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
+  import Horizon from '#lib/shell/Horizon.svelte';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
   let { children } = $props();
@@ -81,6 +82,9 @@
 <svelte:document oncopy={copySelection} />
 
 <div class="relative h-full">
+  {#if page.route.id === '/' || page.route.id?.startsWith('/(app)/')}
+    <Horizon />
+  {/if}
   {@render children()}
   {#if !import.meta.env.DEV && typeof location !== 'undefined' && ['/', '/home'].includes(location.pathname)}
     <ModelDownload />

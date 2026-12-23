@@ -18,6 +18,13 @@
 @theme static {
   /* Grounds, darkest to lightest: window, sunken, page (the sheet), card, inset, hover. */
   --color-surface-window: #0a0c11;
+  --color-horizon-sun: #ff976b;
+  --color-horizon-sunset: #be5269;
+  --color-horizon-sky: #5367c4;
+  --color-horizon-far: #382329;
+  --color-horizon-middle: #231e29;
+  --color-horizon-near: #19161f;
+  --color-horizon-front: #090c13;
   --color-surface-sunken: #0c0e14;
   --color-surface-sunken-hover: #10131a;
   --color-surface-page: #11141b;
@@ -199,6 +206,13 @@
 :root:not(.dark) {
   color-scheme: light;
   --color-surface-window: #f7f8fc;
+  --color-horizon-sun: #ffcc8e;
+  --color-horizon-sunset: #ffbaae;
+  --color-horizon-sky: #c7c6f5;
+  --color-horizon-far: #eadbe0;
+  --color-horizon-middle: #d8d5e4;
+  --color-horizon-near: #c9cfe3;
+  --color-horizon-front: #b9cbe0;
   --color-surface-sunken: #eff1f7;
   --color-surface-sunken-hover: #e7e9f2;
   --color-surface-page: #ffffff;

@@ -147,7 +147,7 @@
     />{/if}
   <div class="relative flex h-full min-w-0 flex-1 flex-col py-1.5 pe-1.5 max-sm:p-0" inert={menu}>
     <div
-      class="bg-surface-page border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
+      class="sheet border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
       aria-hidden="true"
     ></div>
     <ProviderNotice />
@@ -166,3 +166,21 @@
 <PermitLayer />
 <Toasts />
 <TaskSend />
+
+<style>
+  .sheet {
+    background: linear-gradient(
+      var(--color-surface-page) 28%,
+      color-mix(in srgb, var(--color-surface-page) 50%, transparent) 83%
+    );
+  }
+
+  @media print,
+    (forced-colors: active),
+    (prefers-contrast: more),
+    (prefers-reduced-transparency: reduce) {
+    .sheet {
+      background: var(--color-surface-page);
+    }
+  }
+</style>

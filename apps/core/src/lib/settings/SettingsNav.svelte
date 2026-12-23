@@ -9,7 +9,7 @@
 
 <aside
   id="sidebar"
-  class="bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 {open
+  class="max-sm:bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'}"
 >
