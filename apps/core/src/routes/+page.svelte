@@ -12,7 +12,6 @@
   import { narrate } from '#lib/flow/setup-voice.ts';
   import type { SetupStep } from '#lib/flow/setup-script.ts';
   import ExperienceGrid from '#lib/flow/ExperienceGrid.svelte';
-  import SetupSky from '#lib/flow/SetupSky.svelte';
   import Access from '#lib/flow/Access.svelte';
   import AskFolders from '#lib/flow/AskFolders.svelte';
   import ConnectWelcome from '#lib/flow/ConnectWelcome.svelte';
@@ -485,7 +484,6 @@
 {:else if screen === 'reveal' && reveal}
   <RevealScreen {reveal} {position} first={fresh} />
 {:else if checked}
-  <SetupSky />
   <main
     class:steps={at >= 0}
     bind:this={onboarding}
