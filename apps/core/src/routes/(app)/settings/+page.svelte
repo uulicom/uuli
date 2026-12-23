@@ -269,9 +269,7 @@
       }
       const fold = anchor === 'choices' && el.querySelector('details');
       if (fold) fold.open = true;
-      target?.removeAttribute('data-setting-match');
       target = el;
-      target.setAttribute('data-setting-match', '');
       if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.tabIndex = -1;
       target.focus({ preventScroll: true });
       center();
@@ -303,7 +301,6 @@
       stopFollowing();
       controller.abort();
       target?.removeEventListener('blur', stopFollowing);
-      target?.removeAttribute('data-setting-match');
     };
   });
   function key(e: KeyboardEvent) {
@@ -1093,10 +1090,9 @@
 </div>
 
 <style>
-  main :global([data-setting-match]) {
+  /* Jump targets set the starting point for Tab. Only controls need a focus ring. */
+  main :global(:is(section, div, details)[id][tabindex='-1']:not([role])) {
     scroll-margin-block: 1rem;
-    outline: 2px solid var(--color-accent-label);
-    outline-offset: -2px;
-    background-color: var(--color-accent-surface);
+    outline: none;
   }
 </style>
