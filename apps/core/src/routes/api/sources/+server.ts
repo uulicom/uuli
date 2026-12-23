@@ -111,7 +111,9 @@ export async function GET(event?: { url: URL }) {
               agent.cli === 'grok' &&
               !existsSync(join(profile.dir, 'auth.json')) &&
               !process.env.XAI_API_KEY
-                ? 'grok login'
+                ? profile.dir === standard
+                  ? 'grok login'
+                  : 'Sign in'
                 : undefined,
             primary: saved?.cli === agent.cli && (saved.profileDir ?? standard) === profile.dir,
             transcriptBytes: await transcriptBytes(agent.cli, profile.dir)

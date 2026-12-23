@@ -34,6 +34,7 @@ export interface ProviderProgress {
   pending?: string;
   signInUrl?: string;
   signedOut?: boolean;
+  loginCommand?: string;
 }
 
 export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
@@ -264,7 +265,7 @@ export const api = {
     }>(`/api/search?q=${encodeURIComponent(q)}`),
   /** `keyInFile`: the AI app's settings file still holds Uuli's key, so Connect should run again. */
   connected: (cli: string, profile?: string) =>
-    get<{ connected: boolean; keyInFile: boolean; message?: string }>(
+    get<{ connected: boolean; keyInFile: boolean; message?: string; loginCommand?: string }>(
       `/api/connect?cli=${cli}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`
     ),
   connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string; interactive?: boolean }) =>
