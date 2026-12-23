@@ -2,6 +2,7 @@
   import { get, send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
+  import QuestionDetail from './QuestionDetail.svelte';
   import ReviewChanges from './ReviewChanges.svelte';
   import {
     pausedReview,
@@ -82,7 +83,9 @@
       />
     {/if}
     {#if ticket.runstate === 'needs_user'}
-      {#if details?.receipt?.guidance}<p class="font-semibold copyable whitespace-pre-wrap">
+      {#if details?.receipt?.guidance && !requests.some((r) => r.guidance?.question === details?.receipt?.guidance)}<p
+          class="font-semibold copyable whitespace-pre-wrap"
+        >
           {details.receipt.guidance}
         </p>{/if}
       {#each requests as request (request.task)}
@@ -92,14 +95,13 @@
             {#if requests.length > 1}<span class="text-caption text-content-secondary">
                 {request.specialist || request.stage}
               </span>{/if}
-            {#if need.explicit}
-              <p class="font-semibold copyable whitespace-pre-wrap">{need.question}</p>
-            {/if}
+            <p class="font-semibold copyable whitespace-pre-wrap wrap-anywhere">{need.question}</p>
             {#if need.detail}
-              <p class="copyable whitespace-pre-wrap text-content-secondary">{need.detail}</p>
-            {/if}
-            {#if !need.explicit}
-              <p class="font-medium">{need.question}</p>
+              {#if need.explicit}
+                <QuestionDetail detail={need.detail} />
+              {:else}
+                <p class="copyable whitespace-pre-wrap text-content-secondary">{need.detail}</p>
+              {/if}
             {/if}
           </div>
         {/if}

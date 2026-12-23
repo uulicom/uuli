@@ -143,6 +143,8 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       await new Promise((resolve) => setTimeout(resolve, 10));
     const card = permitAsks().find((a) => a.chat === child)!;
     assert.equal(card.questions?.[0].id, ids.taskId);
+    assert.equal(card.questions?.[0].question, 'Spacing');
+    assert.equal(card.questions?.[0].detail, 'Choose a distance');
     const { hudChat, hudCounts } = await import('../src/lib/chats/hud.ts');
     const row = hudChat(child, 'Worker', true, false, [], null, true)!;
     assert.equal(hudCounts([row], [card]).waiting, 1);

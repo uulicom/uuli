@@ -102,6 +102,7 @@
   --color-ink-muted: var(--color-content-secondary);
   --color-focus: var(--color-focus-ring);
 
+  --color-provider-claude-mark: #d97757;
   --color-provider-claude: #e89676;
   --color-provider-codex: #c5dbfa;
 

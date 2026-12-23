@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { env, pipeline } from '@huggingface/transformers';
 import { modelFiles, splitWeights } from './split-weights.mjs';
 
-const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
+const assets =
+  process.argv[2] === '--staging'
+    ? process.argv[3]
+    : join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
 mkdirSync(assets, { recursive: true });
-env.allowRemoteModels = true;
+env.allowRemoteModels = !process.argv.includes('--offline');
 env.cacheDir = assets;
 env.localModelPath = assets + '/';
 

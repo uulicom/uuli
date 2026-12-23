@@ -4,6 +4,7 @@ import { chatStatus } from '../src/lib/chats/activity.ts';
 import { useThrowawayHome } from './home.ts';
 import {
   folderItemCount,
+  groupHandoffs,
   groupRuns,
   inputFirst,
   isListedSummary,
@@ -216,4 +217,38 @@ test('HUD keeps input ahead of final reviews across chats without changing sideb
     ['question', 'middle', 'approval', 'plan', 'first', 'done', 'second']
   );
   assert.equal(items[0].id, 'first');
+});
+
+test('one incoming card per attempt retains resumed prompts and independent handoffs', () => {
+  const spec = { provider: 'claude', model: 'fable', mode: 'ask' } as const;
+  const card = {
+    direction: 'incoming',
+    runId: 'run',
+    taskId: 'fable',
+    stageId: 'plan',
+    stageName: 'Plan',
+    attempt: 1,
+    toAgent: { id: 'inline-1', name: 'Claude Code', icon: '', spec }
+  } as const;
+  const line = (
+    id: string,
+    patch: Partial<import('../src/lib/chats/progress.ts').HandoffCardMeta> = {}
+  ) => ({ id, trail: { handoff: { ...card, prompt: id, ...patch } } });
+  const grouped = groupHandoffs([
+    { ...line('hidden'), blocked: true },
+    line('first'),
+    { id: 'reply' },
+    line('resume'),
+    line('resume2'),
+    line('out', { direction: 'outgoing' }),
+    line('astra', { taskId: 'astra' }),
+    line('rework', { attempt: 2 })
+  ]);
+  assert.deepEqual([...grouped.repeated], ['resume', 'resume2']);
+  assert.deepEqual(
+    grouped.updates.get('first')?.map((h) => h.prompt),
+    ['resume', 'resume2']
+  );
+  assert.deepEqual(grouped.spec, spec);
+  assert.equal(groupHandoffs([{ ...line('hidden'), blocked: true }]).spec, undefined);
 });

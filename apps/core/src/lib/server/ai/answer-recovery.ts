@@ -40,7 +40,9 @@ export async function answerRecovery(
               lines.join('\n'),
             {
               target: { ...target, mode: 'plan', autoProject: undefined },
-              previousQuestions: card.questions.map((q) => q.question),
+              previousQuestions: card.questions.map((q) =>
+                [q.question, q.detail].filter(Boolean).join('\n')
+              ),
               onAccepted: () => accepted.resolve(true)
             }
           );

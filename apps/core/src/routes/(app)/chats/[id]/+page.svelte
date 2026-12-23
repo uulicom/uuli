@@ -30,7 +30,7 @@
   import { roleLabel, agentsLink, limitedGuest } from '#lib/chats/team.ts';
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
-  import { handoffId } from '#lib/chats/sidebar-runs.ts';
+  import { groupHandoffs, handoffId } from '#lib/chats/sidebar-runs.ts';
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
@@ -207,10 +207,11 @@
   const progress = $derived(thinking ? chats.progress[id] : undefined);
   const waiting = (l: ThreadLine) => l.queued && !progress?.followUps?.some((f) => f.line === l.id);
   const isPrompt = (l: Line) => l.role === 'you' && !l.trail?.handoff && !l.trail?.internalPrompt;
+  const handoffs = $derived(groupHandoffs(all));
   const lines = $derived(
     all.filter((l) => {
       if (l.blocked) return false;
-      if (l.trail?.handoff) return true;
+      if (l.trail?.handoff) return !handoffs.repeated.has(l.id);
       return !waiting(l) && !(l.role === 'you' && l.trail?.internalPrompt);
     })
   );
@@ -393,7 +394,9 @@
   const written = { chat: '' };
 
   let invite = $state<AgentInvite>();
-  const roomContext = $derived(chat?.agentId ? 'agent:' + chat.agentId : chat?.context);
+  const roomContext = $derived(
+    chat?.agentId && !chat.agentId.startsWith('inline-') ? 'agent:' + chat.agentId : chat?.context
+  );
   const roomFolder = $derived(chat?.folder_id ?? '');
   const room = $derived(
     roomContext?.startsWith('agent:') ? new Participants(id, roomFolder, roomContext) : undefined
@@ -453,7 +456,8 @@
     chat?.private
       ? undefined
       : (workerRun?.stages.flatMap((s) => s.attempts).find((a) => a.child === id)?.spec ??
-          (workerContext?.child === id ? workerContext.spec : undefined))
+          (workerContext?.child === id ? workerContext.spec : undefined) ??
+          (chat?.context?.startsWith('handoff:') ? handoffs.spec : undefined))
   );
   $effect(() => {
     const parent = chat?.context?.startsWith('handoff:') && chat.context.slice(8);
@@ -1657,8 +1661,7 @@
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
       >
         <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
-        {#if workerSpec}<WorkerIdentity spec={workerSpec} size={26} />
-        {:else if workerContext && workerContext.child === id && !chat.private}
+        {#if !workerSpec && workerContext && workerContext.child === id && !chat.private}
           <span class="text-content-secondary truncate">
             Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
               workerContext.specialist ?? workerContext.stage,
@@ -1677,7 +1680,13 @@
         <h1
           class="text-heading text-content-primary font-display flex min-w-0 items-center gap-2 font-semibold"
         >
-          {#if room && specialist}
+          {#if workerSpec}
+            <span
+              class="flex min-w-0 max-w-[50%] border-e border-border-subtle pe-2 font-sans font-normal"
+            >
+              <WorkerIdentity spec={workerSpec} size={38} header />
+            </span>
+          {:else if room && specialist}
             <ChatParticipants
               agents={members}
               hostCli={currentAI ?? undefined}
@@ -1941,6 +1950,7 @@
               {:else if l.trail?.handoff}
                 <StageHandoff
                   handoff={l.trail.handoff}
+                  updates={handoffs.updates.get(l.id)}
                   runs={workerRun ? runsByParent(workerRun.parent) : []}
                 />
               {:else if l.role === 'you'}
