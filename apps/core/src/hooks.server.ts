@@ -308,7 +308,9 @@ export const handle: Handle = async ({ event, resolve }) => {
       const { previewsRunning } = await import('#lib/server/live/dev-server.ts');
       const { liveDecisionsPending } = await import('#lib/server/ai/permits.ts');
       const { queueIdle } = await import('#lib/server/workflows/runtime.ts');
+      const { revealBusy } = await import('#lib/server/pipeline.ts');
       const busy =
+        revealBusy() ||
         chatsRunning() ||
         liveDecisionsPending() ||
         !queueIdle() ||

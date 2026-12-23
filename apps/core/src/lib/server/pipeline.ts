@@ -42,7 +42,7 @@ import { unsettledRoles } from './life/relations.ts';
 import { keepRelations } from './reveal/relations.ts';
 import { scanAll, wholeBodies } from './sources/scan.ts';
 import { loadFindTopics } from './topics-engine.ts';
-import { topicEntityEdges, topicsBeforeDoor } from './topics-stage.ts';
+import { topicEntityEdges, topicsBeforeDoor, type FindTopics } from './topics-stage.ts';
 import { lookForIdeas } from './ideas.ts';
 import { applyLook, onLines } from './mirror.ts';
 import { localRevealDiagnostics } from './reveal/diagnostics.ts';
@@ -88,6 +88,13 @@ export function currentRunId(): string | undefined {
   return g.uuliCurrent;
 }
 
+// The request starting a scan finishes long before the scan and its follow-up work do.
+export function revealBusy(): boolean {
+  const run = g.uuliCurrent && g.uuliRuns!.get(g.uuliCurrent);
+  const after = afterRunState();
+  return !!(run && !run.done) || after === 'waiting for the reveal' || after === 'running';
+}
+
 /** Forgets every run this process remembers (the dev reset). A running one finishes unseen. */
 export function forgetRuns(): void {
   g.uuliRuns!.clear();
@@ -123,6 +130,32 @@ export function startRun(
   g.uuliCurrent = state.id;
   void inRunTurn(() => execute(state, choice, opts.now ?? new Date(), !!opts.holdAfterRun));
   return state;
+}
+
+// Topic discovery is optional. On failure take the same path as an unavailable engine.
+// Never pass the unprocessed bodies to the provider or replace stored topics with an empty set.
+export async function discoverTopics(bodies: RawItem[], findTopics: FindTopics, now: Date) {
+  try {
+    return await timed(
+      'topics.before-door',
+      () => topicsBeforeDoor(bodies, findTopics, now),
+      (t) => ({ bodies: bodies.length, topics: t.stage.topics.length })
+    );
+  } catch (e) {
+    if (desktopDev()) {
+      // Only a fixed category, never an exception message or any scanned content.
+      const kind =
+        e instanceof RangeError
+          ? 'range'
+          : e instanceof TypeError
+            ? 'type'
+            : e instanceof Error && e.message === 'embed: the model changed'
+              ? 'model changed'
+              : 'other';
+      console.warn('uuli: skipped topic discovery (' + kind + ')');
+    }
+    return undefined;
+  }
 }
 
 /** The item kinds the reveal's summary names and asks the AI to sort: apps and sites. */
@@ -447,11 +480,7 @@ async function execute(
           },
           beforeDoor: findTopics
             ? async (bodies) => {
-                early.topics = await timed(
-                  'topics.before-door',
-                  () => topicsBeforeDoor(bodies, findTopics, now),
-                  (t) => ({ bodies: bodies.length, topics: t.stage.topics.length })
-                );
+                early.topics = await discoverTopics(bodies, findTopics, now);
               }
             : undefined
         }

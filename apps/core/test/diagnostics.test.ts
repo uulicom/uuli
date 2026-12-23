@@ -287,3 +287,41 @@ test('handoff diagnostics keep decisions but never briefs, model names or profil
   assert.match(strFromU8(files['events.jsonl']), /"outcome":"waiting"/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
+
+test('a full pre-telemetry history upgrades within its cap and retains recent evidence', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdirSync } = await import('node:fs');
+  const dir = join(root, 'upgrade');
+  mkdirSync(dir);
+  const file = join(dir, 'history.sqlite');
+  const legacy = new DatabaseSync(file);
+  const now = Date.now();
+  legacy.exec(`PRAGMA auto_vacuum=FULL;
+    CREATE TABLE history(seq INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX expiry ON history(stamp);`);
+  legacy
+    .prepare(
+      `WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i < 4500)
+    INSERT INTO history(stamp,body) SELECT ?,json_object('request',hex(randomblob(16)),'pad',hex(zeroblob(150))) FROM rows`
+    )
+    .run(now);
+  legacy.close();
+  const cap = statSync(file).size;
+  const db = openHistory(dir, () => now + 1000, cap);
+  const last = 'x'.repeat(65000);
+  db.reporting.write('last', last);
+  withHistory(db, () => record('ui.failed', {}, 'error', [], now));
+  assert.ok(db.bytes() <= cap);
+  db.close();
+  const check = new DatabaseSync(file, { readOnly: true });
+  const count = Number(
+    check.prepare('SELECT count(*) AS n FROM history WHERE seq <= 4500').get()?.n
+  );
+  assert.ok(count > 0 && count < 4500);
+  assert.ok(check.prepare('SELECT seq FROM history WHERE seq=4500').get());
+  check.close();
+  const reopened = openHistory(dir, () => now + 1000, cap);
+  assert.equal(reopened.reporting.read('last'), last);
+  assert.equal(reopened.read(0).at(-1)?.event, 'ui.failed');
+  reopened.close();
+});
