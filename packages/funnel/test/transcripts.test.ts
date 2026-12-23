@@ -232,17 +232,17 @@ test('a long key is given as written, and many long tokens do not hold the threa
 
 test('a search finds words the file writes as escapes, and counts what it could not open', async () => {
   const path = String.raw`C:\Users\ana\kiln`;
-  const escaped = JSON.stringify(claude('user', 'x=>y && café'))
-    .replace('>', '\\u003e')
+  const escaped = JSON.stringify(claude('user', 'x=>y=>z && café'))
+    .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026')
-    .replace('é', '\\u00e9');
+    .replaceAll('é', '\\u00e9');
   const big = JSON.stringify(claude('user', 'b '.repeat(RECORD_BYTES / 2 + 10)));
   put(
     `.claude/projects/kiln/${uuid(39)}.jsonl`,
     rows(claude('user', `Open ${path}`)) + escaped + '\n' + big + '\n'
   );
   const t = (await listed(uuid(39)))!;
-  for (const word of [path.toLowerCase(), 'x=>y', '&&', 'café']) {
+  for (const word of [path.toLowerCase(), 'x=>y=>z', '&&', 'café']) {
     const hits = await findIn(t, [word]);
     assert.equal(hits.all, true, word);
     assert.equal(hits.tooLarge, 1);
