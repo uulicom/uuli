@@ -9,6 +9,12 @@ function Test-UuliSignature([string]$Path) {
       $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne $env:WINDOWS_PUBLISHER) {
     throw "Expected a valid, timestamped $env:WINDOWS_PUBLISHER signature on $Path"
   }
+  # The shell also checks the organization when Azure rotates the signing certificate.
+  $flags = [System.Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]
+  $subject = $signature.SignerCertificate.SubjectName.Decode($flags::UseNewLines -bor $flags::DoNotUseQuotes)
+  if (($subject -split '\r?\n') -cnotcontains "O=$env:WINDOWS_PUBLISHER") {
+    throw "Wrong signing organization on $Path"
+  }
   Write-Host "Verified $Path ($($signature.SignerCertificate.Subject))"
 }
 

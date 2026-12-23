@@ -2,21 +2,31 @@
 import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, globSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { draftAssets, managedDesktopAsset } from './desktop-draft.mjs';
 
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const hex12 = /^[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
 const endpoint = 'https://telemetry.uuli.com/v1/admin/builds/register';
 
-export function target(version, commit, platform) {
+export function target(version, commit, platform, cpu = 'arm64') {
   if (
     !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version) ||
     !sha.test(commit) ||
+    !(cpu === 'arm64' || (cpu === 'x64' && platform !== 'macos')) ||
     !['macos', 'linux', 'windows'].includes(platform)
   )
     throw Error('Invalid telemetry release.');
-  return { version, build: commit.slice(0, 12), platform };
+  // One immutable map per platform and build. Keep the original ID on Arm64.
+  const build =
+    cpu === 'arm64'
+      ? commit.slice(0, 12)
+      : createHash('sha256')
+          .update(commit + ':x64')
+          .digest('hex')
+          .slice(0, 12);
+  if (cpu === 'x64' && build === commit.slice(0, 12)) throw Error('Ambiguous telemetry build.');
+  return { version, build, platform };
 }
 
 export function scopedToken({ version, build, platform }, master, signer) {
@@ -24,7 +34,7 @@ export function scopedToken({ version, build, platform }, master, signer) {
     !master ||
     master.length < 32 ||
     (platform === 'macos' && !/^[A-Z0-9]{10}$/.test(signer)) ||
-    (platform === 'windows' && !/^[a-f0-9]{64}$/.test(signer))
+    (platform === 'windows' && signer !== 'New Altitude, Inc.')
   )
     throw Error('Missing telemetry release configuration.');
   return createHmac('sha256', master).update([version, build, platform].join(':')).digest('hex');
@@ -84,32 +94,66 @@ export async function register(data, key, send = fetch) {
     throw Error('Telemetry registration failed (' + response.status + ').');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Infer platforms from the published assets, even if the draft flags changed.
+export function publishedTargets(version, commit, assets) {
+  const names = new Set(assets.map((asset) => asset.name));
+  const mac = [...names].some(
+    (name) => name.startsWith('Uuli-' + version + '-macOS-arm64-') && name.endsWith('.dmg')
+  );
+  if (!mac) throw Error('Missing published Mac installer.');
+  const targets = [target(version, commit, 'macos')];
+  const desktop = [...names].filter(managedDesktopAsset);
+  if (desktop.length) {
+    const checksums = desktop.find((name) => name.startsWith('SHA256SUMS-desktop-'));
+    const id = /^SHA256SUMS-desktop-(\d+-\d+)\.txt$/.exec(checksums ?? '')?.[1];
+    if (!id || desktop.length !== 7 || !draftAssets(version, id).every((name) => names.has(name)))
+      throw Error('Incomplete or mixed desktop installer set.');
+    for (const platform of ['windows', 'linux'])
+      for (const cpu of ['arm64', 'x64']) targets.push(target(version, commit, platform, cpu));
+  }
+  return targets;
+}
+
+if (import.meta.main) {
   const [, , action, platform, dir] = process.argv;
   const env = process.env;
   if (env.GITHUB_ACTIONS !== 'true') throw Error('Release CI only.');
   const commit = env.UULI_BUILD_SHA;
-  const release = target(env.VERSION, commit, platform);
+  const version = env.VERSION;
   if (action === 'activate') {
     const event = json(env.GITHUB_EVENT_PATH);
     if (
       env.GITHUB_EVENT_NAME !== 'release' ||
       event.action !== 'published' ||
       event.release.draft ||
-      event.release.tag_name !== 'v' + release.version ||
+      event.release.tag_name !== 'v' + version ||
       env.GITHUB_SHA !== commit
     )
       throw Error('Expected a published release at the exact build commit.');
-    await register(
-      { ...release, active: true, releasedAt: event.release.published_at },
-      env.CI_PUBLISH_TOKEN
-    );
+    for (const release of publishedTargets(version, commit, event.release.assets)) {
+      await register(
+        { ...release, active: true, releasedAt: event.release.published_at },
+        env.CI_PUBLISH_TOKEN
+      );
+    }
   } else {
-    if (env.GITHUB_REF !== 'refs/heads/main') throw Error('Only main can stage telemetry.');
+    const release = target(version, commit, platform, process.arch);
+    if ({ win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform] !== platform)
+      throw Error('Unexpected telemetry platform.');
+    if (
+      env.GITHUB_REF !== 'refs/heads/main' ||
+      !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
+    )
+      throw Error('Only main can stage telemetry.');
     if (action === 'derive') {
       const token = scopedToken(release, env.UULI_TELEMETRY_MASTER_KEY, env.UULI_TELEMETRY_SIGNER);
       console.log('::add-mask::' + token);
       appendFileSync(env.GITHUB_OUTPUT, 'token=' + token + '\nbuild=' + release.build + '\n');
+    } else if (action === 'verify') {
+      // Fail the build if Tauri bypassed the credential or reused an uninstrumented shell.
+      const token = env.UULI_TELEMETRY_BUILD_TOKEN;
+      if (!/^[a-f0-9]{64}$/.test(token) || !readFileSync(dir).includes(token))
+        throw Error('The desktop shell is missing its scoped diagnostics credential.');
     } else if (action === 'stage') {
       const symbols = buildMap(dir, release.version, commit);
       writeFileSync(join(dir, 'build-map-' + release.build + '.json'), JSON.stringify(symbols), {

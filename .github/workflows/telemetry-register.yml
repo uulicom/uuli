@@ -8,7 +8,7 @@ jobs:
   activate:
     if: vars.UULI_RELEASE_TELEMETRY == 'true' && startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
-    environment: models
+    environment: telemetry-publish
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -26,4 +26,4 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           git merge-base --is-ancestor "$UULI_BUILD_SHA" HEAD
-          VERSION="${RELEASE_TAG#v}" node apps/desktop/scripts/telemetry-release.mjs activate macos
+          VERSION="${RELEASE_TAG#v}" node apps/desktop/scripts/telemetry-release.mjs activate

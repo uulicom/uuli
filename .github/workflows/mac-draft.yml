@@ -142,6 +142,7 @@ jobs:
           SCOPED_TOKEN: ${{ steps.diagnostics.outputs.token }}
           BUILD_ID: ${{ steps.diagnostics.outputs.build }}
           TEAM_ID: ${{ vars.UULI_MAC_TEAM_ID }}
+          WITH_TELEMETRY: ${{ vars.UULI_RELEASE_TELEMETRY }}
         shell: bash
         run: |
           export -n SCOPED_TOKEN
@@ -152,7 +153,8 @@ jobs:
           # separate inputs to the later bundle step. Both must succeed.
           (
             started=$SECONDS
-            if [[ -n "$SCOPED_TOKEN" ]]; then
+            if [[ "$WITH_TELEMETRY" == true ]]; then
+              : "${SCOPED_TOKEN:?Missing diagnostics credential}" "${BUILD_ID:?Missing diagnostics build ID}"
               export UULI_TELEMETRY_BUILD_TOKEN="$SCOPED_TOKEN" UULI_TELEMETRY_BUILD="$BUILD_ID"
               export UULI_TELEMETRY_SIGNER="$TEAM_ID" UULI_TELEMETRY_PLATFORM=macos UULI_TELEMETRY_VERSION="$VERSION"
             fi
@@ -168,6 +170,11 @@ jobs:
           echo "Server staging and smoke test took $((SECONDS - started))s"
           wait "$shell_pid"
           if (( stage_status != 0 )); then exit "$stage_status"; fi
+      - name: Verify the compiled Mac diagnostics credential
+        if: steps.diagnostics.outcome == 'success'
+        env:
+          UULI_TELEMETRY_BUILD_TOKEN: ${{ steps.diagnostics.outputs.token }}
+        run: node apps/desktop/scripts/telemetry-release.mjs verify macos apps/desktop/src-tauri/target/aarch64-apple-darwin/release/uuli
       - name: Check what the stage carries
         run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
       - name: Keep private symbols separate from the signing job
@@ -271,10 +278,15 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          DIAGNOSTICS_TEAM: ${{ vars.UULI_RELEASE_TELEMETRY == 'true' && vars.UULI_MAC_TEAM_ID || '' }}
           APPLE_API_KEY_CONTENTS: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          if [[ -n "$DIAGNOSTICS_TEAM" && "$DIAGNOSTICS_TEAM" != "$APPLE_TEAM_ID" ]]; then
+            echo "Diagnostics signer does not match Apple team"
+            exit 1
+          fi
           app=apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app
           if [[ -n "$APPLE_SIGNING_IDENTITY$APPLE_API_KEY_CONTENTS$APPLE_API_KEY$APPLE_API_ISSUER" ]]; then
             : "${APPLE_SIGNING_IDENTITY:?}" "${APPLE_TEAM_ID:?}" "${APPLE_API_KEY:?}" "${APPLE_API_ISSUER:?}" "${APPLE_API_KEY_CONTENTS:?}"
@@ -426,14 +438,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, cpu: x64 }
-          - { os: ubuntu-24.04-arm, cpu: arm64 }
-          - { os: windows-2025, cpu: x64, triple: x86_64-pc-windows-msvc }
-          - { os: windows-11-arm, cpu: arm64, triple: aarch64-pc-windows-msvc }
+          - { platform: linux, os: ubuntu-24.04, cpu: x64 }
+          - { platform: linux, os: ubuntu-24.04-arm, cpu: arm64 }
+          - { platform: windows, os: windows-2025, cpu: x64, triple: x86_64-pc-windows-msvc }
+          - { platform: windows, os: windows-11-arm, cpu: arm64, triple: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      UULI_BUILD_SHA: ${{ needs.plan.outputs.sha }}
       TRIPLE: ${{ matrix.triple }}
       CPU: ${{ matrix.cpu }}
     steps:
@@ -460,6 +473,13 @@ jobs:
         run: |
           node -e "if(process.arch!==process.env.CPU) throw Error('Wrong runner architecture')"
           node apps/desktop/scripts/desktop-draft.mjs version
+      - name: Derive a platform and architecture specific diagnostics credential
+        if: vars.UULI_RELEASE_TELEMETRY == 'true'
+        id: diagnostics
+        env:
+          UULI_TELEMETRY_MASTER_KEY: ${{ secrets.UULI_TELEMETRY_MASTER_KEY }}
+          UULI_TELEMETRY_SIGNER: ${{ vars.UULI_WINDOWS_PUBLISHER }}
+        run: node apps/desktop/scripts/telemetry-release.mjs derive ${{ matrix.platform }}
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         shell: bash
@@ -475,8 +495,17 @@ jobs:
       - name: Build Debian and RPM installers and check native metadata
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          UULI_TELEMETRY_BUILD_TOKEN: ${{ steps.diagnostics.outputs.token }}
+          UULI_TELEMETRY_BUILD: ${{ steps.diagnostics.outputs.build }}
+          UULI_TELEMETRY_PLATFORM: linux
+          UULI_TELEMETRY_VERSION: ${{ env.VERSION }}
         run: |
+          if [[ "${{ steps.diagnostics.outcome }}" == success ]]; then
+            : "${UULI_TELEMETRY_BUILD_TOKEN:?}" "${UULI_TELEMETRY_BUILD:?}"
+          fi
           npm run bundle:linux -w @uuli/desktop
+          unset UULI_TELEMETRY_BUILD_TOKEN
           bundle=apps/desktop/src-tauri/target/release/bundle
           debs=("$bundle"/deb/*.deb)
           rpms=("$bundle"/rpm/*.rpm)
@@ -500,7 +529,7 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 3
-      - name: Stage, check and compile the Windows shell
+      - name: Stage and check the Windows server
         if: runner.os == 'Windows'
         working-directory: apps/desktop
         shell: pwsh
@@ -509,7 +538,46 @@ jobs:
           rustup target add $env:TRIPLE
           node scripts/stage.ts --smoke
           node scripts/check-bundle.ts --windows --server stage/server
+      - name: Compile the Windows shell
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          UULI_TELEMETRY_BUILD_TOKEN: ${{ steps.diagnostics.outputs.token }}
+          UULI_TELEMETRY_BUILD: ${{ steps.diagnostics.outputs.build }}
+          UULI_TELEMETRY_PLATFORM: windows
+          UULI_TELEMETRY_VERSION: ${{ env.VERSION }}
+          UULI_TELEMETRY_SIGNER: ${{ vars.UULI_WINDOWS_PUBLISHER }}
+        run: |
+          if ('${{ steps.diagnostics.outcome }}' -eq 'success' -and (!$env:UULI_TELEMETRY_BUILD_TOKEN -or !$env:UULI_TELEMETRY_BUILD)) {
+            throw 'Missing Windows diagnostics credential'
+          }
           node ../../node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target $env:TRIPLE --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.nsis.conf.json
+      - name: Verify the compiled diagnostics credential before registering this build
+        if: steps.diagnostics.outcome == 'success'
+        shell: bash
+        env:
+          UULI_TELEMETRY_BUILD_TOKEN: ${{ steps.diagnostics.outputs.token }}
+        run: |
+          app=apps/desktop/src-tauri/target
+          if [[ -n "$TRIPLE" ]]; then binary="$app/$TRIPLE/release/uuli.exe"; else binary="$app/release/uuli"; fi
+          node apps/desktop/scripts/telemetry-release.mjs verify ${{ matrix.platform }} "$binary"
+      - name: Collect private JavaScript maps for this native installer
+        if: steps.diagnostics.outcome == 'success'
+        id: symbols
+        env:
+          UULI_TELEMETRY_BUILD: ${{ steps.diagnostics.outputs.build }}
+        shell: bash
+        run: |
+          symbols=$(node apps/desktop/scripts/symbols.ts collect)
+          echo "dir=$symbols" >> "$GITHUB_OUTPUT"
+      - name: Stage private frame names for this architecture with collection disabled
+        if: steps.diagnostics.outcome == 'success'
+        env:
+          CI_PUBLISH_TOKEN: ${{ secrets.CI_PUBLISH_TOKEN }}
+          SYMBOL_DIR: ${{ steps.symbols.outputs.dir }}
+        shell: bash
+        run: node apps/desktop/scripts/telemetry-release.mjs stage ${{ matrix.platform }} "$SYMBOL_DIR"
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -567,8 +635,13 @@ jobs:
           package-manager-cache: false
       - id: publisher
         name: Prepare the locked bundler without package scripts
+        env:
+          DIAGNOSTICS_PUBLISHER: ${{ vars.UULI_RELEASE_TELEMETRY == 'true' && vars.UULI_WINDOWS_PUBLISHER || '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:DIAGNOSTICS_PUBLISHER -and $env:WINDOWS_PUBLISHER -cne $env:DIAGNOSTICS_PUBLISHER) {
+            throw 'Windows signing and diagnostics publishers differ'
+          }
           if (!$env:WINDOWS_PUBLISHER) { throw 'No Windows publisher configured' }
           "name=$env:WINDOWS_PUBLISHER" >> $env:GITHUB_OUTPUT
           npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop

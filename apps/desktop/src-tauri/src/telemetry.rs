@@ -47,20 +47,16 @@ fn verified(signer: &str) -> bool {
 #[cfg(windows)]
 fn verified(signer: &str) -> bool {
     extern "C" {
-        fn uuli_telemetry_verified(digest: *const u8) -> i32;
+        fn uuli_telemetry_verified(publisher: *const u16) -> i32;
     }
-    if !hex(signer, 64) {
+    // Azure issues short-lived signing certificates. Match the same publisher
+    // the installer job verifies, on the leaf returned by WinVerifyTrust.
+    if signer != "New Altitude, Inc." {
         return false;
     }
-    let mut digest = [0u8; 32];
-    for (index, byte) in digest.iter_mut().enumerate() {
-        let Ok(value) = u8::from_str_radix(&signer[index * 2..index * 2 + 2], 16) else {
-            return false;
-        };
-        *byte = value;
-    }
-    // SAFETY: the verifier reads exactly 32 bytes and retains no pointers.
-    unsafe { uuli_telemetry_verified(digest.as_ptr()) == 1 }
+    let publisher: Vec<u16> = signer.encode_utf16().chain([0]).collect();
+    // SAFETY: the verifier borrows this NUL-terminated string for this call only.
+    unsafe { uuli_telemetry_verified(publisher.as_ptr()) == 1 }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

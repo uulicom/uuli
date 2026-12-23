@@ -1,12 +1,12 @@
-// Verify the embedded signature and pin the leaf from the same trust operation.
+// Verify the embedded signature and pin the publisher from the same trust operation.
 // No UI or certificate downloads during startup.
 #include <windows.h>
 #include <wincrypt.h>
 #include <wintrust.h>
 #include <softpub.h>
-#include <string.h>
+#include <wchar.h>
 
-int uuli_telemetry_verified(const unsigned char *expected) {
+int uuli_telemetry_verified(const WCHAR *expected) {
     WCHAR path[32768];
     DWORD length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
     if (!length || length >= ARRAYSIZE(path)) return 0;
@@ -27,11 +27,14 @@ int uuli_telemetry_verified(const unsigned char *expected) {
         CRYPT_PROVIDER_DATA *data = WTHelperProvDataFromStateData(trust.hWVTStateData);
         CRYPT_PROVIDER_SGNR *signer = data ? WTHelperGetProvSignerFromChain(data, 0, FALSE, 0) : NULL;
         if (signer && signer->csCertChain && signer->pasCertChain && signer->pasCertChain[0].pCert) {
-            BYTE digest[32];
-            DWORD size = sizeof(digest);
-            verified = CertGetCertificateContextProperty(signer->pasCertChain[0].pCert,
-                CERT_SHA256_HASH_PROP_ID, digest, &size) && size == sizeof(digest) &&
-                memcmp(digest, expected, sizeof(digest)) == 0;
+            PCCERT_CONTEXT cert = signer->pasCertChain[0].pCert;
+            WCHAR value[256];
+            DWORD expected_size = (DWORD)wcslen(expected) + 1;
+            verified = expected_size > 1 && expected_size < ARRAYSIZE(value) &&
+                CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, szOID_ORGANIZATION_NAME,
+                    value, ARRAYSIZE(value)) == expected_size && wcscmp(value, expected) == 0 &&
+                CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, szOID_COMMON_NAME,
+                    value, ARRAYSIZE(value)) == expected_size && wcscmp(value, expected) == 0;
         }
     }
     trust.dwStateAction = WTD_STATEACTION_CLOSE;
