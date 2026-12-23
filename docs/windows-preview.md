@@ -1,6 +1,6 @@
 # Uuli for Windows
 
-This is an unsigned internal preview. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime and offline models.
+Local builds are unsigned. The [desktop draft](desktop-drafts.md) supplies signed previews for install testing. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime and offline models.
 
 ## Try it
 
@@ -93,6 +93,6 @@ The check rejects missing or modified model files, extra model and voice files, 
 - Verify an install on a clean Windows user, start from the Start menu and exercise the steps above. Test both architectures on their intended hardware, microphone permissions, a real provider profile, a read-only account, denial and revocation, paused tracking, an online-only OneDrive file and a locked file. Verify upgrade, uninstall and retention with a disposable profile first.
 - For a switch between x64 and Arm64, quit and uninstall the earlier preview through **Installed apps** before installing the other one. A silent, same-version cross-architecture install can leave old native libraries and web assets. The two installers use the same app identity and installation folder.
 - App files are in `%LOCALAPPDATA%\Uuli`, local memory and settings in `%APPDATA%\Uuli`, and the Core log in `%LOCALAPPDATA%\Uuli\Logs\core.log`. Treat all as private. Do not rely on uninstall to erase data or revoke remote accounts. Remove connections in the app first if that is your intention. This build does not have the Mac encrypted vault or automatic updater.
-- When the owner supplies the Azure account, endpoint and certificate profile, configure [Azure Artifact Signing through Tauri](https://v2.tauri.app/distribute/sign/windows/#azure-artifact-signing) in the private release environment using `bundle.windows.signCommand`. Keep credentials out of the repo. Verify timestamped signatures of the installer and installed executables, including the publisher, and inventory third-party binaries separately. Recheck the model digests before signing. Choose a release version and verify the signed build on clean x64 and Arm64 machines. Publication stays with a human maintainer.
+- Check the [Windows signing setup and draft verification steps](desktop-drafts.md).
 
 [Preview decision](decisions/2026-12-22_windows-preview.md) · [Public launch scope](decisions/2026-12-10_uuli-launches-mac-only.md)

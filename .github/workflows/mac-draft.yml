@@ -1,4 +1,4 @@
-name: Mac installer draft
+name: Desktop installer draft
 
 on:
   push:
@@ -24,6 +24,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       sha: ${{ steps.plan.outputs.sha }}
       build: ${{ steps.plan.outputs.build }}
+      desktop: ${{ steps.platforms.outputs.desktop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -32,6 +33,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+      - id: platforms
+        env:
+          ENABLED: ${{ vars.UULI_DESKTOP_DRAFTS }}
+        run: |
+          if [[ "$ENABLED" == true ]]; then echo desktop=true; else echo desktop=false; fi >> "$GITHUB_OUTPUT"
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -249,7 +255,8 @@ jobs:
           test "$(uname -m)" = arm64
           brew install librsvg
           python -m pip install --require-hashes --only-binary=:all: -r apps/desktop/scripts/requirements-dmg.txt
-          npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
+          npm ci --ignore-scripts --no-audit --no-fund
+          dotnet --list-runtimes -w @uuli/desktop
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
@@ -411,10 +418,213 @@ jobs:
       - name: Verify all public runtime model downloads before drafting
         run: node packages/models/scripts/check-runtime.ts public
 
+  # Compile without Azure access. Only main can read the pinned model archive.
+  native:
+    needs: plan
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.build == 'true' && needs.plan.outputs.desktop == 'true'
+    environment: models
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, cpu: x64 }
+          - { os: ubuntu-24.04-arm, cpu: arm64 }
+          - { os: windows-2025, cpu: x64, triple: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, cpu: arm64, triple: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TRIPLE: ${{ matrix.triple }}
+      CPU: ${{ matrix.cpu }}
+      UULI_BUILD_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          architecture: ${{ matrix.cpu }}
+      - name: Match CPU, commit and app version to this draft
+        run: |
+          node -e "if(process.arch!==process.env.CPU || require('child_process').execSync('git rev-parse HEAD').toString().trim()!==process.env.UULI_BUILD_SHA) throw Error('Wrong runner or revision')"
+          node apps/desktop/scripts/desktop-draft.mjs version
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file rpm cpio
+      - name: Fetch reviewed model files
+        env:
+          GH_TOKEN: ${{ secrets.MODELS_READ_TOKEN }}
+        run: node packages/models/scripts/fetch-release.mjs --shipping
+      - run: npm run fetch-voice -w @uuli/models
+      - run: npm ci --no-audit --no-fund
+      - name: Build Debian and RPM installers and check native metadata
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm run bundle:linux -w @uuli/desktop
+          bundle=apps/desktop/src-tauri/target/release/bundle
+          debs=("$bundle"/deb/*.deb)
+          rpms=("$bundle"/rpm/*.rpm)
+          deb=${debs[0]}
+          rpm=${rpms[0]}
+          test "$(dpkg-deb -f "$deb" Version)" = "$VERSION"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
+          test "$(rpm -qp --qf '%{VERSION}-%{ARCH}' "$rpm")" = "$VERSION-$(uname -m)"
+          dpkg-deb -c "$deb" | grep -E ' /?\./usr/bin/uuli$'
+          rpm -qpl "$rpm" | grep -Fx /usr/bin/uuli
+          mkdir installers
+          cp "$deb" "$rpm" installers/
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-installer-linux-${{ matrix.cpu }}
+          path: installers/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 3
+      - name: Stage, check and compile the Windows shell
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add $env:TRIPLE
+          node scripts/stage.ts --smoke
+          node scripts/check-bundle.ts --windows --server stage/server
+          node ../../node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target $env:TRIPLE --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.nsis.conf.json
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-inputs-${{ matrix.cpu }}
+          path: |
+            apps/desktop/stage/server/
+            apps/desktop/src-tauri/binaries/node-${{ matrix.triple }}.exe
+            apps/desktop/src-tauri/target/${{ matrix.triple }}/release/uuli.exe
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          retention-days: 1
+
+  windows-sign:
+    needs: [plan, native]
+    if: github.ref == 'refs/heads/main' && github.repository == 'uulicom/uuli'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    environment: windows-signing
+    outputs:
+      publisher: ${{ steps.publisher.outputs.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: x64, triple: x86_64-pc-windows-msvc }
+          - { cpu: arm64, triple: aarch64-pc-windows-msvc }
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      CPU: ${{ matrix.cpu }}
+      TRIPLE: ${{ matrix.triple }}
+      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - id: publisher
+        name: Prepare the locked bundler without package scripts
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:WINDOWS_PUBLISHER) { throw 'No Windows publisher configured' }
+          "name=$env:WINDOWS_PUBLISHER" >> $env:GITHUB_OUTPUT
+          npm ci --ignore-scripts --no-audit --no-fund
+          dotnet --list-runtimes
+          rustup target add $env:TRIPLE
+          node apps/desktop/scripts/desktop-draft.mjs version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-inputs-${{ matrix.cpu }}
+          path: inputs
+      - name: Recheck only the expected stage, sidecar and app
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --input-type=module -e "import {checkWindowsServer} from './apps/desktop/scripts/check-bundle.ts'; const errors=await checkWindowsServer('inputs/stage/server',process.env.CPU); if(errors.length) throw Error(errors.join(', '))"
+          $app = 'apps/desktop'
+          $out = "src-tauri/target/$env:TRIPLE/release"
+          New-Item -ItemType Directory -Force "$app/stage","$app/$out","$app/src-tauri/binaries" | Out-Null
+          Move-Item inputs/stage/server "$app/stage/"
+          Move-Item "inputs/$out/uuli.exe" "$app/$out/"
+          Move-Item "inputs/src-tauri/binaries/node-$env:TRIPLE.exe" "$app/src-tauri/binaries/"
+      - uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the app, NSIS uninstaller and setup with Azure
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: ./apps/desktop/scripts/windows-draft.ps1 bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-installer-windows-${{ matrix.cpu }}
+          path: installers/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 3
+
+  windows-install:
+    needs: [plan, windows-sign]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, cpu: x64 }
+          - { os: windows-11-arm, cpu: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          architecture: ${{ matrix.cpu }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-installer-windows-${{ matrix.cpu }}
+          path: installers
+      - name: Install on a clean runner and verify publisher, timestamps and payload
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          CPU: ${{ matrix.cpu }}
+          WINDOWS_PUBLISHER: ${{ needs.windows-sign.outputs.publisher }}
+        run: ./apps/desktop/scripts/windows-draft.ps1 verify
+
   draft:
-    needs: [plan, sign, verify]
+    needs: [plan, sign, verify, native, windows-sign, windows-install]
     # Ad-hoc installers stay in temporary CI artifacts.
-    if: needs.sign.outputs.signing == 'notarized'
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.sign.result == 'success' &&
+      needs.sign.outputs.signing == 'notarized' &&
+      (needs.plan.outputs.desktop == 'false' ||
+       (needs.native.result == 'success' && needs.windows-sign.result == 'success' && needs.windows-install.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -435,6 +645,21 @@ jobs:
       - name: Verify downloaded assets
         working-directory: dist
         run: sha256sum -c SHA256SUMS-*.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.plan.outputs.desktop == 'true'
+        with:
+          pattern: desktop-installer-*
+          merge-multiple: true
+          path: installers
+      - name: Require both architectures and checksum the six desktop installers
+        if: needs.plan.outputs.desktop == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          node apps/desktop/scripts/desktop-draft.mjs collect
+          (cd dist && sha256sum --check SHA256SUMS-desktop-*.txt)
+          echo "DESKTOP_BUILD=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          printf '\nWindows preview (x64 and Arm64) signed with Azure Artifact Signing. Linux preview (x86-64 and ARM64) includes unsigned Debian and RPM packages. Check the desktop SHA-256 list before installing.\n' >> dist/notes.md
       - id: attach
         env:
           GH_TOKEN: ${{ github.token }}
