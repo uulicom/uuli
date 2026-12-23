@@ -342,16 +342,21 @@
         {/if}
       </p>
       {#if platform.linuxDesktop && profiles.length}
-        <label class="text-small text-content-secondary mt-2 inline-flex items-center gap-2">
-          <input
-            type="checkbox"
-            class="size-4 accent-(--color-accent)"
-            disabled={blocked || loading}
-            bind:checked={registerApps}
-            onchange={() => (message = '')}
-          />
-          Also let these apps ask Uuli for context
-        </label>
+        <details class="text-small text-content-secondary mt-1">
+          <summary class="cursor-pointer text-accent-label">
+            {registerApps ? 'AI app access · Connect for context' : 'AI app access'}
+          </summary>
+          <label class="mt-2 inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              class="size-4 accent-(--color-accent)"
+              disabled={blocked || loading}
+              bind:checked={registerApps}
+              onchange={() => (message = '')}
+            />
+            Also let these apps ask Uuli for context
+          </label>
+        </details>
       {/if}
     </header>
 
