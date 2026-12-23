@@ -1,3 +1,4 @@
+import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
 import { setRunMode } from '#lib/server/workflows/modes.ts';
@@ -300,12 +301,6 @@ export async function GET({ url }) {
         targetOverride: s.targetOverride
       };
     });
-    const usage = `coalesce(sum(e.tokens),0)::float8 as tokens,
-        coalesce(sum(e.input_tokens),0)::float8 as "inputTokens",
-        coalesce(sum(e.output_tokens),0)::float8 as "outputTokens",
-        coalesce(sum(e.cache_read_tokens),0)::float8 as "cacheReadTokens",
-        coalesce(sum(e.cache_write_tokens),0)::float8 as "cacheWriteTokens",
-        coalesce(sum(e.ms),0)::float8 as ms`;
     const steps = await db.query<{
       agent: string | null;
       target: SpecialistTarget;
@@ -316,14 +311,14 @@ export async function GET({ url }) {
         (select a.name from agents a where a.id=t.agent_id) as specialist,
         left(t.receipt->>'summary',2000) as summary,jsonb_array_length(t.receipt->'changedFiles') as files,
         t.receipt->'findings' as findings,t.receipt->'checks' as checks,
-        ${usage}
+        ${usageColumns}
        from workflow_tasks t left join egress e on e.task_id=t.id and e.run_id=t.run_id
        where t.run_id=$1 group by t.id order by t.created_at,t.stage_attempt,t.id`,
       [row.run_id]
     );
     const orchestrator = await db.query(
       `select 'Orchestrator' as stage,'Parent' as agent,1 as attempt,
-        ${usage} from egress e
+        ${usageColumns} from egress e
       where run_id=$1 and task_id is null having count(*)>0`,
       [row.run_id]
     );

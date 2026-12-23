@@ -1,3 +1,4 @@
+import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
 import { registerAgyReceipts } from '../ai/agy-receipts.ts';
 import { available, os } from '@uuli/platform';
 import { here } from '../words.ts';
@@ -1247,7 +1248,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'handoff_status',
       {
         description:
-          'Check this parent chat’s task IDs, stages, attempts, results, links and aligned artifacts.',
+          'Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
         inputSchema: {}
       },
       () =>
@@ -1261,19 +1262,18 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           const { markedPrivate } = await import('../chat-privacy.ts');
           const db = (await memory()).db;
           const rows = await db.query<
-            import('../chat-privacy.ts').TitledChat & {
-              run: string;
-              task: string;
-              stage: string;
-              attempt: number;
-              state: string;
-              receipt: unknown;
-              artifacts: unknown;
-            }
+            import('../chat-privacy.ts').TitledChat &
+              WorkerRead & {
+                run: string;
+                runTitle: string;
+                chatTitle: string;
+                artifacts: import('../workflows/engine.ts').Run['artifacts'];
+              }
           >(
             `
- select c.id,c.title,c.title_private,c.created_at,r.id as run,t.id as task,t.stage_id as stage,t.stage_attempt as attempt,t.status as state,t.receipt,r.artifacts
+ select c.id,c.title,c.title_private,c.created_at,c.title as "chatTitle",r.id as run,r.title as "runTitle",w.*,r.artifacts
  from workflow_runs r join workflow_tasks t on t.run_id=r.id join chats c on c.id=t.child_chat_id
+ ${workerRead}
  join chats p on p.id=r.parent_chat_id
  where r.parent_chat_id=$1 and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
  and c.context='handoff:'||p.id and c.archived_at is null
@@ -1306,17 +1306,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             notes,
             lines: rows.rows
               .filter((r) => !hidden.has(r.id))
-              .map(({ run, task, stage, attempt, state, receipt, artifacts }) => {
-                const passage = JSON.stringify({
-                  run,
-                  task,
-                  stage,
-                  attempt,
-                  state,
-                  receipt,
-                  artifacts: seen.has(run) ? undefined : artifacts
-                }).slice(0, 4000);
-                seen.add(run);
+              .map((row) => {
+                const passage = workerStatus(row, seen);
                 return {
                   cite: 'change:chats' as const,
                   text: '',
