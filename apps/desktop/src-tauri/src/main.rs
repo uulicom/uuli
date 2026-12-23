@@ -681,7 +681,7 @@ fn open_main(app: &AppHandle, url: &Url) {
         builder
             .inner_size(width, height)
             .min_inner_size(width.min(860.0), height.min(620.0))
-            .maximized(width < 860.0 || height < 620.0 || desktop_frame::start_maximized(app))
+            .maximized(width < 860.0 || height < 620.0)
             .center()
     };
     #[cfg(not(target_os = "linux"))]

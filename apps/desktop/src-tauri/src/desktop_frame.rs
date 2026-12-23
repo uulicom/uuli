@@ -124,12 +124,27 @@ mod native {
         }
     }
 
-    // Tao applies the Linux builder's maximize request on the first GTK
-    // configure event. A request while the splash still hides the main
-    // window can be lost when Mutter applies the normal size.
+    // Mutter can discard a maximize request before it has mapped the
+    // hidden main window. Apply it on the first map only, so hiding and
+    // reopening a window later respects the user's subsequent adjustments.
     #[cfg(target_os = "linux")]
-    pub fn start_maximized(app: &AppHandle) -> bool {
-        read(app).is_some_and(|frame| frame.maximized)
+    fn maximize(window: &WebviewWindow) {
+        use gtk::prelude::*;
+        let parent = window.clone();
+        let _ = window.with_webview(move |_| {
+            let Ok(gtk) = parent.gtk_window() else { return };
+            if gtk.is_mapped() {
+                gtk.maximize();
+                return;
+            }
+            let first = std::cell::Cell::new(true);
+            gtk.connect_map_event(move |mapped, _| {
+                if first.replace(false) {
+                    mapped.maximize();
+                }
+                gtk::glib::Propagation::Proceed
+            });
+        });
     }
 
     pub fn restore(window: &WebviewWindow, splash: bool) {
@@ -161,16 +176,16 @@ mod native {
         } else if let Some(f) = target {
             let _ = window.set_size(PhysicalSize::new(f.width, f.height));
             let _ = window.set_position(PhysicalPosition::new(f.x, f.y));
-            #[cfg(not(target_os = "linux"))]
             if f.maximized {
+                #[cfg(target_os = "linux")]
+                maximize(window);
+                #[cfg(not(target_os = "linux"))]
                 let _ = window.maximize();
             }
         }
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use native::start_maximized;
 #[cfg(not(target_os = "macos"))]
 pub use native::{restore, save};
 
