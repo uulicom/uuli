@@ -2,7 +2,7 @@
 // waiting on them, passed, "You added this", and an item linked to its calendar event, with a Fix
 // when the two disagree and a chat's move followed on the calendar. Every person,
 // item, message and event here is made up.
-import '../../../packages/platform/test/mac-fixtures.ts';
+if (process.platform === 'linux') await import('../../../packages/platform/test/mac-fixtures.ts');
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';

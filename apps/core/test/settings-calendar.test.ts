@@ -1,6 +1,6 @@
 // Settings' "What Uuli has read", for the calendar: the watcher's sweep reads a made-up Calendar
 // database in this file's temp home, and the row is read back from the route the page calls.
-import '../../../packages/platform/test/mac-fixtures.ts';
+if (process.platform === 'linux') await import('../../../packages/platform/test/mac-fixtures.ts');
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';

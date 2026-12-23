@@ -629,8 +629,8 @@ test('a keyring outage keeps a saved connection retryable without replacing its 
     slug: 'orchard-keyring',
     label: 'Grove',
     description: 'Harvest',
-    config: { command: 'orchard', args: [], secretEnvKeys: ['API_KEY'] },
-    secrets: { API_KEY: token }
+    config: { url: 'https://orchard.example/mcp', auth: 'headers', headerNames: ['X-Orchard'] },
+    secrets: { 'X-Orchard': token }
   };
   useSecretStore({ ...store, save: async () => false });
   t.after(() => useSecretStore(null));

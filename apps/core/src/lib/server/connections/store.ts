@@ -3,7 +3,7 @@ import { pathList } from '@uuli/platform';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readSecret, saveSecret, deleteSecret } from '../secrets.ts';
+import { CredentialStoreUnavailable, readSecret, saveSecret, deleteSecret } from '../secrets.ts';
 import type { Account } from '../../connections.ts';
 import { create, oauthClient, supportedConfig } from './catalog.ts';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -27,7 +27,7 @@ export const key = (id: string) => ({
 const partSize = 3200;
 type Item = ReturnType<typeof key>;
 // Do not carry a keyring diagnostic or credential into logs or an HTTP response.
-export class CredentialStoreUnavailable extends Error {}
+export { CredentialStoreUnavailable };
 
 function unavailable(): never {
   throw new CredentialStoreUnavailable();

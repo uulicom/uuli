@@ -255,7 +255,7 @@ async function frontTitle(
       return null;
     const title = await frontWindowTitle({
       allowedOnWindows: os === 'win32' && titlesAllowed,
-      allowedOnLinux: os === 'linux' && titlesAllowed,
+      ...(os === 'linux' ? { allowedOnLinux: titlesAllowed } : {}),
       expectedApp: os === 'linux' ? front.identity : front.name,
       pages: access?.sources?.browser !== false && pageTitlesOn(access)
     });
