@@ -556,7 +556,9 @@ export async function askQuestions(
   // Commit before publishing the live card. A crash from here on can restore
   // only the question, never its provider token or the authority to run a tool.
   const saved = call.line
-    ? await (await import('./recovery.ts')).saveQuestion(call.line, call.chat, provider, questions)
+    ? await (
+        await import('./recovery.ts')
+      ).saveQuestion(call.line, call.chat, provider, questions, call.stop)
     : undefined;
   if (call.closed || signal.aborted || call.stop?.aborted) {
     await saved?.(!!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN);
@@ -905,9 +907,10 @@ export function recoveredCard(id: string, code: string, chat: string) {
 }
 
 export function removeRecoveredQuestions(chat: string, id?: string) {
+  const before = state.recovered.size;
   for (const card of state.recovered.values())
     if (card.chat === chat && (!id || card.id === id)) state.recovered.delete(card.id);
-  tell();
+  if (state.recovered.size !== before) tell();
 }
 
 /** Every card waiting now, oldest first. */

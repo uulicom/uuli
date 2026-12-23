@@ -172,6 +172,16 @@ test('answer, dismissal, explicit Stop and provider withdrawal remove the stored
   }
 });
 
+test('Stop while the disconnected question is being restored wins', async () => {
+  const stop = new AbortController();
+  const finish = await saveQuestion('source', 'one', 'Claude', questions, stop.signal);
+  const restoring = finish!(false);
+  stop.abort();
+  await restoring;
+  assert.deepEqual(permitAsks(), []);
+  assert.deepEqual(await stored(), []);
+});
+
 test('invalid origin, secrets, private chats and unknown providers are never stored', async () => {
   await saveQuestion('second', 'one', 'Claude', questions);
   await saveQuestion('assistant', 'one', 'Claude', questions);
