@@ -124,6 +124,14 @@ mod native {
         }
     }
 
+    // Tao applies the Linux builder's maximize request on the first GTK
+    // configure event. A request while the splash still hides the main
+    // window can be lost when Mutter applies the normal size.
+    #[cfg(target_os = "linux")]
+    pub fn start_maximized(app: &AppHandle) -> bool {
+        read(app).is_some_and(|frame| frame.maximized)
+    }
+
     pub fn restore(window: &WebviewWindow, splash: bool) {
         let saved = read(window.app_handle());
         let monitors = window.available_monitors().unwrap_or_default();
@@ -153,6 +161,7 @@ mod native {
         } else if let Some(f) = target {
             let _ = window.set_size(PhysicalSize::new(f.width, f.height));
             let _ = window.set_position(PhysicalPosition::new(f.x, f.y));
+            #[cfg(not(target_os = "linux"))]
             if f.maximized {
                 let _ = window.maximize();
             }
@@ -160,6 +169,8 @@ mod native {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use native::start_maximized;
 #[cfg(not(target_os = "macos"))]
 pub use native::{restore, save};
 
