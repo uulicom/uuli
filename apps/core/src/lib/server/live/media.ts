@@ -6,9 +6,10 @@ import { mediaView, pictureOf, type Item, type ChangeSet } from './changes.ts';
 import { image, hashOf, KEEP_DAYS } from './journal.ts';
 import { videoType } from './video.ts';
 import { ANY_MAX_BYTES } from './write-scope.ts';
+import { os, linuxPdfPreview } from '@uuli/platform';
 import { convertImage } from './kit.ts';
 
-// Rasterize one page on the Mac. No PDF actions, embedded scripts or remote assets in the webview.
+// Rasterize one page locally. No PDF actions, embedded scripts or remote assets in the webview.
 async function pageImage(bytes: Buffer, page: number) {
   if (bytes.toString('latin1', 0, 5) !== '%PDF-') return null;
   const { PDFDocument } = await import('pdf-lib');
@@ -24,6 +25,10 @@ async function pageImage(bytes: Buffer, page: number) {
   try {
     const path = join(dir, 'page.pdf');
     await writeFile(path, await sheet.save(), { mode: 0o600 });
+    if (os === 'linux') {
+      const bytes = await linuxPdfPreview(path);
+      return bytes ? { bytes, type: 'image/png', pages } : null;
+    }
     const rendered = await convertImage(path, 'png', { max: 1600 });
     return rendered.ok ? { bytes: rendered.bytes, type: 'image/png', pages } : null;
   } finally {

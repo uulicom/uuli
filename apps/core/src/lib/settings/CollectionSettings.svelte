@@ -28,7 +28,7 @@
   /** Noting your day: on or off, and whether your AI may sort what Uuli flags. */
   let { sources = false }: { sources?: boolean } = $props();
   onMount(refreshWatch);
-  // Window titles have their own switch only where no system step asks first (Windows).
+  // Window titles have their own switch where no system step asks first.
   onMount(() => {
     if (!sources && !platform.sample) void readTitles();
   });
@@ -104,8 +104,8 @@
       </div>
       <Toggle
         bind:checked={shown.on}
-        disabled={platform.sample}
         label="Note my day"
+        disabled={platform.sample || (v.daySource === 'none' && !v.on)}
         onchange={(on: boolean) => flip('on', on, { action: on ? 'on' : 'off' })}
       />
     </div>
@@ -114,7 +114,19 @@
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">Note window titles</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-            The page, file or folder in front, not only the app. {whereTitlesGo(w.computer)}
+            {#if platform.os === 'linux'}
+              {#if v.daySource !== 'apps'}
+                Choose <a class="text-accent-label underline" href="/settings#source-apps">
+                  Installed apps
+                </a> to include app activity.
+              {:else if !v.on}
+                Turn on Note my day to include app activity.
+              {:else}
+                Only when an app reports its active window.
+              {/if}
+              Browser titles also need Sites you visit and Searches and pages.
+            {:else}The page, file or folder in front, not only the app.{/if}
+            {whereTitlesGo(w.computer)}
           </div>
         </div>
         <Toggle
@@ -145,6 +157,11 @@
           titles. See each request in What left this {w.computer}. When off, only the local
           multilingual model looks for requests, promises and changed plans. You pick each date.
         </div>
+        <Toggle
+          bind:checked={shown.aiSort}
+          label="Let my AI sort what Uuli flags"
+          onchange={(on: boolean) => flip('aiSort', on, { aiSort: on })}
+        />
       </div>
       <Toggle
         bind:checked={shown.aiSort}
@@ -158,7 +175,7 @@
       <div class="min-w-0 flex-1">
         <div class="text-body font-medium">{w.chats.read}</div>
         <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          {messagesRowText(w)}
+          {platform.can('messages') ? messagesRowText(w) : w.chats.reads}
         </div>
         <Unavailable feature="messages" />
       </div>

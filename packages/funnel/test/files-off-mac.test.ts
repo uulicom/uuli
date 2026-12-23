@@ -86,7 +86,8 @@ test(
     const warn = t.mock.method(console, 'warn', () => {});
     let items = 0;
     const starts = await processStarts(async () => {
-      items = (await filesScanner.run(ctxFor(home, [docs]))).length;
+      // A freshly created file can have a fractional millisecond birth time past Date.now().
+      items = (await filesScanner.run(ctxFor(home, [docs], new Date(Date.now() + 1_000)))).length;
     });
     assert.ok(items >= 20, `${items} items`);
     assert.deepEqual(starts, []);

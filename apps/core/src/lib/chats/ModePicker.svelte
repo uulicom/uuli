@@ -29,15 +29,20 @@
   let loading = $state(false);
   const commands = $derived(platform.can('live-commands'));
   const choices = $derived(chatModes(commands, value));
-  const detail: Record<ChatMode, string> = {
+  const linux = $derived(platform.os === 'linux');
+  const detail: Record<ChatMode, string> = $derived({
     plan: 'Inspect files, search and propose next steps. No project edits, commands or app actions. Connected tools are limited to verified Linear lookups.',
     ask: 'Use your existing approvals. Review new requests as they come up. This is the default.',
-    edits:
-      'Save ordinary project edits automatically, even after reading outside sources. Commands and downloads use your existing permissions.',
-    approve:
-      'Also run checks and commands in the checkout sandbox. Commands can change files. Choose downloads separately when starting work.',
-    auto: 'Also read public pages and allow package and Git downloads where enabled. Uuli can start a new isolated worktree. Resuming one still asks.'
-  };
+    edits: linux
+      ? 'Save ordinary project edits automatically, even after reading outside sources.'
+      : 'Save ordinary project edits automatically, even after reading outside sources. Commands and downloads use your existing permissions.',
+    approve: linux
+      ? 'On Linux, this mode can save ordinary project edits automatically. Checks and commands are unavailable.'
+      : 'Also run checks and commands in the checkout sandbox. Commands can change files. Choose downloads separately when starting work.',
+    auto: linux
+      ? 'Also read public pages and start a new isolated worktree for an approved project. Resuming one still asks.'
+      : 'Also read public pages and allow package and Git downloads where enabled. Uuli can start a new isolated worktree. Resuming one still asks.'
+  });
   async function select(mode: ChatMode) {
     if (locked || loading || mode === value) return;
     if (!faster(mode) && !active) return onchange(mode);
@@ -154,7 +159,7 @@
       {/if}
       {#if faster(next.mode)}
         <p>
-          Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if next.mode !== 'edits'}{' '}
+          Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if !linux && next.mode !== 'edits'}{' '}
             Sandboxed commands can also change files.{/if}
         </p>
         {#if next.mode === 'auto'}
@@ -164,8 +169,8 @@
                 : 'Uuli can start a new isolated worktree for this project.'}
             </p>{/if}
           <p>
-            Allow public page reads in this chat. Sites receive full addresses. Allow package and
-            Git downloads when enabled.
+            Allow public page reads in this chat. Sites receive full addresses.{#if !linux}
+              Allow package and Git downloads when enabled.{/if}
             {#if platform.macDesktop}When you ask, Uuli can check out a PR, run its code in the
               sandbox and open the preview in your browser without asking again. The page can make
               network requests. Uuli can publish commits and merge when green on explicit request.{/if}
@@ -178,7 +183,8 @@
       {#if active}
         <p>
           Uuli checks the new permissions on the next tool call. Existing requests still need a
-          response. Native tools use the new mode on the next turn.
+          response.{#if !linux}
+            Native tools use the new mode on the next turn.{/if}
         </p>
       {/if}
     </div>

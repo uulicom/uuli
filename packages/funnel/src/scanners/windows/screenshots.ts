@@ -80,3 +80,5 @@ export const windowsScreenshotsScanner: Scanner = {
   },
   summarize: screenshotsScanner.summarize
 };
+
+export const linuxScreenshotsScanner = windowsScreenshotsScanner;

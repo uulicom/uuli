@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
@@ -172,7 +173,7 @@
       {#if loaded}
         <p class="text-content-muted text-small px-1.5 py-1">
           {q.trim()
-            ? `Uuli has not seen anything called "${q.trim()}" on your computer.`
+            ? `Uuli has not seen anything called "${q.trim()}" on your ${platform.words.computer}.`
             : 'Uuli has nothing to offer yet. Run Uuli first.'}
         </p>
       {/if}

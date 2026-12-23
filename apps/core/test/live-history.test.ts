@@ -3,6 +3,7 @@
 // browser, a page's address by the scan's rules (no key, no profile, no address for a search), the
 // user's never-store rules and forgotten pages dropped first, a refused Safari named with what to
 // turn on, and each call its own row in What left this Mac. Every page, address and name is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

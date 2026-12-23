@@ -3,6 +3,7 @@
 // what the switch took stays gone. One row per step. A scan's write has no row: only a run scans,
 // and a Forget waits for the run (`run-lock.test.ts`). Over a made-up home, a made-up notes
 // folder, a fake embedder and a stand-in for the user's AI. Every name is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

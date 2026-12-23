@@ -1,3 +1,4 @@
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { seedBeliefs } from './claims-seed.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { before, test } from 'node:test';
 import type { AccessChoice, Guardrail } from '@uuli/contract';
 import type { Keeper } from '../src/lib/server/watch/keepers.ts';
 import type { WatchState } from '../src/lib/server/watch/state.ts';
-import { calendarDb } from './calendar-db.ts';
+const { calendarDb } = await import('./calendar-db.ts');
 import { useThrowawayHome } from './home.ts';
 import { ownAxes } from './fake-embed.ts';
 

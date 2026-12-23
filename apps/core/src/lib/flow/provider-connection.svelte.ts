@@ -23,9 +23,11 @@ export class ProviderConnection {
     );
   }
 
-  reconnect(id: string, chat?: string) {
+  async reconnect(id: string, chat?: string) {
     // Reconnection verifies the account on the server without registering any MCP tools.
-    return this.follow(api.reconnect(id, chat));
+    const result = await this.follow(api.reconnect(id, chat));
+    if (result.ok) window.dispatchEvent(new Event('uuli-chat-models'));
+    return result;
   }
 
   private async follow(start: Promise<ProviderProgress>, verify?: () => Promise<ProviderProgress>) {

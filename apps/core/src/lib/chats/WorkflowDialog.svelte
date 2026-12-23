@@ -6,8 +6,15 @@
     title,
     close,
     locked = false,
-    children
-  }: { title: string; close: () => void; locked?: boolean; children: Snippet } = $props();
+    children,
+    footer
+  }: {
+    title: string;
+    close: () => void;
+    locked?: boolean;
+    children: Snippet;
+    footer?: Snippet;
+  } = $props();
 </script>
 
 <Dialog.Root
@@ -21,9 +28,11 @@
     <Dialog.Content
       escapeKeydownBehavior={locked ? 'ignore' : 'close'}
       interactOutsideBehavior={locked ? 'ignore' : 'close'}
-      class="fixed inset-0 z-[60] m-auto h-fit max-h-[90dvh] w-[calc(100%-2rem)] max-w-[37rem] overflow-y-auto overscroll-contain rounded-16 border border-border-subtle bg-surface-card text-body text-content-primary shadow-xl"
+      class="fixed inset-0 z-[60] m-auto flex h-fit flex-col max-h-[90dvh] w-[calc(100%-2rem)] max-w-[37rem] overflow-hidden rounded-16 border border-border-subtle bg-surface-card text-body text-content-primary shadow-xl"
     >
-      <div class="flex items-center justify-between border-b border-border-subtle px-6 py-4">
+      <div
+        class="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface-card px-6 py-4"
+      >
         <Dialog.Title class="font-display text-heading font-semibold">{title}</Dialog.Title>
         <Dialog.Close
           disabled={locked}
@@ -33,7 +42,10 @@
           <Icon name="x" />
         </Dialog.Close>
       </div>
-      {@render children()}
+      <div class="min-h-0 overflow-y-auto overscroll-contain">
+        {@render children()}
+      </div>
+      {@render footer?.()}
     </Dialog.Content>
   </Dialog.Portal>
 </Dialog.Root>

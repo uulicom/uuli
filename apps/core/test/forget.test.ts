@@ -1,3 +1,4 @@
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,7 +12,7 @@ import type {
   SourceKind,
   UuliEvent
 } from '@uuli/contract';
-import { describeSources, itemId } from '@uuli/funnel';
+const { describeSources, itemId } = await import('@uuli/funnel');
 import { useEmbedder } from '@uuli/models';
 import type { ReadSource } from '../src/lib/api.ts';
 import { emptyMemory, useThrowawayHome } from './home.ts';

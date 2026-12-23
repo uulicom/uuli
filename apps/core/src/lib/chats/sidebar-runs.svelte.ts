@@ -1,7 +1,7 @@
 import { refresh } from './thread.ts';
 import { get } from '#lib/api.ts';
-import { chats, workflowReviews, showSummaries } from './store.svelte.ts';
-import { groupRuns, type SidebarRun } from './sidebar-runs.ts';
+import { chats, loadChats, workflowReviews, showSummaries } from './store.svelte.ts';
+import { groupRuns, missingRunChat, type SidebarRun } from './sidebar-runs.ts';
 
 export const sidebar = $state<{ runs: SidebarRun[] }>({ runs: [] });
 // Reflect a privacy change immediately, even if the previous snapshot is still in flight.
@@ -31,7 +31,10 @@ export async function refreshRuns() {
     '/api/agents?sidebar&child=' + encodeURIComponent(selected)
   ).catch(() => null);
   if (!data || request !== revision) return;
-  if (JSON.stringify(sidebar.runs) !== JSON.stringify(data.runs)) sidebar.runs = data.runs;
+  if (JSON.stringify(sidebar.runs) !== JSON.stringify(data.runs)) {
+    sidebar.runs = data.runs;
+    if (missingRunChat(data.runs, chats.list)) void loadChats().catch(() => {});
+  }
   if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
     workflowReviews.parents = data.waiting;
   showSummaries(data.summaries);

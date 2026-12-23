@@ -230,13 +230,13 @@ export function changeSummary(sets: WorkSet[]) {
 }
 
 // A reply may describe a proposal that was approved while it was streaming.
-export function saveReceipt(sets: WorkSet[] | undefined) {
+export function saveReceipt(sets: WorkSet[] | undefined, computer: string) {
   const items =
     sets
       ?.flatMap((set) => set.items)
       .filter((item) => !item.previewOnly && ['create', 'write', 'edit'].includes(item.kind)) ?? [];
   if (!items.length || !items.every((i) => i.state === 'applied')) return '';
   return items.length === 1
-    ? 'File saved on this computer'
-    : items.length + ' files saved on this computer';
+    ? `File saved on this ${computer}`
+    : `${items.length} files saved on this ${computer}`;
 }

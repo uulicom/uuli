@@ -278,6 +278,19 @@ describe('a Mirror look and a Forget', () => {
     await ended;
   });
 
+  test('full text off explains the limit and never attempts a new look', async () => {
+    const mem = await memory();
+    await mem.setSetting('access', { ...ACCESS, aiReadsText: false });
+    const route = await import('../src/routes/api/mirror/+server.ts');
+    assert.equal((await (await route.GET()).json()).limit, 'full-text');
+    const before = await mem.egress({ limit: 10 });
+    assert.deepEqual(await askMirror(), {
+      error: 'The Mirror needs full text to look for patterns in your saved information.'
+    });
+    assert.deepEqual(await mem.egress({ limit: 10 }), before);
+    assert.deepEqual(await written(), { claims: [], look: null });
+  });
+
   test('a look whose AI call fails writes nothing', async () => {
     writeFileSync(FAIL_AI, '');
     assert.deepEqual(await askMirror(), { error: "Your AI didn't answer just now. Try again." });

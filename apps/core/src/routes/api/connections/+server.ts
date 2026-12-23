@@ -5,6 +5,7 @@ import { folderKey, resolvedFolder } from '#lib/server/folder-defaults.ts';
 import {
   accounts,
   add,
+  CredentialStoreUnavailable,
   remove,
   save,
   vault,
@@ -14,7 +15,7 @@ import { run, stop, serial } from '#lib/server/connections/hub.ts';
 import { oauthClient, supportedConfig } from '#lib/server/connections/catalog.ts';
 import { localUrl } from '#lib/server/live/turn.ts';
 import { SignIn } from '#lib/server/connections/oauth.ts';
-import { macDesktop, installedWindows } from '#lib/server/homes.ts';
+import { macDesktop, installedWindows, installedLinux } from '#lib/server/homes.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { draft, slug, keys } from '#lib/connections.ts';
 import type { FolderDefaults } from '#lib/chats/models.ts';
@@ -46,7 +47,7 @@ export async function GET() {
   );
 }
 export async function POST({ request }) {
-  if (!macDesktop() && !installedWindows()) error(403);
+  if (!macDesktop() && !installedWindows() && !installedLinux()) error(403);
   const body = await request.json();
   const parsed = z
     .enum(['create', 'sync', 'remove', 'bind', 'override', 'rename', 'auth'])
@@ -168,6 +169,7 @@ export async function POST({ request }) {
     return json({ id });
   } catch (cause) {
     if (cause instanceof CredentialTooLarge) error(413);
+    if (cause instanceof CredentialStoreUnavailable) error(503);
     if ((cause as { code?: string })?.code === '23505') error(409);
     error(failure);
   } finally {

@@ -405,7 +405,7 @@ function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
 
 /** Why installs cannot run here, or null. */
 export function installsMissing(): string | null {
-  return unavailable('live-commands') ? 'Uuli installs tools only on a Mac.' : null;
+  return unavailable('live-commands') ? 'Tool installs are unavailable on this computer.' : null;
 }
 
 export type Asked =

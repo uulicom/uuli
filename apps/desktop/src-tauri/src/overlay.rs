@@ -37,6 +37,13 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 pub const PANEL: &str = "panel";
 pub const SHORTCUT: &str = "Control+Alt+KeyU";
+pub fn supports_shortcut() -> bool {
+    !cfg!(target_os = "linux")
+        || (std::env::var_os("DISPLAY").is_some()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
+}
+
 const OWN_BUNDLE: &str = "ai.uuli.desktop";
 
 /// The core's address, once known; the panel is a page of it.

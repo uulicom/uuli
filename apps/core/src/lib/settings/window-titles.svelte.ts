@@ -1,5 +1,5 @@
 // "Note window titles", for the screens that show it: the switch in Settings and the one-time offer
-// on Your day. Windows only: the Mac's yes is its Accessibility grant, so on the Mac neither screen
+// on Your day. On Windows and Linux: the Mac's yes is its Accessibility grant, so on the Mac neither screen
 // shows it and nothing here is asked.
 import { platform } from '#lib/platform.svelte.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
@@ -14,8 +14,8 @@ export const titles = $state<{ answered: boolean | null; on: boolean }>({
 export const whereTitlesGo = (computer: string) =>
   `Kept on this ${computer}, and sent to your AI only with a question about your day.`;
 
-/** True on the one system where Uuli asks for window titles itself. */
-export const asksForTitles = () => platform.os === 'win32';
+/** True on systems where Uuli asks for window titles itself. */
+export const asksForTitles = () => platform.os !== 'darwin' && platform.can('watch-window-titles');
 
 export async function readTitles() {
   if (!asksForTitles()) return;

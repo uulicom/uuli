@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
   import { ready, readyFor, canReady, getReady, answered } from '#lib/ready/ready.svelte.ts';
   import { owesReply, replyFits } from '#lib/ready/lines.ts';
+  import TaskAccess from './TaskAccess.svelte';
   import ReadyFor from '#lib/ready/ReadyFor.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -13,7 +15,9 @@
   const name = $derived(k.who?.split(/\s+/)[0]);
 </script>
 
-{#if offer(k) && (!draft || (draft.status === 'ready' && draft.shape === 'reply' && answered(k))) && !ready.working[k.id]}
+{#if watch.view?.chatSetup || watch.view?.taskLimit}
+  <TaskAccess />
+{:else if offer(k) && (!draft || (draft.status === 'ready' && draft.shape === 'reply' && answered(k))) && !ready.working[k.id]}
   <div
     class="text-small flex flex-col items-start gap-2.5 rounded-14 border p-4"
     style="background:color-mix(in srgb,var(--color-status-busy) 7%,transparent);border-color:color-mix(in srgb,var(--color-status-busy) 26%,transparent)"

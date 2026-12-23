@@ -212,10 +212,12 @@
         <span title={action.dest}>{where(action)}</span>?
       </p>
       <p class="text-content-secondary text-small mt-0.5">
-        You can undo this here.{#if action.kind === 'trash'}
-          {platform.os === 'win32'
-            ? 'You can also use Restore in the Recycle Bin.'
-            : `You can also use Put Back in ${w.fileManager}.`}
+        {#if action.kind === 'trash' && platform.os === 'darwin'}
+          You can undo this here, and {w.fileManager}'s Put Back still works.
+        {:else if action.kind === 'trash'}
+          You can undo this here while the files are in the {w.trash}.
+        {:else}
+          You can undo this here.
         {/if}
       </p>
       <div class="mt-3 flex flex-wrap gap-2">

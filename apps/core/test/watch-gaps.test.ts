@@ -1,6 +1,7 @@
 // The watcher's sources say what they left unread and never move a cursor past it; the sweep
 // keeps a deeper read off that was never said yes to, and a breather still reads new list items
 // by the rules, never by the AI. Every site, file, message and item is invented.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';

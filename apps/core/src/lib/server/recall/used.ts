@@ -1,6 +1,7 @@
 // What a chat answer rested on: the AI declares the numbered lines it used in its answer's
 // `sources` field (`ANSWER_SCHEMA` in `ask.ts`), and only the lines it names show as sources.
 // Nothing is read from the answer's words.
+import { os } from '@uuli/platform';
 import { LIVE_TOOLS } from '../ai/purposes.ts';
 import type { Recalled } from './index.ts';
 import { sectionOf, type Section } from './prompt.ts';
@@ -29,7 +30,10 @@ export const SECTION_SOURCE: Partial<Record<Section, string>> = {
   people: 'Your people, from Photos',
   list: 'Tasks',
   day: 'Your day, as Uuli noted it',
-  apps: 'Your app time, from Screen Time and what Uuli noted'
+  apps:
+    os === 'linux'
+      ? 'App time Uuli noted on this computer'
+      : 'Your app time, from Screen Time and what Uuli noted'
 };
 
 /** The line with this number; a held or cut line's number names nothing. */

@@ -34,7 +34,7 @@ export const scope: Record<Permission, string> = {
   aiSaves:
     'All connected AI profiles with “Allow changes” can save, update and forget thoughts in Uuli. You can undo each change for a week.',
   aiReadsText:
-    'Allow your AI to use saved passages, including other people’s messages, for answers and background work. This applies across profiles within their individual limits.'
+    'Allow your AI to use earlier chat messages, agent instructions and saved passages, including other people’s messages, for answers and background work. Each profile’s limits still apply.'
 };
 
 // Reuse the same operations as Settings. No URL, body or action is supplied by the model.

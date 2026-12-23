@@ -1,11 +1,12 @@
 // How chats and Contacts meet on one person: a WhatsApp chat by its phone number, and a Contacts
 // card by the phone numbers and addresses it holds. Every AddressBook here is a fixture in a temp
 // home; every name, number and address is made up.
+import '../../platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { handleKey, identityKey, loadContacts } from '../src/messages/read.ts';
+const { handleKey, identityKey, loadContacts } = await import('../src/messages/read.ts');
 import { sqlite, tempHome } from './helpers.ts';
 
 const homes: (() => void)[] = [];

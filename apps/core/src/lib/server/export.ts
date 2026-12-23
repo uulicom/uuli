@@ -147,8 +147,19 @@ export async function writeExport(
   const body = await exportBody();
   const text = await seal(body, password, now);
   await mkdir(folder, { recursive: true });
-  const file = join(folder, `Uuli-export-${dayOf(now)}.uuli`);
-  await writeFile(file, text, { mode: 0o600 });
+  // Repeating an export on the same day must leave the previous copy intact.
+  // Claim each name in the write so concurrent exports cannot pick the same one.
+  const stem = `Uuli-export-${dayOf(now)}`;
+  let file: string;
+  for (let copy = 1; ; copy++) {
+    file = join(folder, `${stem}${copy === 1 ? '' : ' (' + copy + ')'}.uuli`);
+    try {
+      await writeFile(file, text, { mode: 0o600, flag: 'wx' });
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
   await logYou('export', { file });
   return {
     file,

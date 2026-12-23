@@ -7,6 +7,7 @@ import type { PageVisit } from '#lib/chats/progress.ts';
 // endpoint answers only while a turn is open, and only to its token.
 import { createHash, randomBytes } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { os } from '@uuli/platform';
 import type { SentLine } from '../recall/index.ts';
 import { isScratchCopy, readHome } from '../homes.ts';
 import { typedOf } from './consent.ts';
@@ -215,21 +216,33 @@ const keyOf = (token: string) => createHash('sha256').update(token).digest('hex'
 /** The Calendar switch, as the sources read it: the deep switch wins where both are stored. */
 const calendarOn = (a: AccessChoice | null) => (a?.deep?.calendar ?? a?.sources?.calendar) === true;
 
+/** Linux browser data is opt-in. Both choices are required to share pages with a chat. */
+export function historyOn(access: AccessChoice | null): boolean {
+  return (
+    access?.liveReads === true &&
+    access.deep?.searches === true &&
+    (os === 'linux'
+      ? access.sources?.browser === true && !access.privateMode && access.aiReadsText !== false
+      : access.sources?.browser !== false)
+  );
+}
+
 /**
  * The tools a chat offers with these choices, or null when "Let Uuli open files when you ask" is
  * not on (off, or an older setup not asked yet): the call then goes as it did before.
  */
 export function liveTools(access: AccessChoice | null): TurnTools | null {
   if (access?.liveReads !== true) return null;
+  // Persona homes provide their own fixtures. A native Linux profile may
+  // have settings imported from another device without those readers.
+  const linux = os === 'linux' && !isScratchCopy() && !process.env.UULI_SCAN_HOME;
   return {
     files: readHome() !== null,
     calendar: available('calendar') && calendarOn(access),
-    messages: access.deep?.messages === true,
+    messages: !linux && access.deep?.messages === true,
     ...(available('mail') && access.deep?.mail === true ? { mail: true as const } : {}),
     pages: true,
-    ...(access.deep?.searches === true && access.sources?.browser !== false && readHome() !== null
-      ? { history: true as const }
-      : {}),
+    ...(historyOn(access) && readHome() !== null ? { history: true as const } : {}),
     ...(access.liveWrites === true && readHome() !== null ? { writes: true as const } : {}),
     ...(available('live-commands') &&
     access.liveWrites === true &&

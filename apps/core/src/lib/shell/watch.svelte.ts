@@ -1,10 +1,13 @@
 // The watcher's state for every screen: whether Uuli is noting your day, any
 // breather, and how much is on your list. Polled while the app is open.
 import { api, type WatchChange } from '#lib/api.ts';
+import type { linuxDaySource } from '#lib/flow/day-choice.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { runSave } from '#lib/ui/undo.ts';
 
 export interface WatchView {
+  chatSetup?: 'private-mode' | 'connect';
+  taskLimit?: import('#lib/no-ai.ts').TextLimit;
   provider?: {
     id: string;
     cli: 'claude' | 'codex' | 'agy' | 'grok';
@@ -13,6 +16,7 @@ export interface WatchView {
     retryAt: number;
   };
   on: boolean;
+  daySource?: ReturnType<typeof linuxDaySource>;
   collecting: boolean;
   paused: boolean;
   pausedUntil: string | null;

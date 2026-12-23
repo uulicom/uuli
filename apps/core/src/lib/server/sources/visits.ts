@@ -3,7 +3,17 @@
 // leaves this file: one that looks like it holds a key is not read, the rest are logged by site.
 import { join } from 'node:path';
 import type { AccessChoice, DeepChoice, Missed, ReadContext, UuliEvent } from '@uuli/contract';
-import { BROWSERS, chromiumProfiles, countedSql, queryJson, runFile, withCopy } from '@uuli/funnel';
+import {
+  BROWSERS,
+  chromiumRoots,
+  chromiumProfiles,
+  countedSql,
+  firefoxHistories,
+  firefoxVisitSql,
+  queryJson,
+  runFile,
+  withCopy
+} from '@uuli/funnel';
 import { available, os } from '@uuli/platform';
 import { fileTimes } from '../watch/changed.ts';
 import type { DayKind } from '../processors/moments.ts';
@@ -37,7 +47,7 @@ export function pageTitlesOn(access: AccessChoice | null): boolean {
 type VisitsMissed = Missed & { wholeTo?: string };
 
 /**
- * Pages visited since `since`, from every Chromium profile and Safari. Without `titles`, no title
+ * Pages visited since `since`, from Chromium, Firefox on Linux and Safari. Without `titles`, no title
  * column is read. A History file is copied (the browser holds it open) only when it changed since
  * `since`, as it can be hundreds of megabytes. A file capped at `PER_FILE` was read whole only to
  * its last row.
@@ -55,11 +65,15 @@ export async function readVisits(
   const safariCut = (since.getTime() - 978_307_200_000) / 1000;
   for (const b of BROWSERS) {
     const files: string[] = [];
-    if (b.chromium && os !== 'darwin') {
-      for (const profile of await chromiumProfiles(join(home, b.chromium))) {
-        const history = join(profile, 'History');
-        if (await changedSince(history, since)) files.push(history);
-      }
+    if (b.firefox) {
+      for (const db of await firefoxHistories(home, b.firefox))
+        if (await changedSince(db, since)) files.push(db);
+    } else if (b.chromium && os !== 'darwin') {
+      for (const root of await chromiumRoots(home, b.chromium))
+        for (const profile of await chromiumProfiles(root)) {
+          const history = join(profile, 'History');
+          if (await changedSince(history, since)) files.push(history);
+        }
     } else if (b.chromium) {
       const r = await runFile(
         '/usr/bin/find',
@@ -73,6 +87,8 @@ export async function readVisits(
     for (const f of files) {
       const r = await withCopy(f, async (copy) => {
         // Only the visits the scan counts: none synced from another device, no redirect hops.
+        if (b.firefox)
+          return queryJson(copy, await firefoxVisitSql(copy, since, opts.titles, PER_FILE));
         const counted = await countedSql(copy, b);
         const sql = b.chromium
           ? `select u.url as url, ${opts.titles ? 'u.title' : "''"} as title, (v.visit_time/1000000 - 11644473600) as t from visits v join urls u on u.id = v.url where v.visit_time > ${chromiumCut} and u.url like 'http%' and ${counted} order by v.visit_time limit ${PER_FILE}`
@@ -146,7 +162,7 @@ export const visitsSource = {
   reads: 'The sites you visit, and their page titles with "Searches and pages" on',
   runs: { everyMinutes: EVERY_MINUTES },
   async *read(ctx: ReadContext, since?: string): AsyncIterable<UuliEvent> {
-    if (ctx.switches.browser === false) return;
+    if (os === 'linux' ? ctx.switches.browser !== true : ctx.switches.browser === false) return;
     const from = since ? new Date(since) : await firstReadFrom(ctx.now);
     const now = ctx.now.toISOString();
     const read = await readVisits(ctx.home, from, {

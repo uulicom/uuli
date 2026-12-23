@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
   import { tick, untrack, onMount } from 'svelte';
   import { DropdownMenu } from 'bits-ui';
   import type { AgentDefinition } from '@uuli/contract';
@@ -29,6 +30,7 @@
   }: { library: TeamLibrary; folder: string; initial?: string; refresh: () => Promise<void> } =
     $props();
   let removing = $state<AgentDefinition>();
+  let rosterWidth = $state(0);
   let restoring = $state(false);
   async function changed() {
     window.dispatchEvent(new Event('uuli:agents-changed'));
@@ -88,17 +90,16 @@
   <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="font-display text-display font-semibold">Start with an agent</h1>
-      <p class="mt-1.5 text-reading text-content-secondary">
-        Choose who you want to talk to, then send a message.
-      </p>
+      {#if library.profiles.length}<p class="mt-1.5 text-reading text-content-secondary">
+          Choose who you want to talk to, then send a message.
+        </p>{/if}
     </div>
-    <Button
-      variant="secondary"
-      disabled={!library.profiles.length}
-      onclick={() => (editing = { copy: false })}
-    >
-      <Icon name="plus" />New agent
-    </Button>
+    {#if library.profiles.length}<Button
+        variant="secondary"
+        onclick={() => (editing = { copy: false })}
+      >
+        <Icon name="plus" />New agent
+      </Button>{/if}
   </div>
   {#if library.removed?.some((a) => a.builtin)}
     <div class="mb-4 flex justify-end">
@@ -124,14 +125,22 @@
         class="mb-4 w-full rounded-12 border border-border-control px-4 py-2"
         bind:value={search}
       />{/if}
-    <div class="roster grid gap-3.5" class:balanced={matches.length === 5 || matches.length === 6}>
+    {@const compact = matches.length === 4 && rosterWidth >= 500 && rosterWidth < 682}
+    <div
+      bind:clientWidth={rosterWidth}
+      class="roster grid gap-3.5"
+      class:compact
+      class:balanced={matches.length === 5 || matches.length === 6}
+    >
       {#each matches as agent (agent.id)}
         {@const active = agent.id === selected?.id}
         <div class="relative flex min-w-0">
           <button
             id={'agent-' + agent.id}
             aria-pressed={active}
-            class="flex w-full min-w-0 flex-col items-center rounded-16 border px-3 py-5 transition-colors {active
+            class="flex w-full min-w-0 flex-col items-center rounded-16 border {compact
+              ? 'px-1.5 py-3'
+              : 'px-3 py-5'} transition-colors {active
               ? 'border-accent bg-accent-surface/50 ring-1 ring-accent'
               : 'border-border-subtle hover:bg-surface-card-hover hover:border-border-strong'}"
             onclick={() => void choose(agent.id)}
@@ -141,7 +150,7 @@
               >
                 <Icon name="check" size={12} />
               </span>{/if}
-            <AgentFace {agent} size={86} />
+            <AgentFace {agent} size={compact ? 56 : 86} />
             <span class="mt-2.5 w-full truncate font-display text-level-3 font-semibold">
               {agent.name}
             </span>
@@ -268,6 +277,10 @@
 <style>
   .roster {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 22%)), 1fr));
+  }
+  .roster.compact {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
   }
   .roster.balanced {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 30%)), 1fr));

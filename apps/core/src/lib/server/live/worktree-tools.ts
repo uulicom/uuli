@@ -1,9 +1,9 @@
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { openApp, run } from '@uuli/platform';
+import { openApp, openItem, os, linuxWorktreeAvailable, run } from '@uuli/platform';
 import { pathToFileURL } from 'node:url';
 import { macCommandsAvailable } from './mac-command.ts';
-import { readHome } from '../homes.ts';
+import { readHome, installedLinux } from '../homes.ts';
 import { readdir, realpath, lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chatCheckouts, worktreeDirty, linkedCheckout, type Worktree } from './worktree.ts';
@@ -34,7 +34,7 @@ async function managedRoot() {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const home = readHome();
   if (
-    !macCommandsAvailable() ||
+    (!macCommandsAvailable() && !(installedLinux() && linuxWorktreeAvailable())) ||
     !home ||
     !access?.liveReads ||
     !access.liveWrites ||
@@ -78,6 +78,7 @@ export async function worktreeDetails(name: string, chat?: string, open = false)
   const folder = join(state.root, name);
   if ((await realpath(folder).catch(() => null)) !== folder || !(await lstat(folder)).isDirectory())
     return { ok: false };
+  if (open && os === 'linux') return { ok: (await openItem(folder)) === true };
   if (open)
     return { ok: (await openApp('com.apple.finder', pathToFileURL(folder + '/').href)) === true };
   const match = chat ? (await chatCheckouts([chat])).find((c) => c.folder === folder) : undefined;

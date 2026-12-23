@@ -7,9 +7,11 @@ import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
 import { pickedLine } from '#lib/truth/asking.ts';
 import { goto } from '$app/navigation';
+import { platform } from '#lib/platform.svelte.ts';
 import { api, send as postAction } from '#lib/api.ts';
 import type { Notice } from './card-notices.ts';
 import { learnedLine } from '#lib/lessons/learned.ts';
+import { watch } from '#lib/shell/watch.svelte.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { runSave } from '#lib/ui/undo.ts';
 import {
@@ -213,6 +215,17 @@ export async function startChat(
   from?: 'home' | 'make' | { folder?: string; agentSlot?: string },
   choice?: import('./models.ts').ChatChoice | null
 ) {
+  // Requests can also start on Tasks, the memory map and the idea cards.
+  // Leave the source draft intact if this desktop has no AI to answer it.
+  const setup = watch.view?.chatSetup;
+  if (setup) {
+    toast(
+      setup === 'private-mode'
+        ? 'Chat is off in Private mode. Review AI providers in Settings.'
+        : 'Choose an AI in Settings to start a chat.'
+    );
+    return null;
+  }
   const home =
     from === 'home'
       ? unfinished('home')
@@ -221,6 +234,21 @@ export async function startChat(
         : undefined;
   const files = home?.files ?? [];
   if (files.length) text = withMarkers(text, files);
+  if (platform.linuxDesktop && (text.trim() || files.length)) {
+    const login = await runSave(
+      () =>
+        postAction<{ ok: boolean; message: string }>('/api/connect', 'POST', {
+          action: 'check-chat',
+          newChat: true,
+          profile: choice?.profile
+        }),
+      toast
+    );
+    if (!login?.value.ok) {
+      if (login) toast(login.value.message || 'Couldn’t verify the selected AI.');
+      return null;
+    }
+  }
   const moveDraft = files.length > 0;
   const made = await runSave(async () => {
     return await createChat(

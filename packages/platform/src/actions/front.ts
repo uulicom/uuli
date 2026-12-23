@@ -8,6 +8,7 @@
 // the title, so that yes cannot be skipped. The Mac never looks at it.
 import { run } from '../exec.ts';
 import { os } from '../os.ts';
+import { linuxFocus } from './front-linux.ts';
 import * as windows from './front-windows.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
@@ -16,10 +17,13 @@ export async function windowsIdleMs(): Promise<number | null> {
   return os === 'win32' ? windows.idleMs() : null;
 }
 
-/** The name of the app in front, or null when there is none. */
-export async function frontApp(): Promise<string | null | Unavailable> {
+/** The app in front. An idle GNOME session reports the gap instead of an app. */
+export async function frontApp(
+  onIdle?: (ms: number) => void
+): Promise<string | null | Unavailable> {
   const off = unavailable('watch-front-app');
   if (off) return off;
+  if (os === 'linux') return linuxFocus(null, run, process.env, onIdle);
   if (os === 'win32') return windows.frontApp();
   const asn = await run('/usr/bin/lsappinfo', ['front'], { timeoutMs: 3_000 });
   if (!asn.ok || !asn.stdout.trim()) return null;
@@ -36,10 +40,12 @@ export async function frontApp(): Promise<string | null | Unavailable> {
  */
 export async function frontWindowTitle({
   allowedOnWindows,
+  allowedOnLinux,
   expectedApp,
   pages
 }: {
   allowedOnWindows: boolean;
+  allowedOnLinux?: boolean;
   /** Capture only the previously sampled app, and skip browser titles when pages are off. */
   expectedApp?: string;
   pages?: boolean;
@@ -47,6 +53,7 @@ export async function frontWindowTitle({
   const off = unavailable('watch-window-titles');
   if (off) return off;
   if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle(expectedApp, pages) : null;
+  if (os === 'linux') return allowedOnLinux && expectedApp ? linuxFocus(expectedApp) : null;
   const r = await run(
     '/usr/bin/osascript',
     [

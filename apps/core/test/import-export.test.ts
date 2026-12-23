@@ -128,6 +128,22 @@ test('an export opens only with its password, and restore brings rows back', asy
   assert.equal(twice.claims, 0);
 });
 
+test('same-day exports keep the first file intact and each concurrent save gets its own name', async () => {
+  const out = join(dir, 'orchard copies');
+  const now = new Date(2026, 11, 22, 12);
+  const save = () => writeExport('orchard test 42', out, now);
+  const original = (await save()).file;
+  const first = readFileSync(original);
+  const copies = await Promise.all([save(), save()]);
+  assert.equal(original, join(out, 'Uuli-export-2026-12-22.uuli'));
+  assert.deepEqual(copies.map(({ file }) => file).sort(), [
+    join(out, 'Uuli-export-2026-12-22 (2).uuli'),
+    join(out, 'Uuli-export-2026-12-22 (3).uuli')
+  ]);
+  assert.deepEqual(readFileSync(original), first);
+  for (const { file } of copies) assert.ok(readFileSync(file).length);
+});
+
 test('a topic switch comes back from an export even when its row is not there yet', async () => {
   const mem = await memory();
   const { BUILTIN_GUARDRAILS } = await import('@uuli/funnel');

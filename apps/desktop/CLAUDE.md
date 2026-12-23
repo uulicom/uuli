@@ -9,9 +9,12 @@ window. The app ships for Apple Silicon, macOS 13 or later. Bundle id
 
 The shell also builds and runs on Windows x64 and Arm64 (`npm run shell`, a debug
 build on the stage, and an installer from `npm run bundle:windows`). Each difference is a `cfg`
-in the Rust and is named below. Linux is neither
-built nor tested; its data and log folders (`src/env.rs`) and an empty panel
-capture (`src/overlay.rs`) are in place.
+in the Rust and is named below. The Linux preview builds native RPM and Debian
+packages on its target architecture (`npm run bundle:linux -w @uuli/desktop`).
+See [the Linux preview](../../docs/linux-preview.md) for prerequisites and smoke tests.
+It runs the server and Node from its private resources, uses the system keyring and
+keeps microphone permission in memory. Closing the main window exits. Wayland
+has no global panel shortcut, and Linux never captures selections or pastes.
 
 ## Windows preview
 
@@ -63,6 +66,7 @@ Keep a clean checkout of `main` and fast-forward it from origin. Start each feat
    When startup continues, the main window opens on the server's
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
    and goes on to Home, and the loading window closes.
+   On Linux, `renderer.rs` receives the first screen signal, checks the print dialog’s image loader and watches the separate WebKit process. An unexpected exit clears any pending microphone press and opens the local sign-in again. A second exit within a minute asks before reloading. See the Linux preview notes for the ARM64 Wayland graphics setting.
    The loading window shows the current step, elapsed seconds and any startup problem.
    After ten seconds on a step or on an error, Export diagnostics saves a new local JSON file
    in a location the user chooses. A terminal failure keeps the window up until the user quits.
@@ -465,7 +469,7 @@ notarize it.
 
 `@tauri-apps/cli` 2.12.4, `tauri` 2.12.5, `tauri-build` 2.7.4,
 `tauri-plugin-dialog` 2.8.4, `tauri-plugin-global-shortcut` 2.4.1,
-`tauri-plugin-notification` =2.8.1,
+`tauri-plugin-notification` =2.8.1, on Linux `webkit2gtk` 2.0.2 (MIT),
 `open` 5.4.5, `getrandom` 0.3.4 (the key; MIT or Apache-2.0); on the Mac and Linux `libc` 0.2.191; on the Mac
 `objc2` 0.6.5 (also the pill's panel), `objc2-app-kit`, `objc2-foundation` and `objc2-service-management`
 0.3.2; on Windows `windows-sys` 0.61.2, `windows` 0.62.2 (UI Automation; MIT or

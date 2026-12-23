@@ -12,6 +12,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync
@@ -842,8 +843,8 @@ describe('documents and files that are not text', () => {
   });
 
   test(
-    'a Word, RTF and ODT document is made by the Mac’s textutil',
-    { skip: !existsSync('/usr/bin/textutil') && 'textutil is the Mac’s' },
+    'the document writer produces Word, RTF and ODT files',
+    { skip: process.platform !== 'linux' && !existsSync('/usr/bin/textutil') },
     async () => {
       for (const [format, magic] of [
         ['docx', 'PK'],
@@ -944,8 +945,8 @@ describe('the document kit and the default folders', () => {
   });
 
   test(
-    'an image is converted and resized by the Mac’s sips',
-    { skip: !existsSync('/usr/bin/sips') && 'sips is the Mac’s' },
+    'an image is converted and resized with the local image tools',
+    { skip: process.platform !== 'linux' && !existsSync('/usr/bin/sips') },
     async () => {
       // A 2 × 2 PNG, made up here.
       const png = Buffer.from(
@@ -1519,6 +1520,13 @@ describe('a work session', () => {
       turn.native = { folder: realRepo(), current: () => true } as NonNullable<typeof turn.native>;
       assert.ok((await attach(join(notes, 'elsewhere.mp4'))).failed);
       assert.ok((await attach('https://example.invalid/demo.mp4')).failed);
+      // The filesystem's creation time can lag Date.now() by a tick. Put
+      // the turn on each side of that timestamp and check both outcomes.
+      const born = statSync(path).birthtimeMs;
+      assert.ok(born > 0);
+      turn.now.setTime(born + 1_000);
+      assert.ok((await attach()).failed);
+      turn.now.setTime(born - 1_000);
       assert.match((await attach()).notes!.join(' '), /preview is attached/);
       await attach();
       const set = turn.write!.set!;
@@ -1718,15 +1726,10 @@ describe('a work session', () => {
       result: { tools: { name: string }[] };
     };
     const names = listed.result.tools.map((t) => t.name);
-    for (const t of [
-      'edit_file',
-      'write_file',
-      'delete_file',
-      'move_file',
-      'run_command',
-      'commit'
-    ])
+    for (const t of ['edit_file', 'write_file', 'delete_file', 'move_file', 'commit'])
       assert.ok(names.includes(t), t);
+    for (const tool of ['run_command', 'run_check'])
+      assert.equal(names.includes(tool), process.platform !== 'linux', tool);
     const edited = await call(turn.token, 'edit_file', {
       path: '~/Code/saltmarsh/src/tide.js',
       old_text: 'h + 1',
@@ -1885,7 +1888,12 @@ describe('a work session', () => {
       assert.match(await commit(), /changed/);
       assert.equal(git('rev-parse', 'HEAD'), head);
       turn.write!.requestCommit = async () => true;
-      assert.match(await commit(), /Committed 3 files/);
+      const result = await commit();
+      assert.match(result, /Committed 3 files/);
+      if (process.platform === 'linux') {
+        assert.match(result, /Committed just now, on this computer/);
+        assert.doesNotMatch(result, /\bon this Mac\b/);
+      }
       const saved = setsOf(chat).at(-1)!;
       assert.ok(
         (
@@ -3623,175 +3631,183 @@ test('a work session waits on an actual file decision without retrying the write
   assert.equal(set.items.length, 1);
 });
 
-test('the review can allow future ordinary writes in just this checkout until revoked', async (t) => {
-  const { createChat } = await import('../src/lib/server/chats.ts');
-  const { POST } = await import('../src/routes/api/changes/[id]/+server.ts');
-  const { POST: work } = await import('../src/routes/api/chats/[id]/work/+server.ts');
-  const access = { ...ACCESS, autoCreateFiles: false, autoEditFiles: false };
-  const db = await memory();
-  await db.setSetting('access', access);
-  const { id: chat } = await createChat({});
-  const request = (body: object) =>
-    new Request('http://localhost/api', { method: 'POST', body: JSON.stringify(body) });
-  const start = async (body: object) =>
-    (
-      await work({ params: { id: chat }, request: request(body) } as Parameters<typeof work>[0])
-    ).json();
-  const first = await start({ start: realRepo(), checkout: 'head' });
-  assert.ok(first.ok, first.message);
-  const session = sessionOf(chat)!;
-  const turn = openTurn({
-    agent: access.agent,
-    access,
-    chat,
-    firstLine: 1,
-    now: new Date(),
-    othersBefore: { chat: true, prompt: false },
-    question: 'Write the tests'
-  })!;
-  t.after(async () => {
-    closeTurn(turn);
+test(
+  'the review can allow future ordinary writes in just this checkout until revoked',
+  { skip: !mac && 'worktree creation uses the Mac sandbox' },
+  async (t) => {
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/changes/[id]/+server.ts');
+    const { POST: work } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const access = { ...ACCESS, autoCreateFiles: false, autoEditFiles: false };
+    const db = await memory();
+    await db.setSetting('access', access);
+    const { id: chat } = await createChat({});
+    const request = (body: object) =>
+      new Request('http://localhost/api', { method: 'POST', body: JSON.stringify(body) });
+    const start = async (body: object) =>
+      (
+        await work({ params: { id: chat }, request: request(body) } as Parameters<typeof work>[0])
+      ).json();
+    const first = await start({ start: realRepo(), checkout: 'head' });
+    assert.ok(first.ok, first.message);
+    const session = sessionOf(chat)!;
+    const turn = openTurn({
+      agent: access.agent,
+      access,
+      chat,
+      firstLine: 1,
+      now: new Date(),
+      othersBefore: { chat: true, prompt: false },
+      question: 'Write the tests'
+    })!;
+    t.after(async () => {
+      closeTurn(turn);
+      stopSession(chat);
+      await db.setSetting('access', ACCESS);
+    });
+    const write = (path: string, text = 'export {};') =>
+      call(turn.token, 'write_file', { path, text });
+    await write('src/first.ts');
+    const set = turn.write!.set!;
+    const decide = async (body: object) =>
+      (
+        await POST({ params: { id: set.id }, request: request(body) } as Parameters<typeof POST>[0])
+      ).json();
+    const a = set.items[0];
+    assert.match(a.why!, /off for new files/);
+    assert.ok(a.allowSessionSaving);
+    assert.ok(a.at);
+    const stale = codeFor(set);
+    await write('src/second.ts');
+    const b = set.items[1];
+    assert.equal((await decide({ apply: stale, only: [a.id], autoSave: true })).ok, false);
+    assert.equal(sessionOf(chat)?.fileSaving, undefined);
+    assert.equal((await decide({ apply: codeFor(set), only: [a.id], autoSave: true })).applied, 1);
+    assert.equal(sessionOf(chat)?.fileSaving, 'auto');
+    assert.equal(sessionOf(chat)?.commandsFine, undefined);
+    assert.ok(existsSync(join(session.folder, 'src/first.ts')));
+    assert.ok(!existsSync(join(repo, 'src/first.ts')));
+    assert.equal(b.state, 'waiting');
+    await write('src/third.ts');
+    assert.ok(existsSync(join(session.folder, 'src/third.ts')));
+    await write('src/third.ts', 'export const x = 1;');
+    assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
+    await write('run.sh', 'echo test');
+    const script = set.items.at(-1)!;
+    assert.equal(script.state, 'waiting');
+    assert.match(script.why!, /runs/);
+    assert.equal(
+      (await decide({ apply: codeFor(set), only: [script.id], autoSave: true })).ok,
+      false
+    );
+    assert.ok((await decide({ discard: codeFor(set), only: [b.id] })).ok);
+    assert.equal(b.state, 'discarded');
+    assert.equal(script.state, 'waiting');
+    turn.write!.lines = TURN_LINES;
+    await write('src/large.ts');
+    assert.ok(existsSync(join(session.folder, 'src/large.ts')));
+    assert.ok((await start({ session: session.id, fileSaving: 'review' })).ok);
+    turn.write!.lines = 0;
+    await write('src/third.ts', 'export const x = 2;');
+    assert.match(set.items.at(-1)!.why!, /off for edits/);
+    assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
     stopSession(chat);
-    await db.setSetting('access', ACCESS);
-  });
-  const write = (path: string, text = 'export {};') =>
-    call(turn.token, 'write_file', { path, text });
-  await write('src/first.ts');
-  const set = turn.write!.set!;
-  const decide = async (body: object) =>
-    (
-      await POST({ params: { id: set.id }, request: request(body) } as Parameters<typeof POST>[0])
-    ).json();
-  const a = set.items[0];
-  assert.match(a.why!, /off for new files/);
-  assert.ok(a.allowSessionSaving);
-  assert.ok(a.at);
-  const stale = codeFor(set);
-  await write('src/second.ts');
-  const b = set.items[1];
-  assert.equal((await decide({ apply: stale, only: [a.id], autoSave: true })).ok, false);
-  assert.equal(sessionOf(chat)?.fileSaving, undefined);
-  assert.equal((await decide({ apply: codeFor(set), only: [a.id], autoSave: true })).applied, 1);
-  assert.equal(sessionOf(chat)?.fileSaving, 'auto');
-  assert.equal(sessionOf(chat)?.commandsFine, undefined);
-  assert.ok(existsSync(join(session.folder, 'src/first.ts')));
-  assert.ok(!existsSync(join(repo, 'src/first.ts')));
-  assert.equal(b.state, 'waiting');
-  await write('src/third.ts');
-  assert.ok(existsSync(join(session.folder, 'src/third.ts')));
-  await write('src/third.ts', 'export const x = 1;');
-  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
-  await write('run.sh', 'echo test');
-  const script = set.items.at(-1)!;
-  assert.equal(script.state, 'waiting');
-  assert.match(script.why!, /runs/);
-  assert.equal(
-    (await decide({ apply: codeFor(set), only: [script.id], autoSave: true })).ok,
-    false
-  );
-  assert.ok((await decide({ discard: codeFor(set), only: [b.id] })).ok);
-  assert.equal(b.state, 'discarded');
-  assert.equal(script.state, 'waiting');
-  turn.write!.lines = TURN_LINES;
-  await write('src/large.ts');
-  assert.ok(existsSync(join(session.folder, 'src/large.ts')));
-  assert.ok((await start({ session: session.id, fileSaving: 'review' })).ok);
-  turn.write!.lines = 0;
-  await write('src/third.ts', 'export const x = 2;');
-  assert.match(set.items.at(-1)!.why!, /off for edits/);
-  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
-  stopSession(chat);
-  const next = await start({ start: realRepo(), checkout: 'current' });
-  assert.ok(next.ok, next.message);
-  assert.equal(next.view.session.fileSaving, 'default');
-  assert.ok(!(await start({ session: session.id, fileSaving: 'auto' })).ok);
-  assert.equal(sessionOf(chat)?.fileSaving, undefined);
-  assert.deepEqual(await db.getSetting('access'), access);
-});
+    const next = await start({ start: realRepo(), checkout: 'current' });
+    assert.ok(next.ok, next.message);
+    assert.equal(next.view.session.fileSaving, 'default');
+    assert.ok(!(await start({ session: session.id, fileSaving: 'auto' })).ok);
+    assert.equal(sessionOf(chat)?.fileSaving, undefined);
+    assert.deepEqual(await db.getSetting('access'), access);
+  }
+);
 
-test('Auto starts only the reviewed isolated project. Mode grants follow the profile and revocation', async (t) => {
-  const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
-  const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
-  const { startAuto, modeScope } = await import('../src/lib/server/live/mode.ts');
-  const {
-    offer,
-    clearOffers,
-    forMode,
-    recheckSession,
-    setCommandsFine,
-    setSessionSaving,
-    setPreset
-  } = await import('../src/lib/server/live/session.ts');
-  const { createChat } = await import('../src/lib/server/chats.ts');
-  const mem = await memory();
-  const access = { ...ACCESS, liveInstalls: true, autoCreateFiles: false, autoEditFiles: false };
-  await mem.setSetting('access', access);
-  const { id: chat } = await createChat({});
-  const dir = realRepo();
-  const project = '~/Code/saltmarsh';
-  const profile = idOf(access.agent);
-  t.after(async () => {
+test(
+  'Auto starts only the reviewed isolated project. Mode grants follow the profile and revocation',
+  { skip: !mac && 'worktree creation uses the Mac sandbox' },
+  async (t) => {
+    const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+    const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
+    const { startAuto, modeScope } = await import('../src/lib/server/live/mode.ts');
+    const {
+      offer,
+      clearOffers,
+      forMode,
+      recheckSession,
+      setCommandsFine,
+      setSessionSaving,
+      setPreset
+    } = await import('../src/lib/server/live/session.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const mem = await memory();
+    const access = { ...ACCESS, liveInstalls: true, autoCreateFiles: false, autoEditFiles: false };
+    await mem.setSetting('access', access);
+    const { id: chat } = await createChat({});
+    const dir = realRepo();
+    const project = '~/Code/saltmarsh';
+    const profile = idOf(access.agent);
+    t.after(async () => {
+      stopSession(chat);
+      clearOffers(chat);
+      await mem.setSetting('access', ACCESS);
+    });
+    await mem.setSetting(projectKey(chat), project);
+    await mem.setSetting(isolationKey(chat), true);
+    await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto', autoProject: project });
+    const start = (path = dir) =>
+      startAuto(chat, path, access.agent, project, new AbortController().signal);
+    assert.equal((await modeScope(chat)).project, project);
+    assert.equal(await start(), undefined);
+    offer(chat, dir);
+    assert.equal(await start(dir + '/elsewhere'), undefined);
+    assert.equal(await startAuto(chat, dir, access.agent, project, AbortSignal.abort()), undefined);
+    const s = await start();
+    assert.ok(s?.worktree);
+    assert.notEqual(s.folder, dir);
+    const turn = openTurn({
+      agent: access.agent,
+      access,
+      chat,
+      mode: 'auto',
+      firstLine: 1,
+      now: new Date(),
+      othersBefore: { chat: true, prompt: false }
+    })!;
+    t.after(() => closeTurn(turn));
+    const snapshot = turn.write!.session!;
+    assert.equal(snapshot.commandsFine, true);
+    assert.ok(snapshot.fetchesFine);
+    assert.equal(snapshot.fileSaving, 'auto');
+    assert.ok(!forMode(sessionOf(chat), 'auto', 'another')?.commandsFine);
+    assert.ok(!forMode(sessionOf(chat), 'ask', profile)?.commandsFine);
+    assert.ok(setCommandsFine(chat, s.id, false));
+    assert.ok(setSessionSaving(chat, s.id, 'review'));
+    const now = recheckSession(chat, snapshot)!;
+    assert.equal(now.commandsFine, false);
+    assert.ok(!now.fetchesFine);
+    assert.equal(now.fileSaving, 'review');
+    assert.ok(setPreset(chat, s.id, profile, 'edits'));
+    assert.equal(forMode(sessionOf(chat), 'edits', profile)?.commandsFine, false);
+    assert.ok(setPreset(chat, s.id, profile, 'approve'));
+    assert.equal(forMode(sessionOf(chat), 'approve', profile)?.commandsFine, true);
+    assert.ok(!forMode(sessionOf(chat), 'approve', profile)?.fetchesFine);
+    assert.equal(recheckSession(chat, snapshot)?.commandsFine, true);
+    assert.ok(setPreset(chat, s.id, ''));
+    const ask = forMode(sessionOf(chat), 'ask', profile)!;
+    assert.equal(recheckSession(chat, snapshot)?.commandsFine, false);
+    assert.ok(setPreset(chat, s.id, profile, 'edits', true));
+    assert.equal(recheckSession(chat, ask)?.fileSaving, 'auto');
+    assert.equal(recheckSession(chat, ask)?.commandsFine, false);
+    assert.ok(setPreset(chat, s.id, profile, 'auto', true));
+    assert.equal(recheckSession(chat, ask)?.commandsFine, true);
+    assert.ok(recheckSession(chat, ask)?.fetchesFine);
+    assert.ok(setPreset(chat, s.id, 'another', 'auto', true));
+    assert.equal(recheckSession(chat, ask)?.commandsFine, false);
+    assert.ok(!recheckSession(chat, ask)?.fetchesFine);
     stopSession(chat);
-    clearOffers(chat);
-    await mem.setSetting('access', ACCESS);
-  });
-  await mem.setSetting(projectKey(chat), project);
-  await mem.setSetting(isolationKey(chat), true);
-  await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto', autoProject: project });
-  const start = (path = dir) =>
-    startAuto(chat, path, access.agent, project, new AbortController().signal);
-  assert.equal((await modeScope(chat)).project, project);
-  assert.equal(await start(), undefined);
-  offer(chat, dir);
-  assert.equal(await start(dir + '/elsewhere'), undefined);
-  assert.equal(await startAuto(chat, dir, access.agent, project, AbortSignal.abort()), undefined);
-  const s = await start();
-  assert.ok(s?.worktree);
-  assert.notEqual(s.folder, dir);
-  const turn = openTurn({
-    agent: access.agent,
-    access,
-    chat,
-    mode: 'auto',
-    firstLine: 1,
-    now: new Date(),
-    othersBefore: { chat: true, prompt: false }
-  })!;
-  t.after(() => closeTurn(turn));
-  const snapshot = turn.write!.session!;
-  assert.equal(snapshot.commandsFine, true);
-  assert.ok(snapshot.fetchesFine);
-  assert.equal(snapshot.fileSaving, 'auto');
-  assert.ok(!forMode(sessionOf(chat), 'auto', 'another')?.commandsFine);
-  assert.ok(!forMode(sessionOf(chat), 'ask', profile)?.commandsFine);
-  assert.ok(setCommandsFine(chat, s.id, false));
-  assert.ok(setSessionSaving(chat, s.id, 'review'));
-  const now = recheckSession(chat, snapshot)!;
-  assert.equal(now.commandsFine, false);
-  assert.ok(!now.fetchesFine);
-  assert.equal(now.fileSaving, 'review');
-  assert.ok(setPreset(chat, s.id, profile, 'edits'));
-  assert.equal(forMode(sessionOf(chat), 'edits', profile)?.commandsFine, false);
-  assert.ok(setPreset(chat, s.id, profile, 'approve'));
-  assert.equal(forMode(sessionOf(chat), 'approve', profile)?.commandsFine, true);
-  assert.ok(!forMode(sessionOf(chat), 'approve', profile)?.fetchesFine);
-  assert.equal(recheckSession(chat, snapshot)?.commandsFine, true);
-  assert.ok(setPreset(chat, s.id, ''));
-  const ask = forMode(sessionOf(chat), 'ask', profile)!;
-  assert.equal(recheckSession(chat, snapshot)?.commandsFine, false);
-  assert.ok(setPreset(chat, s.id, profile, 'edits', true));
-  assert.equal(recheckSession(chat, ask)?.fileSaving, 'auto');
-  assert.equal(recheckSession(chat, ask)?.commandsFine, false);
-  assert.ok(setPreset(chat, s.id, profile, 'auto', true));
-  assert.equal(recheckSession(chat, ask)?.commandsFine, true);
-  assert.ok(recheckSession(chat, ask)?.fetchesFine);
-  assert.ok(setPreset(chat, s.id, 'another', 'auto', true));
-  assert.equal(recheckSession(chat, ask)?.commandsFine, false);
-  assert.ok(!recheckSession(chat, ask)?.fetchesFine);
-  stopSession(chat);
-  offer(chat, dir);
-  assert.equal(await start(), undefined);
-});
+    offer(chat, dir);
+    assert.equal(await start(), undefined);
+  }
+);
 
 test('Auto prepares a fresh worktree only for direct development requests', async () => {
   const { requestsDevelopment } = await import('../src/lib/server/live/mode.ts');
@@ -3818,6 +3834,7 @@ for (const fallback of [false, true])
   test(
     'Auto keeps the worktree card hidden until a real choice is needed: ' +
       (fallback ? 'manual fallback' : 'isolated start'),
+    { skip: !mac && !fallback && 'worktree creation uses the Mac sandbox' },
     async (t) => {
       const { createChat, say } = await import('../src/lib/server/chats.ts');
       const { fakeCli } = await import('./fake-cli.ts');
@@ -3960,7 +3977,7 @@ test('media cards serve only their selected snapshot and stop on discard', async
   }
   await assert.rejects(add('fake.mp4', Buffer.from(text))(), { status: 404 });
   await assert.rejects(add('wrong.wav', Buffer.from(text))(), { status: 404 });
-  if (mac)
+  if (mac || process.platform === 'linux')
     await t.test('the PDF preview returns only local raster pages', async () => {
       const { PDFDocument } = await import('pdf-lib');
       const pdf = await PDFDocument.create();

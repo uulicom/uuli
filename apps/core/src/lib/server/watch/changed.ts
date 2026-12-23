@@ -7,7 +7,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { uuliHome } from '@uuli/memory';
 import { logsDir, os } from '@uuli/platform';
-import { readHome } from '../homes.ts';
+import { readHome, NO_HOME } from '../homes.ts';
 
 export interface WalkLimits {
   /** Folder entries looked at in one sweep, across every folder. */
@@ -31,6 +31,18 @@ export function neverNoted(): string[] {
   const roots = [uuliHome(), logsDir()];
   const home = readHome();
   if (os === 'win32' && home) roots.push(join(home, 'AppData'));
+  if (os === 'linux') {
+    const home = readHome() ?? NO_HOME;
+    for (const folder of ['.config', '.cache', '.local', '.ssh', '.gnupg', '.mozilla', '.var'])
+      roots.push(join(home, folder));
+    for (const path of [
+      process.env.XDG_CONFIG_HOME,
+      process.env.XDG_DATA_HOME,
+      process.env.XDG_CACHE_HOME,
+      process.env.XDG_STATE_HOME
+    ])
+      if (path && isAbsolute(path)) roots.push(path);
+  }
   return roots;
 }
 

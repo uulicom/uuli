@@ -218,6 +218,11 @@ test('a look sends one request through its own gate, and the answers keep', asyn
   const next = sent()[1];
   const aside = next.slice(next.indexOf('Set aside'));
   assert.match(aside, /Turn the Fernbank notes into a brief/);
+
+  await mem.setSetting('access', { ...ACCESS, aiReadsText: false });
+  await ideas.lookForIdeas();
+  assert.equal((await ideas.ideasView(weekOn)).looking, false);
+  assert.equal(sent().length, 2, 'turning memory off pauses new ideas');
 });
 
 test('Home leaves out old Make promises and keeps new drafts and ordinary chats', async () => {

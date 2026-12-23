@@ -52,8 +52,10 @@
   <div class="min-w-0 flex-1">
     <div class="text-body font-medium">{STUDY_LABEL}</div>
     <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-      {studyLine(w)} This can include a year of sent messages from allowed sources. Turning study off
-      clears the collection and guide but keeps your corrections.
+      {studyLine(w)}
+      {#if platform.os === 'linux'}Only writing from supported sources is included. Documents and
+        sent messages are left out on Linux.{:else}This can include a year of sent messages from
+        allowed sources.{/if} Turning study off clears the collection and guide but keeps your corrections.
     </div>
   </div>
   <Toggle bind:checked label={STUDY_LABEL} disabled={!loaded || saving} onchange={changed} />

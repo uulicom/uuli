@@ -84,7 +84,11 @@ const access = (opts: { files: boolean; ai: boolean }): AccessChoice => ({
   }
 });
 
-const NOW = new Date('2026-11-20T10:00:00.000Z');
+// Linux preserves the files' real creation time even when utimes moves the modified date.
+const NOW =
+  process.platform === 'linux'
+    ? new Date(Date.now() + 5 * 60_000)
+    : new Date('2026-11-20T10:00:00.000Z');
 
 /** Starts a run and settles when it ends, with its stages and any error. */
 function runOnce(choice: AccessChoice): { run: RunState; ended: Promise<RunEvent[]> } {
@@ -113,6 +117,14 @@ const holdBeforeTopics = () =>
 async function state() {
   const mem = await memory();
   const reveal = await mem.latestReveal();
+  // Each fresh memory assigns new claim UUIDs to the same observations. Compare
+  // which lines share a claim, as well as their words, evidence and order.
+  const ids = new Map<string, number>();
+  const observations = reveal?.observations.map(({ claimId, ...line }) => {
+    if (!claimId) return line;
+    if (!ids.has(claimId)) ids.set(claimId, ids.size);
+    return { ...line, claimId: ids.get(claimId) };
+  });
   return {
     log: (await mem.events({})).map((e) => `${e.source}:${e.kind}:${String(e.body.itemId ?? '')}`),
     nodes: (await mem.nodes({ includeHidden: true })).map((n) => `${n.type}:${n.id}`).sort(),
@@ -130,7 +142,12 @@ async function state() {
         sources: c.receipts.map((r) => r.source)
       })),
     summary: await mem.getSetting('summary'),
-    reveal: reveal && { ...reveal, createdAt: undefined, stats: { ...reveal.stats, ms: 0 } }
+    reveal: reveal && {
+      ...reveal,
+      observations,
+      createdAt: undefined,
+      stats: { ...reveal.stats, ms: 0 }
+    }
   };
 }
 

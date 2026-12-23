@@ -69,6 +69,7 @@ export function run(file: string, args: string[], opts: RunOptions = {}): Promis
       file,
       args,
       {
+        shell: false,
         timeout: opts.timeoutMs ?? 15_000,
         killSignal: opts.killSignal ?? 'SIGKILL',
         env: opts.env ?? process.env,

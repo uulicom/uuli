@@ -21,6 +21,20 @@ test('each page is recorded as separate, short, punctuated Pocket TTS beats', ()
     assert.equal(setupLine('compare', index), undefined);
 });
 
+test('the Linux profile guide describes installed profiles and optional connections', () => {
+  const lines = SETUP_SCRIPT.profiles.map((_, i) => setupLine('profiles', i, 'linux'));
+  for (const line of lines) {
+    assert.ok(line && line.split(' ').length <= HARD_RUN);
+    assert.match(line, /[.!?]$/);
+  }
+  assert.match(lines.join(' '), /sign-in/);
+  assert.match(lines.join(' '), /separately/);
+  assert.doesNotMatch(lines.join(' '), /install a provider|Mac|Connect all/);
+  assert.match(lines[2] ?? '', /Get Started/);
+  assert.equal(setupLine('profiles', lines.length, 'linux'), undefined);
+  assert.equal(setupLine('profiles', 0, 'darwin'), SETUP_SCRIPT.profiles[0]);
+});
+
 test('a page plays in order, queues one ahead and starts again on every visit', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const gestures = new EventTarget();

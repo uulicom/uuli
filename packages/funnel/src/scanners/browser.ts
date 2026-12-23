@@ -1,7 +1,7 @@
 // Browser: what you read and look for on the web, from each browser's history
 // database and bookmarks. Each database is copied to a temp folder, queried
 // read-only, and the copy is deleted in a finally. Chromium browsers are read
-// on every system; Safari only on the Mac.
+// on every system, Safari on the Mac and Firefox Places on Linux.
 //
 // Every amount is active minutes, never raw visits (2026-12-08): the distinct minutes in which
 // a site, page or hour had at least one visit. A chess game that loads 46 URLs in 3 minutes
@@ -23,7 +23,7 @@
 // address of a search, a profile, or a message, mail or meeting site, or the name or handle of a
 // person whose profile was visited.
 import { createHash } from 'node:crypto';
-import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { addDays, dayOf, monthOf, weekdayOf, type Day, type RawItem } from '@uuli/contract';
@@ -54,6 +54,8 @@ interface BrowserDef {
   chromium?: string;
   /** Safari's History.db, relative to home. */
   safari?: string;
+  /** Firefox profile root in a Linux home. */
+  firefox?: string;
 }
 
 /** Each browser's history, relative to home, on each system it keeps one on. */
@@ -62,7 +64,7 @@ const KNOWN: {
   label: string;
   /** The Mac app's bundle id, so an app in front is known as this browser (`isBrowserBundle`). */
   bundle: string;
-  engine: 'chromium' | 'safari';
+  engine: 'chromium' | 'safari' | 'firefox';
   at: Partial<Record<Os, string>>;
 }[] = [
   {
@@ -98,6 +100,20 @@ const KNOWN: {
       linux: '.config/BraveSoftware/Brave-Browser'
     }
   },
+  {
+    id: 'chromium',
+    label: 'Chromium',
+    bundle: 'org.chromium.Chromium',
+    engine: 'chromium',
+    at: { linux: '.config/chromium' }
+  },
+  {
+    id: 'firefox',
+    label: 'Firefox',
+    bundle: 'org.mozilla.firefox',
+    engine: 'firefox',
+    at: { linux: '.mozilla/firefox' }
+  },
   // Arc on Windows installs as a store package whose folder name is not a known fixed path.
   {
     id: 'arc',
@@ -123,11 +139,7 @@ export function browsersOn(o: Os): BrowserDef[] {
   return KNOWN.flatMap(({ id, label, bundle, engine, at }): BrowserDef[] => {
     const dir = at[o];
     if (!dir) return [];
-    return [
-      engine === 'chromium'
-        ? { id, label, bundle, chromium: dir }
-        : { id, label, bundle, safari: dir }
-    ];
+    return [{ id, label, bundle, [engine]: dir }];
   });
 }
 
@@ -144,8 +156,8 @@ export const BROWSERS: BrowserDef[] = browsersOn(os);
 const BROWSER_FAMILIES: readonly string[] = [
   ...KNOWN.map((b) => b.bundle),
   'com.apple.SafariTechnologyPreview',
-  'org.chromium.Chromium',
-  'org.mozilla.firefox',
+  'org.gnome.Epiphany',
+  'org.kde.falkon',
   'org.mozilla.nightly',
   'org.mozilla.firefoxdeveloperedition',
   'com.vivaldi.Vivaldi',
@@ -244,6 +256,22 @@ const CHROMIUM: Dialect = {
   ]
 };
 
+// Firefox desktop stores microseconds since 1970. Its "source" is where a
+// navigation started (e.g. search), not which computer it came from. Sync's
+// history engine passes incoming timestamps through JS Date (whole ms).
+// Without an explicit local flag omit every ambiguous whole-ms visit, even
+// though that also loses some local visits. See history.sys.mjs _recordToPlaceInfo.
+const FIREFOX: Dialect = {
+  unix: '(v.visit_time/1000000)',
+  cutoff: (date) => date.getTime() * 1000,
+  from: '(select *, visit_date as visit_time from moz_historyvisits) v join moz_places u on u.id=v.place_id',
+  title: 'u.title',
+  duration: '0',
+  visits: 'moz_historyvisits',
+  searches: null,
+  counted: []
+};
+
 const SAFARI: Dialect = {
   unix: `(v.visit_time + ${SAFARI_EPOCH_OFFSET})`,
   cutoff: (date) => Math.floor(date.getTime() / 1000) - SAFARI_EPOCH_OFFSET,
@@ -329,6 +357,16 @@ async function historyOf(db: string, d: Dialect): Promise<History> {
     `select name from pragma_table_info('${d.visits}') union select name from sqlite_master where type = 'table';`
   );
   const has = new Set((names ?? '').split('\n'));
+  if (d === FIREFOX) {
+    // Followed links, typed URLs, bookmarks, redirects and reloads. Exclude
+    // subframes, downloads, and destinations that immediately redirect again.
+    const local = has.has('is_local') ? 'v.is_local = 1' : 'v.visit_date % 1000 <> 0';
+    const counted = `${local} and v.visit_type in (1,2,3,5,6,9)
+      and (u.url like 'https://%' or u.url like 'http://%')
+      and not exists (select 1 from moz_historyvisits hop
+        where hop.from_visit = v.id and hop.visit_type in (5,6))`;
+    return { d, counted, searches: false };
+  }
   const checks = d.counted.filter((c) => has.has(c.needs)).map((c) => c.sql);
   return {
     d,
@@ -342,7 +380,7 @@ async function historyOf(db: string, d: Dialect): Promise<History> {
  * watcher's pages reader uses it too, so the day and the scan count the same visits.
  */
 export async function countedSql(copy: string, b: BrowserDef): Promise<string> {
-  return (await historyOf(copy, b.chromium ? CHROMIUM : SAFARI)).counted;
+  return (await historyOf(copy, b.chromium ? CHROMIUM : b.firefox ? FIREFOX : SAFARI)).counted;
 }
 
 /** "host<TAB>count" lines into a host to minutes map, merging www and ports. */
@@ -624,7 +662,9 @@ const X_RESERVED = words(
 function quotedPost(title: string, on: RegExp): string | null {
   const m = title.match(on);
   if (!m) return null;
-  return m[1]
+  return title
+    .slice(m.index! + m[0].length)
+    .trim()
     .replace(/^["“]|["”]$/g, '')
     .replace(MENTION, '$1')
     .trim();
@@ -667,7 +707,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'stories' || (first && !IG_RESERVED.has(first)))
         return { kind: 'profile', platform: pid };
       if (first === 'p' || first === 'reel' || first === 'tv') {
-        const post = quotedPost(title, /on Instagram:\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on Instagram:/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -681,7 +721,10 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'messages' || first === 'i') return PRIVATE;
       if (first && !X_RESERVED.has(first)) {
         if (seg[1] !== 'status') return { kind: 'profile', platform: pid };
-        const post = quotedPost(title, /on (?:X|Twitter):\s*(.+?)\s*\/\s*(?:X|Twitter)\s*$/i);
+        const end = title.lastIndexOf('/');
+        if (end < 0 || !/^(?:X|Twitter)$/i.test(title.slice(end + 1).trim()))
+          return { kind: 'skip' };
+        const post = quotedPost(title.slice(0, end), /on (?:X|Twitter):/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -689,7 +732,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
     case 'threads':
       if (first.startsWith('@')) {
         if (seg[1] !== 'post') return { kind: 'profile', platform: pid };
-        const post = quotedPost(title, /on Threads:?\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on Threads:?/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -708,7 +751,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'in' || first === 'pub') return { kind: 'profile', platform: pid };
       if (first === 'messaging' || first === 'feed' || first === 'mynetwork') return PRIVATE;
       if (first === 'posts') {
-        const post = quotedPost(title, /on LinkedIn:\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on LinkedIn:/i);
         if (!post) return { kind: 'skip' };
         title = post.replace(/\s*\|\s*\d+\s+comments?$/i, '');
       }
@@ -735,9 +778,15 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
     case 'spotify':
       if (first === 'user') return { kind: 'profile', platform: pid };
       // "Song - song and lyrics by Artist" keeps the artist; a playlist's maker may be a private person.
-      title = title
-        .replace(/\s+-\s+playlist by .+?(?=\s+\|\s+Spotify|$)/i, '')
-        .replace(/\s+-\s+(song|album|single|ep)( and lyrics)? by\s+/i, ', by ');
+      title = title.replace(/\s+/g, ' ');
+      {
+        const start = title.search(/ - playlist by /i);
+        if (start >= 0) {
+          const suffix = title.slice(start).match(/ \| Spotify$/i);
+          title = title.slice(0, start) + (suffix?.[0] ?? '');
+        }
+      }
+      title = title.replace(/ - (song|album|single|ep)( and lyrics)? by /i, ', by ');
       break;
   }
 
@@ -839,8 +888,51 @@ function profileItem(
 }
 
 /** Chromium profile folders: Default and Profile N. */
+const packagedProfiles: Record<string, string[]> = {
+  '.config/chromium': [
+    'snap/chromium/common/chromium',
+    '.var/app/org.chromium.Chromium/config/chromium'
+  ],
+  '.config/google-chrome': ['.var/app/com.google.Chrome/config/google-chrome'],
+  '.config/microsoft-edge': ['.var/app/com.microsoft.Edge/config/microsoft-edge'],
+  '.config/BraveSoftware/Brave-Browser': [
+    '.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser',
+    'snap/brave/common/.config/BraveSoftware/Brave-Browser'
+  ]
+};
+
+export async function chromiumRoots(home: string, base: string) {
+  if (os !== 'linux') return [join(home, base)];
+  const root = await realpath(home).catch(() => null);
+  if (!root) return [];
+  const paths = [];
+  for (const part of [base, ...(packagedProfiles[base] ?? [])]) {
+    const path = join(home, part);
+    const real = await realpath(path).catch(() => null);
+    if (real !== join(root, part)) continue;
+    const local = await lstat(join(path, 'Local State')).catch(() => null);
+    if (!local || local.isFile()) paths.push(path);
+  }
+  return paths;
+}
+
 export async function chromiumProfiles(userData: string): Promise<string[]> {
-  return profilesIn(await list(userData), userData);
+  const candidates = profilesIn(await list(userData), userData);
+  return safeProfiles(candidates);
+}
+
+async function safeProfiles(candidates: string[]) {
+  if (os !== 'linux') return candidates;
+  const profiles: string[] = [];
+  for (const profile of candidates) {
+    const info = await Promise.all(
+      ['History', 'History-wal', 'History-journal', 'Bookmarks'].map((name) =>
+        lstat(join(profile, name)).catch(() => null)
+      )
+    );
+    if (info.every((entry) => !entry || entry.isFile())) profiles.push(profile);
+  }
+  return profiles;
 }
 
 function profilesIn(r: ListResult, userData: string): string[] {
@@ -849,6 +941,49 @@ function profilesIn(r: ListResult, userData: string): string[] {
     .filter((e) => e.isDirectory() && /^(Default|Profile \d+)$/.test(e.name))
     .map((e) => join(userData, e.name))
     .sort();
+}
+
+/** Firefox profile databases only. No paths from profiles.ini or links out of the home. */
+export async function firefoxHistories(home: string, base = '.mozilla/firefox') {
+  const roots = [
+    base,
+    '.config/mozilla/firefox',
+    'snap/firefox/common/.mozilla/firefox',
+    '.var/app/org.mozilla.firefox/.mozilla/firefox',
+    '.var/app/org.mozilla.firefox/config/mozilla/firefox'
+  ];
+  const found: string[] = [];
+  const realHome = await realpath(home).catch(() => null);
+  if (!realHome) return found;
+  for (const root of roots) {
+    const dir = join(home, root);
+    if ((await realpath(dir).catch(() => null)) !== join(realHome, root)) continue;
+    const listed = await list(dir);
+    if (!listed.ok) continue;
+    for (const entry of listed.entries) {
+      await breathe();
+      if (!entry.isDirectory() || !/^[a-z0-9]{8,16}\..+/i.test(entry.name)) continue;
+      const db = join(dir, entry.name, 'places.sqlite');
+      if (!(await lstat(db).catch(() => null))?.isFile()) continue;
+      const unsafe = await Promise.all(
+        ['-wal', '-journal'].map(async (suffix) => {
+          const stat = await lstat(db + suffix).catch(() => null);
+          return stat && !stat.isFile();
+        })
+      );
+      if (!unsafe.some(Boolean)) found.push(db);
+      if (found.length >= 64) return found;
+    }
+  }
+  return found.sort();
+}
+
+/** Same time conversion and visit filter for periodic reads as for the scan. */
+export async function firefoxVisitSql(copy: string, since: Date, titles: boolean, limit: number) {
+  const { counted } = await historyOf(copy, FIREFOX);
+  return `select u.url as url, ${titles ? 'u.title' : "''"} as title, v.visit_time/1000000.0 as t
+    from ${FIREFOX.from} where v.visit_time > ${FIREFOX.cutoff(since)} and ${counted}
+    order by v.visit_time limit ${Math.floor(limit)}`;
 }
 
 interface PageAgg {
@@ -1202,8 +1337,10 @@ export const browserScanner: Scanner = {
   kind: 'browser',
   label: 'Sites you visit',
   reads:
-    'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, including query values. Never the names of people whose profiles you looked at.' +
-    (os === 'darwin' ? ' Safari needs Full Disk Access.' : ''),
+    os === 'linux'
+      ? 'The sites you visit, active minutes and Chromium bookmarks. With Searches and pages on, your searches, page titles and addresses. Firefox visits that could be synced are left out.'
+      : 'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, including query values. Never the names of people whose profiles you looked at.' +
+        (os === 'darwin' ? ' Safari needs Full Disk Access.' : ''),
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const window30: ScanWindow = {
       since: new Date(ctx.now.getTime() - 30 * 86_400_000),
@@ -1238,7 +1375,12 @@ export const browserScanner: Scanner = {
       reads: { hours: boolean; titles: boolean }
     ): Promise<number | null> => {
       const db = copy.path;
-      const chromium = dialect === CHROMIUM;
+      const toMs =
+        dialect === CHROMIUM
+          ? chromiumMs
+          : dialect === FIREFOX
+            ? (t: number) => Math.floor(t / 1000)
+            : safariMs;
       const history = await historyOf(db, dialect);
       const asked = (on: boolean, sql: () => string) => (on ? query(db, sql()) : null);
       const [top, total, months, hostHours, hours, pages, keywords] = await Promise.all([
@@ -1267,7 +1409,7 @@ export const browserScanner: Scanner = {
         const [h, c] = line.split('\t');
         if (/^\d\d$/.test(h ?? '')) g.hours.set(h, (g.hours.get(h) ?? 0) + (Number(c) || 0));
       }
-      if (pages !== null) await gatherPages(g, pages, keywords, chromium ? chromiumMs : safariMs);
+      if (pages !== null) await gatherPages(g, pages, keywords, toMs);
       return Number(total?.trim()) || 0;
     };
 
@@ -1280,33 +1422,56 @@ export const browserScanner: Scanner = {
         // Summed across profiles: a minute spent in two profiles at once counts twice, which is rare.
         let minutes = 0;
         if (b.chromium) {
-          const userData = join(ctx.home, b.chromium);
-          const listed = await list(userData);
-          const why = listed.ok ? null : missedWhy(listed.reason);
-          if (why) ctx.missed(b.label, why);
-          const named = await profileNames(userData);
-          for (const profile of profilesIn(listed, userData)) {
-            const history = join(profile, 'History');
-            const part = `${b.label} (${basename(profile)})`;
-            let mine = 0;
-            if (await exists(history)) {
-              const copy = await copyDb(history, dir, `h${n++}.db`);
-              const reads = { hours: true, titles: ctx.deep.searches };
-              if (copy.path === null) ctx.missed(part, copy.denied ? 'denied' : 'unreadable');
-              else {
-                const read = await readDb(copy, part, CHROMIUM, counts, reads);
-                if (read !== null) {
-                  profiles++;
-                  mine = read;
-                  minutes += read;
+          for (const userData of await chromiumRoots(ctx.home, b.chromium)) {
+            const listed = await list(userData);
+            const why = listed.ok ? null : missedWhy(listed.reason);
+            if (why) ctx.missed(b.label, why);
+            const named = await profileNames(userData);
+            for (const profile of await safeProfiles(profilesIn(listed, userData))) {
+              const history = join(profile, 'History');
+              const part = `${b.label} (${basename(profile)})`;
+              let mine = 0;
+              if (await exists(history)) {
+                const copy = await copyDb(history, dir, `h${n++}.db`);
+                const reads = { hours: true, titles: ctx.deep.searches };
+                if (copy.path === null) ctx.missed(part, copy.denied ? 'denied' : 'unreadable');
+                else {
+                  const read = await readDb(copy, part, CHROMIUM, counts, reads);
+                  if (read !== null) {
+                    profiles++;
+                    mine = read;
+                    minutes += read;
+                  }
                 }
               }
+              await gatherBookmarks(g, profile, ctx.now);
+              // A profile the person named, or signed in to an account ("Work" in Edge, signed in as
+              // someone@acme.com), says which part of their life it is for.
+              const p = named.get(basename(profile));
+              if (p) {
+                const prefix =
+                  userData === join(ctx.home, b.chromium)
+                    ? ''
+                    : userData.slice(ctx.home.length + 1) + '/';
+                items.push(profileItem(b, prefix + basename(profile), p, mine));
+              }
             }
-            await gatherBookmarks(g, profile, ctx.now);
-            // A profile the person named, or signed in to an account ("Work" in Edge, signed in as
-            // someone@acme.com), says which part of their life it is for.
-            const p = named.get(basename(profile));
-            if (p) items.push(profileItem(b, basename(profile), p, mine));
+          }
+        } else if (b.firefox) {
+          for (const db of await firefoxHistories(ctx.home, b.firefox)) {
+            const copy = await copyDb(db, dir, `h${n++}.db`);
+            if (copy.path === null) {
+              ctx.missed(b.label, copy.denied ? 'denied' : 'unreadable');
+              continue;
+            }
+            const value = await readDb(copy, b.label, FIREFOX, counts, {
+              hours: true,
+              titles: ctx.deep.searches
+            });
+            if (value !== null) {
+              profiles++;
+              minutes += value;
+            }
           }
         } else if (b.safari) {
           const db = join(ctx.home, b.safari);

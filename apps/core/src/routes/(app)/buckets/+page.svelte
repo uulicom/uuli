@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { flip } from 'svelte/animate';
   import BucketCard, { type Open } from '#lib/buckets/BucketCard.svelte';
   import BucketGlyph from '#lib/buckets/BucketGlyph.svelte';
@@ -17,7 +18,6 @@
     type Where
   } from '#lib/buckets/types.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
-  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Count from '#lib/ui/Count.svelte';
   import Empty from '#lib/ui/Empty.svelte';
@@ -466,9 +466,9 @@
 
     {#if by && live.length}
       <p class="text-content-muted text-small">
-        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your computer.
-        Drag anything from one bucket onto another to move it. Your choices, and the buckets you make,
-        stay when they are suggested again.
+        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your {platform
+          .words.computer}. Drag anything from one bucket onto another to move it. Your choices, and
+        the buckets you make, stay when they are suggested again.
       </p>
     {/if}
   </div>

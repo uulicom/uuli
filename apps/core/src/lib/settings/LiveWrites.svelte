@@ -127,10 +127,9 @@
   }
 
   const MORE = $derived(
-    'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed.' +
-      (platform.can('live-commands')
-        ? ' Work sessions ask separately before running checks and commands.'
-        : '')
+    platform.can('live-commands')
+      ? 'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed. Work sessions ask separately before running checks and commands.'
+      : 'Review changes in chat. You can undo them under the answer or in What Uuli changed.'
   );
 </script>
 

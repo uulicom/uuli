@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { test, after } from 'node:test';
 import { useEmbedder, useReactor } from '@uuli/models';
@@ -240,9 +240,11 @@ test('a folder mode starts new chats with its profile and project, never a suppl
   await assert.rejects(saveDefaults(folder, { choice: { profile, mode: 'other' } }), {
     status: 400
   });
-  const grokChoice = { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' };
-  await saveDefaults(folder, { choice: grokChoice, project, isolated: true });
-  assert.equal((await folderDefaults(folder)).choice?.mode, 'auto');
+  if (['darwin', 'linux'].includes(process.platform)) {
+    const grokChoice = { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' };
+    await saveDefaults(folder, { choice: grokChoice, project, isolated: true });
+    assert.equal((await folderDefaults(folder)).choice?.mode, 'auto');
+  } else assert.ok(!profiles.some((p) => p.cli === 'grok'));
   await saveDefaults(folder, {
     choice: { ...choice, autoProject: '~/Unrelated' },
     project,
@@ -365,7 +367,7 @@ test('only connected profiles and supported model options reach the picker', asy
   await assert.rejects(save({ chat: 'one', choice: { profile: other } }), { status: 409 });
   const g = await modelOptions({ cli: 'grok', profileDir: grok });
   assert.deepEqual(g.models, [{ id: 'example-grok', efforts: ['high'], defaultEffort: '' }]);
-  if (process.platform === 'darwin')
+  if (['darwin', 'linux'].includes(process.platform))
     assert.equal(profiles.find((p) => p.cli === 'grok')?.label, 'work');
 });
 test('existing profiles follow changes on disk until overridden, then reset to the current profile', async () => {
@@ -485,6 +487,59 @@ test('a failed chat reconnects only its own login and never replays the message'
   const failed = await run(chat, 'Describe a cherry');
   assert.equal(failed?.reply.trail?.signIn, undefined);
   assert.ok(failed?.reply.trail?.diagnostic);
+});
+
+test(
+  'Linux keeps the selected local service available without a folder and rejects dangling links and missing logins',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const { useOllamaTransport } = await import('../src/lib/server/ai/ollama.ts');
+    const exe = join(bin, 'ollama');
+    const absent = join(home, '.ollama');
+    const cloud = join(bin, 'agy');
+    writeFileSync(exe, '', { mode: 0o700, flag: 'wx' });
+    writeFileSync(cloud, '', { mode: 0o700, flag: 'wx' });
+    useOllamaTransport(async () =>
+      Response.json({ models: [{ name: 'fixture', capabilities: ['completion'] }] })
+    );
+    try {
+      await mem.setSetting('access', { ...access, agent: { cli: 'ollama', profileDir: absent } });
+      const local = await catalog();
+      assert.ok(local.profiles.some((p) => p.id === local.primary && p.cli === 'ollama'));
+      symlinkSync(join(home, 'unavailable-target'), absent);
+      const linked = await catalog();
+      assert.ok(!linked.profiles.some((p) => p.id === linked.primary));
+      await mem.setSetting('access', { ...access, agent: { cli: 'agy' } });
+      const missing = await catalog();
+      assert.ok(!missing.profiles.some((p) => p.id === missing.primary));
+    } finally {
+      useOllamaTransport(null);
+      await mem.setSetting('access', access);
+      rmSync(exe);
+      rmSync(cloud);
+      rmSync(absent, { force: true });
+    }
+  }
+);
+
+test('limited chat warnings follow the global text switch and the selected login', async () => {
+  const { primary, profiles } = await catalog();
+  const second = profiles.find((p) => p.cli === 'claude' && p.label === 'work')!;
+  assert.ok(second && second.id !== primary);
+  assert.equal(second.textLimit, undefined);
+  try {
+    await mem.setSetting('profile-text:' + second.id, false);
+    const limited = await catalog();
+    assert.equal(limited.profiles.find((p) => p.id === second.id)?.textLimit, 'profile-access');
+    assert.equal(limited.profiles.find((p) => p.id === primary)?.textLimit, undefined);
+    await mem.setSetting('access', { ...access, aiReadsText: false });
+    const all = await catalog();
+    assert.ok(all.profiles.length >= 2);
+    assert.ok(all.profiles.every((p) => p.textLimit === 'full-text'));
+  } finally {
+    await mem.setSetting('access', access);
+    await mem.setSetting('profile-text:' + second.id, true);
+  }
 });
 
 test('alternate logins never inherit primary permissions or silently fall back', async () => {
@@ -609,7 +664,9 @@ test('modes stay with a supported profile and never become global defaults', asy
   const { modeScope } = await import('../src/lib/server/live/mode.ts');
   const { id: chat } = await createChat({});
   const { profiles } = await catalog(chat);
-  for (const cli of ['claude', 'codex', 'grok']) {
+  for (const cli of ['darwin', 'linux'].includes(process.platform)
+    ? ['claude', 'codex', 'grok']
+    : ['claude', 'codex']) {
     const profile = profiles.find((p) => p.cli === cli)!.id;
     const choice = { profile, mode: 'auto' };
     await assert.rejects(save({ chat, choice }), { status: 409 });

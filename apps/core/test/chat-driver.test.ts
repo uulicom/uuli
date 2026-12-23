@@ -190,8 +190,9 @@ function wire() {
   const send = (method: string, params: unknown) => receive({ method, params });
   const controller = new AbortController();
   stdin.on('data', (d) => writes.push(JSON.parse(String(d))));
-  function ready(tool = true) {
+  function ready(tool = true, login?: object) {
     receive({ id: 0, result: {} });
+    if (login) receive({ id: 'uuli-sign-in', ...login });
     receive({
       id: 1,
       result: {
@@ -246,6 +247,87 @@ function wire() {
   return { start, controller, writes, receive, send, ready, ask, done, stdout };
 }
 const base = { cwd: '/tmp', system: 'Test', prompt: 'Test', schema: null, images: [] };
+test('Codex checks for a missing account before sending the prompt or instructions', async () => {
+  const w = wire();
+  const published: unknown[] = [];
+  const run = codexApp(base)({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    checkCodexSignIn: true,
+    emit: (e) => published.push(e)
+  });
+  w.ready(false, { result: { account: null, requiresOpenaiAuth: true, extra: 'private' } });
+  assert.equal(await run, false);
+  assert.deepEqual(
+    w.writes.map((item) => item.method),
+    ['initialize', 'initialized', 'account/read']
+  );
+  assert.deepEqual(w.writes[2].params, { refreshToken: false });
+  assert.deepEqual(published, [{ type: 'error', message: 'login required' }]);
+});
+
+test('Codex checks config after sign-in, a custom provider or an unsupported status method', async () => {
+  for (const login of [
+    {
+      result: {
+        account: { type: 'chatgpt', email: 'private@example.test' },
+        requiresOpenaiAuth: true
+      }
+    },
+    { result: { account: null, requiresOpenaiAuth: false } },
+    { error: { code: -32601, message: 'private' } }
+  ]) {
+    const w = wire();
+    const published: unknown[] = [];
+    const run = codexApp(base)({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      checkCodexSignIn: true,
+      emit: (e) => published.push(e)
+    });
+    w.ready(true, login);
+    w.done();
+    assert.equal(await run, true);
+    assert.deepEqual(
+      w.writes.slice(0, 6).map((item) => item.method),
+      ['initialize', 'initialized', 'account/read', 'config/read', 'thread/start', 'turn/start']
+    );
+    assert.doesNotMatch(JSON.stringify([published, w.writes]), /private/);
+  }
+});
+
+test('Codex reports only a fixed reason for terminal sign-in and limit errors', async () => {
+  for (const [codexErrorInfo, message] of [
+    ['unauthorized', 'login required'],
+    ['usageLimitExceeded', 'usage limit'],
+    ['badRequest', '']
+  ]) {
+    const w = wire();
+    const published: Record<string, unknown>[] = [];
+    const run = codexApp(base)({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => published.push(e)
+    });
+    w.ready(false);
+    const error = { codexErrorInfo, message: 'private', additionalDetails: 'sensitive' };
+    w.send('error', { ...ids, willRetry: true, error });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'failed', error } });
+    assert.equal(await run, false);
+    assert.deepEqual(
+      published.filter((e) => e.type === 'turn.failed'),
+      message ? [{ type: 'turn.failed', message }] : []
+    );
+    assert.doesNotMatch(JSON.stringify(published), /private|sensitive/);
+  }
+});
+
 test('Codex forwards only the active structured reply as live text', async () => {
   const w = wire();
   const updates: unknown[] = [];

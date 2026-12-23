@@ -92,7 +92,9 @@
 <svelte:window onfocus={disk.check} />
 
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
-  <h1 class="text-level-2 font-bold tracking-tight">Uuli is ready to get to know you</h1>
+  <h1 class="text-level-2 font-bold tracking-tight text-balance">
+    Uuli is ready to get to know you
+  </h1>
   {#if error}
     <p class="text-status-danger-label text-body" role="alert">
       Uuli could not look around: {error}

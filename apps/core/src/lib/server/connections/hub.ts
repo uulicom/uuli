@@ -13,12 +13,13 @@ import {
   environment,
   accounts,
   CredentialTooLarge,
+  CredentialStoreUnavailable,
   type StoredAccount,
   type Vault
 } from './store.ts';
 import { checkedFetch } from '../ai/connection-request.ts';
 import { oauth, SignIn, cancelAuth, pendingLink } from './oauth.ts';
-import { sensitiveEnv, type Account } from '../../connections.ts';
+import { credentialStoreError, sensitiveEnv, type Account } from '../../connections.ts';
 import { connectionLifetime } from './lifetime.ts';
 
 const clients = new Map<string, { client: Client; timer?: NodeJS.Timeout }>();
@@ -274,13 +275,19 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
       const auth =
         e instanceof SignIn || [401, 403].includes(Number((e as { code?: number })?.code));
       if (call && connected && !auth) throw new ToolFailure();
+      const storage = e instanceof CredentialStoreUnavailable;
       // A transient connection failure during a call can be retried with the cached catalog.
       if ((!call || auth) && !call?.signal.aborted)
         await db.query(
           'update mcp_connections set status=$2,last_error=$3,updated_at=now() where id=$1',
-          [id, auth ? 'needs_auth' : 'error', 'Reconnect in Agents > Connections']
+          [
+            id,
+            auth ? 'needs_auth' : 'error',
+            storage ? credentialStoreError : 'Reconnect in Agents > Connections'
+          ]
         );
-      if (e instanceof SignIn || e instanceof CredentialTooLarge) throw e;
+      if (e instanceof SignIn || e instanceof CredentialTooLarge || (storage && !call && !callback))
+        throw e;
       throw Error('Reconnect in Agents > Connections');
     } finally {
       // The account route records its own create, sync or sign-in request.

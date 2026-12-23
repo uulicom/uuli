@@ -2,7 +2,7 @@
 // in a plain file the user can read: editors, Bambu Studio, DaVinci Resolve,
 // Slack workspaces, and (with Full Disk Access) the system's recent-documents
 // lists and Microsoft Office. Never opens an app and never reads a document.
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
 import { mapLimit } from '../util/exec.ts';
@@ -113,6 +113,20 @@ export async function editorRecents(
   for (const [id, label, dir] of EDITORS) {
     const storage = join(support, dir, 'User', 'globalStorage');
     if (!(await exists(storage))) continue;
+    if (support.startsWith(join(home, '.var/app') + '/')) {
+      const root = await realpath(home).catch(() => null);
+      if (
+        !root ||
+        (await realpath(storage).catch(() => null)) !== join(root, storage.slice(home.length))
+      )
+        continue;
+      const files = await Promise.all(
+        ['state.vscdb', 'state.vscdb-wal', 'state.vscdb-journal', 'storage.json'].map((name) =>
+          lstat(join(storage, name)).catch(() => null)
+        )
+      );
+      if (files.some((file) => file && !file.isFile())) continue;
+    }
     const names: string[] = [];
     const db = await queryCopy(
       join(storage, 'state.vscdb'),

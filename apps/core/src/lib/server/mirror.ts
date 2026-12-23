@@ -16,6 +16,7 @@ import { SOURCE_KINDS } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { Words } from '../platform.ts';
 import { NO_AI } from '#lib/no-ai.ts';
+import { textLimit } from './mcp-grants.ts';
 import { callAi } from './ai/call.ts';
 import { openGate, type SealedRequest } from './gate/index.ts';
 import { contactNames, withContactNames } from './gate/names.ts';
@@ -414,6 +415,8 @@ export async function askMirror(): Promise<MirrorView | { error: string }> {
   const mem = await memory();
   const choice = await mem.getSetting<AccessChoice>('access');
   if (!choice?.agent) return { error: NO_AI };
+  if (await textLimit(choice, choice.agent))
+    return { error: 'The Mirror needs full text to look for patterns in your saved information.' };
   const read = await inMirrorTurn(async () =>
     (await mem.getSetting<string>('summary')) && (await mem.latestReveal())
       ? { prompt: await mirrorPrompt(), forgets: forgetsSoFar() }

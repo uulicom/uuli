@@ -7,7 +7,8 @@ import { greetingAudio } from '#lib/server/greeting.ts';
 export async function GET({ url }) {
   const line = setupLine(
     url.searchParams.get('step') ?? 'compare',
-    Number(url.searchParams.get('beat') ?? 0)
+    Number(url.searchParams.get('beat') ?? 0),
+    process.platform
   );
   if (!line) return new Response(null, { status: 404 });
   const out = await greetingAudio(line);

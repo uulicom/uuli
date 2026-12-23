@@ -13,7 +13,7 @@ export interface WatchState {
   aiSort: boolean;
   /** The user flipped the switch themselves; until then it is on, whatever an older save holds. */
   aiSortChosen?: boolean;
-  /** "Note window titles", Windows only, where no system prompt asks first. Unset until answered. */
+  /** "Note window titles", on Windows and Linux, where no system prompt asks first. Unset until answered. */
   titles?: boolean;
   lastSweep?: string;
   /** When Uuli started noting: earlier messages live in memory, not on the list. */

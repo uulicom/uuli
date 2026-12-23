@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { missingLink, fillLink } from './release-link.ts';
@@ -82,7 +83,7 @@
 
   const to = $derived(r.to_name ?? 'them');
   const needsLink = $derived(missingLink(text));
-  const sends = $derived(r.channel === 'messages');
+  const sends = $derived(r.channel === 'messages' && platform.can('send-message'));
   const holding = $derived(r.status === 'sending' || r.status === 'going');
   const over = $derived(r.status === 'sent' || r.status === 'failed');
   /** The person changed the AI's words, so its note about them no longer fits. */

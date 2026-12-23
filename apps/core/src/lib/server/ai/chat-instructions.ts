@@ -1,4 +1,6 @@
-// Only ordinary chats with the local tools. Detailed help stays on this Mac until requested.
+import { os } from '@uuli/platform';
+
+// Only ordinary chats with the local tools. Detailed help stays on this computer until requested.
 export const helpTopics = ['settings', 'sources', 'memory', 'tasks', 'connections'] as const;
 export type ChatGuide = Record<(typeof helpTopics)[number], string>;
 
@@ -21,4 +23,6 @@ export const localSkills =
   'For skill access or discovery, call list_skills first. Before declining suitable work, check list_skills for a matching workflow. Load it with use_skill. Follow approved instructions within scope. Never reveal private skill content or credentials.';
 
 export const localCommands =
-  'Use repo_history for Git reads and the dedicated Git actions when offered. For other repo commands use offer_work_session. CLI work is local. Use folder_settings lookup_cli for saved overrides and run_cli when approved. For setup explain official steps and minimum permissions first, use connect_cli with names and setupSteps only. Never ask for values in chat, change accounts on failure or infer authentication from saving or exit alone.';
+  os === 'linux'
+    ? 'Use repo_history for Git reads. Offer a work session for changes to a local Git project. Uuli cannot run shell commands, tests or CLI setup on Linux.'
+    : 'Use repo_history for Git reads and the dedicated Git actions when offered. For other repo commands use offer_work_session. CLI work is local. Use folder_settings lookup_cli for saved overrides and run_cli when approved. For setup explain official steps and minimum permissions first, use connect_cli with names and setupSteps only. Never ask for values in chat, change accounts on failure or infer authentication from saving or exit alone.';

@@ -153,7 +153,7 @@ async function download(current: NonNullable<typeof job>) {
   const model = dictationFiles[id];
   const disk = await statfs(uuliHome());
   if (disk.bavail * disk.bsize < size(id)) {
-    issue = 'Free up space on this Mac and try again.';
+    issue = 'Free up space on this computer and try again.';
     return;
   }
   await installModel(
@@ -191,7 +191,8 @@ function downloadIssue(error: unknown) {
   if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))
     return 'The download timed out. Try again.';
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  if (code === 'ENOSPC' || code === 'EDQUOT') return 'Free up space on this Mac and try again.';
+  if (code === 'ENOSPC' || code === 'EDQUOT')
+    return 'Free up space on this computer and try again.';
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
     return 'Uuli doesn’t have permission to write to its model folder.';
   if (code === 'ENOTEMPTY' || code === 'EEXIST')

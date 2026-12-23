@@ -287,14 +287,23 @@
           Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
         {:else if !kept.loaded || !watch.view}
           &nbsp;
+        {:else if watch.view.daySource === 'none' && !watch.view.paused}
+          No activity sources selected.
+          <a
+            href="/settings#choices"
+            class="text-accent-label font-semibold underline-offset-2 hover:underline"
+          >
+            Choose sources
+          </a>
+          for day notes.
         {:else if !watch.view.on}
-          {HOME_OFF.before}
+          {platform.os === 'linux' ? 'Uuli isn’t noting your day.' : HOME_OFF.before}
           <button
             type="button"
             class="text-accent-label font-semibold underline-offset-2 hover:underline"
             onclick={() => setWatch({ action: 'on' })}
           >
-            {HOME_OFF.button}
+            {platform.os === 'linux' ? 'Start noting' : HOME_OFF.button}
           </button>
           {HOME_OFF.after}
         {:else if watch.view.paused}

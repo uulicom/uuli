@@ -18,7 +18,7 @@ const BUCKET_HINTS: Record<BucketSlug, string> = {
   people:
     'messaging, Signal, WhatsApp, Messages, Discord, Zoom, video calls, social networks, LinkedIn',
   rhythm: 'when you work, hours of the day, weekdays, late nights, routine',
-  machine: 'this Mac, hardware, chip, memory, desktop clutter, screenshots, Dock, system settings',
+  machine: 'this computer, hardware, chip, memory, desktop clutter, screenshots, system settings',
   web: 'websites, search, shopping, news, browser'
 };
 

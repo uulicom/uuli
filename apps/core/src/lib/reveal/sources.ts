@@ -112,8 +112,9 @@ export function readHeroes(highlights: string[] | undefined): Hero[] {
   const words: string[] = [];
   for (const raw of highlights ?? []) {
     const h = raw.trim();
-    // A highlight that starts with a date names a moment, not a count: it stands as a word.
-    const m = STARTS_WITH_DATE.test(h) ? null : /^(\d[\d,.]*)\s*(.*)$/.exec(h);
+    // Dates and file categories such as “3D files” are names, even with a leading digit.
+    const m =
+      STARTS_WITH_DATE.test(h) || /^[23]D\b/i.test(h) ? null : /^(\d[\d,.]*)\s*(.*)$/.exec(h);
     if (m) {
       const value = Number(m[1].replace(/,/g, ''));
       figures.push({

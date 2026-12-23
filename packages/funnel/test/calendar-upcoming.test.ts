@@ -1,12 +1,13 @@
 // What is coming on the calendar: a repeating event of the user's own is an item for each time in
 // the next two weeks, so a week's plan holds it; later times are not.
+import '../../platform/test/mac-fixtures.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { APPLE_EPOCH_OFFSET } from '../src/index.ts';
-import { calendarScanner } from '../src/scanners/calendar.ts';
+const { APPLE_EPOCH_OFFSET } = await import('../src/index.ts');
+const { calendarScanner } = await import('../src/scanners/calendar.ts');
 import { ctxFor, tempHome } from './helpers.ts';
 
 const DAY = 86_400;

@@ -3,6 +3,7 @@
 // after the last. Idle time is away unless the app in front holds the display awake. The fake
 // process runner prints what lsappinfo, ioreg and pmset print, and runs the real title script's
 // text here, in this process, against a made-up System Events. Nothing runs a real command.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';

@@ -1,7 +1,7 @@
 // Uuli's hands on this computer: after a yes to one group, move its files into a folder or to the
 // Trash through Finder (so Put Back works), or write a draft; journal every step and undo a batch
 // from it. Never a permanent delete, never outside the picked folders, never over an existing
-// file, never through a symlink. Windows: the Recycle Bin. Linux: moves into folders only.
+// file, never through a symlink. Windows: the Recycle Bin. Linux: the freedesktop home Trash.
 import { createHash, randomBytes } from 'node:crypto';
 import {
   appendFileSync,
@@ -21,6 +21,7 @@ import { uuliHome } from '@uuli/memory';
 import {
   filesInUse,
   isUnavailable,
+  linuxTrashDir,
   lockedFiles,
   os,
   restoreFromTrash,
@@ -178,7 +179,12 @@ async function systemTrash(paths: string[]): Promise<(string | null)[]> {
 }
 
 /** Where a Trash move goes, for the journal's intent line. */
-const trashDir = () => (os === 'win32' ? 'Recycle Bin' : join(readHome() ?? NO_HOME, '.Trash'));
+const trashDir = () =>
+  os === 'linux'
+    ? join(linuxTrashDir(), 'files')
+    : os === 'win32'
+      ? 'Recycle Bin'
+      : join(readHome() ?? NO_HOME, '.Trash');
 
 /** Act on one group after the person's yes: only the plan they saw, only the files left picked. */
 export function applyGroup(req: Approval, opts: ApplyOptions = {}): Promise<ApplyResult> {
@@ -553,7 +559,7 @@ export function undoBatch(
       }
       try {
         mkdirSync(dirname(f.from), { recursive: true });
-        if (b.head.action === 'trash') restoreFromTrash(f.to, f.from);
+        if (b.head.action === 'trash') await restoreFromTrash(f.to, f.from);
         else renameSync(f.to, f.from);
         restored.push(f.from);
       } catch {

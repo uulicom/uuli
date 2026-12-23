@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import type { AccessChoice, ClaimId } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { fullTextAllowed } from './mcp-grants.ts';
+import { sameProfile } from './chat-context.ts';
 import {
   IDEA_KINDS,
   MAKE_PIECES,
@@ -435,7 +437,7 @@ async function askIdeas(now: Date): Promise<void> {
   await setImmediate();
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.agent) return;
+  if (!access?.agent || !(await fullTextAllowed(access, access.agent))) return;
   const read = await inMirrorTurn(async () =>
     (await mem.getSetting<string>('summary')) && (await mem.latestReveal())
       ? {
@@ -445,7 +447,10 @@ async function askIdeas(now: Date): Promise<void> {
         }
       : null
   );
-  if (!read) return;
+  if (!read || !read.prompt.request.prompt.gate.fullText) return;
+  const current = await mem.getSetting<AccessChoice>('access');
+  if (!sameProfile(current?.agent, access.agent) || !(await fullTextAllowed(current, access.agent)))
+    return;
   const answer = await callAi<{ ideas: Written[] }>({
     ...read.prompt.request,
     agent: access.agent,
@@ -507,12 +512,13 @@ export async function ideasView(now = new Date()): Promise<IdeasView> {
   // A run's own look comes after its reveal plays (`pipeline.ts`): Home waits for that one.
   const after = afterRunState();
   const runLooks = after === 'waiting for the reveal' || after === 'running';
-  if (access?.agent && stale && !tried && !runLooks && !looking() && (await mem.latestReveal()))
+  const enabled = !!access?.agent && (await fullTextAllowed(access, access.agent));
+  if (enabled && stale && !tried && !runLooks && !looking() && (await mem.latestReveal()))
     void lookForIdeas(now);
   return {
     ideas,
     at: look?.at ?? null,
-    looking: looking() || (runLooks && !!access?.agent && (!look || stale)),
+    looking: enabled && (looking() || (runLooks && (!look || stale))),
     noAi: !access?.agent
   };
 }

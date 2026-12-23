@@ -608,6 +608,64 @@ test('a failed first test releases the slug and a retry keeps ordinary environme
     await remove(id);
   }
 });
+test('a keyring outage keeps a saved connection retryable without replacing its credentials', async (t) => {
+  const { useSecretStore, memorySecrets } = await import('@uuli/platform');
+  const { credentialStoreError } = await import('#lib/connections.ts');
+  const homes = await import('#lib/server/homes.ts');
+  t.mock.module('#lib/server/homes.ts', { exports: { ...homes, installedLinux: () => true } });
+  const { POST } = await import('../src/routes/api/connections/+server.ts');
+  const post = (body: object) =>
+    POST({
+      request: new Request('http://localhost/api/connections', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  const store = memorySecrets();
+  const connect = t.mock.method(Client.prototype, 'connect', async () => {});
+  t.mock.method(Client.prototype, 'listTools', async () => ({ tools: [] }));
+  const account = {
+    kind: 'orchard',
+    slug: 'orchard-keyring',
+    label: 'Grove',
+    description: 'Harvest',
+    config: { url: 'https://orchard.example/mcp', auth: 'headers', headerNames: ['X-Orchard'] },
+    secrets: { 'X-Orchard': token }
+  };
+  useSecretStore({ ...store, save: async () => false });
+  t.after(() => useSecretStore(null));
+  await assert.rejects(post({ action: 'create', account }), { status: 503 });
+  assert.ok(!(await accounts()).some((a) => a.slug === account.slug));
+  useSecretStore(store);
+  const id = await add(account);
+  try {
+    const sync = () => post({ action: 'sync', id });
+    useSecretStore({
+      ...store,
+      read: async () => {
+        throw Error(token);
+      }
+    });
+    await assert.rejects(sync(), { status: 503 });
+    const [failed] = await accounts(id);
+    assert.equal(failed.last_error, credentialStoreError);
+    assert.equal(failed.status, 'error');
+    assert.ok(!JSON.stringify(failed).includes(token));
+    assert.equal(connect.mock.callCount(), 0);
+    useSecretStore(store);
+    await sync();
+    const [ready] = await accounts(id);
+    assert.equal(ready.status, 'connected');
+    assert.equal(ready.last_error, null);
+    assert.equal(connect.mock.callCount(), 1);
+    assert.deepEqual((await vault(id)).values, account.secrets);
+  } finally {
+    useSecretStore(store);
+    await shutdown();
+    await remove(id);
+  }
+});
+
 async function limitedKeychain() {
   const { useSecretStore } = await import('@uuli/platform');
   const items = new Map<string, string>();

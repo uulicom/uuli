@@ -85,6 +85,18 @@ test("the example asks come from the person's own items, three at most", () => {
     );
 });
 
+test('Home can suggest useful questions without borrowing day notes or restricted tasks', () => {
+  const starters = exampleAsks([], replyable, 3, 'tasks');
+  assert.equal(starters.length, 3);
+  assert.ok(starters.every((e) => !e.item && !/yesterday|lately|know about me/i.test(e.text)));
+  assert.deepEqual(exampleAsks([sam], replyable, 3, 'tasks'), [
+    { text: 'What do I need to do this week?' },
+    { text: 'Draft a reply to Sam', item: 'a1' },
+    starters[0]
+  ]);
+  assert.deepEqual(exampleAsks([sam], replyable, 2, 'question'), starters.slice(0, 2));
+});
+
 // "Draft a reply to Ade" gave a bake plan: Get it ready picked a plan by the job, as the box never
 // said a reply was asked for. A reply is offered only where one fits, and pressing it asks for one.
 test('an example reply is offered only where a reply fits', () => {

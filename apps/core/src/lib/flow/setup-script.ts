@@ -67,7 +67,16 @@ export const SETUP_SCRIPT = {
 
 export type SetupStep = keyof typeof SETUP_SCRIPT;
 
-export function setupLine(step: string, beat: number): string | undefined {
+// The Linux picker checks an installed login. Adding Uuli to that provider
+// is a separate choice. Keep the same number of beats as the player queues.
+const LINUX_PROFILES = [
+  'Choose an installed profile to check its sign-in.',
+  'You can connect your AI apps to Uuli separately in Settings.',
+  SETUP_SCRIPT.profiles[2]
+];
+
+export function setupLine(step: string, beat: number, os?: string): string | undefined {
   if (!Object.hasOwn(SETUP_SCRIPT, step) || !Number.isSafeInteger(beat)) return;
+  if (step === 'profiles' && os === 'linux') return LINUX_PROFILES[beat];
   return SETUP_SCRIPT[step as SetupStep][beat];
 }

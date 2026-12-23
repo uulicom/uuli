@@ -11,6 +11,7 @@
   import { answerCare } from '#lib/reveal/answer-care.ts';
   import RevealPlayer from '#lib/reveal/RevealPlayer.svelte';
   import { elevenVoice } from '#lib/voice/eleven.ts';
+  import { platform } from '#lib/platform.svelte.ts';
 
   const voice = elevenVoice();
   let {
@@ -69,7 +70,7 @@
 
 <RevealPlayer
   {reveal}
-  {voice}
+  voice={platform.audioIssue ? undefined : voice}
   onfinish={finish}
   resumeBeat={position?.beat}
   onbeat={position ? saveBeat : undefined}

@@ -8,6 +8,7 @@
 // - the People page against a told word of another kind gives "unsure" everywhere;
 // - the reveal's reading counts only when the user said nothing.
 // Every name, word and line is invented. A seeded generator: the same runs every time.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';

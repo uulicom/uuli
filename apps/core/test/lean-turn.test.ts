@@ -94,6 +94,15 @@ test('a lean turn sends the date, the map and the question, whatever the questio
   });
 });
 
+test('the question sent to an AI describes the actual computer', async () => {
+  const name =
+    process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'PC' : 'computer';
+  const prompt = await chatPrompt({ question: 'What did I work on last week?', chat: 'lean-chat' });
+  assert.ok(prompt.text.includes('What Uuli keeps on this ' + name + ' ('));
+  if (process.platform === 'linux')
+    assert.doesNotMatch(prompt.text, /\b(Mac|macOS|Finder|Keychain)\b/);
+});
+
 test('the map is counts and days, never a word of what is kept', async () => {
   const map = await storedMap({
     access: ACCESS,

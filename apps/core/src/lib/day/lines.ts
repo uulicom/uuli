@@ -1,6 +1,52 @@
 import { clock, daysBetween, type Day } from '@uuli/contract';
 import { notingOf, type Noting } from '#lib/keepers/filled.ts';
 import type { WatchView } from '#lib/shell/watch.svelte.ts';
+import { plural } from '#lib/settings/words.ts';
+
+/** App time is sampled. A short visit is neither zero nor a whole minute. */
+export function linuxAppTime(minutes: number, compact = false): string {
+  const unit = compact ? 'm' : ' min';
+  if (minutes > 0 && minutes < 1) return `<1${unit}`;
+  const whole = Math.round(minutes);
+  if (whole < 60) return `${whole}${unit}`;
+  const rest = whole % 60;
+  return `${Math.floor(whole / 60)}h${rest ? ` ${rest}m` : ''}`;
+}
+
+/** Only changes to the running day should cause another read of the fact sheet. */
+export function dayRevision(
+  v: Pick<WatchView, 'moments' | 'lastSweep' | 'open' | 'check' | 'collecting'> | null
+): string {
+  return v ? [v.moments, v.lastSweep, v.open, v.check, v.collecting].join('|') : '';
+}
+
+/** The day reader notes a Claude Code project once per hour, even with several session logs. */
+export function linuxProjectCount(n: number): string {
+  return plural(n, 'Claude Code entry', 'Claude Code entries');
+}
+
+/** Only name activity the desktop actually reported. File changes can fill a day on their own. */
+export function linuxDayLine(moments: readonly { kind: string; minutes: number | null }[]): string {
+  const count = (kind: string) => moments.filter((m) => m.kind === kind).length;
+  const minutes = moments
+    .filter((m) => m.kind === 'focus')
+    .reduce((s, m) => s + (m.minutes ?? 0), 0);
+  const parts: string[] = [];
+  if (minutes > 0) {
+    const time = minutes < 1 ? 'Less than a minute' : linuxAppTime(minutes);
+    parts.push(`${time} in apps`);
+  }
+  for (const [kind, label] of [
+    ['visit', 'page visit'],
+    ['file', 'file change']
+  ] as const) {
+    const n = count(kind);
+    if (n) parts.push(plural(n, label));
+  }
+  const projects = count('agent');
+  if (projects) parts.push(linuxProjectCount(projects));
+  return parts.length ? parts.join(' · ') : 'Activity Uuli noted on this computer.';
+}
 
 /**
  * The site to print after a page line's title on the Day page, or null when there is none or it

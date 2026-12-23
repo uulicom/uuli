@@ -31,6 +31,7 @@ import type { EntityPlan } from './understand.ts';
 import type { Words } from '../platform.ts';
 import { plural } from '#lib/settings/words.ts';
 import { here } from './words.ts';
+import { linuxObservations } from './reveal/linux.ts';
 import { cueWords, type RoleDoubt } from './life/relations.ts';
 
 export interface Findings {
@@ -175,11 +176,17 @@ export function summarize(f: Findings): string {
   const sys = by('system');
   if (sys.length)
     lines.push(`## This ${here.computer}`, ...sys.slice(0, 12).map((i) => factLine(i)));
-  lines.push('## Apps by use (Spotlight use count, last used)');
+  const installed = by('apps').filter((i) => i.kind === 'app' && i.facts?.uses === null);
+  if (installed.length)
+    lines.push(
+      '## Installed apps (no launch counts or usage history)',
+      ...installed.slice(0, 30).map((i) => factLine(i))
+    );
+  else lines.push('## Apps by use (Spotlight use count, last used)');
   lines.push(
     ...(() => {
       const apps = f.items.filter(
-        (i) => i.source === 'apps' && i.kind === 'app' && !i.facts?.unused
+        (i) => i.source === 'apps' && i.kind === 'app' && i.facts?.uses !== null && !i.facts?.unused
       );
       const s = shareOf(apps, 'app launches');
       return top(apps, () => true, 30).map((i) => factLine(i, s));
@@ -791,6 +798,7 @@ export function earlyReveal(partial: string): AgentReveal | null {
 
 /** A plainer reveal Uuli writes on its own, when no agent is chosen or it fails. */
 export function localReveal(f: Findings, words: Words = here): AgentReveal {
+  const linux = words.system === 'Linux';
   const obs: Observation[] = [];
   const add = (o: Omit<Observation, 'id'>) => obs.push({ ...o, id: `o${obs.length + 1}` });
   const windows = words.system === 'Windows';
@@ -804,10 +812,11 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       i.source === 'apps' &&
       i.kind === 'app' &&
       !i.facts?.unused &&
+      i.facts?.uses !== null &&
       (!windows || Number(i.facts?.uses) > 0),
     3
   );
-  if (apps.length) {
+  if (!linux && apps.length) {
     add({
       claim: windows
         ? `Windows recorded ${launches(apps[0])} of ${apps[0].label}.`
@@ -913,7 +922,9 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
     add({
       claim: windows
         ? `The most commits were in the hour starting at ${label}.`
-        : `Your best hour is ${label}.`,
+        : linux
+          ? `Your commits peak around ${label}.`
+          : `Your best hour is ${label}.`,
       evidence: [
         {
           source: 'git',
@@ -931,7 +942,9 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
     add({
       claim: windows
         ? `I found ${numbered(sessions, 'AI session')} in the last 30 days.`
-        : 'You work with AI agents every day.',
+        : linux
+          ? 'I can see work with AI agents in the past 30 days.'
+          : 'You work with AI agents every day.',
       evidence: [
         {
           source: 'agents',
@@ -944,6 +957,7 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       highlights: [windows ? numbered(sessions, 'AI session') : fmt(sessions)]
     });
   }
+  if (linux) linuxObservations(f.items).forEach(add);
   const script: ScriptBeat[] = [
     {
       id: 'b0',
@@ -951,7 +965,9 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       text:
         windows && !obs.length
           ? 'I couldn’t find enough activity in the sources you chose for a summary yet.'
-          : `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
+          : linux && !obs.length
+            ? 'Hi. I have too little to say much about you yet.'
+            : `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
     },
     ...obs.map((o, i) => ({
       id: `b${i + 1}`,

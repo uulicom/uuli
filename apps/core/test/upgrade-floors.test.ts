@@ -6,6 +6,7 @@
 // up; nothing runs lsappinfo or osascript. The list takes no line here: with no AI sorting, it
 // reads no words (docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md), and the
 // same messages floor feeds the Day and the list.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';

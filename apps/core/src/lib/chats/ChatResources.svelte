@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, tick, untrack } from 'svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import ServerLogSession from './ServerLogSession.svelte';
@@ -300,7 +301,11 @@
               {#if label || s.trusted}
                 <span class="flex items-center gap-1 text-caption text-content-secondary">
                   {#if label}<span class="truncate">{label}</span>{/if}
-                  {#if s.trusted}<span class="shrink-0">{label ? '· ' : ''}Mac user</span>{/if}
+                  {#if s.trusted}<span class="shrink-0">
+                      {label ? '· ' : ''}{platform.os === 'linux'
+                        ? 'Your account'
+                        : platform.words.computer + ' user'}
+                    </span>{/if}
                 </span>
               {/if}
               <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">

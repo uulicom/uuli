@@ -1,11 +1,12 @@
 // The calendar ahead: each whole calendar read replaces `calendar_ahead` with every occurrence
 // from two days back to 120 days ahead, a weekly event once per week, and Forget on Calendar
 // empties it. The calendar is a made-up one; every title is invented.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { AccessChoice } from '@uuli/contract';
 import { useAskReader, useEmbedder } from '@uuli/models';
-import { calendarDb } from './calendar-db.ts';
+const { calendarDb } = await import('./calendar-db.ts');
 import { sameVector } from './fake-embed.ts';
 import { useThrowawayHome } from './home.ts';
 

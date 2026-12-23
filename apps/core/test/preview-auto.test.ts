@@ -20,6 +20,7 @@ import {
   mkdtempSync
 } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 const root = useThrowawayHome('auto-local-preview', { scan: true });
 let seen: Record<string, string> | undefined;
 let holdReport = false;
@@ -567,7 +568,7 @@ test('private folder setup needs review in Auto and launches only the approved s
   await mem.setSetting(projectKey(chat), project);
   session.worktree!.source = source;
   // The managed worktree is simulated. macOS temporary paths include a random, key-like component.
-  session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+  session.folder = session.worktree!.folder = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
   session.worktree!.initial = 'b'.repeat(40);
   turn.write!.credentialSignal = turn.signal;
   assert.ok(await developmentFor(session));
@@ -908,7 +909,7 @@ for (const cli of ['claude', 'codex'] as const)
       await moveChats([chat], folder);
       await mem.setSetting(projectKey(chat), config.project);
       session.worktree!.source = source;
-      session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+      session.folder = session.worktree!.folder = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
       const service = {
         command,
         port: 4321,
@@ -1032,7 +1033,7 @@ test('a UI edit can save a narrow launch, start in the same turn and reuse it fr
     await moveChats([chat], folder);
     await mem.setSetting(projectKey(chat), project);
     session.worktree!.source = source;
-    session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+    session.folder = session.worktree!.folder = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
     turn.pauseIdle = () => {
       paused++;
       return () => {
@@ -1162,7 +1163,7 @@ test('a settings change explains the stop and an older branch can omit only miss
     mkdirSync(join(source, 'apps', app), { recursive: true });
     writeFileSync(join(source, 'apps', app, '.env'), 'COLOR=green');
   }
-  const tree = mkdtempSync('/private/tmp/pv-');
+  const tree = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
   mkdirSync(join(tree, 'apps', 'gallery'), { recursive: true });
   const config = (browser: string, selected: string[], trusted = false) => ({
     project,

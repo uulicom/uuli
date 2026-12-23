@@ -93,6 +93,9 @@ static GONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 pub struct Server {
+    /// The Linux preview can override the base version in its package config.
+    #[cfg(target_os = "linux")]
+    pub version: String,
     pub dev: bool,
     pub node: PathBuf,
     /// The staged server folder, `<resources>/server`.
@@ -231,6 +234,9 @@ impl Server {
         if let Some(code) = previous {
             command.env("UULI_PREVIOUS_EXIT", code.to_string());
         }
+        #[cfg(target_os = "linux")]
+        command.env("UULI_DIAGNOSTIC_VERSION", &self.version);
+        #[cfg(not(target_os = "linux"))]
         command.env(
             "UULI_DIAGNOSTIC_VERSION",
             serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json")).unwrap()
@@ -251,6 +257,10 @@ impl Server {
                     .as_str()
                     .unwrap(),
             );
+        }
+        #[cfg(target_os = "linux")]
+        if crate::renderer::no_audio_output() {
+            command.env("UULI_NO_AUDIO_OUTPUT", "1");
         }
         let entry = if self.dev {
             command.env("UULI_NO_WATCH", "1").env(
@@ -378,6 +388,22 @@ pub(crate) fn clean_env(command: &mut Command) {
 
 #[cfg(unix)]
 fn passes(name: &str) -> bool {
+    // Desktop portals, the keyring and graphical tools use this user's session.
+    #[cfg(target_os = "linux")]
+    if matches!(
+        name,
+        "DISPLAY"
+            | "WAYLAND_DISPLAY"
+            | "XAUTHORITY"
+            | "DBUS_SESSION_BUS_ADDRESS"
+            | "XDG_DATA_DIRS"
+            | "XDG_RUNTIME_DIR"
+            | "XDG_CURRENT_DESKTOP"
+            | "XDG_SESSION_TYPE"
+            | "XDG_SESSION_ID"
+    ) {
+        return true;
+    }
     PASSED.contains(&name) || name.starts_with("LC_")
 }
 
@@ -872,6 +898,15 @@ mod tests {
     #[test]
     fn node_keeps_names_and_folders_never_what_loads_code() {
         use super::passes;
+        #[cfg(target_os = "linux")]
+        for name in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        ] {
+            assert!(passes(name), "{name}");
+        }
         for name in [
             "HOME",
             "USER",
@@ -890,6 +925,9 @@ mod tests {
             "NODE_EXTRA_CA_CERTS",
             "DYLD_INSERT_LIBRARIES",
             "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "GTK_MODULES",
+            "PYTHONPATH",
             "PATH",
             "UULI_SCAN_HELPER",
             "CLAUDE_CONFIG_DIR",

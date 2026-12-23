@@ -1,3 +1,4 @@
+import { memory } from '@uuli/memory';
 import { error, json } from '@sveltejs/kit';
 import { sayWrong, undoWrong, type WrongUndo } from '#lib/server/corrections.ts';
 import type { CareStatus, CareWas } from '#lib/server/cares/store.ts';
@@ -16,10 +17,24 @@ import {
  */
 async function summaryNow(): Promise<PersonModelView> {
   const gate = await openGate('mcp:who_am_i');
+  const limited = (met: boolean, text: string): PersonModelView => ({
+    countsOnly: true,
+    met,
+    parts: [],
+    left: [text],
+    held: false
+  });
+  if (!gate.fullText) {
+    // Ask the gate for counts without assembling a private summary.
+    const met = !!(await (await memory()).latestReveal());
+    return limited(met, (await gate.sealValue({})).text);
+  }
   const now = new Date();
   const model = await readPersonModel(gate, now);
   if (!model) return { met: false, parts: [], left: [], held: false };
   const sealed = await gate.sealValue(answerOf(model, now));
+  // Permission may have changed while the summary was being built.
+  if (sealed.countsOnly) return limited(true, sealed.text);
   return { met: true, ...sentParts(model, sealed.text), held: gate.withheld().length > 0 };
 }
 

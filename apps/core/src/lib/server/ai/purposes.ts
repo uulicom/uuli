@@ -34,7 +34,7 @@ export const AI_PURPOSES = {
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
-  models: { label: `Downloading a model to run on this ${here.computer}`, tools: false },
+  models: { label: 'Downloading a model to run locally', tools: false },
   'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
   'service-request': { label: 'Reading a service with your approved credential', tools: false },

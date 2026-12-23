@@ -1,7 +1,16 @@
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { AutomaticSpeechRecognitionPipeline, Tensor } from '@huggingface/transformers';
 import { withUuliHint } from '../src/whisper.ts';
+
+test('Transformers and the speech worker load the same native ONNX runtime', () => {
+  // On Linux both libraries have the same soname. A second version binds to the first
+  // and fails when the worker needs a symbol version it does not provide.
+  const worker = createRequire(import.meta.url);
+  const transformers = createRequire(import.meta.resolve('@huggingface/transformers'));
+  assert.equal(worker.resolve('onnxruntime-node'), transformers.resolve('onnxruntime-node'));
+});
 
 test('the spelling hint is removed from each chunk without changing the ordinary decoder', async () => {
   const prefix = [100, 200, 300];

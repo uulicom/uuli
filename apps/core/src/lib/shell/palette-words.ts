@@ -47,8 +47,17 @@ export function asksAQuestion(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
   if (t.endsWith('?')) return true;
+  // A filename can start with "draft" or contain several words.
+  if (/\.\p{L}[\p{L}\d]{0,11}$/u.test(t) || /^(?:~?\/|\.\.?\/)/.test(t)) return false;
   const words = t.toLowerCase().split(/\s+/);
   return QUESTION_WORDS.has(words[0]) || words.length >= 4;
+}
+
+/** A name with no local hit has no default action, even while the search is running. */
+export function paletteDefault(text: string, rows: readonly { id: string }[]): number {
+  if (!rows.length) return -1;
+  if (rows.at(-1)?.id === 'ask' && asksAQuestion(text)) return rows.length - 1;
+  return rows[0].id === 'ask' ? -1 : 0;
 }
 
 /** A short date in the one date style: "3 Dec" this year, "3 Dec 2025" another. */

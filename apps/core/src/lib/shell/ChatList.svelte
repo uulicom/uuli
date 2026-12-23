@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { watch } from './watch.svelte.ts';
+  import { chatSetupAction } from '#lib/no-ai.ts';
+  const setup = $derived(chatSetupAction(watch.view?.chatSetup));
+  const jumpLabel = $derived(setup ? 'Find or jump to…' : 'Ask or jump to…');
   import {
     arrange,
     layoutOf,
@@ -15,7 +19,12 @@
   } from '#lib/chats/chat-move.ts';
   import RunStack from './RunStack.svelte';
   import BuildLabel from './BuildLabel.svelte';
-  import { folderItemCount, runBadge, type SidebarRun } from '#lib/chats/sidebar-runs.ts';
+  import {
+    folderItemCount,
+    isListedSummary,
+    runBadge,
+    type SidebarRun
+  } from '#lib/chats/sidebar-runs.ts';
   import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
@@ -305,7 +314,12 @@
       if (
         status &&
         !runForChat(chat.id) &&
-        !(status.group === 'Finished' && runs.some((r) => r.finished === undefined))
+        !(
+          status.group === 'Finished' &&
+          (runs.some((r) => r.finished === undefined) ||
+            (status.label === 'Completed' &&
+              isListedSummary(runs, chats.lines[chat.id]?.at(-1)?.trail?.runs)))
+        )
       )
         result.get(status.group)?.push({ chat });
     }
@@ -668,6 +682,7 @@
   let starting = $state(false);
   async function newChatHere(folder?: string, agent?: { id: string; choice: ChatChoice }) {
     if (starting) return;
+    if (setup) return goto(setup.href);
     starting = true;
     try {
       if (
@@ -796,7 +811,9 @@
     if (!m) return [];
     if (m.kind === 'sort')
       return [
-        { label: 'New chat in…', icon: 'plus', run: () => (palette.newChat = true) },
+        setup
+          ? { label: setup.label, icon: 'settings', run: () => newChatHere() }
+          : { label: 'New chat in…', icon: 'plus', run: () => (palette.newChat = true) },
         { label: 'New folder', icon: 'folder-plus', run: () => newFolder() },
         {
           label: selecting ? 'Clear selection' : 'Select chats',
@@ -829,7 +846,11 @@
       if (!f) return [];
       return [
         ...steps({ kind: 'folders', id: f.id, parent: f.parent_id }),
-        { label: 'New chat in ' + f.name, icon: 'plus', run: () => newChatHere(f.id) },
+        {
+          label: setup?.label ?? 'New chat in ' + f.name,
+          icon: setup ? 'settings' : 'plus',
+          run: () => newChatHere(f.id)
+        },
         { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
@@ -1262,8 +1283,8 @@
     <button
       type="button"
       class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover"
-      title={'Ask or jump to… · ' + keys.label('K')}
-      aria-label="Ask or jump to…"
+      title={jumpLabel + ' · ' + keys.label('K')}
+      aria-label={jumpLabel}
       aria-keyshortcuts={keys.aria('K')}
       aria-haspopup="dialog"
       onclick={() => (palette.open = true)}
@@ -1652,7 +1673,8 @@
                 disabled={starting}
                 onclick={() => newChatHere(f.id)}
               >
-                <Icon name="plus" size={15} />New chat here
+                <Icon name={setup ? 'settings' : 'plus'} size={15} />{setup?.label ??
+                  'New chat here'}
               </button>
             </div>
           {/if}
@@ -1738,7 +1760,9 @@
       {#if q && !shown.length && !archivedShown.length}
         <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
       {:else if !chats.list.length && !folders.list.length && !naming}
-        <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
+        <li class="text-content-muted text-small px-2.5 py-1">
+          {setup ? 'No chats yet.' : 'Nothing yet. Ask Uuli anything.'}
+        </li>
       {/if}
       {#if !filter && (q ? archivedShown.length : archived.length)}
         <li class="mt-1">

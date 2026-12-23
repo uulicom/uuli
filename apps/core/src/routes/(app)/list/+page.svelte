@@ -117,7 +117,7 @@
     const r = readyFor(k.id);
     return r?.status === 'ready' && (r.shape !== 'reply' || !answered(k)) ? r : null;
   };
-  const canHelp = (k: KeeperView) => !!suggestion(k) || !!draft(k) || !!ready.working[k.id];
+  const canHelp = (k: KeeperView) => !!hint(k);
   const total = $derived(
     rows.mine.length + rows.waiting.length + rows.dates.filter((r) => r.home === 'dates').length
   );
@@ -237,7 +237,7 @@
   });
   afterNavigate(() => {
     const hash = location.hash.slice(1);
-    if (hash.startsWith('item=')) wanted = decodeURIComponent(hash.slice(5));
+    if (hash.startsWith('item=')) wanted = new URLSearchParams(hash).get('item') ?? '';
     else if (legacy[hash]) {
       switchTab(legacy[hash]);
       if (hash === 'dates') filter = 'Scheduled';
@@ -336,7 +336,13 @@
   function hint(k: KeeperView) {
     if (ready.working[k.id]) return 'Working…';
     const r = draft(k);
-    return r ? (missingLink(r.text) ? 'Needs a link' : 'Draft ready') : suggestion(k);
+    return r
+      ? missingLink(r.text)
+        ? 'Needs a link'
+        : 'Draft ready'
+      : watch.view?.chatSetup
+        ? null
+        : suggestion(k);
   }
   function resize(e: PointerEvent) {
     const bounds = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
@@ -426,7 +432,7 @@
           {/if}
         </button>
       {/each}
-      {#if tab !== 'history'}
+      {#if tab !== 'history' && (!watch.view?.chatSetup || help || ready.list.length)}
         <button
           type="button"
           class="text-status-busy hover:bg-surface-card-hover ms-auto flex h-8 items-center gap-1.5 rounded-8 px-2 font-medium aria-pressed:bg-surface-inset"
@@ -648,11 +654,11 @@
                   item={k}
                   newDate={{ due: day }}
                   onpick={(iso) => changeWhen(k, iso)}
-                  triggerClass="text-caption hover:bg-surface-inset rounded-6 p-1 max-w-28 {tone}"
+                  triggerClass="text-caption hover:bg-surface-inset rounded-6 p-1 max-w-32 text-balance {tone}"
                 >
                   {line}
                 </DuePicker>
-              {:else}<span class="text-caption max-w-28 {tone}">
+              {:else}<span class="text-caption max-w-32 text-balance {tone}">
                   {row.home === 'waiting' && day === checkIn(k) ? 'Check in ' : ''}{line}
                 </span>{/if}
             {/if}

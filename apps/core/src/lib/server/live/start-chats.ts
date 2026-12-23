@@ -17,11 +17,10 @@ import { createChat, type Chat } from '../chats.ts';
 import { record } from '../diagnostics.ts';
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
-import { boxMissing } from './box.ts';
 import { said, type LiveRead } from './lines.ts';
 import { sessionOf } from './session.ts';
 import type { LiveTurn } from './turn.ts';
-import { preferredBase } from './worktree.ts';
+import { preferredBase, worktreeMissing } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
 // Resolve the destination here. The model can supply only text, never a profile, path or grant.
@@ -59,7 +58,7 @@ async function destination(parent: string, turn: LiveTurn) {
   const project = path ? addable(path, access) : undefined;
   if (project && !project.ok) return;
   const base =
-    project?.kind === 'code' && access.liveWrites && access.liveReads && !boxMissing()
+    project?.kind === 'code' && access.liveWrites && access.liveReads && !worktreeMissing()
       ? await preferredBase(project.path, access)
       : undefined;
   const connectors = session?.connectors ?? (await mem.getSetting<boolean>(connectorKey(parent)));

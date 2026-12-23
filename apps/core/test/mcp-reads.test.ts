@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { machine } from '@uuli/platform';
 import { after, before, describe, test } from 'node:test';
 import { emptyMemory, namesOff, useThrowawayHome } from './home.ts';
 import { call, mcpRequest } from './mcp-call.ts';
@@ -326,7 +327,7 @@ test('their words: a new tag each time, tag-like text gone, links and long runs 
     scrubWords(
       'see https://evil.example/x and pay.com/now, code 123 456 789, call +1 555-010-9999'
     ),
-    'see [link kept on this Mac] and [link kept on this Mac] code [number kept on this Mac], call [number kept on this Mac]'
+    `see [link kept on this ${machine}] and [link kept on this ${machine}] code [number kept on this ${machine}], call [number kept on this ${machine}]`
   );
   // An amount stays: only codes and runs of 8 or more digits are masked.
   assert.equal(scrubWords('a deposit of 350 000'), 'a deposit of 350 000');
@@ -387,7 +388,7 @@ test('with the list let through, my_list fences their words in a tag new every a
   const sam = deck.what.slice('An ask from '.length);
   assert.equal(
     deck.their_words,
-    `${sam}: <${tag}>Send ${sam} the Q4 deck\ncan you send me the Q4 deck by friday? [link kept on this Mac]</${tag}>`,
+    `${sam}: <${tag}>Send ${sam} the Q4 deck\ncan you send me the Q4 deck by friday? [link kept on this ${machine}]</${tag}>`,
     'the title and the message, scrubbed, inside the block, labelled with who wrote them'
   );
   const attack = list.waiting_on_you.find((e) => e.id === 'f2');

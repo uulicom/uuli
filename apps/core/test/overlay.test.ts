@@ -1,6 +1,7 @@
 // "Put it in": the draft goes only into the app the panel was opened over, never into a terminal,
 // and never ends in a line break. Every process is the stand-in's, so no test touches the real
 // clipboard or starts osascript.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { calendarFromNodes } from './claims-seed.ts';
 import { after, test } from 'node:test';

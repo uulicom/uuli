@@ -30,11 +30,11 @@ pub fn port() -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
-/// Whether a shell on `port` keeps to one Uuli (Windows only; macOS keeps one copy of an app
+/// Whether a shell on `port` keeps to one Uuli (Windows and Linux; macOS keeps one copy of an app
 /// opened from the Finder itself). True on the default port, where every person's Uuli runs. A
 /// developer who sets another `UULI_PORT` runs a second Uuli beside the first on purpose, and
 /// the port check in `start` (src/main.rs) still stops a third on that port.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn one_instance(port: u16) -> bool {
     port == DEFAULT_PORT
 }
@@ -309,7 +309,7 @@ fn ignores_profile_noise() {
     assert!(marked_path("welcome").is_none());
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
 

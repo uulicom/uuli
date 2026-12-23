@@ -86,7 +86,7 @@ const PROMPTS: Record<string, string[]> = {
   'ai/call.ts': ['may not read this Mac'],
   'ai/ollama.ts': ['Start Ollama on this Mac', 'Start Ollama on this Mac'],
   'ai/page.ts': ['That address is on this Mac', 'resolves to this Mac'],
-  'ai/purposes.ts': ['a model to run on this Mac', 'Your chat read this Mac'],
+  'ai/purposes.ts': ['Your chat read this Mac'],
   'cares/infer.ts': ['weekend days you used the Mac'],
   'gate/index.ts': ['omitted context stayed on their Mac'],
   'life/suggest.ts': ["On the user's Mac", 'facts the Mac records'],
@@ -113,7 +113,8 @@ const PROMPTS: Record<string, string[]> = {
     'Approved on this Mac',
     'Proposal sent to the file card on this Mac',
     'Proposal sent to the file card on this Mac',
-    'Offered just now, on this Mac'
+    'Offered just now, on this Mac',
+    'Committed just now, on this Mac'
   ],
   'recall/past.ts': ["from the Mac's own history"],
   'recall/prompt.ts': ['Read just now, on this Mac'],
@@ -154,7 +155,7 @@ function sentences(source: string, words: Words): string[] {
 function rendered(words: Words): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const name of readdirSync(SERVER, { recursive: true, encoding: 'utf8' })) {
-    if (!name.endsWith('.ts') || name === 'words.ts') continue;
+    if (!name.endsWith('.ts')) continue;
     const found = sentences(readFileSync(join(SERVER, name), 'utf8'), words);
     if (found.length) out[name.split(sep).join('/')] = found;
   }
@@ -182,6 +183,19 @@ function expected(side: 'mac' | 'pc') {
 test('on the Mac every server sentence and prompt uses its expected Mac words', () => {
   assert.ok(Object.keys(mac).length > 0, 'found no here.<word> at all: the reader is broken');
   assert.deepEqual(mac, expected('mac'));
+});
+
+test('on Linux server messages use computer and the file manager', () => {
+  const linux = rendered(wordsFor('computer'));
+  const neutral = Object.fromEntries(
+    Object.entries(expected('mac')).map(([file, lines]) => [
+      file,
+      lines.map((line) =>
+        line.replace(/\bMac\b/g, 'computer').replace(/\bFinder\b/g, 'your file manager')
+      )
+    ])
+  );
+  assert.deepEqual(linux, neutral);
 });
 
 test('on a PC the same sentences say computer, Recycle Bin and File Explorer, never Mac', () => {

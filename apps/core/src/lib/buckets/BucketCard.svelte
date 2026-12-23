@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { tick, type Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
@@ -140,7 +141,7 @@
         : f === 'address' && b.uses.address
           ? `${b.uses.address.label}, from your card.`
           : shown(f)
-            ? 'Uuli found this on your computer.'
+            ? `Uuli found this on your ${platform.words.computer}.`
             : '';
 
   let root = $state<HTMLElement | null>(null);

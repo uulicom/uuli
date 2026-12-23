@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { tick, type Snippet } from 'svelte';
   import { Portal, Tooltip } from 'bits-ui';
   import type { unfinished } from '#lib/unfinished.svelte.ts';

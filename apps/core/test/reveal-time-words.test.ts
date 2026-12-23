@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import type { AgentChoice, RawItem, Topic, UuliEvent } from '@uuli/contract';
+import { wordsFor } from '#lib/platform.ts';
+import { readHeroes } from '#lib/reveal/sources.ts';
 import { todayLine } from '#lib/server/today.ts';
 
 // A throwaway memory and login home, set before any module that reads them loads.
@@ -232,6 +234,9 @@ for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
       process.execPath,
       [
         '--input-type=module',
+        '--experimental-test-module-mocks',
+        '--import',
+        import.meta.resolve('../../../packages/platform/test/mac-fixtures.ts'),
         '--eval',
         PEOPLE_IN_ZONE,
         PEOPLE,
@@ -518,6 +523,107 @@ test('the local reveal counts agent sessions once, as each agent total, never ag
     o.evidence.map((e) => e.detail)
   );
   assert.ok(details.includes('5 agent sessions in 30 days'), String(details));
+});
+
+test('a private Linux reveal can say something useful without launch history or an AI', () => {
+  const row = (
+    source: RawItem['source'],
+    kind: string,
+    key: string,
+    facts: RawItem['facts']
+  ): RawItem => ({
+    source,
+    kind,
+    key,
+    label: 'private-label',
+    text: 'private-text',
+    weight: 43,
+    facts
+  });
+  const items = [
+    row('files', 'file-type', 'md', { type: 'document', count: 5 }),
+    row('files', 'file-type', 'pdf', { type: 'document', count: 7 }),
+    row('files', 'file-type', 'ods', { type: 'spreadsheet', count: 1 }),
+    row('files', 'file-type', 'pem', { type: 'key', count: 500 }),
+    row('browser', 'domain', 'private-site.example', { minutes30d: 3 }),
+    row('browser', 'domain', 'old.example', { minutes30d: 0 }),
+    row('apps', 'app', 'private-app', { installed: true, uses: null }),
+    row('apps', 'app', 'private-app', { installed: true, uses: null }),
+    row('apps', 'app-recents', 'vscode', { list: 'recent-project', count: 2 }),
+    row('apps', 'app-recents', 'private-editor', { list: 'recent-project', count: 21 }),
+    row('apps', 'recent-project', 'private-path', {}),
+    row('apps', 'app-recents', 'slack', { list: 'workspace', count: 4 }),
+    row('screenshots', 'screenshots', 'screenshots', { total: 24, last30d: 3 })
+  ];
+  const result = localReveal(findings({ items }), wordsFor('computer'));
+  assert.deepEqual(
+    result.observations.map((o) => o.claim),
+    [
+      'I found 12 documents and 1 spreadsheet in the folders you chose.',
+      'VS Code lists 2 recent projects.',
+      'I can see visits to at least 1 site in the past 30 days.',
+      'I found 3 screenshots from the past 30 days.',
+      'I found 1 app installed on this computer.'
+    ]
+  );
+  assert.deepEqual(result.headlineRestsOn, [['o1'], ['o2']]);
+  const files = result.observations[0];
+  assert.deepEqual(files.evidence, [{ source: 'files', detail: '12 documents and 1 spreadsheet' }]);
+  assert.deepEqual(
+    readHeroes(files.highlights).map((h) => [h.figure, h.label]),
+    [
+      ['12', 'documents'],
+      ['1', 'spreadsheet']
+    ]
+  );
+  assert.equal(result.script?.filter((b) => b.kind === 'observation').length, 5);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /private-|\.example|500|Mac|Spotlight|uses|every day/
+  );
+  assert.equal(localReveal(findings({ items }), wordsFor('Mac')).observations.length, 0);
+});
+
+test('on Linux no launch counts, guesses from old visits or claims of daily use', () => {
+  const items: RawItem[] = [
+    {
+      source: 'apps',
+      kind: 'app',
+      key: 'app',
+      label: 'Editor',
+      text: '',
+      weight: 2,
+      facts: { uses: 2 }
+    },
+    {
+      source: 'browser',
+      kind: 'domain',
+      key: 'site',
+      label: 'old.example',
+      text: '',
+      weight: 10,
+      facts: { minutes30d: 0 }
+    }
+  ];
+  const linux = wordsFor('computer');
+  const empty = localReveal(findings({ items }), linux);
+  assert.equal(empty.observations.length, 0);
+  assert.match(empty.script?.[0]?.text ?? '', /too little/);
+  items.push({
+    source: 'agents',
+    kind: 'agent',
+    key: 'agent',
+    label: 'Agent',
+    text: '',
+    weight: 1,
+    facts: { sessions30d: 1 }
+  });
+  const one = localReveal(findings({ items }), linux);
+  assert.deepEqual(
+    one.observations.map((o) => o.evidence[0].detail),
+    ['1 agent session in 30 days']
+  );
+  assert.doesNotMatch(JSON.stringify(one), /every day|Spotlight/);
 });
 
 /** A scanned item as the scan logs it. */

@@ -18,6 +18,7 @@ import {
 import { memory, type Memory } from '@uuli/memory';
 import { available } from '@uuli/platform';
 import { withDiskNow } from '../full-disk.ts';
+import { os } from '@uuli/platform';
 import { NO_HOME, readHome } from '../homes.ts';
 import { currentFront } from '../sources/front.ts';
 import { collecting, watchState } from '../watch/state.ts';
@@ -48,7 +49,7 @@ const asItem = (app: string): RawItem => ({
  * Whether Screen Time is there to copy: on; off (no or empty AppUsage stream); no access (switch
  * off or read refused); or unreadable (any other failure, never put down to Full Disk Access).
  */
-export type ScreenTime = 'on' | 'off' | 'no-access' | 'unreadable' | 'unsupported';
+export type ScreenTime = 'on' | 'off' | 'no-access' | 'unreadable' | 'unsupported' | 'unavailable';
 
 /** What each failed read of the record means: only a refused one is Full Disk Access. */
 const NOT_READ = {
@@ -114,6 +115,7 @@ export function clipToUse(span: AppSpan, use: ActiveUse | null): AppSpan[] {
 
 /** Screen Time's record of use, read at most once a minute, only with Full Disk Access on. */
 async function activeUse(now: Date): Promise<ActiveUse | null> {
+  if (os === 'linux') return null;
   const state = (g.uuliAppHistory ??= { at: 0, namesAt: 0 });
   if (state.use && now.getTime() - state.use.at < USE_EVERY_MS) return state.use.value;
   const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -185,12 +187,17 @@ export async function importAppHistory(
   now = new Date(),
   opts: { force?: boolean; read?: typeof readBiomeUsage } = {}
 ): Promise<ScreenTime> {
-  if (!available('screen-time') && !opts.read) return 'unsupported';
+  if (!available('screen-time') && !opts.read && os !== 'linux') return 'unsupported';
   const state = (g.uuliAppHistory ??= { at: 0, namesAt: 0 });
   if (!opts.force && state.screenTime && now.getTime() - state.at < IMPORT_EVERY_MS)
     return state.screenTime;
   state.at = now.getTime();
-  state.screenTime = await copyScreenTime(now, opts.read ?? readBiomeUsage);
+  // Never look for a Mac history database or request Full Disk Access on Linux,
+  // even in a restored profile. Explicit fixture readers exercise the import in tests.
+  state.screenTime =
+    os === 'linux' && !opts.read
+      ? 'unavailable'
+      : await copyScreenTime(now, opts.read ?? readBiomeUsage);
   return state.screenTime;
 }
 

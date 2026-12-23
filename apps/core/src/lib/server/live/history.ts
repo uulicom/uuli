@@ -14,6 +14,8 @@
 // is its own row in What left this Mac. Decision: docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md.
 import { here } from '../words.ts';
 import { sourceSettings } from '#lib/capabilities.ts';
+import { os } from '@uuli/platform';
+import { historyOn } from './turn.ts';
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -21,6 +23,8 @@ import { dateWords, dayOf, DAY_MS, type AccessChoice } from '@uuli/contract';
 import {
   BROWSERS,
   chromiumProfiles,
+  chromiumRoots,
+  firefoxHistories,
   countedSql,
   decideText,
   historyRow,
@@ -57,7 +61,7 @@ export const SAFARI_REFUSED =
 /** One browser Uuli reads, as the scan knows it. */
 type BrowserDef = (typeof BROWSERS)[number];
 
-/** One history file: where, which browser, and the scan's own entry for it (none for Firefox). */
+/** One history file: where, which browser, and the scan's own entry for it (none for Mac Firefox). */
 interface HistoryFile {
   path: string;
   browser: string;
@@ -103,19 +107,19 @@ async function readFile(
 ): Promise<{ visits: Visit[]; refused: boolean; denied?: boolean }> {
   const r = await withCopy(path, async (copy) => {
     const s = (d: Date) => Math.floor(d.getTime() / 1000);
-    if (!def) {
-      // visit_date is microseconds since 1970; types 5 and 6 are redirects.
+    if (!def || def.firefox) {
+      // Linux shares the scan's local-visit and redirect filters. The older
+      // Mac reader looks only at visit_type and does not rely on other columns.
       const where = [
         `v.visit_date >= ${s(from) * 1_000_000}`,
         `v.visit_date < ${s(to) * 1_000_000}`,
-        `p.url like 'http%'`,
-        `v.visit_type not in (5, 6)`,
-        ...wordsSql(words, "coalesce(p.title, '')", 'p.url')
+        def ? await countedSql(copy, def) : `u.url like 'http%' and v.visit_type not in (5, 6)`,
+        ...wordsSql(words, "coalesce(u.title, '')", 'u.url')
       ].join(' and ');
       return queryJson(
         copy,
-        `select p.url as url, coalesce(p.title, '') as title, (v.visit_date / 1000000) as t
-         from moz_historyvisits v join moz_places p on p.id = v.place_id
+        `select u.url as url, coalesce(u.title, '') as title, (v.visit_date / 1000000) as t
+         from moz_historyvisits v join moz_places u on u.id = v.place_id
          where ${where} order by v.visit_date desc limit ${PER_FILE}`
       );
     }
@@ -171,12 +175,16 @@ async function historyFiles(home: string): Promise<HistoryFile[]> {
   const out: HistoryFile[] = [];
   for (const b of BROWSERS) {
     if (b.chromium) {
-      for (const profile of await chromiumProfiles(join(home, b.chromium)).catch(() => []))
-        out.push({ path: join(profile, 'History'), browser: b.label, def: b });
+      for (const root of await chromiumRoots(home, b.chromium))
+        for (const profile of await chromiumProfiles(root).catch(() => []))
+          out.push({ path: join(profile, 'History'), browser: b.label, def: b });
+    } else if (b.firefox) {
+      for (const path of await firefoxHistories(home, b.firefox))
+        out.push({ path, browser: b.label, def: b });
     } else if (b.safari) out.push({ path: join(home, b.safari), browser: b.label, def: b });
   }
   const ff = join(home, FIREFOX_PROFILES);
-  if (existsSync(ff))
+  if (os === 'darwin' && existsSync(ff))
     for (const p of await readdir(ff).catch(() => []))
       out.push({ path: join(ff, p, 'places.sqlite'), browser: 'Firefox', def: null });
   return out;
@@ -214,10 +222,12 @@ export async function searchHistory(
 ): Promise<LiveRead> {
   const home = readHome();
   if (!home) return said('Uuli reads no home folder here, so it has no browser history to read.');
-  if (access?.sources?.browser === false)
-    return said(
-      `Browser history is off. Change the browser and searches choices in ${sourceSettings}.`
-    );
+  const off = () =>
+    said(`Browser history is off. Change the browser and searches choices in ${sourceSettings}.`);
+  if (!historyOn(access)) return off();
+  const stillOn = async () =>
+    os !== 'linux' || historyOn(await (await memory()).getSetting<AccessChoice>('access'));
+  if (!(await stillOn())) return off();
   const words = wordsIn(q.words);
   const from = dateOf(q.from);
   const to = endOf(q.to ?? q.from) ?? now;
@@ -236,6 +246,7 @@ export async function searchHistory(
   const end = to < now ? to : now;
   if (end <= start) return said('The requested range begins in the future.');
   const read = await Promise.all(files.map((f) => readFile(f, start, end, words)));
+  if (!(await stillOn())) return off();
   const refused = [...new Set(files.filter((_, i) => read[i].refused).map((f) => f.browser))];
 
   // Dropped first: what a never-store rule names, and a page or site the user asked Uuli to forget.

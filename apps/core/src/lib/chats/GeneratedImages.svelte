@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import Button from '../ui/Button.svelte';
@@ -22,7 +23,7 @@
     class="flex min-h-32 items-center justify-center gap-2 p-4 text-small text-content-muted"
     role="status"
   >
-    <Icon name="image" size={18} />This image is no longer on this computer.
+    <Icon name="image" size={18} />This image is no longer on this {platform.words.computer}.
   </p>
 {/snippet}
 
