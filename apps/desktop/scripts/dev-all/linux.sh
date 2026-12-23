@@ -142,7 +142,12 @@ case "$action" in
     native_tools
     echo "Linux arm64, Node $(node -v), $(rustc -V), WebKit headers $(pkg-config --modversion webkit2gtk-4.1)"
     ;;
-  prepare) prepare ;;
+  prepare)
+    # A transport retry must wait for the original compiler or install.
+    exec 9>"$root/prepare.lock"
+    flock -w 900 9
+    prepare
+    ;;
   launch)
     cd "$bin"
     [[ $(pwd -P) == "$bin" && -f $root/src/apps/desktop/scripts/dev-server.mjs ]] ||

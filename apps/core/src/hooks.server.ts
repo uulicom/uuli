@@ -235,6 +235,8 @@ export const handle: Handle = async ({ event, resolve }) => {
         const probe = JSON.parse(readFileSync(join(root, 'probe.json'), 'utf8'));
         if (
           resolve(process.cwd(), '../..') !== probe.source ||
+          !/^[a-f0-9]{8}-[a-f0-9]{10}$/.test(probe.id) ||
+          !probe.label?.endsWith(' · ' + probe.id.slice(-10)) ||
           !/^[a-f0-9]{16}$/.test(probe.nonce) ||
           !/^(Mac|Windows|Ubuntu|Fedora) · [a-f0-9]{10}$/.test(probe.label)
         )
@@ -258,6 +260,7 @@ export const handle: Handle = async ({ event, resolve }) => {
           {
             nonce: probe.nonce,
             label: probe.label,
+            id: probe.id,
             sidebar: Math.abs(Date.now() - probe.sidebar) < 90000
           },
           { headers: { 'cache-control': 'no-store' } }

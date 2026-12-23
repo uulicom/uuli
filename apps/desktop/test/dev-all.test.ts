@@ -5,6 +5,7 @@ import { mkdirSync, realpathSync, mkdtempSync, writeFileSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, classify, digest, operate } from '../scripts/dev-all/state.mjs';
+import { repeatable } from '../scripts/dev-all/guest.mjs';
 import { eligible, restore, sources } from '../scripts/dev-all/snapshot.mjs';
 
 test('only workspace source and build manifests can be included', () => {
@@ -116,4 +117,27 @@ test('a new feature commit keeps Linux changes and rejects overlapping edits', (
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('retry transport errors once and leave acknowledged jobs alone', async () => {
+  let attempts = 0;
+  const lost = async () => {
+    attempts++;
+    throw Error('PrlJob_GetResult: Invalid argument');
+  };
+  await assert.rejects(repeatable(lost), /PrlJob/);
+  assert.equal(attempts, 2);
+  await assert.rejects(
+    repeatable(lost, () => false),
+    /PrlJob/
+  );
+  assert.equal(attempts, 3);
+  await assert.rejects(
+    repeatable(async () => {
+      attempts++;
+      throw Error('Build failed');
+    }),
+    /Build failed/
+  );
+  assert.equal(attempts, 4);
 });

@@ -32,6 +32,19 @@ export function run(file, args, input, options = {}) {
   });
 }
 
+// A lost Parallels response can mean the command already ran. Only replay
+// repeatable work, never activation or a desktop launch.
+export async function repeatable(operation, canRetry = () => true) {
+  try {
+    return await operation();
+  } catch (e) {
+    if (!/PrlJob_Get(Result|RetCode)/.test(e.message)) throw e;
+    await sleep(500);
+    if (!canRetry()) throw e;
+    return operation();
+  }
+}
+
 // Parallels opens a fresh console for each powershell.exe. Use the GUI script
 // host once. Only this job's source and receipt pass through the mapped folder.
 async function windows(vm, record, focus, sidebar) {
@@ -51,15 +64,10 @@ async function windows(vm, record, focus, sidebar) {
     const script = String.raw`\\Mac\Home\Documents\UuliDevTransfer` + '\\' + name + '\\windows.vbs';
     const receipt = join(dir, 'result.json');
     let failure;
-    await run('prlctl', [
-      'exec',
-      vm,
-      '--current-user',
-      'wscript.exe',
-      '//B',
-      '//NoLogo',
-      script
-    ]).catch((e) => {
+    await repeatable(
+      () => run('prlctl', ['exec', vm, '--current-user', 'wscript.exe', '//B', '//NoLogo', script]),
+      () => !existsSync(join(dir, 'started.json')) && !existsSync(receipt)
+    ).catch((e) => {
       failure = e;
     });
     // A completed GUI process and its shared files can become visible in either order.
@@ -99,14 +107,6 @@ async function linux(vm, record, name, focus, sidebar, log) {
   if (!record.assets.linux)
     throw Error('Missing matching Linux source. Configure the reviewed Linux overlay.');
   const { sha } = record.assets.linux;
-  async function repeatable(operation) {
-    try {
-      return await operation();
-    } catch (e) {
-      if (!/PrlJob_Get(Result|RetCode)/.test(e.message)) throw e;
-      return operation();
-    }
-  }
   await repeatable(() =>
     sh(
       'd="$r/incoming/' +
@@ -142,7 +142,7 @@ async function linux(vm, record, name, focus, sidebar, log) {
   const [kind, reuse] = (await repeatable(() => state('plan'))).split(' ');
   if (!['hot', 'core', 'native'].includes(kind)) throw Error('Unexpected update type ' + kind);
   log(kind + ' update' + (reuse ? ' with cached dependencies' : ''));
-  if (kind !== 'hot') await helper('prepare', id, kind, !!reuse);
+  if (kind !== 'hot') await repeatable(() => helper('prepare', id, kind, !!reuse));
   const binary = await state('activate');
   if (binary !== 'hot') {
     if (!/^[a-f0-9]{8}-[a-f0-9]{10}$/.test(binary)) throw Error('Unexpected launcher ID ' + binary);
