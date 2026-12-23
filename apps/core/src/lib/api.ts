@@ -233,7 +233,8 @@ export const api = {
   /** "That's wrong" on an answer also answers `offer`: an open item its words say is done, or null. */
   correct: (c: AnswerCorrection) =>
     send<{ ok: boolean; offer?: MarkDone | null }>('/api/truth', 'POST', c),
-  mirror: () => get<{ mirror: MirrorView; hasAI: boolean }>('/api/mirror'),
+  mirror: () =>
+    get<{ mirror: MirrorView; limit?: import('./no-ai.ts').TextLimit | 'primary' }>('/api/mirror'),
   /** With `noteDay`, noting the day starts when the run is done: a separate choice at setup. */
   startRun: (choice: AccessChoice, opts: { noteDay?: boolean } = {}) =>
     send<{ id: string }>(`/api/run${opts.noteDay ? '?note=opt-in' : ''}`, 'POST', choice),
@@ -267,6 +268,11 @@ export const api = {
     ),
   connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string; interactive?: boolean }) =>
     send<ProviderProgress>('/api/connect', 'POST', agent),
+  checkChatProfile: (agent: {
+    cli: WelcomeAgent['cli'];
+    profileDir?: string;
+    interactive?: boolean;
+  }) => send<ProviderProgress>('/api/connect', 'POST', { ...agent, action: 'check-chat' }),
   reconnect: (id: string, chat?: string) =>
     send<ProviderProgress>('/api/connect', 'POST', { action: 'reconnect', id, chat }),
   installProvider: (cli: WelcomeAgent['cli']) =>

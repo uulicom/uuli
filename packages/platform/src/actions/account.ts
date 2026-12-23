@@ -14,6 +14,16 @@ export async function accountFullName(): Promise<string | Unavailable> {
   if (off) return off;
   if (isSandboxed()) return { unavailable: true, reason: 'Not read in a sandbox' };
   if (os === 'win32') return windows.accountFullName();
+  if (os === 'linux') {
+    // Ask only the local passwd database for this account, never a directory service.
+    const uid = process.getuid?.();
+    if (uid === undefined) return '';
+    const r = await runAction('/usr/bin/getent', ['-s', 'files', 'passwd', String(uid)], {
+      timeoutMs: 3000
+    });
+    const fields = r.stdout.split(':');
+    return r.ok && fields[2] === String(uid) ? (fields[4]?.split(',')[0].trim() ?? '') : '';
+  }
   const r = await runAction('/usr/bin/id', ['-F'], { timeoutMs: 3_000 });
   return r.ok ? r.stdout.trim() : '';
 }

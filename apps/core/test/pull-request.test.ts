@@ -319,7 +319,7 @@ test('a PR update cannot target a fork, default branch, base, invalid ref or a c
 });
 
 test('the disposable Git hook checks the exact remote ref before sending objects', async () => {
-  const { run } = await import('@uuli/platform');
+  const { spawnSync } = await import('node:child_process');
   const ref = 'refs/heads/fix/maps';
   const line = 'HEAD ' + merged + ' ' + ref + ' ' + sha + '\n';
   for (const input of [
@@ -330,12 +330,13 @@ test('the disposable Git hook checks the exact remote ref before sending objects
     line.replace(ref, 'refs/heads/main'),
     ''
   ]) {
-    const r = await run('/bin/sh', ['-c', checkUpdate], {
+    const r = spawnSync('/bin/sh', ['-c', checkUpdate], {
       env: { UULI_REVIEWED_HEAD: sha, UULI_REVIEWED_REF: ref },
       input: input || '\n',
-      timeoutMs: 2500
+      timeout: 2500
     });
-    assert.equal(r.ok, input === line, input);
+    assert.ifError(r.error);
+    assert.equal(r.status === 0, input === line, input);
   }
 });
 

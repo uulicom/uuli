@@ -1,3 +1,4 @@
+import { available } from '@uuli/platform';
 import { error, json } from '@sveltejs/kit';
 import { approveSend, editReady, setReady, undoSend } from '#lib/server/ready/index.ts';
 
@@ -17,6 +18,7 @@ export async function POST({ params, request }) {
   const text = typeof body.text === 'string' ? body.text : undefined;
   switch (body.action) {
     case 'send':
+      if (!available('send-message')) return json({ ok: false, why: 'copy-only' });
       return json(await approveSend(params.id, text, body.checked === true));
     case 'undo':
       return json({ ok: await undoSend(params.id) });

@@ -6,8 +6,35 @@ import { test } from 'node:test';
 import type { MemoryEdge, MemoryNode } from '@uuli/contract';
 import { concluded, seenOn, timesLine } from '#lib/memory/known.ts';
 import { oneEach } from '#lib/memory-map/repeats.ts';
+import { spaceHeadings } from '#lib/memory-map/renderer.ts';
 import { sourcesLine, whyLine } from '#lib/reveal/sources.ts';
 import { assemble } from '#lib/server/reveal/write.ts';
+
+test('Fit shares the available space across all seven headings after a short window resize', () => {
+  // Measured centres and approximate text widths in the 540 × 270 embedded map.
+  const regions = [
+    [215, 55, 75],
+    [271, 48, 51],
+    [320, 65, 79],
+    [187, 168, 130],
+    [228, 201, 44],
+    [279, 207, 82],
+    [346, 195, 58]
+  ];
+  const labels = regions.map(([x, y, width]) => ({ x, y, width }));
+  spaceHeadings(labels, 540);
+  assert.equal(labels.length, 7);
+  for (const [i, a] of labels.entries()) {
+    assert.ok(Math.abs(a.x - regions[i][0]) < 30);
+    assert.equal(a.y, regions[i][1]);
+    for (const b of labels.slice(i + 1)) {
+      if (Math.abs(a.y - b.y) < 16) assert.ok(Math.abs(a.x - b.x) >= (a.width + b.width) / 2 + 8);
+    }
+  }
+  const reversed = [...regions].reverse().map(([x, y, width]) => ({ x, y, width }));
+  spaceHeadings(reversed, 540);
+  assert.deepEqual(reversed.reverse(), labels);
+});
 
 const node = (id: string, over: Partial<MemoryNode> = {}): MemoryNode => ({
   id,

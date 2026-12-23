@@ -12,8 +12,9 @@ One table says, for every feature that depends on the system, the systems it wor
 
 Where things stand (the table is the truth):
 
-- Windows and Linux: the tools, git, agents, browser and files scanners; PDF, Word (not old `.doc`), RTF, OpenDocument, Markdown and text documents; opening a file or link; Uuli's own voice (`uuli-voice`).
-- Windows also: the apps, system and screenshots scanners from its own stores (`MAC_AND_WINDOWS`); the actions whose rows name it; the watcher's pages and files (`watch-pages`, `watch-files`); the panel's capture and paste (done by the desktop shell); `file-details` and `voice-study-documents` from its own records (`downloadMarks`, `indexedDetails`), which Linux lacks.
+- Windows and Linux have app, system, screenshot, tool, Git, agent, browser and file readers. Both support PDF, modern Word, RTF, OpenDocument, Markdown and text documents, file and link opening, Uuli's local voice, and day notes for supported visits and files.
+- Windows also supports the panel's capture and paste in the desktop shell and `file-details` and `voice-study-documents` through `downloadMarks` and `indexedDetails`.
+- Linux support and the manual test matrix are in [the preview notes](../../docs/linux-preview.md). The capability table says what the build supports. A locked keyring, unavailable desktop service or missing focus information can still prevent an operation.
 - On Windows the `messages` switch reads chat app alerts alone (`alerts`). `imessage`, `whatsapp` and `contacts` are Mac only. `agent-icon` on Windows is only a browser's saved site icon.
 - Uuli's own Postgres (`postgres-native`) is on Apple silicon Macs only: elsewhere memory stays in PGlite.
 - Everything else is Mac only.
@@ -58,9 +59,18 @@ Everything the core asks the system to do or tell it, one function each. Each ch
 | `accountFullName()`                                                        | `account-name`                           | `id -F`; in a sandbox nothing runs and it answers unavailable. Windows: the account's display name, see below                                                                               |
 | `sendMessage(handle, text)`                                                | `send-message`                           | `osascript` to Messages, only when Messages is running (`pgrep`), the handle and text as script arguments; answers `sent`, `not-running`, `bad-handle`, `denied` or `failed`                |
 
+**On Linux**
+
+- `src/actions/front-linux.ts` checks session state, then the top-level active window through AT-SPI on Wayland or `xprop` on X11. Window titles require a second request for the same app. Missing or ambiguous focus returns nothing.
+- `src/actions/files-linux.ts` uses the freedesktop home Trash. Moving and restoring require a same-filesystem rename with `RENAME_NOREPLACE`. Leave the file in place if that guarantee is unavailable.
+- `src/actions/git-linux.ts` constructs only the Git operations checked by `apps/core/src/lib/server/live/worktree.ts`. The system Git and Python launch under Landlock ABI 3 or later and libseccomp. Deny missing prerequisites. Never fall back to an unrestricted Git process. See `apps/core/test/linux-worktree.test.ts`.
+- `src/actions/media-linux.ts` selects a known distro font and renders single-page PDF previews through Poppler. Image operations use GdkPixbuf and validate size and format. The caller owns file access and the private scratch directory.
+- `src/actions/secrets-linux.ts` talks to the user's Secret Service through `secret-tool`. Secrets go through standard input. Never use a disk fallback.
+- Test in a private home with its own session bus. See `test/front-linux.test.ts`, `test/files-linux.test.ts` and `test/secrets-linux.test.ts`.
+
 **On Windows** (`src/actions/win32.ts` and one file per action):
 
-- `koffi` calls the Windows API directly. It is loaded only on Windows, with a dynamic `import('koffi')` inside `win32.ts`, the one file that imports it, so Mac and Linux never load it. Its native library is the optional package `@koromix/koffi-win32-x64` or `@koromix/koffi-win32-arm64`, so the install needs no build step.
+- `win32.ts` loads `koffi` dynamically for Windows API calls. Its native library ships as `@koromix/koffi-win32-x64` or `@koromix/koffi-win32-arm64`. Linux loads its own architecture package for the safe Trash rename.
 - Secrets: Credential Manager. The target is `<service>:<account>`, so two accounts never overwrite each other; the blob is UTF-8 and persists on this PC only (`CRED_PERSIST_LOCAL_MACHINE`, never roams). Any program running as the same Windows user can read it: Credential Manager has no per-app access, unlike the Mac Keychain, where each item lists the apps that may read it.
 - A strict Windows credential read treats only error 1168 as a missing item. Other failures stop a refresh. See `apps/core/src/lib/server/connections/windows-vault.ts` for multi-part account credentials.
 - Choosing a project uses a fixed PowerShell script that shows the Windows folder picker. Cancel returns no folder.

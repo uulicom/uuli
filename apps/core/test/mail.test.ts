@@ -2,6 +2,7 @@
 // read while "Mail" is off; on, each mail kept as a passage, guarded first, the user's sent mail as
 // their own words; a chat's search_mail answers fenced, with its ledger row first; turned off and on
 // again, the time it was off is never read. An invented person's Mail store only.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';

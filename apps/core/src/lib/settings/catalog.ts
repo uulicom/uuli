@@ -198,6 +198,13 @@ export const settings = [
   ),
   entry(
     'connect',
+    'profile-access',
+    'Profile access',
+    'Manage access for each AI profile.',
+    'read changes disconnect profile limits'
+  ),
+  entry(
+    'connect',
     'agent-concurrency',
     'Concurrent agents',
     'Choose how many agents can work at the same time across all folders.',
@@ -316,7 +323,7 @@ export const settings = [
   entry(
     'activity',
     'left',
-    'What left this Mac',
+    'What left this computer',
     'Review when and why Uuli sent information to AI.',
     'shared sent requests log'
   ),
@@ -540,8 +547,8 @@ export const settings = [
     'connect',
     'full-text',
     'Let my AI read the full text',
-    'Share passages with your connected AI apps.',
-    'fulltext',
+    'Choose whether your AI can read earlier messages, agent instructions and saved passages.',
+    'fulltext chat history context',
     'access'
   ),
   entry(
@@ -673,9 +680,60 @@ export const sectionFor = (id: string) =>
 
 type Setting = (typeof settings)[number];
 
-export function settingGroup(item: Setting) {
+// Use the words and controls that the Linux settings page actually shows.
+// Search, suggestions, the overview and Ctrl+K all read this catalog.
+const linuxLabels: Record<string, Partial<Pick<Setting, 'title' | 'about' | 'aliases'>>> = {
+  track: {
+    title: 'Note my day',
+    about:
+      'Check allowed sources for app time, site visits, Claude Code projects and file changes.',
+    aliases: 'noting breather pause resume realtime watcher keep list up to date'
+  },
+  'window-titles': {
+    about: 'Note active window titles when the app and desktop share them.'
+  },
+  'source-apps': {
+    title: 'Installed apps',
+    about:
+      'Read the list of installed apps. Day notes can include the app in front when available.',
+    aliases: 'usage app time foreground'
+  },
+  'source-agents': {
+    about:
+      'Count local Claude Code, Codex and Grok Build sessions. Your day shows Claude Code projects.',
+    aliases: 'claude code codex grok build ai sessions project activity'
+  },
+  'source-browser': {
+    about: 'Read visits from supported browsers and Chromium bookmarks during setup.',
+    aliases: 'history firefox chrome chromium edge brave bookmarks'
+  },
+  'source-screenshots': { about: 'Count files in your Screenshots folder.' },
+  'source-music': { about: 'Not available on Linux yet' },
+  messages: { title: 'Read chat messages', about: 'Not available on Linux yet' },
+  calendar: { about: 'Not available on Linux yet' },
+  mail: { about: 'Not available on Linux yet' },
+  permissions: {
+    title: 'Computer permissions',
+    about: 'Review source access, app activity and window titles.',
+    aliases: 'system linux folders'
+  },
+  speech: {
+    title: 'Voice and chat dictation',
+    about: 'Choose how Uuli reads aloud and learn how to dictate in chat.',
+    aliases: 'tts audio sound microphone voice input speech recognition transcription'
+  },
+  updates: {
+    about: 'Update Uuli with a newer package for your Linux distribution.',
+    aliases: 'install download upgrade version about rpm deb'
+  }
+};
+const linuxSettings = settings.map((item) => ({ ...item, ...linuxLabels[item.id] }));
+export const settingsFor = (os?: string) =>
+  os === 'linux' ? linuxSettings : os === 'win32' ? windowsSettings : settings;
+
+export function settingGroup(item: Setting, os?: string) {
   const section = sectionFor(item.section)[1];
-  const parent = settings.find((r) => r.id === item.parent);
+  const parent = settingsFor(os).find((r) => r.id === item.parent);
   return parent ? section + ' › ' + parent.title : section;
 }
 
@@ -733,16 +791,14 @@ const windowsSettings = settings.map((item) => {
   }
 });
 
-export const settingsFor = (os: string) => (os === 'win32' ? windowsSettings : settings);
-
-const indexed = (rows: Setting[]) =>
-  rows.map((item) => ({
+const indexSettings = (os?: string) =>
+  settingsFor(os).map((item) => ({
     item,
-    fields: [item.title, item.aliases, item.about, settingGroup(item)].map(words)
+    fields: [item.title, item.aliases, item.about, settingGroup(item, os)].map(words)
   }));
-const index = indexed(settings);
-const windowsIndex = indexed(windowsSettings);
-
+const index = indexSettings();
+const linuxIndex = indexSettings('linux');
+const windowsIndex = indexSettings('win32');
 // Controls implemented by the Mac shell or its system services. Keep them out of
 // results on Windows, including the children of the two Mac-only groups.
 const macControls = new Set([
@@ -764,6 +820,14 @@ export function availableSetting(
   os: string,
   macDesktop = !dev && os === 'darwin'
 ) {
+  if (
+    os === 'linux' &&
+    (['sort', 'install', 'events', 'pill', 'dictation-models', 'vocabulary'].includes(id) ||
+      settings.some(
+        (row) => row.id === id && (row.parent === 'pill' || row.parent === 'permissions')
+      ))
+  )
+    return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
   if (id === 'debug') return dev;
   if (os === 'win32' && id === 'microphone') return true;
@@ -775,7 +839,7 @@ export function availableSetting(
   )
     return false;
   if (id === 'vault') return !dev && os === 'darwin';
-  if (id === 'window-titles') return os === 'win32';
+  if (id === 'window-titles') return os === 'win32' || os === 'linux';
   if (id === 'attachments') return os === 'darwin';
   return true;
 }
@@ -790,7 +854,11 @@ export function findSettings(
   if (!search.length) return [];
   const title = words(query).join(' ');
   const ranked = [];
-  for (const { item, fields } of os === 'win32' ? windowsIndex : index) {
+  for (const { item, fields } of os === 'win32'
+    ? windowsIndex
+    : os === 'linux'
+      ? linuxIndex
+      : index) {
     if (!availableSetting(item.id, dev, os, macDesktop)) continue;
     let score = 0;
     for (const term of search) {

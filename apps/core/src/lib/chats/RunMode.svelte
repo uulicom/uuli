@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { send } from '#lib/api.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -57,7 +58,10 @@
     size="sm"
     label={batch ? 'Change mode for this batch' : label}
     value=""
-    options={[{ value: '', label, disabled: true }, ...modes]}
+    options={[
+      { value: '', label, disabled: true },
+      ...modes.filter((m) => platform.os !== 'linux' || !faster(m.value))
+    ]}
     onchange={choose}
     disabled={busy}
   />

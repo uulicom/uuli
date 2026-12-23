@@ -1,3 +1,4 @@
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';

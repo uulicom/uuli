@@ -16,7 +16,7 @@ import {
 } from '@uuli/platform';
 import type { DayKind } from '../processors/moments.ts';
 import type { CoreProcessor } from '../processors/run.ts';
-import { collecting, watchState } from '../watch/sweep.ts';
+import { collecting, watchState } from '../watch/state.ts';
 import { readSource } from './read.ts';
 import { pageTitlesOn } from './visits.ts';
 
@@ -39,6 +39,38 @@ interface FrontSpan {
   /** The last look counted only because the app held the display awake, or null if none was. */
   awake: number | null;
   titles: Map<string, number>;
+  /** Linux can learn that the last few samples were idle. Hold those apart until then. */
+  recent?: { title: string; at: number }[];
+}
+
+function clearTitles(span: FrontSpan) {
+  span.titles?.clear();
+  span.recent = undefined;
+}
+
+function addTitle(span: FrontSpan, title: string, now: number) {
+  if (os === 'linux') {
+    const recent = (span.recent ??= []);
+    recent.push({ title, at: now });
+    while (recent[0] && recent[0].at + FRONT_MS <= now - IDLE_AWAY_MS) {
+      const first = recent.shift()!;
+      span.titles.set(first.title, (span.titles.get(first.title) ?? 0) + FRONT_MS / 1000);
+    }
+  } else {
+    span.titles.set(title, (span.titles.get(title) ?? 0) + FRONT_MS / 1000);
+  }
+}
+
+function endedTitles(span: FrontSpan, end: number): [string, number][] {
+  if (!span.recent) return [...span.titles];
+  // A delayed desktop response can put the end before the last sample.
+  // Trim each title independently so an idle window never gets the time.
+  const times = new Map(span.titles);
+  for (const { title, at } of span.recent) {
+    if (at >= end) continue;
+    times.set(title, (times.get(title) ?? 0) + Math.min(FRONT_MS, end - at) / 1000);
+  }
+  return [...times];
 }
 
 /** A stretch that ended, waiting for the source to log it: seconds per title, in order seen. */
@@ -62,18 +94,61 @@ export function stopFront() {
   g.uuliFrontVersion = Symbol();
 }
 
+/** Drop unsaved activity covered by a revoked permission, including late desktop replies. */
+export function discardFront(scope: 'all' | 'titles' | 'browser-titles' = 'all'): void {
+  g.uuliFrontVersion = Symbol();
+  if (scope === 'all') {
+    g.uuliFront = null;
+    g.uuliFrontEnded = [];
+    return;
+  }
+  const remove = (app: string) => scope === 'titles' || looksLikeBrowser(app);
+  if (g.uuliFront && remove(g.uuliFront.app)) clearTitles(g.uuliFront);
+  for (const span of g.uuliFrontEnded ?? []) if (remove(span.app)) span.titles = [];
+}
+
 /** The app in front: the name lsappinfo gives it, and its bundle id and pid when it has them. */
 interface Front {
   name: string;
+  /** Linux compares the unmodified identity on a second look, before asking for a title. */
+  identity?: string;
   bundle: string | null;
   pid: number | null;
 }
 
-async function frontApp(exec: typeof runFile): Promise<Front | null> {
+// Keep the application name stable between X11 (WM_CLASS) and Wayland
+// (accessibility name). Don't infer a friendly name from a window title.
+export function linuxAppLabel(identity: string): string {
+  const aliases: Record<string, string> = {
+    'org.gnome.nautilus': 'Files',
+    nautilus: 'Files',
+    'org.gnome.texteditor': 'Text Editor',
+    'gnome-text-editor': 'Text Editor',
+    'org.gnome.calculator': 'Calculator',
+    'gnome-calculator': 'Calculator',
+    'org.gnome.ptyxis': 'Ptyxis',
+    'org.gnome.console': 'Console',
+    'org.gnome.terminal': 'Terminal',
+    'gnome-terminal-server': 'Terminal',
+    'org.mozilla.firefox': 'Firefox',
+    firefox: 'Firefox',
+    'firefox-esr': 'Firefox',
+    'google-chrome': 'Google Chrome',
+    chromium: 'Chromium',
+    uuli: 'Uuli'
+  };
+  const key = identity.toLowerCase();
+  return Object.hasOwn(aliases, key) ? aliases[key] : identity;
+}
+
+async function frontApp(exec: typeof runFile, onIdle: (ms: number) => void): Promise<Front | null> {
   if (os !== 'darwin') {
     // No bundle id or pid off the Mac: the name is what the system gives.
-    const name = await platformFrontApp();
-    return isUnavailable(name) || !name || isAway(name) ? null : { name, bundle: null, pid: null };
+    const name = await platformFrontApp(onIdle);
+    if (isUnavailable(name) || !name || isAway(name)) return null;
+    return os === 'linux'
+      ? { identity: name, name: linuxAppLabel(name), bundle: null, pid: null }
+      : { name, bundle: null, pid: null };
   }
   const asn = await exec('/usr/bin/lsappinfo', ['front'], { timeoutMs: 3_000 });
   if (!asn.ok || !asn.stdout.trim()) return null;
@@ -171,9 +246,17 @@ async function frontTitle(
   titlesAllowed: boolean
 ): Promise<string | null> {
   if (os !== 'darwin') {
+    // Off the Mac a browser is told by its name, having no bundle id.
+    if (os === 'linux' && !titlesAllowed) return null;
+    if (
+      (!pageTitlesOn(access) || (os === 'linux' && access?.sources?.browser !== true)) &&
+      looksLikeBrowser(front.name)
+    )
+      return null;
     const title = await frontWindowTitle({
-      allowedOnWindows: titlesAllowed,
-      expectedApp: front.name,
+      allowedOnWindows: os === 'win32' && titlesAllowed,
+      ...(os === 'linux' ? { allowedOnLinux: titlesAllowed } : {}),
+      expectedApp: os === 'linux' ? front.identity : front.name,
       pages: access?.sources?.browser !== false && pageTitlesOn(access)
     });
     return isUnavailable(title) || !title ? null : title.slice(0, 200);
@@ -191,6 +274,16 @@ async function frontTitle(
   if (!line || line[1] !== bundle) return null;
   const t = line[2].trim().replace(/\s+/g, ' ');
   return t && t !== 'missing value' ? t.slice(0, 200) : null;
+}
+
+/** A browser by the name the system gives its window's program, off the Mac. */
+function looksLikeBrowser(name: string): boolean {
+  return (
+    isBrowserBundle(name) ||
+    /\b(edge|chrome|chromium|brave|firefox|opera|vivaldi|arc|safari|browser|waterfox|librewolf|zen|epiphany|falkon|midori|konqueror|thorium|floorp|qutebrowser|tor-browser|web)\b/i.test(
+      name
+    )
+  );
 }
 
 /**
@@ -212,27 +305,42 @@ export async function sampleFront(
   }
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (stopped()) return;
+  if (os === 'linux' && access?.sources?.apps !== true) {
+    discardFront();
+    return;
+  }
   if (access?.sources?.apps === false) {
     g.uuliFront = null;
     return;
   }
   // The app first: idle is away unless that app holds the display awake.
-  const seen = await frontApp(exec);
-  const idle = await idleMs(exec);
+  let reportedIdle = 0;
+  const seen = await frontApp(exec, (ms) => (reportedIdle = ms));
+  const idle = os === 'linux' ? reportedIdle : await idleMs(exec);
   const held = seen !== null && idle >= IDLE_AWAY_MS && (await keepsDisplayAwake(seen, exec));
   if (stopped()) return;
   const front = idle < IDLE_AWAY_MS || held ? seen : null;
   const now = Date.now();
+  if (stopped()) return;
   const cur = g.uuliFront as FrontSpan | null | undefined;
   // A stretch kept across a dev reload from older code may lack these fields.
   if (cur && !cur.titles) cur.titles = new Map();
+  if (
+    os === 'linux' &&
+    cur &&
+    (!s.titles ||
+      (looksLikeBrowser(cur.app) && (!pageTitlesOn(access) || !access?.sources?.browser)))
+  ) {
+    clearTitles(cur);
+  }
   if (cur && cur.last === undefined) [cur.last, cur.awake] = [cur.since, null];
   // The same app, with no gap Uuli did not see: the stretch goes on.
   if (cur && front && cur.app === front.name && now - cur.last <= SLEPT_MS) {
     cur.last = now;
     if (held) cur.awake = now;
     const title = await frontTitle(front, access, exec, s.titles === true);
-    if (title) cur.titles.set(title, (cur.titles.get(title) ?? 0) + FRONT_MS / 1000);
+    if (stopped()) return;
+    if (title) addTitle(cur, title, now);
     return;
   }
   if (cur) {
@@ -242,7 +350,12 @@ export async function sampleFront(
       ? stretchEnd(cur, now)
       : Math.min(stretchEnd(cur, now), Math.max(cur.since, now - idle, cur.awake ?? cur.since));
     if (end - cur.since >= MIN_SPAN_MS) {
-      (g.uuliFrontEnded ??= []).push({ ...cur, end, titles: [...cur.titles] });
+      (g.uuliFrontEnded ??= []).push({
+        app: cur.app,
+        since: cur.since,
+        end,
+        titles: endedTitles(cur, end)
+      });
       // `now` is `Date.now()`, never `new Date()`: the front tests mock `Date.now`.
       await readSource(frontSource, {
         now: new Date(now),
@@ -263,8 +376,9 @@ export async function sampleFront(
     since: now,
     last: now,
     awake: held ? now : null,
-    titles: new Map(title ? [[title, FRONT_MS / 1000]] : [])
+    titles: new Map()
   };
+  if (title) addTitle(g.uuliFront, title, now);
 }
 
 /** A stretch's events: one focus event for the app, then one window event per title. */

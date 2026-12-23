@@ -15,6 +15,9 @@
     "map": "node scripts/build-map.mjs"
   },
   "overrides": {
+    "@huggingface/transformers@4.3.2": {
+      "onnxruntime-node": "1.31.1"
+    },
     "pptxgenjs@4.0.1": {
       "image-size": "2.0.3"
     }

@@ -22,28 +22,37 @@ export function fileWritePrerequisite(
 ): string {
   const missing = [!readsOn && `“${readSwitch}”`, !writesOn && `“${writeSwitch}”`].filter(Boolean);
   if (!missing.length) return '';
+  if (inline && !commands)
+    return 'To change files or create documents, offer liveWrites in permissions. The card includes missing prerequisites.';
   if (inline)
     return commands
       ? 'To change files, create documents or run repo commands, offer liveWrites in permissions. The card includes missing prerequisites.'
       : 'For file changes offer liveWrites in permissions.';
   const switches = (missing.length === 2 ? 'both ' : '') + missing.join(' and ');
   if (!commands)
-    return `To change files or make documents, turn on ${switches} in Settings > Actions & permissions.`;
+    return `To create documents (including PDFs) or change files, turn on ${switches} in Settings > Actions & permissions.`;
   return `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${switches} in Settings > Actions & permissions.`;
 }
 
 /** Where the user can go when a tool cannot do the job in the current surface. */
 export function appHelp(w: Words, inline = false, connectionHelp?: string): string {
+  const linux = w.system === 'Linux';
   const windows = w.system === 'Windows';
-  const shortcuts = windows
-    ? 'Use Ctrl+K to find things or navigate. Press Ctrl+Alt+U to open the floating panel over another app.'
-    : 'Use Command K on Mac to find things or navigate. The floating panel over another app opens on Mac with Control + Option + U.';
+  const shortcuts = linux
+    ? 'Use Ctrl+K to find things or navigate. In Settings > AI providers > Sharing & tools, choose whether your AI can use names. The Linux preview supports local files and selected app and browser activity. Do not offer the floating panel, live calendar, messaging, installers or shell commands.'
+    : windows
+      ? 'Use Ctrl+K to find things or navigate. Press Ctrl+Alt+U to open the floating panel over another app.'
+      : 'Use Command K on Mac to find things or navigate. The floating panel over another app opens on Mac with Control + Option + U.';
   const day = windows
     ? 'Windows can note the app in front while Uuli runs. Window titles and chat alert previews each need a separate yes. Chat alerts do not provide full conversation history. Uuli cannot read a local mailbox, calendars or Contacts on Windows.'
     : 'In Tasks & day, “Notify me when a promise is due soon” controls notifications.';
   const places = placesFor(w.system)
     .filter((p) => p.group !== 'app')
-    .map((p) => p.label + ' (' + p.help + ')')
+    .map((p) => {
+      if (linux && p.href === '/defender')
+        return p.label + ' (check screen lock, app protection and firewall status)';
+      return p.label + ' (' + p.help + ')';
+    })
     .join('; ');
   const sections = settingsSections(w)
     .map((p) => p.label)

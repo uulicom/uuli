@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { startChat } from '#lib/chats/store.svelte.ts';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { fade } from 'svelte/transition';
   import { get, send } from '#lib/api.ts';
   import { ms } from '#lib/ui/motion.ts';
@@ -11,6 +14,7 @@
   import type { FindAnswer, FindHit } from '#lib/shell/find.ts';
   import { ago, type KeeperView } from './types.ts';
   import ListHelp from './ListHelp.svelte';
+  import TaskAccess from './TaskAccess.svelte';
   import ReadyFor from '#lib/ready/ReadyFor.svelte';
   import TaskMessages from '#lib/ready/TaskMessages.svelte';
   let {
@@ -23,7 +27,48 @@
     draft: { note: string; to: string; message: string; ask: string };
   } = $props();
   const sections = ['Notes', 'Chats', 'Work', 'Messages'] as const;
-  let part = $state<(typeof sections)[number]>('Notes');
+  const initial = untrack(() => {
+    const from = new URLSearchParams(page.url.hash.slice(1));
+    const tab = from.get('view');
+    return from.get('item') === k.id && (tab === 'Chats' || tab === 'Work') ? tab : 'Notes';
+  });
+  let part = $state<(typeof sections)[number]>(initial);
+  // Keep the return address on the Tasks entry. The task ID and tab never
+  // go into a settings or draft request, and native Back works too.
+  function taskLinks(node: HTMLElement) {
+    if (platform.os !== 'linux') return;
+    async function follow(e: MouseEvent) {
+      if (
+        e.defaultPrevented ||
+        e.button ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        !(e.target instanceof Element) ||
+        (part !== 'Work' && part !== 'Chats')
+      )
+        return;
+      const link = e.target.closest<HTMLAnchorElement>('a[href^="/drafts/"],a[href^="/settings#"]');
+      if (!link || link.target || link.hasAttribute('download')) return;
+      e.preventDefault();
+      const url = link.href;
+      try {
+        // Shallow navigation updates the address bar alone. The draft and
+        // Settings read from.url, so commit the fragment to the route too.
+        await goto('/list#item=' + encodeURIComponent(k.id) + '&view=' + part, {
+          replace: true,
+          reset: false,
+          state: page.state
+        });
+        await goto(url);
+      } catch {
+        toast('Couldn’t open that page. Try again.');
+      }
+    }
+    node.addEventListener('click', follow);
+    return { destroy: () => node.removeEventListener('click', follow) };
+  }
   let workspace = $state<HTMLElement>();
   async function open(name: (typeof sections)[number]) {
     if (part === 'Messages') void load();
@@ -40,6 +85,9 @@
   let query = $state('');
   let hits = $state<FindHit[]>([]);
   let creating = $state(false);
+  let instructions = $state<HTMLTextAreaElement>();
+  let draftProblem = $state<{ error: string; preview?: { title: string; body: string } }>();
+  const limited = $derived(!!(watch.view?.chatSetup || watch.view?.taskLimit));
   let removing = $state('');
   let searched = $state(false);
   async function load() {
@@ -79,17 +127,41 @@
   async function chat() {
     await startChat('', 'task:' + k.id);
   }
+  async function beginDraft() {
+    creating = true;
+    await tick();
+    instructions?.focus();
+    instructions?.scrollIntoView({ block: 'nearest' });
+  }
   async function create() {
-    const { draft: doc } = await send<{ draft: { batchId: string } }>('/api/draft', 'POST', {
-      mode: 'outline',
-      ask: draft.ask
-    });
+    if (limited || !draft.ask.trim()) return;
+    draftProblem = undefined;
+    let id: string;
+    try {
+      const response = await fetch('/api/draft', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'outline', ask: draft.ask })
+      });
+      const result = await response.json();
+      if (response.status === 409 && typeof result?.error === 'string') {
+        draftProblem = { error: result.error, preview: result.preview };
+        return;
+      }
+      if (!response.ok || typeof result?.draft?.batchId !== 'string') throw new Error();
+      id = result.draft.batchId;
+    } catch {
+      draftProblem = {
+        error: 'Uuli couldn’t confirm the save. Check your drafts before trying again.'
+      };
+      return;
+    }
     draft.ask = '';
     creating = false;
     try {
-      await save('attach', 'draft:' + doc.batchId);
+      await save('attach', 'draft:' + id);
     } catch {
-      toast('The draft is in Make. Search for it here to attach it.');
+      toast('The draft was saved. Search for it here to attach it.');
     }
   }
   async function show(file: string) {
@@ -99,7 +171,7 @@
       });
       if (!result.ok) toast(result.said ?? 'File unavailable.');
     } catch {
-      toast(platform.words.fileManager + ' couldn’t show this file.');
+      toast(`Couldn’t show this file in ${platform.words.fileManager}.`);
     }
   }
   $effect(() => {
@@ -127,7 +199,7 @@
   });
 </script>
 
-<section class="text-small mt-4" bind:this={workspace} aria-label="Task workspace">
+<section class="text-small mt-4" bind:this={workspace} use:taskLinks aria-label="Task workspace">
   <div
     class="flex gap-3 flex-wrap border-b border-border-subtle"
     role="group"
@@ -197,7 +269,7 @@
           </div>
         {:else}{#if archived && data}<p>No notes.</p>{/if}{/each}
       {:else if part === 'Chats'}
-        {#if !archived}<Button
+        {#if !archived && !watch.view?.chatSetup}<Button
             variant="secondary"
             size="sm"
             class="justify-self-start"
@@ -239,21 +311,32 @@
           {:else}{#if searched}<p class="text-content-secondary">
                 No matching files in Uuli’s memory.
               </p>{/if}{/each}
+          {#if limited}<TaskAccess />{/if}
           {#if creating || draft.ask}
             <textarea
               rows="3"
               maxlength="4000"
-              class="field p-2"
+              class="field p-2 scroll-mb-16"
               aria-label="Draft instructions"
               placeholder="What should your AI draft?"
+              bind:this={instructions}
               bind:value={draft.ask}
               disabled={busy}></textarea>
-            <div class="flex gap-1">
+            {#if draftProblem}
+              <p role="alert" class="text-small text-content-secondary">{draftProblem.error}</p>
+              {#if draftProblem.preview}
+                <div class="whitespace-pre-wrap break-words select-text">
+                  <strong>{draftProblem.preview.title}</strong>
+                  <p>{draftProblem.preview.body}</p>
+                </div>
+              {/if}
+            {/if}
+            <div class="flex flex-wrap gap-1">
               <Button
                 variant="secondary"
                 size="sm"
                 {busy}
-                disabled={!draft.ask.trim()}
+                disabled={limited || !draft.ask.trim()}
                 onclick={() => run(create)}
               >
                 Create and attach draft
@@ -264,17 +347,18 @@
                 disabled={busy}
                 onclick={() => {
                   creating = false;
+                  draftProblem = undefined;
                   draft.ask = '';
                 }}
               >
                 Discard
               </Button>
             </div>
-          {:else}<Button
+          {:else if !limited}<Button
               size="sm"
               class="justify-self-start"
               variant="secondary"
-              onclick={() => (creating = true)}
+              onclick={beginDraft}
             >
               Create a draft with AI
             </Button>{/if}

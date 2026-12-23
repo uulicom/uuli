@@ -140,15 +140,16 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   ])
     if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
 
-  problems.push(...(await checkFiles(root, m, allowed)));
+  problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
   const stamp = join(root, MODELS, 'RELEASE.json');
   return [...problems, ...checkRelease(root, m, stamp)];
 }
 
-async function checkFiles(
+export async function checkPayload(
   root: string,
   m: ShippingManifest,
-  allowed: Set<string>,
+  target: string,
+  allowed = new Set<string>(),
   windows = false
 ) {
   const { files, links } = walk(root);
@@ -221,7 +222,7 @@ async function checkFiles(
       rel.startsWith(`${MODELS}/pocket-tts/`) &&
       parts.length > 5 &&
       /^(darwin|linux|win32)-/.test(parts[4]) &&
-      parts[4] !== (windows ? WINDOWS_VOICE_TARGET : SHIP_TARGET)
+      parts[4] !== target
     )
       problems.push(`a Pocket TTS program for another system: ${rel}`);
   }
@@ -246,7 +247,7 @@ async function checkFiles(
 export async function checkWindowsServer(server: string, arch = process.arch): Promise<string[]> {
   if (!existsSync(server)) return ['Missing Windows server folder'];
   const root = realpathSync(server);
-  const problems = await checkFiles(root, readManifest(), new Set(), true);
+  const problems = await checkPayload(root, readManifest(), WINDOWS_VOICE_TARGET, new Set(), true);
   for (const piece of [
     'apps/core/build/index.js',
     'apps/core/mcp-bridge.mjs',

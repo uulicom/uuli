@@ -1,12 +1,8 @@
 import type { AgentDefinition, SpecialistTarget, StageRole } from '@uuli/contract';
 import { defaultPersonality } from '../../chats/agent-personality.ts';
 
-const names: Record<string, string> = {
-  pm: 'Mira',
-  architect: 'Leo',
-  builder: 'Byte',
-  reviewer: 'Scout'
-};
+import { starterNamesBySlug as names } from '../../chats/starter-faces.ts';
+export { starterFaces } from '../../chats/starter-faces.ts';
 
 const starters: [string, string, StageRole, string][] = [
   [
@@ -37,14 +33,6 @@ const starters: [string, string, StageRole, string][] = [
 
 export function starterNames() {
   return starters.map(([slug, role]) => ({ id: 'builtin-' + slug, name: names[slug], role }));
-}
-
-export function starterFaces() {
-  return starters.map(([slug]) => ({
-    id: 'builtin-' + slug,
-    name: names[slug],
-    icon: 'portrait:' + slug
-  }));
 }
 
 export function starterAgents(targets: SpecialistTarget[], now: string): AgentDefinition[] {

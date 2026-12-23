@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { send } from '../api.ts';
   import CheckoutFile from './CheckoutFile.svelte';
   import { renderFilePreview } from '../ui/markdown.ts';
@@ -400,7 +401,7 @@
           ignored files. Your branch and commits stay in Git.
         </p>
       {:else}
-        <p>Your worktree, branch and edits stay on this computer.</p>
+        <p>Your worktree, branch and edits stay on this {platform.words.computer}.</p>
       {/if}
     {:else}
       <p>Session permissions end. Your files stay in this folder.</p>
@@ -502,7 +503,7 @@
           : ''}"
         aria-expanded={panel === 'details'}
         aria-label={'Session details for ' + session.folder}
-        title={[session.folder, session.branch].filter(Boolean).join(' · ')}
+        title={panel ? undefined : [session.folder, session.branch].filter(Boolean).join(' · ')}
         onclick={() => (panel = panel === 'details' ? null : 'details')}
       >
         {#if busy}<span class="text-accent-label" role="status">Updating…</span>{:else}<Icon

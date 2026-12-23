@@ -487,7 +487,7 @@ export function pathPlaces(path: string, login: string): { runs: string[]; reads
 /** Why a box cannot run here, in Uuli's words, or null when it can. */
 export function boxMissing(): string | null {
   const off = unavailable('live-commands');
-  if (off) return 'Uuli runs checks and commands only on a Mac, in a box. This computer has none.';
+  if (off) return 'Work session checks and commands are unavailable on this computer.';
   if (!existsSync(SANDBOX_EXEC))
     return "This Mac's sandbox is missing. Work session commands need the sandbox.";
   return null;

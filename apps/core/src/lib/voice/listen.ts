@@ -1,3 +1,4 @@
+import type { Os } from '@uuli/platform';
 import { signalBand, voiceHeaders, voiceID, voiceState } from './diagnostics.ts';
 import { microphoneStream } from './inputs.ts';
 import { hasSpeech } from './speech.ts';
@@ -69,9 +70,14 @@ class Preview {
 }
 
 // Record from the microphone, then hand the core
-// 16 kHz mono samples for transcription on this Mac. Nothing is kept.
+// 16 kHz mono samples for transcription on this computer. Nothing is kept.
 export class Listener {
   private trace?: string;
+  private readonly linux: boolean;
+
+  constructor(os?: Os) {
+    this.linux = os === 'linux';
+  }
   private mode: 'chat' | 'pill' = 'chat';
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
@@ -129,7 +135,13 @@ export class Listener {
     this.stream = stream;
     // Capture the first available samples before setting up the level meter.
     this.chunks = [];
-    this.recorder = new MediaRecorder(stream);
+    // WebKitGTK can report a working default recorder but return no bytes
+    // without an AAC encoder. Opus is available with GStreamer's base plugins.
+    const opus = 'audio/webm;codecs=opus';
+    this.recorder =
+      this.linux && MediaRecorder.isTypeSupported(opus)
+        ? new MediaRecorder(stream, { mimeType: opus })
+        : new MediaRecorder(stream);
     if (direct && preview) this.preview = new Preview(preview);
     this.recorder.ondataavailable = (e) => {
       if (!e.data.size) return;
@@ -196,6 +208,13 @@ export class Listener {
     this.stream?.getTracks().forEach((t) => t.stop());
     const blob = new Blob(this.chunks, { type: rec.mimeType });
     this.chunks = [];
+    // Some media backends never settle decodeAudioData for an empty recording.
+    if (!blob.size) {
+      await this.ctx!.close();
+      this.ctx = null;
+      this.analyser = null;
+      return '';
+    }
     const decoded = await this.ctx!.decodeAudioData(await blob.arrayBuffer());
     await this.ctx!.close();
     this.ctx = null;

@@ -2,6 +2,7 @@
 // line is covered in the picture before it leaves, the words go fenced, the picture goes only on
 // the `look` exit, and nothing is kept after the answer. The helper and the AI app are stand-ins,
 // so no test takes a picture of this screen.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

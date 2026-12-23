@@ -178,6 +178,35 @@ describe('callAi integration with local Ollama', () => {
     useLmStudioTransport(null);
   });
 
+  test('turning off memory stops background calls, even when sealed before the change', async () => {
+    const mem = await memory();
+    const request = { system: ['Suggest.'], prompt: ['Orchard notes'] };
+    const ready = await (await openGate('ideas')).seal(request);
+    await mem.setSetting('access', {
+      sources: {},
+      folders: [],
+      aiReadsText: false,
+      agent: OLLAMA_AGENT
+    } satisfies AccessChoice);
+    const paused = await (await openGate('ideas')).seal(request);
+    let requests = 0;
+    useOllamaTransport(async () => {
+      requests++;
+      return new Response('unexpected', { status: 500 });
+    });
+    for (const sealed of [ready, paused]) {
+      const result = await callAi({
+        ...sealed,
+        agent: OLLAMA_AGENT,
+        schema: { type: 'object' },
+        ms: 500
+      });
+      assert.deepEqual(result, { ok: false, why: 'failed', ledgerId: null });
+    }
+    assert.equal(requests, 0);
+    assert.deepEqual(await mem.egress({ limit: 1 }), []);
+  });
+
   test('sets explicit options.num_ctx and structured format on non-tool calls, even in Private Mode', async () => {
     const mem = await memory();
     await mem.setSetting('access', {
@@ -955,7 +984,15 @@ describe('callAi integration with local Ollama', () => {
       assert.ok(short);
       const names = short.spec.tools.map((t) => t.name);
       assert.ok(names.length <= 8);
-      for (const name of ['read_file', 'edit_file', 'search_files', 'run_command'])
+      assert.equal(names.includes('run_command'), process.platform !== 'linux');
+      if (process.platform === 'linux') {
+        assert.match(prompt.system, /cannot run tests/);
+        assert.equal(
+          (await short.call('run_command', { command: 'true' }, live.signal)).isError,
+          true
+        );
+      }
+      for (const name of ['read_file', 'edit_file', 'search_files'])
         assert.ok(names.includes(name), names.join(','));
       assert.ok(JSON.stringify(short.spec.tools).length < 10000);
       assert.equal((await short.call('list_items', {}, live.signal)).isError, true);

@@ -12,6 +12,7 @@
 <aside
   id="sidebar"
   class:windows={platform.os === 'win32'}
+  class:linux={platform.os === 'linux'}
   class="max-sm:bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'}"
@@ -63,6 +64,18 @@
     }
     nav a {
       padding-block: 0.4375rem;
+    }
+  }
+  @media (max-height: 760px) {
+    aside.linux {
+      padding-block: 1rem 0.5rem;
+      gap: 0.5rem;
+    }
+    .linux nav h2 {
+      margin-block-start: 1rem;
+    }
+    .linux nav a {
+      padding-block: 0.5rem;
     }
   }
 </style>

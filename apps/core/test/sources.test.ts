@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readHeroes, splitNumbers, valueBreaks } from '../src/lib/reveal/sources.ts';
 
+test('3D files is the label for a count, even next to another file type', () => {
+  assert.deepEqual(
+    readHeroes(['34', '3D files', '1', 'spreadsheet']).map((h) => [h.figure, h.label]),
+    [
+      ['34', '3D files'],
+      ['1', 'spreadsheet']
+    ]
+  );
+});
+
 test('a line with ISO dates keeps each date as one part, marked as a date, beside its count', () => {
   assert.deepEqual(
     splitNumbers('23 commits from 2026-11-19 to 2026-11-24, last commit 2026-11-23.'),

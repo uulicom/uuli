@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { isSandboxed } from '../sandbox.ts';
-import { join, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { run, type RunOptions } from '../exec.ts';
 import { os } from '../os.ts';
 import { runAction } from './run.ts';
@@ -28,7 +28,8 @@ export async function openItem(
     if (!args) return false;
     return explorer([args], { timeoutMs, windowsVerbatimArguments: true });
   }
-  return (await runAction('xdg-open', [target], { timeoutMs })).ok;
+  if (target.startsWith('-') || target.includes('\0')) return false;
+  return (await runAction('/usr/bin/xdg-open', [target], { timeoutMs })).ok;
 }
 
 /**
@@ -98,6 +99,28 @@ export async function showInFolder(path: string): Promise<boolean | Unavailable>
     if (!args) return false;
     return explorer([args], { timeoutMs: 5_000, windowsVerbatimArguments: true });
   }
+  if (os === 'linux') {
+    if (!isAbsolute(path) || path.includes('\0')) return false;
+    const uri = pathToFileURL(path).href;
+    const shown = await runAction(
+      '/usr/bin/gdbus',
+      [
+        'call',
+        '--session',
+        '--dest',
+        'org.freedesktop.FileManager1',
+        '--object-path',
+        '/org/freedesktop/FileManager1',
+        '--method',
+        'org.freedesktop.FileManager1.ShowItems',
+        JSON.stringify([uri]),
+        "''"
+      ],
+      { timeoutMs: 5000 }
+    );
+    // A file that may be unsafe to run must only ever be revealed.
+    return shown.ok || openItem(dirname(path));
+  }
   return (await runAction('/usr/bin/open', ['-R', path], { timeoutMs: 5_000 })).ok;
 }
 
@@ -109,7 +132,7 @@ export async function showInFolder(path: string): Promise<boolean | Unavailable>
 export async function addToCalendar(icsFile: string): Promise<boolean | Unavailable> {
   const off = unavailable('add-to-calendar');
   if (off) return off;
-  if (os === 'win32') return openItem(icsFile, { timeoutMs: 10_000 });
+  if (os !== 'darwin') return openItem(icsFile, { timeoutMs: 10_000 });
   return (await run('/usr/bin/open', ['-a', 'Calendar', icsFile], { timeoutMs: 10_000 })).ok;
 }
 

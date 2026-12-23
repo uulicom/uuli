@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import WorkflowUsage from '#lib/chats/WorkflowUsage.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { clock, dateWords, dayOf, weekdayOf, WEEKDAYS, HOUR_MS } from '@uuli/contract';
@@ -332,7 +333,8 @@
         </div>
       {/if}
       <p class="text-caption text-content-muted">
-        Uuli keeps this report on your computer. Input includes cached tokens when reported.
+        Uuli keeps this report on your {platform.words.computer}. Input includes cached tokens when
+        reported.
       </p>
     </div>
   {:else if !failed}

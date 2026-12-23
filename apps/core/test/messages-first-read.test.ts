@@ -2,6 +2,7 @@
 // whole, and later reads reach back to a year below where it began, so no row between is skipped
 // and none is read twice. How each chat app and Contacts went is noted for the screens. Every
 // message and number is invented.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

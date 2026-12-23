@@ -50,6 +50,9 @@
         : `${about}. Every word is on screen.`}
     </p>
   {/if}
+  {#if platform.audioIssue}
+    <p class="sub rv-a-rise" style:--d="1350ms">{platform.audioIssue}</p>
+  {/if}
   <div class="choices rv-a-rise" style:--d="1500ms">
     {#if hasVoice}
       <button type="button" class="primary" onclick={() => onchoose(true)}>

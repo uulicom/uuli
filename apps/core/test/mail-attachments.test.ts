@@ -3,6 +3,7 @@
 // is its own event, guarded at the door apart from its mail, and kept as passages titled
 // "Attachment to mail from <who>: <name>", other people's words, never the user's own. A code holds
 // the file before memory keeps it. An invented person's Mail store only.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';

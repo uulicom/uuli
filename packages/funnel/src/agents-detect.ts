@@ -38,7 +38,7 @@ const PROFILE_MARKERS: Record<AgentCli, string[]> = {
 
 /** "2.1.328 (Claude Code)" or "codex-cli 0.167.0" gives the version number. */
 export function parseVersion(text: string): string | null {
-  return /(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?)/.exec(text)?.[1] ?? null;
+  return /(?<!\d)(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?)/.exec(text)?.[1] ?? null;
 }
 
 /** The folder's own name as a label: ".claude-work" gives "work". */
@@ -221,7 +221,7 @@ export async function detectAgents(
   // The CLIs run with the folders they were found in, as this reader always gave them.
   const path = dirsOnPath.join(delimiterOf(os));
   const clis: AgentCli[] = ['claude', 'codex', 'agy', 'ollama', 'lmstudio'];
-  if (os === 'darwin') clis.push('grok');
+  if (os === 'darwin' || os === 'linux') clis.push('grok');
   const found = await Promise.all(
     clis.map(async (cli): Promise<DetectedAgent | null> => {
       const bin =

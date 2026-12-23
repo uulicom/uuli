@@ -70,7 +70,9 @@
     <div class="flex-1" aria-live="polite">
       <strong class="font-semibold">What did I promise for Friday?</strong>
       {#key selected.id}<p class="mt-1 text-content-secondary" in:fade={{ duration: ms(175) }}>
-          {selected.example}
+          {platform.os === 'linux' && selected.id === 'private'
+            ? 'Search for “Friday” and check the matching files and tasks.'
+            : selected.example}
         </p>{/key}
     </div>
     <SetupInfo title="What your AI receives">

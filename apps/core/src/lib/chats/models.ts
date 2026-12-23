@@ -85,6 +85,8 @@ export interface ChatProfile {
   id: string;
   cli: AgentCli;
   signInId?: string;
+  /** A limited request omits previous messages and the selected agent's brief. */
+  textLimit?: import('../no-ai.ts').TextLimit;
   label: string;
   models: ModelOption[];
   inherited: ModelChoice;

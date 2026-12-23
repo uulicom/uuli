@@ -115,6 +115,15 @@
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  {:else if mode === 'off' && v.daySource === 'none'}
+    <a
+      href="/settings#choices"
+      class={control}
+      aria-label="Choose sources for day notes"
+      title="Choose sources for day notes"
+    >
+      <Icon name="play" size={18} />
+    </a>
   {:else}
     <button
       type="button"

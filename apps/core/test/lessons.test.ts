@@ -432,6 +432,30 @@ async function believe(id: string, statement: string) {
   ]);
 }
 
+test('What matters shows the text limit without trying to parse a private summary', async () => {
+  const { memory } = await import('@uuli/memory');
+  const { heardOf } = await import('../src/lib/matters/ai-hears.ts');
+  const mem = await memory();
+  await met();
+  await believe('b:orchard', 'Planted a plum tree');
+  await mem.mergeSetting('access', { aiReadsText: false });
+  try {
+    const view = await heard();
+    assert.deepEqual(view, {
+      met: true,
+      countsOnly: true,
+      parts: [],
+      left: [view.left[0]],
+      held: false
+    });
+    assert.match(view.left[0], /^Full text is turned off\..*Only counts are available\.$/);
+    assert.doesNotMatch(JSON.stringify(view), /plum tree/);
+    assert.deepEqual(heardOf(view), { shows: 'counts' });
+  } finally {
+    await mem.mergeSetting('access', { aiReadsText: true });
+  }
+});
+
 test("the section shows who_am_i's parts line for line, That's wrong on each line that has one, and says when it could not read", async () => {
   const { memory } = await import('@uuli/memory');
   const { heardOf, personModel, yourHeading } = await import('../src/lib/matters/ai-hears.ts');

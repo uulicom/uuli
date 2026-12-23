@@ -18,7 +18,7 @@
   import {
     paletteChats,
     type PaletteAgent,
-    asksAQuestion,
+    paletteDefault,
     findQuestion,
     shortWhen
   } from './palette-words.ts';
@@ -30,9 +30,9 @@
    * the keyboard. It must feel instant: it opens in about a tenth of a second from just above its
    * resting place, and one highlight slides between rows under the arrow keys (rows are all 36 px).
    *
-   * What it finds comes from `/api/find`, on this Mac: files, pages, messages, mail, list items,
+   * What it finds comes from `/api/find`, on this computer: files, pages, messages, mail, list items,
    * people and Memory, grouped. A list item, a person or a Memory line opens its place in Uuli; a
-   * file, a page, a message or a mail opens a preview here, with Show in Finder for a file and the
+   * file, a page, a message or a mail opens a preview here, with a file manager link for a file and the
    * page's own link, opened in the browser only by a click. "Ask Uuli" is always the last row.
    */
   interface Result {
@@ -62,6 +62,7 @@
   /** How long typing rests before the box searches. */
   const REST_MS = 90;
 
+  const searchOnly = $derived(!watch.view || !!watch.view.chatSetup);
   let text = $state('');
   let highlighted = $state<string>();
   let agents = $state.raw<PaletteAgent[]>([]);
@@ -87,6 +88,7 @@
   }
   let input = $state<HTMLInputElement | undefined>();
   let found = $state.raw<FindAnswer | null>(null);
+  let searchFailed = $state(false);
   /** A file, page, message or mail opened in the box. */
   let preview = $state.raw<FindHit | null>(null);
   let previewBox = $state<HTMLElement | undefined>();
@@ -95,6 +97,7 @@
   // Search as you type, after a short rest; an answer that arrives after newer words is dropped.
   $effect(() => {
     const q = text.trim();
+    searchFailed = false;
     if (!palette.open || !findable(q)) {
       found = null;
       return;
@@ -104,9 +107,10 @@
       const r = await fetch(`/api/find?q=${encodeURIComponent(q)}`, { signal: ctl.signal }).catch(
         () => null
       );
-      if (!r?.ok || ctl.signal.aborted) return;
-      const answer = (await r.json().catch(() => null)) as FindAnswer | null;
-      if (answer && !ctl.signal.aborted) found = answer;
+      const answer = r?.ok ? ((await r.json().catch(() => null)) as FindAnswer | null) : null;
+      if (ctl.signal.aborted) return;
+      found = answer;
+      searchFailed = !answer;
     }, REST_MS);
     return () => {
       clearTimeout(wait);
@@ -207,7 +211,7 @@
           run: () => goto('/settings#' + item.id)
         });
       }
-    if (!q)
+    if (!q && !searchOnly)
       out.push({
         id: 'new',
         icon: 'plus',
@@ -244,7 +248,7 @@
         .slice(0, 4)
         .forEach((h, i) => out.push(hitRow(h, i === 0 ? FIND_HEADING[group.kind] : undefined)));
     }
-    if (q)
+    if (q && !searchOnly)
       out.push({
         id: 'ask',
         icon: 'sparkle',
@@ -255,15 +259,13 @@
     return out;
   });
 
-  /** Where the highlight rests: on "Ask Uuli" for a question, else on the first row. */
-  const restAt = $derived(asksAQuestion(text) ? Math.max(0, results.length - 1) : 0);
+  const restAt = $derived(paletteDefault(text, results));
 
   const at = $derived.by(() => {
     const index = highlighted ? results.findIndex((r) => r.id === highlighted) : -1;
     return index < 0 ? restAt : index;
   });
-  // Pin synchronous matches and deliberate navigation. Let an initial Ask fallback
-  // yield to the first real hit when a search only matches content.
+  // Pin synchronous hits and deliberate navigation while the local search catches up.
   $effect(() => {
     if (!palette.open || !text.trim() || highlighted) return;
     const first = results[restAt];
@@ -273,7 +275,7 @@
   $effect(() => {
     if (palette.open) {
       highlighted = undefined;
-      text = '';
+      text = palette.query ?? '';
       found = null;
       preview = null;
       void tick().then(() => input?.focus());
@@ -295,6 +297,7 @@
 
   function close() {
     palette.open = false;
+    palette.query = undefined;
   }
 
   function pick(r: Result | undefined) {
@@ -370,7 +373,10 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const n = results.length;
-      highlighted = results[(at + (e.key === 'ArrowDown' ? 1 : -1) + n) % n]?.id;
+      if (!n) return;
+      const down = e.key === 'ArrowDown';
+      const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
+      highlighted = results[next].id;
     } else if (e.key === 'Enter') {
       e.preventDefault();
       pick(results[at]);
@@ -393,7 +399,9 @@
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Ask Uuli, find something, or jump to a screen"
+      aria-label={searchOnly
+        ? 'Find something or jump to a screen'
+        : 'Ask Uuli, find something, or jump to a screen'}
       tabindex="-1"
       class="bg-surface-card border-border-control shadow-3 relative flex w-full max-w-[40rem] flex-col overflow-hidden rounded-16 border"
       in:fly={{ y: -8, duration: ms(140) }}
@@ -409,8 +417,10 @@
           aria-expanded={!preview}
           aria-controls="palette-results"
           aria-activedescendant={!preview && results[at] ? `palette-${results[at].id}` : undefined}
-          aria-label="Ask Uuli, find something, or jump to a screen"
-          placeholder="Find, ask, or jump to a screen"
+          aria-label={searchOnly
+            ? 'Find something or jump to a screen'
+            : 'Ask Uuli, find something, or jump to a screen'}
+          placeholder={searchOnly ? 'Search on this computer' : 'Find, ask, or jump to a screen'}
           class="text-reading placeholder:text-content-muted h-13 min-w-0 flex-1 bg-transparent outline-none"
           oninput={() => {
             highlighted = undefined;
@@ -473,10 +483,10 @@
                 Open the page
               </a>
             {/if}
-            <Button variant="quiet" size="sm" onclick={() => askAbout(p)}>
-              <Icon name="sparkle" size={14} />
-              Ask Uuli about it
-            </Button>
+            {#if !searchOnly}<Button variant="quiet" size="sm" onclick={() => askAbout(p)}>
+                <Icon name="sparkle" size={14} />
+                Ask Uuli about it
+              </Button>{/if}
           </div>
         </div>
       {:else}
@@ -486,13 +496,28 @@
           bind:this={listBox}
           class="relative flex max-h-[26rem] flex-col overflow-y-auto p-1.5"
         >
-          {#if results.length}
+          {#if at >= 0}
             <li
               role="presentation"
               class="bg-surface-card-hover ease-out-soft pointer-events-none absolute inset-x-1.5 top-0 h-9 rounded-8 transition-[translate] duration-[calc(var(--motion-fast)*0.6)]"
               style:translate="0 {top}px"
               aria-hidden="true"
             ></li>
+          {/if}
+          {#if restAt < 0 && text.trim()}
+            <li
+              role="presentation"
+              class="text-content-muted text-small px-3 py-2"
+              aria-live="polite"
+            >
+              {!findable(text)
+                ? 'Type at least two characters to search.'
+                : searchFailed
+                  ? 'Search is unavailable. Try again.'
+                  : found?.q.trim().toLowerCase() === text.trim().toLowerCase()
+                    ? 'No matches on this computer.'
+                    : 'Searching…'}
+            </li>
           {/if}
           {#each results as r, i (r.id)}
             {#if r.heading}
@@ -508,11 +533,13 @@
               data-row={r.id}
               role="option"
               aria-selected={i === at}
-              class="text-body relative flex h-9 shrink-0 cursor-default items-center gap-3 rounded-8 px-2.5 {i ===
+              class="text-body hover:bg-surface-card-hover relative flex h-9 shrink-0 cursor-default items-center gap-3 rounded-8 px-2.5 {i ===
               at
                 ? 'text-content-primary'
                 : 'text-content-secondary'}"
               onpointermove={() => {
+                // Moving the pointer over a search result must not arm a new chat.
+                if (r.id === 'ask' && restAt !== i) return;
                 highlighted = r.id;
               }}
               onclick={() => pick(r)}
@@ -536,7 +563,9 @@
               {/if}
             </li>
           {:else}
-            <li class="text-content-muted text-small px-2.5 py-3">Nothing by that name.</li>
+            {#if !searchOnly || !text.trim()}<li class="text-content-muted text-small px-2.5 py-3">
+                Nothing by that name.
+              </li>{/if}
           {/each}
         </ul>
       {/if}

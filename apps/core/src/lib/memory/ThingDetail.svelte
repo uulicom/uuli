@@ -223,7 +223,7 @@
         <p class="text-content-secondary text-small font-medium">How Uuli knows</p>
         {#if receipts.length}
           <p class="text-content-muted text-caption mt-0.5">
-            {count(receipts.length, 'place')} on this computer, from
+            {count(receipts.length, 'place')} on this {platform.words.computer}, from
             {list(sources.map((s) => sourceLabel(s, platform.words)))}.
           </p>
           <ul class="mt-2 flex flex-col gap-1.5">

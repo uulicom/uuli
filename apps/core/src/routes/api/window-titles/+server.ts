@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { setTitles, watchState } from '#lib/server/watch/sweep.ts';
 
 /**
- * "Note window titles", the yes Windows has no system step for. Only Windows screens ask here:
+ * "Note window titles" is an explicit choice on Windows and Linux.
  * `answered` is false until the person turns it on or says not now, and `on` is their answer.
  */
 export async function GET() {

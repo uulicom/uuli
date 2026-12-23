@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   let {
@@ -34,6 +36,7 @@
       );
       if (!response.ok) throw new Error();
       profiles = await response.json();
+      if (id && platform.os === 'linux') await refreshWatch();
       if (level === 'revoke') await refresh();
     } catch {
       failed = true;
@@ -48,7 +51,7 @@
 </script>
 
 {#if profiles.length || failed}
-  <section class="grid gap-3">
+  <section id="profile-access" tabindex="-1" class="grid gap-3">
     <h2 class="text-heading font-semibold">Profile access</h2>
     <p class="text-content-secondary">
       Full text applies to chats in Uuli and requests from each AI app. Turning it off limits that

@@ -11,6 +11,8 @@ type Microphone = { uid: string; name: string };
 export type Inputs = {
   inputs: (Microphone & { system: boolean })[];
   selected: Microphone | null;
+  // Linux asks on the first press. Recording needs a new press after the dialog.
+  permission?: 'denied' | 'ready' | 'allowed';
 };
 
 type Bridge = { invoke(command: string, args: { uid?: string }): Promise<Inputs> };
@@ -29,8 +31,10 @@ export class MicrophoneError extends Error {}
 // WebKit supplies per-origin IDs. Match a unique name from the current Mac list,
 // then ask for that exact WebKit device. Never feed an unmatched stream to the speech model.
 export async function microphoneStream(audio: MediaTrackConstraints, cancelled: () => boolean) {
-  const request = voiceInputs();
   const media = navigator.mediaDevices;
+  if (!media?.getUserMedia)
+    throw new MicrophoneError('This computer cannot open a microphone in Uuli.');
+  const request = voiceInputs();
   if (!request) return media.getUserMedia({ audio });
   const devices = await request.catch(() => {
     throw new MicrophoneError(
@@ -38,6 +42,10 @@ export async function microphoneStream(audio: MediaTrackConstraints, cancelled: 
     );
   });
   if (cancelled()) return null;
+  if (devices.permission === 'denied')
+    throw new MicrophoneError('Microphone access was not allowed.');
+  if (devices.permission === 'ready')
+    throw new MicrophoneError('Press the microphone again to record.');
   if (!devices.selected) return media.getUserMedia({ audio });
   const selected = selectedInput(devices);
   if (!selected)

@@ -61,7 +61,7 @@ async function permissionState(): Promise<PermissionState> {
     liveReads: a.liveReads === true,
     aiReadsText: true,
     learnChats,
-    writingStudy: writing.study,
+    ...(available('messages') || available('mail') ? { writingStudy: writing.study } : {}),
     noteDay: watch.on,
     aiSort: watch.aiSort
   };

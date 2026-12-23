@@ -4,12 +4,13 @@
 // - a line in the Add box that says several things does each, and says what it did with each;
 // - a calendar event a chat moves takes the list items about it along.
 // A fake AI app answers; every person, errand, date and event is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { addDays, dayOf, type AccessChoice } from '@uuli/contract';
-import { calendarDb } from './calendar-db.ts';
+const { calendarDb } = await import('./calendar-db.ts');
 import { byPlace } from './fake-embed.ts';
 import { namesOff, useThrowawayHome } from './home.ts';
 

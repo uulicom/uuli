@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { hidePlayer } from './hidden-clips.ts';
   import { openClips } from './video-frames.ts';
   import { onMount, onDestroy, tick } from 'svelte';
@@ -229,7 +230,8 @@
           {#if warning.missing}Free {warning.total === null
               ? 'more space'
               : videoBytes(warning.missing) + ' more'} and try again.
-          {:else}This download could leave less than 256 MB free on your computer.{/if}
+          {:else}This download could leave less than 256 MB free on your {platform.words
+              .computer}.{/if}
         {:else}Play loads a temporary copy from {source}.{/if}
       </p>
     </div>

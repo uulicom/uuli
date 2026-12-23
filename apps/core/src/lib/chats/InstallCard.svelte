@@ -26,9 +26,9 @@
     waiting: 'Install a tool?',
     running: 'Installing',
     installed: 'Installed',
-    there: 'Already on this Mac, so nothing was installed',
+    there: 'Already installed on this computer',
     failed: 'Did not install',
-    missing: 'Its installer is not on this Mac',
+    missing: 'Its installer is not on this computer',
     dismissed: 'Not now',
     uninstalling: 'Uninstalling',
     uninstalled: 'Uninstalled'

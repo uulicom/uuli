@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, tick } from 'svelte';
   import { Refused } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -246,8 +247,8 @@
       <span class="text-accent-label text-caption">Outside context</span>
     </div>
     <p class="text-caption text-content-secondary mt-1">
-      Memory stored on your computer uses no context. Only the details Uuli includes in a prompt or
-      returns from a lookup count.
+      Memory stored on your {platform.words.computer} uses no context. Only the details Uuli includes
+      in a prompt or returns from a lookup count.
     </p>
   </div>
   <form

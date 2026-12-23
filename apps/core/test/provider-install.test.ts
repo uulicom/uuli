@@ -26,7 +26,12 @@ mock.module('@uuli/platform', {
   }
 });
 mock.module('#lib/server/homes.ts', {
-  exports: { ...(await import('#lib/server/homes.ts')), readHome: () => home }
+  // The fixture emulates the Mac picker even when tests run on a Linux host.
+  exports: {
+    ...(await import('#lib/server/homes.ts')),
+    readHome: () => home,
+    interactiveSignIn: () => true
+  }
 });
 const { installationChoices, installationProgress, installProvider, verifiedInstall } =
   await import('#lib/server/ai/provider-install.ts');

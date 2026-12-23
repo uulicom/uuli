@@ -48,6 +48,56 @@ export interface MapRenderer {
 
 type RGB = [number, number, number];
 
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+interface Heading {
+  x: number;
+  y: number;
+  width: number;
+}
+
+/** At Fit, shrinking the map leaves text at reading size. Spread nearby
+ * headings together so the first drawn never takes a neighbour's place.
+ * Map areas are few (up to twelve). Keep each near its original disc. */
+export function spaceHeadings(labels: Heading[], width: number) {
+  const row = labels
+    .map((label) => {
+      const half = label.width / 2 + 4;
+      const room = Math.min(42, half + 8);
+      return {
+        label,
+        half,
+        left: Math.max(half, label.x - room),
+        right: Math.min(width - half, label.x + room)
+      };
+    })
+    .sort((a, b) => a.label.x - b.label.x);
+  for (const item of row) item.label.x = Math.max(item.left, Math.min(item.right, item.label.x));
+  for (let pass = 0; pass < 8; pass++) {
+    let shifted = false;
+    for (let i = 0; i < row.length; i++) {
+      const a = row[i];
+      for (let j = i + 1; j < row.length; j++) {
+        const b = row[j];
+        if (Math.abs(a.label.y - b.label.y) >= 16) continue;
+        const need = a.label.x + a.half + b.half + 1 - b.label.x;
+        if (need < 0.5) continue;
+        const left = Math.min(need, Math.max(0, a.label.x - a.left));
+        const right = Math.min(need, Math.max(0, b.right - b.label.x));
+        a.label.x -= Math.min(left, Math.max(need / 2, need - right));
+        b.label.x += Math.min(right, Math.max(need / 2, need - left));
+        if (left || right) shifted = true;
+      }
+    }
+    if (!shifted) break;
+  }
+}
+
 const TAU = Math.PI * 2;
 const BLOOM_MS = 950;
 const DIM = 0.11;
@@ -407,12 +457,6 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
     return true;
   };
 
-  interface Box {
-    x0: number;
-    y0: number;
-    x1: number;
-    y1: number;
-  }
   const boxes: Box[] = [];
   const free = (b: Box) => {
     if (b.x0 < 0 || b.x1 > W || b.y0 < 0 || b.y1 > H) return false;
@@ -745,10 +789,12 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
       if (hover >= 0) claim(hover, true);
     }
 
-    // Bucket names: always there, set in small capitals over or under the disc.
+    // Bucket names sit above or below the disc. When zoomed, omit partial words at the edges.
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.font = REGION;
+    const fit = z <= fitZoom * 1.01;
+    const headings = [];
     for (let at = 0; at < s.regions.length; at++) {
       const reg = s.regions[at];
       const x = (reg.x - camera.x) * z + hw;
@@ -762,8 +808,15 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
       const nameW = ctx.measureText(name).width;
       if (spaced) ctx.letterSpacing = '0px';
       const countW = ctx.measureText(count).width;
-      const full = nameW + 6 + countW;
-      boxes.push({ x0: x - full / 2 - 4, y0: y - 8, x1: x + full / 2 + 4, y1: y + 8 });
+      headings.push({ at, x, y, name, count, nameW, rise, width: nameW + 6 + countW });
+    }
+    if (fit) spaceHeadings(headings, W);
+    for (const { at, x, y, name, count, nameW, rise, width: full } of headings) {
+      const reg = s.regions[at];
+      const half = full / 2 + 4;
+      const box = { x0: x - half, y0: y - 8, x1: x + half, y1: y + 8 };
+      if (!free(box)) continue;
+      boxes.push(box);
       const loud = reg.node >= 0 && (reg.node === focus || reg.node === cursor);
       const a = rise * (loud ? 1 : Math.max(0.5, regionVis[at]));
       ctx.textAlign = 'start';

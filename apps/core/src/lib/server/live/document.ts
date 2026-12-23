@@ -1,13 +1,13 @@
-// A chat's documents: the AI writes Markdown and Uuli makes the file on this Mac. A PDF is laid out
-// here with pdfkit (standard fonts, or a Mac font that has the letters when they need more), a web
-// page is Uuli's own HTML, and Word, RTF and ODT are made from that HTML by macOS's textutil. No
-// network, and nothing is opened or launched (rule 4).
+// A chat's documents: the AI writes Markdown and Uuli makes the file on this computer.
+// PDFKit lays out the PDF, using a system font for letters outside the standard set.
+// Linux writes Word, RTF and ODT from the parsed blocks. macOS uses textutil on HTML.
+// The resulting document is never opened and no network is needed (rule 4).
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { picturesFor, pictureLine, type Visuals, type Picture } from './visuals.ts';
-import { run, unavailable } from '@uuli/platform';
+import { os, run, unavailable, linuxDocumentFont } from '@uuli/platform';
 
 /** The kinds of document Uuli makes, by the file's extension. */
 export const DOC_FORMATS = ['pdf', 'docx', 'rtf', 'odt', 'html', 'png'] as const;
@@ -321,8 +321,13 @@ export async function toPdf(
   const parts: Buffer[] = [];
   doc.on('data', (b: Buffer) => parts.push(b));
   const ended = new Promise<void>((r) => doc.on('end', () => r()));
-  const wide = NOT_STANDARD.test(allText(blocks)) && existsSync(WIDE_FONT);
-  if (wide) doc.registerFont('wide', readFileSync(WIDE_FONT));
+  const fontFile = NOT_STANDARD.test(allText(blocks))
+    ? os === 'linux'
+      ? linuxDocumentFont()
+      : WIDE_FONT
+    : undefined;
+  const wide = fontFile && existsSync(fontFile);
+  if (wide) doc.registerFont('wide', readFileSync(fontFile));
   const fontFor = (r: Partial<Run>) =>
     wide
       ? 'wide'
@@ -533,8 +538,16 @@ export async function makeDocument(
   if (unavailable('word-documents'))
     return {
       ok: false,
-      message: 'Uuli makes Word, RTF and ODT documents only on a Mac. A PDF works here.'
+      message: 'Word, RTF and ODT export are unavailable on this computer. A PDF works here.'
     };
+  if (os === 'linux') {
+    try {
+      const { officeDocument } = await import('./office.ts');
+      return { ok: true, bytes: officeDocument(format, blocks), title };
+    } catch {
+      return { ok: false, message: `Uuli could not make that ${DOC_NAMES[format]}.` };
+    }
+  }
   // textutil reads the page from a file of its own and writes the document beside it.
   const dir = mkdtempSync(join(tmpdir(), 'uuli-doc-'));
   try {

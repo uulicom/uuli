@@ -2,7 +2,8 @@
 // command-line tools on the login PATH and global npm packages, by name.
 import { join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
-import { pathDirs } from '@uuli/platform';
+import { linuxDirs } from './linux.ts';
+import { os, pathDirs } from '@uuli/platform';
 import { run } from '../util/exec.ts';
 import { exists, fmt, list, missedWhy, ranMissed, type ListResult } from '../util/fs.ts';
 import { tokensFromName } from '../tokens.ts';
@@ -77,12 +78,14 @@ export const toolsScanner: Scanner = {
   kind: 'tools',
   label: 'Tools and games',
   reads:
-    'Names of Homebrew packages, editor extensions, Steam games, well-known command-line tools and global npm packages, and how many fonts you added.',
+    os === 'linux'
+      ? 'Editor extensions, Steam games, command-line tools, global npm packages and your font count.'
+      : 'Names of Homebrew packages, editor extensions, Steam games, well-known command-line tools and global npm packages, and how many fonts you added.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const items: RawItem[] = [];
 
     let brew: string | null = null;
-    for (const p of BREW_PATHS) if (!brew && (await exists(p))) brew = p;
+    for (const p of os === 'darwin' ? BREW_PATHS : []) if (!brew && (await exists(p))) brew = p;
     if (brew) {
       const [leaves, casks] = await Promise.all([
         brewList(ctx, { brew, args: ['leaves'], part: 'Homebrew packages' }),
@@ -100,7 +103,7 @@ export const toolsScanner: Scanner = {
             via: 'homebrew-cask'
           })
         );
-    } else ctx.log('Homebrew not installed');
+    } else if (os === 'darwin') ctx.log('Homebrew not installed');
 
     const editors: [string, string][] = [
       ['VS Code', join(ctx.home, '.vscode', 'extensions')],
@@ -122,7 +125,10 @@ export const toolsScanner: Scanner = {
         );
     }
 
-    const fonts = await list(join(ctx.home, 'Library', 'Fonts'));
+    const linux = os === 'linux' ? linuxDirs(ctx.home) : null;
+    const fonts = await list(
+      linux ? join(linux.data, 'fonts') : join(ctx.home, 'Library', 'Fonts')
+    );
     if (listed(ctx, 'Fonts', fonts)) {
       const count = fonts.entries.filter((e) => !e.name.startsWith('.')).length;
       items.push({
@@ -137,7 +143,9 @@ export const toolsScanner: Scanner = {
     }
 
     const steam = await list(
-      join(ctx.home, 'Library', 'Application Support', 'Steam', 'steamapps', 'common')
+      linux
+        ? join(linux.data, 'Steam/steamapps/common')
+        : join(ctx.home, 'Library', 'Application Support', 'Steam', 'steamapps', 'common')
     );
     if (listed(ctx, 'Steam games', steam)) {
       for (const e of steam.entries) {

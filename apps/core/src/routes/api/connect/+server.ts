@@ -1,6 +1,6 @@
 import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
-import { chatTarget } from '#lib/server/chat-models.ts';
+import { chatTarget, chatAgent, idOf, localWithoutFolder } from '#lib/server/chat-models.ts';
 import { providerHealth, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
 import { lmStudioReady } from '#lib/server/ai/lmstudio.ts';
@@ -12,17 +12,18 @@ import { defaultProfileDir, detectAgents } from '@uuli/funnel';
 import { startLogin, loginProgress, type LoginWatch } from '#lib/server/provider-login.ts';
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
-import { desktopDev, interactiveSignIn, readHome, NO_HOME } from '#lib/server/homes.ts';
+import { here } from '#lib/server/words.ts';
+import {
+  installedLinux,
+  desktopDev,
+  interactiveSignIn,
+  readHome,
+  NO_HOME
+} from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice, AccessChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
-import {
-  authenticate,
-  grantFor,
-  profileId,
-  provision,
-  TOKEN_SERVICE
-} from '#lib/server/mcp-grants.ts';
+import { grantFor, profileId, provision, TOKEN_SERVICE } from '#lib/server/mcp-grants.ts';
 import {
   agentEnv,
   windowsProfileEnv,
@@ -103,11 +104,15 @@ function run(
 }
 
 /**
- * What Claude runs on the Mac for each connection to get Uuli's header: it reads the token from
- * the login Keychain, so the token is never in Claude's settings file, its argv or this route's.
+ * Claude's settings only contain the keyring lookup. A Linux token travels
+ * through a pipe, never a process argument. Emit only a profile-shaped key.
  */
-const headersHelper = (id: string) =>
-  `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/security find-generic-password -s ${TOKEN_SERVICE} -a uuli-${id} -w)"`;
+function headersHelper(id: string, system: Os = os) {
+  if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('Invalid Uuli profile');
+  if (system === 'linux')
+    return `/usr/bin/secret-tool lookup -- uuli-service ${TOKEN_SERVICE} uuli-account uuli-${id} | /usr/bin/sed -nE 's/^${id}[.][a-zA-Z0-9_-]{43}$/{"Authorization":"Bearer &"}/p'`;
+  return `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/security find-generic-password -s ${TOKEN_SERVICE} -a uuli-${id} -w)"`;
+}
 
 // Claude Code 2.1.325 parses a dash as literal JSON. Pass a single argument on
 // every Mac version. Only Uuli-built, keyless configurations belong in argv.
@@ -172,7 +177,7 @@ function restoreArgs(system: Os, previous: unknown, id: string): ClaudeCommand |
     Object.keys(extra).length
   )
     return;
-  const expected = headersHelper(id);
+  const expected = headersHelper(id, system);
   if (helper !== undefined && helper !== expected) return;
   if (headers !== undefined) {
     // Migrate a legacy inline Authorization header to the profile's Keychain helper.
@@ -220,7 +225,7 @@ function isBridge(
 
 export function _claudeAddArgs(system: Os, url: string, id: string): ClaudeCommand {
   if (system === 'win32') return windowsClaude(windowsBridge(id, new URL(url).port || '80'));
-  return { args: claudeRegistration(url, headersHelper(id)) };
+  return { args: claudeRegistration(url, headersHelper(id, system)) };
 }
 
 type Client = AgentChoice & { profileDir: string };
@@ -232,7 +237,7 @@ function client(cli: unknown, dir: unknown): Client {
       cli !== 'agy' &&
       cli !== 'ollama' &&
       cli !== 'lmstudio' &&
-      !(cli === 'grok' && os === 'darwin')) ||
+      !(cli === 'grok' && (os === 'darwin' || os === 'linux'))) ||
     (dir !== undefined && typeof dir !== 'string')
   )
     error(400, 'Unknown AI profile.');
@@ -319,10 +324,7 @@ async function probeSignIn(
     const { loggedIn, email } = parse(status.out) ?? {};
     if (loggedIn === false) return false;
     if (!status.ok || loggedIn !== true) return null;
-    if (
-      (os === 'darwin' || os === 'win32') &&
-      !(await claudeSessionReady(agent, typeof email === 'string' ? email : undefined))
-    )
+    if (!(await claudeSessionReady(agent, typeof email === 'string' ? email : undefined)))
       return 'unavailable';
     return true;
   }
@@ -336,7 +338,7 @@ const unavailable =
 async function interactiveClient(cli: unknown, dir: unknown) {
   const home = readHome();
   if (!home || (!standIn && (home !== homedir() || isSandboxed())))
-    error(403, 'Sign in on your computer.');
+    error(403, `Sign in on your ${here.computer}.`);
   if (
     cli !== 'claude' &&
     cli !== 'codex' &&
@@ -405,6 +407,19 @@ function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string, chat?
   ]) {
     if (env[key]) clean[key] = env[key];
   }
+  // Grok's prompt environment deliberately excludes desktop handles.
+  // Only interactive sign-in needs access to the browser.
+  if (os === 'linux') {
+    for (const key of [
+      'XDG_RUNTIME_DIR',
+      'DBUS_SESSION_BUS_ADDRESS',
+      'DISPLAY',
+      'WAYLAND_DISPLAY',
+      'XAUTHORITY'
+    ]) {
+      if (process.env[key]) clean[key] = process.env[key];
+    }
+  }
   const args =
     cli === 'claude'
       ? ['auth', 'login']
@@ -463,7 +478,7 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
   if (cli === 'agy') {
     const listed = await run('agy', ['mcp', 'list'], env);
     if (!listed.ok || !/\buuli\b/i.test(listed.out)) return false;
-    return os === 'linux' || probeBridge(bridgeArgs(url, agent), env);
+    return probeBridge(bridgeArgs(url, agent), env);
   }
 
   const registration = await run(
@@ -479,14 +494,6 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
       : Array.isArray(data) && data.find((s) => s?.name === 'uuli' && s.scope === 'user');
   if (server?.name !== 'uuli' || server.enabled !== true) return false;
   const transport = cli === 'codex' ? server.transport : server;
-  if (os === 'linux') {
-    return (
-      transport?.url === endpoint &&
-      transport.bearer_token_env_var === 'UULI_MCP_TOKEN' &&
-      !!env.UULI_MCP_TOKEN &&
-      (await authenticate(env.UULI_MCP_TOKEN))?.id === profileId(agent)
-    );
-  }
   const args = bridgeArgs(url, agent);
   if (
     transport?.command !== process.execPath ||
@@ -517,7 +524,16 @@ async function probeBridge(args: string[], env: NodeJS.ProcessEnv) {
   ]
     .map((message) => JSON.stringify({ jsonrpc: '2.0', ...message }))
     .join('\n');
-  const probe = await run(process.execPath, args, env, handshake + '\n');
+  // The trusted bridge needs Secret Service. Keep these out of Grok's prompts.
+  const bridgeEnv =
+    os === 'linux'
+      ? {
+          ...env,
+          DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+          XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR
+        }
+      : env;
+  const probe = await run(process.execPath, args, bridgeEnv, handshake + '\n');
   const [hello, list] = probe.out.trim().split('\n').map(parse);
   return (
     probe.ok &&
@@ -600,10 +616,27 @@ export async function GET({ url }) {
   });
 }
 
+async function profileToken(agent: Client) {
+  try {
+    return await provision(agent);
+  } catch (cause) {
+    if (os !== 'linux') throw cause;
+    return null;
+  }
+}
+
+const noKeyring = () =>
+  json({
+    ok: false,
+    connected: false,
+    message: 'Uuli couldn’t save this connection. Unlock your desktop keyring and try again.'
+  });
+
 /** Only the Connect click may change a user-scope registration. */
 export async function POST({ request, url }) {
   const asked = (await request.json()) as Record<string, unknown> | null;
   if (
+    !(asked?.action === 'check-chat' && (asked.newChat === true || asked.chat !== undefined)) &&
     asked?.cli !== 'ollama' &&
     asked?.cli !== 'lmstudio' &&
     (await (await memory()).getSetting<AccessChoice>('access'))?.privateMode
@@ -619,13 +652,30 @@ export async function POST({ request, url }) {
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
     error(400, 'Connect from Uuli on this computer.');
   const interactive = asked?.interactive === true;
+  // Checking a Linux chat login never issues an MCP grant, starts an MCP
+  // helper or edits the provider's configuration. The post-login check uses
+  // the same action, without starting a second interactive sign-in.
+  const checkChat = asked?.action === 'check-chat';
   if (interactive || asked?.action !== undefined) {
     if (
       (!interactiveSignIn() && !standIn) ||
       request.headers.get('origin') !== url.origin ||
       request.headers.get('content-type')?.split(';')[0] !== 'application/json'
     )
-      error(403, 'Use Connect on this computer.');
+      error(403, `Use Connect on this ${here.computer}.`);
+    if (checkChat && (asked?.chat !== undefined || asked?.newChat === true)) {
+      if ((!installedLinux() && !standIn) || interactive) error(400);
+      const { chat, profile, newChat } = asked;
+      if (profile !== undefined && (typeof profile !== 'string' || !profile)) error(400);
+      if (newChat === true ? chat !== undefined : typeof chat !== 'string' || !chat || !profile)
+        error(400);
+      const current = await chatAgent(typeof chat === 'string' ? chat : { profile });
+      if (!current) return json({ ok: false, message: 'AI unavailable.' }, { status: 403 });
+      if (profile && idOf(current.agent) !== profile) error(409, 'The selected login changed.');
+      asked.cli = current.agent.cli;
+      asked.profileDir =
+        current.agent.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, current.agent.cli);
+    }
     if (asked?.action === 'reconnect') {
       // The account must still be selected. A saved login may look valid after a request rejected it.
       const { chat, id } = asked;
@@ -654,7 +704,21 @@ export async function POST({ request, url }) {
           headers: { 'cache-control': 'no-store' }
         }
       );
-    if (asked?.action !== undefined) error(400, 'Unknown setup action.');
+    if (checkChat && !installedLinux() && !standIn) error(403, 'Choose a profile in Uuli.');
+    if (asked?.action !== undefined && !checkChat) error(400, 'Unknown setup action.');
+  }
+  // Both Choose and Check all can probe a local service before it has created
+  // its default folder. This check neither creates a folder nor grants access.
+  if (checkChat && (asked?.cli === 'ollama' || asked?.cli === 'lmstudio')) {
+    const home = readHome();
+    const { cli, profileDir } = asked;
+    if (!home || typeof profileDir !== 'string' || !profileDir) error(400, 'Choose a profile.');
+    if (!localWithoutFolder({ cli, profileDir }, home)) {
+      if (interactive) await interactiveClient(cli, profileDir);
+      else client(cli, profileDir);
+    }
+    const status = cli === 'lmstudio' ? await lmStudioReady() : await ollamaReady();
+    return json({ ok: status.ok, message: status.ok ? 'Ready for chat in Uuli.' : status.message });
   }
   const agent = interactive
     ? await interactiveClient(asked?.cli, asked?.profileDir)
@@ -669,12 +733,12 @@ export async function POST({ request, url }) {
         message: (agent.cli === 'lmstudio' ? 'LM Studio' : 'Ollama') + ' is ready for Uuli Dev.'
       });
     }
-    await provision(agent);
+    if (!(await profileToken(agent))) return noKeyring();
     return json({
       ok: true,
       message:
         (agent.cli === 'lmstudio' ? 'LM Studio' : 'Ollama') +
-        ' is connected locally on this computer.'
+        ` is connected locally on this ${here.computer}.`
     });
   }
   const env = agentEnv(agent, await pathList());
@@ -686,7 +750,9 @@ export async function POST({ request, url }) {
         message: 'Update Grok Build to version 1.0.77 or later and try again.'
       });
   }
+  const prior = checkChat ? providerHealth(agent) : undefined;
   const status = await signInStatus(agent, env);
+  if (status === true && prior?.issue === 'sign-in') recovered(agent, prior.id);
   if (status === 'unavailable') return json({ ok: false, connected: false, message: unavailable });
   if (status === null)
     return json({
@@ -703,6 +769,7 @@ export async function POST({ request, url }) {
         headers: { 'cache-control': 'no-store' }
       }
     );
+  if (checkChat) return json({ ok: true, message: 'Ready for chat in Uuli.' });
   if (desktopDev()) {
     await (await memory()).setSetting(devPick(agent), true);
     return json({
@@ -712,7 +779,8 @@ export async function POST({ request, url }) {
   }
   const endpoint = url.origin + '/mcp';
   const id = profileId(agent);
-  await provision(agent);
+  const token = await profileToken(agent);
+  if (!token) return noKeyring();
   const registration = check(agent, 'mcp');
   const failed = (message = 'Could not save the connection. Check the profile and try again.') => {
     registration('failed');
@@ -747,18 +815,15 @@ export async function POST({ request, url }) {
       );
     }
   } else {
-    const args =
-      os === 'linux'
-        ? ['mcp', 'add', 'uuli', '--url', endpoint, '--bearer-token-env-var', 'UULI_MCP_TOKEN']
-        : [
-            'mcp',
-            'add',
-            ...(agent.cli === 'grok' ? ['--scope', 'user'] : []),
-            'uuli',
-            '--',
-            process.execPath,
-            ...bridgeArgs(url, agent)
-          ];
+    const args = [
+      'mcp',
+      'add',
+      ...(agent.cli === 'grok' ? ['--scope', 'user'] : []),
+      'uuli',
+      '--',
+      process.execPath,
+      ...bridgeArgs(url, agent)
+    ];
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
   const ok = await healthy(agent, env, url);
@@ -776,12 +841,6 @@ export async function POST({ request, url }) {
       ? 'Uuli is connected to ' +
         name +
         '. Reload tools or start a new session if it was already open.'
-      : os === 'linux' && agent.cli === 'codex'
-        ? 'Set UULI_MCP_TOKEN in the environment Codex starts with, then reconnect.'
-        : 'Saved, but ' +
-          name +
-          ' could not reach Uuli. Check ' +
-          (os === 'win32' ? 'Credential Manager' : 'Keychain') +
-          ' access and try again.'
+      : 'Saved, but ' + name + ` could not reach Uuli. Check ${here.keychain} access and try again.`
   });
 }

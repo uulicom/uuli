@@ -407,8 +407,12 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
   }
-  const restricted =
-    !capabilities.isLocal && (!gate.fullText || !(await fullTextAllowed(access, req.agent)));
+  // A local model can run a private task, but switching off memory in
+  // Balanced mode also pauses background calls to loopback providers.
+  // Recheck full-text grants even when a model runs on this computer.
+  const restricted = gate.fullText
+    ? !(await fullTextAllowed(access, req.agent))
+    : !capabilities.isLocal || !access?.privateMode;
   if (
     restricted &&
     (gate.fullText ||
@@ -674,9 +678,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     if (
       asked.signal?.aborted ||
       (!capabilities.isLocal &&
-        (latest?.privateMode ||
-          typeof latest?.aiReadsText !== 'boolean' ||
-          (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))))
+        (latest?.privateMode || typeof latest?.aiReadsText !== 'boolean')) ||
+      (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))
     )
       return { ok: false as const, why: 'failed' as const, tokens: null };
     if (live) live.diagnostics = scope();

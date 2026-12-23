@@ -3,12 +3,22 @@
 // real home folder.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { os } from '@uuli/platform';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useThrowawayHome } from './home.ts';
 import { extensionFinding, extensionRoots } from '../src/lib/server/defender.ts';
 
 test("Defender checks each Chromium browser's extensions under the same four names and folders", () => {
+  if (os === 'linux') {
+    assert.deepEqual(extensionRoots('/home/ana'), [
+      { browser: 'Microsoft Edge', base: '/home/ana/.config/microsoft-edge' },
+      { browser: 'Google Chrome', base: '/home/ana/.config/google-chrome' },
+      { browser: 'Brave', base: '/home/ana/.config/BraveSoftware/Brave-Browser' },
+      { browser: 'Chromium', base: '/home/ana/.config/chromium' }
+    ]);
+    return;
+  }
   assert.deepEqual(extensionRoots('/Users/ana'), [
     { browser: 'Microsoft Edge', base: '/Users/ana/Library/Application Support/Microsoft Edge' },
     { browser: 'Google Chrome', base: '/Users/ana/Library/Application Support/Google/Chrome' },

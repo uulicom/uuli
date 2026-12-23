@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
@@ -84,7 +85,8 @@
     patches = {};
     problem = '';
     await tick();
-    heading?.focus();
+    heading?.focus({ preventScroll: true });
+    heading?.closest('section')?.scrollIntoView({ block: 'start' });
   }
   type Stage = WorkflowDefinition['stages'][number];
   type Patch = Partial<Pick<Stage, 'gate' | 'interaction'> & { mode: SpecialistTarget['mode'] }>;
@@ -223,6 +225,11 @@
     flow?.slug === 'pr-review' ||
       flow?.stages.some((s) => s.workspace.mode === 'attach_pr_or_branch')
   );
+  const limited = $derived(
+    [...agents, ...inline]
+      .map((a) => library.profiles.find((p) => p.id === a.target.profileId)?.textLimit)
+      .find(Boolean)
+  );
   const blocked = $derived(
     !flow
       ? 'Choose a workflow.'
@@ -253,7 +260,7 @@
         .catch(() => (problem = 'Couldn’t read local branches.'));
   });
   async function launch() {
-    if (busy || !reviewed || blocked || !reviewing || !items.length) return;
+    if (busy || !reviewed || blocked || limited || !reviewing || !items.length) return;
     busy = true;
     try {
       await send('/api/agents', 'POST', {
@@ -278,7 +285,7 @@
 </script>
 
 <WorkflowDialog title={reviewing ? 'Review workflow' : 'Start a workflow'} {close} locked={busy}>
-  <section class="grid min-w-0 gap-4 wrap-anywhere p-6" aria-label="Start workflow">
+  <section class="grid min-w-0 gap-4 wrap-anywhere px-6 py-4" aria-label="Start workflow">
     <h2 bind:this={heading} tabindex="-1" class="sr-only">
       {reviewing ? 'Review ' + flow?.name : 'Choose a workflow and task'}
     </h2>
@@ -494,13 +501,6 @@
             </div>
           {/each}
         </div>
-        <div class="flex items-start gap-2 text-small text-content-secondary">
-          <Icon name="shield" size={16} class="mt-0.5 shrink-0" />
-          <p>
-            {new Intl.ListFormat('en').format(recipients)} will receive your task and the team’s work.
-            Review permissions before starting.
-          </p>
-        </div>
       {:else}
         <h3 class="font-display text-heading font-semibold">{flow?.name}</h3>
         <p class="copyable text-small text-content-secondary">{library.project}</p>
@@ -601,9 +601,12 @@
         {/each}
         <h3 class="font-semibold">Steps and permissions</h3>
         <p class="text-small text-content-secondary">
-          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!library.canElevate
-            ? ' Higher modes need Developer Mode for this isolated folder.'
-            : ''}
+          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{platform.os ===
+          'linux'
+            ? ' Linux workflows support Plan and Ask me. Shell commands and test runs are unavailable.'
+            : !library.canElevate
+              ? ' Higher modes need Developer Mode for this isolated folder.'
+              : ''}
         </p>
         {#each flow?.stages ?? [] as s, i (s.id)}
           {@const assignment = assignments[i]}
@@ -695,34 +698,64 @@
             </details>
           {/each}
         </details>
-        <label class="text-small">
-          <input type="checkbox" bind:checked={reviewed} />
-          Send these briefs and each step’s results to the listed profiles. Let the first agent compare
-          parallel reviews and check questions against approved specs. Start isolated worktrees and let
-          later steps share them. Use the modes above. Edits, Approve and Auto require an existing folder
-          Developer Mode grant.
-        </label>
       {/if}
     </fieldset>
-    {#if problem || blocked}<p role="alert">{problem || blocked}</p>{/if}
-
-    <div class="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-4">
-      <Button variant="quiet" disabled={busy} onclick={close}>Cancel</Button>
-      {#if reviewing}
-        <Button variant="secondary" disabled={busy} onclick={() => step(false)}>Back</Button>
-        <Button {busy} disabled={!reviewed || !!blocked || !items.length} onclick={launch}>
-          {items.length > 1 ? 'Start ' + items.length + ' runs' : 'Start workflow'}
-          <Icon name="arrow-right" size={16} />
-        </Button>
-      {:else}
-        <Button
-          disabled={!!loading || reading || !!blocked || !items.length}
-          onclick={() => step(true)}
-        >
-          {items.length > 1 ? 'Review ' + items.length + ' tasks' : 'Review and start'}
-          <Icon name="arrow-right" size={16} />
-        </Button>
-      {/if}
-    </div>
   </section>
+  {#snippet footer()}
+    <div
+      class="grid shrink-0 gap-3 border-t border-border-subtle bg-surface-card px-6 py-4 wrap-anywhere"
+    >
+      {#if reviewing}
+        <label class="flex items-start gap-2 text-small">
+          <input type="checkbox" class="mt-1 shrink-0" bind:checked={reviewed} disabled={busy} />
+          <span>
+            Send these briefs and each step’s results to the listed profiles. Let the first agent
+            compare parallel reviews and check questions against approved specs. Start isolated
+            worktrees and let later steps share them. Use the modes above.{#if platform.os !== 'linux'}
+              Edits, Approve and Auto require an existing folder Developer Mode grant.{/if}
+          </span>
+        </label>
+      {:else}
+        <div class="flex items-start gap-2 text-small text-content-secondary">
+          <Icon name="shield" size={16} class="mt-0.5 shrink-0" />
+          <p>
+            {new Intl.ListFormat('en').format(recipients)} will receive your task and the team’s work.
+            Review permissions before starting.
+          </p>
+        </div>
+      {/if}
+      {#if problem || blocked}<p role="alert">{problem || blocked}</p>
+      {:else if limited}<p role="status" class="text-small text-content-secondary">
+          Running this workflow needs full text for every assigned profile.
+          <a
+            class="text-accent-label whitespace-nowrap underline underline-offset-2"
+            href={'/settings#' + limited}
+          >
+            Review access
+          </a>
+        </p>{/if}
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="quiet" disabled={busy} onclick={close}>Cancel</Button>
+        {#if reviewing}
+          <Button variant="secondary" disabled={busy} onclick={() => step(false)}>Back</Button>
+          <Button
+            {busy}
+            disabled={!reviewed || !!blocked || !!limited || !items.length}
+            onclick={launch}
+          >
+            {items.length > 1 ? 'Start ' + items.length + ' runs' : 'Start workflow'}
+            <Icon name="arrow-right" size={16} />
+          </Button>
+        {:else}
+          <Button
+            disabled={!!loading || reading || !!blocked || !!limited || !items.length}
+            onclick={() => step(true)}
+          >
+            {items.length > 1 ? 'Review ' + items.length + ' tasks' : 'Review and start'}
+            <Icon name="arrow-right" size={16} />
+          </Button>
+        {/if}
+      </div>
+    </div>
+  {/snippet}
 </WorkflowDialog>

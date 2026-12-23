@@ -4,7 +4,56 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Day } from '@uuli/contract';
-import { dayTabs, emptyTodayLine, pageDetail } from '#lib/day/lines.ts';
+import {
+  dayRevision,
+  dayTabs,
+  emptyTodayLine,
+  linuxAppTime,
+  linuxDayLine,
+  pageDetail
+} from '#lib/day/lines.ts';
+
+test('Linux shows a positive short app visit without rounding it up or down to a minute', () => {
+  assert.equal(linuxAppTime(0.3), '<1 min');
+  assert.equal(linuxAppTime(0.7, true), '<1m');
+  assert.equal(linuxAppTime(1), '1 min');
+  assert.equal(linuxAppTime(59.7), '1h');
+  assert.equal(linuxAppTime(119.7, true), '2h');
+  assert.equal(linuxDayLine([{ kind: 'focus', minutes: 0.7 }]), 'Less than a minute in apps');
+});
+
+test('Linux counts hourly Claude Code entries without claiming a session count', () => {
+  const entry = { kind: 'agent', minutes: null };
+  assert.equal(linuxDayLine([entry]), '1 Claude Code entry');
+  assert.equal(
+    linuxDayLine([entry, { kind: 'file', minutes: null }, entry]),
+    '1 file change · 2 Claude Code entries'
+  );
+});
+
+test('the open day notices an app switch before the next sweep, then file and task changes', () => {
+  const v = { moments: 1, lastSweep: null, open: 0, check: 0, collecting: true };
+  assert.equal(dayRevision(v), dayRevision({ ...v }));
+  for (const patch of [
+    { moments: 2 },
+    { lastSweep: '2026-12-17T11:25:00Z' },
+    { open: 1 },
+    { check: 1 },
+    { collecting: false }
+  ])
+    assert.notEqual(dayRevision(v), dayRevision({ ...v, ...patch }));
+  assert.notEqual(dayRevision(v), dayRevision(null));
+});
+
+test('the Linux day counts changes even on a desktop that does not provide focus', () => {
+  const file = { kind: 'file', minutes: null };
+  assert.equal(linuxDayLine([file, file]), '2 file changes');
+  assert.equal(linuxDayLine([{ kind: 'focus', minutes: 1 / 3 }]), 'Less than a minute in apps');
+  assert.equal(
+    linuxDayLine([file, { kind: 'visit', minutes: null }, { kind: 'focus', minutes: 65 }]),
+    '1h 5m in apps · 1 page visit · 1 file change'
+  );
+});
 
 test('a page line names its site once, and a real page title still shows its site', () => {
   const cases: { state: string; title: string; detail: string | null; site: string | null }[] = [

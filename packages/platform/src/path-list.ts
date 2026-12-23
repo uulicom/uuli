@@ -5,7 +5,7 @@
 import { isSandboxed } from './sandbox.ts';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
-import { run } from './exec.ts';
+import { execFile } from 'node:child_process';
 import { os, type Os } from './os.ts';
 
 /** The PATH separator on `o`. */
@@ -75,6 +75,23 @@ export async function shellPath(
   return fallback;
 }
 
+// Only shellPath supplies these arguments. Keep the login probe separate from
+// the general program runner so file names never become shell instructions.
+function loginPath(args: string[]): Promise<{ ok: boolean; stdout: string }> {
+  const shell = process.env.SHELL || '/bin/zsh';
+  if (!posix.isAbsolute(shell) || shell.includes('\0'))
+    return Promise.resolve({ ok: false, stdout: '' });
+  return new Promise((resolve) => {
+    const child = execFile(
+      shell,
+      args,
+      { shell: false, timeout: 5000, killSignal: 'SIGKILL', encoding: 'utf8' },
+      (error, stdout) => resolve({ ok: !error, stdout })
+    );
+    child.stdin?.end();
+  });
+}
+
 let base: Promise<string> | undefined;
 
 function toolPath() {
@@ -83,10 +100,7 @@ function toolPath() {
   return (base ??=
     os === 'win32' || process.env.UULI_APP === '1' || isSandboxed()
       ? Promise.resolve(inherited)
-      : shellPath(
-          (args) => run(process.env.SHELL || '/bin/zsh', args, { timeoutMs: 5000, input: '' }),
-          inherited
-        ));
+      : shellPath(loginPath, inherited));
 }
 
 const cache = new Map<string, Promise<string[]>>();

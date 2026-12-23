@@ -110,7 +110,7 @@
       {problem}
       <Button variant="secondary" size="sm" onclick={refresh}>Reload</Button>
     </p>{/if}
-  {#key folder}
+  {#key tab + ':' + folder}
     <div class="min-h-0 flex-1 overflow-auto">
       {#if tab === 'connections'}<Connections />{:else if library}
         {#if tab === 'activity'}

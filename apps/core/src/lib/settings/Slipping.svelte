@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api, get } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
+  import { api, get } from '#lib/api.ts';
   import SwitchCard from './SwitchCard.svelte';
 
   let checked = $state<boolean | null>(null);

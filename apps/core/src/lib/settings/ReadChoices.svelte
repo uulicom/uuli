@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { SourceKind } from '@uuli/contract';
   import { onMount } from 'svelte';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import type { SourceInfo } from '#lib/api.ts';
   import SourceTiles from './SourceTiles.svelte';
   import DeepRead from './DeepRead.svelte';
@@ -40,6 +42,7 @@
       });
       if (!r.ok) throw new Error();
       choices = await r.json();
+      if ('source' in change && platform.os === 'linux') await refreshWatch();
     } catch {
       await load();
       error = 'Uuli could not confirm this change. Check the switch and try again.';

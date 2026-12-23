@@ -4,6 +4,7 @@
 // until turned on, only promises the order marks due soon, at most the daily cap, none in
 // protected time, silent, and never someone else's words or a held line. The routes read the
 // clock, so each row pins it. Every item is invented.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -8,6 +8,7 @@ import { history, record, resume, span } from '../diagnostics.ts';
 import { CLI_SETUP_RULE } from './cli-rule.ts';
 import { folderInput, folderSettings, setupSteps } from './folder-settings.ts';
 import { actions, gitAction } from './git-action.ts';
+import { installedLinux } from '../homes.ts';
 import { directCli, macCommandsAvailable } from './mac-command.ts';
 import { registerDevTools, SKILL_RULE, COMPUTER_RULE } from './dev-tools.ts';
 import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
@@ -2035,7 +2036,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 
 const SESSION_ON = (turn: LiveTurn) =>
   (turn.write?.session
-    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} Checks and commands require separate approval for this session.`
+    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${os === 'linux' ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
     : '') +
   " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
 
@@ -2050,7 +2051,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       .boolean()
       .optional()
       .describe(
-        'Set true only on the final edit if you will pause for the user to apply it before running requested tests or checks. Grants no command permission.'
+        os === 'linux'
+          ? 'Set true only on the final edit when waiting for the user to apply it before verifying the file with read_file. No shell commands or tests are available.'
+          : 'Set true only on the final edit if you will pause for the user to apply it before running requested tests or checks. Grants no command permission.'
       );
     server.registerTool(
       'edit_file' satisfies LiveTool,
@@ -2295,8 +2298,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
   );
   // An inline permission or a restored profile cannot make a command
   // sandbox available on an operating system that lacks it.
-  if (!available('live-commands')) return;
-  if (turn.tools.installs || turn.switches) registerInstall(server, turn);
+  if (!available('live-commands') && !installedLinux()) return;
+  if (available('live-commands') && (turn.tools.installs || turn.switches))
+    registerInstall(server, turn);
   if (!turn.write?.session) {
     if (turn.write && turn.project && turn.mode !== 'plan' && macCommandsAvailable()) {
       server.registerTool(
@@ -2321,7 +2325,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       {
         title: 'Offer a work session',
         description:
-          'Requests a work session for one Git repo. Uuli checks whether a card is needed. Call it when they ask for work in a repo that needs a session: running tests, general shell commands or editing code. Use repo_history for Git reads and the dedicated Git actions when offered without a session. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
+          os === 'linux'
+            ? 'Offer a work session for editing one local Git project. Use repo_history for Git reads. The user can start a new isolated worktree. Wait for approval. The session cannot run tests, commands or downloads.'
+            : 'Requests a work session for one Git repo. Uuli checks whether a card is needed. Call it when they ask for work in a repo that needs a session: running tests, general shell commands or editing code. Use repo_history for Git reads and the dedicated Git actions when offered without a session. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
         inputSchema: {
           path: filePath(turn).describe('The repo, such as "~/code/app"'),
           ...(turn.write?.canPreview
@@ -2351,7 +2357,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     },
     () => answer(turn, 'list_checks', async () => listChecks(turn))
   );
-  if (!turn.native || turn.native.reviewMode === 'ask')
+  if (os !== 'linux' && (!turn.native || turn.native.reviewMode === 'ask'))
     server.registerTool(
       'run_check' satisfies LiveTool,
       {
@@ -2534,32 +2540,33 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           })
       );
   }
-  server.registerTool(
-    'run_command' satisfies LiveTool,
-    {
-      title: 'Run a shell command',
-      description:
-        turn.native && !turn.native.reviewMode
-          ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
-          : `Runs a bash command in the work session's folder (or cwd inside it), until exit or Stop (set seconds only if the user requests a time limit), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
-      inputSchema: {
-        command: z.string(),
-        cwd: z.string().optional(),
-        seconds: z
-          .number()
-          .int()
-          .min(1)
-          .max(Math.floor(2147483647 / 1000))
-          .optional()
-      }
-    },
-    ({ command, cwd, seconds }) =>
-      answer(turn, 'run_command', async () =>
-        turn.native && !turn.native.reviewMode && command !== 'npm ci'
-          ? said('Use your native shell for this command.')
-          : runCommand(turn, command, cwd, seconds)
-      )
-  );
+  if (os !== 'linux')
+    server.registerTool(
+      'run_command' satisfies LiveTool,
+      {
+        title: 'Run a shell command',
+        description:
+          turn.native && !turn.native.reviewMode
+            ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
+            : `Runs a bash command in the work session's folder (or cwd inside it), until exit or Stop (set seconds only if the user requests a time limit), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
+        inputSchema: {
+          command: z.string(),
+          cwd: z.string().optional(),
+          seconds: z
+            .number()
+            .int()
+            .min(1)
+            .max(Math.floor(2147483647 / 1000))
+            .optional()
+        }
+      },
+      ({ command, cwd, seconds }) =>
+        answer(turn, 'run_command', async () =>
+          turn.native && !turn.native.reviewMode && command !== 'npm ci'
+            ? said('Use your native shell for this command.')
+            : runCommand(turn, command, cwd, seconds)
+        )
+    );
   if (!turn.native || turn.native.reviewMode === 'ask')
     server.registerTool(
       'commit' satisfies LiveTool,
@@ -2590,7 +2597,7 @@ function registerInstall(server: McpServer, turn: LiveTurn): void {
     'install_tool' satisfies LiveTool,
     {
       title: "Install a tool, with the user's yes",
-      description: `Prefer an existing project CLI. Check local package bins and PATH first. If a required CLI is missing from both, propose it with install_tool now instead of asking the user to install it manually. Asks to install one tool on the user's Mac when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. Wait for the inline Install decision and the result. After success, continue the task in this turn, including any requested version check. Do not ask for another message or retry a declined install. The installer runs as the user with internet access for up to 10 minutes. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
+      description: `Prefer an existing project CLI. Check local package bins and PATH first. If a required CLI is missing from both, propose it with install_tool now instead of asking the user to install it manually. Asks to install one tool on the user's computer when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. Wait for the inline Install decision and the result. After success, continue the task in this turn, including any requested version check. Do not ask for another message or retry a declined install. The installer runs as the user with internet access for up to 10 minutes. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
       inputSchema: {
         manager: z.enum(['brew', 'npm', 'pipx', 'pip', 'uv']),
         package: z.string().describe('The package\'s name, such as "jq" or "cowsay"'),

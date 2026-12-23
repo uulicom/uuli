@@ -3,7 +3,7 @@
 // Manager, under this account only. The hub serializes changes per account.
 import type { SecretId } from '@uuli/platform';
 import { randomUUID } from 'node:crypto';
-import { readSecret, saveSecret, deleteSecret } from '../secrets.ts';
+import { CredentialStoreUnavailable, readSecret, saveSecret, deleteSecret } from '../secrets.ts';
 
 const LIMIT = 2560;
 const CHUNK = 1800; // 2,400 base64 characters, plus the revision and separator
@@ -18,19 +18,24 @@ function part(key: Key, slot: Slot, i: number): Key {
   return { ...key, account: key.account + '.' + slot + '.' + i };
 }
 
+function unavailable(): never {
+  throw new CredentialStoreUnavailable('Credential Manager unavailable');
+}
+
 async function get(key: Key) {
-  const raw = await readSecret(key, { strict: true });
-  if (raw !== null && typeof raw !== 'string') throw Error('Credential Manager unavailable');
+  const raw = await readSecret(key, { strict: true }).catch(unavailable);
+  if (raw !== null && typeof raw !== 'string') unavailable();
   return raw;
 }
 
 async function put(key: Key, value: string) {
-  if ((await saveSecret(key, value)) !== true) throw Error('Could not store the sign-in');
+  if ((await saveSecret(key, value).catch(unavailable)) !== true)
+    throw new CredentialStoreUnavailable('Could not store the sign-in');
 }
 
 async function drop(key: Key) {
-  if ((await get(key)) !== null && (await deleteSecret(key)) !== true)
-    throw Error('Could not remove the sign-in');
+  if ((await get(key)) !== null && (await deleteSecret(key).catch(unavailable)) !== true)
+    throw new CredentialStoreUnavailable('Could not remove the sign-in');
 }
 
 function header(value: string | null) {

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { clock } from '@uuli/contract';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { linuxAppTime } from './lines.ts';
   import { ribbonHours } from './ribbon.ts';
 
   /**
@@ -25,7 +27,8 @@
     const times = moments.map((m) => new Date(m.at).getTime());
     const ends = moments.map((m) => new Date(m.at).getTime() + (m.minutes ?? 0) * 60_000);
     const from = Math.floor(Math.min(...times) / HOUR) * HOUR;
-    const to = Math.max(from + 4 * HOUR, Math.ceil(Math.max(...ends) / HOUR) * HOUR);
+    const minimum = platform.os === 'linux' ? HOUR : 4 * HOUR;
+    const to = Math.max(from + minimum, Math.ceil(Math.max(...ends) / HOUR) * HOUR);
     return { from, to };
   });
 
@@ -48,7 +51,11 @@
     return ribbonHours(width, 0, n).map((i) => span.from + i * HOUR);
   });
   const dur = (min: number) =>
-    min >= 60 ? `${Math.floor(min / 60)}h ${Math.round(min % 60)}m` : `${Math.round(min)}m`;
+    platform.os === 'linux'
+      ? linuxAppTime(min, true)
+      : min >= 60
+        ? `${Math.floor(min / 60)}h ${Math.round(min % 60)}m`
+        : `${Math.round(min)}m`;
   const total = $derived(apps.reduce((s, [, m]) => s + m, 0));
 </script>
 

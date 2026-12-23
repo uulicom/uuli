@@ -194,7 +194,9 @@ export async function scanFolders(
 
 /** The apps on this Mac, by name without ".app". */
 export function installedApps(
-  dirs = ['/Applications', '/Applications/Utilities', join(readHome() ?? NO_HOME, 'Applications')]
+  dirs = os === 'darwin'
+    ? ['/Applications', '/Applications/Utilities', join(readHome() ?? NO_HOME, 'Applications')]
+    : []
 ): string[] {
   const out = new Set<string>();
   for (const d of dirs) {

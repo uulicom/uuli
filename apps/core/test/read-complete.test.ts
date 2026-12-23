@@ -2,6 +2,7 @@
 // keeps what it found, writes no gone, ends no topic and stores the gap; a whole read clears it.
 // A source's first finished read is when the list starts, even when it found nothing. Every
 // scanner here is a test one, and every name and address is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';

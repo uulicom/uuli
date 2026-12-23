@@ -1,6 +1,7 @@
 // Reading a source into the log, with the messages source over a made-up chat database: where
 // a read starts, what a re-read brings back and keeps out, where the cursor lands, and where a
 // re-read for the text readers must start. Every name and address is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ import type {
 } from '@uuli/contract';
 import { emptyMemory, namesOff, useThrowawayHome } from './home.ts';
 import { seedBeliefs, type SeedLine } from './claims-seed.ts';
-import { calendarDb, calendarDbPath } from './calendar-db.ts';
+const { calendarDb, calendarDbPath } = await import('./calendar-db.ts');
 import { byPlace, sameVector } from './fake-embed.ts';
 
 // The run reads the login shell's PATH; `true` prints nothing, so it falls back to this PATH and

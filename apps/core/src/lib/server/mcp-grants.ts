@@ -104,6 +104,16 @@ export async function fullTextAllowed(
   return id ? profileText(id) : true;
 }
 
+/** For display only. The gate checks again before sending anything. */
+export async function textLimit(
+  access: AccessChoice,
+  agent: AgentChoice
+): Promise<import('../no-ai.ts').TextLimit | undefined> {
+  if (await fullTextAllowed(access, agent)) return;
+  if (access.privateMode) return 'private-mode';
+  return access.aiReadsText === true ? 'profile-access' : 'full-text';
+}
+
 export async function profilesForSettings() {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const agent = access?.agent && profileOf(access.agent);

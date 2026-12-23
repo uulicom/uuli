@@ -13,6 +13,7 @@
     type Permission,
     type PermissionState
   } from './permissions.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { scope } from './permission-switches.ts';
   import { readAgain } from './store.svelte.ts';
 
@@ -43,6 +44,7 @@
           allow,
           continue: proceed
         });
+        if (id === 'aiReadsText' && allow) window.dispatchEvent(new Event('uuli-chat-models'));
         if (!result.recorded)
           toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
       }
@@ -76,7 +78,9 @@
       title={id === 'writingStudy'
         ? 'Let your AI learn your writing style?'
         : permissionLabels[id] + '?'}
-      meta={scope[id]}
+      meta={id === 'documents' && platform.os === 'linux'
+        ? 'Read text in your selected folders, including PDFs with selectable text.'
+        : scope[id]}
     >
       <p class="text-small text-content-muted">
         {#if id === 'writingStudy'}

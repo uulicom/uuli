@@ -13,6 +13,7 @@
     "stage": "node scripts/stage.ts --smoke",
     "bundle": "node scripts/stage.ts && node scripts/sign.ts",
     "verify": "node scripts/sign.ts --verify",
+    "bundle:linux": "node scripts/bundle-linux.ts",
     "sample:windows": "node scripts/windows-sample.mjs",
     "test:windows-ui": "node --disable-sigusr1 scripts/windows-ui.mjs",
     "bundle:windows": "node scripts/bundle-windows.ts",

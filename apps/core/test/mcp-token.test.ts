@@ -81,6 +81,7 @@ test('profiles have independent secrets, permissions and revocation', async () =
   assert.equal(await (await memory()).getSetting('mcp-token'), null);
 });
 const windows = process.platform === 'win32';
+const system = windows ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin';
 
 test('Connect gives Claude a credential helper, never the token', async () => {
   const boundary = secretStore();
@@ -154,7 +155,9 @@ test('Connect gives Claude a credential helper, never the token', async () => {
       assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
       assert.match(
         added.headersHelper,
-        /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
+        system === 'linux'
+          ? /secret-tool lookup -- uuli-service ai\.uuli\.mcp uuli-account uuli-[a-f0-9]{32}/
+          : /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
       );
     }
     const keyInFile = async (servers: Record<string, unknown>) => {
@@ -190,8 +193,7 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   const agent = { cli: 'claude' as const, profileDir };
   const url = new URL('http://127.0.0.1:4700/api/connect');
   const prior = JSON.parse(
-    _claudeAddArgs(windows ? 'win32' : 'darwin', 'http://127.0.0.1:4600/mcp', profileId(agent))
-      .args[5]
+    _claudeAddArgs(system, 'http://127.0.0.1:4600/mcp', profileId(agent)).args[5]
   );
   const save = (uuli?: unknown) => writeFileSync(file, JSON.stringify({ mcpServers: { uuli } }));
   const commands: string[][] = [];
@@ -308,10 +310,18 @@ test('Claude receives one keyless JSON argument with the system credential reade
 
 for (const cli of ['codex', 'grok']) {
   test(
-    cli + ' stores a keyless Mac command and must actually list Uuli tools',
-    { skip: process.platform !== 'darwin' },
-    async () => {
+    cli + ' stores a keyless command and must actually list Uuli tools',
+    { skip: process.platform !== 'darwin' && process.platform !== 'linux' },
+    async (t) => {
       const profile = join(dir, 'home', '.' + cli);
+      if (process.platform === 'linux') {
+        const before = process.env.DBUS_SESSION_BUS_ADDRESS;
+        process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=' + join(dir, 'test-bus');
+        t.after(() => {
+          if (before === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+          else process.env.DBUS_SESSION_BUS_ADDRESS = before;
+        });
+      }
       mkdirSync(profile, { recursive: true });
       if (cli === 'grok')
         writeFileSync(
@@ -331,6 +341,10 @@ for (const cli of ['codex', 'grok']) {
         assert.equal(JSON.stringify([args, input]).includes(token), false);
         if (cmd === process.execPath) {
           probes++;
+          if (process.platform === 'linux') {
+            assert.equal(env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=' + join(dir, 'test-bus'));
+            assert.equal(env.XDG_RUNTIME_DIR, process.env.XDG_RUNTIME_DIR);
+          }
           assert.deepEqual(args, launch);
           const methods = input!
             .trim()
@@ -349,6 +363,8 @@ for (const cli of ['codex', 'grok']) {
         if (cli === 'grok') {
           if (args[0] === '--version') return { ok: true, out: 'grok 1.0.77' };
           assert.equal(env.GROK_HOME, profile);
+          assert.equal(env.DBUS_SESSION_BUS_ADDRESS, undefined);
+          assert.equal(env.XDG_RUNTIME_DIR, undefined);
           assert.equal(env.GROK_CLAUDE_MCPS_ENABLED, 'false');
         }
         if (args[0] === 'login') return { ok: true, out: 'Logged in using ChatGPT' };
@@ -446,6 +462,10 @@ test('Dev checks supported sign-ins without touching the installed MCP registrat
         );
       const url = new URL('http://127.0.0.1:4610/api/connect?cli=' + cli);
       const connected = async () => (await (await GET({ url } as never)).json()).connected;
+      if (cli === 'grok' && process.platform !== 'darwin' && process.platform !== 'linux') {
+        await assert.rejects(connected(), { status: 400 });
+        continue;
+      }
       assert.equal(await connected(), false);
       const request = new Request(url, {
         method: 'POST',

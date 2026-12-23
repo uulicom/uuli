@@ -1,6 +1,7 @@
 // The gate every line leaving the Mac passes through. The rows live in gate-rows/, one file per
 // group of exits; this runner sets a throwaway home first, then loads every row file, and holds
 // the rows that run over every exit. Every name is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { calendarFromNodes, nodesAsCalendar } from './claims-seed.ts';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';

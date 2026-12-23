@@ -8,7 +8,8 @@ import { defaultProfileDir, describeSources, detectAgents, profileLabelFor } fro
 import { memory } from '@uuli/memory';
 import { sourceTile } from '#lib/switches.ts';
 import { modelsPresent } from '@uuli/models';
-import { redirectedFolder, userFolder } from '@uuli/platform';
+import { os, redirectedFolder, userFolder } from '@uuli/platform';
+import { discardFront } from '#lib/server/sources/front.ts';
 import { ownProfileDir } from '#lib/server/agent-env.ts';
 import type { WelcomeAgent } from '#lib/api.ts';
 import { findCodeFolders } from '#lib/server/code-folders.ts';
@@ -184,5 +185,10 @@ export async function PATCH({ request }: { request: Request }) {
     {},
     tile ? { field: 'sources', set: { [source]: on } } : { field: 'deep', set: { [detail]: on } }
   );
+  // Switching off and back on between desktop samples must still end the old stretch.
+  if (os === 'linux' && !on) {
+    if (source === 'apps') discardFront();
+    else if (source === 'browser' || detail === 'searches') discardFront('browser-titles');
+  }
   return json(await readChoices());
 }

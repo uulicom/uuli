@@ -575,7 +575,7 @@ async function execute(
     afterReveal(state.id, 'life.buckets', async () => {
       const bucketsStart = Date.now();
       try {
-        const s = await startSuggesting(choice.agent);
+        const s = await startSuggesting(revealAgent);
         mark(
           'life.buckets',
           { ms: Date.now() - bucketsStart, buckets: s.buckets.length, by: s.by },

@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { get } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
+  import { get } from '#lib/api.ts';
+  import { folders } from '#lib/chats/folders.svelte.ts';
   import type { folderAccess } from '#lib/server/folder-defaults.ts';
   import Icon from '#lib/ui/Icon.svelte';
   let { id, inline = true }: { id: string; inline?: boolean } = $props();
-  const access = $derived(
-    get<Awaited<ReturnType<typeof folderAccess>>>(
+  const access = $derived.by(() => {
+    void folders.list;
+    void folders.accessRevision;
+    return get<Awaited<ReturnType<typeof folderAccess>>>(
       '/api/chats/folders/' + encodeURIComponent(id) + '?access'
-    )
-  );
+    );
+  });
 </script>
 
 <div class="text-caption text-content-secondary grid gap-2 px-2.5 py-2">
@@ -52,11 +55,16 @@
             {entry.level === 'read' ? 'Read only' : 'Read & write'}
           </span>
         </div>
-        <span class="text-content-muted">
-          {entry.from ? 'From ' + entry.from : ''}{entry.status !== 'connected'
-            ? ' · Disconnected'
-            : ''}
-        </span>
+        {#if entry.from || entry.status !== 'connected'}
+          <span class="text-content-muted">
+            {[
+              entry.from ? 'From ' + entry.from : '',
+              entry.status !== 'connected' ? 'Disconnected' : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        {/if}
       </div>
     {/each}
   {:catch}

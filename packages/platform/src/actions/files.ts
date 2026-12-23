@@ -6,9 +6,21 @@
 import { renameSync } from 'node:fs';
 import { os } from '../os.ts';
 import { powershellJson } from '../powershell.ts';
+import * as linux from './files-linux.ts';
 import * as windows from './files-windows.ts';
 import { runAction } from './run.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
+
+const FOLDER_DIALOG = `
+import gi, json
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+picker = Gtk.FileChooserNative.new("Choose a project folder for Uuli", None,
+    Gtk.FileChooserAction.SELECT_FOLDER, "Choose", "Cancel")
+picker.set_local_only(True)
+print(json.dumps(picker.get_filename() if picker.run() == Gtk.ResponseType.ACCEPT else None))
+picker.destroy()
+`;
 
 // The picker only returns a path. The live-writes route checks the folder,
 // shows it in the editor and waits for a separate click to grant access.
@@ -30,6 +42,15 @@ export async function chooseProjectFolder(): Promise<string | null | Unavailable
     const chosen = await powershellJson(PICK_WINDOWS, 300_000);
     if (typeof chosen !== 'string') throw new Error('Could not open the project folder picker.');
     return chosen || null;
+  }
+  if (os === 'linux') {
+    const r = await runAction('/usr/bin/python3', ['-I', '-c', FOLDER_DIALOG], {
+      timeoutMs: 300_000,
+      maxBuffer: 64 * 1024
+    });
+    if (!r.ok) throw new Error('Could not open the project folder picker.');
+    const path: unknown = JSON.parse(r.stdout);
+    return typeof path === 'string' && path.startsWith('/') && !path.includes('\0') ? path : null;
   }
   const script = [
     'activate',
@@ -73,6 +94,7 @@ export async function trashFiles(paths: string[]): Promise<(string | null)[] | U
   const off = unavailable('organize-trash');
   if (off) return off;
   if (paths.length === 0) return [];
+  if (os === 'linux') return linux.trashFiles(paths);
   if (os === 'win32') return windows.trashFiles(paths);
   const args = [...AS_TRASH.flatMap((l) => ['-e', l]), ...paths];
   const r = await runAction('/usr/bin/osascript', args, {
@@ -88,7 +110,8 @@ export async function trashFiles(paths: string[]): Promise<(string | null)[] | U
  * Puts a file `trashFiles` moved back at `original`. Throws, as `renameSync` does, when it cannot.
  * On Windows the Recycle Bin's record of it goes too, so the bin no longer lists it.
  */
-export function restoreFromTrash(trashed: string, original: string): void {
+export function restoreFromTrash(trashed: string, original: string): void | Promise<void> {
+  if (os === 'linux') return linux.restore(trashed, original);
   if (os === 'win32') return windows.restoreFromBin(trashed, original);
   renameSync(trashed, original);
 }
@@ -98,6 +121,7 @@ export async function filesInUse(paths: string[]): Promise<Set<string> | Unavail
   const off = unavailable('organize-in-use');
   if (off) return off;
   if (paths.length === 0) return new Set();
+  if (os === 'linux') return linux.filesInUse(paths);
   if (os === 'win32') return windows.filesInUse(paths);
   const r = await runAction('/usr/sbin/lsof', ['-F', 'n', '--', ...paths], {
     maxBuffer: 8 * 1024 * 1024
@@ -112,6 +136,7 @@ export async function lockedFiles(paths: string[]): Promise<Set<string> | Unavai
   const off = unavailable('organize-in-use');
   if (off) return off;
   if (paths.length === 0) return new Set();
+  if (os === 'linux') return linux.lockedFiles(paths);
   if (os === 'win32') return windows.lockedFiles(paths);
   const r = await runAction('/usr/bin/stat', ['-f', '%Sf\t%N', '--', ...paths], {
     maxBuffer: 8 * 1024 * 1024

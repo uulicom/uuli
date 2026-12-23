@@ -86,7 +86,13 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   const login =
     native?.trusted || process.env.XAI_API_KEY
       ? null
-      : mkdtempSync(join(dirname(cwd), 'uuli-grok-'));
+      : mkdtempSync(
+          // Linux often mounts /tmp separately. Keep the single hard link
+          // beside the login, outside both the profile and the writable turn.
+          process.platform === 'linux'
+            ? join(dirname(profile), '.uuli-grok-')
+            : join(dirname(cwd), 'uuli-grok-')
+        );
   try {
     if (login) {
       const file = join(login, 'auth.json');

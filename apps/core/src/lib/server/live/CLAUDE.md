@@ -2,13 +2,18 @@
 
 Claude and Codex work sessions and persistent Codex chats can call `share_update` to post a milestone in its own thread and continue. The callback belongs to that turn and returns only an acknowledgement. See `docs/decisions/2026-12-17_chat-updates-stay-with-the-answer.md`.
 
-A chat's read and write tools: what the user's AI may read and change on this Mac during one chat turn, through Uuli's own MCP endpoint (`/mcp/local`). Rulings: `docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md` (reads), `docs/decisions/2026-12-07_uuli-writes-on-the-mac.md` (writes, work sessions, commands, commits). Paths are from `apps/core/`.
+A chat's read and write tools: what the user's AI may read and change on this computer during one chat turn, through Uuli's own MCP endpoint (`/mcp/local`). Rulings: `docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md` (reads), `docs/decisions/2026-12-07_uuli-writes-on-the-mac.md` (writes, work sessions, commands, commits). Paths are from `apps/core/`.
 
 - In installed Uuli for Mac and daily Dev, `credential-use.ts` checks chat and folder access. `service-read.ts` and `private-packages.ts` use `../ai/credential-request.ts` for authenticated GET requests. `mac-command.ts` requires separate approval for every authenticated CLI invocation. See `docs/decisions/2026-12-18_project-credentials.md`.
 
 - `launch.ts` checks chat app requests and their local targets (`docs/decisions/2026-12-17_open-an-app-from-chat.md`).
 
 - `mode.ts` binds the selected chat mode to a reviewed checkout and profile (`docs/decisions/2026-12-18_chat-modes.md`).
+
+## Linux preview
+
+- `worktree.ts` validates the approved project, checkout and branch. The Linux platform adapter restricts the Git subprocesses. Check the project identity again when resuming or cleaning up. Allow inspected local changes, isolated checkout work and the existing review cards. Do not route Linux through the Mac command runner, developer grants, project servers, package installation or pull request publishing.
+- `office.ts` creates DOCX, ODT and RTF in process. PDF creation uses a known font from the platform and the first page is rendered through Poppler. Keep output behind the same file card and Undo flow. See `test/linux-office.test.ts` and `test/linux-worktree.test.ts`.
 
 ## Reads
 

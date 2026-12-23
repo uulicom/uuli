@@ -163,7 +163,10 @@
             }[info.agent] ?? info.agent)
           : 'None'
     )}
-    {@render row('pill', 'mic')}
+    {#if platform.os === 'linux'}{@render row('speech', 'speaker')}{:else}{@render row(
+        'pill',
+        'mic'
+      )}{/if}
     {@render row('track', 'refresh', tracking)}
     {@render row('sort', 'list', sorting)}
     {#if platform.os === 'darwin'}

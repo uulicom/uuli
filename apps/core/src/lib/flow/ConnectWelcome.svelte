@@ -40,7 +40,14 @@
   } = $props();
 
   let profiles = $state<{ agent: WelcomeAgent; dir: string; key: string; setup?: string }[]>([]);
-  let connections = $state<Record<string, boolean>>({});
+  // A verified login can answer a chat without an MCP registration. Keep
+  // these results separate even when the person changes the checkbox.
+  let registerApps = $state(false);
+  let checked = $state<Record<string, boolean>>({});
+  let registered = $state<Record<string, boolean>>({});
+  const chatOnly = $derived(platform.linuxDesktop && !registerApps);
+  const connections = $derived(chatOnly ? checked : registered);
+  const readyLabel = $derived(chatOnly ? 'Ready' : 'Connected');
   let primaryKey = $state(NO_AI);
   let provider = $state<WelcomeAgent>();
   let installing = $state(false);
@@ -53,6 +60,9 @@
   let loadFailed = $state(false);
   let message = $state('');
   let width = $state(800);
+  let viewport = $state(820);
+  const compact = $derived(platform.linuxDesktop && width >= 620 && viewport < 900);
+  let footer = $state<HTMLElement>();
   const id = $props.id();
   const pageSize = 6;
   let page = $state(0);
@@ -68,9 +78,13 @@
   );
   const pageStart = $derived(page * pageSize);
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
-  let viewport = $state(820);
   const orbit = $derived(
-    profileOrbit(visible.length, width, Math.min(pageSize, matches.length), viewport <= 688)
+    profileOrbit(
+      visible.length,
+      width,
+      Math.min(pageSize, matches.length),
+      viewport <= 688 || compact
+    )
   );
   let phase = $state<'leaving' | 'arriving' | null>(null);
   const blocked = $derived(locked || !!busy || batch || installing || !!provider || !!phase);
@@ -100,6 +114,16 @@
   const colors = $derived(new Map(profiles.map((p, i) => [p.key, wireColor(i, profiles.length)])));
   const connectedCount = $derived(profiles.filter((p) => connections[p.key]).length);
   const chosen = $derived(profiles.find((p) => p.key === primaryKey && connections[p.key]));
+  function profileLabel(agent: WelcomeAgent, dir: string) {
+    if (platform.linuxDesktop) {
+      if (agent.cli === 'ollama' || agent.cli === 'lmstudio') return 'Local · 127.0.0.1';
+      if (agent.profiles.length === 1) return agent.profiles[0].label || 'Default profile';
+    }
+    return profileName(
+      dir,
+      agent.profiles.map((p) => p.dir)
+    );
+  }
   $effect(() => {
     if (picking) onready?.(blocked || loading ? undefined : chosen?.key);
   });
@@ -116,7 +140,8 @@
       const detected = found.flatMap((agent) =>
         agent.profiles.map(({ dir, setup, connected, primary, transcriptBytes = 0 }, order) => {
           const key = loginKey(agent.cli, dir);
-          connections[key] = !agent.install && (connections[key] || connected);
+          registered[key] = !agent.install && (registered[key] || connected);
+          checked[key] = !agent.install && (checked[key] || connected);
           return { agent, dir, key, setup, order, transcriptBytes, primary: connected && primary };
         })
       );
@@ -208,9 +233,16 @@
     message = '';
     if (connections[key]) {
       primaryKey = key;
+      await showResult();
       return;
     }
     await link(agent, dir, key, false);
+  }
+
+  async function showResult() {
+    if (!platform.linuxDesktop || !picking) return;
+    await tick();
+    footer?.scrollIntoView({ block: 'nearest' });
   }
 
   async function connectAll() {
@@ -224,29 +256,34 @@
       for (const [index, profile] of pending.entries()) {
         if (stopping || !picking) break;
         page = Math.floor(matches.indexOf(profile) / pageSize);
-        message = `Connecting ${index + 1} of ${pending.length}…`;
+        message = `${chatOnly ? 'Checking' : 'Connecting'} ${index + 1} of ${pending.length}…`;
         await link(profile.agent, profile.dir, profile.key, true);
         if (!connections[profile.key]) failed++;
       }
       const signIn = matches.some((p) => p.setup && !p.agent.install && !connections[p.key]);
       message = stopping
-        ? 'Stopped connecting profiles.'
+        ? chatOnly
+          ? 'Stopped checking profiles.'
+          : 'Stopped connecting profiles.'
         : failed || signIn
           ? 'Choose a remaining profile to sign in or try again.'
           : '';
     } finally {
       batch = false;
       stopping = false;
+      await showResult();
     }
   }
 
   async function link(agent: WelcomeAgent, dir: string, key: string, together: boolean) {
     busy = key;
+    const check = chatOnly;
+    const add = check ? api.checkChatProfile : addConnection;
     try {
       const [result] = await Promise.all([
         together
-          ? addConnection({ cli: agent.cli, profileDir: dir, interactive: false })
-          : connection.connect(agent.cli, dir, addConnection),
+          ? add({ cli: agent.cli, profileDir: dir, interactive: false })
+          : connection.connect(agent.cli, dir, add),
         pause(ms(together ? 240 : 520))
       ]);
       if (!picking) return;
@@ -260,15 +297,17 @@
         return;
       }
       zap = key;
-      connections[key] = true;
+      checked[key] = true;
+      if (!check) registered[key] = true;
       if (!together || !chosen) primaryKey = key;
-      if (!together) message = result.message;
+      if (!together) message = check ? '' : result.message;
       await pause(ms(500));
     } catch {
       if (!together) message = `Could not connect to ${agent.label}. Try again.`;
     } finally {
       zap = '';
       busy = '';
+      if (!together) await showResult();
     }
   }
 </script>
@@ -278,23 +317,42 @@
   bind:this={welcome}
   class="welcome"
   class:comparing
+  class:compact={compact && picking}
   class:docked={!picking}
   aria-labelledby={picking ? 'connect-title' : undefined}
 >
   {#if picking}
     <header class="text-center" bind:clientWidth={width}>
-      <h1 id="connect-title">Connect your AI</h1>
+      <h1 id="connect-title">{chatOnly ? 'Choose your AI' : 'Connect your AI'}</h1>
       <p class="text-small text-content-secondary mt-1">
         {#if chosen}
           <span class="primary-path" title={chosen.dir}>
-            Primary · {chosen.agent.label} · {chosen.dir || 'Default profile'}
+            Primary · {chosen.agent.label} · {platform.linuxDesktop
+              ? profileLabel(chosen.agent, chosen.dir)
+              : chosen.dir || 'Default profile'}
           </span>
         {:else if platform.os === 'win32'}
           Choose a profile on this computer. Uuli will help you sign in if needed.
+        {:else if chatOnly}
+          Choose a profile to check its sign-in for chat in Uuli.
+        {:else if platform.linuxDesktop}
+          Connect a profile to let its app ask Uuli for context.
         {:else}
           Connect a profile or install an app. Choose a connected profile to make it primary.
         {/if}
       </p>
+      {#if platform.linuxDesktop && profiles.length}
+        <label class="text-small text-content-secondary mt-2 inline-flex items-center gap-2">
+          <input
+            type="checkbox"
+            class="size-4 accent-(--color-accent)"
+            disabled={blocked || loading}
+            bind:checked={registerApps}
+            onchange={() => (message = '')}
+          />
+          Also let these apps ask Uuli for context
+        </label>
+      {/if}
     </header>
 
     {#if profiles.length > pageSize}
@@ -316,7 +374,8 @@
         <span class="range" role="status">
           {matches.length
             ? `${pageStart + 1}–${pageStart + visible.length} of ${matches.length}`
-            : '0 matches'} · {connectedCount} connected
+            : '0 matches'} · {connectedCount}
+          {chatOnly ? 'ready' : 'connected'}
         </span>
         <div class="flex gap-1">
           <Button
@@ -414,8 +473,10 @@
           title={batch
             ? 'Finish the current profile and stop'
             : allLinked
-              ? 'All profiles connected'
-              : `Connect signed-in profiles across all matching pages (${queue.length})`}
+              ? chatOnly
+                ? 'All profiles ready'
+                : 'All profiles connected'
+              : `${chatOnly ? 'Check' : 'Connect'} signed-in profiles across all matching pages (${queue.length})`}
           onclick={() => (batch ? (stopping = true) : connectAll())}
         >
           <Icon
@@ -429,10 +490,14 @@
               ? 'Stopping…'
               : 'Stop'
             : allLinked
-              ? 'Connected'
+              ? readyLabel
               : query
-                ? 'Connect matches'
-                : 'Connect all'}
+                ? chatOnly
+                  ? 'Check matches'
+                  : 'Connect matches'
+                : chatOnly
+                  ? 'Check all'
+                  : 'Connect all'}
         </button>
       {/if}
       <div class="deck" bind:this={deck}>
@@ -461,7 +526,9 @@
                   ? selected
                     ? 'Uuli’s primary AI'
                     : 'Set as Uuli’s primary AI'
-                  : 'Connect'}: {agent.label}{agent.install
+                  : chatOnly
+                    ? 'Choose'
+                    : 'Connect'}: {agent.label}{agent.install
               ? ''
               : ', ' + (dir || 'Default profile')}"
             onclick={() => connect(agent, dir)}
@@ -490,10 +557,7 @@
                     lmstudio: `Local on this ${platform.words.computer}`,
                     ollama: `Local on this ${platform.words.computer}`
                   }[agent.cli]
-                : profileName(
-                    dir,
-                    agent.profiles.map((p) => p.dir)
-                  )}
+                : profileLabel(agent, dir)}
             </span>
             <span class="card-state">
               <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
@@ -501,11 +565,19 @@
                   ? 'Continue setup'
                   : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
                 in{:else if linked && !selected}
-                <span class="connected-label">Connected</span><span class="primary-action">
+                <span class="connected-label">{readyLabel}</span><span class="primary-action">
                   Make primary
                 </span>
               {:else}
-                {busy === key && !linked ? 'Connecting…' : linked ? 'Connected' : 'Connect'}
+                {busy === key && !linked
+                  ? chatOnly
+                    ? 'Checking…'
+                    : 'Connecting…'
+                  : linked
+                    ? readyLabel
+                    : chatOnly
+                      ? 'Choose'
+                      : 'Connect'}
               {/if}
             </span>
           </button>
@@ -516,7 +588,7 @@
 
   {#if picking}
     <ProviderInstall bind:provider bind:busy={installing} refresh={discover} ready={installed} />
-    <footer class="flex flex-col items-center gap-3 text-center">
+    <footer bind:this={footer} class="flex flex-col items-center gap-3 text-center">
       <div class="text-small text-content-secondary max-w-[35rem]" role="status">
         {#if loading}
           Looking for AI profiles on this {platform.words.computer}…
@@ -525,9 +597,11 @@
             Try again
           </button>
         {:else if !profiles.length}
-          {#if platform.os === 'win32'}
-            Uuli couldn’t find an AI command-line tool. Install Claude Code, Codex or Antigravity
-            CLI for Windows and restart Uuli, or go back and choose Private to use Uuli without AI.
+          {#if platform.os === 'linux'}
+            No AI found. Install and sign in to Codex, Claude Code, Antigravity or Grok Build, or
+            start a local model.
+            <button class="underline" onclick={discover}>Check again</button>
+            <p class="mt-2">To use Uuli without AI, go back and choose Private.</p>
           {:else}
             No supported AI apps found. Go back to choose Private to use Uuli without AI.
           {/if}
@@ -549,7 +623,13 @@
   {/if}
 </section>
 
-<div class="mark" bind:this={mark} class:charging={!!busy && !zap} class:firing={!!zap}>
+<div
+  class="mark"
+  bind:this={mark}
+  class:pinned={platform.os === 'linux'}
+  class:charging={!!busy && !zap}
+  class:firing={!!zap}
+>
   <UuliDraw playing={!enteredSetup || working} loop={working} class="main-mark" />
   {#if busy}<UuliDraw playing={false} label="" class="charge-light" />{/if}
 </div>
@@ -759,6 +839,11 @@
     transform-origin: center top;
     transition: transform var(--motion-slow) cubic-bezier(0.32, 0, 0.16, 1);
   }
+  /* WebKitGTK otherwise moves the logo through Check all when a profile becomes
+     ready, and through the next heading when setup gets taller. */
+  .mark.pinned {
+    transition: none;
+  }
   .welcome.docked {
     position: relative;
     z-index: 1;
@@ -786,9 +871,12 @@
   .welcome.comparing + .mark {
     opacity: 0;
   }
-  @media (min-width: 701px) and (max-height: 720px) {
+  @media (max-height: 720px) and (min-width: 701px) {
+    .welcome.comparing {
+      margin-block-end: 0.25rem;
+    }
     .comparing .slot {
-      inline-size: 5rem;
+      inline-size: 4rem;
     }
   }
   .mark :global(svg) {
@@ -845,6 +933,33 @@
   }
   .station.claude {
     --provider: var(--color-provider-claude);
+  }
+  .welcome.compact {
+    padding-block: 0.25rem;
+  }
+  .compact header h1 {
+    font-size: clamp(1.6rem, 3.4vw, 2.25rem);
+  }
+  .compact header p {
+    margin-inline: auto;
+    margin-block-start: 0.375rem;
+    max-inline-size: 42rem;
+  }
+  .compact .sky {
+    margin-block: 0.75rem 0.25rem;
+  }
+  .compact .station {
+    padding: 0.45rem 0.8rem;
+    gap: 0.2rem;
+    min-block-size: 5.5rem;
+  }
+  .compact .folder {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .compact footer [role='status']:empty {
+    display: none;
   }
   .station:enabled:hover,
   .station:focus-visible {

@@ -16,6 +16,8 @@ export interface MailState {
  * they say "email" and never read it.
  */
 export function cannotSee(w: Words, mail: MailState = { on: false }): string {
+  if (w.system === 'Linux')
+    return 'The Linux scan skips your mail, chat messages and calendars. Uuli can only use a connected service with the access you give it.';
   if (w.computer !== 'Mac') return 'Uuli does not read your email, and it cannot see your phone.';
   if (mail.on)
     return 'Uuli reads your mail in Apple Mail, not in other mail apps or on the web, and it cannot see your phone.';

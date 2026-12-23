@@ -53,10 +53,18 @@ export function installedWindows(
   return os === 'win32' && installedApp(env, production);
 }
 
-// Only a packaged Windows app may start a browser sign-in. The login
+export function installedLinux(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return os === 'linux' && installedApp(env, production);
+}
+
+// Only a packaged Windows or Linux app may start a browser sign-in. The login
 // handler also requires a real home, a known profile and a same-origin POST.
 export function interactiveSignIn() {
-  return process.platform === 'darwin' || installedWindows();
+  return process.platform === 'darwin' || installedWindows() || installedLinux();
 }
 
 export function macDesktop(env = process.env, os = process.platform) {

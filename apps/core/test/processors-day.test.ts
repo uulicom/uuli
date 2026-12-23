@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { dayOf, type UuliEvent } from '@uuli/contract';
+import { os } from '@uuli/platform';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('processors-day', { scan: true, tmp: true });
@@ -227,8 +228,7 @@ test('the day keeps two days of messages and pages, and joins window titles to t
     {
       id: `focus:${since}`,
       title: 'Code',
-      detail:
-        'tide-0.ts (9 min) · tide-1.ts (8 min) · tide-2.ts (7 min) · tide-3.ts (6 min) · tide-4.ts (5 min) · tide-5.ts (1 min)',
+      detail: `tide-0.ts (9 min) · tide-1.ts (8 min) · tide-2.ts (7 min) · tide-3.ts (6 min) · tide-4.ts (5 min) · tide-5.ts (${os === 'linux' ? '<1' : '1'} min)`,
       minutes: 12.3
     },
     { id: 'imessage:3502', title: 'Rowan', detail: 'Fresh news from the harbour', minutes: null },

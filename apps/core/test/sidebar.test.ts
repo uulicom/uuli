@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { chatSetupAction } from '../src/lib/no-ai.ts';
 import { groupCount, placeNotices, PLACES } from '../src/lib/shell/places.ts';
+
+test('chat and folder menus take an unconfigured Linux login to the right settings section', () => {
+  assert.equal(chatSetupAction(), undefined);
+  assert.deepEqual(chatSetupAction('private-mode'), {
+    href: '/settings#private-mode',
+    label: 'Review Private mode'
+  });
+  assert.deepEqual(chatSetupAction('connect'), {
+    href: '/settings#primary',
+    label: 'Choose an AI for chat'
+  });
+});
 
 test('Tasks and ordinary open items do not open Your Mac', () => {
   const notices = placeNotices(3, [{ kind: 'ask' }, { kind: 'plan' }]);

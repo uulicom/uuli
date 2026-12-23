@@ -3,7 +3,7 @@ import { get, send, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { chats, loadChats } from './store.svelte.ts';
 import { pendingQuestion, refresh } from './thread.ts';
-import type { TeamLibrary } from './team.ts';
+import { inactiveStarter, type TeamLibrary } from './team.ts';
 import type { Trail } from './progress.ts';
 
 type Guest = NonNullable<Trail['guest']>;
@@ -46,6 +46,9 @@ export class Participants {
   }
   get last() {
     return this.lines.at(-1);
+  }
+  get inactive() {
+    return inactiveStarter(this.hostId, this.library);
   }
   get retired() {
     return this.library?.removed?.find((a) => a.id === this.hostId);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiKnowsNames from '#lib/settings/AiKnowsNames.svelte';
   import PhotosChoice from '#lib/people/PhotosChoice.svelte';
   let savingPhotos = $state(false);
   let cached = $state(false);

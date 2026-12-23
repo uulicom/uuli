@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { chats } from '#lib/chats/store.svelte.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -178,7 +179,7 @@
                 >
                   Open
                 </Button>
-                {#if row.session && status?.branch}
+                {#if platform.macDesktop && row.session && status?.branch}
                   <Button
                     size="sm"
                     variant="quiet"

@@ -55,7 +55,14 @@
   let saved = $state(false);
   let busy = $state(false);
   let issue = $state('');
-  const project = $derived(platform.can('live-commands') ? library.project : undefined);
+  const project = $derived(platform.os === 'win32' ? undefined : library.project);
+  const limited = $derived(
+    tasks
+      .map(
+        (t) => library.profiles.find((p) => p.id === find(t.agentId).target.profileId)?.textLimit
+      )
+      .find(Boolean)
+  );
   const valid = $derived(
     tasks.every(
       (t) =>
@@ -84,7 +91,7 @@
     }
   }
   async function launch() {
-    if (busy || !valid || !title.trim() || title.length > 3000) return;
+    if (busy || !valid || (project && limited) || !title.trim() || title.length > 3000) return;
     busy = true;
     issue = '';
     try {
@@ -224,6 +231,18 @@
     {#if !valid}<p class="text-small text-status-danger-label">
         Choose available profiles and fill in every assignment.
       </p>{/if}
+    {#if limited && !saving}
+      <p class="text-small text-content-secondary" role="status">
+        {#if project}A project handoff needs full text for every assigned profile.{:else}The agent
+          can only see the plan and this assignment. Its instructions and chat history are off.{/if}
+        <a
+          class="text-accent-label whitespace-nowrap underline underline-offset-2"
+          href={'/settings#' + limited}
+        >
+          Review access
+        </a>
+      </p>
+    {/if}
     {#if issue}<p role="alert" class="text-small text-status-danger-label">{issue}</p>{/if}
     {#if saving}
       <label class="block">
@@ -254,7 +273,7 @@
           </Button>{/if}
         <Button
           class="max-w-full"
-          disabled={!valid || !title.trim() || title.length > 3000}
+          disabled={!valid || !!(project && limited) || !title.trim() || title.length > 3000}
           {busy}
           onclick={launch}
         >

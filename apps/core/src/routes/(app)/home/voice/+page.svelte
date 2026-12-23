@@ -32,6 +32,7 @@
       return;
     }
     if (!voiceBridge) return;
+    if (platform.os === 'linux' || !voiceBridge) return;
     let revision = 0;
     async function check() {
       const request = ++revision;

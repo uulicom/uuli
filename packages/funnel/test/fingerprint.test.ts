@@ -130,6 +130,10 @@ test('the look for AI logins starts no AI app in a sandbox, and asks each its ve
     starts.length = 0;
     const agents = await detectAgents({ home, foldersOnly: true });
     assert.deepEqual(starts, []);
+    assert.equal(
+      agents.find((a) => a.cli === 'grok')?.path,
+      ['darwin', 'linux'].includes(platform.os) ? join(bin, 'grok') : undefined
+    );
     assert.deepEqual(
       agents.find((a) => a.cli === 'claude')?.profiles.map((p) => p.dir),
       [join(home, '.claude'), join(home, '.claude-work')]

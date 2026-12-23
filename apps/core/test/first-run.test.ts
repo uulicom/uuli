@@ -331,7 +331,20 @@ describe('readsLine', () => {
   });
 });
 
-import { mayNote } from '../src/lib/flow/day-choice.ts';
+import { linuxDaySource, mayNote } from '../src/lib/flow/day-choice.ts';
+test('a Linux inventory alone cannot fill a day and only app access can supply foreground activity', () => {
+  const files = { sources: { files: true }, folders: [] };
+  assert.equal(linuxDaySource(null), 'none');
+  assert.equal(linuxDaySource({ sources: { system: true }, folders: [] }), 'none');
+  assert.equal(linuxDaySource(files), 'none');
+  assert.equal(linuxDaySource({ ...files, folders: ['/home/peach/Documents'] }), 'other');
+  for (const sources of [{ browser: true }, { agents: true }, { apps: true }]) {
+    const choice = { sources, folders: [] };
+    assert.equal(linuxDaySource(choice), sources.apps ? 'apps' : 'other');
+    assert.equal(mayNote(choice, false, 'linux'), false);
+    assert.equal(mayNote(choice, true, 'linux'), true);
+  }
+});
 test('noting requires a separate opt-in and a selected, permitted source', () => {
   const choice = {
     sources: { messages: true, calendar: true },
@@ -479,6 +492,30 @@ test('Windows setup keeps redirected folders and chat alerts out until chosen', 
     assert.match(summary(selected), /chat app alerts/);
     assert.doesNotMatch(summary(selected), /Messages|Calendar|Mac\b|Apple Mail/);
     assert.equal(summary(withRead(selected, 'messages', false)), summary(choice));
+  }
+});
+
+test('Linux presets cannot propose unavailable sources or start day notes automatically', async () => {
+  const { firstChoice, setupDisclosure, connectedPicks } =
+    await import('../src/lib/flow/read-my-mac.ts');
+  for (const { id: mode } of PRIVACY_MODES) {
+    const choice = firstChoice({
+      data: DATA,
+      mode,
+      agentKey: mode === 'private' ? 'none' : 'claude|/home/ada/.claude',
+      can: (id) => !['messages', 'mail', 'calendar', 'music'].includes(id)
+    });
+    const summary = setupDisclosure(choice, connectedPicks(choice, false, false), 'Claude Code');
+    for (const key of ['messages', 'calendar', 'mail'] as const) {
+      assert.equal(choice.sources[key], false);
+      assert.equal(choice.deep[key], false);
+    }
+    assert.equal(choice.aiReadsText, mode === 'connected');
+    assert.equal(choice.liveWrites, false);
+    assert.equal(choice.liveInstalls, false);
+    assert.equal(mayNote(choice, false, 'linux'), false);
+    assert.doesNotMatch(summary, /\b(Mac|Messages|Calendar|Mail|music)\b/);
+    assert.match(summary, mode === 'private' ? /No AI connected/ : /Claude Code/);
   }
 });
 

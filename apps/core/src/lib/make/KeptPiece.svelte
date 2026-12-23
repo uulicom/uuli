@@ -1,6 +1,7 @@
 <script lang="ts">
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount } from 'svelte';
+  import { afterNavigate } from '$app/navigation';
   import VoiceFeedback from '#lib/chats/VoiceFeedback.svelte';
   import { startChat } from '#lib/chats/store.svelte.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
@@ -9,6 +10,7 @@
   import Unavailable from '#lib/ui/Unavailable.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { printLinuxDraft } from './print.ts';
 
   /**
    * A piece kept as a file in Uuli Drafts, opened again: its words as they are on disk now, with
@@ -16,6 +18,16 @@
    * it; the chat's AI reads the file itself.
    */
   let { id }: { id: string } = $props();
+  let task = $state('');
+  afterNavigate(({ from }) => {
+    if (
+      platform.os === 'linux' &&
+      from?.url.pathname === '/list' &&
+      from.url.hash.startsWith('#item=')
+    ) {
+      task = '/list' + from.url.hash;
+    }
+  });
 
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
@@ -35,6 +47,8 @@
   let editing = $state(false);
   let saving = $state(false);
   let editError = $state('');
+  let printBody: HTMLDivElement | undefined = $state();
+  let printing = $state(false);
   const local = $derived(unfinished('piece:' + id));
   const words = $derived(local.entry?.body ?? draft?.body ?? '');
   let behind = $state(false);
@@ -45,6 +59,13 @@
 
   onMount(() => {
     void load();
+    if (!platform.linuxDesktop) return;
+    const unavailable = () =>
+      toast(
+        'This desktop couldn’t open the print dialog. Copy the draft to print it in another app.'
+      );
+    window.addEventListener('uuli-print-unavailable', unavailable);
+    return () => window.removeEventListener('uuli-print-unavailable', unavailable);
   });
 
   async function load() {
@@ -118,17 +139,40 @@
 
   async function copy() {
     if (!draft) return;
-    await navigator.clipboard.writeText(words);
-    toast('Copied.');
+    try {
+      await navigator.clipboard.writeText(words);
+      toast('Copied.');
+    } catch {
+      toast('Couldn’t copy the draft. Select the text and copy it yourself.');
+    }
+  }
+
+  async function printDraft() {
+    if (!printBody || printing) return;
+    printing = true;
+    try {
+      if (platform.linuxDesktop) await printLinuxDraft(printBody);
+      else window.print();
+    } catch {
+      toast('Couldn’t open the print dialog. Try again.');
+    } finally {
+      printing = false;
+    }
   }
 
   async function finder() {
     if (!draft?.file) return;
-    await fetch('/api/draft/finder', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ file: draft.file })
-    });
+    try {
+      const r = await fetch('/api/draft/finder', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ file: draft.file })
+      });
+      if (r.ok && (await r.json()).ok) return;
+    } catch {
+      // A failed request needs the same guidance as a missing file.
+    }
+    toast(`Couldn’t show the draft in ${w.fileManager}. Check that the file is still there.`);
   }
 
   /** A chat about the kept piece, named by its file so the chat's AI can open it. */
@@ -152,10 +196,11 @@
 
 <div class="flex flex-col gap-4">
   <a
-    href="/home"
+    href={task || '/home'}
     class="text-content-secondary hover:text-content-primary text-small flex items-center gap-1 self-start"
   >
-    <Icon name="chevron-right" size={14} class="rotate-180" /> Home
+    <Icon name="chevron-right" size={14} class="rotate-180" />
+    {task ? 'Back to task' : 'Home'}
   </a>
   {#if busy}
     <p class="text-content-muted text-small" role="status">Opening…</p>
@@ -163,7 +208,7 @@
     <p class="text-status-danger-label text-small" role="alert">{error}</p>
   {:else if draft}
     <article class="card speak-in arrive flex flex-col gap-3 px-5 py-4">
-      <div class="print-document flex flex-col gap-3">
+      <div bind:this={printBody} class="print-document flex flex-col gap-3">
         <div>
           <h1 class="text-title font-bold">{draft.title}</h1>
           {#if draft.file}<p class="text-content-muted text-caption mt-1">
@@ -250,7 +295,7 @@
                 Undo edit
               </Button>{/if}
           {/if}
-          <Button size="sm" variant="quiet" onclick={() => window.print()}>Print</Button>
+          <Button size="sm" variant="quiet" disabled={printing} onclick={printDraft}>Print</Button>
           {#if draft.file}<Button
               size="sm"
               variant="quiet"

@@ -4,7 +4,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Missed, ReadContext, UuliEvent } from '@uuli/contract';
-import { isDenied } from '@uuli/platform';
+import { isDenied, os } from '@uuli/platform';
 import type { DayKind } from '../processors/moments.ts';
 import { nowOrLater } from './jump.ts';
 import type { JumpableSource } from './read.ts';
@@ -15,7 +15,7 @@ const EVERY_MINUTES = 2;
 /** "-Users-sam-code-acme-web" to "acme/web": the project, readably. */
 export function projectName(dir: string): string {
   const parts = dir
-    .replace(/^-Users-[^-]+-/, '')
+    .replace(/^-(?:Users|home)-[^-]+-/, '')
     .split('-')
     .filter(Boolean);
   const skip = new Set([
@@ -82,7 +82,7 @@ export const agentsSource = {
   reads: 'Which projects your AI coding sessions were in, by folder name, never what was said',
   runs: { everyMinutes: EVERY_MINUTES },
   async *read(ctx: ReadContext, since?: string): AsyncIterable<UuliEvent> {
-    if (ctx.switches.agents === false) return;
+    if (os === 'linux' ? ctx.switches.agents !== true : ctx.switches.agents === false) return;
     const until = ctx.now.getTime();
     const from = since ? new Date(since).getTime() : until - EVERY_MINUTES * 60_000;
     const missed: Missed[] = [];

@@ -68,8 +68,7 @@ test(
       reason: `Not available on ${os === 'win32' ? 'Windows' : 'Linux'} yet`
     };
     const offHere = ACTIONS.filter(([feature]) => !available(feature));
-    // Linux has none of them yet; a Windows run checks those still waiting for their port.
-    if (os === 'linux') assert.equal(offHere.length, ACTIONS.length);
+    assert.ok(offHere.some(([feature]) => feature === 'open-app'));
     for (const [, name, call] of offHere) assert.deepEqual(await call(), off, name);
   }
 );
@@ -119,7 +118,8 @@ test('isUnavailable knows an unavailable answer from every other answer', () => 
 // exists only on macOS and Linux.
 const saysSigterm = (file: string) => [
   '-e',
-  `process.on('SIGTERM', () => { require('node:fs').writeFileSync(${JSON.stringify(file)}, 'term'); process.exit(0); }); setInterval(() => {}, 1000);`
+  `process.on('SIGTERM', () => { require('node:fs').writeFileSync(process.argv[1], 'term'); process.exit(0); }); setInterval(() => {}, 1000);`,
+  file
 ];
 
 test(

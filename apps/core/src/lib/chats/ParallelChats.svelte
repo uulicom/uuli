@@ -68,8 +68,19 @@
     }))
   ]);
   const shared = $derived(tasks.filter((t) => t.workspace === 'shared_worktree').length);
+  const limited = $derived(
+    tasks
+      .map(
+        (t) =>
+          library.profiles.find(
+            (p) => p.id === agents.find((a) => a.id === t.agentId)?.target.profileId
+          )?.textLimit
+      )
+      .find(Boolean)
+  );
   const blocked = $derived(
     !agents.length ||
+      !!limited ||
       shared === 1 ||
       tasks.some((t) => !t.goal.trim() || (t.workspace === 'attach_pr_or_branch' && !t.ref))
   );
@@ -246,6 +257,15 @@
         </p>
       {/if}
     {/if}
+    {#if limited}<p role="status" class="text-small text-content-secondary">
+        Parallel work needs full text for every assigned profile.
+        <a
+          class="text-accent-label whitespace-nowrap underline underline-offset-2"
+          href={'/settings#' + limited}
+        >
+          Review access
+        </a>
+      </p>{/if}
     {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
   </fieldset>
   <div

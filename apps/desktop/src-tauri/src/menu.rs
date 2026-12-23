@@ -71,9 +71,13 @@ pub fn build(app: &AppHandle, lines: &[String], _login: Login) -> tauri::Result<
     menu.append_items(&[&MenuItem::with_id(
         app,
         ASK,
-        "Ask Uuli about this app",
+        if cfg!(target_os = "linux") {
+            "Ask Uuli"
+        } else {
+            "Ask Uuli about this app"
+        },
         true,
-        Some("Ctrl+Alt+U"),
+        crate::overlay::supports_shortcut().then_some("Ctrl+Alt+U"),
     )?])?;
     #[cfg(target_os = "macos")]
     menu.append(&CheckMenuItem::with_id(
@@ -102,14 +106,14 @@ pub fn build(app: &AppHandle, lines: &[String], _login: Login) -> tauri::Result<
     Ok(menu)
 }
 
-/// Starts the thread that refreshes the lines and, on the Mac, posts notices.
+/// Starts the thread that refreshes the lines and, on macOS and Linux, posts notices.
 /// Safe to call each time the core answers; only the first call starts it.
 pub fn start(app: AppHandle, port: u16) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         thread::spawn(move || loop {
             refresh(&app, port);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             notice::poll(&app, port);
             sleep(REFRESH);
         });
@@ -177,12 +181,13 @@ fn update(app: &AppHandle, lines: Vec<String>, login: Login) {
     }
 }
 
-/// The silent Mac notification for a promise due soon. The core decides when
+/// The silent desktop notification for a promise due soon. The core decides when
 /// one is due, counts the daily cap and holds the switch; the shell only posts.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod notice {
     use serde::Deserialize;
     use tauri::{AppHandle, Manager};
+    #[cfg(target_os = "macos")]
     use tauri_plugin_notification::NotificationExt;
 
     use crate::server;
@@ -199,7 +204,7 @@ mod notice {
     }
 
     /// Asks the core for a notice and posts it, while Uuli's window is not in
-    /// front. A refused or broken reply, or a post macOS refuses, is logged.
+    /// front. A refused or broken reply, or a post the desktop refuses, is logged.
     pub fn poll(app: &AppHandle, port: u16) {
         let result = poll_with(
             in_front(app),
@@ -250,6 +255,7 @@ mod notice {
 
     /// Posts the notice with no sound. It opens and focuses nothing; macOS brings
     /// Uuli forward only if the user clicks it.
+    #[cfg(target_os = "macos")]
     fn post(app: &AppHandle, notice: Notice) -> Result<(), String> {
         let builder = app.notification().builder().title(notice.title);
         let builder = match notice.body {
@@ -259,6 +265,66 @@ mod notice {
         builder
             .show()
             .map_err(|e| format!("the notification was not shown: {e}"))
+    }
+
+    // org.freedesktop.Notifications uses (susssasa{sv}i). The desktop can
+    // forward or retain a notification. Keep the promise text inside Uuli.
+    #[cfg(target_os = "linux")]
+    fn message(title: &str) -> gio::glib::Variant {
+        use gio::glib::ToVariant;
+        let hints = std::collections::BTreeMap::from([
+            ("suppress-sound", true.to_variant()),
+            ("transient", true.to_variant()),
+            ("desktop-entry", "Uuli".to_variant()),
+        ]);
+        (
+            "Uuli",
+            0_u32,
+            "Uuli",
+            title,
+            "",
+            Vec::<String>::new(),
+            hints,
+            -1_i32,
+        )
+            .to_variant()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn post(_: &AppHandle, notice: Notice) -> Result<(), String> {
+        const SERVICE: &str = "org.freedesktop.Notifications";
+        let cancel = gio::Cancellable::NONE;
+        gio::bus_get_sync(gio::BusType::Session, cancel)
+            .and_then(|bus| {
+                bus.call_sync(
+                    Some(SERVICE),
+                    "/org/freedesktop/Notifications",
+                    SERVICE,
+                    "Notify",
+                    Some(&message(&notice.title)),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2000,
+                    cancel,
+                )
+            })
+            .map(|_| ())
+            .map_err(|_| "the desktop did not accept the reminder".to_owned())
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn linux_reminders_are_silent_transient_and_have_no_body() {
+        let args = message("A promise is due soon.");
+        assert_eq!(args.type_().as_str(), "(susssasa{sv}i)");
+        assert_eq!(args.child_value(4).str(), Some(""));
+        let hints = args
+            .child_value(6)
+            .get::<std::collections::HashMap<String, gio::glib::Variant>>()
+            .unwrap();
+        for name in ["suppress-sound", "transient"] {
+            assert_eq!(hints[name].get::<bool>(), Some(true));
+        }
     }
 }
 
@@ -289,6 +355,7 @@ pub mod login {
         "Open Uuli when I log in (allow it in System Settings, Login Items)";
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     pub enum Login {
         On,
         Off,
@@ -338,6 +405,7 @@ pub mod login {
     }
 
     /// True when the shell runs as `<name>.app/Contents/MacOS/<binary>`.
+    #[cfg(any(test, target_os = "macos"))]
     fn in_app_bundle(exe: &Path) -> bool {
         let Some(macos) = exe.parent() else {
             return false;
@@ -717,7 +785,7 @@ mod tests {
 }
 
 /// The notice logic with a fake window state, core reply and poster.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod notice_tests {
     use super::notice::{poll_with, Notice};
     use std::cell::RefCell;

@@ -373,6 +373,27 @@ const tidy = async () => {
   await mem.setSetting('access', null);
 };
 
+test(
+  'Linux app time explains sample gaps without recommending Mac permissions',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const { importAppHistory } = await import('../src/lib/server/apptime/history.ts');
+    const { appTimeFor } = await import('../src/lib/server/apptime/context.ts');
+    const { openGate } = await import('../src/lib/server/gate/index.ts');
+    await withFullDisk();
+    const before = await copied();
+    try {
+      assert.equal(await importAppHistory(NOW, { force: true }), 'unavailable');
+      const text = await appTimeFor(THIS_WEEK, await openGate('chat'), NOW);
+      assert.match(text, /Linux.*app in front/);
+      assert.doesNotMatch(text, /Screen Time|Full Disk Access|Mac/);
+      assert.equal(await copied(), before);
+    } finally {
+      await tidy();
+    }
+  }
+);
+
 test('with Screen Time off on this Mac, nothing is copied and app time says so', async () => {
   const { importAppHistory } = await import('../src/lib/server/apptime/history.ts');
   const { appTimeFor } = await import('../src/lib/server/apptime/context.ts');

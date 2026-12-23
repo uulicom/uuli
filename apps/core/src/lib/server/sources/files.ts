@@ -84,7 +84,10 @@ export function filesSourceWith(exec: typeof runFile) {
     runs: { everyMinutes: EVERY_MINUTES },
     async *read(ctx: ReadContext, since?: string): AsyncIterable<UuliEvent> {
       // Off: the folder watchers (Windows) close too, until files are read again.
-      if (!ctx.folders.length || ctx.switches.files === false) {
+      if (
+        !ctx.folders.length ||
+        (os === 'linux' ? ctx.switches.files !== true : ctx.switches.files === false)
+      ) {
         stopFileNotices();
         return;
       }

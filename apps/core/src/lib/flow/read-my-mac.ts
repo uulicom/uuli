@@ -289,7 +289,7 @@ export function experienceLeft(
 }
 
 /** Whose terms cover what the AI app sends: the company behind it. */
-export function vendorOf(cli: AgentCli): string {
+export function vendorOf(cli: AgentCli, computer: Words['computer'] = 'Mac'): string {
   return cli === 'claude'
     ? 'Anthropic'
     : cli === 'grok'
@@ -297,9 +297,9 @@ export function vendorOf(cli: AgentCli): string {
       : cli === 'agy'
         ? 'Google'
         : cli === 'lmstudio'
-          ? 'LM Studio (local on this computer)'
+          ? `LM Studio (local on this ${computer})`
           : cli === 'ollama'
-            ? 'Ollama (local on this computer)'
+            ? `Ollama (local on this ${computer})`
             : 'OpenAI';
 }
 

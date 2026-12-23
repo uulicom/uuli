@@ -130,6 +130,9 @@
   const keychain = $derived(platform.can('secrets'));
 </script>
 
+{#if platform.audioIssue}
+  <p class="text-content-secondary text-small mb-3">{platform.audioIssue}</p>
+{/if}
 <div class="grid grid-cols-1 gap-3 md:grid-cols-2" role="radiogroup" aria-label="Voice">
   <div
     id="local-voice"
@@ -161,6 +164,7 @@
         variant="secondary"
         class="mt-auto h-8 self-start"
         busy={playing}
+        disabled={!!platform.audioIssue}
         onclick={() => preview({ provider: 'uuli' })}
       >
         {#if !playing}<Icon name="play" size={13} />{/if}
@@ -227,6 +231,7 @@
             variant="secondary"
             class="h-8"
             busy={playing}
+            disabled={!!platform.audioIssue}
             onclick={() => preview({ provider: 'elevenlabs', elevenVoiceId: choice.elevenVoiceId })}
           >
             {#if !playing}<Icon name="play" size={13} />{/if}

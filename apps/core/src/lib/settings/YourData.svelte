@@ -1,6 +1,7 @@
 <script lang="ts">
   import Retention from './Retention.svelte';
   import Button from '#lib/ui/Button.svelte';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
 
   import OpenBrain from './OpenBrain.svelte';
 
@@ -47,6 +48,7 @@
       return;
     }
     exporting = true;
+    exportSaid = '';
     const r = (await post('/api/export', { password, folder })) as {
       ok: boolean;
       why?: string;
@@ -71,10 +73,11 @@
         return;
       }
       const n = Object.values(r.restored ?? {}).reduce((a, b) => a + b, 0);
-      restoreSaid = n ? `Brought back ${n} things.` : 'Everything in it was here already.';
+      restoreSaid = n ? `Brought back ${n} ${n === 1 ? 'item' : 'items'}.` : 'No new items to add.';
       restorePassword = '';
+      void refreshWatch();
     } catch {
-      restoreSaid = 'Uuli could not read that file. Choose the export again.';
+      restoreSaid = 'Uuli could not read the export. Choose the file again and retry.';
     } finally {
       restoring = false;
     }
@@ -132,19 +135,22 @@
     <input
       type="file"
       accept=".uuli"
-      class="text-small max-w-full"
+      class="text-small min-w-0 max-w-full"
       disabled={restoring}
-      onchange={(e) => (restoreFile = (e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
+      onchange={(e) => {
+        restoreFile = e.currentTarget.files?.[0] ?? null;
+        restoreSaid = '';
+      }}
       aria-label="Export file to restore"
     />
     <input
       type="password"
       class="field text-small h-8 min-w-0 flex-1 px-2"
       placeholder="Its password"
-      disabled={restoring}
       autocomplete="current-password"
       bind:value={restorePassword}
       aria-label="The export's password"
+      disabled={restoring}
     />
     <Button
       variant="secondary"

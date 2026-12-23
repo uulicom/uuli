@@ -64,6 +64,26 @@ export type SidebarRun = {
   }[];
 };
 
+// A launch can create its parent and finish a step between activity polls.
+export function missingRunChat(
+  runs: readonly Pick<SidebarRun, 'parent' | 'stages'>[],
+  chats: readonly { id: string }[]
+) {
+  if (!runs.length) return false;
+  const ids = new Set(chats.map((chat) => chat.id));
+  return runs.some(
+    (r) => !ids.has(r.parent) || r.stages.some((s) => s.children.some((id) => !ids.has(id)))
+  );
+}
+
+// A posted team summary belongs to the run already listed in the sidebar.
+export function isListedSummary(
+  runs: readonly { id: string }[],
+  summary?: readonly { id: string }[]
+) {
+  return !!summary?.length && summary.every((s) => runs.some((r) => r.id === s.id));
+}
+
 export function groupRuns(runs: SidebarRun[]) {
   const parents = new Map<string, SidebarRun[]>();
   const children = new Map<string, SidebarRun>();

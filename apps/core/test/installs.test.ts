@@ -3,6 +3,7 @@
 // card and its one-time code, the ledger row written before the run, Uninstall for each manager,
 // and which commands may reach the internet in a work session. Every install here runs through a
 // stand-in: no test installs anything. Every name and repo is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

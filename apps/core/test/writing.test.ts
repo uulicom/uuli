@@ -1,14 +1,16 @@
 // Your voice: the style measures, register tagging, writing-request detection and the corpus guard.
 // Fictional text only.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { AccessChoice, Guardrail, Source, SourceKind } from '@uuli/contract';
-import { rulesFor } from '@uuli/funnel';
-import { examplesSection, numberedExamples, sourceLine } from '../src/lib/server/writing/cite.ts';
-import { guardPiece } from '../src/lib/server/writing/guard.ts';
-import { pickSample } from '../src/lib/server/writing/guide.ts';
-import { registerOf } from '../src/lib/server/writing/register.ts';
-import { describeStyle, measure, profileOf } from '../src/lib/server/writing/style.ts';
+const { rulesFor } = await import('@uuli/funnel');
+const { examplesSection, numberedExamples, sourceLine } =
+  await import('../src/lib/server/writing/cite.ts');
+const { guardPiece } = await import('../src/lib/server/writing/guard.ts');
+const { pickSample } = await import('../src/lib/server/writing/guide.ts');
+const { registerOf } = await import('../src/lib/server/writing/register.ts');
+const { describeStyle, measure, profileOf } = await import('../src/lib/server/writing/style.ts');
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emptyMemory, useThrowawayHome } from './home.ts';

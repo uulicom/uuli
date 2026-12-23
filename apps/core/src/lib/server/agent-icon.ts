@@ -91,10 +91,10 @@ async function fromBrowser(cli: AgentCli, scratch: string): Promise<Buffer | nul
 }
 
 /**
- * On Windows: the saved site icon from each profile the browser scanner reads. The browser holds
+ * On Windows and Linux: the saved site icon from each profile the browser scanner reads. The browser holds
  * Favicons open, so a copy with its journal is read.
  */
-async function fromBrowserOnWindows(cli: AgentCli): Promise<Buffer | null> {
+async function fromBrowserProfiles(cli: AgentCli): Promise<Buffer | null> {
   for (const b of BROWSERS) {
     if (!b.chromium) continue;
     for (const profile of await chromiumProfiles(join(readHome() ?? NO_HOME, b.chromium))) {
@@ -121,7 +121,7 @@ async function fromThisMac(cli: AgentCli): Promise<Buffer | null> {
 export async function agentIcon(cli: AgentCli): Promise<Buffer | null> {
   if (!available('agent-icon')) return null;
   if (cache.has(cli)) return cache.get(cli)!;
-  const icon = os === 'win32' ? await fromBrowserOnWindows(cli) : await fromThisMac(cli);
+  const icon = os !== 'darwin' ? await fromBrowserProfiles(cli) : await fromThisMac(cli);
   cache.set(cli, icon);
   return icon;
 }

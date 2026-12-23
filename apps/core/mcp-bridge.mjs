@@ -18,7 +18,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(1);
 async function forward(line, initialize) {
   const account = 'uuli-' + profile;
   const token =
-    process.platform === 'win32'
+    process.platform === 'win32' || process.platform === 'linux'
       ? await (
           await import('@uuli/platform')
         ).readSecret({ service: 'ai.uuli.mcp', account }, { strict: true })
@@ -28,6 +28,8 @@ async function forward(line, initialize) {
           { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }
         ).trim();
   if (typeof token !== 'string' || !token || !token.startsWith(profile + '.')) throw new Error();
+  if (process.platform === 'linux' && !/^[a-f0-9]{32}\.[a-zA-Z0-9_-]{43}$/.test(token))
+    throw new Error();
   // Only initialization is safe to retry while Uuli starts. Never replay a tool call.
   for (const delay of [0, 200, 400, 800, 1600]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));

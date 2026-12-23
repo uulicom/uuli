@@ -4,6 +4,7 @@
 // categories kept from their AI do not; Show in Finder opens only a file memory knows. Every
 // person, file, page and word here is made up.
 import assert from 'node:assert/strict';
+import { here } from '#lib/server/words.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { before, describe, test } from 'node:test';
@@ -17,7 +18,8 @@ const { itemId } = await import('@uuli/funnel');
 const { quickFind, showFoundFile, wordsOf, FIND_MEANING } =
   await import('../src/lib/server/quick-find.ts');
 const { FIND_KINDS } = await import('../src/lib/shell/find.ts');
-const { asksAQuestion, findQuestion } = await import('../src/lib/shell/palette-words.ts');
+const { asksAQuestion, findQuestion, paletteDefault } =
+  await import('../src/lib/shell/palette-words.ts');
 
 /** A unit vector along one axis, so nearness is chosen by hand. */
 const axis = (i: number, lean = 0): number[] => {
@@ -339,6 +341,33 @@ describe('Show in Finder', () => {
 });
 
 describe("the box's words", () => {
+  test('Enter never starts a chat to search for a name with no matches yet', () => {
+    const ask = { id: 'ask' };
+    const file = { id: 'file-pear' };
+    for (const name of [
+      'pear',
+      'orchard-map-2099.pdf',
+      'Draft for our orchard volunteers.md',
+      '~/Documents/Notes for the team',
+      './Orchard/Notes from last week',
+      'Plan B.xlsx'
+    ]) {
+      assert.equal(paletteDefault(name, []), -1);
+      assert.equal(paletteDefault(name, [ask]), -1);
+      assert.equal(paletteDefault(name, [file, ask]), 0);
+    }
+  });
+
+  test('questions prefer Ask Uuli only when the box offers chat', () => {
+    const ask = { id: 'ask' };
+    const file = { id: 'file-pear' };
+    const question = 'What is in Orchard.md?';
+    assert.equal(paletteDefault(question, []), -1);
+    assert.equal(paletteDefault(question, [file]), 0);
+    assert.equal(paletteDefault(question, [ask]), 0);
+    assert.equal(paletteDefault(question, [file, ask]), 1);
+  });
+
   test('a question rests the highlight on Ask Uuli; a name does not', () => {
     for (const q of [
       'when is the fair?',

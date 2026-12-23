@@ -53,6 +53,9 @@
               : 'Turn on for titles and dates only. Otherwise, your Inside documents setting applies.'}
           </div>
         </div>
+        <span class="text-small text-content-secondary max-w-24 text-right">
+          Titles and dates only
+        </span>
         <Toggle
           bind:checked={f.titlesOnly}
           label="Titles and dates only for {nameOf(f.path)}"
