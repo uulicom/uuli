@@ -184,7 +184,7 @@ before(() => {
 /** The summary's browser count: Chrome, plus Safari where it is read (only the Mac). */
 const FROM_BROWSERS = BROWSERS.some((b) => b.safari) ? 'from 2 browsers' : 'from 1 browser';
 
-test('the Mac reads the same five browsers as before; Windows reads Edge, Chrome and Brave', () => {
+test('the Mac reads Chromium and Gecko browsers and Safari; Windows reads Edge, Chrome and Brave', () => {
   assert.deepEqual(browsersOn('darwin'), [
     {
       id: 'edge',
@@ -203,6 +203,42 @@ test('the Mac reads the same five browsers as before; Windows reads Edge, Chrome
       label: 'Brave',
       bundle: 'com.brave.Browser',
       chromium: 'Library/Application Support/BraveSoftware/Brave-Browser'
+    },
+    {
+      id: 'firefox',
+      label: 'Firefox',
+      bundle: 'org.mozilla.firefox',
+      firefox: 'Library/Application Support/Firefox/Profiles'
+    },
+    {
+      id: 'zen',
+      label: 'Zen',
+      bundle: 'app.zen-browser.zen',
+      firefox: 'Library/Application Support/zen/Profiles'
+    },
+    {
+      id: 'vivaldi',
+      label: 'Vivaldi',
+      bundle: 'com.vivaldi.Vivaldi',
+      chromium: 'Library/Application Support/Vivaldi'
+    },
+    {
+      id: 'dia',
+      label: 'Dia',
+      bundle: 'company.thebrowser.dia',
+      chromium: 'Library/Application Support/Dia/User Data'
+    },
+    {
+      id: 'comet',
+      label: 'Comet',
+      bundle: 'ai.perplexity.comet',
+      chromium: 'Library/Application Support/Comet'
+    },
+    {
+      id: 'atlas',
+      label: 'Atlas',
+      bundle: 'com.openai.atlas',
+      chromium: 'Library/Application Support/com.openai.atlas'
     },
     {
       id: 'arc',

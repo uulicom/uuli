@@ -53,7 +53,8 @@ const VOICE: ExitPolicy = { ...ABOUT_YOU, names: 'as-noted', picture: null };
 const OWN_WORDS: ExitPolicy = { ...VOICE, carries: 'own' };
 const CONNECTED: ExitPolicy = { ...ABOUT_YOU, names: 'labels-everywhere', picture: 'connected' };
 const READS: ExitPolicy = { ...CONNECTED, picture: null };
-/** The word-for-word text the user's AI searches and reads, with "Let my AI read the full text". */
+export const FULL_TEXT_NOTICE =
+  'Full text is off for this AI. Check “Let my AI read the full text” in Settings > AI providers.';
 const FULL_TEXT: ExitPolicy = { ...READS, passages: 'switch' };
 
 export const EXITS = {
@@ -729,6 +730,7 @@ export async function openGate<E extends Exit>(
         const system = question
           ? [
               'Answer only from the current question and local counts. Explain when more context is needed. You have no history or tools.',
+              FULL_TEXT_NOTICE,
               req.answerShape
             ]
               .filter(Boolean)
@@ -736,7 +738,15 @@ export async function openGate<E extends Exit>(
           : '';
         return {
           system: new Sealed(gate, system),
-          prompt: new Sealed(gate, question ? (await overview()) + '\n\nQuestion: ' + question : '')
+          prompt: new Sealed(
+            gate,
+            question
+              ? (await overview()) + '\n\nQuestion: ' + question
+              : (exit === 'live:search_memory' || exit === 'live:search_history') &&
+                  req.prompt.includes(FULL_TEXT_NOTICE)
+                ? FULL_TEXT_NOTICE
+                : ''
+          )
         };
       }
       const prompt = await render(req.prompt, req.promptBytes);

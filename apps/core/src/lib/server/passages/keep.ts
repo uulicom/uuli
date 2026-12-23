@@ -7,7 +7,7 @@
 // Every passage passes the guard before it lands: no secret, nothing a never-store rule or a
 // built-in category the user left on names. What is held is counted by category, never kept.
 import type { Guardrail, RawItem, SourceKind } from '@uuli/contract';
-import { decide, itemId, rulesFor, spokenPassages } from '@uuli/funnel';
+import { decide, itemId, rulesFor, spokenPassages, TURN_SEP } from '@uuli/funnel';
 import { breathe, memory, type PassageInput } from '@uuli/memory';
 
 /** The most passages one document gives. */
@@ -35,6 +35,13 @@ export function passagesOf(item: RawItem, id = itemId(item)): PassageInput[] {
     // A page's address goes with its words, so an answer can give the link.
     url: item.kind === 'page' && typeof item.facts?.url === 'string' ? item.facts.url : null
   };
+  // Each typed turn needs its own guard and search hit, even late in a long session.
+  if (item.kind === 'prompt')
+    return body
+      .split(TURN_SEP)
+      .flatMap((turn, n) =>
+        turn.trim() ? [{ ...base, id: `${id}:${n}`, text: turn.trim().slice(0, 2_000) }] : []
+      );
   if (item.kind !== 'doc') return [{ ...base, id: `${id}:0`, text: body.slice(0, 2_000) }];
   let parts = spokenPassages(body, DOC_PASSAGE_CHARS);
   if (!parts.length) parts = [body.slice(0, DOC_PASSAGE_CHARS * 2)];

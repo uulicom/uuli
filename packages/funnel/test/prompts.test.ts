@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   cleanPrompt,
@@ -8,6 +8,7 @@ import {
   firstClaudePrompt,
   firstCodexPrompt,
   readPrompts,
+  readTurns,
   trimPrompt
 } from '../src/scanners/prompts.ts';
 import { agentsScanner } from '../src/scanners/agents.ts';
@@ -206,18 +207,23 @@ test('a Claude app session is read, unless its record says another program steer
       desktop: true
     });
     const { items, stats } = await readPrompts(ctxFor(h, [], NOW, { aiPrompts: true }));
+    const all = await readTurns(ctxFor(h, [], NOW, { aiPrompts: true, aiTurns: true }));
+    assert.deepEqual(all.items.map((i) => i.key).sort(), [
+      `claude:${typed}`,
+      `claude:${unmatched}`
+    ]);
     assert.deepEqual(stats, {
       sessions: 5,
-      kept: 1,
+      kept: 2,
       secret: 0,
       automated: 1,
-      steered: 3,
+      steered: 2,
       none: 0
     });
-    assert.deepEqual(
-      items.map((i) => [i.key, i.body]),
-      [[`claude:${typed}`, 'Sketch a glaze test plan']]
-    );
+    assert.deepEqual(items.map((i) => [i.key, i.body]).sort(), [
+      [`claude:${typed}`, 'Sketch a glaze test plan'],
+      [`claude:${unmatched}`, 'Fix the build']
+    ]);
   } finally {
     done();
   }
@@ -266,14 +272,17 @@ test('a session record is read for its named keys only, and nothing else in the 
     const logs: string[] = [];
     const ctx = { ...ctxFor(h, [], NOW, { aiPrompts: true }), log: (m: string) => logs.push(m) };
     const { items, stats } = await readPrompts(ctx);
-    assert.equal(stats.kept, 1);
-    assert.equal(stats.steered, 4);
-    assert.deepEqual(
-      items.map((i) => i.body),
-      ['Draft the studio newsletter']
-    );
+    assert.equal(stats.kept, 5);
+    assert.equal(stats.steered, 0);
+    assert.deepEqual(items.map((i) => i.body).sort(), [
+      'Book the market stall',
+      'Draft the studio newsletter',
+      'Order more clay',
+      'Plan the kiln repair',
+      'Price the new mugs'
+    ]);
     assert.ok(
-      logs.some((l) => l.includes('4 in the Claude app')),
+      logs.some((l) => l.includes('0 in the Claude app')),
       'the log names the count'
     );
     const seen = JSON.stringify(items) + logs.join('\n');
@@ -353,4 +362,95 @@ test('Grok reads interactive prompts only, respecting first and all turn choices
   } finally {
     done();
   }
+});
+
+test('Cursor and Antigravity keep only interactive prompts. ChatGPT Desktop gives dates alone', async (t) => {
+  const { home, cleanup } = tempHome();
+  t.after(cleanup);
+  const id = '00000000-0000-4000-8000-000000000002';
+  const folder = (...parts: string[]) => {
+    const path = join(home, ...parts);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  const cursor = folder('.cursor', 'projects', 'kiln', 'agent-transcripts', id);
+  const question = (text: string, role = 'user') =>
+    line({
+      role,
+      message: {
+        content: [
+          { type: 'text', text: '<editor>canary</editor><user_query>' + text + '</user_query>' }
+        ]
+      }
+    });
+  session(cursor, id + '.jsonl', [
+    question('canary', 'assistant'),
+    question('Glaze schedule'),
+    question('Firing cycle')
+  ]);
+  const agy = folder('.gemini', 'antigravity-cli');
+  const entry = {
+    conversationId: id,
+    workspace: join(home, 'kiln'),
+    timestamp: NOW.getTime() - DAY
+  };
+  session(agy, 'history.jsonl', [
+    line({ ...entry, display: 'canary', headless: true }),
+    line({ ...entry, display: 'Pick stoneware' }),
+    line({ ...entry, display: 'Order tiles' }),
+    line({ ...entry, display: 'canary', timestamp: +NOW + DAY })
+  ]);
+  session(folder('.gemini', 'antigravity-cli', 'conversations'), id + '.pb', ['canary']);
+  session(
+    folder('.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs'),
+    'transcript.jsonl',
+    ['canary']
+  );
+  session(
+    folder('Library', 'Application Support', 'com.openai.chat', 'conversations-v3-' + id),
+    id + '.data',
+    ['canary']
+  );
+  session(
+    folder('Library', 'Application Support', 'com.openai.chat', 'drafts-v2-' + id),
+    id + '.data',
+    ['canary']
+  );
+  session(folder('.cursor', 'projects', 'memory', 'agent-transcripts'), id + '.jsonl', [
+    question('canary')
+  ]);
+  if (process.platform !== 'win32') {
+    const otherId = '00000000-0000-4000-8000-000000000003';
+    session(folder('unrelated'), otherId + '.jsonl', [question('canary')]);
+    symlinkSync(
+      join(home, 'unrelated'),
+      join(folder('.cursor', 'projects', 'linked'), 'agent-transcripts')
+    );
+  }
+  const read = async (aiPrompts: boolean, aiTurns: boolean) =>
+    agentsScanner.run(ctxFor(home, [], NOW, { aiPrompts, aiTurns }));
+  const counts = await read(false, true);
+  assert.deepEqual(
+    counts.filter((i) => i.kind === 'agent').map((i) => [i.label, i.weight]),
+    [
+      ['Cursor', 1],
+      ['Antigravity', 1],
+      ['ChatGPT Desktop', 1]
+    ]
+  );
+  assert.ok(!counts.some((i) => i.body));
+  const first = await read(true, false);
+  assert.deepEqual(
+    first.filter((i) => i.kind === 'prompt').map((i) => i.body),
+    ['Glaze schedule', 'Pick stoneware']
+  );
+  const all = await read(true, true);
+  assert.deepEqual(
+    all.filter((i) => i.kind === 'prompt').map((i) => [i.facts?.cli, i.facts?.app, i.body]),
+    [
+      ['cursor', 'Cursor', 'Glaze schedule\u001eFiring cycle'],
+      ['agy', 'Antigravity', 'Pick stoneware\u001eOrder tiles']
+    ]
+  );
+  assert.doesNotMatch(JSON.stringify([...counts, ...first, ...all]), /canary/);
 });

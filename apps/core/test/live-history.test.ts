@@ -52,6 +52,7 @@ before(() => {
   db.exec(`create table urls (id integer primary key, url text, title text);
     create table visits (id integer primary key, url integer, visit_time integer, transition integer not null default ${whole});`);
   const rows: [string, string, Date][] = [
+    ['https://chat.openai.com/c/kiln?utm_source=canary#canary', 'Wheel build', LAST_WEEK],
     ['https://wheel.example/archive', 'Tandem archive', new Date(NOW.getTime() - 730 * DAY)],
     [
       'https://spokeshed.example/seized-cotter-pins',
@@ -84,6 +85,24 @@ before(() => {
 });
 
 describe('search_history', () => {
+  test('names the AI on old ChatGPT URLs and explains missing switches without reading', async () => {
+    const r = await searchHistory({ words: 'ChatGPT wheel' }, ACCESS, NOW);
+    assert.equal(r.lines.length, 1);
+    assert.match(r.lines[0].passage!.head!, /ChatGPT/);
+    assert.doesNotMatch(r.lines[0].passage!.passage, /canary/);
+    assert.match(r.notes.join(' '), /What you ask your AI/);
+    const off = await searchHistory(
+      { words: 'wheel' },
+      { ...ACCESS, deep: { ...ACCESS.deep!, searches: false } },
+      NOW
+    );
+    assert.deepEqual(off.lines, []);
+    assert.match(off.notes.join(' '), /Searches and pages/);
+    const limited = await searchHistory({ words: 'wheel' }, { ...ACCESS, aiReadsText: false }, NOW);
+    assert.deepEqual(limited.lines, []);
+    assert.match(limited.notes.join(' '), /Let my AI read the full text/);
+  });
+
   test('finds a page on a day long before Uuli noted anything, with its time and browser', async () => {
     const r = await searchHistory({ words: 'cotter' }, ACCESS, NOW);
     const said = r.lines.map((l) => `${l.passage?.head} | ${l.passage?.passage}`);

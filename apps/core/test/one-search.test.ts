@@ -135,6 +135,62 @@ describe("a chat's search_memory", () => {
     assert.match(current.lines[0].passage!.passage, /4325/);
   });
 
+  test('late AI turns remain searchable with their provider and read_text opens the exact turn', async () => {
+    const { keepScanPassages } = await import('../src/lib/server/passages/keep.ts');
+    const { readWhole } = await import('../src/lib/server/live/known.ts');
+    const { TURN_SEP } = await import('@uuli/funnel');
+    const item = {
+      source: 'agents' as const,
+      kind: 'prompt',
+      key: 'cursor:sample',
+      weight: 1,
+      label: 'Cursor session in ceramics',
+      text: 'Session',
+      body: [...Array(6).fill('early '.repeat(300)), 'Caraway glaze test'].join(TURN_SEP),
+      at: NOW.toISOString()
+    };
+    try {
+      await keepScanPassages([item], new Set(['agents']));
+      const found = await searchMemory('Caraway', await openGate('live:search_memory'), NOW, {
+        vector: far
+      });
+      const hit = found.lines.find((l) => l.cite === `passage:${itemId(item)}:6`);
+      assert.match(hit?.passage?.head ?? '', /Cursor/);
+      const read = await readWhole(hit!.cite, await openGate('live:read_text'));
+      assert.deepEqual(
+        read.lines.map((l) => l.passage?.passage),
+        ['Caraway glaze test']
+      );
+    } finally {
+      await keepScanPassages([], new Set(['agents']));
+    }
+  });
+
+  test('a project name alone gets the relevant switch directions, including on empty results', async () => {
+    const mem = await memory();
+    const saved = await mem.getSetting('access');
+    try {
+      await mem.mergeSetting('access', {
+        deep: { aiPrompts: true, aiTurns: false, searches: false }
+      });
+      const r = await searchMemory('quuxstone', await openGate('live:search_memory'), NOW, {
+        vector: far
+      });
+      assert.match(r.notes.join(' '), /Everything you type to your AI/);
+      assert.match(r.notes.join(' '), /Searches and pages/);
+      assert.doesNotMatch(r.notes.join(' '), /What you ask your AI/);
+      await mem.mergeSetting('access', { aiReadsText: false });
+      const gate = await openGate('live:search_memory');
+      const off = await searchMemory('stoneware', gate, NOW);
+      assert.deepEqual(off.lines, []);
+      const sent = (await gate.seal({ system: [], prompt: ['canary', ...off.notes] })).prompt.text;
+      assert.match(sent, /Let my AI read the full text/);
+      assert.doesNotMatch(sent, /canary|stoneware/i);
+    } finally {
+      await mem.setSetting('access', saved);
+    }
+  });
+
   test('a question in other words finds the page by its meaning, first', async () => {
     const gate = await openGate('live:search_memory');
     const r = await searchMemory('the site on what to throw cups from', gate, NOW, {
