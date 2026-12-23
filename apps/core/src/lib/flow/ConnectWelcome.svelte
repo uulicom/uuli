@@ -593,10 +593,11 @@
             {/if}
             <span class="identity">
               <span class="emblem" aria-hidden="true">
-                {#if agent.cli === 'grok'}G{:else if agent.cli === 'agy'}A{:else if agent.cli === 'ollama'}O{:else if agent.cli === 'lmstudio'}L{:else}<span
-                    class="glyph"
-                    style:--symbol={'url(/' + agent.cli + '-mark.svg)'}
-                  ></span>{/if}
+                {#if agent.cli === 'agy' && linked}
+                  <img src="/agy-mark.svg" alt="" />
+                {:else}
+                  <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
+                {/if}
               </span>
               <span class="name">{agent.label}</span>
             </span>
@@ -1089,9 +1090,12 @@
       color var(--motion-base),
       background var(--motion-base);
   }
+  .emblem img,
   .glyph {
-    inline-size: 66%;
+    inline-size: 70%;
     aspect-ratio: 1;
+  }
+  .glyph {
     background: currentColor;
     mask: var(--symbol) center / contain no-repeat;
   }
@@ -1099,7 +1103,10 @@
     background: var(--color-provider-codex);
     color: var(--color-content-inverted);
   }
-  .claude .emblem {
+  .linked .emblem:has(img) {
+    background: var(--color-surface-inset);
+  }
+  .linked.claude .emblem {
     background: color-mix(
       in srgb,
       var(--color-provider-claude-mark) 15%,
