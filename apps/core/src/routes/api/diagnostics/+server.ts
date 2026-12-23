@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { clearReports } from '#lib/server/telemetry.ts';
 import { history } from '#lib/server/diagnostics.ts';
 import { LIMIT } from '#lib/server/diagnostic-store.ts';
 import { choice, bundle, saveReport } from '#lib/server/diagnostic-export.ts';
@@ -26,6 +27,7 @@ export const POST: RequestHandler = async ({ request }) => {
   working = true;
   try {
     if (selection.data.action === 'clear') {
+      clearReports();
       db.clear();
       return json({ ok: true }, { headers });
     }

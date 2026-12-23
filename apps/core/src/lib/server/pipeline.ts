@@ -302,6 +302,7 @@ async function execute(
     // Only change what setup owns. A rerun must not forget an opt-out set in Settings.
     const saved = await mem.getSetting<AccessChoice>('access');
     const access = accessAfterRun(requested, saved);
+    if (access.privateMode) (await import('./telemetry.ts')).pauseTelemetry();
     const choice = access.privateMode ? access : requested;
     await mem.startRun(state.id, choice);
     // A switch to Private while the scan was starting always wins.

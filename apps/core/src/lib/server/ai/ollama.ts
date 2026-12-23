@@ -2,6 +2,8 @@
 // discovers chat-capable models (filtering out embedding-only models), resolves real context
 // lengths for options.num_ctx, streams responses and bridges Ollama tool_calls into Uuli's
 // authenticated localCatalog (/mcp/local) tools.
+import { record } from '../diagnostics.ts';
+import type { Fields } from '../diagnostic-events.ts';
 import { here } from '../words.ts';
 import { readFileSync } from 'node:fs';
 import type { TokenCounts, ToolUse } from '@uuli/contract';
@@ -427,6 +429,22 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
     ...(t.live ? [t.live.signal] : [])
   ]);
 
+  let currentRound = 0;
+  type Issue = Fields<'ai.localIssue'>['kind'];
+  let issue: Issue = 'network';
+  let recovered = false;
+  function report(kind: Issue, outcome: 'failed' | 'recovered' = 'failed') {
+    record(
+      'ai.localIssue',
+      {
+        provider: t.provider === 'lmstudio' ? 'lmstudio' : 'ollama',
+        kind,
+        round: currentRound,
+        outcome
+      },
+      'warn'
+    );
+  }
   try {
     const studio = t.provider === 'lmstudio';
     const available = studio
@@ -462,6 +480,18 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
     const failures = new Map<string, { count: number; retryAfterProgress: boolean }>();
     let attempts = 0;
     const stopped = (why: LocalStop): LocalTurnResult<T> => {
+      if (why !== 'local-catalog')
+        report(
+          why === 'local-incomplete'
+            ? 'incomplete'
+            : why === 'local-limit'
+              ? 'context'
+              : why === 'local-repeat'
+                ? 'tool_repeat'
+                : why === 'local-tool-limit'
+                  ? 'tool_limit'
+                  : 'tool_args'
+        );
       emit({ type: 'result', is_error: true, result: localStops[why] });
       return {
         ok: false,
@@ -523,6 +553,8 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
     }
     const hasTools = functions.length > 0;
     for (let round = 0; ; round++) {
+      currentRound = round;
+      issue = 'network';
       if (signal.aborted) break;
       const body: Record<string, unknown> = {
         model,
@@ -542,7 +574,10 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       const roundToolCalls: LocalToolCall[] = [];
       const accept = (chunk: Record<string, unknown>) => {
         if (chunk.invalidCall) invalidCall = true;
-        if (chunk.error) throw Error('Local model reported an error.');
+        if (chunk.error) {
+          issue = 'chunk';
+          throw Error('Local model reported an error.');
+        }
         if (!started) {
           started = true;
           emit({ type: 'stream_event', event: { type: 'message_start' } });
@@ -604,9 +639,11 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
           testTransport
         );
         if (!res.ok || !res.body) {
+          report('http');
           return { ok: false, why: 'failed', tokens: null, modelUsed: model };
         }
 
+        issue = 'stream';
         await readNdjsonStream(res.body, accept, signal);
       }
 
@@ -635,6 +672,7 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
           if (signal.aborted) break;
           const keyForCall = callKey(toolName, args);
           const previous = failures.get(keyForCall);
+          if (previous) recovered = true;
           if (previous && previous.count >= 3) return stopped('local-repeat');
           if (++attempts > EMERGENCY_TOOL_CALLS) return stopped('local-tool-limit');
           const id = callId || `ollama-call-${++callSeq}`;
@@ -714,6 +752,7 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       : { tokens: null };
     const toolsUsed: ToolUse[] = [...toolCounts.values()];
 
+    if (recovered && finalText) report('tool_repeat', 'recovered');
     emit({ type: 'result', is_error: false, result: finalText });
 
     if (t.schema) {
@@ -762,7 +801,17 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       ...(hasTools ? { toolsUsed } : {}),
       modelUsed: model
     };
-  } catch {
+  } catch (error) {
+    if (!signal.aborted)
+      report(
+        error instanceof SyntaxError
+          ? 'chunk'
+          : error instanceof Error && error.message === 'LM Studio unavailable.'
+            ? 'http'
+            : error instanceof Error && error.message === 'LM Studio request failed.'
+              ? 'chunk'
+              : issue
+      );
     if (timedOut) return { ok: false, why: 'timeout', tokens: null };
     return { ok: false, why: 'failed', tokens: null };
   } finally {

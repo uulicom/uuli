@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { changeDiagnostics } from '#lib/settings/diagnostic-export.ts';
@@ -20,6 +21,26 @@
     children?: Snippet;
   } = $props();
   const notice = $derived(reason && claudeRecovery[reason]);
+  let sharing = $state(false);
+  let sent = $state(false);
+  async function share() {
+    if (!diagnostic || sharing || sent) return;
+    sharing = true;
+    try {
+      const { queued } = await send<{ queued: boolean }>('/api/telemetry', 'POST', {
+        reference: diagnostic.reference,
+        request: diagnostic.request
+      });
+      sent = queued;
+      message = queued
+        ? 'Report queued. Your sharing preference hasn’t changed.'
+        : 'Couldn’t queue this report. Check Diagnostics in Settings or export a local copy.';
+    } catch {
+      message = 'Couldn’t queue this report.';
+    } finally {
+      sharing = false;
+    }
+  }
   let saving = $state(false);
   let message = $state('');
 
@@ -67,7 +88,8 @@
     </div>
     <p class="text-small text-content-muted">
       The ZIP covers this request and app activity in the 5 minutes before the interruption and up
-      to 30 seconds after. Uuli saves it in Downloads without chat text. Nothing is sent.
+      to 30 seconds after. Uuli saves it in Downloads without chat text. Exporting keeps it local.
+      Sending shares error codes, timings and device details with Uuli.
     </p>
   {/if}
   {#if message}<p class="text-small text-content-secondary copyable" role="status">
@@ -89,6 +111,9 @@
       {#if retry}<Button onclick={retry}>Try again</Button>{/if}
       {#if diagnostic && !notice}
         <Button variant="secondary" busy={saving} onclick={save}>Export diagnostics</Button>
+        <Button variant="quiet" busy={sharing} disabled={sent} onclick={share}>
+          {sent ? 'Report queued' : 'Send this error report'}
+        </Button>
       {/if}
     </div>
   {/if}

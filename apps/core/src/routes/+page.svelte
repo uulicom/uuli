@@ -7,7 +7,8 @@
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { resumeScreen, type SetupDraft } from '#lib/flow/setup-draft.ts';
   import { setupProgress } from '#lib/flow/setup-progress.ts';
-  import { api, get, followRun, saveSwitches, type RevealPosition } from '#lib/api.ts';
+  import TelemetryConsent from '#lib/flow/TelemetryConsent.svelte';
+  import { api, send, get, followRun, saveSwitches, type RevealPosition } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { narrate } from '#lib/flow/setup-voice.ts';
   import type { SetupStep } from '#lib/flow/setup-script.ts';
@@ -82,6 +83,25 @@
   const REBUILT_LINE =
     'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
   let error = $state('');
+  let telemetry = $state<boolean>();
+  let consent = $state<{ choice: AccessChoice; from: 'access' | 'ready' }>();
+  let savingConsent = $state(false);
+  async function answerConsent(enabled: boolean) {
+    if (!consent || savingConsent) return;
+    savingConsent = true;
+    const { choice, from } = consent;
+    try {
+      await send('/api/telemetry', 'POST', { enabled, performance: false });
+      telemetry = enabled;
+    } catch {
+      telemetry = false;
+      toast('Couldn’t save that choice. Check Diagnostics in Settings.');
+    } finally {
+      savingConsent = false;
+    }
+    consent = undefined;
+    await go(choice, from);
+  }
   let muted = $state(false);
   const soundLabel = $derived(
     platform.audioIssue ?? (muted ? 'Unmute onboarding voice' : 'Mute onboarding voice')
@@ -133,6 +153,7 @@
       preview,
       agentKey,
       muted,
+      telemetry,
       askDetail: null,
       allowing: false,
       answer,
@@ -157,6 +178,7 @@
     const draft = await get<SetupDraft | null>('/api/onboarding');
     canResume = true;
     if (!draft) return;
+    telemetry = draft.telemetry;
     muted = draft.muted;
     previousMode = mode = draft.mode;
     preview = draft.preview;
@@ -316,6 +338,24 @@
 
   async function go(choice: AccessChoice, from: 'access' | 'ready') {
     if (checking || !canStart(choice)) return;
+    if (
+      firstRun &&
+      !platform.sample &&
+      mode !== 'private' &&
+      !choice.privateMode &&
+      telemetry === undefined
+    ) {
+      checking = true;
+      const previous = await get<{ chosen: boolean; enabled: boolean; privateMode: boolean }>(
+        '/api/telemetry'
+      ).catch(() => null);
+      checking = false;
+      if (!previous?.chosen && !previous?.privateMode) {
+        consent = { choice, from };
+        return;
+      }
+      telemetry = previous.enabled;
+    }
     pickedOn = from;
     pending = choice;
     checking = true;
@@ -541,6 +581,8 @@
     if (reveal) screen = 'reveal';
   }
 </script>
+
+{#if consent}<TelemetryConsent busy={savingConsent} choose={answerConsent} />{/if}
 
 {#snippet startActions()}
   {#if error}<p role="alert" class="text-status-danger-label text-body">{error}</p>

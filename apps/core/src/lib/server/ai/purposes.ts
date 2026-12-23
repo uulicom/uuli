@@ -32,6 +32,7 @@ export const AI_PURPOSES = {
   'voice-list': { label: 'Listing your ElevenLabs voices', tools: false },
   // Not calls to an AI: a package's name to its registry, on the user's yes
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  telemetry: { label: 'Sharing optional diagnostics', tools: false },
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
   models: { label: 'Downloading a model to run locally', tools: false },
@@ -61,6 +62,7 @@ export type AiPurpose = Exclude<
   | 'speech'
   | 'voice-list'
   | 'send'
+  | 'telemetry'
   | 'provider-login'
   | 'install'
   | 'models'

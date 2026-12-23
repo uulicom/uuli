@@ -9,6 +9,18 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'connector.writeBlocked': z.strictObject({
+    reason: z.enum(['duplicate_payload', 'duplicate_target', 'uncertain', 'missing_line'])
+  }),
+  'app.crash': z.strictObject({
+    signalOrCode: z.int32(),
+    hashedFile: z
+      .string()
+      .regex(/^[a-f0-9]{12}$/)
+      .nullable(),
+    line: z.int().min(0).max(2147483647),
+    reference: z.string().regex(/^[A-F0-9]{12}$/)
+  }),
   'file.preview': z.strictObject({
     kind: z.enum(['image', 'audio', 'video', 'pdf', 'html']),
     outcome: z.enum(['ready', 'unavailable'])

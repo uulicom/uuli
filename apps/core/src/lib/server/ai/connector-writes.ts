@@ -1,3 +1,4 @@
+import { record } from '../diagnostics.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { PermitCall } from './permits.ts';
@@ -264,11 +265,17 @@ export function connectorWrites(call: PermitCall) {
           const message = samePayload(receipt)
             ? 'This change was already confirmed'
             : 'A previous change for this request was confirmed';
+          record(
+            'connector.writeBlocked',
+            { reason: samePayload(receipt) ? 'duplicate_payload' : 'duplicate_target' },
+            'warn'
+          );
           return notice(message + ref + '. I did not send it again.');
         }
         if (linear && lookup && samePayload(receipt)) {
           const ref = await checkLinear(tool, args, receipt, lookup).catch(() => undefined);
-          if (ref)
+          if (ref) {
+            record('connector.writeBlocked', { reason: 'duplicate_payload' }, 'warn');
             return notice(
               'I found a matching ' +
                 (tool === 'save_issue' ? 'issue' : 'comment') +
@@ -276,12 +283,24 @@ export function connectorWrites(call: PermitCall) {
                 ref +
                 '). I did not send another one.'
             );
+          }
         }
+        record('connector.writeBlocked', { reason: 'uncertain' }, 'warn');
         return notice(uncertain);
       }
       pending.set(id, { id: operation, tool, linear, slack });
       return true;
-    } catch {
+    } catch (error) {
+      record(
+        'connector.writeBlocked',
+        {
+          reason:
+            error instanceof Error && error.message === 'Missing chat line'
+              ? 'missing_line'
+              : 'uncertain'
+        },
+        'warn'
+      );
       return notice(
         'I couldn’t check for an earlier write, so I stopped before sending this change.'
       );

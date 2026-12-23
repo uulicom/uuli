@@ -369,7 +369,7 @@ export function setupFooter(
   const sort = picks.sort && (s.messages || s.mail);
   const device = system === 'macOS' ? 'Mac' : 'Computer';
   return (
-    `Everything stays on your ${device}, and nothing goes to Uuli. ` +
+    `Your index stays on your ${device}. Sharing diagnostics with Uuli is optional. ` +
     `To answer your questions and keep your tasks current, Uuli indexes your ${list(sources)} locally. ` +
     `When you ask for help${sort ? ' or sort new messages' : ''}, ${ai} only receives ${list(share)} needed for that request` +
     (actions.length ? `, and only ${list(actions, 'or')} with your approval.` : '.')

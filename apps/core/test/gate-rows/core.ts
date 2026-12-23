@@ -104,6 +104,7 @@ const viaValue =
       | 'open-brain'
       | 'messages'
       | 'npm'
+      | 'telemetry.uuli.com'
       | 'models.uuli.com'
       | 'homebrew'
       | 'pypi'
@@ -182,6 +183,7 @@ export const BUILDERS = {
   roast: viaValue('roast', 'web:x.com'),
   'voice-list': viaValue('voice-list', 'elevenlabs'),
   // A package's name to its registry (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  telemetry: viaValue('telemetry', 'telemetry.uuli.com'),
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
   models: viaValue('models', 'models.uuli.com'),

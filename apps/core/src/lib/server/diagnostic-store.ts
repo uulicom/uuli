@@ -26,7 +26,9 @@ export function openHistory(dir: string, now = Date.now, limit = LIMIT) {
   db.exec(`PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON;
  PRAGMA auto_vacuum=FULL; PRAGMA max_page_count=${Math.floor(limit / pageSize)};
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, body TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS expiry ON history(stamp);`);
+ CREATE INDEX IF NOT EXISTS expiry ON history(stamp);
+ CREATE INDEX IF NOT EXISTS spans ON history(json_extract(body,'$.request')) WHERE json_valid(body);
+ CREATE TABLE IF NOT EXISTS reporting(name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   const remove = db.prepare('DELETE FROM history WHERE stamp < ? OR stamp > ?');
   const prune = () => {
     const t = now();
@@ -86,14 +88,87 @@ export function openHistory(dir: string, now = Date.now, limit = LIMIT) {
       .get(request);
     return found ? Number(found.stamp) : null;
   }
+  function parseRows(rows: ReturnType<typeof queryRows>) {
+    return rows.flatMap(({ body }) => {
+      try {
+        const row = validate(JSON.parse(String(body)));
+        return row ? [row] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  function queryRows(sql: string, ...args: (string | number)[]) {
+    return db.prepare(sql).all(...args);
+  }
+  function failure(reference: string, request: string) {
+    return parseRows(
+      queryRows(
+        `SELECT body FROM history WHERE json_valid(body)
+      AND json_extract(body,'$.reference')=? AND json_extract(body,'$.request')=? AND stamp>=? ORDER BY seq DESC LIMIT 1`,
+        reference,
+        request,
+        now() - HISTORY_MS
+      )
+    )[0];
+  }
+  function slice(primary: Row, since: number) {
+    const at = Date.parse(primary.at);
+    const start = Math.max(now() - HISTORY_MS, since);
+    const same = parseRows(
+      queryRows(
+        `SELECT body FROM history WHERE json_valid(body)
+      AND json_extract(body,'$.request')=? AND stamp>=? ORDER BY seq DESC LIMIT 200`,
+        primary.request,
+        start
+      )
+    );
+    const before = parseRows(
+      queryRows(
+        `SELECT body FROM history WHERE stamp BETWEEN ? AND ?
+      AND json_valid(body) AND json_extract(body,'$.level') IN ('warn','error')
+      AND json_extract(body,'$.event') IN ('app.resources','read.slow','database.operation','run.step')
+      ORDER BY stamp DESC LIMIT 40`,
+        Math.max(start, at - 60000),
+        at
+      )
+    );
+    return [
+      ...same,
+      ...before.filter(
+        (row) =>
+          row.request !== primary.request &&
+          (row.event !== 'run.step' || ('step' in row.data && row.data.step === 'stall'))
+      )
+    ];
+  }
+  function failures() {
+    return parseRows(
+      queryRows(
+        `SELECT body FROM history WHERE json_valid(body)
+      AND json_extract(body,'$.level')='error' AND stamp>=?
+      ORDER BY seq DESC LIMIT 10`,
+        now() - HISTORY_MS
+      )
+    ).filter((r) => r.reference);
+  }
+  const reporting = {
+    read: (key: string) => db.prepare('SELECT value FROM reporting WHERE name=?').get(key)?.value,
+    write: (key: string, value: string) =>
+      db.prepare('INSERT OR REPLACE INTO reporting(name,value) VALUES(?,?)').run(key, value)
+  };
   return {
     add,
+    slice,
+    failures,
+    failure,
+    reporting,
     read,
     rows,
     incident,
     prune,
     bytes: () => statSync(file).size,
-    clear: () => db.exec('DELETE FROM history'),
+    clear: () => db.exec('DELETE FROM history; DELETE FROM reporting'),
     close: () => db.close(),
     interrupted: () => {
       const last = db
