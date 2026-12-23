@@ -557,11 +557,12 @@ export async function openGate<E extends Exit>(
     // Managed handoffs are bounded reading. Keep the whitespace in their patches.
     // Other briefs keep the ordinary masking and instruction checks.
     const brief = kept?.agentBrief && exit === 'chat';
+    // Workflow prose is bounded per field before sealing. Never cut off later stages.
     const clean = kept?.reading
       ? brief
         ? fenceBody(text)
         : fenceable(text, text.length)
-      : scrubWords(text, mask, brief ? Infinity : receipt ? 4000 : undefined);
+      : scrubWords(text, mask, brief || receipt ? Infinity : undefined);
     // On the MCP server a person is a label inside the fence too, but never in a kept passage.
     const words =
       policy.names === 'labels-everywhere' && !kept?.reading && !kept?.passage

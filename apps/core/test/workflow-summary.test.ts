@@ -85,7 +85,7 @@ test('one host reply after simultaneous mixed results, no replay or transcript',
     url: 'https://github.com/fixture/garden/pull/42',
     state: 'open'
   };
-  report.checks = [{ name: 'Test', passed: true, detail: 'Private log' }];
+  report.checks = [{ name: 'Test', passed: true, detail: 'Successful build' }];
   await settle(db, a, report, 'completed');
   await flush();
   assert.equal(fake.runs.length, 0);
@@ -111,6 +111,7 @@ test('one host reply after simultaneous mixed results, no replay or transcript',
   for (const expected of [
     'Mira',
     'Reviewed the trellis',
+    'Successful build',
     'Preview [private link',
     'Pull request [private link',
     'Lint',
