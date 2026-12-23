@@ -1,5 +1,6 @@
 // One storyteller writes the whole arc. A separate reader checks direct messages
 // for explicit relationships. The broader reveal supplies investigated examples.
+import { revealDelta, revealEffort, STORY_MS } from './request.ts';
 import { here } from '../words.ts';
 import { revealHelp } from '#lib/capabilities.ts';
 import type {
@@ -352,13 +353,12 @@ export async function writeReveal(
     id: 'relationships' | 'portrait',
     system: string,
     schema: Record<string, unknown>,
-    effort: 'low' | 'medium',
     onPartial?: (partial: string) => void
   ): Promise<T | null> => {
     let partial = '';
     const call: WriteCall = {
       id,
-      effort: agent.cli === 'claude' ? effort : 'default',
+      effort: revealEffort(agent) ?? 'default',
       promptChars: id === 'relationships' ? roles.chars : material.chars,
       sentAt: since(),
       firstTextAt: null,
@@ -380,13 +380,13 @@ export async function writeReveal(
       ...request,
       agent,
       schema,
-      effort: agent.cli === 'claude' ? effort : undefined,
-      ms: id === 'relationships' ? 45_000 : 300_000,
+      effort: revealEffort(agent),
+      ms: id === 'relationships' ? 45_000 : STORY_MS,
       onLine: (e) => {
-        const d = (e.event as { delta?: { partial_json?: string } } | undefined)?.delta;
-        if (!d?.partial_json) return;
+        const delta = revealDelta(e);
+        if (!delta) return;
         if (call.firstTextAt === null) call.firstTextAt = since();
-        partial += d.partial_json;
+        partial += delta;
         onPartial?.(partial);
       }
     });
@@ -410,7 +410,6 @@ export async function writeReveal(
     'portrait',
     portraitSystem(hooks.study?.system),
     PORTRAIT_SCHEMA,
-    hooks.study ? 'medium' : 'low',
     (partial) => {
       if (openerAt === null && partial.includes('"chapters"')) {
         openerAt = since();
@@ -424,7 +423,7 @@ export async function writeReveal(
     }
   );
   const readings = roles.chars
-    ? ask<{ people: RelationOut[] }>('relationships', RELATION_SYSTEM, RELATION_SCHEMA, 'low')
+    ? ask<{ people: RelationOut[] }>('relationships', RELATION_SYSTEM, RELATION_SCHEMA)
     : null;
   const [written, rolesRead] = await Promise.all([portrait, readings]);
   const proposed = written?.chapters?.reduce((n, c) => n + c.truths.length, 0) ?? 0;

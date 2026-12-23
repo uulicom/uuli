@@ -77,6 +77,26 @@
   /** The run finished while a question was showing: the reveal waits for its answer or a skip. */
   let held = $state(false);
   let hasReveal = $state(false);
+  let runId = $state('');
+  let leaving = $state(false);
+  const homeReady = $derived(
+    screen === 'run' &&
+      !hasReveal &&
+      !!runId &&
+      (held || events.some((e) => e.type === 'stage' && e.stage === 'think'))
+  );
+
+  async function goHome() {
+    if (leaving || !homeReady) return;
+    leaving = true;
+    try {
+      await api.revealChoice(runId, 'home');
+      await goto('/home', { replaceState: true });
+    } catch {
+      toast('Uuli couldn’t open Home. Try again.');
+      leaving = false;
+    }
+  }
   /** When the core swap cleared an older memory; set only while there is no reveal. */
   let rebuilt = $state<string | null>(null);
   // Shown on the welcome screen after a memory update.
@@ -244,7 +264,7 @@
   });
 
   const narration = $derived.by((): SetupStep | null => {
-    if (!checked || screen === 'reveal' || interrupted) return null;
+    if (!checked || homeReady || screen === 'reveal' || interrupted) return null;
     if (comparing) return 'compare';
     if (choosingAI) return mode === 'private' || platform.os === 'win32' ? 'ready' : 'profiles';
     if (screen === 'landing') return null;
@@ -410,6 +430,15 @@
       const latest = await api.latestReveal();
       hasReveal = !!latest.reveal;
       rebuilt = latest.rebuilt;
+      if (
+        latest.home &&
+        !asked.has('landing') &&
+        !asked.has('again') &&
+        !(asked.has('reveal') && latest.home.ready)
+      ) {
+        await goto('/home', { replaceState: true });
+        return;
+      }
       if (!latest.reveal && !asked.has('landing')) {
         await resumeSetup();
         if (latest.running) {
@@ -422,6 +451,7 @@
         asked.has('reveal') ||
         (latest.resume && !asked.has('landing') && !asked.has('again'))
       ) {
+        if (latest.home) await api.revealChoice(latest.home.run, 'dismiss');
         reveal = latest.reveal;
         position = latest.resume ?? null;
         fresh = !!position;
@@ -487,6 +517,7 @@
     pending = choice;
     error = '';
     events = [];
+    runId = '';
     held = false;
     interrupted = false;
     screen = 'run';
@@ -517,6 +548,7 @@
   }
 
   function watchRun(id: string) {
+    runId = id;
     activity = null;
     stopFollowing?.();
     stopFollowing = followRun(id, (e) => {
@@ -531,7 +563,7 @@
         position = hasReveal ? null : { run: id, beat: '' };
         reveal = e.reveal;
         fresh = true;
-        if (asking) held = true;
+        if (!hasReveal || asking) held = true;
         else screen = 'reveal';
       }
       if (e.type === 'error') {
@@ -656,7 +688,7 @@
     class:short-setup={comparing || screen === 'access' || (platform.linuxDesktop && choosingAI)}
     class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
   >
-    {#if (at >= 0 && screen !== 'landing') || pickingAI}
+    {#if !homeReady && ((at >= 0 && screen !== 'landing') || pickingAI)}
       <nav
         class="setup-progress bg-surface-window/80 fixed z-50 flex h-8 items-center gap-2 rounded-full px-1 backdrop-blur-md"
         aria-label="Getting started"
@@ -724,7 +756,42 @@
       class:split-body={choosingAI && mode !== 'private'}
       class:choosing-sources={screen === 'access' && platform.linuxDesktop}
     >
-      {#if pickingAI || (at >= 0 && screen !== 'landing')}
+      {#if homeReady}
+        <section class="flex w-full max-w-lg flex-col items-center text-center" in:fly={arrive}>
+          <UuliDraw width={116} />
+          <h1 class="text-display mt-7 font-bold">You’re all set.</h1>
+          <p class="text-reading text-content-secondary mt-3 text-balance" role="status">
+            {#if reveal}
+              Your Reveal is ready. See what Uuli discovered about you.
+            {:else}
+              Start using Uuli now. Your Reveal will be waiting on Home when it’s ready.
+            {/if}
+          </p>
+          <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <Button size="lg" busy={leaving} onclick={goHome}>
+              Go to Home <Icon name="arrow-right" size={17} />
+            </Button>
+            {#if reveal}
+              <Button
+                size="lg"
+                variant="secondary"
+                disabled={leaving}
+                onclick={() => {
+                  held = false;
+                  screen = 'reveal';
+                }}
+              >
+                <Icon name="sparkle" size={17} /> Explore my Reveal
+              </Button>
+            {:else}
+              <span class="text-small text-content-muted inline-flex items-center gap-2 px-3">
+                <Icon name="sparkle" size={16} class="text-accent-label" />
+                {activity?.detail ?? 'Preparing your Reveal…'}
+              </span>
+            {/if}
+          </div>
+        </section>
+      {:else if pickingAI || (at >= 0 && screen !== 'landing')}
         <ConnectWelcome
           {comparing}
           actions={startActions}
@@ -892,7 +959,7 @@
             Review choices
           </Button>
         </div>
-      {:else if screen === 'run'}
+      {:else if screen === 'run' && !homeReady}
         <div class="flex w-full justify-center pt-[min(2rem,3vh)]" in:fly={arrive}>
           <RunScreen
             {events}

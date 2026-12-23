@@ -231,3 +231,34 @@ test('reopening setup restores review, never a folder prompt or an automatic res
   assert.equal(resumeScreen({ ...sharing, screen: 'access' }), 'access');
   assert.equal(resumeScreen({ ...sharing, scanning: true }), 'run');
 });
+
+test('choosing Home survives late enrichment, reopening and dismissal for this run only', async () => {
+  const mem = await memory();
+  const { FIXTURE_REVEAL: reveal } = await import('#lib/reveal/fixture.ts');
+  const route = await import('../src/routes/api/reveal/+server.ts');
+  const read = async () => (await route.GET()).json();
+  const choose = async (run: string, action: string) =>
+    (
+      await route.POST({
+        request: new Request('http://localhost/api/reveal', {
+          method: 'POST',
+          body: JSON.stringify({ run, action })
+        })
+      })
+    ).status;
+  await mem.resetGathered();
+  await mem.saveReveal('checkpoint', 'example', { ...reveal, generatedBy: 'local' }, true);
+  assert.equal(await choose('different', 'home'), 409);
+  assert.equal(await choose('example', 'dismiss'), 409);
+  assert.equal(await choose('example', 'home'), 200);
+  assert.equal((await read()).resume, undefined);
+  assert.deepEqual((await read()).home, { run: 'example', ready: true });
+  await mem.saveReveal('checkpoint', 'example', reveal, true);
+  assert.deepEqual((await read()).home, { run: 'example', ready: true });
+  assert.equal(await choose('example', 'dismiss'), 200);
+  await mem.saveReveal('checkpoint', 'example', reveal, true);
+  assert.equal((await read()).home, undefined);
+  assert.equal((await read()).resume, undefined);
+  assert.equal(await choose('example', 'home'), 409);
+  await mem.resetGathered();
+});

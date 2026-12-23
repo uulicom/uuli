@@ -1845,7 +1845,11 @@ async function send<T>(
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
     let generatedImage = false;
-    const app = interactiveChat(req) || !!req.onPortrait;
+    // Stream a Reveal in its own ephemeral, read-only thread. Chat leases remain chat-only.
+    const app =
+      interactiveChat(req) ||
+      !!req.onPortrait ||
+      (req.purpose === 'reveal' && !!schema && !!req.onLine);
     if (schema && !app) writeFileSync(schemaPath, schema);
     const reasoning = req.effort
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]

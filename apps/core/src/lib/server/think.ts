@@ -1,6 +1,7 @@
 // Layer 4: one call to the user's own AI turns a compact summary of the scan into the reveal. The
 // summary holds only visible items, numbers over raw lists, and no file contents. Without an AI,
 // Uuli writes a plainer reveal from the same summary.
+import { revealDelta, revealEffort, STORY_MS } from './reveal/request.ts';
 import { revealHelp } from '#lib/capabilities.ts';
 import {
   BUCKETS,
@@ -679,6 +680,7 @@ export async function agentReveal(
   agent: AgentChoice,
   summary: string,
   opts: {
+    ms?: number;
     onProgress?: (p: WritingProgress) => void;
     onFailure?: (reason: string) => void;
     /**
@@ -725,11 +727,12 @@ export async function agentReveal(
     ...prompt,
     agent,
     schema: SCHEMA,
-    ms: agent.cli === 'claude' ? 300_000 : 240_000,
+    ms: opts.ms ?? STORY_MS,
+    effort: revealEffort(agent),
     onLine: (event) => {
-      const ev = event.event as { delta?: { partial_json?: string } } | undefined;
-      if (!ev?.delta?.partial_json) return;
-      partial += ev.delta.partial_json;
+      const delta = revealDelta(event);
+      if (!delta) return;
+      partial += delta;
       report();
       if (opts.onEarly && !early) {
         early = earlyReveal(partial);

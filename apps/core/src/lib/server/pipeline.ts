@@ -47,6 +47,7 @@ import { lookForIdeas } from './ideas.ts';
 import { applyLook, onLines } from './mirror.ts';
 import { localRevealDiagnostics } from './reveal/diagnostics.ts';
 import { buildPacks } from './reveal/packs.ts';
+import { STORY_MS } from './reveal/request.ts';
 import { notMirror, writeReveal, type Written } from './reveal/write.ts';
 import { startSuggesting } from './life/suggest.ts';
 import { nameTopics } from './topic-names.ts';
@@ -67,6 +68,7 @@ export interface RunState {
   id: string;
   events: RunEvent[];
   done: boolean;
+  home?: boolean;
   listeners: Set<(e: RunEvent) => void>;
   /** What the heartbeat says: the step in progress, since when, and any detail. */
   now: { message: string; detail?: string; since: number };
@@ -86,6 +88,14 @@ export function getRun(id: string): RunState | undefined {
 
 export function currentRunId(): string | undefined {
   return g.uuliCurrent;
+}
+
+// Release deferred work once the writer ends, so it never competes with the story.
+export function continueAtHome(id: string) {
+  const run = getRun(id);
+  if (!run) return;
+  run.home = true;
+  if (run.done) played(id);
 }
 
 // The request starting a scan finishes long before the scan and its follow-up work do.
@@ -326,8 +336,12 @@ async function execute(
   try {
     const onboarding = fromScreen && !(await mem.latestReveal());
     const revealId = randomUUID();
+    let checkpoint: Promise<void> | undefined;
+    let earlyStarted = false;
     // A person can quit as soon as the script appears, while the run is still forming claims.
     async function showEarly(reveal: Reveal) {
+      earlyStarted = true;
+      await checkpoint;
       if (onboarding) await mem.saveReveal(revealId, state.id, reveal, true);
       emit(state, { type: 'reveal', reveal });
     }
@@ -354,9 +368,12 @@ async function execute(
 
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
+    let storyStarted: number | undefined;
+    let retrySummary = false;
     let claudeFailure: Reveal['claudeFailure'];
     let reasonForFallback: 'failed' | 'limit' | 'sign-in' | 'timeout' | 'unreadable' = 'failed';
     const onFailure = (reason: string) => {
+      retrySummary = reason === 'empty' || reason === 'rejected';
       if (
         reason === 'limit' ||
         reason === 'sign-in' ||
@@ -406,6 +423,7 @@ async function execute(
           })
         ));
       if (study && (!packs.packs.length || !(await stillAllowed()))) return null;
+      storyStarted = Date.now();
       const w = await writeReveal(agent, packs, {
         study,
         onFailure,
@@ -675,13 +693,6 @@ async function execute(
         topics: topics.length
       })
     );
-    emit(state, {
-      type: 'stage',
-      stage: 'think',
-      message: revealAgent
-        ? `Asking ${revealAgent.cli === 'claude' ? 'Claude' : revealAgent.cli === 'grok' ? 'Grok Build' : revealAgent.cli === 'agy' ? 'Antigravity' : revealAgent.cli === 'lmstudio' ? 'LM Studio' : revealAgent.cli === 'ollama' ? 'Ollama' : 'Codex'} to put it together`
-        : 'Putting it together'
-    });
     // The reveal as the person sees it, from what the AI wrote (or Uuli's own when it could not).
     // What each line of a reveal written from the summary is about: the topics it cites by the ids
     // the summary gives. The fast reveal's lines already carry ids, read from the packs' tags.
@@ -718,15 +729,36 @@ async function execute(
         : {}),
       createdAt: new Date().toISOString()
     });
+    // Keep one durable local copy while the provider works. The final save updates
+    // the same row and keeps the user's Home choice or playback position.
+    if (onboarding && !earlyStarted) {
+      checkpoint = mem.saveReveal(
+        revealId,
+        state.id,
+        toReveal(localReveal(findings), 'local', undefined),
+        true
+      );
+      await checkpoint;
+    }
+    emit(state, {
+      type: 'stage',
+      stage: 'think',
+      message: revealAgent
+        ? `Asking ${revealAgent.cli === 'claude' ? 'Claude' : revealAgent.cli === 'grok' ? 'Grok Build' : revealAgent.cli === 'agy' ? 'Antigravity' : revealAgent.cli === 'lmstudio' ? 'LM Studio' : revealAgent.cli === 'ollama' ? 'Ollama' : 'Codex'} to put it together`
+        : 'Putting it together'
+    });
     // Shown as soon as its script is written: the person starts the reveal while
     // the AI names topics and sorts categories, and the run saves everything once it has them.
     let shownEarly: AgentReveal | null = null;
     let showing = Promise.resolve();
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
-    // Sending a larger summary to the same unavailable account cannot fix authentication.
+    // A valid response without usable claims may try the summary in the time left.
+    // Never send the larger request after a timeout or provider failure.
+    const remaining = STORY_MS - (storyStarted === undefined ? 0 : Date.now() - storyStarted);
     const agent =
-      claudeFailure || (broad && revealAgent && !written && !(await stillAllowed()))
+      (storyStarted !== undefined && (!retrySummary || remaining < 10_000)) ||
+      (broad && revealAgent && !written && !(await stillAllowed()))
         ? null
         : revealAgent;
     const asked = written
@@ -736,6 +768,7 @@ async function execute(
             'think.agent-reveal',
             () =>
               agentReveal(agent, summary, {
+                ms: remaining,
                 onFailure,
                 diagnostics,
                 withheld: findings.withheld,
@@ -901,5 +934,6 @@ async function execute(
     clearInterval(heartbeat);
     endTrace();
     state.done = true;
+    if (state.home) played(state.id);
   }
 }

@@ -3,6 +3,7 @@
   import { palette } from '#lib/shell/palette.svelte.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import { api } from '#lib/api.ts';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -113,17 +114,44 @@
     return refreshKept();
   }
 
+  let invitation = $state<Awaited<ReturnType<typeof api.latestReveal>>['home']>();
+  async function dismissReveal(run: string) {
+    try {
+      await api.revealChoice(run, 'dismiss');
+      invitation = undefined;
+    } catch {
+      toast('Uuli couldn’t dismiss the Reveal. Try again.');
+    }
+  }
+
   onMount(() => {
     // The shell reads the list on every navigation and starts the watcher poll on mount.
     // Recheck the watcher on return. Edits still refresh both through load().
     if (watch.view) void refreshWatch();
     loadCards();
-    void api
-      .latestReveal()
-      .then(({ reveal }) => (firstName = reveal?.name ?? ''))
-      .catch(() => {});
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkReveal() {
+      try {
+        const { reveal, home } = await api.latestReveal(!invitation);
+        if (stopped) return;
+        firstName = reveal?.name ?? '';
+        if (home && !home.ready && home.run === invitation?.run)
+          home.findings ??= invitation.findings;
+        invitation = home;
+      } catch {
+        // Keep the invitation during a transient read failure.
+      }
+      if (!stopped && invitation && !invitation.ready) timer = setTimeout(checkReveal, 2500);
+    }
+    void checkReveal();
     // The Breather, Tell's box and a ready reply read the page's one filled button while it shows.
-    return lendHome({ page: () => page, pick, draftFor: () => draftFor });
+    const release = lendHome({ page: () => page, pick, draftFor: () => draftFor });
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      release();
+    };
   });
 
   onMount(watchHomeClock);
@@ -325,6 +353,51 @@
         {/if}
       </p>
     </header>
+
+    {#if invitation}
+      {@const offer = invitation}
+      <div
+        class="bg-accent-surface text-accent-label flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-4 py-3"
+        in:fade={{ duration: ms(180) }}
+      >
+        <Icon name="sparkle" size={21} />
+        <div class="min-w-0 flex-1 basis-48" role="status">
+          <p class="text-body text-content-primary font-semibold">
+            {offer.ready ? 'Your Reveal is ready' : 'Preparing your Reveal…'}
+          </p>
+          {#if offer.ready}
+            <p class="text-small text-content-secondary">See what Uuli discovered about you.</p>
+          {:else if offer.findings?.length}
+            <details class="text-small">
+              <summary class="cursor-pointer font-medium">See what Uuli found so far</summary>
+              <ul class="text-content-secondary ms-4 mt-2 list-disc space-y-1">
+                {#each offer.findings as finding}<li>{finding}</li>{/each}
+              </ul>
+            </details>
+          {:else}
+            <p class="text-small text-content-secondary">
+              You can keep working while Uuli finishes.
+            </p>
+          {/if}
+        </div>
+        {#if offer.ready}
+          <a
+            href="/?reveal"
+            class="pressable text-small inline-flex items-center gap-1.5 py-1.5 font-semibold hover:underline"
+          >
+            Explore my Reveal <Icon name="arrow-right" size={15} />
+          </a>
+          <button
+            type="button"
+            aria-label="Dismiss Reveal"
+            class="pressable hover:bg-surface-card-hover inline-flex size-8 items-center justify-center rounded-full"
+            onclick={() => dismissReveal(offer.run)}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        {/if}
+      </div>
+    {/if}
 
     {#if platform.sample}
       <button
