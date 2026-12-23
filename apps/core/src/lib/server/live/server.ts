@@ -60,6 +60,7 @@ import { listFolder, readFile } from './files.ts';
 import { readCalendarRange, readWhole, searchMail, searchMemory, searchMessages } from './known.ts';
 import { canLaunch, launch } from './launch.ts';
 import { PERMIT_WAIT_MS } from '../ai/permits.ts';
+import { activeDeadline } from '../decision-time.ts';
 import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
@@ -120,7 +121,7 @@ import {
 /** The name the AI knows these tools by: `mcp__uuli-local__<tool>`. */
 export const LOCAL_SERVER = 'uuli-local';
 
-/** How long each tool may take before it answers that it took too long. */
+/** Active work limits. Human review pauses the budget of the current tool. */
 export const TOOL_MS = {
   folder_settings: null,
   handoff_work: null,
@@ -165,7 +166,7 @@ export const TOOL_MS = {
   combine_pdf: 60_000,
   offer_work_session: 5_000,
   list_checks: 5_000,
-  // These commands end on exit or Stop. Approvals have their own deadlines.
+  // These commands end on exit or Stop. Approval waits end only when answered or cancelled.
   run_check: null,
   connection_tools: PERMIT_WAIT_MS + 45000,
   connection_call: PERMIT_WAIT_MS + 45000,
@@ -175,7 +176,7 @@ export const TOOL_MS = {
   request_mac_command: null,
   run_command: null,
   commit: PERMIT_WAIT_MS + 90_000,
-  // Allow the approval window, a local version check and the full install.
+  // Allow setup checks, a local version check and the full install.
   install_tool: PERMIT_WAIT_MS + INSTALL_MS + 60_000,
   // The list tools: a read of the list, or one change to it with its claims and card.
   list_items: 10_000,
@@ -194,7 +195,7 @@ export const TOOL_MS = {
   remove_event: 150_000,
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
   capability_help: 5_000,
-  ask_question: PERMIT_WAIT_MS,
+  ask_question: null,
   show_image: 10_000,
   share_update: 5_000,
   scam_steps: 5_000,
@@ -242,12 +243,13 @@ async function within<T>(
     late.resolve(fallback);
     stop.abort();
   };
-  const timer = ms === null ? undefined : setTimeout(cancel, ms);
+  const timer = ms === null ? undefined : activeDeadline(ms, cancel);
   until?.addEventListener('abort', cancel, { once: true });
   try {
-    return await Promise.race([work(stop.signal), late.promise]);
+    const started = timer ? timer.run(() => work(stop.signal)) : work(stop.signal);
+    return await Promise.race([started, late.promise]);
   } finally {
-    clearTimeout(timer);
+    timer?.stop();
     until?.removeEventListener('abort', cancel);
   }
 }

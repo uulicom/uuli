@@ -11,13 +11,12 @@ export const waiting =
 
 export async function saveProposal(source: string, proposal: Proposal) {
   const id = 'handoff-' + randomUUID();
-  await (
-    await memory()
-  ).db.query(
-    "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3)",
+  const { db } = await memory();
+  const { rows } = await db.query<{ created_at: Date }>(
+    "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3) returning created_at",
     [id, source, JSON.stringify(proposal)]
   );
-  showHandoff(id, proposal.parent, proposal.batch);
+  showHandoff(id, proposal.parent, proposal.batch, rows[0].created_at.getTime());
   record('chat.handoff', { outcome: 'waiting' });
   return id;
 }
@@ -25,12 +24,17 @@ export async function saveProposal(source: string, proposal: Proposal) {
 // Boot never replays a turn or starts work. The stream restores only a review card.
 export async function restoreHandoffs() {
   const { db } = await memory();
-  const { rows } = await db.query<{ id: string; chat: string; batch: Proposal['batch'] }>(
-    `select p.id, m.chat_id as chat, p.proposal->'batch' as batch
+  const { rows } = await db.query<{
+    id: string;
+    chat: string;
+    batch: Proposal['batch'];
+    created_at: Date;
+  }>(
+    `select p.id, p.created_at, m.chat_id as chat, p.proposal->'batch' as batch
     from workflow_proposals p join chat_messages m on m.id=p.source
     join chats c on c.id=m.chat_id where p.status='waiting' and c.archived_at is null order by p.created_at`
   );
-  for (const row of rows) showHandoff(row.id, row.chat, row.batch);
+  for (const row of rows) showHandoff(row.id, row.chat, row.batch, row.created_at.getTime());
 }
 
 const statusNotes: Record<string, string> = {

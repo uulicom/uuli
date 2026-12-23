@@ -20,15 +20,23 @@ test('only the pending checkout can release a continuation once', async () => {
   finishWorkRequest('chat', workRequest('chat', 'commands', 'one'), null);
   assert.equal(await second, null);
 });
-test('stop, expiry and concurrent clicks cannot grant a continuation', async () => {
+test('stop and concurrent clicks cannot grant a continuation', async () => {
   const stop = new AbortController();
   const first = waitForWork('chat', 'commands', 'one', stop.signal, () => {});
   assert.equal(await waitForWork('chat', 'commands', 'one', stop.signal, () => {}), null);
   stop.abort();
   assert.equal(await first, null);
-  assert.equal(
-    await waitForWork('chat', 'start', 'repo', new AbortController().signal, () => {}, 1),
-    null
-  );
+  assert.equal(workRequest('chat', 'commands', 'one'), undefined);
+});
+
+test('a work session can be answered after days away', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = waitForWork('chat', 'start', 'repo', new AbortController().signal, () => {});
+  const id = workRequest('chat', 'start', 'repo');
+  assert.ok(id);
+  t.mock.timers.tick(7 * 24 * 60 * 60_000);
+  assert.equal(workRequest('chat', 'start', 'repo'), id);
+  finishWorkRequest('chat', id, 'session');
+  assert.equal(await pending, 'session');
   assert.equal(workRequest('chat', 'start', 'repo'), undefined);
 });

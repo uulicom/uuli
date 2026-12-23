@@ -535,18 +535,17 @@ export function toolArgs(
   if (live) {
     const auth = `bearer_token_env_var=${JSON.stringify(LIVE_TOKEN_ENV)},default_tools_approval_mode="approve"`;
     table.push(
-      `${JSON.stringify(LOOKUP_SERVER)}={url=${JSON.stringify(live.url + '?scope=lookups')},${auth},supports_parallel_tool_calls=true}`,
+      `${JSON.stringify(LOOKUP_SERVER)}={url=${JSON.stringify(live.url + '?scope=lookups')},${auth},tool_timeout_sec=${LIVE_SERVER_MS / 1000},supports_parallel_tool_calls=true}`,
       `${JSON.stringify(LIVE_SERVER)}={url=${JSON.stringify(live.url + '?scope=other')},${auth},tool_timeout_sec=${LIVE_SERVER_MS / 1000}}`
     );
   }
   return table.length ? ['-c', `mcp_servers={${table.join(',')}}`] : [];
 }
 
-/** Three settings, one Install click, manager checks and a ten-minute install. */
-export const LIVE_SERVER_MS = 32 * 60_000;
-
-/** How long one request to the asking server may take: the user's wait, and a minute more. */
-export const PERMIT_SERVER_MS = 6 * 60_000;
+// Provider transports want a finite timeout. Use the largest whole-second value
+// that fits in a Node timer. Uuli enforces separate limits on active tool work.
+export const LIVE_SERVER_MS = 2_147_483_000;
+export const PERMIT_SERVER_MS = LIVE_SERVER_MS;
 
 /** The Claude login's own servers a call with tools gets: all but Uuli's own. */
 export function loginServers(agent: AgentChoice): Record<string, unknown> {
