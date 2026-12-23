@@ -1151,7 +1151,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     for (const purpose of ['panel', 'make', 'sort'] as const)
       await assert.rejects(
         callAi({ ...(await ask(purpose)), agent, live: turn }),
-        /may not read this computer/
+        process.platform === 'darwin' ? /may not read this Mac/ : /may not read this computer/
       );
   });
 });

@@ -86,7 +86,7 @@ const PROMPTS: Record<string, string[]> = {
   'ai/call.ts': ['may not read this Mac'],
   'ai/ollama.ts': ['Start Ollama on this Mac', 'Start Ollama on this Mac'],
   'ai/page.ts': ['That address is on this Mac', 'resolves to this Mac'],
-  'ai/purposes.ts': ['a model to run on this Mac', 'Your chat read this Mac'],
+  'ai/purposes.ts': ['Your chat read this Mac'],
   'cares/infer.ts': ['weekend days you used the Mac'],
   'gate/index.ts': ['omitted context stayed on their Mac'],
   'life/suggest.ts': ["On the user's Mac", 'facts the Mac records'],

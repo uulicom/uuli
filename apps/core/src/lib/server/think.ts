@@ -812,6 +812,7 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       i.source === 'apps' &&
       i.kind === 'app' &&
       !i.facts?.unused &&
+      i.facts?.uses !== null &&
       (!windows || Number(i.facts?.uses) > 0),
     3
   );
