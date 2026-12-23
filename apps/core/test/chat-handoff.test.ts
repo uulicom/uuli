@@ -15,7 +15,9 @@ const { toolThrough } = await import('./tool-notes.ts');
 const { createChat, listChats, getChat, say, activeChats } =
   await import('../src/lib/server/chats.ts');
 const { createFolder } = await import('../src/lib/server/chat-folders.ts');
-const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+const { answerHandoff, restoreHandoffs, proposalNotes } =
+  await import('#lib/server/workflows/proposals.ts');
+const { permitAsks, removeHandoff } = await import('../src/lib/server/ai/permits.ts');
 const { HANDOFF_REQUEST } = await import('../src/lib/permits/types.ts');
 const tasks = [
   { title: 'Orchard layout', brief: 'Map the pear grove and verify row spacing.' },
@@ -97,8 +99,7 @@ test('one review starts just the chosen items concurrently, with separate contex
     const ask = permitAsks()[0];
     assert.ok(ask?.chats, receipt);
     assert.deepEqual(ask.chats.tasks, tasks);
-    const reply = (selection: unknown) =>
-      answerPermit(ask.id, ask.code, true, undefined, undefined, selection);
+    const reply = (selection: unknown) => answerHandoff(ask.id, ask.code, true, selection);
     for (const invalid of [
       undefined,
       { ...choice, selected: [] },
@@ -111,11 +112,12 @@ test('one review starts just the chosen items concurrently, with separate contex
       { ...choice, worktrees: true },
       { ...choice, commands: true }
     ])
-      assert.equal(reply(invalid), false);
-    assert.equal(reply(choice), true);
-    assert.equal(reply(choice), false);
+      assert.equal(await reply(invalid), false);
+    assert.equal(await reply(choice), 'started');
+    assert.equal(await reply(choice), false);
     await first;
-    assert.match(receipt, /Started 2 of 2/);
+    assert.match(receipt, /waiting for the user/);
+    assert.doesNotMatch(receipt, /declined|expired/);
     await until(() => inputs.length >= 2);
     const children = (await listChats()).filter((row) => row.context === 'handoff:' + id);
     assert.equal(children.length, 2);
@@ -142,6 +144,41 @@ test('one review starts just the chosen items concurrently, with separate contex
     await settled(id);
   }
 });
+test('Launch survives the end of a turn and a new session. Old codes and duplicate replies cannot run it', async () => {
+  const { id } = await createChat({ title: 'Branch survey' });
+  let receipt = '';
+  useCliRunner(
+    fakeCli(async (run) => {
+      receipt = await toolThrough(run, 'handoff_work', { tasks: tasks.slice(0, 1) });
+      return { text: 'All benchmark runs completed.' };
+    }).runner
+  );
+  await say(id, 'Delegate a survey.');
+  assert.match(receipt, /waiting for the user/);
+  const msg = (await getChat(id))!.messages.at(-1)!;
+  assert.match(msg.text, /click launch/i);
+  assert.ok(!msg.failed);
+  const [original] = permitAsks();
+  assert.ok(original.until > Date.now() + 6 * 60_000);
+  removeHandoff(original.id);
+  assert.equal(permitAsks().length, 0);
+  await restoreHandoffs();
+  const [card] = permitAsks();
+  assert.equal(card.id, original.id);
+  assert.notEqual(card.code, original.code);
+  assert.equal(await answerHandoff(original.id, original.code, false), false);
+  assert.match((await proposalNotes((await memory()).db, id)).join(), /waiting/);
+  assert.deepEqual(
+    await Promise.all([
+      answerHandoff(card.id, card.code, false),
+      answerHandoff(card.id, card.code, false)
+    ]).then((r) => r.sort()),
+    ['declined', false]
+  );
+  assert.match((await proposalNotes((await memory()).db, id)).join(), /declined/);
+  await restoreHandoffs();
+  assert.equal(permitAsks().length, 0);
+});
 test('declining or changing access during review starts nothing', async () => {
   for (const approve of [false, true]) {
     const { id } = await createChat({});
@@ -154,16 +191,16 @@ test('declining or changing access during review starts nothing', async () => {
     await until(() => !!permitAsks().length);
     const ask = permitAsks()[0];
     if (approve) await (await memory()).setSetting('access', { ...access, aiReadsText: false });
-    assert.ok(
-      answerPermit(
+    assert.equal(
+      await answerHandoff(
         ask.id,
         ask.code,
         approve,
-        undefined,
-        undefined,
         approve ? { ...choice, selected: [0] } : undefined
-      )
+      ),
+      approve ? 'stale' : 'declined'
     );
+    if (approve) assert.equal(await answerHandoff(ask.id, ask.code, false), 'declined');
     await first;
     await (await memory()).setSetting('access', access);
     assert.ok(!(await listChats()).some((row) => row.context === 'handoff:' + id));
@@ -238,7 +275,7 @@ test(
     const ask = permitAsks()[0];
     assert.equal(ask?.chats?.base, 'local main', response);
     assert.ok(
-      answerPermit(ask.id, ask.code, true, undefined, undefined, {
+      await answerHandoff(ask.id, ask.code, true, {
         ...choice,
         worktrees: true,
         commands: true,
@@ -246,7 +283,7 @@ test(
       })
     );
     await first;
-    assert.match(response, /Started 2 of 2/);
+    assert.match(response, /waiting for the user/);
     await until(() => !Object.keys(activeChats()).length);
     await settled(id);
     const children = (await listChats()).filter((row) => row.context === 'handoff:' + id);
@@ -373,7 +410,7 @@ test(
           const inline = ask.chats!.specialists!.find((a) => a.profile)!;
           assert.ok(inline);
           assert.equal(
-            answerPermit(ask.id, ask.code, true, undefined, undefined, {
+            await answerHandoff(ask.id, ask.code, true, {
               ...choice,
               selected: [0, 1],
               developer: true,
@@ -384,7 +421,7 @@ test(
             false
           );
           assert.ok(
-            answerPermit(ask.id, ask.code, true, undefined, undefined, {
+            await answerHandoff(ask.id, ask.code, true, {
               ...choice,
               selected: [0, 1],
               developer: true,
@@ -394,7 +431,7 @@ test(
             })
           );
           const response = await run;
-          assert.match(JSON.stringify(response), /Started 2 of 2/);
+          assert.match(JSON.stringify(response), /waiting for the user/);
           await settled(id);
           const children = (await listChats()).filter((c) => c.context === 'handoff:' + id);
           assert.equal(children.length, 2);
@@ -454,19 +491,19 @@ test(
         const card = permitAsks().find((a) => a.chats)!;
         const selected = items.map((_, i) => i);
         const review = (chains: unknown) =>
-          answerPermit(card.id, card.code, true, undefined, undefined, {
+          answerHandoff(card.id, card.code, true, {
             ...choice,
             selected,
             developer: true,
             chains
           });
-        assert.equal(review([]), false);
+        assert.equal(await review([]), false);
         assert.equal(
-          review(items.map(() => [chain[0], { ...chain[1], agentId: 'inline-0' }])),
+          await review(items.map(() => [chain[0], { ...chain[1], agentId: 'inline-0' }])),
           false
         );
-        assert.equal(review(items.map(() => chain)), true);
-        assert.match(JSON.stringify(await launch), /Started 5 of 5/);
+        assert.equal(await review(items.map(() => chain)), 'started');
+        assert.match(JSON.stringify(await launch), /waiting for the user/);
         const read = async () =>
           (
             await mem.db.query<{
@@ -552,7 +589,7 @@ test(
           assert.equal(card.chats!.tasks[0].preview, true);
           assert.equal(instructions, '');
           assert.ok(
-            answerPermit(card.id, card.code, true, undefined, undefined, {
+            await answerHandoff(card.id, card.code, true, {
               ...choice,
               selected: [0],
               developer: true,
@@ -560,7 +597,7 @@ test(
               modes: ['auto']
             })
           );
-          assert.match(JSON.stringify(await launch), /Started 1 of 1/);
+          assert.match(JSON.stringify(await launch), /waiting for the user/);
           await until(() => !!instructions);
           const next = (await listChats()).find((c) => c.title === 'Review orchard')!;
           assert.equal(sessionOf(next.id)?.worktree?.folder, tree.folder);
@@ -609,7 +646,7 @@ test(
           assert.ok(card, response);
           assert.equal(card.chats?.developer, 'isolated');
           assert.equal(card.chats?.tasks[0].agentId, 'builtin-builder');
-          assert.ok(answerPermit(card.id, card.code, false));
+          assert.ok(await answerHandoff(card.id, card.code, false));
           await answer;
           assert.equal(pretend.runs.length, 1);
           assert.ok(instructions.includes('handoff_work'), 'handoff_work');

@@ -7,6 +7,7 @@ export type StageAttempt = {
   attempt: number;
   child?: string;
   agent: string;
+  spec?: import('../permits/types.ts').WorkerSpec;
   status: TaskStatus;
   started?: number;
   finished?: number;
@@ -59,6 +60,7 @@ export type SidebarRun = {
     name: string;
     role?: string;
     agent: string;
+    spec?: import('../permits/types.ts').WorkerSpec;
     children: string[];
     attempts: StageAttempt[];
   }[];

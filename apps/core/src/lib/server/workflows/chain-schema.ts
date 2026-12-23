@@ -1,20 +1,31 @@
 import { z } from 'zod';
 import { hasToken } from '../gate/stand-ins.ts';
-import type { ChatBatch } from '../../permits/types.ts';
+import type { ChatBatch, ChatSelection } from '../../permits/types.ts';
 
+const mode = z.enum(['plan', 'ask', 'auto', 'approve', 'edits']);
+export const workerFields = {
+  agentId: z.string().min(1).max(100).optional(),
+  provider: z.enum(['claude', 'codex', 'agy', 'grok', 'ollama', 'lmstudio']).optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  reasoning: z.string().trim().min(1).max(40).optional(),
+  mode: mode.optional()
+};
 const stage = z.strictObject({
-  agentId: z.string().min(1).max(100),
+  ...workerFields,
   role: z.enum(['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom']).optional(),
   goal: z.string().trim().min(1).max(3000),
   workspace: z.enum(['new_worktree', 'shared_worktree']).optional(),
   gate: z.enum(['pause', 'auto']).optional()
 });
 export const proposedChain = z.array(stage).min(1).max(20);
-const reviewed = stage
-  .required()
-  .extend({ mode: z.enum(['plan', 'ask', 'auto', 'approve', 'edits']) });
+const reviewed = stage.omit({ provider: true, model: true, reasoning: true }).required();
 export type Proposed = z.infer<typeof stage>;
 export type Reviewed = z.infer<typeof reviewed>;
+
+// Resolve provider requests to a card-local ID before review.
+export type ResolvedStage = Pick<Proposed, 'role' | 'goal' | 'workspace' | 'gate'> & {
+  agentId: string;
+};
 
 // The approval can change who does the work, but cannot introduce a new
 // provider, an unreviewed step, a checkout path or a permission grant.
@@ -24,9 +35,10 @@ export function reviewedChains(batch: ChatBatch, value: unknown, developer: bool
   for (const [i, steps] of parsed.data.entries()) {
     if (steps.length !== (batch.tasks[i].chain?.length ?? 0)) return;
     for (const [j, s] of steps.entries()) {
-      const agent = batch.specialists?.find((a) => !a.profile && a.id === s.agentId);
+      const agent = batch.specialists?.find((a) => a.id === s.agentId);
       if (
         !agent ||
+        (agent.profile && !agent.spec) ||
         hasToken(s.goal) ||
         hasToken(agent.instructions) ||
         (!j && s.workspace !== 'new_worktree')
@@ -40,4 +52,117 @@ export function reviewedChains(batch: ChatBatch, value: unknown, developer: bool
     }
   }
   return parsed.data;
+}
+
+export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelection | undefined {
+  if (!selection || typeof selection !== 'object') return;
+  const {
+    chains,
+    selected,
+    worktrees,
+    commands,
+    autoSave,
+    developer,
+    briefs,
+    specialists,
+    overrides,
+    gates,
+    modes
+  } = selection as Partial<ChatSelection>;
+  const n = batch.tasks.length;
+  if (
+    !Array.isArray(selected) ||
+    !selected.length ||
+    selected.length > n ||
+    new Set(selected).size !== selected.length ||
+    selected.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= n) ||
+    typeof worktrees !== 'boolean' ||
+    typeof commands !== 'boolean' ||
+    typeof autoSave !== 'boolean' ||
+    (developer !== undefined && typeof developer !== 'boolean') ||
+    (developer && (!batch.developer || worktrees)) ||
+    (worktrees && !batch.base) ||
+    (!worktrees && (commands || autoSave))
+  )
+    return;
+  if (
+    briefs !== undefined &&
+    (!Array.isArray(briefs) ||
+      briefs.length !== n ||
+      briefs.some((v) => typeof v !== 'string' || !v.trim() || v.length > 16000))
+  )
+    return;
+  if (
+    specialists !== undefined &&
+    (!Array.isArray(specialists) ||
+      specialists.length !== n ||
+      specialists.some(
+        (id) =>
+          typeof id !== 'string' ||
+          (id && !batch.specialists?.some((a: { id: string }) => a.id === id))
+      ))
+  )
+    return;
+  if (
+    overrides !== undefined &&
+    (!Array.isArray(overrides) ||
+      overrides.length !== n ||
+      overrides.some(
+        (id, i) =>
+          typeof id !== 'string' ||
+          (id &&
+            (!batch.specialists?.some(
+              (a: { id: string; profile?: boolean }) => a.profile && a.id === id
+            ) ||
+              !batch.specialists?.some(
+                (a: { id: string; profile?: boolean }) => !a.profile && a.id === specialists?.[i]
+              )))
+      ))
+  )
+    return;
+  if (
+    gates !== undefined &&
+    (!Array.isArray(gates) ||
+      gates.length !== n ||
+      gates.some((g) => g !== 'pause' && g !== 'auto'))
+  )
+    return;
+  if (
+    modes !== undefined &&
+    (!Array.isArray(modes) ||
+      modes.length !== n ||
+      modes.some(
+        (m, i) =>
+          !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
+          (!developer && !['ask', 'plan'].includes(m)) ||
+          (!specialists?.[i] && m !== 'ask')
+      ))
+  )
+    return;
+
+  const hasChains = batch.tasks.some((t) => t.chain);
+  const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
+  if (
+    hasChains &&
+    (!steps ||
+      (!worktrees && !developer) ||
+      (developer && batch.developer !== 'isolated') ||
+      commands ||
+      autoSave)
+  )
+    return;
+  if (!hasChains && chains !== undefined) return;
+  return {
+    ...(steps ? { chains: steps } : {}),
+    ...(modes ? { modes: [...modes] } : {}),
+    ...(gates ? { gates: [...gates] } : {}),
+    ...(briefs ? { briefs: [...briefs] } : {}),
+    ...(specialists ? { specialists: [...specialists] } : {}),
+    ...(overrides ? { overrides: [...overrides] } : {}),
+    selected: [...selected],
+    worktrees,
+    commands,
+    autoSave,
+    ...(developer ? { developer } : {})
+  };
 }

@@ -142,6 +142,7 @@ export interface LiveTurn {
     check: () => Promise<AccessChoice>;
   };
   canStartChats?: boolean;
+  handoffProposal?: string;
   handoffParent?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;

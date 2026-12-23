@@ -44,6 +44,15 @@ export async function POST({ params, request }) {
     (body.remember || !body.allow || (scope !== 'chat' && scope !== 'always'))
   )
     error(400);
+  if (params.id.startsWith('handoff-')) {
+    if (body.remember || index !== undefined || scope !== undefined) error(400);
+    const { answerHandoff } = await import('#lib/server/workflows/proposals.ts');
+    const result = await answerHandoff(params.id, body.code, body.allow, body.selection);
+    if (!result) error(404, 'That request is no longer waiting.');
+    if (result === 'stale')
+      error(409, 'Check the project, AI connection and permissions before launching.');
+    return json({ ok: true, outcome: result });
+  }
   const ok = body.remember
     ? await rememberPermit(params.id, body.code, body.remember === 'chat')
     : answerPermit(params.id, body.code, body.allow, scope, index, body.selection);

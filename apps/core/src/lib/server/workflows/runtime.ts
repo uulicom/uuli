@@ -523,7 +523,12 @@ async function execute(worker: Worker) {
       if (current?.profile !== choice.profile || current.mode !== choice.mode) throw Error();
     } else if (child) await mem.setSetting(chatChoiceKey(child), choice);
     const target = child ? await chatTarget(child) : await workerTarget(access.agent, choice);
-    if (!target || target.agent.cli !== task.target.cli) throw Error();
+    if (
+      !target ||
+      target.agent.cli !== task.target.cli ||
+      providerHealth(target.agent)?.issue === 'sign-in'
+    )
+      throw Error();
     if (h && (target.model !== task.target.model || target.effort !== task.target.effort))
       throw Error();
     const limited = () => {

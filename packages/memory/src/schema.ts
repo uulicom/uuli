@@ -724,6 +724,12 @@ create table if not exists workflows (
 );
 create unique index if not exists agents_slug on agents (coalesce(folder_id,''), lower(slug));
 create unique index if not exists workflows_slug on workflows (coalesce(folder_id,''), lower(slug));
+-- A proposal has no authority to run. Removing its source message also removes the request.
+create table if not exists workflow_proposals (
+  id text primary key, source text not null references chat_messages(id) on delete cascade,
+  status text not null, proposal jsonb, created_at timestamptz not null default now()
+);
+create index if not exists proposal_source on workflow_proposals(source);
 create table if not exists workflow_runs (
   id text primary key, batch_id text, folder_id text,
   parent_chat_id text not null references chats(id) on delete cascade,

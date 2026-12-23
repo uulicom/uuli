@@ -140,7 +140,12 @@ export interface PageVisit {
   outcome: 'fetched' | 'cached' | 'unavailable';
 }
 
-export type HandoffAgent = { id: string; name: string; icon: string };
+export type HandoffAgent = {
+  spec?: import('../permits/types.ts').WorkerSpec;
+  id: string;
+  name: string;
+  icon: string;
+};
 export type HandoffCardMeta = {
   direction: 'incoming' | 'outgoing';
   runId: string;

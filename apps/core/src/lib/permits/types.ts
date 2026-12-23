@@ -36,6 +36,13 @@ export interface ChatSelection {
   commands: boolean;
   autoSave: boolean;
 }
+export type WorkerSpec = {
+  provider: import('@uuli/contract').AgentCli;
+  model?: string;
+  reasoning?: string;
+  mode: import('../chats/models.ts').ChatMode;
+};
+
 export interface ChatBatch {
   folder?: string;
   specialists?: {
@@ -43,6 +50,7 @@ export interface ChatBatch {
     label: string;
     instructions: string;
     profile?: boolean;
+    spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
@@ -53,7 +61,7 @@ export interface ChatBatch {
     preview?: boolean;
     sourceTask?: string;
     sharedBranch?: string;
-    chain?: import('../server/workflows/chain-schema.ts').Proposed[];
+    chain?: import('../server/workflows/chain-schema.ts').ResolvedStage[];
     agentId?: string;
     goal?: string;
     gate?: 'pause' | 'auto';

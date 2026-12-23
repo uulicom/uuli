@@ -349,7 +349,8 @@ test('stream acknowledges the message and identifies the finished guest without 
 test('a joined builder sees project evidence and can only propose work for review', async () => {
   const { createFolder } = await import('#lib/server/chat-folders.ts');
   const { handleLocalMcp } = await import('#lib/server/live/server.ts');
-  const { permitAsks, answerPermit } = await import('#lib/server/ai/permits.ts');
+  const { permitAsks } = await import('#lib/server/ai/permits.ts');
+  const { answerHandoff } = await import('#lib/server/workflows/proposals.ts');
   const folder = (await createFolder('Studio'))!.id;
   mkdirSync(join(home, 'studio'));
   writeFileSync(join(home, 'studio', 'index.ts'), 'const painting = "kingfisher";');
@@ -419,8 +420,8 @@ test('a joined builder sees project evidence and can only propose work for revie
         const card = permitAsks()[0];
         assert.ok(card?.chats);
         assert.equal(card.chats.tasks[0].agentId, 'builtin-builder');
-        assert.ok(answerPermit(card.id, card.code, false));
-        assert.match(JSON.stringify(await proposal), /declined/);
+        assert.match(JSON.stringify(await proposal), /waiting for the user/);
+        assert.equal(await answerHandoff(card.id, card.code, false), 'declined');
       } else {
         await mem.setSetting('access', access);
         assert.doesNotMatch(
@@ -443,7 +444,7 @@ test('a joined builder sees project evidence and can only propose work for revie
     );
     if (failure) throw failure;
     const answer = (await getChat('gallery'))!.messages.at(-1)!;
-    assert.equal(answer.text, 'Done reviewing.');
+    assert.match(answer.text, /cancelled the handoff/);
     await consult(
       'gallery',
       { ...base, action: 'invite', to: 'builtin-reviewer', after: answer.id },

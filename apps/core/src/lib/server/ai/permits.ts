@@ -1,4 +1,3 @@
-import { reviewedChains } from '../workflows/chain-schema.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
 import { validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
@@ -109,6 +108,7 @@ interface Pending {
 const state = ((globalThis as { uuliPermits?: PermitState }).uuliPermits ??= {
   calls: new Map(),
   pending: new Map(),
+  handoffs: new Map(),
   allowed: new Map(),
   watchers: new Set()
 });
@@ -116,6 +116,7 @@ const state = ((globalThis as { uuliPermits?: PermitState }).uuliPermits ??= {
 interface PermitState {
   calls: Map<string, PermitCall>;
   pending: Map<string, Pending>;
+  handoffs: Map<string, PermitAsk>;
   /** Each scope's allowed tools, by full name; oldest scope first. */
   allowed: Map<string, Map<string, Allowed>>;
   watchers: Set<(asks: PermitAsk[]) => void>;
@@ -270,6 +271,7 @@ export function closePermitCall(call: PermitCall): void {
 export function closeChatPermits(chat: string) {
   for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
   forgetPermits('chat:' + chat);
+  for (const ask of state.handoffs.values()) if (ask.chat === chat) removeHandoff(ask.id);
 }
 
 /** The open call this bearer token belongs to, or null. */
@@ -499,17 +501,9 @@ export async function askLaunch(
   return askOnce(chat, { tool: 'open_application', launch }, signal);
 }
 
-export function askChats(
-  chat: string,
-  chats: NonNullable<PermitAsk['chats']>,
-  signal: AbortSignal
-) {
-  return askOnce(chat, { tool: 'start_chats', chats }, signal);
-}
-
 async function askOnce(
   chat: string,
-  request: Pick<PermitAsk, 'tool' | 'launch' | 'chats'>,
+  request: Pick<PermitAsk, 'tool' | 'launch'>,
   signal: AbortSignal
 ) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
@@ -766,117 +760,6 @@ export function answerPermit(
   } else if (allow && p.view.local?.pullRequest) {
     if (!isPullStep(selection)) return false;
     p.view.local.pullRequest.selected = selection;
-  } else if (allow && p.view.chats) {
-    if (!selection || typeof selection !== 'object') return false;
-    const {
-      chains,
-      selected,
-      worktrees,
-      commands,
-      autoSave,
-      developer,
-      briefs,
-      specialists,
-      overrides,
-      gates,
-      modes
-    } = selection as Partial<NonNullable<NonNullable<PermitAsk['chats']>['choice']>>;
-    const n = p.view.chats.tasks.length;
-    if (
-      !Array.isArray(selected) ||
-      !selected.length ||
-      selected.length > n ||
-      new Set(selected).size !== selected.length ||
-      selected.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= n) ||
-      typeof worktrees !== 'boolean' ||
-      typeof commands !== 'boolean' ||
-      typeof autoSave !== 'boolean' ||
-      (developer !== undefined && typeof developer !== 'boolean') ||
-      (developer && (!p.view.chats.developer || worktrees)) ||
-      (worktrees && !p.view.chats.base) ||
-      (!worktrees && (commands || autoSave))
-    )
-      return false;
-    if (
-      briefs !== undefined &&
-      (!Array.isArray(briefs) ||
-        briefs.length !== n ||
-        briefs.some((v) => typeof v !== 'string' || !v.trim() || v.length > 16000))
-    )
-      return false;
-    if (
-      specialists !== undefined &&
-      (!Array.isArray(specialists) ||
-        specialists.length !== n ||
-        specialists.some(
-          (id) =>
-            typeof id !== 'string' ||
-            (id && !p.view.chats?.specialists?.some((a: { id: string }) => a.id === id))
-        ))
-    )
-      return false;
-    if (
-      overrides !== undefined &&
-      (!Array.isArray(overrides) ||
-        overrides.length !== n ||
-        overrides.some(
-          (id, i) =>
-            typeof id !== 'string' ||
-            (id &&
-              (!p.view.chats?.specialists?.some(
-                (a: { id: string; profile?: boolean }) => a.profile && a.id === id
-              ) ||
-                !p.view.chats?.specialists?.some(
-                  (a: { id: string; profile?: boolean }) => !a.profile && a.id === specialists?.[i]
-                )))
-        ))
-    )
-      return false;
-    if (
-      gates !== undefined &&
-      (!Array.isArray(gates) ||
-        gates.length !== n ||
-        gates.some((g) => g !== 'pause' && g !== 'auto'))
-    )
-      return false;
-    if (
-      modes !== undefined &&
-      (!Array.isArray(modes) ||
-        modes.length !== n ||
-        modes.some(
-          (m, i) =>
-            !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
-            (!developer && !['ask', 'plan'].includes(m)) ||
-            (!specialists?.[i] && m !== 'ask')
-        ))
-    )
-      return false;
-    const batch: NonNullable<PermitAsk['chats']> = p.view.chats;
-    const hasChains = batch.tasks.some((t) => t.chain);
-    const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
-    if (
-      hasChains &&
-      (!steps ||
-        (!worktrees && !developer) ||
-        (developer && batch.developer !== 'isolated') ||
-        commands ||
-        autoSave)
-    )
-      return false;
-    if (!hasChains && chains !== undefined) return false;
-    p.view.chats.choice = {
-      ...(steps ? { chains: steps } : {}),
-      ...(modes ? { modes: [...modes] } : {}),
-      ...(gates ? { gates: [...gates] } : {}),
-      ...(briefs ? { briefs: [...briefs] } : {}),
-      ...(specialists ? { specialists: [...specialists] } : {}),
-      ...(overrides ? { overrides: [...overrides] } : {}),
-      selected: [...selected],
-      worktrees,
-      commands,
-      autoSave,
-      ...(developer ? { developer } : {})
-    };
   } else if (selection !== undefined) return false;
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
@@ -988,9 +871,35 @@ export function forgetPermits(scope: string): void {
   state.allowed.delete(scope);
 }
 
+// Launch cards outlive the provider call. Only the public review and a fresh
+// per-process response code enter the permit stream (including the HUD).
+export function showHandoff(id: string, chat: string, chats: NonNullable<PermitAsk['chats']>) {
+  if (state.handoffs.has(id)) return;
+  state.handoffs.set(id, {
+    id,
+    chat,
+    chats,
+    code: randomBytes(18).toString('base64url'),
+    where: 'A chat',
+    server: 'Uuli',
+    tool: 'handoff_work',
+    fields: [],
+    once: true,
+    until: Number.MAX_SAFE_INTEGER
+  });
+  tell();
+}
+export function removeHandoff(id: string) {
+  if (state.handoffs.delete(id)) tell();
+}
+export function handoffCard(id: string, code: string) {
+  const view = state.handoffs.get(id);
+  return view && sameCode(view.code, code) ? view : undefined;
+}
+
 /** Every card waiting now, oldest first. */
 export function permitAsks(): PermitAsk[] {
-  return [...state.pending.values()].map((p) => p.view);
+  return [...state.pending.values()].map((p) => p.view).concat([...state.handoffs.values()]);
 }
 
 /** Hears the waiting cards each time they change, and at once. Returns the way to stop. */
