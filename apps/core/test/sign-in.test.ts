@@ -140,6 +140,47 @@ test('the shell key is the first line on stdin, and only a key', async () => {
   assert.equal(await got, null, 'stdin closed first');
 });
 
+test('a release credential belongs to diagnostics alone and never changes the window key', async () => {
+  const { readRelease, telemetryTarget } = await import('../src/lib/server/telemetry-release.ts');
+  const token = randomBytes(32).toString('hex');
+  const build = 'abcdef123456';
+  const version = '0.0.17';
+  const send = async (suffix: string) => {
+    const pipe = new PassThrough();
+    const got = keyFrom(pipe, 200, readRelease);
+    pipe.write(KEY);
+    pipe.end(` ${suffix}\n`);
+    return got;
+  };
+  const previous = { ...process.env };
+  try {
+    process.env.UULI_APP = '1';
+    delete process.env.VITE_UULI_DESKTOP_DEV;
+    delete process.env.UULI_TELEMETRY_URL;
+    assert.equal(telemetryTarget(), null);
+    const suffix = `${token} ${build} ${version}`;
+    assert.equal(await send(suffix + ' unexpected'), null);
+    assert.equal(telemetryTarget(), null);
+    assert.equal(await send(suffix), KEY);
+    assert.deepEqual(telemetryTarget(), {
+      endpoint: 'https://telemetry.uuli.com',
+      channel: 'stable',
+      token,
+      version,
+      build
+    });
+    assert.equal(telemetryTarget('http://127.0.0.1:8787'), null);
+    assert.equal(lock(ev('/api/telemetry', { cookie: token }))?.status, 401);
+    process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+    assert.equal(telemetryTarget(), null);
+  } finally {
+    for (const name of ['UULI_APP', 'VITE_UULI_DESKTOP_DEV', 'UULI_TELEMETRY_URL']) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+});
+
 test('the signed-in window alone cannot report a verified update', () => {
   const event = ev('/api/updates', { cookie: KEY, method: 'POST' });
   assert.equal(lock(event), null);

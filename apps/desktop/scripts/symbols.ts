@@ -1,4 +1,4 @@
-// Only the build Mac needs the generated code. A maintainer can look up a frame offline.
+// Only the builder needs the generated code. A maintainer can look up a frame offline.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -30,7 +30,8 @@ export function collectMaps(core: string, stage: string, out: string) {
   for (const side of ['client', 'server']) {
     const generated = globSync(side + '/**/*.js.map', { cwd: maps });
     if (!generated.length) throw new Error(`Missing ${side} source maps.`);
-    for (const map of generated) {
+    for (const name of generated) {
+      const map = name.replaceAll('\\', '/');
       const js = map.slice(0, -4);
       const original = readFileSync(join(core, '.svelte-kit', 'output', js));
       if (!original.equals(readFileSync(join(stage, js)))) {
@@ -53,25 +54,28 @@ export function retainSymbols() {
   const { version } = json(join(tauri, 'tauri.conf.json'));
   const target = join(tauri, 'target');
   const binary = join(target, 'aarch64-apple-darwin', 'release', 'uuli');
-  const native = uuid(binary);
+  const native = process.platform === 'darwin' ? uuid(binary) : null;
   const out = mkdtempSync(join(target, `symbols-${version}-`));
-  // Cargo's top-level dSYM can be a relative link into deps/.
-  cpSync(binary + '.dSYM', join(out, 'uuli.dSYM'), { recursive: true, dereference: true });
-  if (uuid(join(out, 'uuli.dSYM')) !== native) throw new Error('Wrong dSYM for this shell.');
+  if (native) {
+    // Cargo's top-level dSYM can be a relative link into deps/.
+    cpSync(binary + '.dSYM', join(out, 'uuli.dSYM'), { recursive: true, dereference: true });
+    if (uuid(join(out, 'uuli.dSYM')) !== native) throw new Error('Wrong dSYM for this shell.');
+  }
   const core = join(desktop, '..', 'core');
   const stage = join(desktop, 'stage', 'server', 'apps', 'core', 'build');
   const files = collectMaps(core, stage, out);
   const commit = process.env.UULI_BUILD_SHA ?? process.env.GITHUB_SHA ?? null;
+  const build = process.env.UULI_TELEMETRY_BUILD ?? commit?.slice(0, 12) ?? 'local';
   writeFileSync(
     join(out, 'symbols.json'),
-    JSON.stringify({ version, commit, native, files }, null, 2)
+    JSON.stringify({ version, commit, build, native, files }, null, 2)
   );
   return out;
 }
 
 export function lookup(dir: string, build: string, file: string, line: number, column: number) {
-  const { commit, files } = json(join(dir, 'symbols.json'));
-  if (build !== (commit?.slice(0, 12) ?? 'local')) throw new Error('Wrong build.');
+  const { commit, build: id, files } = json(join(dir, 'symbols.json'));
+  if (build !== (id ?? commit?.slice(0, 12) ?? 'local')) throw new Error('Wrong build.');
   if (!/^[a-f0-9]{12}$/.test(file) || !files[file]) throw new Error('Unknown file.');
   if (![line, column].every((n) => Number.isSafeInteger(n) && n > 0)) {
     throw new Error('Line and column must be positive integers.');

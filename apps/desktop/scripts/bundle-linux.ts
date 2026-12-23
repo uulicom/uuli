@@ -86,6 +86,9 @@ if (import.meta.main) {
   const formats = process.argv[2] ?? 'rpm,deb';
   if (!['rpm', 'deb', 'rpm,deb'].includes(formats)) throw Error('Choose rpm, deb or rpm,deb.');
   const options = { cwd: join(import.meta.dirname, '..'), stdio: 'inherit' } as const;
+  // The server build, smoke test and packager never receive the shell credential.
+  const compileEnv = { ...process.env };
+  delete process.env.UULI_TELEMETRY_BUILD_TOKEN;
   const stage = join(options.cwd, 'stage');
   execFileSync(process.execPath, ['scripts/stage.ts', '--smoke'], options);
   await verifyPreview(join(stage, 'server'));
@@ -96,7 +99,7 @@ if (import.meta.main) {
     copyFileSync(join(options.cwd, 'src-tauri/icons', name), join(stage, 'icons', name));
   packageModes(stage);
   process.umask(0o022);
-  execFileSync('tauri', ['build', '--no-bundle', ...config], options);
+  execFileSync('tauri', ['build', '--no-bundle', ...config], { ...options, env: compileEnv });
   const binary = join(
     process.env.CARGO_TARGET_DIR || join(options.cwd, 'src-tauri/target'),
     'release/uuli'
