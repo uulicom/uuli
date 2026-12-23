@@ -117,6 +117,8 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
   const can = [
     live.files &&
       "list a folder, open a file's text, search file names and text, read a repo's history",
+    live.files &&
+      'search and read their past sessions in Claude Code, Codex and other AI apps (search_ai_sessions first, to pick up work or see what an AI found there)',
     w.system !== 'Linux' && live.calendar && 'read their calendar for any dates',
     w.system !== 'Linux' &&
       live.messages &&

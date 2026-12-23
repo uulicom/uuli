@@ -104,6 +104,7 @@ import { registerForget } from '../chat/forget.ts';
 import { registerBucketUse } from '../life/picks.ts';
 import { registerDayTools } from './read-day-tool.ts';
 import { readAttachment } from '../chat-files.ts';
+import { registerAiSessions } from './ai-sessions.ts';
 import { registerChats } from './chats.ts';
 import { INSTALL_MS, installTool } from './installs.ts';
 import { overlay } from './changes.ts';
@@ -210,6 +211,10 @@ export const TOOL_MS = {
   // Earlier chats, by words and by meaning (the newest lines embedded on the Mac), or one whole.
   search_chats: 15_000,
   read_chat: 5_000,
+  // Sessions can hold gigabytes: a search stops itself first and says where to go on.
+  list_ai_sessions: 15_000,
+  search_ai_sessions: 45_000,
+  read_ai_session: 45_000,
   read_attachment: 10_000,
   // A piece for the user to send, checked for its reader; the voice for one reader.
   draft: 10_000,
@@ -560,7 +565,7 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
     {
       annotations: { readOnlyHint: true },
       title: 'Search what Uuli knows',
-      description: `${SEARCH_CONTEXT} Use it when the background does not answer. To find which AI they used, search by topic for AI prompts and page titles. Check search_chats for Uuli answers and search_history for browser visits when available. A visit alone does not prove they sent a message. Never open private AI folders. ${FENCED}`,
+      description: `${SEARCH_CONTEXT} Use it when the background does not answer. To find which AI they used, search by topic for AI prompts and page titles. Check search_chats for Uuli answers and search_history for browser visits when available. A visit alone does not prove they sent a message. For what was said or done in their other AI apps, use search_ai_sessions when available. ${FENCED}`,
       inputSchema: { query: z.string(), offset: pageOffset }
     },
     (q) =>
@@ -1573,6 +1578,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           )
         )
     );
+    registerAiSessions(server, turn, (tool, read, search) => answer(turn, tool, read, search));
   }
   if (turn.tools.calendar)
     server.registerTool(

@@ -74,7 +74,7 @@
       {
         key: 'files',
         title: 'Open files when you ask',
-        on: `Your AI can read files on this ${platform.words.computer} during a chat. Changes need separate permission.`,
+        on: `Your AI can read files and your past sessions in other AI apps on this ${platform.words.computer} during a chat. Changes need separate permission.`,
         off: `Chats cannot open files on your ${platform.words.computer}.`
       }
     ];

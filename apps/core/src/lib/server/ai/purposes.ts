@@ -294,6 +294,10 @@ export const LIVE_TOOLS = {
   search_chats: { label: 'Your chat searched your earlier chats', does: 'read' },
   read_attachment: { label: 'Your chat reopened an attachment in this chat', does: 'read' },
   read_chat: { label: 'Your chat read one of your earlier chats', does: 'read' },
+  // Their own sessions in other AI apps (docs/decisions/2026-12-23_a-chat-can-open-your-ai-sessions.md).
+  list_ai_sessions: { label: 'Your chat listed your AI sessions', does: 'read' },
+  search_ai_sessions: { label: 'Your chat searched your AI sessions', does: 'read' },
+  read_ai_session: { label: 'Your chat read one of your AI sessions', does: 'read' },
   // A piece for the user to send, and how they write (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md):
   // a card checked for its reader is kept, never sent; the voice is read through its own gate.
   draft: { label: 'Your chat wrote a draft for you', does: 'keep' },

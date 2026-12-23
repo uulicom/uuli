@@ -111,6 +111,10 @@ const DESKTOP_UNIT =
 const LIVE_UNIT =
   "a chat's read tools answer only while a chat call runs, at the AI's own choice; test/live-server.test.ts reads each tool's ledger row and what it sent";
 
+/** Why the eval reaches a chat's AI session tools only through unit tests. */
+const SESSION_UNIT =
+  "a chat's AI opens the user's other AI sessions at its own choice; test/live-ai-sessions.test.ts reads invented ones, their ledger row and what was sent";
+
 /** Why the eval reaches a chat's rule tools only through unit tests. */
 const RULE_UNIT =
   "a rule tool changes the user's rules only on their own words in a chat turn, never in an eval; test/kept-from-people.test.ts checks each card, Undo and claim";
@@ -252,6 +256,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:use_control': { unitOnly: DESKTOP_UNIT },
   'live:search_files': { unitOnly: LIVE_UNIT },
   'live:repo_history': { unitOnly: LIVE_UNIT },
+  'live:list_ai_sessions': { unitOnly: SESSION_UNIT },
+  'live:search_ai_sessions': { unitOnly: SESSION_UNIT },
+  'live:read_ai_session': { unitOnly: SESSION_UNIT },
   'live:read_calendar': { unitOnly: LIVE_UNIT },
   'live:search_messages': { unitOnly: LIVE_UNIT },
   'live:search_mail': { unitOnly: LIVE_UNIT },

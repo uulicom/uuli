@@ -17,7 +17,7 @@ export const REFUSED = {
     os === 'win32'
       ? 'Uuli never opens AppData. It contains private app data and account settings.'
       : 'Uuli never opens the Library folder: it holds Mail, Messages, keychains and app data. Ask about your messages or calendar instead.',
-  dot: 'This path is private. For installed skills, use list_skills or use_skill if available.',
+  dot: 'This path is private. For installed skills, use list_skills or use_skill if available. For past AI sessions, use search_ai_sessions or read_ai_session if available.',
   git: "Uuli never opens a repo's .git folder. Ask for the repo's history instead.",
   secret: 'Uuli never opens protected key or environment files.',
   uuli: 'Uuli never opens its own data or logs. Ask about what Uuli knows instead.',

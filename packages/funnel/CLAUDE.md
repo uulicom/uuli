@@ -131,6 +131,10 @@ Tests: `test/life-signals.test.ts`.
 - `scripts/sessions-dry.ts [days]` reads this Mac's sessions, prompt history and notes and prints counts, sizes and timings only.
 - Tests: `test/sessions.test.ts` (invented sessions only).
 
+### Whole sessions for a chat
+
+`src/sessions/transcripts.ts`, only for a chat's session tools in `apps/core` (`docs/decisions/2026-12-23_a-chat-can-open-your-ai-sessions.md`); no scan calls it. `listTranscripts(home, { profiles, links })` walks each app's profile folders (`~/.claude*` and the like, found by name, plus `profiles` kept elsewhere) and follows no link inside one; with `links`, the profile folder itself may be a link. `readForward` and `readBackward` page by `Place`; `findIn` searches one session. Files are streamed, `.jsonl.zst` included, since one can hold gigabytes. Tests: `test/transcripts.test.ts`.
+
 ### Screen Time on macOS 14 and later
 
 knowledgeC's `/app/inFocus` is empty on current macOS and is not read. App time comes from Biome's undocumented SEGB files (`~/Library/Biome/streams/restricted/`, Full Disk Access; `src/scanners/biome.ts`, layout in its header). Only `ScreenTime.AppUsage` is read: `App.InFocus` counts idle time, so with Screen Time off there is no fallback and app time says so.
@@ -160,7 +164,7 @@ macOS guards the recent-documents lists (`com.apple.sharedfilelist`), other apps
 
 ### What the deeper scanners never read
 
-Photos or Notes; Messages, Mail, Contacts or Calendar data except through their own switches above; Wi-Fi names; GPS from media; author names (a count only); shell alias or function values; any session line but what the user typed (with `aiTurns` off, only the first prompt), never a reply, tool output or attachment, except `src/sessions/` with its own switch; subagent sessions; a session a program started (a Claude `entrypoint` that is not the CLI or the app, a Codex `session_meta` of `codex_exec` or `exec`); CLAUDE.md, AGENTS.md, MEMORY.md, GEMINI.md, `memory` and `memories` folders (the user's own ones in their AI config folders only through `src/sessions/notes.ts`, with that switch); Zoom and Teams (their stores are encrypted).
+Photos or Notes; Messages, Mail, Contacts or Calendar data except through their own switches above; Wi-Fi names; GPS from media; author names (a count only); shell alias or function values; any session line but what the user typed (with `aiTurns` off, only the first prompt), never a reply, tool output or attachment, except `src/sessions/` with its own switch or for a chat that asks; subagent sessions; a session a program started (a Claude `entrypoint` that is not the CLI or the app, a Codex `session_meta` of `codex_exec` or `exec`); CLAUDE.md, AGENTS.md, MEMORY.md, GEMINI.md, `memory` and `memories` folders (the user's own ones in their AI config folders only through `src/sessions/notes.ts`, with that switch); Zoom and Teams (their stores are encrypted).
 
 ## Hard rules
 

@@ -1098,6 +1098,22 @@ function liveWords(
         text: `Reading ${named ? `“${named}”'s` : "a repo's"} history`,
         done: "read a repo's history"
       };
+    case 'list_ai_sessions':
+      return {
+        kind,
+        verb: 'check',
+        text: 'Listing your AI sessions',
+        done: 'listed your AI sessions'
+      };
+    case 'search_ai_sessions':
+      return {
+        kind,
+        verb: 'search',
+        text: `Searching your AI sessions${asked ? ` for “${asked}”` : ''}`,
+        done: 'searched your AI sessions'
+      };
+    case 'read_ai_session':
+      return { kind, verb: 'read', text: 'Reading an AI session', done: 'read an AI session' };
     case 'read_calendar':
       return {
         kind,
