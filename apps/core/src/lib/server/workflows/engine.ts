@@ -1,3 +1,4 @@
+import { restoreWorkflowInputs } from './input.ts';
 import { sendHandoff, face } from './cards.ts';
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
@@ -22,6 +23,7 @@ export interface Step extends StageDefinition {
   project?: string;
   chatProject?: boolean;
   handoff?: import('./store.ts').Handoff;
+  permissions?: import('../live/worker-grants.ts').WorkerPermissions;
   pull?: import('./sources.ts').Pin;
   workers: { id: string; target: SpecialistTarget; instructions: string }[];
 }
@@ -313,7 +315,8 @@ export async function settle(
   state: TaskStatus,
   pairs: unknown = []
 ) {
-  return db.transaction(async (tx) => {
+  let paused = false;
+  const queued = await db.transaction(async (tx) => {
     const run = await locked(tx, task.run_id);
     if (!run || !['running', 'aligning'].includes(run.status)) return false;
     const stage = run.stages[run.current_stage_index];
@@ -345,6 +348,7 @@ export async function settle(
       peers.find((p) => p.status !== 'completed');
     if (stopped) {
       const s = stopped.status;
+      paused = s === 'waiting_user';
       await transition(
         tx,
         run,
@@ -375,6 +379,7 @@ export async function settle(
             "update workflow_tasks set status='waiting_user' where run_id=$1 and stage_id=$2 and stage_attempt=$3",
             [run.id, stage.id, task.stage_attempt]
           );
+          paused = true;
           await transition(tx, run, 'needs_user');
           return false;
         }
@@ -407,6 +412,8 @@ export async function settle(
     );
     return true;
   });
+  if (paused) await restoreWorkflowInputs(db, task.run_id);
+  return queued;
 }
 
 export type BuilderChoice = Step['workers'][number] & { choice?: string };
@@ -420,7 +427,7 @@ export async function decide(
   input: (BuildSlice | string)[] = [],
   alternatives: BuilderChoice[] = []
 ) {
-  return db.transaction(async (tx) => {
+  const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (!run || version !== run.version) return false;
     const stage = run.stages[run.current_stage_index];
@@ -565,6 +572,8 @@ export async function decide(
     await enqueue(tx, run, run.current_stage_index + 1, prior);
     return true;
   });
+  if (ok && action === 'advance') await restoreWorkflowInputs(db, id);
+  return ok;
 }
 
 export async function recover(db: Db, live: string[]) {
@@ -584,6 +593,7 @@ export async function recover(db: Db, live: string[]) {
         await transition(tx, run, 'interrupted');
     }
   });
+  await restoreWorkflowInputs(db);
 }
 
 // Only a positive confirmation for the exact PR approved in the final drawer

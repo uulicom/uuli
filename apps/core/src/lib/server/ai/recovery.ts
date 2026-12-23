@@ -129,6 +129,8 @@ export async function forgetPrivateQuestions(chat: string) {
     return true;
   });
   if (hidden) removeRecoveredQuestions(chat);
+  const { restoreWorkflowInputs } = await import('../workflows/input.ts');
+  await restoreWorkflowInputs(db);
 }
 
 // Recheck the original chat on every click. Concurrent clicks, even from

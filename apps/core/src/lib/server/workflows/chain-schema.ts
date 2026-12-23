@@ -1,6 +1,30 @@
 import { z } from 'zod';
+import { workerCommand } from '../live/worker-commands.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import type { ChatBatch, ChatSelection } from '../../permits/types.ts';
+
+const prefixes = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(120)
+      .refine((s) => !!workerCommand(s))
+  )
+  .min(1)
+  .max(12);
+export const workerPermissionProposal = z.strictObject({
+  autoSave: z.boolean().optional(),
+  commands: z.boolean().optional(),
+  commandPrefixes: prefixes.optional(),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .refine((s) => !hasToken(s) && !/[\p{Cc}\p{Cf}\u2014]/u.test(s))
+    .optional()
+});
 
 const mode = z.enum(['plan', 'ask', 'auto', 'approve', 'edits']);
 export const workerFields = {
@@ -61,6 +85,7 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     selected,
     worktrees,
     commands,
+    commandPrefixes,
     autoSave,
     developer,
     briefs,
@@ -82,7 +107,8 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     (developer !== undefined && typeof developer !== 'boolean') ||
     (developer && (!batch.developer || worktrees)) ||
     (worktrees && !batch.base) ||
-    (!worktrees && (commands || autoSave))
+    (!worktrees && !(developer && batch.developer === 'isolated') && (commands || autoSave)) ||
+    (commandPrefixes !== undefined && (!commands || !prefixes.safeParse(commandPrefixes).success))
   )
     return;
   if (
@@ -144,11 +170,7 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
   const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
   if (
     hasChains &&
-    (!steps ||
-      (!worktrees && !developer) ||
-      (developer && batch.developer !== 'isolated') ||
-      commands ||
-      autoSave)
+    (!steps || (!worktrees && !developer) || (developer && batch.developer !== 'isolated'))
   )
     return;
   if (!hasChains && chains !== undefined) return;
@@ -162,6 +184,9 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     selected: [...selected],
     worktrees,
     commands,
+    ...(commandPrefixes && {
+      commandPrefixes: [...new Set(commandPrefixes.map((s) => workerCommand(s)!))]
+    }),
     autoSave,
     ...(developer ? { developer } : {})
   };

@@ -1,9 +1,13 @@
 // The tools waiting for the user's yes, heard from `/api/permits` while the dashboard is open. A
 // chat shows its own in the chat; the rest show over whatever screen is open (`PermitLayer`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
+import { SvelteMap } from 'svelte/reactivity';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { send } from '#lib/api.ts';
 import type { PermitAsk } from './types.ts';
+
+// A run drawer or detail view can take over an otherwise floating card.
+export const inlineRuns = new SvelteMap<string, number>();
 
 export const reviewTarget = $state<{ current?: { id: string; target: string } }>({});
 export const permits = $state<{ asks: PermitAsk[]; shownIn: string | null }>({
@@ -23,7 +27,16 @@ export function followPermits(): () => void {
     source = s;
     s.onmessage = (e: MessageEvent<string>) => {
       try {
-        permits.asks = JSON.parse(e.data) as PermitAsk[];
+        const next = JSON.parse(e.data) as PermitAsk[];
+        const removed = permits.asks.filter(
+          (a) => a.local?.workflowInput && !next.some((n) => n.id === a.id)
+        );
+        permits.asks = next;
+        if (removed.length) {
+          void import('#lib/chats/sidebar-runs.svelte.ts').then((m) => m.refreshRuns());
+          const chat = permits.shownIn;
+          if (chat && removed.some((a) => a.chat === chat)) void refreshChat(chat);
+        }
       } catch {
         // A message it cannot read: the next one says it all again.
       }
@@ -53,6 +66,7 @@ export async function answer(
     | import('../credentials.ts').CredentialChoice
     | import('./types.ts').ChatSelection
     | string[][]
+    | { changes: string }
     | 'save'
     | 'session'
     | 'prefix'
@@ -75,11 +89,14 @@ export async function answer(
   if (result?.outcome === 'partial') toast('Some workers could not start. Check Team activity.');
   if (result?.outcome === 'failed') toast('No workers started. Review the handoff and try again.');
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
-  if (ask.recovered && allow && ask.chat) {
-    const { chats } = await import('#lib/chats/store.svelte.ts');
-    const { refresh } = await import('#lib/chats/thread.ts');
-    void refresh(chats, ask.chat);
-  }
+  if (((ask.recovered && allow) || ask.local?.workflowInput) && ask.chat)
+    void refreshChat(ask.chat);
   if (typeof window !== 'undefined')
     window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
+}
+
+async function refreshChat(chat: string) {
+  const { chats } = await import('#lib/chats/store.svelte.ts');
+  const { refresh } = await import('#lib/chats/thread.ts');
+  await refresh(chats, chat);
 }

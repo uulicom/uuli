@@ -1,0 +1,7 @@
+Decision (2026-12-23, owner): At launch the user can approve routine file edits and sandboxed checks for workers in isolated worktrees. A proposed permission has no effect until the user reviews the selection and launches the work.
+
+Keep the decision with the run so each stage can show what the user approved. Apply it only while the worker has the matching active session. Check the checkout and branch again on use. Private Mode, cancellation and restart invalidate live grants. A resumed worker must ask again after revocation.
+
+Run approved checks read-only and offline. Require a live decision for other commands where supported. Keep the existing restrictions on secrets, deletes, external tools, commits and pushes. Use the same managed tools for each provider so a native command cannot claim the permissions of a sandboxed check.
+
+Code in `apps/core/src/lib/server/live/worker-grants.ts` and `apps/core/src/lib/server/workflows`.

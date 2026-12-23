@@ -7,6 +7,7 @@ import { isSandboxed, pathList, run } from '@uuli/platform';
 import type { ChatMode, ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
 import { record } from '../diagnostics.ts';
+import { acpArgs, acpDriver, acpSupported } from './agy-acp.ts';
 import { nativeInput, outputTail, shellTool } from './native-progress.ts';
 import { observePlan } from './plan-usage.ts';
 import { jsonEvents, parseObject } from './tools-used.ts';
@@ -337,6 +338,7 @@ function agyUsedTokens(raw: unknown): number | null {
 }
 
 export interface AgyTurn {
+  interactive?: boolean;
   agent: AgentChoice;
   cwd: string;
   system: string;
@@ -373,9 +375,36 @@ async function staggerStartup() {
   };
 }
 
+let capability: { at: number; profile?: string; available: boolean } | undefined;
+async function supportsAcp(t: AgyTurn, runCli: CliRunner) {
+  // Never spend a login for discovery in a test. Only chat uses ACP. Background
+  // structured extraction keeps the isolated CLI's strict JSON schema contract.
+  if (!t.interactive || isSandboxed() || t.signal?.aborted) return false;
+  if (
+    capability &&
+    capability.profile === t.agent.profileDir &&
+    Date.now() - capability.at < MODELS_TTL_MS
+  )
+    return capability.available;
+  const help = await runCli({
+    agent: t.agent,
+    cli: 'agy',
+    cwd: t.cwd,
+    signal: t.signal,
+    args: ['acp', '--help'],
+    input: '',
+    ms: 10000
+  });
+  if (help.timedOut || t.signal?.aborted)
+    throw new Error('Antigravity capability check interrupted.');
+  const available = help.code === 0 && acpSupported(help.stdout + '\n' + help.stderr);
+  capability = { profile: t.agent.profileDir, at: Date.now(), available };
+  return available;
+}
+
 /**
- * Runs one Antigravity CLI turn in stream-json headless mode (`--input-format stream-json --output-format stream-json`).
- * Prompts travel strictly on stdin (never argv). Non-native calls run isolated in `cwd` with
+ * Run interactive turns on ACP when available. Older CLIs, background jobs and restricted guests use stream-json.
+ * Prompts travel strictly on stdin (never argv). Non-native legacy calls run isolated in `cwd` with
  * `--sandbox --no-server --disable-slash-commands`, session-only `--settings` and a private
  * `.agents/mcp_config.json` when Uuli turn tools are on. Never mutates `~/.gemini/antigravity-cli/settings.json`.
  */
@@ -389,6 +418,40 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     (!live || t.mode !== (native.reviewMode ?? 'auto') || (native.reviewMode && !native.trusted))
   ) {
     throw new Error('Antigravity permissions changed.');
+  }
+  const start = performance.now();
+  let initialized = false;
+  let release: (() => void) | undefined;
+  const onLine = (line: string) => {
+    const raw = parseObject(line);
+    if (!initialized && raw?.event === 'init') {
+      initialized = true;
+      t.turnTime?.agyInit();
+      release?.();
+      record('agy.startup', { phase: 'init', ms: Math.round(performance.now() - start) });
+    }
+    if (
+      raw?.event === 'step_update' &&
+      str(asObj(raw.step_update).step_type).toLowerCase() !== 'user_input'
+    )
+      t.turnTime?.agyStep();
+    t.onLine?.(line);
+  };
+  const resolved = resolveAgyModel(t.model, t.effort);
+  if (await supportsAcp(t, runCli)) {
+    return runCli({
+      cli: 'agy',
+      agent,
+      native,
+      cwd,
+      args: acpArgs(t),
+      input: '',
+      driver: acpDriver(t, resolved.model, resolved.effort),
+      ms: t.ms,
+      signal,
+      turnTime: t.turnTime,
+      onLine
+    });
   }
   const sessionSettings =
     native && !native.reviewMode
@@ -459,7 +522,6 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
   } else {
     args.push('--no-server', '--disable-slash-commands', '--sandbox');
   }
-  const resolved = resolveAgyModel(t.model, t.effort);
   if (resolved.model) args.push('--model', resolved.model);
   if (resolved.effort) args.push('--effort', resolved.effort);
   if (schemaPath) args.push('--json-schema', schemaPath);
@@ -472,9 +534,7 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     : `${t.system}\n\n${t.prompt}${pictureNote}`;
   const input = `${JSON.stringify({ event: 'user', message: { content: body } })}\n`;
 
-  const release = native ? undefined : await staggerStartup();
-  const start = performance.now();
-  let initialized = false;
+  release = native ? undefined : await staggerStartup();
   try {
     if (signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
     return await runCli({
@@ -488,14 +548,7 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
       ms: t.ms,
       signal,
       turnTime: t.turnTime,
-      onLine(line) {
-        if (!initialized && parseObject(line)?.event === 'init') {
-          initialized = true;
-          release?.();
-          record('agy.startup', { phase: 'init', ms: Math.round(performance.now() - start) });
-        }
-        t.onLine?.(line);
-      }
+      onLine
     });
   } finally {
     release?.();

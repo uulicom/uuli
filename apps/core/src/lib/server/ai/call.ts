@@ -17,6 +17,7 @@ import { sessionOf, watchGrant } from '../live/session.ts';
 import { openGate } from '../gate/index.ts';
 import type { BindInput } from './steering.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
+import { settledAgyActions } from './agy-receipts.ts';
 import { compact, promptVariant, useCompactPrompt } from './compact.ts';
 import { metricsEnabled } from './token-metrics.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
@@ -509,8 +510,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     optimizedChat() &&
     interactiveChat(asked) &&
     live?.chat &&
-    !live.write?.session &&
-    !live.native &&
+    (asked.agent.cli === 'agy' || (!live.write?.session && !live.native)) &&
     useCompactPrompt(asked.agent.cli);
   const brief = short && !!live.guide;
   const segments = [
@@ -628,7 +628,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const workerTurn = live?.chat && activity?.workers.get(live.chat);
   if (workerTurn) {
     segments.push(
-      'You are a workflow worker. Report your final result with report_handoff (this is Uuli’s delivery channel and is always allowed even when a brief says read-only or no tools) and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge or fetch.' +
+      'You are a workflow worker. Report your final result with report_handoff (this is Uuli’s delivery channel and is always allowed even when a brief says read-only or no tools) and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision. Whenever you ask the user for input or pause with report_blocker, escalate_to_user or report_handoff, give 2 to 4 concrete clickable options whenever possible. Put your recommended choice first with recommended set to true. Describe each consequence briefly. Never publish, push, commit, merge or fetch.' +
         (activity?.previewWorker(workerTurn)
           ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Never launch a shell server.'
           : ' Never launch servers. Inspect existing previews only.') +
@@ -1498,7 +1498,6 @@ async function send<T>(
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
           rememberStep(heard, event);
-        if (!req.onLine && !clock.metrics) return;
         clock.firstLine ??= performance.now();
         const delta = (
           event.event as { delta?: { partial_json?: string; text?: string; thinking?: string } }
@@ -1528,6 +1527,7 @@ async function send<T>(
         live,
         mode: t?.mode,
         guest: !!t?.guest,
+        interactive: interactiveChat(req) && !t?.guest,
         bindInput: req.bindInput,
         native,
         schema,
@@ -1539,6 +1539,7 @@ async function send<T>(
         onLine
       };
       let out = await agyTurn(options, runCli);
+      if (t && out.code === 0 && !(await settledAgyActions(t))) out = { ...out, code: 1 };
       let meta = agyResultMeta(out.stdout);
       // Native Auto could have acted before a stream drop. Only a restricted
       // worker with no writes, approvals or new input can repeat this request.
@@ -1548,6 +1549,7 @@ async function send<T>(
         !req.signal?.aborted &&
         !meta.hasResult &&
         meta.readOnly &&
+        !t?.calls &&
         !meta.permissionDenied &&
         !meta.wroteText &&
         !meta.canceled &&

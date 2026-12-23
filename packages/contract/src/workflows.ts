@@ -133,6 +133,7 @@ export interface UsageSummary {
 
 export interface HandoffReceipt {
   guidance?: string;
+  options?: { label: string; description?: string; recommended?: boolean }[];
   outcome: 'completed' | 'findings' | 'blocked' | 'failed';
   summary: string;
   branch?: string;

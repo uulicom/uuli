@@ -1,3 +1,4 @@
+import { revokeWorkerPermissions } from '#lib/server/live/worker-grants.ts';
 import { pauseTelemetry, reloadTelemetry } from '#lib/server/telemetry.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
@@ -9,6 +10,7 @@ export async function POST({ request }: { request: Request }) {
   const body = await request.json().catch(() => null);
   const mem = await memory();
   if (body?.enterPrivate === true && body?.leavePrivate === undefined) {
+    revokeWorkerPermissions();
     pauseTelemetry();
     await mem.mergeSetting('access', {
       privateMode: true,

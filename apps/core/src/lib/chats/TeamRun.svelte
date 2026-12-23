@@ -385,7 +385,7 @@
               </div>
               {#if guidance}
                 {#key ticket.version}
-                  <RunGuidance {ticket} {details} requests={peers} />
+                  <RunGuidance {ticket} {details} inline />
                 {/key}
               {/if}
               {#if finalGate && !rework}<p class="text-content-secondary">

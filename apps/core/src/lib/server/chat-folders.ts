@@ -184,12 +184,12 @@ export async function deleteFolder(
 export async function archiveChats(ids: unknown): Promise<number> {
   const list = idsOf(ids);
   if (!list.length) return 0;
-  const r = await (
-    await memory()
-  ).db.query<{ id: string }>(
+  const { db } = await memory();
+  const r = await db.query<{ id: string }>(
     `update chats set archived_at = now() where id = any($1::text[]) and archived_at is null returning id`,
     [list]
   );
+  if (r.rows.length) await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
   return r.rows.length;
 }
 
@@ -197,12 +197,12 @@ export async function archiveChats(ids: unknown): Promise<number> {
 export async function unarchiveChats(ids: unknown): Promise<number> {
   const list = idsOf(ids);
   if (!list.length) return 0;
-  const r = await (
-    await memory()
-  ).db.query<{ id: string }>(
+  const { db } = await memory();
+  const r = await db.query<{ id: string }>(
     `update chats set archived_at = null where id = any($1::text[]) and archived_at is not null returning id`,
     [list]
   );
+  if (r.rows.length) await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
   return r.rows.length;
 }
 

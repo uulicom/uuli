@@ -1,3 +1,4 @@
+import { recordInput, restoreWorkflowInputs, type InputReply } from './input.ts';
 import { chatProjectMatches } from './chains.ts';
 import { checkLabel } from '../../chats/workflow-checks.ts';
 import { receiveHandoff } from './cards.ts';
@@ -25,7 +26,14 @@ import { startSummaries, summariesIdle } from './summary.ts';
 import { providerHealth } from '../ai/health.ts';
 import { planUsage, workerLimited } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
-import { sessionOf, startSession, setPreset, stopSession } from '../live/session.ts';
+import { activateWorkerPermissions } from '../live/worker-grants.ts';
+import {
+  sessionOf,
+  startSession,
+  setPreset,
+  stopSession,
+  restrictWorkerSession
+} from '../live/session.ts';
 import {
   beginWork,
   preferredBase,
@@ -194,9 +202,10 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
       : policy.base;
   const mode = !base || base === 'auto' ? await preferredBase(project.path, access) : base;
   const prepare =
-    supportsAuto(task.target.cli) &&
     policy.mode === 'new_worktree' &&
-    ['auto', 'approve', 'edits'].includes(task.target.mode ?? 'ask') &&
+    (run.stages[run.current_stage_index].permissions?.commands ||
+      (supportsAuto(task.target.cli) &&
+        ['auto', 'approve', 'edits'].includes(task.target.mode ?? 'ask'))) &&
     !run.stages[run.current_stage_index].pull;
   let required: string[] = [];
   if ((run.stages[run.current_stage_index].slice?.wave ?? 1) > 1) {
@@ -465,6 +474,7 @@ async function execute(worker: Worker) {
   const mem = await memory();
   let child = task.child_chat_id;
   let started = false;
+  let releaseGrant: (() => void) | undefined;
   let reason = 'Check that AI sharing and file reads and writes are enabled.';
   try {
     const access = await mem.getSetting<AccessChoice>('access');
@@ -695,10 +705,12 @@ async function execute(worker: Worker) {
         grant?.saved?.scope !== 'folder' ||
         grant.saved.identity !== approvedIdentity ||
         grant.direct ||
-        !setPreset(id, session!.id, choice.profile, choice.mode, false)
+        (!stage.permissions && !setPreset(id, session!.id, choice.profile, choice.mode, false))
       )
         throw Error();
     }
+    if (stage.permissions && (!session?.worktree || !restrictWorkerSession(id, session.id)))
+      throw Error();
     const tree = session?.worktree;
     const beforeTree =
       tree && stage.role === 'build' ? await snapshotWorktreeTree(tree.folder) : undefined;
@@ -711,7 +723,8 @@ async function execute(worker: Worker) {
     const prompt =
       (stage.interaction === 'collaborate'
         ? collaborationPrompt(run.stages[run.current_stage_index + 1])
-        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision and 2 to 4 options with labels and descriptions.') +
+        : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision.') +
+      ' Whenever you ask the user for input or pause with report_blocker, escalate_to_user or report_handoff, give 2 to 4 concrete clickable options whenever possible. Put your recommended choice first with recommended set to true. Describe each consequence briefly.' +
       ' Treat the handoff as context. The parent or user handles commits. Never publish, commit, push or merge. Ask before external actions.';
     const trigger = h
       ? HANDOFF_REQUEST
@@ -725,6 +738,10 @@ async function execute(worker: Worker) {
       review?.deltaFiles
     );
     // Keep project content and review diffs fenced separately from the request.
+    // An ad hoc worker can have no agent ID. Its original handoff stays in
+    // history, but a new reply only lives on the task. Carry the updated brief
+    // through the same fenced channel as an assigned workflow worker.
+    if (h && brief !== stage.briefTemplate) worker.assignment = brief;
     if (!h) {
       const checks = handoff.checkGroups.flatMap((group) =>
         group.checks.map((check) => checkLabel(check, group.agent))
@@ -773,6 +790,21 @@ async function execute(worker: Worker) {
       return;
     started = true;
     worker.turnSession = session?.id;
+    // Both flat handoffs and chains reach this point after the checkout, parent,
+    // folder, profile, access settings and live task have all been revalidated.
+    if (
+      session?.worktree &&
+      choice.mode !== 'plan' &&
+      stage.permissions &&
+      stage.permissions.parent === run.parent_chat_id &&
+      (task.workspace.mode === 'new_worktree' || task.workspace.mode === 'shared_worktree') &&
+      (!h || h.base || h.developer?.isolated)
+    )
+      releaseGrant = activateWorkerPermissions(
+        session,
+        stage.permissions,
+        worker.controller.signal
+      );
     const answer = await workflowUsage.run(usage, () =>
       say(id, trigger, {
         internalPrompt: true,
@@ -782,6 +814,7 @@ async function execute(worker: Worker) {
         onAccepted: () => admitted(task.id, true)
       })
     );
+    releaseGrant?.();
     worker.turnSession = undefined;
     if (worker.modeChange) throw Error();
     if (sessionOf(id)?.id !== session?.id) {
@@ -860,6 +893,7 @@ async function execute(worker: Worker) {
         stopSession(id);
     }
   } catch {
+    releaseGrant?.();
     // Only requeue once say has released the chat. Keep the same task, child and checkout.
     if (
       worker.modeChange === 'restart' &&
@@ -889,6 +923,7 @@ async function execute(worker: Worker) {
         'interrupted'
       );
   } finally {
+    releaseGrant?.();
     admitted(task.id, false);
     if (child && workers.get(child) === worker) workers.delete(child);
   }
@@ -1015,7 +1050,7 @@ export async function drain() {
   }
 }
 
-export async function cancelRun(id: string, version: number) {
+export async function cancelRun(id: string, version: number, reply?: InputReply) {
   const db = (await memory()).db;
   const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
@@ -1026,6 +1061,7 @@ export async function cancelRun(id: string, version: number) {
       ['completed', 'failed', 'cancelled'].includes(run.status)
     )
       return false;
+    if (reply && !(await recordInput(tx, run, reply))) return false;
     await tx.query(
       "update workflow_tasks set status='cancelled',finished_at=now() where run_id=$1 and status not in ('completed','failed','cancelled')",
       [id]
@@ -1040,14 +1076,20 @@ export async function cancelRun(id: string, version: number) {
   });
   if (ok) {
     for (const worker of workers.values()) if (worker.run.id === id) worker.controller?.abort();
+    await restoreWorkflowInputs(db, id);
     await startSummaries(db);
   }
   return ok;
 }
 
-export async function requestChanges(id: string, version: number, feedback: string) {
+export async function requestChanges(
+  id: string,
+  version: number,
+  feedback: string,
+  reply?: InputReply
+) {
   const db = (await memory()).db;
-  return db.transaction(async (tx) => {
+  const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (!run || run.version !== version || !['waiting_gate', 'needs_user'].includes(run.status))
       return false;
@@ -1079,19 +1121,23 @@ export async function requestChanges(id: string, version: number, feedback: stri
     }
     const note = feedback.trim();
     if (!blockers.length && !note) return false;
+    if (reply && !(await recordInput(tx, run, reply))) return false;
     await enqueue(tx, run, builder, note, { blockers });
     return true;
   });
+  if (ok) await restoreWorkflowInputs(db, id);
+  return ok;
 }
 
 export async function resume(
   id: string,
   version: number,
   feedback: string,
-  switchTo?: { task: string; profile: string }
+  switchTo?: { task: string; profile: string },
+  reply?: InputReply
 ) {
   const db = (await memory()).db;
-  return db.transaction(async (tx) => {
+  const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (
       !run ||
@@ -1123,15 +1169,32 @@ export async function resume(
       );
       await event(tx, run.id, 'provider_changed', { cli: pick.target.cli }, task.id);
     }
+    if (reply) {
+      if (!(await recordInput(tx, run, reply))) return false;
+      // Separate reviewers may need different answers. Hold queued responses
+      // until the final question is answered, without copying feedback to peers.
+      await tx.query(
+        "update workflow_tasks set status='queued', finished_at=null, escalation=null, brief=brief || $2 where id=$1",
+        [reply.task, '\nUser reply: ' + feedback]
+      );
+      const remaining = await tx.query(
+        `select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='waiting_user'
+          and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2)`,
+        [id, run.stages[run.current_stage_index].id]
+      );
+      if (remaining.rows.length) return true;
+    }
     const updated = await tx.query(
       `update workflow_tasks set status='queued', finished_at=null, escalation=null, brief=brief || $3
        where run_id=$1 and stage_id=$2 and status in ('interrupted','paused_quota','waiting_user','aligning')
        and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2)
        returning id`,
-      [id, run.stages[run.current_stage_index].id, '\n' + feedback]
+      [id, run.stages[run.current_stage_index].id, reply ? '' : '\n' + feedback]
     );
-    if (!updated.rows.length) return false;
+    if (!reply && !updated.rows.length) return false;
     await transition(tx, run, 'running');
     return true;
   });
+  if (ok) await restoreWorkflowInputs(db, id);
+  return ok;
 }

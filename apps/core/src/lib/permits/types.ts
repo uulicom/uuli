@@ -17,6 +17,12 @@ export type ChatSetup = {
 
 export const HANDOFF_REQUEST =
   'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
+export interface WorkerPermissionProposal {
+  autoSave?: boolean;
+  commands?: boolean;
+  commandPrefixes?: string[];
+  reason?: string;
+}
 export interface ChatSelection {
   chains?: import('../server/workflows/chain-schema.ts').Reviewed[][];
   briefs?: string[];
@@ -28,6 +34,7 @@ export interface ChatSelection {
   selected: number[];
   worktrees: boolean;
   commands: boolean;
+  commandPrefixes?: string[];
   autoSave: boolean;
 }
 export type WorkerSpec = {
@@ -38,6 +45,8 @@ export type WorkerSpec = {
 };
 
 export interface ChatBatch {
+  proposedPermissions?: WorkerPermissionProposal;
+  requestedBy?: string;
   needsProject?: boolean;
   projectName?: string;
   folder?: string;
@@ -75,7 +84,7 @@ export interface ProviderQuestion {
   id: string;
   question: string;
   detail?: string;
-  choices: { label: string; description: string }[];
+  choices: { label: string; description: string; recommended?: boolean }[];
   multiple: boolean;
 }
 
@@ -105,6 +114,16 @@ export interface PermitAsk {
     title: string;
     detail: string;
     credential?: import('../credentials.ts').CredentialPrompt;
+    workflowInput?: {
+      runId: string;
+      taskId: string;
+      version: number;
+      workerName: string;
+      stageName: string;
+      worker?: import('../chats/progress.ts').HandoffAgent;
+      rework?: boolean;
+      parent?: string;
+    };
     folderSettings?: true;
     setupPreview?: { save?: boolean };
     commit?: true;

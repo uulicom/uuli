@@ -34,7 +34,6 @@
     builderName,
     latestReview,
     pausedReview,
-    replyLabel,
     reviewChanges,
     reviewAction,
     workerFace,
@@ -329,7 +328,10 @@
     t.runstate === 'completed' || (t.runstate === 'waiting_gate' && t.idx === t.chain.length - 1);
   const pending = $derived.by(() => {
     const children = new Set(
-      permits.asks.map((ask) => ask.chat).filter((chat): chat is string => !!chat)
+      permits.asks
+        .filter((ask) => !ask.local?.workflowInput)
+        .map((ask) => ask.chat)
+        .filter((chat): chat is string => !!chat)
     );
     for (const { child } of tickets) {
       if (
@@ -626,7 +628,7 @@
       {@render progress(t)}
     {/if}
     {#if guidance}
-      {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} />{/key}
+      {#key t.id + ':' + t.version}<RunGuidance ticket={t} />{/key}
     {/if}
     {#if workerRun && !requests.length && t.summary && !t.private}<p
         class="worker-summary line-clamp-3 text-content-secondary"
@@ -793,7 +795,6 @@
 {#if selected}
   {@const s = selected.runstate}
   {@const rework = reviewChanges(selected, details)}
-  {@const reply = replyLabel(selected, tickets)}
   <div class="contents" use:hudLinks>
     <Drawer
       bind:this={drawer}
@@ -907,7 +908,7 @@
       {:else}
         {@const review = latestReview(selected, details)}
         <div class="overview grid grid-cols-1 gap-4 min-w-0">
-          {#if rework}<ReviewChanges
+          {#if rework && s !== 'needs_user'}<ReviewChanges
               bind:note={blockerNote}
               {rework}
               {busy}
@@ -951,23 +952,12 @@
                 portal={dialog}
               />
             {/if}
+          {:else if s === 'needs_user'}
+            <RunGuidance ticket={selected} {details} inline />
           {:else}
-            {#if s === 'needs_user' && details.receipt?.guidance}<p class="font-semibold copyable">
-                {details.receipt.guidance}
-              </p>{/if}
             <p class="copyable whitespace-pre-wrap wrap-anywhere">
               {details.receipt?.summary ?? ''}
             </p>
-            {#if s === 'needs_user'}
-              <label class="grid gap-2 text-small text-content-secondary">
-                {reply}
-                <textarea
-                  class="field w-full p-3 text-content-primary"
-                  maxlength="40000"
-                  disabled={busy}
-                  bind:value={content}></textarea>
-              </label>
-            {/if}
           {/if}
           {#each details.events.filter((e) => e.kind === 'orchestrator_answer') as answer}
             <details>
@@ -1172,25 +1162,15 @@
                     ? 'Finish task'
                     : 'Approve and continue'}
                 </Button>
-              {:else if ['interrupted', 'paused_quota', 'needs_user'].includes(s)}
+              {:else if s === 'needs_user'}
                 <Advance
                   ticket={selected}
                   disabled={busy || staleReview}
                   refresh={() => void drawer?.close()}
                 />
-                <Button
-                  {busy}
-                  variant={rework ? 'secondary' : 'primary'}
-                  disabled={!!rework && !content.trim()}
-                  onclick={() => decide('resume')}
-                >
-                  {switchProfile
-                    ? 'Switch and resume'
-                    : s === 'needs_user'
-                      ? rework || content.trim()
-                        ? 'Send reply'
-                        : 'Re-run ' + (selected.role ?? selected.stage)
-                      : 'Resume'}
+              {:else if ['interrupted', 'paused_quota'].includes(s)}
+                <Button {busy} onclick={() => decide('resume')}>
+                  {switchProfile ? 'Switch and resume' : 'Resume'}
                 </Button>
               {/if}
 

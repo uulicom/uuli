@@ -8,11 +8,13 @@ import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { developerIdentityMatches, resolvedFolder } from '../folder-defaults.ts';
 import { addable } from '../live/write-scope.ts';
 import { installsOn } from '../live/installs.ts';
+import { revokeWorkerPermissions } from '../live/worker-grants.ts';
 import { sessionOf, setPreset } from '../live/session.ts';
 import { logPreset } from '../live/mode.ts';
 import { logApproval } from '../approval-history.ts';
 import { event, type Run, type Step, type Task } from './engine.ts';
 import { workers, type Worker } from './active.ts';
+import { restoreWorkflowInputs } from './input.ts';
 
 const key = z.string().min(1).max(100);
 const request = z
@@ -136,6 +138,7 @@ export async function setRunMode(
         error(409);
       let source: string | undefined;
       for (const step of affected) {
+        delete step.permissions;
         if (faster(mode)) {
           const path = await approvedProject(tx, run.folder_id, step, access);
           if (step === stage) source = path;
@@ -215,6 +218,7 @@ export async function setRunMode(
   });
   // Never interrupt the previous turn until the replacement target is durable.
   for (const { chat, session, worker, choice, pause } of changes) {
+    revokeWorkerPermissions([chat]);
     const live = sessionOf(chat);
     if (!session || live?.id !== session) continue;
     if (worker && (restart || pause)) {
@@ -229,5 +233,6 @@ export async function setRunMode(
     await logApproval(chat, 'chat-mode', faster(mode) ? 'allowed' : 'revoked', 'chat');
     if (session && faster(mode)) await logPreset(chat, choice, downloads);
   }
+  await restoreWorkflowInputs(db, runId);
   return { count };
 }

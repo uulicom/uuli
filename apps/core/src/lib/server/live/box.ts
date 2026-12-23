@@ -311,6 +311,7 @@ export interface ProfileOptions {
   git?: boolean;
   previewFiles?: number;
   internet?: boolean;
+  delegated?: boolean;
   identity?: boolean;
   checkout?: boolean;
   writableCheckout?: boolean;
@@ -404,6 +405,15 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     o.identity
       ? ''
       : '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
+    // Even an approved test script is untrusted. Delegated checks may write
+    // scratch files, never change the checkout or contact a local service.
+    o.delegated
+      ? [
+          '(deny network*)',
+          '(deny file-write* (subpath (param "FOLDER")))',
+          '(deny file-read* (regex (param "LOGIN_KEYS")))'
+        ].join('\n')
+      : '',
     // Programs: only from the system's and developer tools' places, PATH, the tools and the folder.
     ...Array.from(
       { length: o.previewFiles ?? 0 },
@@ -592,6 +602,7 @@ export function fetchEnv(port: number): NodeJS.ProcessEnv {
  * `signal` fires. Never throws.
  */
 export async function runBoxed(opts: {
+  delegated?: boolean;
   folder: string;
   argv: string[];
   cwd?: string;
@@ -741,7 +752,8 @@ export async function runBoxed(opts: {
         : undefined;
     const args = [
       '-p',
-      profile(scratch || internet, {
+      profile(scratch || internet || !!opts.delegated, {
+        delegated: opts.delegated,
         internet,
         identity: !!isolated,
         checkout: !!opts.connected,

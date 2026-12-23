@@ -3,7 +3,8 @@ import { watchDecisions } from '../decision-time.ts';
 // Interactive chat ends on completion, disconnect, revocation or Stop.
 // Only background workers opt into a limit on silence, never total duration.
 export const WORKER_SILENCE_MS = 240_000;
-export const AGY_WORKER_SILENCE_MS = 150_000;
+export const AGY_WORKER_SILENCE_MS = 360_000;
+const AGY_FIRST_STEP_MS = 45_000;
 const FINISH_SILENCE_MS = 25_000;
 type Activity = 'accepted' | 'tool' | 'output';
 export class TurnTime {
@@ -22,8 +23,32 @@ export class TurnTime {
   private readonly scope?: string;
   private finishing = false;
   private readonly initialLimit?: number;
+  private awaitingStep = false;
+  // Only a genuine init starts the short window. CLI startup can take longer.
+  agyInit() {
+    if (
+      this.finished ||
+      this.initialLimit !== AGY_WORKER_SILENCE_MS ||
+      this.last ||
+      this.awaitingStep
+    )
+      return;
+    this.awaitingStep = true;
+    this.activity('accepted');
+    this.check();
+  }
+  agyStep() {
+    if (!this.awaitingStep || this.finished) return;
+    this.awaitingStep = false;
+    this.activity('output');
+    this.check();
+  }
   get idleLimitMs() {
-    return this.finishing ? FINISH_SILENCE_MS : this.initialLimit;
+    return this.finishing
+      ? FINISH_SILENCE_MS
+      : this.awaitingStep
+        ? AGY_FIRST_STEP_MS
+        : this.initialLimit;
   }
   handoff(terminal: boolean) {
     if (this.finished || !this.initialLimit) return;
@@ -95,6 +120,7 @@ export class TurnTime {
         : Math.max(0, Math.round(this.now() - (this.last?.at ?? this.startedAt)));
   }
   activity(kind: Activity) {
+    if (kind !== 'accepted') this.awaitingStep = false;
     if (!this.finished && (kind !== 'accepted' || !this.last)) this.last = { at: this.now(), kind };
   }
   event(e: Record<string, unknown>) {

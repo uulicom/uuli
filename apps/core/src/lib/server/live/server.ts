@@ -1,6 +1,11 @@
+import { registerAgyReceipts } from '../ai/agy-receipts.ts';
 import { available, os } from '@uuli/platform';
 import { here } from '../words.ts';
-import { proposedChain, workerFields } from '../workflows/chain-schema.ts';
+import {
+  proposedChain,
+  workerFields,
+  workerPermissionProposal
+} from '../workflows/chain-schema.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
@@ -655,8 +660,9 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
       {
         title: 'Start separate chats',
         description:
-          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. Use this directly instead of asking for advice. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal instead of a single worker. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
+          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. Use this directly instead of asking for advice. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal instead of a single worker. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. When workers will need to edit files or run checks inside isolated worktrees, include requestedPermissions (autoSave, commands, optional commandPrefixes, and a short reason) so the user can review and approve them once on the launch card. Never request permissions the task does not need. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
         inputSchema: {
+          requestedPermissions: workerPermissionProposal.optional(),
           projectName: z
             .string()
             .trim()
@@ -694,14 +700,19 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
             .max(16)
         }
       },
-      ({ tasks, projectName }) =>
+      ({ tasks, projectName, requestedPermissions }) =>
         answer(turn, name, async () => {
           const proposed = turn.guest
             ? tasks.map((t) =>
                 t.agentId || t.provider || t.chain ? t : { ...t, agentId: turn.guest!.id }
               )
             : tasks;
-          return (await import('./start-chats.ts')).startChats(turn, proposed, projectName);
+          return (await import('./start-chats.ts')).startChats(
+            turn,
+            proposed,
+            projectName,
+            requestedPermissions
+          );
         })
     );
 }
@@ -795,6 +806,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         : INSTRUCTIONS
     }
   );
+  if (turn.agent.cli === 'agy' && !turn.guest) registerAgyReceipts(server, turn);
   hearTurn(server, turn, pending);
   if (turn.guest) {
     if (scope !== 'lookups') registerGuest(server, turn, turn.guest);
@@ -986,6 +998,21 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       !turn.signal.aborted &&
       !worker.controller?.signal.aborted;
     const summary = z.string().trim().min(1).max(4000);
+    const options = z
+      .array(
+        z.strictObject({
+          label: summary,
+          description: summary.optional(),
+          recommended: z.boolean().optional()
+        })
+      )
+      .min(2)
+      .max(4)
+      .refine(
+        (items) => new Set(items.map((item) => item.label)).size === items.length,
+        'Use distinct labels for each choice.'
+      )
+      .optional();
     if (worker.run.stages[worker.run.current_stage_index].interaction === 'collaborate')
       server.registerTool(
         'propose_stage_complete',
@@ -1014,10 +1041,11 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'report_handoff',
       {
         description:
-          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Name the decision and the options up front. Put what you tried, why it matters and your recommendation in summary.',
+          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Name the decision and give 2 to 4 options with the recommended one first. Put what you tried, why it matters and your recommendation in summary.',
         inputSchema: {
           summary,
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
+          options,
           guidance: z
             .string()
             .trim()
@@ -1092,15 +1120,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         tool,
         {
           description:
-            'Use summary for one short, plain-language question. Lead with the decision. Include any action and its scope. Put background and your recommendation in detail. For a decision, give 2 to 4 short, distinct option labels. Describe each consequence in one sentence and mark your recommended choice in its description. This never grants tool access.',
+            'Use summary for one short, plain-language question. Lead with the decision. Include any action and its scope. Put background and your recommendation in detail. For a decision, give 2 to 4 short, distinct option labels. Describe each consequence in one sentence and put the recommended choice first with recommended set to true. This never grants tool access.',
           inputSchema: {
             kind: z.enum(['blocker', 'decision', 'approval', 'question']),
             summary,
             detail: summary,
-            options: z
-              .array(z.object({ label: summary, description: summary.optional() }))
-              .max(6)
-              .optional()
+            options
           }
         },
         (input) =>
@@ -1163,7 +1188,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
                       : { question: input.summary, detail: input.detail }),
                     multiple: false,
                     choices: (input.options ?? []).map((o) => ({
-                      label: o.label,
+                      ...o,
                       description: o.description ?? ''
                     }))
                   }
@@ -1176,7 +1201,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
                 worker.report = {
                   outcome: 'blocked',
                   summary: input.detail,
-                  guidance: input.summary
+                  guidance: input.summary,
+                  options: input.options
                 };
                 return actionResult('No answer. Stop and wait for the user.', 'changed');
               }

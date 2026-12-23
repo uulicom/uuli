@@ -60,7 +60,7 @@
     updateReads,
     type ChatRow
   } from '#lib/chats/store.svelte.ts';
-  import { HUD_CHANNEL, hudChat } from '#lib/chats/hud.ts';
+  import { HUD_CHANNEL, hudChat, hudWorkflowParents } from '#lib/chats/hud.ts';
   import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -235,6 +235,7 @@
     runForChat(page.params.id ?? '')?.id ?? page.url.searchParams.get('run')
   );
   const hudRows = $derived.by(() => {
+    const reviews = hudWorkflowParents(workflowReviews.parents, permits.asks, runsByParent);
     const pending = new Set(permits.asks.map((a) => a.chat));
     return current.flatMap(({ id, title }) => {
       const row = hudChat(
@@ -244,10 +245,10 @@
         !!chats.unread[id],
         chats.lines[id],
         chats.active[id],
-        pending.has(id) || workflowReviews.parents.includes(id),
+        pending.has(id) || reviews.has(id),
         pulls.rows[id]?.state
       );
-      if (row && workflowReviews.parents.includes(id)) {
+      if (row && reviews.has(id)) {
         row.reviews++;
         row.workflow = true;
       }

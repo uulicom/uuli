@@ -753,7 +753,7 @@ test('ad hoc read-only workers share both limits, keep parent boundaries and rec
       title: 'Test',
       brief: 'Review',
       isolated: false,
-      handoff: { choice, parentProfile, commands: false, autoSave: false }
+      handoff: { choice, parentProfile }
     });
     return { ...ids, parent, child };
   }

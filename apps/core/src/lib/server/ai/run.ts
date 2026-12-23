@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { codexImages } from './codex-images.ts';
 import { mkdtemp, open, realpath, stat } from 'node:fs/promises';
-import { releaseProviderTemp } from './provider-temp.ts';
+import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
@@ -194,7 +194,9 @@ export async function runCli(run: CliRun): Promise<CliOut> {
             run.args[0] === 'models' ||
             (run.args[0] === 'mcp' && run.args[1] === 'login')
           ? 'auth'
-          : run.args[0] === '--help' || run.args[0] === 'features'
+          : run.args[0] === '--help' ||
+              run.args[0] === 'features' ||
+              (run.args[0] === 'acp' && run.args[1] === '--help')
             ? 'capabilities'
             : 'request';
     const start = performance.now();
@@ -294,7 +296,9 @@ async function execute(run: CliRun): Promise<CliOut> {
         (run.cli === 'codex'
           ? 'app-server'
           : run.cli === 'agy'
-            ? '--input-format'
+            ? run.driver
+              ? 'acp'
+              : '--input-format'
             : run.cli === 'grok'
               ? '--prompt-file'
               : '-p') ||
@@ -817,14 +821,24 @@ function runProcess(
     }
     function spawnCli(command: string[]) {
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
-      return spawnTool(file, [...prefix, ...command], {
-        cwd:
-          run.native && (run.native.trusted || run.native.provider !== 'codex')
-            ? run.native.folder
-            : run.cwd,
-        env,
-        stdio: ['pipe', 'pipe', 'pipe']
-      });
+      // A pooled ACP front outlives a turn. Give it a separate empty directory,
+      // never a providerTemp with attachments or another turn's bearer files.
+      const front = run.cli === 'agy' && run.driver && !run.native ? providerTemp() : undefined;
+      try {
+        const proc = spawnTool(file, [...prefix, ...command], {
+          cwd:
+            run.native && (run.native.trusted || run.native.provider !== 'codex')
+              ? run.native.folder
+              : (front ?? run.cwd),
+          env,
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+        if (front) proc.once('close', () => releaseProviderTemp(front));
+        return proc;
+      } catch (error) {
+        if (front) releaseProviderTemp(front);
+        throw error;
+      }
     }
     if (run.driver) {
       void runDriver(
@@ -953,6 +967,10 @@ async function runDriver(
   const detach = () => {
     if (!child || signal.aborted) throw Error('No active provider');
     const process = child;
+    if (run.cli === 'agy') {
+      child.off('error', abort);
+      child.stdin.off('error', abort);
+    }
     child = undefined;
     return () => stopProcess(process);
   };
