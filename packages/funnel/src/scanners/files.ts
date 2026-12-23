@@ -315,7 +315,7 @@ export const filesScanner: Scanner = {
   reads:
     os === 'linux'
       ? 'Names, types, sizes and dates in the folders you choose. With Inside documents on, text from supported documents, including PDFs with selectable text.'
-      : 'Names, types, sizes and dates of files in the folders you pick, the site each download came from, and media details such as length and camera. With documents on, the text of your documents (not code), read on this Mac only.',
+      : 'Names, types, sizes and dates of files in the folders you pick, the site each download came from, and media details such as length and camera. With documents on, the text of your documents (not code), read on this computer only.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const found: FoundFile[] = [];
     let readable = 0;

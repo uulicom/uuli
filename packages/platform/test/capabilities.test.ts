@@ -50,6 +50,7 @@ const ON_LINUX: FeatureId[] = [
 // actions built on its own APIs.
 const ON_WINDOWS: FeatureId[] = [
   ...SHARED,
+  'choose-folder',
   'system-voice',
   'file-details',
   'voice-study-documents',

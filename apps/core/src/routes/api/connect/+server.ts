@@ -13,19 +13,20 @@ import { startLogin, loginProgress, type LoginWatch } from '#lib/server/provider
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
 import { here } from '#lib/server/words.ts';
-import { installedLinux, desktopDev, readHome, NO_HOME } from '#lib/server/homes.ts';
+import {
+  installedLinux,
+  desktopDev,
+  interactiveSignIn,
+  readHome,
+  NO_HOME
+} from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice, AccessChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
-import {
-  authenticate,
-  grantFor,
-  profileId,
-  provision,
-  TOKEN_SERVICE
-} from '#lib/server/mcp-grants.ts';
+import { grantFor, profileId, provision, TOKEN_SERVICE } from '#lib/server/mcp-grants.ts';
 import {
   agentEnv,
+  windowsProfileEnv,
   ForeignProfileError,
   ownProfileDir,
   grokProfile
@@ -60,6 +61,7 @@ function run(
   if (isSandboxed()) throw new Error('No AI app setup in a sandbox: call _useConnectRunner first');
   return new Promise<Probe>((resolve) => {
     const child = spawnTool(cmd, args, {
+      windowsHide: true,
       env,
       timeout: watch ? 0 : 20_000,
       signal: watch?.signal,
@@ -130,12 +132,36 @@ type ClaudeCommand = { args: string[]; input?: string };
 // The old entry can contain a bearer token, custom headers or an arbitrary command.
 // Rebuild only recognized local entries. Never copy profile JSON into process arguments.
 function restoreArgs(system: Os, previous: unknown, id: string): ClaudeCommand | undefined {
-  // Leave Windows restore on stdin. Its settings can contain an inline key.
-  if (system === 'win32')
-    return {
-      args: ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
-      input: JSON.stringify(previous)
-    };
+  if (system === 'win32') {
+    // Only undo a known Uuli registration. Never reinsert an old inline key.
+    const server = previous as Record<string, unknown> | null;
+    if (!server || typeof server !== 'object') return;
+    if (server.type === 'stdio' && Array.isArray(server.args)) {
+      const port = server.args[3];
+      if (typeof port !== 'string' || !validPort(port)) return;
+      const bridge = windowsBridge(id, port);
+      if (!isBridge(server, bridge)) return;
+      return windowsClaude(bridge);
+    }
+    if (
+      server.type !== 'http' ||
+      typeof server.url !== 'string' ||
+      !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?\/mcp$/.test(server.url) ||
+      Object.keys(server).some((k) => !['type', 'url', 'headers'].includes(k))
+    )
+      return;
+    const headers = server.headers;
+    if (
+      headers !== undefined &&
+      (!headers ||
+        typeof headers !== 'object' ||
+        Object.keys(headers).length !== 1 ||
+        Object.keys(headers)[0].toLowerCase() !== 'authorization')
+    )
+      return;
+    const port = /:(\d+)\/mcp$/.exec(server.url)?.[1] ?? '80';
+    return validPort(port) ? windowsClaude(windowsBridge(id, port)) : undefined;
+  }
   if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return;
   const {
     type,
@@ -168,22 +194,37 @@ function restoreArgs(system: Os, previous: unknown, id: string): ClaudeCommand |
   return { args: claudeRegistration(url, helper === undefined ? undefined : expected) };
 }
 
-export function _claudeAddArgs(system: Os, url: string, token: string, id: string): ClaudeCommand {
-  if (system === 'win32')
-    return {
-      args: [
-        'mcp',
-        'add',
-        '--scope',
-        'user',
-        '--transport',
-        'http',
-        'uuli',
-        url,
-        '--header',
-        `Authorization: Bearer ${token}`
-      ]
-    };
+const validPort = (value: string) =>
+  /^\d{1,5}$/.test(value) && Number(value) > 0 && Number(value) <= 65535;
+
+function stdioArgs(id: string, port: string) {
+  return ['--disable-sigusr1', join(process.cwd(), 'mcp-bridge.mjs'), id, port];
+}
+
+function windowsBridge(id: string, port: string) {
+  return { type: 'stdio', command: process.execPath, args: stdioArgs(id, port) };
+}
+
+function windowsClaude(bridge: ReturnType<typeof windowsBridge>): ClaudeCommand {
+  return { args: ['mcp', 'add-json', '--scope', 'user', 'uuli', JSON.stringify(bridge)] };
+}
+
+function isBridge(
+  server: Record<string, unknown> | undefined,
+  bridge: ReturnType<typeof windowsBridge>
+) {
+  return (
+    server?.type === bridge.type &&
+    server.command === bridge.command &&
+    JSON.stringify(server.args) === JSON.stringify(bridge.args) &&
+    Object.keys(server).every((k) => ['type', 'command', 'args', 'env'].includes(k)) &&
+    (server.env === undefined ||
+      (server.env !== null && typeof server.env === 'object' && !Object.keys(server.env).length))
+  );
+}
+
+export function _claudeAddArgs(system: Os, url: string, id: string): ClaudeCommand {
+  if (system === 'win32') return windowsClaude(windowsBridge(id, new URL(url).port || '80'));
   return { args: claudeRegistration(url, headersHelper(id, system)) };
 }
 
@@ -283,10 +324,7 @@ async function probeSignIn(
     const { loggedIn, email } = parse(status.out) ?? {};
     if (loggedIn === false) return false;
     if (!status.ok || loggedIn !== true) return null;
-    if (
-      os !== 'win32' &&
-      !(await claudeSessionReady(agent, typeof email === 'string' ? email : undefined))
-    )
+    if (!(await claudeSessionReady(agent, typeof email === 'string' ? email : undefined)))
       return 'unavailable';
     return true;
   }
@@ -351,7 +389,7 @@ async function recoveryAgent(id: string, chat?: string) {
 function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string, chat?: string) {
   const { cli, profileDir } = agent;
   // Provider sign-in gets no Uuli key, API key, inherited login or shell startup options.
-  const clean: NodeJS.ProcessEnv = {};
+  const clean: NodeJS.ProcessEnv = windowsProfileEnv(env);
   for (const key of [
     'HOME',
     'USER',
@@ -399,12 +437,7 @@ function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string, chat?
 }
 
 function bridgeArgs(url: URL, agent: Client) {
-  return [
-    '--disable-sigusr1',
-    join(process.cwd(), 'mcp-bridge.mjs'),
-    profileId(agent),
-    url.port || '80'
-  ];
+  return stdioArgs(profileId(agent), url.port || '80');
 }
 
 async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
@@ -422,12 +455,15 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
   const cli = agent.cli;
   const endpoint = url.origin + '/mcp';
   if (agent.cli === 'claude') {
-    const server = claudeServers(agent).uuli as
-      { type?: string; url?: string; headersHelper?: string } | undefined;
+    const server = claudeServers(agent).uuli as Record<string, unknown> | undefined;
+    if (os === 'win32') {
+      const bridge = windowsBridge(profileId(agent), url.port || '80');
+      return isBridge(server, bridge) && probeBridge(bridge.args, env);
+    }
     if (
       server?.type !== 'http' ||
       server.url !== endpoint ||
-      (os !== 'win32' && server.headersHelper !== headersHelper(profileId(agent)))
+      server.headersHelper !== headersHelper(profileId(agent))
     )
       return false;
     const r = await run(cli, ['mcp', 'get', 'uuli'], env);
@@ -442,33 +478,7 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
   if (cli === 'agy') {
     const listed = await run('agy', ['mcp', 'list'], env);
     if (!listed.ok || !/\buuli\b/i.test(listed.out)) return false;
-    if (os === 'win32') return true;
-    const args = bridgeArgs(url, agent);
-    const handshake = [
-      {
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'uuli-check', version: '1' }
-        }
-      },
-      { method: 'notifications/initialized' },
-      { id: 2, method: 'tools/list', params: {} }
-    ]
-      .map((message) => JSON.stringify({ jsonrpc: '2.0', ...message }))
-      .join('\n');
-    const probe = await run(process.execPath, args, env, handshake + '\n');
-    const [hello, list] = probe.out.trim().split('\n').map(parse);
-    return (
-      probe.ok &&
-      hello?.id === 1 &&
-      hello.result?.serverInfo?.name === 'uuli' &&
-      list?.id === 2 &&
-      Array.isArray(list.result?.tools) &&
-      list.result.tools.some((t: { name?: string }) => t.name === 'who_am_i')
-    );
+    return probeBridge(bridgeArgs(url, agent), env);
   }
 
   const registration = await run(
@@ -484,14 +494,6 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
       : Array.isArray(data) && data.find((s) => s?.name === 'uuli' && s.scope === 'user');
   if (server?.name !== 'uuli' || server.enabled !== true) return false;
   const transport = cli === 'codex' ? server.transport : server;
-  if (os === 'win32') {
-    return (
-      transport?.url === endpoint &&
-      transport.bearer_token_env_var === 'UULI_MCP_TOKEN' &&
-      !!env.UULI_MCP_TOKEN &&
-      (await authenticate(env.UULI_MCP_TOKEN))?.id === profileId(agent)
-    );
-  }
   const args = bridgeArgs(url, agent);
   if (
     transport?.command !== process.execPath ||
@@ -502,7 +504,11 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
       (transport.type !== 'stdio' || server.enabled_tools != null || server.disabled_tools?.length))
   )
     return false;
-  // Never execute a command or arguments taken from a settings file.
+  return probeBridge(args, env);
+}
+
+// Never execute a command or arguments taken from a settings file.
+async function probeBridge(args: string[], env: NodeJS.ProcessEnv) {
   const handshake = [
     {
       id: 1,
@@ -520,7 +526,7 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
     .join('\n');
   // The trusted bridge needs Secret Service. Keep these out of Grok's prompts.
   const bridgeEnv =
-    os === 'linux' && cli === 'grok'
+    os === 'linux'
       ? {
           ...env,
           DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
@@ -604,7 +610,7 @@ export async function GET({ url }) {
           ? grant && !connected
             ? 'This profile needs a new connection. Choose Connect to repair it.'
             : undefined
-          : os === 'darwin' || installedLinux()
+          : interactiveSignIn()
             ? 'Choose Connect to check this profile and sign in.'
             : signInMessage(agent)
   });
@@ -652,7 +658,7 @@ export async function POST({ request, url }) {
   const checkChat = asked?.action === 'check-chat';
   if (interactive || asked?.action !== undefined) {
     if (
-      (os !== 'darwin' && !installedLinux() && !standIn) ||
+      (!interactiveSignIn() && !standIn) ||
       request.headers.get('origin') !== url.origin ||
       request.headers.get('content-type')?.split(';')[0] !== 'application/json'
     )
@@ -686,8 +692,7 @@ export async function POST({ request, url }) {
       return json(login(agent, env, id, chat), { headers: { 'cache-control': 'no-store' } });
     }
     if (asked?.action === 'install') {
-      if (os === 'linux' && !standIn)
-        error(403, 'Install the provider separately, then choose Connect.');
+      if (os !== 'darwin') error(403, 'Install your AI app separately on this computer.');
       const cli = asked.cli;
       if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok') error(400, 'Unknown provider.');
       return json(installProvider(cli));
@@ -786,7 +791,7 @@ export async function POST({ request, url }) {
     if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url))) {
       return json({ ok: true, message: 'Uuli is connected to Claude Code.' });
     }
-    const add = _claudeAddArgs(os, endpoint, token, id);
+    const add = _claudeAddArgs(os, endpoint, id);
     const restore = previous ? restoreArgs(os, previous, id) : undefined;
     if (previous && !restore)
       return failed(
@@ -809,34 +814,16 @@ export async function POST({ request, url }) {
           : 'Claude Code couldn’t save the new connection or restore the previous one. Choose Connect again to register Uuli.'
       );
     }
-  } else if (agent.cli === 'agy') {
-    const args =
-      os !== 'win32'
-        ? ['mcp', 'add', 'uuli', '--', process.execPath, ...bridgeArgs(url, agent)]
-        : [
-            'mcp',
-            'add',
-            '--type',
-            'http',
-            '--header',
-            `Authorization: Bearer ${token}`,
-            'uuli',
-            endpoint
-          ];
-    if (!(await run('agy', args, env)).ok) return failed();
   } else {
-    const args =
-      os !== 'win32'
-        ? [
-            'mcp',
-            'add',
-            ...(agent.cli === 'grok' ? ['--scope', 'user'] : []),
-            'uuli',
-            '--',
-            process.execPath,
-            ...bridgeArgs(url, agent)
-          ]
-        : ['mcp', 'add', 'uuli', '--url', endpoint, '--bearer-token-env-var', 'UULI_MCP_TOKEN'];
+    const args = [
+      'mcp',
+      'add',
+      ...(agent.cli === 'grok' ? ['--scope', 'user'] : []),
+      'uuli',
+      '--',
+      process.execPath,
+      ...bridgeArgs(url, agent)
+    ];
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
   const ok = await healthy(agent, env, url);
@@ -854,10 +841,6 @@ export async function POST({ request, url }) {
       ? 'Uuli is connected to ' +
         name +
         '. Reload tools or start a new session if it was already open.'
-      : os === 'win32' && agent.cli === 'codex'
-        ? 'Set UULI_MCP_TOKEN in the environment Codex starts with, then reconnect.'
-        : 'Saved, but ' +
-          name +
-          ` could not reach Uuli. Check ${here.keychain} access and try again.`
+      : 'Saved, but ' + name + ` could not reach Uuli. Check ${here.keychain} access and try again.`
   });
 }

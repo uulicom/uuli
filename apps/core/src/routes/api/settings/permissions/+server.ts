@@ -25,8 +25,23 @@ import { writingChoice } from '#lib/server/writing/state.ts';
 import { desktopDev, readHome } from '#lib/server/homes.ts';
 
 // No login discovery, folder paths, calendar events or writing samples in a chat card.
-export async function GET() {
-  return json(await permissionState(), { headers: { 'cache-control': 'no-store' } });
+export async function GET(event?: { url: URL }) {
+  const headers = { 'cache-control': 'no-store' };
+  if (event?.url.searchParams.has('setup')) {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    const choice = setupChoice(access);
+    return json({ choice: choice && (await fullTextAllowed(access)) ? choice : null }, { headers });
+  }
+  return json(await permissionState(), { headers });
+}
+
+// Only older profiles can have a missing answer. A declined choice is final
+// until changed in Settings. Never ask for a setting the profile cannot use.
+function setupChoice(access: AccessChoice | null) {
+  if (!access?.agent || access.privateMode) return null;
+  if (access.liveReads === undefined) return 'liveReads';
+  if (access.liveReads && access.liveWrites === undefined && readHome()) return 'liveWrites';
+  return null;
 }
 async function permissionState(): Promise<PermissionState> {
   const a = await (await memory()).getSetting<AccessChoice>('access');
@@ -93,12 +108,7 @@ export async function POST({ request, fetch }) {
     if (setup === true) {
       if (choice !== 'liveReads' && choice !== 'liveWrites') error(400);
       const access = await (await memory()).getSetting<AccessChoice>('access');
-      if (
-        !access?.agent ||
-        access[choice] !== undefined ||
-        (choice === 'liveWrites' && !access.liveReads)
-      )
-        error(409);
+      if (choice !== setupChoice(access)) error(409);
     } else if (answer.role !== 'uuli') error(409);
     const requested =
       setup === true ? [choice] : permissionsIn(answer.text, answer.trail?.permissions);

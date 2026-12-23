@@ -1,4 +1,5 @@
 import { DAY_MS, dayOf } from '@uuli/contract';
+import { os, userFolder } from '@uuli/platform';
 import { zip, strToU8 } from 'fflate';
 import { setImmediate } from 'node:timers/promises';
 import { open, lstat, unlink } from 'node:fs/promises';
@@ -98,7 +99,7 @@ export async function bundle(db: History, options: Selection, time = Date.now())
 
 // A filename chosen by the app under Downloads. Do not accept a destination from HTTP.
 export async function saveReport(bytes: Uint8Array) {
-  const dir = join(homedir(), 'Downloads');
+  const dir = os === 'win32' ? await userFolder('downloads') : join(homedir(), 'Downloads');
   if (!(await lstat(dir)).isDirectory()) throw Error('Downloads unavailable');
   const file =
     'Uuli-diagnostics-' + dayOf(Date.now()) + '-' + randomBytes(4).toString('hex') + '.zip';

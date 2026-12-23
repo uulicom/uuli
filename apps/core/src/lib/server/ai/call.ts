@@ -1,3 +1,4 @@
+import { here } from '../words.ts';
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan, foregroundCall } from './plan-usage.ts';
@@ -46,9 +47,9 @@ import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
 // the answer the same way for every caller.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { providerTemp } from './provider-temp.ts';
+import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
 import { basename, join } from 'node:path';
 import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -170,7 +171,7 @@ export async function listLinearIssues(
     if (out.code !== 0 || !result) throw Error();
     return result;
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    releaseProviderTemp(cwd);
   }
 }
 
@@ -479,7 +480,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : !borrowed && toolsCanAsk(asked.agent.cli));
   const live = asked.live;
   if (live && !LIVE_PURPOSES.has(asked.purpose))
-    throw new Error(`A call for ${asked.purpose} may not read this computer`);
+    throw new Error(`A call for ${asked.purpose} may not read this ${here.computer}`);
   // The only place the tools rule is added, so it is sent once and only with tools on.
   const variant =
     live && asked.preview && interactiveChat(asked) && !live.tools.makeIdea
@@ -510,7 +511,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const segments = [
     asked.system,
     live?.switches
-      ? 'For requested file reads, page reads, edits, documents, work session offers and installs, call the matching available tool directly even when its setting is off. It asks for each missing permission inline. Wait for the result and continue the task. Never offer an answered switch again or ask the user for another message. Only suggest a permission below the answer when the tool is unavailable.'
+      ? process.platform === 'win32'
+        ? 'Use available file, page and document tools for requested work. A tool may ask for permission. Shell commands, work sessions and tool installation are unavailable on Windows.'
+        : 'For requested file reads, page reads, edits, documents, work session offers and installs, call the matching available tool directly even when its setting is off. It asks for each missing permission inline. Wait for the result and continue the task. Never offer an answered switch again or ask the user for another message. Only suggest a permission below the answer when the tool is unavailable.'
       : '',
     !restricted &&
     asked.permit?.cancelQuestion &&
@@ -2051,7 +2054,7 @@ async function send<T>(
     if (completed && native && !req.signal?.aborted && native.current()) native.status?.finish();
     if (req.signal?.aborted) lease?.block('cancelled');
     else if (req.live?.calls) lease?.block('tool');
-    if (!lease?.finish(completed)) rmSync(cwd, { recursive: true, force: true });
+    if (!lease?.finish(completed)) releaseProviderTemp(cwd);
   }
 }
 

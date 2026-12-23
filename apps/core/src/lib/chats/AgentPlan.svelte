@@ -5,6 +5,7 @@
   import { agentInstructions } from './agent-personality.ts';
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -54,7 +55,7 @@
   let saved = $state(false);
   let busy = $state(false);
   let issue = $state('');
-  const project = $derived(library.project);
+  const project = $derived(platform.os === 'win32' ? undefined : library.project);
   const limited = $derived(
     tasks
       .map(
@@ -216,7 +217,9 @@
           ? 'They work in order on one new worktree for ' +
             project +
             '. Later steps can see earlier results. The last step stops for review.'
-          : 'This starts a separate chat with the agent. Choose a folder with a project to run multiple steps.'}
+          : platform.can('live-commands')
+            ? 'This starts a separate chat with the agent. Choose a folder with a project to run multiple steps.'
+            : 'This starts a separate chat with the agent.'}
       </p>
       {#each tasks as t}<p class="mt-2 whitespace-pre-wrap wrap-anywhere">
           <strong>{find(t.agentId).name}</strong> · {agentInstructions(

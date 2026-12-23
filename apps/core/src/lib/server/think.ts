@@ -287,7 +287,7 @@ export function summarize(f: Findings): string {
   const chatApps = f.items.filter((i) => i.kind === 'messaging-app');
   if (chatApps.length) {
     lines.push(
-      '## Messages and chats (last 90 days, read locally, never quoted)',
+      `## Messages and chats (last 90 days; read on the ${here.computer}, never quoted)`,
       ...chatApps.map((i) => `- ${i.text}`)
     );
     const convs = top(f.items, (i) => i.kind === 'conversation', 12);
@@ -801,28 +801,105 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
   const linux = words.system === 'Linux';
   const obs: Observation[] = [];
   const add = (o: Omit<Observation, 'id'>) => obs.push({ ...o, id: `o${obs.length + 1}` });
+  const windows = words.system === 'Windows';
+  const numbered = (n: number, one: string, many = one + 's') =>
+    `${fmt(n)} ${n === 1 ? one : many}`;
+  const launches = (a: RawItem) => numbered(Number(a.facts?.uses), 'launch', 'launches');
+  // A Windows last-use date gives an item weight even when there is no launch count.
   const apps = top(
     f.items,
-    (i) => i.source === 'apps' && i.kind === 'app' && i.facts?.uses !== null && !i.facts?.unused,
+    (i) =>
+      i.source === 'apps' &&
+      i.kind === 'app' &&
+      !i.facts?.unused &&
+      (!windows || Number(i.facts?.uses) > 0),
     3
   );
   if (!linux && apps.length) {
     add({
-      claim: `${apps[0].label} is where you live.`,
+      claim: windows
+        ? `Windows recorded ${launches(apps[0])} of ${apps[0].label}.`
+        : `${apps[0].label} is where you live.`,
       evidence: apps.map((a) => ({
         source: 'apps' as const,
-        detail: `${a.label}: ${fmt(a.weight)} uses`
+        detail: windows ? `${a.label} · ${launches(a)}` : `${a.label}: ${fmt(a.weight)} uses`
       })),
-      why: 'Habit. Spotlight counts every launch.',
+      why: windows
+        ? 'Windows keeps partial launch counts. Time in each app is measured separately.'
+        : 'Habit. Spotlight counts every launch.',
       confidence: 'high',
       bucket: 'tools',
-      highlights: [fmt(apps[0].weight)]
+      highlights: windows ? [launches(apps[0]), apps[0].label] : [fmt(apps[0].weight)]
     });
+  }
+  if (windows) {
+    // Use the scanner's totals once, without naming individual files, pages or queries.
+    const folders = f.items.filter(
+      (i) => i.source === 'files' && i.kind === 'folder' && Number(i.facts?.files) > 0
+    );
+    const count = folders.reduce((sum, i) => sum + Number(i.facts?.files), 0);
+    if (count) {
+      const files = numbered(count, 'file');
+      const places = numbered(folders.length, 'folder');
+      add({
+        claim: `I found ${files} in ${places} you chose.`,
+        evidence: [{ source: 'files', detail: `${files} across ${places} in this scan` }],
+        why: 'This counts files listed in the selected folders. Reading their text is a separate choice.',
+        confidence: 'high',
+        bucket: 'machine',
+        highlights: [files, places]
+      });
+    }
+    const browsers = top(
+      f.items,
+      (i) => i.source === 'browser' && i.kind === 'browser' && Number(i.facts?.minutes30d) > 0,
+      3
+    );
+    if (browsers.length) {
+      const activity = (i: RawItem) => numbered(Number(i.facts?.minutes30d), 'active minute');
+      add({
+        claim: `Your ${browsers[0].label} history shows ${activity(browsers[0])} in the last 30 days.`,
+        evidence: browsers.map((b) => ({
+          source: 'browser' as const,
+          detail: `${b.label} · ${activity(b)} in 30 days`
+        })),
+        why: 'Each minute with a recorded visit counts once per browser profile. A page left open can go uncounted.',
+        confidence: 'high',
+        bucket: 'web',
+        highlights: [browsers[0].label, activity(browsers[0])]
+      });
+    }
+    // An alert preview may repeat an earlier message. Count only the alerts, once
+    // per app, and keep senders, conversations and message text out of the story.
+    const alerts = f.items.filter(
+      (i) =>
+        i.source === 'messages' &&
+        i.kind === 'messaging-app' &&
+        i.facts?.alertsOnly === true &&
+        Number(i.facts.messages) > 0
+    );
+    if (alerts.length) {
+      const seen = numbered(
+        alerts.reduce((n, i) => n + Number(i.facts?.messages), 0),
+        'alert'
+      );
+      const from = numbered(alerts.length, 'chat app');
+      add({
+        claim: `I found ${seen} from ${from} in your recent notifications.`,
+        evidence: [{ source: 'messages', detail: `${seen} across ${from}` }],
+        why: 'These are previews Windows kept. They cover only part of a conversation.',
+        confidence: 'high',
+        bucket: 'people',
+        highlights: [seen, from]
+      });
+    }
   }
   const repos = top(f.items, isRepo, 3);
   if (repos.length) {
     add({
-      claim: `You are building ${repos.length > 1 ? `${repos.length} things at once` : repos[0].label}.`,
+      claim: windows
+        ? `I found ${numbered(repos[0].weight, 'commit')} in ${repos[0].label}.`
+        : `You are building ${repos.length > 1 ? `${repos.length} things at once` : repos[0].label}.`,
       evidence: repos.map((r) => ({
         source: 'git' as const,
         // `plural` would drop fmt's thousands comma, so the word is picked beside it by the same
@@ -842,7 +919,11 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
     const label = h === 0 ? 'midnight' : h < 12 ? `${h}am` : h === 12 ? 'noon' : `${h - 12}pm`;
     const span = commitSpan(f.items.filter(isRepo));
     add({
-      claim: linux ? `Your commits peak around ${label}.` : `Your best hour is ${label}.`,
+      claim: windows
+        ? `The most commits were in the hour starting at ${label}.`
+        : linux
+          ? `Your commits peak around ${label}.`
+          : `Your best hour is ${label}.`,
       evidence: [
         {
           source: 'git',
@@ -858,9 +939,11 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
   const sessions = agentSessions(f.items);
   if (sessions > 0) {
     add({
-      claim: linux
-        ? 'I can see work with AI agents in the past 30 days.'
-        : 'You work with AI agents every day.',
+      claim: windows
+        ? `I found ${numbered(sessions, 'AI session')} in the last 30 days.`
+        : linux
+          ? 'I can see work with AI agents in the past 30 days.'
+          : 'You work with AI agents every day.',
       evidence: [
         {
           source: 'agents',
@@ -870,7 +953,7 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       why: 'Work habit.',
       confidence: 'high',
       bucket: 'ai',
-      highlights: [fmt(sessions)]
+      highlights: [windows ? numbered(sessions, 'AI session') : fmt(sessions)]
     });
   }
   if (linux) linuxObservations(f.items).forEach(add);
@@ -879,9 +962,11 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
       id: 'b0',
       kind: 'open',
       text:
-        linux && !obs.length
-          ? 'Hi. I have too little to say much about you yet.'
-          : `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
+        windows && !obs.length
+          ? 'I couldn’t find enough activity in the sources you chose for a summary yet.'
+          : linux && !obs.length
+            ? 'Hi. I have too little to say much about you yet.'
+            : `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
     },
     ...obs.map((o, i) => ({
       id: `b${i + 1}`,
@@ -892,7 +977,9 @@ export function localReveal(f: Findings, words: Words = here): AgentReveal {
     {
       id: 'bz',
       kind: 'close',
-      text: firstPersonClose()
+      text: windows
+        ? firstPersonClose('I can help you find things and keep track of what needs doing.')
+        : firstPersonClose()
     }
   ];
   return {

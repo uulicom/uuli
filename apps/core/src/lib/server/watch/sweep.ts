@@ -1,6 +1,6 @@
 import { detached } from '../runtime.ts';
 // The watcher (docs/decisions/2026-11-19_uuli-notes-the-day-with-a-breather.md): while on, it
-// reads all sources every two minutes, changed Mac inboxes every three seconds and the front app
+// reads all sources every two minutes, changed inboxes every three seconds and the front app
 // every 20 seconds. The processors turn that into moments
 // and keepers. A breather reads nothing; on resume the cursors jump to now, so the gap is never
 // read. Off the Mac each reader checks the platform's capability table.
@@ -10,7 +10,7 @@ import { memory } from '@uuli/memory';
 import { AI_READS, nextDeep, type AiReads } from '#lib/switches.ts';
 import { readHome } from '../homes.ts';
 import { changedInboxes, inboxStamps, INBOX_MS, type Stamps } from './inbox.ts';
-import { available, os } from '@uuli/platform';
+import { available } from '@uuli/platform';
 import { revealPlaying } from '../after-run.ts';
 import { commitments, retrySorts } from '../processors/commitments.ts';
 import { PROCESSORS } from '../processors/index.ts';
@@ -19,7 +19,8 @@ import { jumpProcessor, processorCursor, type CoreProcessor } from '../processor
 import { agentsSource } from '../sources/agents.ts';
 import { calendarSource } from '../sources/calendar.ts';
 import { filesSource } from '../sources/files.ts';
-import { discardFront, FRONT_MS, sampleFront } from '../sources/front.ts';
+import { os } from '@uuli/platform';
+import { discardFront, FRONT_MS, sampleFront, stopFront } from '../sources/front.ts';
 import { raiseWatchFloors } from '../sources/floors.ts';
 import { noteGaps } from '../sources/gaps.ts';
 import { mailSource } from '../sources/mail.ts';
@@ -86,6 +87,7 @@ export async function setWatch(
   if (g.uuliWatch) g.uuliWatch.stamps = undefined;
   await saveState(s);
   if (os === 'linux' && (action === 'off' || action === 'pause')) discardFront();
+  else if (action === 'pause' || action === 'off') stopFront();
   if (action === 'on' || action === 'resume') {
     void sweepNow({ now });
     if (os === 'linux') g.uuliWatch?.frontTick?.();
@@ -206,7 +208,7 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
       (await mem.db.query<{ n: number }>('select count(*)::int as n from keepers')).rows[0]?.n ?? 0;
     const before = await keepers();
 
-    if (os === 'darwin')
+    if (available('messages') || available('mail'))
       g.uuliWatch.stamps = await inboxStamps(
         readHome(),
         s,
@@ -218,7 +220,8 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
     const visits = await readSource(visitsSource, read);
     const files = await readSource(filesSource, read);
     await readSource(agentsSource, read);
-    await readSource(calendarSource, read);
+    // An unsupported source must not replace a restored count with a new, empty read.
+    if (available('calendar')) await readSource(calendarSource, read);
     // Lines a failed sort call left for this sweep go to the sorter again, in smaller batches.
     await retrySorts(now).catch((e: unknown) =>
       console.error('uuli: the lines left from a failed sort could not be sorted again', e)
@@ -249,12 +252,13 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
         .catch((e) => console.error('uuli: reading passages for meaning failed', e));
 
     // The user may have paused while this sweep ran: their switches win.
+    const added = (await keepers()) - before;
     const fresh = await watchState();
     fresh.lastSweep = now.toISOString();
     fresh.started ??= now.toISOString();
     fresh.last = {
       messages: messages.admitted + mail.admitted,
-      keepers: (await keepers()) - before,
+      keepers: added,
       visits: visits.admitted,
       files: files.admitted,
       ms: Date.now() - t0
@@ -345,7 +349,8 @@ export function startWatcher() {
     });
   };
   if (g.uuliWatch.sweep) return;
-  if (os === 'darwin') setInterval(() => g.uuliWatch?.inboxTick?.(), INBOX_MS).unref();
+  if (available('messages') || available('mail'))
+    setInterval(() => g.uuliWatch?.inboxTick?.(), INBOX_MS).unref();
   g.uuliWatch.sweep = setInterval(() => g.uuliWatch?.tick?.(), SWEEP_MS);
   if (available('watch-front-app'))
     g.uuliWatch.front = setInterval(() => g.uuliWatch?.frontTick?.(), FRONT_MS);

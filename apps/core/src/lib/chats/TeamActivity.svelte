@@ -2,6 +2,7 @@
   import { watch } from '#lib/shell/watch.svelte.ts';
   import NoAI from '#lib/chats/NoAI.svelte';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { ago } from '#lib/keepers/types.ts';
   import RunMode from './RunMode.svelte';
@@ -367,8 +368,15 @@
       <MarkCircle size={56} label="" />
       <h2 class="font-display font-semibold text-heading">No tasks yet</h2>
       <p class="text-content-secondary text-body max-w-sm">
-        {#if setup}<NoAI />{:else}Start a task to follow each handoff and see when your team needs
-          you.{/if}
+        {#if platform.can('live-commands')}
+          Start a task to follow each handoff and see when your team needs you.
+        {:else}
+          Workflow runs are unavailable on {platform.words.system}. To work with an agent,
+          <a class="text-accent-label hover:underline" href={agentsLink(folder, 'team')}>
+            open My agents
+          </a>
+          and send a message.
+        {/if}
       </p>
       {#if startTask && !setup}<Button class="mt-2" onclick={startTask}>
           <Icon name="plus" />Start a task

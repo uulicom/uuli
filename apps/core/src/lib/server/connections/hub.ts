@@ -7,11 +7,12 @@ import { memory } from '@uuli/memory';
 import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import { record } from '../diagnostics.ts';
-import { classify } from './catalog.ts';
+import { classify, supportedConfig } from './catalog.ts';
 import {
   vault,
   environment,
   accounts,
+  CredentialTooLarge,
   CredentialStoreUnavailable,
   type StoredAccount,
   type Vault
@@ -19,6 +20,7 @@ import {
 import { checkedFetch } from '../ai/connection-request.ts';
 import { oauth, SignIn, cancelAuth, pendingLink } from './oauth.ts';
 import { credentialStoreError, sensitiveEnv, type Account } from '../../connections.ts';
+import { connectionLifetime } from './lifetime.ts';
 
 const clients = new Map<string, { client: Client; timer?: NodeJS.Timeout }>();
 const queues = new Map<string, Promise<void>>();
@@ -48,6 +50,7 @@ async function closeClient(id: string) {
 export async function shutdown() {
   await Promise.all([...clients.keys()].map(stop));
 }
+connectionLifetime.shutdown = shutdown;
 process.once('beforeExit', () => void shutdown());
 
 async function connect(
@@ -176,6 +179,7 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
     const [a] = await accounts(id);
     if (
       !a ||
+      !supportedConfig(a.config) ||
       a.status === 'disabled' ||
       (call && (a.status !== 'connected' || JSON.stringify(a.updated_at) !== call.version))
     )
@@ -282,7 +286,8 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
             storage ? credentialStoreError : 'Reconnect in Agents > Connections'
           ]
         );
-      if (e instanceof SignIn || (storage && !call && !callback)) throw e;
+      if (e instanceof SignIn || e instanceof CredentialTooLarge || (storage && !call && !callback))
+        throw e;
       throw Error('Reconnect in Agents > Connections');
     } finally {
       // The account route records its own create, sync or sign-in request.

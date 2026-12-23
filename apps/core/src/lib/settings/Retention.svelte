@@ -4,6 +4,12 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { AGE_CHOICES, TEXT_SOURCES, type Limits, type TextSource } from '#lib/retention.ts';
   let source = $state<TextSource>('messages');
+  // Keep every stored source manageable, including data from an imported profile.
+  const labels = $derived(
+    platform.os === 'win32'
+      ? { ...TEXT_SOURCES, messages: platform.words.chats.name, mail: 'Imported mail' }
+      : TEXT_SOURCES
+  );
   let limits = $state<Limits>({});
   let days = $state(0);
   let typed = $state('');
@@ -59,7 +65,7 @@
       label="Source"
       disabled={!ready || busy}
       value={source}
-      options={Object.entries(TEXT_SOURCES).map(([value, label]) => ({ value, label }))}
+      options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
       onchange={(value) => {
         source = value as TextSource;
         days = limits[source] ?? 0;
@@ -96,7 +102,7 @@
     {/if}
   </div>
   {#if confirming}<p class="text-small">
-      Older {TEXT_SOURCES[source]} text will be removed from Uuli. This cannot be undone. Originals stay
+      Older text from {labels[source]} will be removed from Uuli. This cannot be undone. Originals stay
       where they are.
     </p>{/if}
   <div class="text-small" role="status">{said}</div>

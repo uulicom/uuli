@@ -84,11 +84,13 @@
   const descriptions = $derived({
     documents: platform.can('scan-text')
       ? 'Text from documents in the folders you select, including PDFs and scans.'
-      : 'Text from supported documents in the folders you select, including PDFs with selectable text.',
+      : 'Text from documents in the folders you select, including searchable PDFs.',
     searches:
-      platform.os === 'linux'
-        ? 'Page titles, full addresses including query text, and searches. To skip browser history, turn off Sites you visit under Basic sources.'
-        : 'Page titles, web addresses and searches in your browser history.',
+      platform.os === 'win32'
+        ? 'Page titles, searches and web addresses, including query values that may contain private information.'
+        : platform.os === 'linux'
+          ? 'Page titles, full addresses including query text, and searches. To skip browser history, turn off Sites you visit under Basic sources.'
+          : 'Page titles, web addresses and searches in your browser history.',
     aiPrompts: choice.deep?.aiTurns
       ? 'Messages you typed in your AI sessions, excluding replies.'
       : 'The first message you typed in each Claude Code, Codex or Grok Build session.',
@@ -149,7 +151,11 @@
 
   const count = $derived(Object.values(choice.sources).filter(Boolean).length);
   const canNote = $derived(mayNote(choice, true, platform.os));
-  const basic = $derived(data?.sources.filter(sourceTile) ?? []);
+  const basic = $derived(
+    data?.sources
+      .filter(sourceTile)
+      .filter((s) => platform.os === 'linux' || platform.can(s.kind)) ?? []
+  );
   const available = $derived(
     platform.os === 'linux' ? basic.filter((s) => platform.can(s.kind)) : basic
   );
@@ -260,16 +266,18 @@
         </section>
         <section class="card in-turn px-4 py-2">
           <h2 class="text-body flex min-h-10 items-center font-semibold">
-            Messages, calendar and mail
+            {platform.os === 'win32' ? 'Notifications & activity' : 'Messages, calendar and mail'}
           </h2>
-          {#each PERSONAL as key (key)}{@render row(key)}{/each}
+          {#each PERSONAL.filter((key) => platform.os === 'linux' || platform.can(READ_SOURCE[key])) as key (key)}{@render row(
+              key
+            )}{/each}
           {#if platform.can('people')}<PhotosChoice
               enabled={choice.photos === true}
               onchange={(photos) => (choice = { ...choice, photos })}
             />{#if data?.saved?.photos && !choice.photos}<p class="text-small text-content-muted">
                 After the scan, you can delete saved face previews in Your people.
               </p>{/if}{/if}
-          {#if firstRun && (canNote || platform.linuxDesktop)}
+          {#if firstRun && !platform.sample && (canNote || platform.linuxDesktop)}
             <NoteDay disabled={!canNote} apps={choice.sources.apps} bind:noteDay />
           {/if}
         </section>
@@ -295,6 +303,12 @@
               Folders <span class="text-content-muted ms-1">{places} of {data.folders.length}</span>
             </summary>
             <div class="pb-4">
+              {#if data.folders.some((f) => f.redirected)}
+                <p class="text-caption text-content-muted mb-2">
+                  Redirected folders can include files from another computer. Select them only if
+                  you want Uuli to read them.
+                </p>
+              {/if}
               <div class="flex flex-wrap gap-2">
                 {#each data.folders as f (f.path)}
                   {@const on = choice.folders.includes(f.path)}
@@ -323,7 +337,8 @@
                         <Icon name="plus" size={13} />
                       {/if}
                     </span>
-                    {f.name}{#if f.repos}<span class="text-content-muted font-normal">
+                    {f.name}{#if f.redirected}
+                      · Redirected{/if}{#if f.repos}<span class="text-content-muted font-normal">
                         {f.repos}
                         {f.repos === 1 ? 'project' : 'projects'}
                       </span>{/if}
@@ -400,7 +415,7 @@
     </div>
     <div class="flex shrink-0 flex-col items-center gap-2.5 pb-3">
       {#if firstRun}<p class="text-center text-small text-content-secondary max-w-[42rem]">
-          {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '')}
+          {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '', w.system)}
         </p>{/if}
       {#if count === 0 && !firstRun}
         <p class="text-content-secondary text-small" role="status">Choose at least one source.</p>

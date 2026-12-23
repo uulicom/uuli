@@ -1,3 +1,4 @@
+import { here } from '../words.ts';
 import { checkoutSettings } from '../folder-defaults.ts';
 import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
@@ -64,7 +65,6 @@ import { chatConsent, whyWaiting } from './consent.ts';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { cloudOnly, os } from '@uuli/platform';
-import { here } from '../words.ts';
 import { videoType, videoPath } from './video.ts';
 import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
@@ -386,7 +386,7 @@ async function change(
     w.onChange?.(set);
     return {
       appliedFile: true,
-      heading: 'Changed just now, on this computer',
+      heading: `Changed just now, on this ${here.computer}`,
       lines: [
         changeLine(
           where,
@@ -467,7 +467,7 @@ async function change(
               };
             return {
               appliedFile: true,
-              heading: 'Approved on this computer',
+              heading: `Approved on this ${here.computer}`,
               lines: [
                 changeLine(
                   where,
@@ -482,7 +482,7 @@ async function change(
           }
         }
       : {}),
-    heading: 'Proposal sent to the file card on this computer',
+    heading: `Proposal sent to the file card on this ${here.computer}`,
     lines: [
       changeLine(
         where,
@@ -728,7 +728,7 @@ export async function moveFile(
   w.onChange?.(set);
   return {
     waiting: true,
-    heading: 'Proposal sent to the file card on this computer',
+    heading: `Proposal sent to the file card on this ${here.computer}`,
     lines: [
       changeLine(
         fromShown,
@@ -864,7 +864,7 @@ export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPur
   const where = shown(repo, r.home);
   return {
     waiting: true,
-    heading: 'Offered just now, on this computer',
+    heading: `Offered just now, on this ${here.computer}`,
     lines: [
       changeLine(
         where,

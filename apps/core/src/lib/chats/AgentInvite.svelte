@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Popover } from 'bits-ui';
   import { atCursor, recipients, routing } from './mentions.ts';
   import { AI_NAME } from './progress.ts';
   import { tick, untrack } from 'svelte';
+  import { Portal } from 'bits-ui';
+  import { platform } from '#lib/platform.svelte.ts';
   import { get } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import { agentsLink, roleLabel, starterIds, type TeamLibrary } from './team.ts';
+  import { agentsLink, limitedGuest, roleLabel, starterIds, type TeamLibrary } from './team.ts';
   import AgentFace from './AgentFace.svelte';
   import AgentEditor from './AgentEditor.svelte';
   import AgentPlan from './AgentPlan.svelte';
@@ -40,7 +41,9 @@
   let revision = $state(0);
   let problem = $state(false);
   let root = $state<HTMLElement>();
-  let panel = $state<HTMLDivElement | null>(null);
+  let panel = $state<HTMLElement>();
+  let inserted = $state<{ before: string; after: string; at: number }>();
+  const workSessions = $derived(platform.can('live-commands'));
   let cursor = $state({ start: 0, end: 0 });
   function position() {
     if (!box) return;
@@ -64,6 +67,33 @@
     !creating && !picked.length && (button || (!!mention && text !== dismissed))
   );
   const directId = $derived(context?.startsWith('agent:') ? context.slice(6) : undefined);
+  // The composer scrolls independently. Place the picker outside its clip
+  // and keep it above the trigger as the draft grows or the window resizes.
+  $effect(() => {
+    const trigger = root;
+    const menu = panel;
+    if (!open || !trigger || !menu) return;
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      const start =
+        getComputedStyle(trigger).direction === 'rtl' ? innerWidth - rect.right : rect.left;
+      const top = Math.max(160, rect.top - 10);
+      menu.style.insetInlineStart =
+        Math.max(12, Math.min(start, innerWidth - menu.offsetWidth - 12)) + 'px';
+      menu.style.insetBlockEnd = innerHeight - top + 'px';
+      menu.style.maxBlockSize = top - 12 + 'px';
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(trigger.closest('form') ?? trigger);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    place();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  });
   const needed = $derived(
     !!conversation || /(?:^|\s)@/u.test(text) || open || creating || !!picked.length
   );
@@ -93,7 +123,10 @@
     ].filter((a) => (a.name + ' ' + roleLabel(a)).toLowerCase().includes(mention?.query ?? ''))
   );
   const suggested = $derived(
-    directId && library?.project && /\b(have|ask|hand off to|bring in|then)\b/i.test(text)
+    workSessions &&
+      directId &&
+      library?.project &&
+      /\b(have|ask|hand off to|bring in|then)\b/i.test(text)
       ? list
           .filter((a) => text.toLowerCase().includes(a.name.toLowerCase()))
           .sort(
@@ -138,11 +171,18 @@
     void text;
     active = 0;
   });
-  function close() {
+  function close(focus = true) {
     button = false;
-    dismissed = text;
+    const marker = inserted;
+    inserted = undefined;
+    // Escape or clicking away should not leave a draft created by the button.
+    if (marker && text === marker.after) {
+      change(marker.before);
+      dismissed = marker.before;
+      if (focus) void tick().then(() => box?.setSelectionRange(marker.at, marker.at));
+    } else dismissed = text;
     picked = [];
-    void tick().then(() => box?.focus());
+    if (focus) void tick().then(() => box?.focus());
   }
   function insert(value: string, start: number, end: number) {
     change(text.slice(0, start) + value + text.slice(end));
@@ -156,11 +196,20 @@
   export function show() {
     if (!box) return;
     const at = box.selectionStart;
-    if (!mention) insert((at && !/\s/.test(text[at - 1]) ? ' ' : '') + '@', at, box.selectionEnd);
+    if (!mention) {
+      const marker = (at && !/\s/.test(text[at - 1]) ? ' ' : '') + '@';
+      inserted = {
+        before: text,
+        after: text.slice(0, at) + marker + text.slice(box.selectionEnd),
+        at
+      };
+      insert(marker, at, box.selectionEnd);
+    }
     button = false;
     dismissed = undefined;
   }
   function choose(agent: AgentDefinition) {
+    inserted = undefined;
     const name =
       recipients('@' + agent.name, list)[0]?.agent.id === agent.id ? agent.name : agent.slug;
     const end = mention?.end ?? cursor.end;
@@ -213,12 +262,11 @@
       !panel?.contains(e.target) &&
       e.target !== box
     ) {
-      button = false;
-      dismissed = text;
+      close(false);
     }
   }}
   onkeydown={(e) => {
-    if (open && e.key === 'Escape') close();
+    if (open && e.key === 'Escape' && !e.defaultPrevented) close();
   }}
 />
 <div class="relative" bind:this={root}>
@@ -233,24 +281,11 @@
   >
     <Icon name="at" size={15} />Bring in an agent
   </button>
-  <!-- The composer scrolls independently. Keep the suggestions outside its
-       clipping area and leave keyboard focus in the text box while filtering. -->
-  <Popover.Root {open}>
-    <Popover.Portal>
-      <Popover.Content
-        bind:ref={panel}
-        customAnchor={root}
-        side="top"
-        align="start"
-        sideOffset={10}
-        collisionPadding={12}
-        trapFocus={false}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        onInteractOutside={(e) => e.preventDefault()}
-        onEscapeKeydown={(e) => e.preventDefault()}
-        class="z-50 w-[min(25rem,72vw)] overflow-y-auto overscroll-contain rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small text-content-primary shadow-2"
-        style="max-block-size:var(--bits-popover-content-available-height)"
+  {#if open}
+    <Portal>
+      <div
+        bind:this={panel}
+        class="fixed z-40 flex flex-col w-[min(25rem,72vw)] rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small shadow-2"
         role="group"
         aria-label="Choose an agent"
       >
@@ -264,7 +299,7 @@
               <Icon name="plus" size={15} />New agent
             </button>{/if}
         </div>
-        <div class="max-h-[min(36vh,20rem)] overflow-auto">
+        <div class="min-h-0 max-h-[min(36vh,20rem)] overflow-auto">
           {#if problem}<button type="button" class="p-3" onclick={() => revision++}>
               Couldn’t load agents. Retry
             </button>
@@ -284,7 +319,10 @@
                   <span class="block truncate">
                     <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
                   </span><span class="block truncate text-caption">
-                    {AI_NAME[agent.target.cli]} · {agent.target.model ?? 'Default model'} · Guest
+                    {AI_NAME[agent.target.cli]} · {agent.target.model || 'Default model'} · {agent
+                      .target.mode === 'auto' && !workSessions
+                      ? 'Ask me'
+                      : agent.target.mode}
                   </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
                 </span>
                 {#if active === i}<span class="text-accent-label">↵</span>{/if}
@@ -292,7 +330,7 @@
             {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
           {:else}<p class="p-3">Loading agents…</p>{/if}
         </div>
-        {#if library?.project && list.length}<button
+        {#if workSessions && library?.project && list.length}<button
             type="button"
             class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
             onclick={() => void handoff()}
@@ -303,13 +341,15 @@
           href={agentsLink(folder, 'workflows')}
           class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
         >
-          <Icon name="flow" />Use a workflow instead<span class="ms-auto">
+          <Icon name="flow" />{workSessions ? 'Use a workflow instead' : 'View workflows'}<span
+            class="ms-auto"
+          >
             <Icon name="chevron-right" />
           </span>
         </a>
-      </Popover.Content>
-    </Popover.Portal>
-  </Popover.Root>
+      </div>
+    </Portal>
+  {/if}
 </div>
 {#if tagged.length}
   <div
@@ -342,7 +382,7 @@
       {asking.length ? 'Send to ' + host + ' instead' : 'Ask them in chat instead'}
     </button>
   </div>
-  {#if asking.length}
+  {#if asking.length && !limitedGuest(library, asking)}
     <span class="basis-full text-caption text-content-muted">
       {asking.map((a) => AI_NAME[a.target.cli]).join(' · ')} · Guests can search this chat for up to three
       excerpts. With live reads on, they can check run results and read project files.

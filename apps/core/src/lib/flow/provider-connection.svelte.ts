@@ -18,7 +18,7 @@ export class ProviderConnection {
     add = api.connect
   ): Promise<ProviderProgress> {
     const profile = { cli, profileDir };
-    return this.follow(add({ ...profile, interactive: platform.providerSignIn }), () =>
+    return this.follow(add({ ...profile, interactive: platform.interactiveSignIn }), () =>
       add(profile)
     );
   }

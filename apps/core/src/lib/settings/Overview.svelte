@@ -168,16 +168,14 @@
         'mic'
       )}{/if}
     {@render row('track', 'refresh', tracking)}
-    {#if platform.can('messages') || platform.can('mail')}{@render row(
-        'sort',
-        'list',
-        sorting
-      )}{/if}
-    {@render row(
-      'due',
-      'clock',
-      !info ? 'Review' : info.due ? 'Up to ' + info.due + ' a day' : 'Off'
-    )}
+    {@render row('sort', 'list', sorting)}
+    {#if platform.os === 'darwin'}
+      {@render row(
+        'due',
+        'clock',
+        !info ? 'Review' : info.due ? 'Up to ' + info.due + ' a day' : 'Off'
+      )}
+    {/if}
   </div>
 </section>
 <section>

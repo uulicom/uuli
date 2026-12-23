@@ -44,6 +44,8 @@ import { agentEnv, callEnv } from '../src/lib/server/agent-env.ts';
 import {
   NO_HOME,
   homeOnly,
+  limitedToHome,
+  windowsSample,
   isLiveScratchCopy,
   isScratchCopy,
   readHome
@@ -69,8 +71,31 @@ test('GET /api/platform answers what works on this computer, each feature with a
     ...capabilities(),
     macDesktop: false,
     linuxDesktop: false,
-    voiceControl: false
+    voiceControl: false,
+    interactiveSignIn: os === 'darwin'
   });
+});
+
+test('a normal Windows install never presents personal data as sample data', () => {
+  const env = {
+    UULI_WINDOWS_SAMPLE: '1',
+    UULI_APP: '1',
+    UULI_NO_WATCH: '1',
+    UULI_HOME: 'data',
+    UULI_SCAN_HOME: 'sample',
+    UULI_SANDBOX: '1'
+  };
+  assert.ok(windowsSample(env, 'win32'));
+  assert.ok(limitedToHome(env));
+  for (const name of [
+    'UULI_WINDOWS_SAMPLE',
+    'UULI_NO_WATCH',
+    'UULI_HOME',
+    'UULI_SCAN_HOME',
+    'UULI_SANDBOX'
+  ])
+    assert.equal(windowsSample({ ...env, [name]: undefined }, 'win32'), false, name);
+  assert.equal(windowsSample(env, 'darwin'), false);
 });
 
 describe('what each screen says on each computer', () => {
@@ -113,7 +138,7 @@ describe('what each screen says on each computer', () => {
       }
     });
     assert.deepEqual(wordsFor('PC'), {
-      computer: 'PC',
+      computer: 'computer',
       system: 'Windows',
       fileManager: 'File Explorer',
       trash: 'Recycle Bin',
@@ -128,7 +153,7 @@ describe('what each screen says on each computer', () => {
         reads: 'Alerts from chat apps such as Slack, Teams and Discord'
       }
     });
-    assert.equal(wordsFor(capabilities('win32').machine).computer, 'PC');
+    assert.equal(wordsFor(capabilities('win32').machine).computer, 'computer');
   });
 
   test('shortcuts are written and held with Command on the Mac and Ctrl elsewhere', () => {
@@ -199,7 +224,10 @@ describe('what each screen says on each computer', () => {
 
   test("What Uuli changed, when empty, keeps the Mac's words, and a PC says its own", () => {
     assert.equal(changedEmpty(wordsFor('Mac')).title, "Uuli hasn't changed anything on this Mac.");
-    assert.equal(changedEmpty(wordsFor('PC')).title, "Uuli hasn't changed anything on this PC.");
+    assert.equal(
+      changedEmpty(wordsFor('PC')).title,
+      "Uuli hasn't changed anything on this computer."
+    );
   });
 
   test('What left this Mac says how many requests Uuli sent, never that all went to your AI', () => {
@@ -218,7 +246,7 @@ describe('what each screen says on each computer', () => {
     );
     assert.equal(
       leftLine(wordsFor('PC'), { calls: 0, bytes: 0, held: 0 }),
-      'Nothing has left this PC in the last 7 days.'
+      'Nothing has left this computer in the last 7 days.'
     );
   });
 
@@ -238,7 +266,7 @@ describe('what each screen says on each computer', () => {
 
   test("a command Codex ran is named in the computer's words", () => {
     assert.equal(ranACommand(wordsFor('Mac')), 'Ran a command on this Mac');
-    assert.equal(ranACommand(wordsFor('PC')), 'Ran a command on this PC');
+    assert.equal(ranACommand(wordsFor('PC')), 'Ran a command on this computer');
   });
 
   test("the writing study's line keeps the Mac's words, and a PC says its own", () => {
@@ -248,7 +276,10 @@ describe('what each screen says on each computer', () => {
       studyLine(wordsFor('Mac')),
       `Uuli keeps what you wrote yourself on this Mac${rest}`
     );
-    assert.equal(studyLine(wordsFor('PC')), `Uuli keeps what you wrote yourself on this PC${rest}`);
+    assert.equal(
+      studyLine(wordsFor('PC')),
+      `Uuli keeps what you wrote yourself on this computer${rest}`
+    );
   });
 
   test("what Uuli cannot see is one sentence, true to the Mail switch, in the Mac's words and a PC's", () => {
@@ -365,6 +396,13 @@ describe('what each screen says on each computer', () => {
   test('a source read only in part says so on the run screen, by name, with its own look', () => {
     const p = { source: 'browser', phase: 'partial', message: 'Read 40 pages' } as const;
     assert.equal(PHASE_LOOK.partial.words(p), 'Read 40 pages. Browser was read only in part.');
+    assert.equal(
+      PHASE_LOOK.partial.words(
+        { ...p, source: 'messages', message: 'Read 2 previews' },
+        wordsFor('PC')
+      ),
+      'Read 2 previews. Chat app alerts were read only in part.'
+    );
     // It kept what it found, so it is a tick, never the plain dot a skipped source shows.
     assert.equal(PHASE_LOOK.partial.mark, 'tick');
     assert.notEqual(PHASE_LOOK.partial.tone, PHASE_LOOK.done.tone);
@@ -378,7 +416,7 @@ describe('what each screen says on each computer', () => {
     );
     assert.equal(
       fellBackLine(wordsFor('PC')),
-      'Your AI couldn’t finish the reveal. Uuli made a shorter version on this PC.'
+      'Your AI couldn’t finish the reveal. Uuli made a shorter version on this computer.'
     );
   });
 
@@ -391,7 +429,7 @@ describe('what each screen says on each computer', () => {
     assert.equal(keptLine({ kept: 1, buckets: 1 }, mac), '1 thing in 1 bucket, kept on this Mac.');
     assert.equal(
       keptLine({ kept: 0, buckets: 0 }, wordsFor('PC')),
-      'Nothing yet. What Uuli learns about you is kept here, on this PC.'
+      'Nothing yet. What Uuli learns about you is kept here, on this computer.'
     );
   });
 
@@ -417,7 +455,7 @@ describe('what each screen says on each computer', () => {
     assert.doesNotMatch(switchText('aiTurns', w).reads, /Claude app/);
     assert.match(switchText('searches', w).reads, /full addresses/);
     assert.match(switchText('searches', w).reads, /turn off Sites you visit/i);
-    assert.match(switchText('aiTurns', wordsFor('PC')).reads, /on this PC/);
+    assert.match(switchText('aiTurns', wordsFor('PC')).reads, /on this computer/);
     assert.equal(switchText('aiTurns', wordsFor('Mac')).reads, SWITCHES.aiTurns.reads);
   });
 
@@ -425,7 +463,7 @@ describe('what each screen says on each computer', () => {
     assert.match(SWITCHES.calendar.reads, /Your AI sees event titles too/);
     assert.equal(
       readsHere(SWITCHES.calendar, wordsFor('PC')),
-      "Every calendar added to your PC's Calendar app: what kinds of things fill your week, and what is coming. Your AI sees event titles too, never notes, places or who is invited."
+      "Every calendar added to your computer's Calendar app: what kinds of things fill your week, and what is coming. Your AI sees event titles too, never notes, places or who is invited."
     );
   });
 
@@ -440,7 +478,7 @@ describe('what each screen says on each computer', () => {
     // A PC reads chat alerts alone, so there are no messages of the user's own to name.
     assert.equal(
       messagesHeard(wordsFor('PC')),
-      "Kept on this PC, word for word; your AI reads them for what you ask, other people's chat alerts marked as theirs."
+      "Kept on this computer, word for word; your AI reads them for what you ask, other people's chat alerts marked as theirs."
     );
     // The access screen and Settings each say it through the function they call.
     for (const w of [wordsFor('Mac'), wordsFor('PC')]) {
@@ -633,7 +671,7 @@ describe('what each screen says on each computer', () => {
     assert.equal(gone(), 'Claude Code · Default is no longer on this Mac. Pick another, or None.');
     assert.equal(
       answersWithGone(wordsFor('PC'), 'codex', 'Default'),
-      'Codex · Default is no longer on this PC. Pick another, or None.'
+      'Codex · Default is no longer on this computer. Pick another, or None.'
     );
   });
 
@@ -951,6 +989,7 @@ describe('whose home a copy reads', () => {
       folders: [
         '/tmp/persona/home/Documents',
         '~/Desktop',
+        '~/../not-this-home',
         '/Users/someone/Documents',
         '/tmp/persona/homework'
       ]
@@ -959,6 +998,13 @@ describe('whose home a copy reads', () => {
     assert.deepEqual(kept.sources, { browser: true, messages: true });
     assert.deepEqual(kept.folders, ['/tmp/persona/home/Documents', '~/Desktop']);
     assert.deepEqual(homeOnly(asked, null).folders, [], 'a copy with no home reads no folder');
+  });
+
+  test('the home boundary also applies to sandboxed desktop and browser sessions', () => {
+    assert.equal(limitedToHome({ UULI_APP: '1', UULI_HOME: 'data' }), false);
+    assert.equal(limitedToHome({ UULI_APP: '1', UULI_SANDBOX: '1' }), true);
+    assert.equal(limitedToHome({ UULI_HOME: 'data', UULI_SANDBOX: '1' }), true);
+    assert.equal(limitedToHome({ UULI_SCAN_HOME: 'fixture' }), true);
   });
 
   test('a sandbox reads no home, even started as the app, unless it is given a synthetic one', () => {
@@ -1073,11 +1119,14 @@ describe("Help's big files", () => {
 });
 
 test('only the packaged Mac runtime gets installed desktop capabilities', async () => {
-  const { installedMac } = await import('../src/lib/server/homes.ts');
+  const { installedMac, installedWindows } = await import('../src/lib/server/homes.ts');
   const app = { UULI_APP: '1', UULI_RESOURCES: '/app/Resources' };
   assert.ok(installedMac(app, 'darwin', true));
   assert.equal(installedMac(app, 'darwin', false), false);
   assert.equal(installedMac(app, 'win32', true), false);
+  assert.equal(installedWindows(app, 'win32', true), true);
+  assert.equal(installedWindows(app, 'darwin', true), false);
+  assert.equal(installedWindows(app, 'win32', false), false);
   for (const overrides of [
     { UULI_APP: undefined },
     { UULI_RESOURCES: '' },
@@ -1086,6 +1135,8 @@ test('only the packaged Mac runtime gets installed desktop capabilities', async 
     { NODE_TEST_CONTEXT: 'child' },
     { VITE_UULI_DESKTOP_DEV: 'fresh' },
     { VITE_UULI_DESKTOP_DEV: 'daily' }
-  ])
+  ]) {
     assert.equal(installedMac({ ...app, ...overrides }, 'darwin', true), false);
+    assert.equal(installedWindows({ ...app, ...overrides }, 'win32', true), false);
+  }
 });

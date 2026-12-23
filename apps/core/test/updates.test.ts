@@ -110,3 +110,29 @@ test('a download left in Settings checks again without a banner dismissal', () =
   assert.equal(app.view.version, '0.0.3');
   assert.equal(app.view.now, false);
 });
+
+test('download status follows the transfer and clears on failure, retry and readiness', () => {
+  const app = new MacUpdates('0.0.1');
+  app.report('idle', null, false, evening);
+  const progress = { percent: 64, detail: '128.0 MB of 200.0 MB · 8.4 MB/s', note: '' };
+  assert.deepEqual(app.report('downloading', version, false, evening, false, { progress }), {});
+  assert.deepEqual(app.view.progress, progress);
+  assert.equal(app.choose('now', version), false);
+  const unknown = { percent: null, detail: '130.0 MB', note: 'No data for 10+ seconds.' };
+  app.report('downloading', version, false, evening, false, { progress: unknown });
+  assert.deepEqual(app.view.progress, unknown);
+  app.report('failed', null, false, evening, false, { failure: 'Could not save.' });
+  assert.equal(app.view.progress, undefined);
+  assert.equal(app.view.failure, 'Could not save.');
+  assert.ok(app.choose('check', null, evening));
+  assert.equal(app.view.failure, undefined);
+  assert.deepEqual(
+    app.report('failed', null, false, evening, false, { failure: 'Could not save.' }),
+    { check: true }
+  );
+  assert.equal(app.view.failure, undefined);
+  app.report('downloading', version, false, evening, false, { progress });
+  assert.deepEqual(app.report('ready', version, false, evening), {});
+  assert.equal(app.view.progress, undefined);
+  assert.equal(app.view.phase, 'ready');
+});

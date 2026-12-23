@@ -4,8 +4,8 @@ import { providerMessage } from './ai/health.ts';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { userInfo } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { tmpdir, userInfo } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { dayOf, type AccessChoice, type ClaimId } from '@uuli/contract';
 import { memory, uuliHome } from '@uuli/memory';
 import { showInFolder, userFolder, type Unavailable } from '@uuli/platform';
@@ -111,19 +111,32 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, '')
     .slice(0, 60) || 'draft';
 
-// A scratch copy writes into its own home (or its data folder), never this Mac's Documents.
-/**
- * Under `node --test`, a draft is never written into the account's real home: `HOME` and
- * `UULI_HOME` must both be set, and neither may sit inside the home the system has for the account
- * (`userInfo().homedir`, read from the account, not from `HOME`). A test whose throwaway home was
- * reset early would otherwise save into the real Documents, since an unset `HOME` falls back there.
- */
+// Windows keeps Temp inside the account. Accept only the matching folders made by
+// useThrowawayHome, even when a test has moved its own Temp inside them.
+function windowsTestHome(): boolean {
+  const { HOME, USERPROFILE, UULI_HOME, UULI_SCAN_HOME } = process.env;
+  if (!HOME || !UULI_HOME || !isScratchCopy()) return false;
+  const root = dirname(UULI_HOME);
+  return (
+    /^uuli-.+-[a-z0-9]{6}$/i.test(basename(root)) &&
+    (dirname(root) === tmpdir() || join(root, 'tmp') === tmpdir()) &&
+    HOME === join(root, 'login') &&
+    USERPROFILE === HOME &&
+    UULI_HOME === join(root, 'uuli') &&
+    (!UULI_SCAN_HOME || UULI_SCAN_HOME === HOME || UULI_SCAN_HOME === join(root, 'home'))
+  );
+}
+
+// An unset or restored home can point a draft at the account's real Documents.
 function refuseRealHomeInTests(): void {
   if (!process.env.NODE_TEST_CONTEXT) return;
+  if (process.platform === 'win32' && windowsTestHome()) return;
   const real = resolve(userInfo().homedir);
-  for (const key of ['HOME', 'UULI_HOME'] as const) {
+  for (const key of ['HOME', 'UULI_HOME', 'UULI_SCAN_HOME'] as const) {
     const at = process.env[key];
-    if (!at || resolve(at) === real || resolve(at).startsWith(real + sep))
+    if (key === 'UULI_SCAN_HOME' && !at) continue;
+    const path = at && relative(real, at);
+    if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)))
       throw new Error(`uuli: a test may not write drafts with ${key} at the real home`);
   }
 }
@@ -207,7 +220,16 @@ async function readSavedDraft(id: string) {
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
     );
     try {
-      if (!(await file.stat()).isFile()) return null;
+      // Windows has no O_NOFOLLOW. Check the opened file against the name before reading.
+      const opened = await file.stat({ bigint: true });
+      const named = lstatSync(entry.file, { bigint: true });
+      if (
+        !named.isFile() ||
+        named.nlink !== 1n ||
+        opened.dev !== named.dev ||
+        opened.ino !== named.ino
+      )
+        return null;
       const bytes = await file.readFile();
       const text = bytes.toString('utf8');
       return { entry, text, body: withoutTitle(entry.title, text), revision: hashOf(bytes) };
@@ -245,7 +267,27 @@ function viewOf(draft: OpenDraft) {
   };
 }
 
-export async function reopenDraft(id: string) {
+// Windows can refuse a rename while another request still has the destination open.
+// Queue reads and edits of the same draft so each edit checks the latest revision.
+const pendingDrafts = new Map<string, Promise<void>>();
+async function withDraft<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const previous = pendingDrafts.get(id);
+  const turn = Promise.withResolvers<void>();
+  pendingDrafts.set(id, turn.promise);
+  try {
+    await previous;
+    return await work();
+  } finally {
+    turn.resolve();
+    if (pendingDrafts.get(id) === turn.promise) pendingDrafts.delete(id);
+  }
+}
+
+export function reopenDraft(id: string) {
+  return withDraft(id, () => openView(id));
+}
+
+async function openView(id: string) {
   const draft = await readSavedDraft(id);
   if (!draft) return null;
   const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -257,12 +299,14 @@ export async function reopenDraft(id: string) {
   return { ...viewOf(draft), revisionPath };
 }
 
+type DraftChange = { body: string } | { undo: string };
+
 /** A person's edit to the journaled file they opened. The saved revision also guards Undo. */
-export async function reviseDraft(
-  id: string,
-  revision: string,
-  change: { body: string } | { undo: string }
-) {
+export function reviseDraft(id: string, revision: string, change: DraftChange) {
+  return withDraft(id, () => applyRevision(id, revision, change));
+}
+
+async function applyRevision(id: string, revision: string, change: DraftChange) {
   const draft = await readSavedDraft(id);
   if (!draft) return { error: 'This draft is no longer available.', status: 404 };
   const conflict = {
@@ -283,7 +327,7 @@ export async function reviseDraft(
     const result = applyFile({ set: id, chat: '', kind: 'edit', path, text, expect: revision });
     if (!result.ok) return { error: result.message, status: result.why === 'failed' ? 500 : 409 };
   }
-  const saved = await reopenDraft(id);
+  const saved = await openView(id);
   return saved
     ? { draft: saved }
     : { error: 'The draft is no longer at its saved location.', status: 404 };

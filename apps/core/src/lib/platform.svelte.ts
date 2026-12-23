@@ -1,13 +1,16 @@
 // What works on this computer, read once from /api/platform when the app loads (the root
 // layout's load). Every control that depends on the system asks here by feature id: when the
 // feature is off, the control stays in view, disabled, with the reason beside it.
+import { setVoicePlatform } from './voice/inputs.ts';
 import type { Capabilities, FeatureId, Os } from '@uuli/platform';
 import { asMac, reasonOff, shortcutFor, wordsFor, type Shortcut, type Words } from './platform.ts';
 
 type Desktop = Capabilities & {
   macDesktop: boolean;
-  linuxDesktop: boolean;
   voiceControl: boolean;
+  interactiveSignIn: boolean;
+  sample?: boolean;
+  linuxDesktop: boolean;
   audioOutput?: boolean;
 };
 let table = $state<Desktop | null>(null);
@@ -18,6 +21,7 @@ async function read(fetcher: typeof fetch): Promise<void> {
     const r = await fetcher('/api/platform');
     if (!r.ok) throw new Error(`/api/platform: ${r.status}`);
     const got = (await r.json()) as Desktop;
+    setVoicePlatform(got.os);
     // Development only: `?machine=Mac` shows the Mac's view on any system, for screenshots.
     const mac = import.meta.env.DEV && new URL(location.href).searchParams.get('machine') === 'Mac';
     table = mac ? { ...got, ...asMac(got) } : got;
@@ -35,8 +39,11 @@ export const platform = {
   get linuxDesktop() {
     return table?.linuxDesktop === true;
   },
-  get providerSignIn() {
-    return this.os === 'darwin' || this.linuxDesktop;
+  get sample() {
+    return table?.sample === true;
+  },
+  get interactiveSignIn() {
+    return table?.interactiveSignIn === true;
   },
   get voiceControl() {
     return table?.voiceControl === true;

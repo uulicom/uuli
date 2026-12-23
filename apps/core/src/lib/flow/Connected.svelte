@@ -79,8 +79,8 @@
     if (sorts)
       all.push({
         key: 'sort',
-        title: `${ai} sorts new messages`,
-        on: `As messages arrive, ${ai} reads the new lines to keep your list current.`,
+        title: `${ai} sorts new ${platform.os === 'win32' ? 'chat alerts' : 'messages'}`,
+        on: `As ${platform.os === 'win32' ? 'alerts' : 'messages'} arrive, ${ai} reads the new lines to keep your list current.`,
         off: 'Tasks only shows what you add. Asks and promises in your messages go unnoticed.'
       });
     return picks.text ? all : all.slice(0, 1);

@@ -124,7 +124,10 @@ export async function catalog(chat?: string) {
           const profile = await details(p.agent, p.label);
           // Mirror the gate for this specific login, including any narrower profile limit.
           const limit = await textLimit(access, p.agent);
-          if (limit) profile.textLimit = limit;
+          if (limit) {
+            profile.textLimit = limit;
+            profile.limited = true;
+          }
           if (profile.signInId) clearPlan(p.agent);
           else if (chat) {
             profile.usage = planUsage(p.agent);

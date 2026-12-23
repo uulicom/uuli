@@ -30,15 +30,22 @@
   let instruction = $state('');
   let result = $state('');
   let mode = $state<'draft' | 'explain' | 'ask' | null>(null);
-  let busy = $state(false);
   let note = $state('');
   /** Whether the note is good news (it gets a tick) or something that did not work. */
   let noteGood = $state(true);
   /** Which button is working, so that one shows it. */
-  let doing = $state<'draft' | 'explain' | 'ask' | 'insert' | null>(null);
+  let doing = $state<'draft' | 'explain' | 'ask' | 'insert' | 'remember' | null>(null);
+  const busy = $derived(doing !== null);
   let showContext = $state(false);
+  let selection = new AbortController();
 
   function readHash() {
+    // The shell can reuse the open panel. An answer for the old selection
+    // must never appear in the next app, even after a late response.
+    selection.abort();
+    selection = new AbortController();
+    doing = null;
+    showContext = false;
     const raw = new URLSearchParams(location.hash.slice(1)).get('c');
     try {
       ctx = raw
@@ -63,6 +70,7 @@
     };
     window.addEventListener('keydown', esc);
     return () => {
+      selection.abort();
       window.removeEventListener('hashchange', readHash);
       window.removeEventListener('keydown', esc);
     };
@@ -74,12 +82,15 @@
   const canDraft = $derived(!!ctx.selection);
 
   async function go(m: 'draft' | 'explain' | 'ask') {
+    if (busy || (m === 'ask' && !instruction.trim())) return;
+    showContext = false;
     mode = m;
-    busy = true;
+    const { signal } = selection;
     doing = m;
     note = '';
     result = '';
     const r = await fetch('/api/overlay', {
+      signal,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -87,20 +98,20 @@
         context: ctx,
         instruction: instruction.trim() || undefined
       })
-    });
-    const j = (await r.json().catch(() => ({}))) as {
+    }).catch(() => null);
+    const j = (await r?.json().catch(() => null)) as {
       text?: string;
       error?: string;
       note?: string;
-    };
-    busy = false;
+    } | null;
+    if (signal.aborted) return;
     doing = null;
     // A refusal shows its error, never an empty draft.
-    if (!r.ok || j.error) {
-      note = j.error ?? DID_NOT_WORK;
+    if (!r?.ok || j?.error || !j?.text) {
+      note = j?.error ?? DID_NOT_WORK;
       noteGood = false;
     } else {
-      result = j.text ?? '';
+      result = j.text;
       // What a rule of theirs left out of the draft, or a line to check before sending it.
       if (j.note) {
         note = j.note;
@@ -110,20 +121,25 @@
   }
 
   async function insert() {
-    if (!ctx.bundle || !result) return;
-    busy = true;
+    if (busy || !ctx.bundle || !result) return;
+    const { signal } = selection;
     doing = 'insert';
     const answer =
       platform.os === 'win32'
         ? await pasteThroughShell(result)
         : await pasteThroughCore({ bundle: ctx.bundle, text: result });
-    busy = false;
+    if (signal.aborted) return;
     doing = null;
     ({ ok: noteGood, note } = pasteNote(answer, platform.os, ctx.app ?? 'the app'));
   }
 
   async function remember() {
+    if (busy) return;
+    const { signal } = selection;
+    doing = 'remember';
     const r = await rememberFromPanel({ instruction, subject, app: ctx.app });
+    if (signal.aborted) return;
+    doing = null;
     if (!r) return;
     noteGood = r.ok;
     if (!r.ok) {
@@ -134,9 +150,17 @@
   }
 
   async function copy() {
-    await navigator.clipboard.writeText(result).catch(() => {});
-    noteGood = true;
-    note = 'Copied.';
+    const { signal } = selection;
+    try {
+      await navigator.clipboard.writeText(result);
+      if (signal.aborted) return;
+      noteGood = true;
+      note = 'Copied.';
+    } catch {
+      if (signal.aborted) return;
+      noteGood = false;
+      note = 'Couldn’t copy. Select the draft to copy it manually.';
+    }
   }
 </script>
 
@@ -145,11 +169,13 @@
   to do with it, and the draft to read before it goes in. Once there is a draft, "Put it in" is
   the one filled button.
 -->
-<main class="flex h-full flex-col gap-3 px-4 pt-9 pb-4">
+<main class="flex h-full flex-col gap-3 overflow-y-auto px-4 pt-9 pb-4">
   <header class="settle-in flex items-center gap-3">
     <Logo width={48} label="" />
     <div class="min-w-0 flex-1">
-      <h1 class="text-heading font-bold">Uuli{ctx.app ? ` in ${ctx.app}` : ''}</h1>
+      <h1 class="text-heading truncate font-bold" title={ctx.app}>
+        Uuli{ctx.app ? ` in ${ctx.app}` : ''}
+      </h1>
       <p class="text-content-muted text-caption truncate">
         {ctx.window || 'Ask about what you were looking at'}
       </p>
@@ -172,7 +198,11 @@
       title={showContext ? 'Show less' : 'Show all of it'}
     >
       <span class="text-content-muted text-caption block font-medium">You selected</span>
-      <span class="text-body {showContext ? 'whitespace-pre-wrap' : 'line-clamp-3'}">
+      <span
+        class="text-body wrap-anywhere {showContext
+          ? 'block max-h-[24dvh] overflow-y-auto whitespace-pre-wrap'
+          : 'line-clamp-3'}"
+      >
         {subject}
       </span>
     </button>
@@ -200,28 +230,40 @@
     />
   </form>
 
-  <div class="in-turn grid grid-cols-3 gap-1.5" style:--i="3">
-    <Button
-      variant={result && mode === 'draft' ? 'secondary' : 'primary'}
-      disabled={(busy && doing !== 'draft') || !canDraft}
-      busy={doing === 'draft'}
-      class="text-small! px-2!"
-      onclick={() => go('draft')}
-    >
-      {result && mode === 'draft' ? 'Draft again' : 'Draft a reply'}
-    </Button>
-    <Button
-      variant="secondary"
-      disabled={(busy && doing !== 'explain') || !subject}
-      busy={doing === 'explain'}
-      class="text-small! px-2!"
-      onclick={() => go('explain')}
-    >
-      Explain this
-    </Button>
+  <div class="in-turn grid gap-1.5 {canDraft ? 'grid-cols-3' : 'grid-cols-2'}" style:--i="3">
+    {#if canDraft}
+      <Button
+        variant={result && mode === 'draft' ? 'secondary' : 'primary'}
+        disabled={(busy && doing !== 'draft') || !canDraft}
+        busy={doing === 'draft'}
+        class="text-small! px-2!"
+        onclick={() => go('draft')}
+      >
+        {result && mode === 'draft' ? 'Draft again' : 'Draft a reply'}
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={(busy && doing !== 'explain') || !subject}
+        busy={doing === 'explain'}
+        class="text-small! px-2!"
+        onclick={() => go('explain')}
+      >
+        Explain this
+      </Button>
+    {:else}
+      <Button
+        disabled={busy || !instruction.trim()}
+        busy={doing === 'ask'}
+        class="text-small! px-2!"
+        onclick={() => go('ask')}
+      >
+        Ask Uuli
+      </Button>
+    {/if}
     <Button
       variant="secondary"
       disabled={busy || (!subject && !instruction.trim())}
+      busy={doing === 'remember'}
       class="text-small! px-2!"
       onclick={remember}
     >
@@ -229,7 +271,7 @@
     </Button>
   </div>
 
-  {#if busy && mode && doing !== 'insert'}
+  {#if busy && mode && doing !== 'insert' && doing !== 'remember'}
     <p class="text-content-secondary text-small settle-in flex items-center gap-2" role="status">
       <span class="flex gap-0.5" aria-hidden="true">
         {#each [0, 1, 2] as d (d)}
@@ -248,7 +290,7 @@
   {/if}
 
   {#if result}
-    <div class="speak-in flex min-h-0 flex-1 flex-col gap-2">
+    <div class="speak-in flex min-h-28 flex-1 flex-col gap-2">
       {#if mode === 'draft'}
         <textarea
           bind:value={result}
@@ -256,14 +298,14 @@
           class="field text-body arrive min-h-0 flex-1 resize-none px-3 py-2"></textarea>
         <div class="flex gap-1.5">
           <Button
-            class="text-small! flex-1"
+            class="text-small! min-w-0 flex-1"
             disabled={(busy && doing !== 'insert') || !ctx.bundle || !platform.can('panel-paste')}
             busy={doing === 'insert'}
             title={platform.why('panel-paste') ??
               'Pastes the draft into the text box. Uuli never sends it.'}
             onclick={insert}
           >
-            Put it in {ctx.app ?? 'the app'}
+            <span class="truncate">Put it in {ctx.app ?? 'the app'}</span>
           </Button>
           <Button variant="secondary" class="text-small!" onclick={copy}>
             <Icon name="copy" size={14} /> Copy
@@ -272,7 +314,7 @@
         <Unavailable feature="panel-paste" />
       {:else}
         <p
-          class="copyable card text-reading min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5 whitespace-pre-wrap"
+          class="copyable card text-reading min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5 whitespace-pre-wrap wrap-anywhere"
         >
           {result}
         </p>

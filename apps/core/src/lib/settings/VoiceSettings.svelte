@@ -195,7 +195,12 @@
       />
       ElevenLabs, with your own key
     </label>
-    {#if hasKey}
+    {#if platform.sample}
+      <p class="text-content-muted text-small">
+        The garden sample uses Uuli’s local voice. Open regular Uuli to connect an ElevenLabs
+        account.
+      </p>
+    {:else if hasKey}
       <p class="text-content-muted text-small">
         Your key is in your {w.keychain}. Only the words Uuli speaks go to ElevenLabs, on your
         account.

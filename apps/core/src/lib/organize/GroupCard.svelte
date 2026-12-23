@@ -118,7 +118,11 @@
           ? 'rotate-90'
           : 'rtl:rotate-180'}"
       />
-      {listOpen ? 'Hide the list' : `See all ${filesWord(group.count)}`}
+      {listOpen
+        ? 'Hide the list'
+        : group.count === 1
+          ? 'Show file details'
+          : `See all ${filesWord(group.count)}`}
     </button>
     {#if listOpen}<Unavailable feature="show-in-folder" named />{/if}
 
@@ -218,7 +222,11 @@
       </p>
       <div class="mt-3 flex flex-wrap gap-2">
         <Button busy={step.at === 'working'} onclick={() => go(action)}>
-          {action.kind === 'trash' ? `Move to ${w.trash}` : 'Move them'}
+          {action.kind === 'trash'
+            ? `Move to ${w.trash}`
+            : picked.length === 1
+              ? 'Move file'
+              : 'Move files'}
         </Button>
         <Button
           variant="quiet"

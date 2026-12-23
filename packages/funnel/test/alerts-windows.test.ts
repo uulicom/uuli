@@ -344,9 +344,9 @@ test('the messages scanner reads no alert unless the messages switch is on', asy
   );
 });
 
-test('on Windows the messages scanner says it reads chat app alerts on this PC, nothing more', () => {
+test('on Windows the messages scanner says it reads chat app alerts on this computer, nothing more', () => {
   assert.equal(
     messagesScanner.reads,
-    'Alerts from chat apps such as Slack, Teams and Discord: who you talk with, when, and what about. Understood on this PC.'
+    'Alerts from chat apps such as Slack, Teams and Discord: who you talk with, when, and what about. Understood on this computer.'
   );
 });

@@ -4,6 +4,7 @@
 // as auto-ontology's subjects pass works: the AI picks among the candidates and the places given
 // and never invents one, and anything it names that is not on the list is dropped here. Without
 // an AI, or when it fails, Uuli's own rules suggest them from the confirmed candidates.
+import { here } from '../words.ts';
 import { BUCKETS, type AgentChoice, type BucketSlug } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { nameTopics } from '../topic-names.ts';
@@ -23,7 +24,7 @@ import {
   type Suggestion
 } from './store.ts';
 
-export const BUCKETS_SYSTEM = `You are Uuli. On the user's computer, Uuli found candidates for the parts of their life, each from facts the Mac records: who owns their code where it is hosted, the folders it sits in, their Slack workspaces, their browser profiles and the accounts those are signed in to, the accounts their calendars are in, the labels on their own addresses, and the family they described. Choose their buckets: the parts of their life a person would name themselves, such as home and family, each company they work for or with, their own brand or business, a community they belong to.
+export const BUCKETS_SYSTEM = `You are Uuli. On the user's ${here.computer}, Uuli found candidates for the parts of their life, each from facts the ${here.computer} records: who owns their code where it is hosted, the folders it sits in, their Slack workspaces, their browser profiles and the accounts those are signed in to, the accounts their calendars are in, the labels on their own addresses, and the family they described. Choose their buckets: the parts of their life a person would name themselves, such as home and family, each company they work for or with, their own brand or business, a community they belong to.
 
 Rules:
 1. Use only the candidate ids given. Each candidate goes in at most one bucket. A bucket may join several candidates that are one thing (a company, its products and its Slack), and a candidate marked "within" another usually belongs with it.

@@ -59,6 +59,7 @@ import { POST } from '../src/routes/api/organize/apply/+server.ts';
 const DAY = 86_400_000;
 // Linux records the fixture's real birth time and cannot backdate it.
 // Advance the simulated planning day and date the files relative to it.
+const trashName = process.platform === 'win32' ? 'Recycle Bin' : 'Trash';
 const NOW = Date.now() + (process.platform === 'linux' ? 430 * DAY : 0);
 
 let home: string;
@@ -760,7 +761,7 @@ describe('apply and undo', () => {
       trash.landed.map((m) => [m.from, m.to])
     );
     const listed = readJournal(journal).find((b) => b.id === r.batchId);
-    assert.deepEqual([listed?.where, listed?.count], ['Trash', paths.length]);
+    assert.deepEqual([listed?.where, listed?.count], [trashName, paths.length]);
 
     const u = await undoBatch(r.batchId!, journal);
     assert.deepEqual(u, { ok: true, restored: paths.length, refused: [] });
@@ -799,7 +800,7 @@ describe('apply and undo', () => {
       const listed = readJournal(journal).find((b) => b.id === id);
       assert.deepEqual(
         [listed?.where, listed?.count, listed?.undone],
-        ['Trash', paths.length, false],
+        [trashName, paths.length, false],
         'History lists every file that went'
       );
       // Finder named each file's place in the Trash, but the crash came before it was written
@@ -1011,10 +1012,7 @@ describe('apply and undo', () => {
             : /\/\.Trash\//
       );
       assert.ok(existsSync(moved.to), 'it sits in the Trash');
-      assert.equal(
-        readJournal(journal)[0].where,
-        process.platform === 'win32' ? 'Recycle Bin' : 'Trash'
-      );
+      assert.equal(readJournal(journal)[0].where, trashName);
 
       const u = await undoBatch(r.batchId!, journal);
       assert.deepEqual(u, { ok: true, restored: 1, refused: [] });
@@ -1030,7 +1028,11 @@ describe('names on screen', () => {
     try {
       const docs = join(odd, 'Documents');
       const box = join(docs, 'in‮box');
-      const names = ['invoice‮fdp.exe', 'notes\nrm.txt', '\u{1F468}‍\u{1F469}‍\u{1F467} trip.jpg'];
+      const names = [
+        'invoice‮fdp.exe',
+        process.platform === 'win32' ? 'notes\u2028rm.txt' : 'notes\nrm.txt',
+        '\u{1F468}‍\u{1F469}‍\u{1F467} trip.jpg'
+      ];
       mkdirSync(docs);
       const files: PlanFile[] = names.map((name, i) => {
         const path = join(docs, name);
@@ -1104,6 +1106,8 @@ describe('names on screen', () => {
   });
 
   it('a line separator in a name shows a mark', () => {
+    // NTFS through Win32 refuses a literal newline, so also test the unsaved name.
+    assert.equal(visibleName('notes\nrm.txt'), `notes${HIDDEN_MARK}rm.txt`);
     assert.equal(visibleName('report\u2028final.pdf'), `report${HIDDEN_MARK}final.pdf`);
   });
 

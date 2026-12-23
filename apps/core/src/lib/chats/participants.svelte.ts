@@ -4,6 +4,9 @@ import { toast } from '#lib/ui/toast.svelte.ts';
 import { chats, loadChats } from './store.svelte.ts';
 import { pendingQuestion, refresh } from './thread.ts';
 import { inactiveStarter, type TeamLibrary } from './team.ts';
+import type { Trail } from './progress.ts';
+
+type Guest = NonNullable<Trail['guest']>;
 
 // Identity belongs to the open conversation, independent of the composer and its menus.
 export class Participants {
@@ -84,12 +87,44 @@ export class Participants {
     if (matches?.length === 1 && matches[0].id !== this.hostId)
       return { to: matches[0], brief: proposal.brief };
   }
+  async askAgain(guests: Guest[]) {
+    const first = guests[0];
+    if (!first || this.busy || chats.thinking[this.chat]) return;
+    const after = this.last?.id;
+    if (!this.library) await this.load();
+    if (
+      chats.open !== this.chat ||
+      after !== this.last?.id ||
+      !this.library ||
+      guests.some(
+        (g) =>
+          !g.direct ||
+          g.brief !== first.brief ||
+          g.folder !== this.folder ||
+          g.revision !== this.library?.teamRevision ||
+          !this.library?.agents.some((a) => a.id === g.id)
+      )
+    ) {
+      toast('The chat or team changed. Review the recipients before asking again.');
+      return;
+    }
+    // Retry only the original question. Newer messages are outside its sharing choice.
+    await this.request(
+      'mention',
+      first.id,
+      first.brief,
+      undefined,
+      guests.map((g) => g.id),
+      false
+    );
+  }
   async request(
     action: 'mention' | 'invite' | 'message' | 'revoke' | 'decline',
     to: string,
     brief?: string,
     always?: boolean,
-    recipients?: string[]
+    recipients?: string[],
+    recent = this.recent
   ) {
     if (this.busy || chats.thinking[this.chat]) return false;
     this.busy = recipients?.join('|') || to || action;
@@ -114,7 +149,7 @@ export class Participants {
             revision: this.library?.teamRevision,
             brief,
             always,
-            recent: direct ? this.recent : undefined
+            recent: direct ? recent : undefined
           })
         });
         if (!res.ok || !res.body) throw new Refused(path, res.status);
@@ -153,7 +188,7 @@ export class Participants {
           : status === 409
             ? 'The chat or team changed. Review the participants before sending again.'
             : status === 403
-              ? 'Check the chat privacy settings and AI access.'
+              ? 'Guests need a non-private chat and an AI profile with full text access.'
               : 'Couldn’t reach this agent. Check the connection and try again.';
       if (status === 409) {
         clear?.();

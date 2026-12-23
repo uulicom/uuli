@@ -2,13 +2,13 @@
   import { onDestroy, untrack } from 'svelte';
   import type { AgentDefinition } from '@uuli/contract';
   import { Refused, send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
-  import { platform } from '#lib/platform.svelte.ts';
   import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
   import { AI_NAME } from './progress.ts';
   import { defaultPersonality, personalityLimit } from './agent-personality.ts';
@@ -38,10 +38,10 @@
   const modes = $derived([
     { value: 'plan', label: 'Plan' },
     { value: 'ask', label: 'Ask me' },
-    ...(platform.os !== 'linux'
+    ...(platform.can('live-commands')
       ? [{ value: 'auto', label: 'Auto' }]
       : initial?.target.mode === 'auto'
-        ? [{ value: 'auto', label: 'Ask me on Linux', disabled: true }]
+        ? [{ value: 'auto', label: 'Auto (saved)', disabled: true }]
         : [])
   ]);
   const styles = [
@@ -549,8 +549,9 @@
           </p>
         {:else if mode === 'auto'}
           <p class="text-small text-content-secondary">
-            {#if platform.os === 'linux'}This agent has a saved Auto preference. Linux workflows use
-              Ask me instead.{:else}Auto starts at Ask me until you select Auto for a stage.{/if}
+            {platform.can('live-commands')
+              ? 'Auto starts at Ask me until you select Auto for a stage.'
+              : 'This agent uses Ask me on this computer.'}
           </p>
         {/if}
       </div>

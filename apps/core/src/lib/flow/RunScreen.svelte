@@ -226,7 +226,7 @@
               ? 'text-content-primary'
               : ''}"
           >
-            {look.words(p)}
+            {look.words(p, w)}
           </span>
         </li>
       {/each}

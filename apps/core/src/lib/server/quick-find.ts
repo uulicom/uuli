@@ -3,13 +3,13 @@
 // on this Mac. It finds with the one search a chat's search_memory and recall use too
 // (`kept-search.ts`): words as prefixes, and from four letters meaning, over passages, nodes and the
 // list. Nothing leaves the Mac. Show in Finder opens only files known to memory inside the selected home.
+import { here } from './words.ts';
 import { existsSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import type { MemoryNode } from '@uuli/contract';
 
 import { memory, type Memory } from '@uuli/memory';
 import { embedOne } from '@uuli/models';
-import { here } from './words.ts';
 import { isUnavailable, showInFolder } from '@uuli/platform';
 import { presentable } from '#lib/memory/known.ts';
 import {
@@ -334,5 +334,5 @@ export async function showFoundFile(
     return { ok: false, said: 'That file is no longer where Uuli saw it.' };
   const shown = await showInFolder(path);
   if (isUnavailable(shown)) return { ok: false, said: shown.reason };
-  return shown ? { ok: true } : { ok: false, said: `Could not open ${here.fileManager}.` };
+  return shown ? { ok: true } : { ok: false, said: `${here.fileManager} did not open.` };
 }

@@ -18,7 +18,7 @@
   {#await access}
     <span role="status">Checking access…</span>
   {:then data}
-    {#if platform.os !== 'linux'}
+    {#if platform.can('live-commands')}
       <div class="flex items-center gap-2">
         <Icon name="terminal" size={15} />Developer Mode
         <strong class="ms-auto">
@@ -38,9 +38,9 @@
         </span>{/if}
     {/if}
     <div
-      class="flex items-center gap-2 {platform.os === 'linux'
-        ? ''
-        : 'border-t border-border-subtle pt-2'}"
+      class="flex items-center gap-2 {platform.can('live-commands')
+        ? 'border-t border-border-subtle pt-2'
+        : ''}"
     >
       <Icon name="key" size={15} />Folder connections<strong class="ms-auto">
         {data.entries.length}

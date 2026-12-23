@@ -205,7 +205,7 @@
     role="group"
     aria-label="Task details"
   >
-    {#each sections as name}
+    {#each sections.filter((name) => name !== 'Messages' || platform.can('send-message') || data?.messages) as name}
       {@const count =
         name === 'Notes'
           ? data?.notes.length
@@ -386,7 +386,12 @@
           </div>
         {:else}{#if archived && data}<p>No files attached.</p>{/if}{/each}
       {:else}
-        <TaskMessages id={k.id} {archived} {draft} {reveal} />
+        <TaskMessages
+          id={k.id}
+          archived={archived || !platform.can('send-message')}
+          {draft}
+          {reveal}
+        />
       {/if}
     </div>
   {/key}

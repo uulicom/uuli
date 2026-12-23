@@ -46,7 +46,7 @@
     {#if connection.waiting}
       <SignInProgress {connection} />
     {:else}
-      {#if notice.issue === 'sign-in' && platform.providerSignIn}
+      {#if notice.issue === 'sign-in' && platform.interactiveSignIn}
         <Button size="sm" {busy} onclick={() => notice && reconnect(notice.id)}>
           Sign in to {name}
         </Button>

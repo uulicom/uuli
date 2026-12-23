@@ -64,7 +64,7 @@
       <span class="text-small text-content-secondary" role="status">{message}</span>
     {/if}
     {#if pending}
-      {#if platform.providerSignIn}
+      {#if platform.interactiveSignIn}
         <Button {busy} onclick={reconnect}>Sign in to {AI_NAME[cli]}</Button>
       {:else}
         <a class="text-content-link underline underline-offset-2" href="/settings#primary">

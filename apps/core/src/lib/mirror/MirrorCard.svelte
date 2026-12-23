@@ -32,6 +32,7 @@
   let toldSince = $state(0);
   let looking = $state(false);
   let loaded = $state(false);
+  let hasAI = $state(false);
   let error = $state('');
   /** The open insight, by its id. */
   let open = $state<string | null>(null);

@@ -5,7 +5,7 @@
 // A release build on Windows is a windowed app, so it opens no console window of its own.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod appearance;
 #[cfg(target_os = "macos")]
 mod artifact;
@@ -65,6 +65,18 @@ const BACKGROUND: Color = Color(0x12, 0x16, 0x1f, 0xff);
 fn desktop_dev(app: &AppHandle) -> bool {
     cfg!(all(target_os = "macos", debug_assertions))
         && app.config().identifier == "ai.uuli.desktop.dev"
+}
+
+// The garden sample has its own port and data. Leave the tray, selection
+// shortcut and background work to the user's normal copy of Uuli.
+fn windows_sample() -> bool {
+    cfg!(windows)
+        && ["UULI_WINDOWS_SAMPLE", "UULI_NO_WATCH", "UULI_SANDBOX"]
+            .iter()
+            .all(|name| std::env::var(*name).as_deref() == Ok("1"))
+        && ["UULI_HOME", "UULI_SCAN_HOME"]
+            .iter()
+            .all(|name| std::env::var_os(*name).is_some_and(|v| !v.is_empty()))
 }
 
 #[cfg(target_os = "macos")]
@@ -159,7 +171,7 @@ fn main() {
             }
             let quitting = handle.clone();
             server::on_quit_signal(move || quitting.exit(0));
-            if desktop_dev(&handle) {
+            if desktop_dev(&handle) || windows_sample() {
                 thread::spawn(move || start(&handle));
                 return Ok(());
             }
@@ -174,15 +186,19 @@ fn main() {
             // Registered here, not by the plugin's builder: there a shortcut another program
             // holds fails the plugin, and with it the whole app.
             if overlay::supports_shortcut() {
-            if let Err(e) = handle.global_shortcut().on_shortcut(overlay::SHORTCUT, |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    ask(app);
+                if let Err(e) =
+                    handle
+                        .global_shortcut()
+                        .on_shortcut(overlay::SHORTCUT, |app, _, event| {
+                            if event.state() == ShortcutState::Pressed {
+                                ask(app);
+                            }
+                        })
+                {
+                    say(&format!(
+                        "the panel shortcut could not be registered ({e}); the Uuli menu still works"
+                    ));
                 }
-            }) {
-                say(&format!(
-                    "the panel shortcut could not be registered ({e}); the menu bar item still works"
-                ));
-            }
             }
             thread::spawn(move || start(&handle));
             Ok(())
@@ -201,7 +217,10 @@ fn main() {
                 if window.label() == MAIN {
                     api.prevent_close();
                     // GNOME may not offer a tray to reopen a hidden app.
-                    if desktop_dev(window.app_handle()) || cfg!(target_os = "linux") {
+                    if desktop_dev(window.app_handle())
+                        || windows_sample()
+                        || cfg!(target_os = "linux")
+                    {
                         window.app_handle().exit(0);
                     } else {
                         let _ = window.hide();
@@ -231,6 +250,7 @@ fn main() {
         awake::awake_update,
         awake::awake_stop,
         overlay::win32::paste_draft,
+        appearance::set_appearance,
         startup::launch_update,
         startup::startup_export
     ]);
@@ -284,7 +304,7 @@ fn main() {
         // The last window closed. The menu bar item keeps the app alive.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } if !desktop_dev(app) => api.prevent_exit(),
+        } if !desktop_dev(app) && !windows_sample() => api.prevent_exit(),
         // Keep AppKit responsive until the core has stopped and the vault is closed.
         // Tauri restarts cannot be deferred. They use the final Exit fallback below.
         #[cfg(target_os = "macos")]
@@ -379,9 +399,15 @@ fn start(app: &AppHandle) {
     let node = node_binary();
     // Keep our Node private to Uuli even when another Node is installed in /usr/bin.
     #[cfg(target_os = "linux")]
-    let node = resources(app)
-        .map(|dir| dir.join("node"))
-        .filter(|path| path.is_file());
+    let node = if dev {
+        // A debug launcher must use the Node staged beside that exact executable.
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("node")))
+    } else {
+        resources(app).map(|dir| dir.join("node"))
+    }
+    .filter(|path| path.is_file());
     let Some(node) = node else {
         return startup_error(
             app,
@@ -494,7 +520,7 @@ fn start(app: &AppHandle) {
         open_main(app, &url);
         #[cfg(target_os = "macos")]
         pill::open(app, &url, dev.then_some(server.home.as_path()));
-        if !dev {
+        if !dev && !windows_sample() {
             menu::start(app.clone(), port);
         }
     };
@@ -601,7 +627,13 @@ fn open_main(app: &AppHandle, url: &Url) {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
         // Let the chat receive dropped files through WebKit, just like the file picker.
         .disable_drag_drop_handler()
-        .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" });
+        .title(if desktop_dev(app) {
+            "Uuli Dev"
+        } else if windows_sample() {
+            "Uuli | Garden club sample"
+        } else {
+            "Uuli"
+        });
     #[cfg(target_os = "linux")]
     let builder = {
         let (width, height) = renderer::initial_size(app);
@@ -644,9 +676,9 @@ fn open_main(app: &AppHandle, url: &Url) {
             if desktop_dev(app) {
                 let _ = window.set_badge_label(Some("DEV".into()));
             }
+            install_window_controls(&window);
             #[cfg(target_os = "linux")]
             renderer::watch(&window, url);
-            install_window_controls(&window);
             #[cfg(target_os = "macos")]
             window_frame::show(&window, false);
             // The core can answer before the UI draws. Keep the progress
@@ -764,13 +796,16 @@ fn ask(app: &AppHandle) {
 /// The menu bar item. Its menu (`menu.rs`) starts with no brief lines; the
 /// menu thread adds them once the core answers.
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    // "Open Uuli when I log in" is on by default, once (docs/decisions/2026-12-10_switches-that-send-nothing-start-on.md).
-    let home = env::uuli_home();
-    let set = server::private_dir(&home)
-        .map_err(|e| e.to_string())
-        .and_then(|()| menu::login::on_by_default(&home.join("login-item-set")));
-    if let Err(why) = set {
-        say(&format!("the login item was not turned on: {why}"));
+    #[cfg(target_os = "macos")]
+    {
+        // "Open Uuli when I log in" is on by default, once (docs/decisions/2026-12-10_switches-that-send-nothing-start-on.md).
+        let home = env::uuli_home();
+        let set = server::private_dir(&home)
+            .map_err(|e| e.to_string())
+            .and_then(|()| menu::login::on_by_default(&home.join("login-item-set")));
+        if let Err(why) = set {
+            say(&format!("the login item was not turned on: {why}"));
+        }
     }
     let menu = menu::build(app, &[], menu::login::status())?;
     TrayIconBuilder::with_id(menu::TRAY)
@@ -788,6 +823,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(target_os = "macos")]
         menu::PILL => pill::toggle(app),
         menu::OPEN => show(app),
+        #[cfg(target_os = "macos")]
         menu::LOGIN => {
             let app = app.clone();
             thread::spawn(move || menu::toggle_login(&app));

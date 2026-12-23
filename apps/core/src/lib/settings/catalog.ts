@@ -728,7 +728,8 @@ const linuxLabels: Record<string, Partial<Pick<Setting, 'title' | 'about' | 'ali
   }
 };
 const linuxSettings = settings.map((item) => ({ ...item, ...linuxLabels[item.id] }));
-export const settingsFor = (os?: string) => (os === 'linux' ? linuxSettings : settings);
+export const settingsFor = (os?: string) =>
+  os === 'linux' ? linuxSettings : os === 'win32' ? windowsSettings : settings;
 
 export function settingGroup(item: Setting, os?: string) {
   const section = sectionFor(item.section)[1];
@@ -754,6 +755,42 @@ function match(word: string, term: string) {
   return word === term ? 2 : word.startsWith(term) ? 1 : 0;
 }
 
+// Both search paths and the overview use the same labels as the controls.
+const windowsSettings = settings.map((item) => {
+  switch (item.id) {
+    case 'messages':
+      return entry(
+        'sources',
+        'messages',
+        'Read chat app alerts',
+        'Read available notification previews from chat apps.',
+        'messages slack teams discord'
+      );
+    case 'sort':
+      return { ...item, about: 'Let my AI sort what Uuli flags in chat app alerts.' };
+    case 'microphone':
+      return entry(
+        'voice',
+        'microphone',
+        'Test your microphone',
+        'Check the default Windows audio input for chat.',
+        'mic sound volume'
+      );
+    case 'pill':
+      return entry(
+        'voice',
+        'pill',
+        'Ask Uuli from another app',
+        'Open the floating panel with Ctrl+Alt+U.',
+        'keyboard panel shortcut selection'
+      );
+    case 'left':
+      return { ...item, title: 'What left this computer' };
+    default:
+      return item;
+  }
+});
+
 const indexSettings = (os?: string) =>
   settingsFor(os).map((item) => ({
     item,
@@ -761,6 +798,21 @@ const indexSettings = (os?: string) =>
   }));
 const index = indexSettings();
 const linuxIndex = indexSettings('linux');
+const windowsIndex = indexSettings('win32');
+// Controls implemented by the Mac shell or its system services. Keep them out of
+// results on Windows, including the children of the two Mac-only groups.
+const macControls = new Set([
+  'calendar',
+  'mail',
+  'source-music',
+  'install',
+  'events',
+  'permissions',
+  'dictation-models',
+  'vocabulary',
+  'updates',
+  'due'
+]);
 
 export function availableSetting(
   id: string,
@@ -778,6 +830,14 @@ export function availableSetting(
     return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
   if (id === 'debug') return dev;
+  if (os === 'win32' && id === 'microphone') return true;
+  if (
+    os === 'win32' &&
+    (macControls.has(id) ||
+      id.startsWith('permission-') ||
+      settings.some((row) => row.id === id && row.parent === 'pill'))
+  )
+    return false;
   if (id === 'vault') return !dev && os === 'darwin';
   if (id === 'window-titles') return os === 'win32' || os === 'linux';
   if (id === 'attachments') return os === 'darwin';
@@ -794,7 +854,11 @@ export function findSettings(
   if (!search.length) return [];
   const title = words(query).join(' ');
   const ranked = [];
-  for (const { item, fields } of os === 'linux' ? linuxIndex : index) {
+  for (const { item, fields } of os === 'win32'
+    ? windowsIndex
+    : os === 'linux'
+      ? linuxIndex
+      : index) {
     if (!availableSetting(item.id, dev, os, macDesktop)) continue;
     let score = 0;
     for (const term of search) {

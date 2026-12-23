@@ -331,6 +331,8 @@
               ? profileLabel(chosen.agent, chosen.dir)
               : chosen.dir || 'Default profile'}
           </span>
+        {:else if platform.os === 'win32'}
+          Choose a profile on this computer. Uuli will help you sign in if needed.
         {:else if chatOnly}
           Choose a profile to check its sign-in for chat in Uuli.
         {:else if platform.linuxDesktop}

@@ -75,8 +75,7 @@ export function memorySecrets(): SecretStore {
 /**
  * The secret, or null when the keychain holds none. With `strict`, a keychain that could not answer
  * (locked, a prompt left unanswered, a read that timed out) throws instead of reading as empty, for
- * a caller that would otherwise put a new secret over one that is there. On Windows a
- * failed read still reads as empty.
+ * a caller that would otherwise put a new secret over one that is there.
  */
 export async function readSecret(
   id: SecretId,
@@ -87,7 +86,7 @@ export async function readSecret(
   const own = secretStore(id);
   if (own) return own.read(id);
   if (os === 'linux') return linux.readSecret(id, opts.strict);
-  if (os === 'win32') return windows.readSecret(id);
+  if (os === 'win32') return windows.readSecret(id, opts.strict);
   const r = await runAction(
     '/usr/bin/security',
     ['find-generic-password', '-s', id.service, '-a', id.account, '-w'],

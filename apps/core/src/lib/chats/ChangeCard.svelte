@@ -66,7 +66,7 @@
     edit: 'Changed',
     write: 'Rewrote',
     create: 'New file',
-    delete: 'Moved to Trash',
+    delete: `Moved to ${platform.words.trash}`,
     move: 'Moved',
     command: 'Ran',
     check: 'Ran the check',

@@ -87,6 +87,10 @@ function installWords(w: Words): string[] {
  * session, which the user starts on the work session card.
  */
 function writesWords(w: Words): string[] {
+  if (w.system === 'Windows')
+    return [
+      'Use Uuli’s file tools to read, edit and create files within the approved folders. For document exports use PDF, HTML, spreadsheets or the formats listed by design_file. Check the file card for approval and Undo. Use repo_history for Git reads. Shell commands, software installation and work sessions are unavailable on Windows.'
+    ];
   const linux = w.system === 'Linux';
   return [
     linux
@@ -114,7 +118,9 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
     live.files &&
       "list a folder, open a file's text, search file names and text, read a repo's history",
     w.system !== 'Linux' && live.calendar && 'read their calendar for any dates',
-    w.system !== 'Linux' && live.messages && 'search their messages',
+    w.system !== 'Linux' &&
+      live.messages &&
+      (w.system === 'Windows' ? 'search saved chat alert previews' : 'search their messages'),
     w.system !== 'Linux' &&
       live.mail &&
       'search their mail (a due date, a receipt or a tip someone sent is often there)',
@@ -131,8 +137,8 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
     ...(live.pages ? PAGE_WORDS : []),
     ...(live.history ? [HISTORY_WORDS] : []),
     ...(live.writes ? writesWords(w) : []),
-    ...(w.system !== 'Linux' && live.installs ? installWords(w) : []),
-    w.system !== 'Linux' && live.writes && !live.installs
+    ...(w.computer === 'Mac' && live.installs ? installWords(w) : []),
+    w.computer === 'Mac' && live.writes && !live.installs
       ? inline
         ? 'Offer liveInstalls in permissions if the user needs a tool installed.'
         : `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
@@ -147,7 +153,7 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
  */
 export function sourcesRule(
   access:
-    | Pick<AccessChoice, 'sources' | 'deep' | 'liveCalendar' | 'liveReads' | 'liveWrites'>
+    | Partial<Pick<AccessChoice, 'sources' | 'deep' | 'liveCalendar' | 'liveReads' | 'liveWrites'>>
     | null
     | undefined,
   w: Words,
@@ -156,6 +162,7 @@ export function sourcesRule(
   /** The lean turn's map of what is stored is sent: it already says what is read and what is off. */
   { mapSent = false, webSearch = false, inline = false } = {}
 ): string {
+  const windows = w.system === 'Windows';
   const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
   const deep = access?.deep;
   const linux = w.system === 'Linux';
@@ -163,38 +170,46 @@ export function sourcesRule(
     access?.liveReads === true,
     access?.liveWrites === true,
     inline,
-    w.system !== 'Linux'
+    !windows && !linux
   );
   const reads = [
     linux
       ? on('apps') && 'app activity when the desktop reports it'
-      : 'the apps they use and for how long',
+      : (!windows || on('apps')) &&
+        (windows
+          ? 'their apps and time noted while Uuli was running'
+          : 'the apps they use and for how long'),
     on('browser') &&
       (deep?.searches ? 'the pages they visit and what they search for' : 'the sites they visit'),
     on('files') &&
       (deep?.documents
         ? 'the text of documents in the folders they picked in Settings'
         : 'the names and dates of files in the folders they picked'),
-    !linux && deep?.messages && `their messages (${w.chats.reads})`,
-    !linux && deep?.mail && 'their mail in Apple Mail',
-    !linux && deep?.calendar && 'their calendar',
+    !linux &&
+      deep?.messages &&
+      (windows ? 'chat app notification previews' : `their messages (${w.chats.reads})`),
+    !windows && !linux && deep?.mail && 'their mail in Apple Mail',
+    !windows && !linux && deep?.calendar && 'their calendar',
     on('git') && 'their code history',
     (!linux || on('agents')) && deep?.aiPrompts && 'what they type to their AI apps'
   ].filter((x): x is string => !!x);
   const off = linux
     ? []
-    : [!deep?.messages && 'their messages', !deep?.calendar && 'their calendar'].filter(
-        (x): x is string => !!x
-      );
+    : [
+        !deep?.messages && (windows ? 'chat app alerts' : 'their messages'),
+        !windows && !deep?.calendar && 'their calendar'
+      ].filter((x): x is string => !!x);
   return [
     mapSent || !reads.length ? '' : `Uuli reads, on this ${w.computer}: ${joinNames(reads)}.`,
     !mapSent && off.length ? `Off in Settings, so not read: ${joinNames(off)}.` : '',
     'What you are given is what it found for this question, not all it has read.',
     linux
       ? 'This Linux preview has no local mail, chat message or calendar reader.'
-      : deep?.messages
-        ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
-        : '',
+      : windows
+        ? 'Windows can supply chat notification previews only when allowed. They can be missing or truncated. Never infer full conversation history, outgoing messages, phone access or calendar events from alerts.'
+        : deep?.messages
+          ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
+          : '',
     cannotSeeRule(w, { on: !linux && deep?.mail === true }),
     access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
       ? inline
@@ -203,7 +218,7 @@ export function sourcesRule(
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.
-    !linux && on('files') && deep?.documents ? SCAN_RULE : '',
+    !windows && !linux && on('files') && deep?.documents ? SCAN_RULE : '',
     webSearch
       ? 'Use search_web when current or unfamiliar public information would help, such as an upcoming game. Link the source in your answer. Use local tools for personal information.'
       : '',
@@ -220,7 +235,7 @@ export function sourcesRule(
               : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
           'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
         ]),
-    ...(writeHelp ? [writeHelp, linux ? '' : startRepoSession] : [])
+    ...(writeHelp ? [writeHelp, ...(!windows && !linux ? [startRepoSession] : [])] : [])
   ]
     .filter(Boolean)
     .join(' ');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
 import { mkdirSync, readFileSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '#lib/server/live/turn.ts';
@@ -9,9 +10,10 @@ const { draft, connectionSummary, directory, effective, importServer, serverName
   await import('#lib/connections.ts');
 const { add, accounts, vault, remove, environment } =
   await import('#lib/server/connections/store.ts');
-const { classify, discover } = await import('#lib/server/connections/catalog.ts');
+const { classify, discover, supportedConfig } = await import('#lib/server/connections/catalog.ts');
 const { resolveConnections, dispatch } = await import('#lib/server/connections/gateway.ts');
 const { run, shutdown } = await import('#lib/server/connections/hub.ts');
+const { connectionLifetime } = await import('#lib/server/connections/lifetime.ts');
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { handleLocalMcp } = await import('#lib/server/live/server.ts');
 const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
@@ -38,6 +40,19 @@ async function rpc(turn: LiveTurn, name: string, args: Record<string, unknown>) 
   return (await res.json()).result;
 }
 const token = 'fictional' + '-account-credential';
+test('Windows allows remote HTTPS connections only, including restored accounts', () => {
+  assert.equal(
+    supportedConfig({ url: 'https://orchard.example/mcp', auth: 'oauth' }, 'win32'),
+    true
+  );
+  assert.equal(
+    supportedConfig({ url: 'http://orchard.example/mcp', auth: 'none' }, 'win32'),
+    false
+  );
+  assert.equal(supportedConfig({ command: 'node', args: [] }, 'win32'), false);
+  assert.equal(supportedConfig({ command: 'node', args: [] }, 'darwin'), true);
+});
+
 test('import selects one original name and isolates its credentials before normalizing the kind', () => {
   const servers = {
     GitHub: { url: 'https://example.invalid/mcp', headers: { Authorization: token } },
@@ -237,7 +252,7 @@ test('isolated accounts and inherited grants reach only authorized provider turn
     other = await environment(b, {});
   assert.equal(home.PATH, await (await import('@uuli/platform')).pathList());
   assert.notEqual(home.HOME, other.HOME);
-  assert.equal(statSync(home.HOME).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') assert.equal(statSync(home.HOME).mode & 0o777, 0o700);
   assert.equal(other.XDG_CACHE_HOME, other.HOME);
   await mem.db.query(
     "insert into chat_folders(id,name,parent_id) values('a','Personal',null),('b','Work',null),('c','Both','a')"
@@ -383,7 +398,7 @@ test('isolated accounts and inherited grants reach only authorized provider turn
     const { startSession, setPreset, stopSession } = await import('#lib/server/live/session.ts');
     const { developerIdentity } = await import('#lib/server/folder-defaults.ts');
     const { idOf } = await import('#lib/server/chat-models.ts');
-    const path = realpathSync(process.env.UULI_SCAN_HOME!) + '/Orchard';
+    const path = join(realpathSync(process.env.UULI_SCAN_HOME!), 'Orchard');
     mkdirSync(path + '/.git', { recursive: true });
     const identity = developerIdentity('a', path, undefined, true);
     const agent = { cli: 'codex' as const };
@@ -398,7 +413,7 @@ test('isolated accounts and inherited grants reach only authorized provider turn
       identity,
       path: ['a']
     });
-    assert.ok(session.ok);
+    assert.ok(session.ok, !session.ok ? session.message : undefined);
     assert.ok(setPreset('one', session.session.id, profile, 'auto'));
     const auto = openTurn({
       chat: 'one',
@@ -566,6 +581,12 @@ test('a failed first test releases the slug and a retry keeps ordinary environme
   const result = CallToolResultSchema.parse({ structuredContent: { text, database } });
   assert.deepEqual(result.content, []);
   t.mock.method(Client.prototype, 'callTool', async () => result);
+  if (process.platform === 'win32') {
+    await assert.rejects(create(), { status: 400 });
+    assert.equal(connect.mock.callCount(), 0);
+    assert.ok(!(await accounts()).some((a) => a.slug === 'harvest'));
+    return;
+  }
   await assert.rejects(create(), { status: 502 });
   assert.ok(!(await accounts()).some((a) => a.slug === 'harvest'));
   const { id } = await (await create()).json();
@@ -657,7 +678,8 @@ async function limitedKeychain() {
       const quote = (field: string) => '"' + field.replace(/[\\"]/g, '\\$&') + '"';
       const line = `add-generic-password -U -s ${quote(service)} -a ${quote(account)} -l ${quote(label)} -w ${quote(value)}\n`;
       if (Buffer.byteLength(line) > 4095) return false;
-      if (rejectSwitch && value.startsWith('parts:')) return false;
+      if (rejectSwitch && (value.startsWith('parts:') || value.startsWith('uuli:v1:')))
+        return false;
       items.set(account, value);
       // Simulate a failure reported after the item was written.
       return --failAt !== 0;
@@ -846,14 +868,20 @@ test('OAuth registers with PKCE, consumes state once and refreshes only the sele
 
 test('a first local installation can take three minutes before initialization', async (t) => {
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
-  const id = await add({
+  const input = {
     label: 'Slow orchard',
     slug: 'slow-orchard',
     kind: 'orchard',
     description: 'Harvest',
     config: { command: 'orchard', args: [] },
     secrets: {}
-  });
+  };
+  if (process.platform === 'win32') {
+    await assert.rejects(add(input));
+    assert.ok(!(await accounts()).some((a) => a.slug === input.slug));
+    return;
+  }
+  const id = await add(input);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(StdioClientTransport.prototype, 'start', async () => {});
   t.mock.method(
@@ -916,6 +944,12 @@ test('Streamable HTTP falls back only for incompatible transports, and local cli
         slug === 'remote'
           ? { url: 'https://orchard.example/mcp', auth: 'none' }
           : { command: 'orchard', args: [] };
+      if ('command' in config && process.platform === 'win32') {
+        await assert.rejects(
+          add({ label: slug, kind: 'orchard', description: 'Harvest', slug, config, secrets: {} })
+        );
+        continue;
+      }
       const id = await add({
         label: slug,
         kind: 'orchard',
@@ -928,10 +962,11 @@ test('Streamable HTTP falls back only for incompatible transports, and local cli
       await run(id);
     }
     assert.equal(fallback, 1);
-    assert.equal(local, 2);
+    assert.equal(local, process.platform === 'win32' ? 0 : 2);
     const count = close.mock.callCount();
-    await shutdown();
-    assert.equal(close.mock.callCount(), count + 3);
+    assert.ok(connectionLifetime.shutdown);
+    await connectionLifetime.shutdown();
+    assert.equal(close.mock.callCount(), count + ids.length);
   } finally {
     await shutdown();
     for (const id of ids) await remove(id);

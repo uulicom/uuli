@@ -1,11 +1,11 @@
 // A chat's two file tools: list a folder and open a file's text, on this Mac, during the turn.
 // Every path passes `check` (scope.ts) first; nothing is kept, and nothing is changed.
+import { here } from '../words.ts';
 import { open, readdir, readFile as readText, stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { dayOf, type AccessChoice } from '@uuli/contract';
 import { AI_FILES, extractText, imageText, readableImage, readableKind } from '@uuli/funnel';
 import { cloudOnly } from '@uuli/platform';
-import { READ_HERE } from '../words.ts';
 import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { savedSlideText } from './changes.ts';
 import { ANY_MAX_BYTES } from './write-scope.ts';
@@ -111,7 +111,7 @@ export async function listFolder(
       file: true
     }
   };
-  return { heading: READ_HERE, lines: [line], notes };
+  return { heading: `Read just now, on this ${here.computer}`, lines: [line], notes };
 }
 
 /** True when the first bytes hold a NUL: a binary file, never sent as text. */
@@ -258,5 +258,5 @@ export async function readFile(
         ]
       : [])
   ];
-  return { heading: READ_HERE, lines: out, notes };
+  return { heading: `Read just now, on this ${here.computer}`, lines: out, notes };
 }

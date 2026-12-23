@@ -1,13 +1,13 @@
 // A chat's file search: names, text, or both, in one folder (the home by default). Spotlight on a
 // real home, `git grep` inside a repo, and a bounded walk in a scratch copy or when Spotlight gives
 // nothing. Every hit passes `check`; at most `HITS_MAX` come back.
+import { here } from '../words.ts';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { gitEnv } from '@uuli/funnel';
 import { cloudOnly, os, run } from '@uuli/platform';
-import { READ_HERE } from '../words.ts';
 import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
 
@@ -233,5 +233,5 @@ export async function searchFiles(
       : []),
     'Open a hit with read_file to read around it.'
   ];
-  return { heading: READ_HERE, lines, notes };
+  return { heading: `Read just now, on this ${here.computer}`, lines, notes };
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onMount, untrack } from 'svelte';
-  import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
+  import { sourceLabel } from '#lib/reveal/sources.ts';
   import { plural } from '#lib/settings/words.ts';
   import { buildScene, type Scene } from './layout.ts';
   import MapDetail from './MapDetail.svelte';
@@ -96,7 +97,7 @@
     const at = scene?.index.get(selected);
     return at === undefined || !scene ? null : scene.nodes[at];
   });
-  const rows = $derived(scene && selected ? rowsFor(scene, selected, detail) : []);
+  const rows = $derived(scene && selected ? rowsFor(scene, selected, detail, platform.words) : []);
   const ring = $derived(
     scene
       ? scene.regions.map((_, i) => i).sort((a, b) => scene!.regions[a].hue - scene!.regions[b].hue)
@@ -574,7 +575,7 @@
     if (n.type === 'entity') return `${n.label}. Seen across sources, in ${where}.`;
     if (n.type === 'observation') return `Uuli concluded: ${n.label}`;
     if (n.type === 'topic') return `${n.label}. A topic you return to, in ${where}.`;
-    return `${n.label}. ${n.source ? SOURCE_LABEL[n.source] : 'Item'}, in ${where}.`;
+    return `${n.label}. ${n.source ? sourceLabel(n.source, platform.words) : 'Item'}, in ${where}.`;
   }
 
   function step(to: { region: number; member: number }) {
@@ -826,7 +827,7 @@
                     : scene.kind[i] === KIND_OBSERVATION
                       ? ', concluded by Uuli'
                       : n.source
-                        ? `, ${SOURCE_LABEL[n.source]}`
+                        ? `, ${sourceLabel(n.source, platform.words)}`
                         : ''}
               </button>
             </li>

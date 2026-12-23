@@ -20,9 +20,9 @@ import {
   type ScanOptions
 } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-import { available, isSandboxed } from '@uuli/platform';
+import { available } from '@uuli/platform';
 import { admit } from '../core/door.ts';
-import { homeOnly, isScratchCopy, NO_HOME, readHome } from '../homes.ts';
+import { homeOnly, limitedToHome, NO_HOME, readHome } from '../homes.ts';
 import { withoutForgotten } from '../item-marks.ts';
 import { PROCESSORS } from '../processors/index.ts';
 import type { Findings } from '../think.ts';
@@ -81,8 +81,10 @@ export async function scanAll(
   }
 ): Promise<ScanResult> {
   const { now } = opts;
-  // A scratch copy reads only its own home. Tests are sandboxed and bring their own scanners.
-  const choice = isScratchCopy() && !isSandboxed() ? homeOnly(asked, readHome()) : asked;
+  // A sandbox can run real scanners too. Only tests that supply their own
+  // readers may use fixtures outside the synthetic home.
+  const fixtures = process.env.NODE_TEST_CONTEXT && opts.scanners;
+  const choice = limitedToHome() && !fixtures ? homeOnly(asked, readHome()) : asked;
   const phases = new Map<SourceKind, Phase>();
   // By the clock: the run's `now` is when it started, and the eval pins it.
   const doneAt = new Map<SourceKind, Date>();

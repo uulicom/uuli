@@ -60,8 +60,9 @@ export async function readVisits(
   const out: Visit[] = [];
   const missed: VisitsMissed[] = [];
   if (!available('watch-pages')) return { visits: out, missed };
-  const chromiumCut = (Math.floor(since.getTime() / 1000) + 11_644_473_600) * 1_000_000;
-  const safariCut = Math.floor(since.getTime() / 1000) - 978_307_200;
+  // Keep the exact resume boundary even though the timeline groups visits by second.
+  const chromiumCut = (since.getTime() + 11_644_473_600_000) * 1000;
+  const safariCut = (since.getTime() - 978_307_200_000) / 1000;
   for (const b of BROWSERS) {
     const files: string[] = [];
     if (b.firefox) {
@@ -178,7 +179,10 @@ export const visitsSource = {
     // cursor serves every browser, so it stops at the earliest `wholeTo`.
     const newest = visits.at(-1)?.at ?? new Date(ctx.now.getTime() - 5_000).toISOString();
     const held = read.missed.flatMap((m) => m.wholeTo ?? []).sort()[0];
-    ctx.cursor(held !== undefined && held < newest ? held : newest);
+    const next = held !== undefined && held < newest ? held : newest;
+    // Neither the write grace period nor a whole-second timestamp may reopen a breather.
+    const floor = from.toISOString();
+    ctx.cursor(next < floor ? floor : next);
   },
   cursorNow: nowOrLater
 } satisfies JumpableSource;

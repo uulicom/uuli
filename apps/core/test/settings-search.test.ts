@@ -138,6 +138,25 @@ test('each public label leads back to its own control on the supported platform'
   assert.ok(!findSettings('read attachments', false, 'win32').length);
 });
 
+test('Windows search and overview point to controls that work here', () => {
+  for (const row of settingsFor('win32').filter((r) => availableSetting(r.id, false, 'win32'))) {
+    assert.doesNotMatch(row.title + row.about, /\bMac\b|Apple Mail|[Dd]ictation/);
+    assert.equal(findSettings(row.title, false, 'win32')[0]?.id, row.id, row.title);
+  }
+  for (const query of [
+    'Full Disk Access',
+    'dictation',
+    'Calendar',
+    'WhatsApp',
+    'vault',
+    'show pill'
+  ]) {
+    assert.deepEqual(findSettings(query, false, 'win32'), [], query);
+  }
+  assert.equal(findSettings('Teams', false, 'win32')[0]?.id, 'messages');
+  assert.equal(findSettings('ctrl alt u', false, 'win32')[0]?.id, 'pill');
+});
+
 test('search matches whole terms or prefixes and highlights the original words', () => {
   assert.ok(!findSettings('AI', false).some((r) => r.id === 'mail'));
   assert.deepEqual(findSettings('open zzz', false), []);

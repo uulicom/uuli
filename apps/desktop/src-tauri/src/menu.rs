@@ -8,7 +8,9 @@ use std::sync::{Mutex, Once};
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+#[cfg(target_os = "macos")]
+use tauri::menu::CheckMenuItem;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Wry};
 
 use crate::server;
@@ -23,6 +25,7 @@ pub const ASK: &str = "ask";
 #[cfg(target_os = "macos")]
 pub const PILL: &str = "pill";
 pub const OPEN: &str = "open";
+#[cfg(target_os = "macos")]
 pub const LOGIN: &str = "login";
 pub const QUIT: &str = "quit";
 
@@ -54,7 +57,7 @@ pub fn parse_lines(body: &str) -> Vec<String> {
 }
 
 /// The whole menu. Each brief line opens Uuli when clicked.
-pub fn build(app: &AppHandle, lines: &[String], login: Login) -> tauri::Result<Menu<Wry>> {
+pub fn build(app: &AppHandle, lines: &[String], _login: Login) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     for (place, line) in lines.iter().enumerate() {
         let id = format!("{LINE}{place}");
@@ -63,7 +66,8 @@ pub fn build(app: &AppHandle, lines: &[String], login: Login) -> tauri::Result<M
     if !lines.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    let item = login.item();
+    #[cfg(target_os = "macos")]
+    let item = _login.item();
     menu.append_items(&[&MenuItem::with_id(
         app,
         ASK,
@@ -87,6 +91,7 @@ pub fn build(app: &AppHandle, lines: &[String], login: Login) -> tauri::Result<M
     menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, OPEN, "Open Uuli", true, None::<&str>)?,
+        #[cfg(target_os = "macos")]
         &CheckMenuItem::with_id(
             app,
             LOGIN,
@@ -117,6 +122,7 @@ pub fn start(app: AppHandle, port: u16) {
 
 /// Turns the login item on or off, then shows its real state. macOS may
 /// refuse; the menu then shows what macOS says, and the log says why.
+#[cfg(target_os = "macos")]
 pub fn toggle_login(app: &AppHandle) {
     let (result, login) = login::toggle();
     if let Err(why) = result {
@@ -322,8 +328,21 @@ mod notice {
     }
 }
 
+// No login switch in the Windows tray. A disabled “in the installed app”
+// would send someone already running the installed app looking for another one.
+#[cfg(not(target_os = "macos"))]
+pub mod login {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Login;
+
+    pub fn status() -> Login {
+        Login
+    }
+}
+
 /// "Open Uuli when I log in", through macOS's own login items
 /// (`SMAppService`), so Uuli writes no LaunchAgent of its own.
+#[cfg(target_os = "macos")]
 pub mod login {
     use std::path::Path;
 
@@ -492,11 +511,6 @@ pub mod login {
         on_by_default_with(&MainApp, marker)
     }
 
-    #[cfg(not(target_os = "macos"))]
-    pub fn on_by_default(_marker: &Path) -> Result<(), String> {
-        Ok(())
-    }
-
     #[cfg(target_os = "macos")]
     pub fn status() -> Login {
         status_of(&MainApp)
@@ -505,19 +519,6 @@ pub mod login {
     #[cfg(target_os = "macos")]
     pub fn toggle() -> (Result<(), String>, Login) {
         toggle_with(&MainApp)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn status() -> Login {
-        Login::Unavailable
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn toggle() -> (Result<(), String>, Login) {
-        (
-            Err("login items are a macOS feature".to_string()),
-            Login::Unavailable,
-        )
     }
 
     #[cfg(test)]

@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
   import Logo from '#lib/brand/Logo.svelte';
+  import BuildLabel from '#lib/shell/BuildLabel.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { sections, sectionFor } from './catalog.ts';
   let { open, back }: { open: boolean; back: string } = $props();
@@ -10,6 +11,7 @@
 
 <aside
   id="sidebar"
+  class:windows={platform.os === 'win32'}
   class:linux={platform.os === 'linux'}
   class="max-sm:bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:start-0 max-sm:z-50'
@@ -36,15 +38,34 @@
       </a>
     {/each}
   </nav>
-  <a
-    href={back}
-    class="text-body text-content-secondary hover:bg-surface-card flex items-center gap-2 rounded-8 p-3"
-  >
-    <Icon name="arrow-right" class="rotate-180" />Back to Uuli
-  </a>
+  <div>
+    <a
+      href={back}
+      class="text-body text-content-secondary hover:bg-surface-card flex items-center gap-2 rounded-8 px-3 py-1.5"
+    >
+      <Icon name="arrow-right" class="rotate-180" />Back to Uuli
+    </a>
+    <BuildLabel />
+  </div>
 </aside>
 
 <style>
+  /* Fit all ten links above Back to Uuli, even with the sample banner. */
+  @media (max-height: 750px) {
+    aside {
+      gap: 0.75rem;
+      padding-block-end: 0.5rem;
+    }
+    .windows {
+      padding-block-start: 1rem;
+    }
+    nav h2 {
+      margin-block-start: 0.75rem;
+    }
+    nav a {
+      padding-block: 0.4375rem;
+    }
+  }
   @media (max-height: 760px) {
     aside.linux {
       padding-block: 1rem 0.5rem;

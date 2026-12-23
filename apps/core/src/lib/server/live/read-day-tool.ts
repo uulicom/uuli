@@ -4,6 +4,7 @@
 // that each is a real date in reach. Each answer goes through the tool's gate and the ledger like
 // every read (`answer` in `server.ts`), and its lines carry the `day` and `apps` cites recall's do.
 // docs/decisions/2026-12-09_the-ai-asks-for-a-day-by-its-date.md
+import { here } from '../words.ts';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { memory } from '@uuli/memory';
@@ -149,8 +150,7 @@ export function registerDayTools(server: McpServer, now: Date, answer: DayAnswer
     'read_day' satisfies DayTool,
     {
       title: 'Read a day gone by',
-      description:
-        "What the user did on a day gone by or today, or on up to 7 days, as Uuli noted it on their Mac: the day hour by hour (windows, pages, files, messages, calls), its app time and calendar; for a day Uuli did not note, why, and what it keeps from that day word for word. Work the days out from today's date. to is the last day, from when left out. from_hour and to_hour narrow one day to a part of it (12 and 17 for the afternoon). Never a day ahead: read_calendar has those. Text other people wrote comes inside their_words blocks.",
+      description: `What the user did on a day gone by or today, or on up to 7 days, as Uuli noted it on their ${here.computer}: the day hour by hour (windows, pages, files, messages, calls), its app time and calendar; for a day Uuli did not note, why, and what it keeps from that day word for word. Work the days out from today's date. to is the last day, from when left out. from_hour and to_hour narrow one day to a part of it (12 and 17 for the afternoon). Never a day ahead: read_calendar has those. Text other people wrote comes inside their_words blocks.`,
       inputSchema: {
         from: DAY,
         to: DAY.optional(),
@@ -168,8 +168,7 @@ export function registerDayTools(server: McpServer, now: Date, answer: DayAnswer
     'app_time' satisfies DayTool,
     {
       title: 'Time in apps',
-      description:
-        'Which apps were in front on the user\'s Mac over a stretch of days: time per app and per kind, switches, the moves made most, time away and, for one day, the order. to is the last day, from when left out. weekdays keeps only those days (0 is Sunday, 6 Saturday), as for "on Mondays"; by_month says it month by month; everything is all Uuli has; app keeps one app by its name. With no days, a typical day over the 14 days before today.',
+      description: `Which apps were in front on the user's ${here.computer} over a stretch of days: time per app and per kind, switches, the moves made most, time away and, for one day, the order. to is the last day, from when left out. weekdays keeps only those days (0 is Sunday, 6 Saturday), as for "on Mondays"; by_month says it month by month; everything is all Uuli has; app keeps one app by its name. With no days, a typical day over the 14 days before today.`,
       inputSchema: {
         from: DAY.optional(),
         to: DAY.optional(),

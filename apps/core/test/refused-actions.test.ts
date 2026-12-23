@@ -14,6 +14,7 @@ import {
   type Line,
   bubbleText,
   lineActions,
+  answeringGuests,
   repeatPrompt,
   putBack,
   refresh,
@@ -827,6 +828,50 @@ test('chat lines offer separate note and task toggles and only prompts run again
     "That's wrong"
   ])
     assert.ok(page.includes(words));
+});
+
+test('Run again keeps every guest of this question, including a failed guest, separate from later turns', () => {
+  const question: Line = { id: 'q', role: 'you', text: '@Fern @Amber What should we grow?' };
+  const answer = (name: string, direct = true): Line => ({
+    id: name,
+    role: 'uuli',
+    text: '',
+    failed: name === 'Fern',
+    trail: {
+      steps: [],
+      ms: 1,
+      summary: '',
+      guest: {
+        id: name,
+        name,
+        icon: '',
+        role: 'review',
+        brief: question.text,
+        folder: '',
+        revision: 'one',
+        joined: true,
+        direct,
+        automatic: false
+      }
+    }
+  });
+  const lines = [
+    question,
+    answer('Fern'),
+    answer('Amber'),
+    { ...question, id: 'q2' },
+    answer('Rowan')
+  ];
+  assert.deepEqual(
+    answeringGuests(lines, 'q').map((g) => g.id),
+    ['Fern', 'Amber']
+  );
+  assert.deepEqual(
+    answeringGuests(lines, 'q2').map((g) => g.id),
+    ['Rowan']
+  );
+  assert.deepEqual(answeringGuests(lines, 'missing'), []);
+  assert.deepEqual(answeringGuests([question, answer('Dawn', false)], 'q'), []);
 });
 
 test('Run again keeps the prompt intact and asks to reattach files before sending', () => {

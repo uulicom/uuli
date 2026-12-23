@@ -19,6 +19,28 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('provider folder retries report outcomes without paths or errors', async (t) => {
+  const db = openHistory(join(root, 'cleanup'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('provider.cleanup', { outcome: 'recovered' });
+    record('provider.cleanup', { outcome: 'failed' }, 'warn');
+    // @ts-expect-error no working directory or provider error
+    record('provider.cleanup', { outcome: 'failed', path: secret, error: secret });
+    // @ts-expect-error no free text in the outcome
+    record('provider.cleanup', { outcome: secret });
+  });
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((row) => row.data),
+    [{ outcome: 'recovered' }, { outcome: 'failed' }]
+  );
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"event":"provider.cleanup"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('slow reads report just their phase and elapsed time, even when a read throws', async (t) => {
   const { timeRead } = await import('#lib/server/timing.ts');
   const db = openHistory(join(root, 'slow-reads'));
@@ -170,7 +192,9 @@ test('the same closed schema guards storage, report and clear', async () => {
     const saved = await response.json();
     assert.equal(saved.count, 3);
     const path = join(downloads, saved.file);
-    assert.equal(statSync(path).mode & 0o777, 0o600);
+    const info = statSync(path);
+    assert.ok(info.isFile() && info.nlink === 1);
+    if (process.platform !== 'win32') assert.equal(info.mode & 0o777, 0o600);
     assert.match(saved.file, /^Uuli-diagnostics-[\d-]+[a-f0-9]{8}\.zip$/);
     const files = unzipSync(readFileSync(path));
     assert.deepEqual(Object.keys(files).sort(), ['events.jsonl', 'report.json', 'timeline.txt']);

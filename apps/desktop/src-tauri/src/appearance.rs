@@ -1,7 +1,9 @@
-//! Apply the saved choice before any webview opens, including the startup screen.
+//! Keep the native windows in sync with the appearance chosen in Settings.
+#[cfg(target_os = "macos")]
 use objc2_foundation::{ns_string, NSString, NSUserDefaults};
 use tauri::{AppHandle, Theme};
 
+#[cfg(target_os = "macos")]
 fn key(app: &AppHandle) -> &'static NSString {
     if super::desktop_dev(app) && std::env::args_os().any(|arg| arg == "--fresh") {
         ns_string!("FreshStartAppearance")
@@ -18,6 +20,8 @@ fn theme(choice: &str) -> Option<Theme> {
     }
 }
 
+// The Mac also remembers the choice before the first webview opens.
+#[cfg(target_os = "macos")]
 pub fn restore(app: &AppHandle) {
     if let Some(value) = NSUserDefaults::standardUserDefaults().stringForKey(key(app)) {
         app.set_theme(theme(&value.to_string()));
@@ -30,6 +34,7 @@ pub fn set_appearance(app: AppHandle, choice: String) -> Result<(), &'static str
         return Err("Unknown appearance");
     }
     // SAFETY: this app preference is always an NSString with one of the three choices.
+    #[cfg(target_os = "macos")]
     unsafe {
         NSUserDefaults::standardUserDefaults()
             .setObject_forKey(Some(&NSString::from_str(&choice)), key(&app));
@@ -43,7 +48,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_explicit_choices_override_the_mac() {
+    fn only_explicit_choices_override_the_system() {
         assert_eq!(theme("light"), Some(Theme::Light));
         assert_eq!(theme("dark"), Some(Theme::Dark));
         assert_eq!(theme("system"), None);

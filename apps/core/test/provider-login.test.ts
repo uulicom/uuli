@@ -36,6 +36,25 @@ test('only a complete provider authorization page is offered for a second click'
   assert.equal(providerPage('claude', link + '\n'), undefined);
 });
 
+test('Windows passes only system and profile paths through the clean environment', async () => {
+  const { windowsProfileEnv } = await import('../src/lib/server/agent-env.ts');
+  const paths = {
+    SystemRoot: 'C:\\Windows',
+    APPDATA: 'fictional',
+    Temp: 'scratch',
+    UserProfile: 'Example'
+  };
+  const env = {
+    ...paths,
+    CLAUDE_CODE_OAUTH_TOKEN: 'example',
+    UULI_HOME: 'example',
+    SHELL: 'other',
+    NODE_OPTIONS: 'other'
+  };
+  assert.deepEqual(windowsProfileEnv(env, 'win32'), paths);
+  assert.deepEqual(windowsProfileEnv(env, 'linux'), {});
+});
+
 test('the default Claude profile keeps its Keychain identity and a second click joins an active login', async () => {
   const profileDir = join(home, '.claude');
   const picked = { cli: 'claude', profileDir, interactive: true };
@@ -62,6 +81,10 @@ test('the default Claude profile keeps its Keychain identity and a second click 
     assert.equal(calls, 1);
     assert.equal(signInEnv.CLAUDE_CONFIG_DIR, undefined);
     assert.equal(signInEnv.UULI_HOME, undefined);
+    if (process.platform === 'win32') {
+      assert.equal(signInEnv.USERPROFILE, process.env.USERPROFILE);
+      assert.equal(signInEnv.APPDATA, process.env.APPDATA);
+    }
     const r = await ask({ action: 'progress', id });
     assert.equal(r.signInUrl, 'https://claude.ai/oauth/authorize?state=fictional');
     assert.doesNotMatch(JSON.stringify(r), /diagnostic/);
@@ -112,7 +135,7 @@ test('an unreadable status never starts a login, nor can an unlisted folder or f
   assert.equal((await ask(picked)).pending, undefined);
   assert.equal(calls, 1);
   const alias = join(home, '.claude-link');
-  symlinkSync(picked.profileDir, alias);
+  symlinkSync(picked.profileDir, alias, process.platform === 'win32' ? 'junction' : 'dir');
   for (const profileDir of [alias, home, join(home, '..')])
     await assert.rejects(ask({ ...picked, profileDir }), { status: 400 });
   await assert.rejects(post(picked, 'https://example.org'), { status: 403 });
@@ -167,7 +190,7 @@ test('a rejected request can renew the selected login without changing MCP or tr
   assert.equal((await ask(reconnect)).ok, false);
 });
 
-test('Claude recovery requires the browser account to match the request sandbox', async (t) => {
+test('Claude recovery requires the browser account to match the request environment', async (t) => {
   const { trackRequest, providerNotice } = await import('#lib/server/ai/health.ts');
   const { useCliRunner } = await import('#lib/server/ai/run.ts');
   const { fakeCli } = await import('./fake-cli.ts');

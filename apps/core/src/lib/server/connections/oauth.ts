@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { localUrl } from '../live/turn.ts';
 import { checkedFetch } from '../ai/connection-request.ts';
-import { save, type Vault } from './store.ts';
+import { CredentialTooLarge, save, type Vault } from './store.ts';
 
 const pending = new Map<string, { id: string; expires: number; verifier: string; link: string }>();
 export function pendingLink(id: string) {
@@ -102,7 +102,12 @@ export async function callback(url: URL) {
     return new Response('Connected. Return to Uuli and refresh Connections.', {
       headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof CredentialTooLarge)
+      return new Response(
+        'This sign-in is too large for Uuli to save on Windows. Try another sign-in method.',
+        { status: 413, headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } }
+      );
     return new Response('Sign in again in Uuli.', { status: 400 });
   }
 }

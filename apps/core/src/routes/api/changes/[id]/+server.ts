@@ -1,3 +1,4 @@
+import { here } from '#lib/server/words.ts';
 import { mediaOf } from '#lib/server/live/media.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { shown } from '#lib/server/live/scope.ts';
@@ -155,7 +156,7 @@ export async function POST({ params, request }) {
         ? { ok: true }
         : {
             ok: false,
-            message: 'Could not open this saved version. Check the file in your file manager.'
+            message: `Could not open this saved version. Check the file in ${here.fileManager}.`
           }
     );
   }

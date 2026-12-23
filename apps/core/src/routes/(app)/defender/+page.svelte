@@ -8,6 +8,7 @@
   import KeeperRow from '#lib/keepers/KeeperRow.svelte';
   import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
+  import Empty from '#lib/ui/Empty.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Section from '#lib/ui/Section.svelte';
@@ -315,9 +316,9 @@
   title="Defender"
   width="mid"
   lede={off
-    ? `${off}. Uuli can’t check the security settings on this ${w.computer}.`
+    ? `Uuli flags suspicious messages here. System checks are unavailable on ${w.system}.`
     : `${loading && !report ? `Checking this ${w.computer}…` : verdict} You decide what to change.`}
-  {actions}
+  actions={off ? undefined : actions}
 >
   {#if notice || (loading && report && !enabling)}
     <p class="text-small text-content-secondary flex items-center gap-2" role="status">
@@ -416,6 +417,14 @@
     >
       {#each scams as k (k.id)}<KeeperRow {k} onchange={refreshKept} />{/each}
     </Section>
+  {:else if off && platform.os === 'win32'}
+    <Empty icon="shield" title="No suspicious messages to review.">
+      Uuli can check chat alerts for signs of a scam, such as a link with an urgent request for
+      payment. It only sees the text in available notification previews.
+      <a class="text-accent-label hover:underline" href="/settings#messages">
+        Review chat alert settings
+      </a>
+    </Empty>
   {/if}
 
   {#if report}

@@ -1,5 +1,5 @@
-import type { AccessChoice } from '@uuli/contract';
 import type { Os } from '@uuli/platform';
+import type { AccessChoice } from '@uuli/contract';
 
 /** Only the app source can contribute foreground time or window titles.
  * The computer inventory by itself has no activity to follow. */
@@ -15,8 +15,14 @@ export function linuxDaySource(choice: AccessChoice | null | undefined): 'apps' 
   return 'none';
 }
 
-/** A separate yes and a source that survives the final review. Linux can note local activity without a messages or calendar reader. */
+/** Windows can note app time even when the user skips chat alerts. */
 export function mayNote(choice: AccessChoice | null | undefined, optIn: boolean, os?: Os) {
+  if (os === 'win32')
+    return (
+      optIn === true &&
+      (choice?.sources?.apps === true ||
+        (choice?.sources?.messages === true && choice.deep?.messages === true))
+    );
   if (os === 'linux') return optIn === true && linuxDaySource(choice) !== 'none';
   return (
     optIn === true &&

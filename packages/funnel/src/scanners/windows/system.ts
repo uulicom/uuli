@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
-import { cloudOnly, powershellJson, userFolder } from '@uuli/platform';
+import { cloudOnly, powershellJson, redirectedFolder, userFolder } from '@uuli/platform';
 import { cloudNotRead, fmt, list } from '../../util/fs.ts';
 import { tokensFromName } from '../../tokens.ts';
 import { ScanSkipped, type ScanContext, type Scanner } from '../../types.ts';
@@ -56,7 +56,7 @@ $run = @(foreach ($k in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Ru
 ConvertTo-Json -Compress -Depth 3 -InputObject @{
   manufacturer = [string]$cs.Manufacturer; model = [string]$cs.Model; memory = [double]$cs.TotalPhysicalMemory
   os = [string]$os.Caption; build = [string]$os.BuildNumber; locale = [string](Get-Culture).Name
-  documents = [Environment]::GetFolderPath('MyDocuments'); bluetooth = $bt; usb = $usb; displays = $displays; run = $run }
+  documents = [Environment]::GetFolderPath('MyDocuments', 'DoNotVerify'); bluetooth = $bt; usb = $usb; displays = $displays; run = $run }
 `;
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -229,8 +229,8 @@ export async function windowsSystemItems(
     source: 'system',
     kind: 'hardware',
     key: 'hardware',
-    label: name ?? 'PC',
-    text: `This PC is a ${what.join(' with ')}.`,
+    label: name ?? 'Computer',
+    text: `This computer is a ${what.join(' with ')}.`,
     weight: 0,
     facts: { model: data.model || null, modelName: name, chip, memory },
     tokens: tokensFromName(`${name ?? ''} ${chip ?? ''}`, 3)
@@ -243,7 +243,7 @@ export async function windowsSystemItems(
       kind: 'os',
       key: 'windows',
       label: data.os.replace(/^Microsoft\s+/, ''),
-      text: `This PC runs ${version.replace(/^Microsoft\s+/, '')}.`,
+      text: `This computer runs ${version.replace(/^Microsoft\s+/, '')}.`,
       weight: 0,
       facts: { version: data.build || null, name: data.os }
     });
@@ -255,7 +255,7 @@ export async function windowsSystemItems(
       kind: 'locale',
       key: 'locale',
       label: data.locale,
-      text: `The PC's language and region setting is ${data.locale}.`,
+      text: `This computer's language and region setting is ${data.locale}.`,
       weight: 0,
       facts: { locale: data.locale }
     });
@@ -325,7 +325,14 @@ export async function windowsSystemItems(
     });
   }
 
-  const ps = await powershellSetup(data.documents, findCloudOnly);
+  // A redirected Documents folder can be on another computer, even on a fixed drive in a VM.
+  const documents =
+    data.documents &&
+    !ctx.folders.includes(data.documents) &&
+    (await redirectedFolder(data.documents, ctx.home))
+      ? ''
+      : data.documents;
+  const ps = await powershellSetup(documents, findCloudOnly);
   if (ps.skipped > 0)
     ctx.log(cloudNotRead('PowerShell profiles', ps.skipped, { checkFailed: ps.checkFailed }));
   const hasPs = ps.aliases.length > 0 || ps.functions.length > 0;
@@ -350,12 +357,12 @@ export async function windowsSystemItems(
 
 export const windowsSystemScanner: Scanner = {
   kind: 'system',
-  label: 'This PC',
+  label: 'This computer',
   reads:
-    'Your PC model, processor, memory, Windows version, language, taskbar apps, the devices you pair or plug in, what starts at sign-in, and the names of your PowerShell and shell shortcuts.',
+    'Your computer model, processor, memory, Windows version, language, taskbar apps, the devices you pair or plug in, what starts at sign-in, and the names of your PowerShell and shell shortcuts.',
   run: (ctx) => windowsSystemItems(ctx),
   summarize(items) {
     const devices = items.filter((i) => i.kind === 'device').length;
-    return `Read ${fmt(items.length)} facts about this PC, ${fmt(devices)} of them devices`;
+    return `Read ${fmt(items.length)} facts about this computer, ${fmt(devices)} of them devices`;
   }
 };

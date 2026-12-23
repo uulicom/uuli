@@ -104,7 +104,7 @@
         ? '40rem'
         : '30rem'},var(--bits-dropdown-menu-content-available-height,80vh))"
     >
-      <div class="px-2.5 pt-1.5 text-caption text-content-muted font-medium">New chat in</div>
+      <div class="px-2.5 py-1.5 text-caption text-content-muted font-medium">New chat in</div>
       <DropdownMenu.Sub bind:open={choosing}>
         <DropdownMenu.SubTrigger class="{item} font-semibold" aria-label="Change destination">
           <Icon name="chat-folder" size={17} /><span class="min-w-0 flex-1 break-words">

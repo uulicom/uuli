@@ -1,6 +1,7 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
   import { clock, dateWords } from '@uuli/contract';
+  import UsageRing from '#lib/chats/UsageRing.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -24,71 +25,95 @@
 {:else}
   <div class="card divide-border-subtle divide-y text-small">
     <div class="flex flex-wrap items-center justify-between gap-4 p-4">
-      <div class="min-w-48 flex-1" role="status">
-        <strong>
-          {#if v.phase === 'installing'}Restarting Uuli…
-          {:else if v.phase === 'ready'}Uuli {v.version} is ready
-          {:else}Uuli {v.current}{/if}
-        </strong>
-        <p class="text-content-muted">
-          {#if v.phase === 'checking'}Checking for updates…
-          {:else if v.phase === 'downloading'}Downloading Uuli {v.version}…
-          {:else if v.phase === 'failed'}Uuli couldn’t check or download the update. Try again
-            later.
-          {:else if v.phase === 'current'}You’re up to date.
-          {:else if v.phase === 'idle'}No checks yet this session.
-          {:else if v.now}Uuli will restart as soon as active work finishes.
-          {:else if v.scheduled !== null}Scheduled for {when(v.scheduled)}. Keep Uuli open.
-          {:else if v.phase === 'ready'}Installing restarts Uuli.
-            <a
-              class="underline"
-              href={'https://github.com/uulicom/uuli/releases/tag/v' + v.version}
-            >
-              What’s new
-            </a>
-          {/if}
-          {#if v.checkedAt && (v.phase === 'current' || v.phase === 'failed')}
-            Last checked {when(v.checkedAt)}.{/if}
-        </p>
-        {#if updates.problem}<p role="alert" class="text-status-danger-label">
-            {updates.problem}
-          </p>{/if}
-      </div>
-      {#if v.phase === 'ready'}
-        {#if v.now || v.scheduled !== null}
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={updates.saving}
-            onclick={() => choose('later')}
+      {#if v.phase === 'downloading'}
+        {@const percent = v.progress?.percent}
+        <div class="flex min-w-0 flex-1 items-center gap-3">
+          <span
+            role="progressbar"
+            aria-label="Downloading Uuli"
+            aria-valuenow={percent ?? undefined}
+            aria-valuetext={v.progress?.detail}
+            class="text-accent-label shrink-0 {percent == null ? 'motion-safe:animate-spin' : ''}"
           >
-            Cancel restart
-          </Button>
-        {:else}
-          <div class="flex flex-wrap gap-2">
+            <UsageRing left={percent ?? 25} size={36} />
+          </span>
+          <div class="min-w-0">
+            <strong>Downloading Uuli {v.version}</strong>
+            <p class="text-content-muted flex flex-wrap items-baseline gap-x-2 tabular-nums">
+              {#if percent != null}<span class="text-accent-label font-semibold">{percent}%</span>
+              {/if}<span>{v.progress?.detail ?? 'Connecting…'}</span>
+            </p>
+            <p role="status" class="text-content-secondary empty:hidden">
+              {v.progress?.note ?? ''}
+            </p>
+          </div>
+        </div>
+      {:else}
+        <div class="min-w-48 flex-1" role="status">
+          <strong>
+            {#if v.phase === 'installing'}Restarting Uuli…
+            {:else if v.phase === 'ready'}Uuli {v.version} is ready
+            {:else}Uuli {v.current}{/if}
+          </strong>
+          <p class="text-content-muted">
+            {#if v.phase === 'checking'}Checking for updates…
+            {:else if v.phase === 'failed'}{v.failure ??
+                'Uuli couldn’t check or download the update. Try again later.'}
+            {:else if v.phase === 'current'}You’re up to date.
+            {:else if v.phase === 'idle'}No checks yet this session.
+            {:else if v.now}Uuli will restart as soon as active work finishes.
+            {:else if v.scheduled !== null}Scheduled for {when(v.scheduled)}. Keep Uuli open.
+            {:else if v.phase === 'ready'}Installing restarts Uuli.
+              <a
+                class="underline"
+                href={'https://github.com/uulicom/uuli/releases/tag/v' + v.version}
+              >
+                What’s new
+              </a>
+            {/if}
+            {#if v.checkedAt && (v.phase === 'current' || v.phase === 'failed')}
+              Last checked {when(v.checkedAt)}.{/if}
+          </p>
+          {#if updates.problem}<p role="alert" class="text-status-danger-label">
+              {updates.problem}
+            </p>{/if}
+        </div>
+        {#if v.phase === 'ready'}
+          {#if v.now || v.scheduled !== null}
             <Button
               size="sm"
               variant="secondary"
-              title={'When idle from ' + time(v.hour)}
               disabled={updates.saving}
-              onclick={() => choose('tonight')}
+              onclick={() => choose('later')}
             >
-              Install tonight
+              Cancel restart
             </Button>
-            <Button size="sm" disabled={updates.saving} onclick={() => choose('now')}>
-              Install now
-            </Button>
-          </div>
+          {:else}
+            <div class="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                title={'When idle from ' + time(v.hour)}
+                disabled={updates.saving}
+                onclick={() => choose('tonight')}
+              >
+                Install tonight
+              </Button>
+              <Button size="sm" disabled={updates.saving} onclick={() => choose('now')}>
+                Install now
+              </Button>
+            </div>
+          {/if}
+        {:else if v.phase !== 'installing'}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={updates.saving || v.phase === 'checking'}
+            onclick={() => choose('check')}
+          >
+            Check now
+          </Button>
         {/if}
-      {:else if v.phase !== 'installing'}
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={updates.saving || v.phase === 'checking' || v.phase === 'downloading'}
-          onclick={() => choose('check')}
-        >
-          Check now
-        </Button>
       {/if}
     </div>
     <div class="flex items-center justify-between gap-4 p-4">

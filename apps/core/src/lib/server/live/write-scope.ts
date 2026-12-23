@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import type { AccessChoice, WriteFolder } from '@uuli/contract';
 import { AI_FILES } from '@uuli/funnel';
 import { uuliHome } from '@uuli/memory';
-import { logsDir } from '@uuli/platform';
+import { logsDir, os } from '@uuli/platform';
 import { readHome } from '../homes.ts';
 import { check, expand, NOT_WALKED, REFUSED, roots, shown, type Refusal } from './scope.ts';
 
@@ -280,7 +280,8 @@ const TOOL_FOLDERS = [
   '.devcontainer',
   '.circleci'
 ];
-const RUNS_EXT = /\.(sh|bash|zsh|fish|command|ps1|bat|cmd)$/i;
+const RUNS_EXT =
+  /\.(sh|bash|zsh|fish|command|ps1|bat|cmd|psm1|vbs|vbe|wsf|wsh|hta|reg|lnk|scr|exe|msi|com)$/i;
 /** Lists of what a project installs. */
 const DEPENDENCY_FILES = new Set([
   'package-lock.json',
@@ -367,7 +368,10 @@ export type AddRefusal = 'home' | 'library' | 'dot' | 'uuli' | 'outside' | 'miss
 
 export const ADD_REFUSED: Record<AddRefusal, string> = {
   home: 'Uuli never changes files across your whole home folder. Add one folder inside it.',
-  library: 'Uuli never changes the Library folder.',
+  library:
+    os === 'win32'
+      ? 'Uuli never changes the AppData folder.'
+      : 'Uuli never changes the Library folder.',
   dot: 'Uuli never changes hidden settings folders.',
   uuli: 'Uuli never changes its own data.',
   outside: 'That folder is outside what Uuli opens: your home folder and the folders you picked.',

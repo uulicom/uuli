@@ -1,14 +1,17 @@
 // Preferences live on disk. Permission to restart belongs to one verified version in this launch.
 import { addDays, atHour, dayOf, HOUR_MS } from '@uuli/contract';
 export type Preferences = { auto: boolean; hour: number };
-export type UpdateView = Preferences & {
-  current: string;
-  phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'failed' | 'installing';
-  checkedAt: number | null;
-  version: string | null;
-  scheduled: number | null;
-  now: boolean;
-};
+type Transfer = { percent: number | null; detail: string; note: string };
+type UpdateStatus = { progress?: Transfer; failure?: string };
+export type UpdateView = Preferences &
+  UpdateStatus & {
+    current: string;
+    phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'failed' | 'installing';
+    checkedAt: number | null;
+    version: string | null;
+    scheduled: number | null;
+    now: boolean;
+  };
 export type Report = 'idle' | 'downloading' | 'ready' | 'current' | 'failed' | 'confirm';
 
 function nextWindow(now: number, start: number) {
@@ -44,6 +47,7 @@ export class MacUpdates {
       if (v.phase !== 'ready' && v.phase !== 'checking' && v.phase !== 'downloading') {
         this.manual = true;
         v.phase = 'checking';
+        delete v.failure;
       }
       return true;
     }
@@ -59,7 +63,8 @@ export class MacUpdates {
     version: string | null,
     busy: boolean,
     time = Date.now(),
-    launch = false
+    launch = false,
+    status: UpdateStatus = {}
   ): { check?: true; install?: string } {
     const v = this.view;
     if (!v.current) return {};
@@ -82,7 +87,13 @@ export class MacUpdates {
         v.checkedAt = time;
       v.phase = phase;
       v.version = version;
-      if (phase === 'downloading') return {};
+      delete v.progress;
+      delete v.failure;
+      if (phase === 'downloading') {
+        if (status.progress) v.progress = status.progress;
+        return {};
+      }
+      if (phase === 'failed' && status.failure) v.failure = status.failure;
       // The shell can already have a verified archive when Node restarts.
       if (phase === 'ready' && !this.nextCheck) this.nextCheck = time + 4 * HOUR_MS;
       // A package left in Settings should not mask a newer release.
@@ -91,6 +102,7 @@ export class MacUpdates {
           this.manual = false;
           this.nextCheck = time + 4 * HOUR_MS;
           v.phase = 'checking';
+          delete v.failure;
           v.version = null;
           return { check: true };
         }

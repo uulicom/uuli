@@ -49,6 +49,7 @@ function events(titles: string[]): { title: string; at: Date }[] {
 }
 
 const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
+const windows = process.platform === 'win32';
 
 test('the calendar row counts the events of its last read, five and then three, at that read', async () => {
   const mem = await memory();
@@ -61,6 +62,10 @@ test('the calendar row counts the events of its last read, five and then three, 
   await sweepNow({ now: NOW });
   await sweepNow({ now: minutes(2) });
   const five = await calendarRow();
+  if (windows) {
+    assert.deepEqual([five?.count, five?.last], [0, null], 'no local calendar read on Windows');
+    return;
+  }
   assert.deepEqual([five?.count, five?.last], [5, minutes(2).toISOString()]);
 
   calendarDb(process.env.UULI_SCAN_HOME!, events(['Pottery class', 'Harbor walk', 'Book club']));
@@ -84,21 +89,34 @@ test('a scan of the calendar leaves the row at the time and count of its last re
       calendar: { kind: 'calendar', label: 'calendar', reads: 'test', run: async () => [] }
     }
   });
-  assert.equal(scan.phases.calendar, 'done');
+  assert.equal(scan.phases.calendar, windows ? 'skipped' : 'done');
   const after = await calendarRow();
-  assert.deepEqual([after?.count, after?.last], [before?.count, minutes(5).toISOString()]);
+  assert.deepEqual(
+    [after?.count, after?.last],
+    [before?.count, windows ? null : minutes(5).toISOString()]
+  );
 });
 
 test('forgetting the calendar clears its count until the next read', async () => {
   const { forget } = await import('#lib/server/forget.ts');
   calendarDb(process.env.UULI_SCAN_HOME!, events(['Pottery class', 'Harbor walk']));
+  if (windows) {
+    // A backup from a computer that could read Calendar. Keep the actual date until Forget.
+    const { calendarSource } = await import('#lib/server/sources/calendar.ts');
+    await (
+      await memory()
+    ).mergeSetting('sources', {
+      [calendarSource.id]: { window: { events: 2, at: NOW.toISOString() } }
+    });
+  }
   await sweepNow({ now: minutes(6) });
   assert.equal((await calendarRow())?.count, 2);
+  if (windows) assert.equal((await calendarRow())?.last, NOW.toISOString());
 
   await forget('calendar');
   const forgotten = await calendarRow();
   assert.deepEqual([forgotten?.count, forgotten?.last], [0, null]);
 
   await sweepNow({ now: minutes(8) });
-  assert.equal((await calendarRow())?.count, 2);
+  assert.equal((await calendarRow())?.count, windows ? 0 : 2);
 });

@@ -18,49 +18,8 @@ const SERVER = join(import.meta.dirname, '..', 'src', 'lib', 'server');
 
 /** Each file's sentences in source order: on the Mac, and on a PC. */
 const SITES: Record<string, { mac: string; pc: string }[]> = {
-  'ai/ollama.ts': Array(2).fill({
-    mac: 'Start Ollama on this Mac, then choose Connect again.',
-    pc: 'Start Ollama on this PC, then choose Connect again.'
-  }),
-  'ai/page.ts': [
-    {
-      mac: 'That address is on this Mac or its own network, so Uuli did not open it.',
-      pc: 'That address is on this PC or its own network, so Uuli did not open it.'
-    },
-    {
-      mac: '${host} resolves to this Mac or its own network',
-      pc: '${host} resolves to this PC or its own network'
-    }
-  ],
-  'ai/purposes.ts': [
-    {
-      mac: 'Your chat read this Mac (${tool})',
-      pc: 'Your chat read this PC (${tool})'
-    }
-  ],
-  'ask.ts': [
-    {
-      mac: 'Recall on this Mac (the embedding model, no AI)',
-      pc: 'Recall on this PC (the embedding model, no AI)'
-    }
-  ],
-  'live/map.ts': [
-    {
-      mac: 'What Uuli keeps on this Mac (counts and dates only: look inside with the tools)',
-      pc: 'What Uuli keeps on this PC (counts and dates only: look inside with the tools)'
-    }
-  ],
-  'live/writes.ts': [
-    { mac: 'Committed just now, on this Mac', pc: 'Committed just now, on this PC' }
-  ],
-  'quick-find.ts': [
-    { mac: 'A test copy does not open Finder.', pc: 'A test copy does not open File Explorer.' },
-    { mac: 'Could not open Finder.', pc: 'Could not open File Explorer.' }
-  ],
-  'their-words.ts': [{ mac: '[${kind} kept on this Mac]', pc: '[${kind} kept on this PC]' }],
-  'words.ts': [{ mac: 'Read just now, on this Mac', pc: 'Read just now, on this PC' }],
-  'ideas.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this PC:' }],
-  'mirror.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this PC:' }],
+  'ideas.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this computer:' }],
+  'mirror.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this computer:' }],
   'organize/apply.ts': [{ mac: 'Trash', pc: 'Recycle Bin' }],
   'organize/plan.ts': [
     { mac: 'Move to Trash', pc: 'Move to Recycle Bin' },
@@ -79,35 +38,89 @@ const SITES: Record<string, { mac: string; pc: string }[]> = {
   ],
   'processors/moments.ts': [{ mac: 'Finder', pc: 'File Explorer' }],
   'pipeline.ts': [
-    { mac: 'Looking around your Mac', pc: 'Looking around your PC' },
-    { mac: 'Understanding it, on this Mac', pc: 'Understanding it, on this PC' },
+    { mac: 'Looking around your Mac', pc: 'Looking around your computer' },
+    { mac: 'Understanding it, on this Mac', pc: 'Understanding it, on this computer' },
     // The full text (2026-12-01): a new stage line, not in cb81353.
-    { mac: 'Keeping the full text, on this Mac', pc: 'Keeping the full text, on this PC' }
+    { mac: 'Keeping the full text, on this Mac', pc: 'Keeping the full text, on this computer' }
   ],
   'think.ts': [
-    { mac: '## This Mac', pc: '## This PC' },
-    { mac: '## Devices they use with this Mac', pc: '## Devices they use with this PC' },
+    { mac: '## This Mac', pc: '## This computer' },
+    {
+      mac: '## Messages and chats (last 90 days; read on the Mac, never quoted)',
+      pc: '## Messages and chats (last 90 days; read on the computer, never quoted)'
+    },
+    { mac: '## Devices they use with this Mac', pc: '## Devices they use with this computer' },
     {
       // The sealed request: the summary and the told section are parts of their own after it.
       mac: '${todayLine(now)}\nHere is what Uuli found on this Mac.',
-      pc: '${todayLine(now)}\nHere is what Uuli found on this PC.'
+      pc: '${todayLine(now)}\nHere is what Uuli found on this computer.'
     }
   ],
   'topics-stage.ts': [
     {
       mac: '## Topics found on this Mac (clusters of pages, documents, commits and prompts, by share)',
-      pc: '## Topics found on this PC (clusters of pages, documents, commits and prompts, by share)'
+      pc: '## Topics found on this computer (clusters of pages, documents, commits and prompts, by share)'
     }
   ],
   // The heading alone: `dayText` and recall add the hour lines under it, so the day reads as it did.
   'watch/context.ts': [
     {
       mac: 'Their day, ${label} (as Uuli noted it on their Mac):',
-      pc: 'Their day, ${label} (as Uuli noted it on their PC):'
+      pc: 'Their day, ${label} (as Uuli noted it on their computer):'
     }
   ],
   'writing/guide.ts': [
-    { mac: 'Measured on their Mac:\n${style}', pc: 'Measured on their PC:\n${style}' }
+    { mac: 'Measured on their Mac:\n${style}', pc: 'Measured on their computer:\n${style}' }
+  ]
+};
+
+// New tool descriptions can span several paragraphs. Check each location
+// in source order, and compare the entire prompt across systems below.
+const PROMPTS: Record<string, string[]> = {
+  'ask.ts': ['Never search the Mac, memory', 'Recall on this Mac (the embedding model, no AI)'],
+  'mcp-reads.ts': ['Uuli kept it on the Mac'],
+  'mcp.ts': ["One day on the user's Mac", 'measured on their Mac'],
+  'quick-find.ts': ['A test copy does not open Finder.', 'Finder did not open.'],
+  'their-words.ts': ['kept on this Mac'],
+  'today.ts': ["from their Mac's clock"],
+  'ai/call.ts': ['may not read this Mac'],
+  'ai/ollama.ts': ['Start Ollama on this Mac', 'Start Ollama on this Mac'],
+  'ai/page.ts': ['That address is on this Mac', 'resolves to this Mac'],
+  'ai/purposes.ts': ['a model to run on this Mac', 'Your chat read this Mac'],
+  'cares/infer.ts': ['weekend days you used the Mac'],
+  'gate/index.ts': ['omitted context stayed on their Mac'],
+  'life/suggest.ts': ["On the user's Mac", 'facts the Mac records'],
+  'live/files.ts': ['Read just now, on this Mac', 'Read just now, on this Mac'],
+  'live/history.ts': ['No browser on this Mac'],
+  'live/map.ts': ['What Uuli keeps on this Mac'],
+  'live/pages.ts': ['kept on this Mac'],
+  'live/read-day-tool.ts': ['as Uuli noted it on their Mac', "in front on the user's Mac"],
+  'live/repo.ts': Array(4).fill('Read just now, on this Mac'),
+  'live/search.ts': ['Read just now, on this Mac'],
+  'live/server.ts': [
+    "Uuli's own tools, on the user's Mac",
+    "Uuli keeps from the user's Mac",
+    "one folder on the user's Mac",
+    "one file's text on the user's Mac",
+    "Files on the user's Mac",
+    'comes from the Mac',
+    "history on the user's Mac",
+    "one text file on the user's Mac",
+    "web page (.html) on the user's Mac"
+  ],
+  'live/writes.ts': [
+    'Changed just now, on this Mac',
+    'Approved on this Mac',
+    'Proposal sent to the file card on this Mac',
+    'Proposal sent to the file card on this Mac',
+    'Offered just now, on this Mac',
+    'Committed just now, on this Mac'
+  ],
+  'recall/past.ts': ["from the Mac's own history"],
+  'recall/prompt.ts': ['Read just now, on this Mac'],
+  'reveal/write.ts': [
+    'The Mac restores a contact number',
+    'Never infer what this Mac is mainly used for'
   ]
 };
 
@@ -149,11 +162,25 @@ function rendered(words: Words): Record<string, string[]> {
   return out;
 }
 
-const expected = (side: 'mac' | 'pc') =>
-  Object.fromEntries(Object.entries(SITES).map(([f, s]) => [f, s.map((x) => x[side])]));
+const mac = rendered(wordsFor('Mac'));
+function expected(side: 'mac' | 'pc') {
+  const known = Object.fromEntries(
+    Object.entries(SITES).map(([f, s]) => [f, s.map((x) => x[side])])
+  );
+  for (const [name, phrases] of Object.entries(PROMPTS)) {
+    assert.equal(mac[name]?.length, phrases.length, name);
+    known[name] = phrases.map((phrase, i) => {
+      const text = mac[name][i];
+      assert.ok(text.includes(phrase), name + ': ' + phrase);
+      return side === 'mac'
+        ? text
+        : text.replaceAll('Mac', 'computer').replaceAll('Finder', 'File Explorer');
+    });
+  }
+  return known;
+}
 
-test('on the Mac every server sentence that names the computer reads as it did at cb81353', () => {
-  const mac = rendered(wordsFor('Mac'));
+test('on the Mac every server sentence and prompt uses its expected Mac words', () => {
   assert.ok(Object.keys(mac).length > 0, 'found no here.<word> at all: the reader is broken');
   assert.deepEqual(mac, expected('mac'));
 });
@@ -171,7 +198,7 @@ test('on Linux server messages use computer and the file manager', () => {
   assert.deepEqual(linux, neutral);
 });
 
-test('on a PC the same sentences say PC, Recycle Bin and File Explorer, never Mac', () => {
+test('on a PC the same sentences say computer, Recycle Bin and File Explorer, never Mac', () => {
   const pc = rendered(wordsFor('PC'));
   assert.deepEqual(pc, expected('pc'));
   for (const s of Object.values(pc).flat()) assert.doesNotMatch(s, /\b(Mac|Finder|Trash)\b/, s);

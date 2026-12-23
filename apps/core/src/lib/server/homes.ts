@@ -6,6 +6,18 @@ import { resolve, sep } from 'node:path';
 import type { AccessChoice, SourceKind } from '@uuli/contract';
 import { isSandboxed } from '@uuli/platform';
 
+/** Only the disposable Windows sample may identify itself as such in the UI. */
+export function windowsSample(env = process.env, os = process.platform) {
+  return (
+    os === 'win32' &&
+    env.UULI_WINDOWS_SAMPLE === '1' &&
+    env.UULI_NO_WATCH === '1' &&
+    env.UULI_SANDBOX === '1' &&
+    !!env.UULI_HOME &&
+    !!env.UULI_SCAN_HOME
+  );
+}
+
 /** The separate Mac launcher starts Vite with its own home, never the release server. */
 export function desktopDev(env: NodeJS.ProcessEnv = process.env) {
   return env.VITE_UULI_DESKTOP_DEV === 'daily' || env.VITE_UULI_DESKTOP_DEV === 'fresh';
@@ -13,14 +25,9 @@ export function desktopDev(env: NodeJS.ProcessEnv = process.env) {
 
 // Production has its own profile and signed resources. A browser server or
 // Fresh Start must never inherit access just because it is running on a Mac.
-export function installedMac(
-  env = process.env,
-  os = process.platform,
-  production = import.meta.env?.PROD
-) {
+function installedApp(env: NodeJS.ProcessEnv, production: boolean | undefined) {
   return (
     production === true &&
-    os === 'darwin' &&
     env.UULI_APP === '1' &&
     !!env.UULI_RESOURCES &&
     env.VITE_UULI_DESKTOP_DEV === undefined &&
@@ -29,22 +36,35 @@ export function installedMac(
   );
 }
 
-/** The packaged Linux desktop, never a development server, synthetic home or test.
- * Only opt in to features with a Linux implementation. Native Mac grants stay separate. */
+export function installedMac(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return os === 'darwin' && installedApp(env, production);
+}
+
+/** The installed Windows app can manage remote accounts. Never grant Mac privileges here. */
+export function installedWindows(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return os === 'win32' && installedApp(env, production);
+}
+
 export function installedLinux(
   env = process.env,
   os = process.platform,
   production = import.meta.env?.PROD
 ) {
-  return (
-    production === true &&
-    os === 'linux' &&
-    env.UULI_APP === '1' &&
-    !!env.UULI_RESOURCES &&
-    env.VITE_UULI_DESKTOP_DEV === undefined &&
-    !env.UULI_SCAN_HOME &&
-    !isSandboxed(env)
-  );
+  return os === 'linux' && installedApp(env, production);
+}
+
+// Only a packaged Windows or Linux app may start a browser sign-in. The login
+// handler also requires a real home, a known profile and a same-origin POST.
+export function interactiveSignIn() {
+  return process.platform === 'darwin' || installedWindows() || installedLinux();
 }
 
 export function macDesktop(env = process.env, os = process.platform) {
@@ -80,7 +100,7 @@ export function readHome(env: NodeJS.ProcessEnv = process.env): string | null {
  * message or pastes into another app, since the person it shows is not this Mac's.
  */
 export const isScratchCopy = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  !!env.UULI_HOME && env.UULI_APP !== '1';
+  !!env.UULI_HOME && (env.UULI_APP !== '1' || windowsSample(env));
 
 /**
  * A scratch copy outside a sandbox: a running copy that shows an invented person. Its AI calls run
@@ -89,6 +109,10 @@ export const isScratchCopy = (env: NodeJS.ProcessEnv = process.env): boolean =>
  */
 export const isLiveScratchCopy = (env: NodeJS.ProcessEnv = process.env): boolean =>
   isScratchCopy(env) && !isSandboxed(env);
+
+/** A test, eval or scratch server has no permission to inspect this computer or its drives. */
+export const limitedToHome = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  isScratchCopy(env) || isSandboxed(env) || !!env.UULI_SCAN_HOME;
 
 /** The sources that live in a home folder: all a scratch copy reads, and only in its own home. */
 export const HOME_SOURCES: readonly SourceKind[] = [
@@ -106,8 +130,11 @@ export const HOME_SOURCES: readonly SourceKind[] = [
  */
 export function homeOnly(choice: AccessChoice, home: string | null): AccessChoice {
   const root = home ? resolve(home) : null;
-  const inside = (f: string) =>
-    !!root && (f.startsWith('~/') || resolve(f) === root || resolve(f).startsWith(root + sep));
+  const inside = (f: string) => {
+    if (!root) return false;
+    const path = f.startsWith('~/') ? resolve(root, f.slice(2)) : resolve(f);
+    return path === root || path.startsWith(root + sep);
+  };
   return {
     ...choice,
     sources: Object.fromEntries(

@@ -1,6 +1,7 @@
 import { providers } from '../../chats/providers.ts';
 import { createHash } from 'node:crypto';
-import { rmSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { releaseProviderTemp } from './provider-temp.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { todayDate, todayLine } from '../today.ts';
@@ -34,11 +35,7 @@ function dispose(folder: string, stop: () => void) {
     } catch {
       /* The idle process may already have exited. */
     }
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 2 });
-    } catch {
-      /* The abandoned-folder sweep handles a busy temporary home. */
-    }
+    releaseProviderTemp(folder);
   };
 }
 export function hasIdleThread(chat: string) {

@@ -7,7 +7,13 @@
 import type { AccessChoice, Processor, Source, SourceContext, UuliEvent } from '@uuli/contract';
 import { isAway, isBrowserBundle, runFile } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-import { frontApp as platformFrontApp, frontWindowTitle, isUnavailable, os } from '@uuli/platform';
+import {
+  frontApp as platformFrontApp,
+  frontWindowTitle,
+  isUnavailable,
+  os,
+  windowsIdleMs
+} from '@uuli/platform';
 import type { DayKind } from '../processors/moments.ts';
 import type { CoreProcessor } from '../processors/run.ts';
 import { collecting, watchState } from '../watch/state.ts';
@@ -19,7 +25,7 @@ const SOURCE_ID = 'apps.front';
 export const FRONT_MS = 20_000;
 /** The shortest stretch kept: one look, so short hops between apps stay in the order of moves. */
 export const MIN_SPAN_MS = 15_000;
-/** No key or pointer for this long counts as away on macOS and GNOME. */
+/** No key or pointer for this long and the computer counts as away. */
 export const IDLE_AWAY_MS = 5 * 60_000;
 /** A gap between looks longer than this was not observed (sleep, nap, lid), so it is not use. */
 const SLEPT_MS = 2 * FRONT_MS;
@@ -78,13 +84,19 @@ interface EndedSpan {
 // On `globalThis`, so a `vite dev` reload keeps the current stretch and any not yet logged.
 const g = globalThis as unknown as {
   uuliFront?: FrontSpan | null;
+  uuliFrontVersion?: symbol;
   uuliFrontEnded?: EndedSpan[];
-  uuliFrontGeneration?: number;
 };
+
+/** End the stretch now. A short breather can fit entirely between two looks. */
+export function stopFront() {
+  g.uuliFront = null;
+  g.uuliFrontVersion = Symbol();
+}
 
 /** Drop unsaved activity covered by a revoked permission, including late desktop replies. */
 export function discardFront(scope: 'all' | 'titles' | 'browser-titles' = 'all'): void {
-  g.uuliFrontGeneration = (g.uuliFrontGeneration ?? 0) + 1;
+  g.uuliFrontVersion = Symbol();
   if (scope === 'all') {
     g.uuliFront = null;
     g.uuliFrontEnded = [];
@@ -159,8 +171,9 @@ async function frontApp(exec: typeof runFile, onIdle: (ms: number) => void): Pro
   };
 }
 
-/** Time since the last key or pointer move, from the Mac's HID system. */
+/** Time since input. When Windows cannot measure it, give the app no unattended time. */
 async function idleMs(exec: typeof runFile): Promise<number> {
+  if (os === 'win32') return (await windowsIdleMs()) ?? Infinity;
   if (os !== 'darwin') return 0;
   const r = await exec(
     '/usr/sbin/ioreg',
@@ -240,11 +253,12 @@ async function frontTitle(
       looksLikeBrowser(front.name)
     )
       return null;
-    const title = await frontWindowTitle(
-      os === 'linux'
-        ? { allowedOnWindows: false, allowedOnLinux: titlesAllowed, expectedApp: front.identity }
-        : { allowedOnWindows: titlesAllowed }
-    );
+    const title = await frontWindowTitle({
+      allowedOnWindows: os === 'win32' && titlesAllowed,
+      allowedOnLinux: os === 'linux' && titlesAllowed,
+      expectedApp: os === 'linux' ? front.identity : front.name,
+      pages: access?.sources?.browser !== false && pageTitlesOn(access)
+    });
     return isUnavailable(title) || !title ? null : title.slice(0, 200);
   }
   const { bundle, pid } = front;
@@ -280,18 +294,23 @@ export async function sampleFront(
   exec = runFile,
   processors?: (Processor | CoreProcessor)[]
 ): Promise<void> {
-  const generation = g.uuliFrontGeneration;
-  const cancelled = () => generation !== g.uuliFrontGeneration;
+  // A pause may arrive while the window manager or a processor is answering.
+  const version = g.uuliFrontVersion;
+  const stopped = () => version !== g.uuliFrontVersion;
   const s = await watchState();
-  if (cancelled()) return;
+  if (stopped()) return;
   if (!collecting(s)) {
     g.uuliFront = null;
     return;
   }
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  if (cancelled()) return;
+  if (stopped()) return;
   if (os === 'linux' && access?.sources?.apps !== true) {
     discardFront();
+    return;
+  }
+  if (access?.sources?.apps === false) {
+    g.uuliFront = null;
     return;
   }
   // The app first: idle is away unless that app holds the display awake.
@@ -299,9 +318,10 @@ export async function sampleFront(
   const seen = await frontApp(exec, (ms) => (reportedIdle = ms));
   const idle = os === 'linux' ? reportedIdle : await idleMs(exec);
   const held = seen !== null && idle >= IDLE_AWAY_MS && (await keepsDisplayAwake(seen, exec));
+  if (stopped()) return;
   const front = idle < IDLE_AWAY_MS || held ? seen : null;
   const now = Date.now();
-  if (cancelled()) return;
+  if (stopped()) return;
   const cur = g.uuliFront as FrontSpan | null | undefined;
   // A stretch kept across a dev reload from older code may lack these fields.
   if (cur && !cur.titles) cur.titles = new Map();
@@ -319,7 +339,7 @@ export async function sampleFront(
     cur.last = now;
     if (held) cur.awake = now;
     const title = await frontTitle(front, access, exec, s.titles === true);
-    if (cancelled()) return;
+    if (stopped()) return;
     if (title) addTitle(cur, title, now);
     return;
   }
@@ -344,13 +364,13 @@ export async function sampleFront(
       });
     }
   }
-  if (cancelled()) return;
+  if (stopped()) return;
   if (!front) {
     g.uuliFront = null;
     return;
   }
   const title = await frontTitle(front, access, exec, s.titles === true);
-  if (cancelled()) return;
+  if (stopped()) return;
   g.uuliFront = {
     app: front.name,
     since: now,

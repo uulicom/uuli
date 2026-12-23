@@ -50,7 +50,13 @@ export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
 export interface SourcesAnswer {
   sources: SourceInfo[];
   agents: DetectedAgent[];
-  folders: { name: string; path: string; kind: 'everyday' | 'code'; repos?: number }[];
+  folders: {
+    name: string;
+    path: string;
+    kind: 'everyday' | 'code';
+    repos?: number;
+    redirected?: boolean;
+  }[];
   saved: AccessChoice | null;
   /** The saved AI's login as its choice in Settings names it: set exactly when `saved` has an AI. */
   savedLogin: string | null;

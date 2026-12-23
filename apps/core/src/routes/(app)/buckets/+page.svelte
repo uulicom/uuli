@@ -392,9 +392,9 @@
       {:else}
         <div class="max-w-[46rem]">
           <Empty icon="layers" title="No buckets yet.">
-            {#if platform.os === 'linux'}
-              Make a bucket for a project, a club or another part of your life. You can also press
-              Suggest again to look for groups in the sources you chose.
+            {#if platform.os === 'win32'}
+              Make a bucket for work, family or a project. With an AI connected, choose Suggest
+              again to look for groups in your browser profiles and code projects.
             {:else}
               Run Uuli again, or press Suggest again. Uuli finds them from who owns your code, your
               Slack workspaces, your browser profiles and calendars, your own addresses and your

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
   import { clock, dateWords, dueWords, weekdayOf, WEEKDAYS, type Day } from '@uuli/contract';
-  import { untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import type { MomentsToForget } from '#lib/api.ts';
@@ -83,10 +82,11 @@
   let loaded = $state(false);
 
   let request = 0;
-  async function readDay(asked: Day | null) {
-    const ticket = ++request;
-    const r = await fetch(asked ? `/api/day?date=${asked}` : '/api/day').catch(() => null);
-    if (!r) return;
+  let shownSweep: string | null | undefined;
+  async function load(day = date) {
+    const id = ++request;
+    const sweep = watch.view?.lastSweep;
+    const r = await fetch(day ? `/api/day?date=${day}` : '/api/day');
     if (!r.ok) return;
     const j = (await r.json()) as {
       day: Day;
@@ -96,8 +96,8 @@
       keepers: KeeperView[];
       days: { day: Day; n: number }[];
     };
-    // A tab change, Discard or Undo can overtake an earlier background read.
-    if (ticket !== request) return;
+    if (id !== request) return;
+    shownSweep = sweep;
     date = j.day;
     today = j.today;
     current = j.current;
@@ -106,7 +106,6 @@
     days = j.days;
     loaded = true;
   }
-  const load = () => readDay(date);
 
   /** The day tabs, oldest first, said against the server's today. */
   const tabs = $derived(
@@ -120,14 +119,13 @@
   );
   const todayNoon = $derived(today ? new Date(`${today}T12:00:00`) : null);
 
-  // The shell already checks the watcher on focus and every 20 seconds.
-  // Follow its changes on the current day only. The server handles the 4 AM boundary.
-  const revision = $derived(platform.os === 'linux' ? dayRevision(watch.view) : '');
+  // Follow the existing shell poll. Leave a selected historical day alone.
   $effect(() => {
-    void revision;
-    untrack(() => {
-      if (date === null || date === current) void readDay(null);
-    });
+    const sweep = watch.view?.lastSweep;
+    if (!loaded || (isToday && sweep !== shownSweep)) {
+      // Keep the last good view during a restart. The next status poll retries.
+      void load(null).catch(() => {});
+    }
   });
   // Rows that are simply here when the screen opens do not play in or glide.
   $effect(() => settle());
@@ -317,11 +315,7 @@
 
 <Page title={isToday ? 'Your day so far' : label} {lede} width="wide">
   {#snippet actions()}
-    {#if platform.os === 'linux' && watch.view?.chatSetup}
-      <a href="/settings#track" class="text-accent-label text-small font-semibold hover:underline">
-        Day settings
-      </a>
-    {:else if platform.os !== 'linux' || (loaded && watch.view && (watch.view.daySource !== 'none' || moments.length || keepers.length))}
+    {#if !platform.sample}
       <Button
         onclick={() =>
           startChat(
@@ -352,9 +346,7 @@
     </div>
   {/if}
 
-  {#if platform.os !== 'linux' || (isToday && watch.view?.collecting && watch.view.daySource === 'apps')}
-    <TitlesOffer />
-  {/if}
+  {#if !platform.sample}<TitlesOffer />{/if}
 
   {#if moments.length && (platform.os !== 'linux' || moments.some((m) => m.kind === 'focus'))}
     {#key date}
@@ -534,17 +526,11 @@
         </ol>
       {:else if loaded}
         <Empty icon="day" title="Nothing noted {isToday ? 'yet today' : 'on this day'}.">
-          {#if isToday && watch.view?.daySource === 'none' && !watch.view.paused}
-            <a href="/settings#choices" class="text-accent-label underline">Choose sources</a>
-            to note app time, site visits, Claude Code projects or changes in selected folders.
-          {:else if isToday && watch.view?.collecting && watch.view.daySource === 'apps'}
-            Uuli checks for the active app about every 20 seconds. Time appears after you switch
-            apps. Some Linux desktops and apps don’t share which window is active.
-          {:else}
-            {isToday
+          {platform.sample
+            ? 'The garden sample only uses fictional activity. Open regular Uuli to start noting your day.'
+            : isToday
               ? emptyTodayLine(watch.view)
               : 'Uuli was not noting your day then, or you discarded what it noted.'}
-          {/if}
         </Empty>
       {/if}
     </Section>

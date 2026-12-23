@@ -17,6 +17,13 @@ export const modes = [
 export type ChatMode = (typeof modes)[number]['value'];
 export const faster = (mode?: ChatMode) =>
   mode === 'auto' || mode === 'approve' || mode === 'edits';
+/** Keep a previously saved choice visible without offering new checkout permissions. */
+export const chatModes = (commands: boolean, saved?: ChatMode | '') =>
+  modes
+    .filter((m) => commands || !faster(m.value) || m.value === saved)
+    .map((m) =>
+      !commands && faster(m.value) ? { ...m, label: m.label + ' (saved)', disabled: true } : m
+    );
 export type ChatChoice = {
   profile: string;
   override?: ModelChoice;
@@ -71,6 +78,8 @@ export interface ModelOption {
 export type PlanWindow = { left: number; resetsAt?: number; expires: number };
 export type PlanUsage = { week?: PlanWindow; fiveHours?: PlanWindow; asOf: number };
 export interface ChatProfile {
+  /** Full text is off for this profile, so the next request excludes chat history. */
+  limited?: boolean;
   usage?: PlanUsage;
   pageAccess?: 'chat' | 'always';
   id: string;

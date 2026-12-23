@@ -4,7 +4,7 @@ import { joinNames } from '#lib/reveal/sources.ts';
 import { cannotSee, type MailState } from '../../cannot-see.ts';
 import type { Part, PassagePart } from '../gate/types.ts';
 import { fillSlots, withTheirWords, type SlottedLine, type TheirWords } from '../watch/context.ts';
-import { here, READ_HERE } from '../words.ts';
+import { here } from '../words.ts';
 import type { Recalled } from './index.ts';
 import { withWeekdays } from './weekdays.ts';
 
@@ -29,7 +29,7 @@ export const HEADINGS = {
   passages: 'Word for word, from what Uuli keeps (documents, pages, messages, prompts)',
   reveal: 'Who the user is',
   // What a chat's read tools gave during the turn (`live/`), sent again with a re-ask.
-  opened: READ_HERE
+  opened: `Read just now, on this ${here.computer}`
 } as const;
 export type Section = keyof typeof HEADINGS;
 

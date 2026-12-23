@@ -47,7 +47,7 @@ const {
   unmakeBucket
 } = await import('../src/lib/server/life/store.ts');
 const { setBucketUse } = await import('../src/lib/server/life/picks.ts');
-const { moneyOf, noteZone, whereNow, zoneCountry } =
+const { moneyOf, noteZone, whereNow, zoneCity, zoneCountry } =
   await import('../src/lib/server/life/place.ts');
 const { recall } = await import('../src/lib/server/recall/index.ts');
 const { recallParts } = await import('../src/lib/server/recall/prompt.ts');
@@ -348,6 +348,13 @@ test('a chat hears each bucket and what it uses, and remembers what the person s
   assert.match(bucketLine(harbor), /calendar: Harbor team/);
   const none = await setBucketUse(turn, { bucket: 'no-such-part', calendar: 'x', because });
   assert.equal(none.kept, false);
+});
+
+test('clock offsets on Windows have the opposite sign to the Etc/GMT identifier', () => {
+  assert.equal(zoneCity('Etc/GMT+8'), 'UTC-8');
+  assert.equal(zoneCity('Etc/GMT-11'), 'UTC+11');
+  assert.equal(zoneCity('America/Los_Angeles'), 'Los Angeles');
+  assert.equal(zoneCity('UTC'), 'UTC');
 });
 
 test('where they are: home is the zone seen most, away is another country, with its money', async () => {

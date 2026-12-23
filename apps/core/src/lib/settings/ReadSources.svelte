@@ -45,6 +45,17 @@
 
   /** Whether there is anything to forget: what the row counts, or anything else held. */
   const forgettable = (r: ReadSource) => r.count > 0 || r.events + r.moments + r.writing > 0;
+  // A migrated profile may still have data from another operating system.
+  const visible = $derived(
+    rows.filter(
+      (r) =>
+        platform.os !== 'win32' ||
+        platform.can(r.id) ||
+        forgettable(r) ||
+        forgotten.includes(r.id) ||
+        r.notes?.length
+    )
+  );
 
   async function forget(r: ReadSource) {
     clearTimeout(disarm);
@@ -73,15 +84,19 @@
   </p>
 {/if}
 <div class="card overflow-hidden">
-  {#each rows as r, i (r.id)}
+  {#each visible as r, i (r.id)}
+    {@const label =
+      r.id === 'messages' && platform.os === 'win32' ? platform.words.chats.name : r.label}
     <div class="flex items-center gap-4 px-4 py-3 {i ? 'border-border-subtle border-t' : ''}">
       <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">{r.label}</div>
+        <div class="text-body font-medium">{label}</div>
         <div class="text-content-muted text-small mt-0.5" aria-live="polite">
           {#if forgetting[r.id] === 'waiting'}
             Waiting for the scan to finish
           {:else if forgotten.includes(r.id)}
-            {FORGOTTEN[r.id]}
+            {r.id === 'messages' && platform.os === 'win32'
+              ? 'Forgotten. Uuli will only read new alerts if chat app alerts are on.'
+              : FORGOTTEN[r.id]}
           {:else}
             {heldLabel(r)}
           {/if}
@@ -98,7 +113,7 @@
           onclick={() => forget(r)}
           class={armed === r.id ? 'bg-status-danger-surface! text-status-danger-label!' : ''}
         >
-          {armed === r.id ? forgetQuestion(r.label) : 'Forget'}
+          {armed === r.id ? forgetQuestion(label) : 'Forget'}
         </Button>
       {/if}
     </div>

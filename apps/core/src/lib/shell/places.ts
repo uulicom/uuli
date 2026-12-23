@@ -151,6 +151,11 @@ export const PLACES: Place[] = [
   }
 ];
 
+/** Surfaces offered both in navigation and in the AI's directions. */
+export function placesFor(system: string): Place[] {
+  return system === 'macOS' ? PLACES : PLACES.filter((place) => place.href !== '/people');
+}
+
 export const railPlaces = PLACES.filter((p) =>
   ['/home', '/list', '/agents', '/agents?tab=connections'].includes(p.href)
 );

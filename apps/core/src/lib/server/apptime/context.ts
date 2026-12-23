@@ -347,6 +347,8 @@ const SCREEN_TIME_OFF = 'Screen Time is off on this Mac';
 export const SCREEN_TIME_SAYS: Record<ScreenTime, string> = {
   unavailable: '',
   on: '',
+  unsupported:
+    'App time covers only the day Uuli noted while running. Time away, on a breather or with Uuli closed is missing.',
   off: `${SCREEN_TIME_OFF}, so Uuli copies nothing from it.`,
   'no-access': 'Uuli cannot read macOS Screen Time without Full Disk Access.',
   unreadable: 'Uuli could not read macOS Screen Time just now, so app time from it may be missing.'
@@ -512,15 +514,19 @@ async function gatedAppTime(
             : 'Uuli has no app time yet.',
           'On Linux Uuli samples the app in front while day notes are on. Apps that do not report focus, pauses and time with Uuli closed can leave gaps.'
         ].join(' ')
-      : !since
-        ? 'Uuli has no app time yet: it comes from macOS Screen Time and the day noted while Uuli runs.'
-        : `Uuli has app time from ${sayDay(since, now)}${
-            started && started > since
-              ? `: before ${sayDay(started, now)} from macOS Screen Time, since then what Uuli noted while running, so time Uuli was closed or on a breather is missing`
-              : started
-                ? ': what Uuli noted while running, so time Uuli was closed or on a breather is missing'
-                : ', from macOS Screen Time'
-          }.${period.from < startOfDay(since) ? ` Nothing before ${sayDay(since, now)}: say so plainly if the question reaches further back.` : ''}`;
+      : screenTime === 'unsupported'
+        ? since
+          ? `Uuli has app time from ${sayDay(since, now)}.`
+          : 'Uuli has no app time yet.'
+        : !since
+          ? 'Uuli has no app time yet: it comes from macOS Screen Time and the day noted while Uuli runs.'
+          : `Uuli has app time from ${sayDay(since, now)}${
+              started && started > since
+                ? `: before ${sayDay(started, now)} from macOS Screen Time, since then what Uuli noted while running, so time Uuli was closed or on a breather is missing`
+                : started
+                  ? ': what Uuli noted while running, so time Uuli was closed or on a breather is missing'
+                  : ', from macOS Screen Time'
+            }.${period.from < startOfDay(since) ? ` Nothing before ${sayDay(since, now)}: say so plainly if the question reaches further back.` : ''}`;
   const said = SCREEN_TIME_SAYS[screenTime];
   return {
     period,

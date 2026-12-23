@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { get } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { agentsLink, type TeamLibrary } from '#lib/chats/team.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
@@ -69,21 +70,21 @@
 </script>
 
 <svelte:head><title>Agents · Uuli</title></svelte:head>
-<div class="flex h-full min-h-0 flex-col">
+<div class="@container flex h-full min-h-0 flex-col">
   <header
-    class="@container flex flex-wrap-reverse items-center justify-between gap-x-5 border-b border-border-subtle px-4 sm:px-8"
+    class="@container flex flex-wrap-reverse items-center justify-between gap-x-5 border-b border-border-subtle px-4 @min-[35rem]:px-8"
   >
-    <nav aria-label="Agents" class="flex items-stretch gap-4 overflow-auto @lg:gap-7">
+    <nav aria-label="Agents" class="flex flex-wrap items-stretch gap-x-4 @min-[35rem]:gap-x-7">
       {#each tabs as [value, icon, label]}
         <a
           href={agentsLink(folder, value)}
           aria-current={tab === value ? 'page' : undefined}
-          class="flex shrink-0 items-center gap-2 border-b-2 py-5 text-small font-semibold hover:text-accent-label {tab ===
+          class="flex shrink-0 items-center gap-2 border-b-2 py-3 @min-[35rem]:py-5 text-small font-semibold hover:text-accent-label {tab ===
           value
             ? 'border-accent text-accent-label'
             : 'border-transparent text-content-secondary'}"
         >
-          <span class="hidden @lg:inline-flex"><Icon name={icon} /></span>{label}
+          <span class="hidden @min-[35rem]:inline-flex"><Icon name={icon} /></span>{label}
           {#if value === 'activity' && waiting}<span
               class="rounded-full bg-accent-surface px-2 text-accent-label"
               title="Waiting for you"
@@ -116,7 +117,9 @@
           <MissionControl
             {library}
             {folder}
-            startTask={() => goto(agentsLink(folder, 'workflows', ''))}
+            startTask={platform.can('live-commands')
+              ? () => goto(agentsLink(folder, 'workflows', ''))
+              : undefined}
             onWaiting={(n) => (active = n)}
           />
         {:else if tab === 'workflows'}

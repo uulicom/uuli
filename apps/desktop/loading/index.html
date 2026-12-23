@@ -65,6 +65,38 @@
         max-inline-size: 300px;
         margin-block-start: 4px;
       }
+      #transfer:not([hidden]) {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-variant-numeric: tabular-nums;
+        font-size: 13px;
+        color: #b59aee;
+      }
+      #transfer strong {
+        font-weight: 650;
+      }
+      @media (prefers-color-scheme: light) {
+        #transfer:not([hidden]) {
+          color: #6335a7;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #transfer:not([aria-valuenow]) svg {
+          animation: rotate 1s linear infinite;
+        }
+        #arc {
+          transition: stroke-dashoffset 180ms linear;
+        }
+      }
+      @keyframes rotate {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+      #note {
+        max-inline-size: 330px;
+      }
       .actions {
         display: flex;
         gap: 10px;
@@ -104,6 +136,31 @@
         <p id="title">Checking whether Uuli is already open…</p>
         <p id="detail" class="muted" hidden></p>
       </div>
+      <div hidden id="transfer" role="progressbar" aria-label="Downloading Uuli">
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 32 32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3"
+          aria-hidden="true"
+        >
+          <circle cx="16" cy="16" r="13" opacity="0.2" />
+          <circle
+            id="arc"
+            cx="16"
+            cy="16"
+            r="13"
+            pathLength="100"
+            stroke-dasharray="100"
+            transform="rotate(-90 16 16)"
+          />
+        </svg>
+        <strong id="percent"></strong>
+        <span class="muted" id="bytes"></span>
+      </div>
+      <p hidden id="note" role="status" class="muted"></p>
       <p hidden id="elapsed" class="muted" aria-live="off"></p>
       <div class="actions">
         <button hidden id="quit">Quit Uuli</button>

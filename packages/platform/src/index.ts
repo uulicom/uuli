@@ -11,7 +11,14 @@ export {
 export { os, machine, osOf, machineOf, osName, type Os, type Machine } from './os.ts';
 export { linuxImage, linuxPdfPreview, linuxDocumentFont } from './actions/media-linux.ts';
 export { linuxTrashDir } from './actions/files-linux.ts';
-export { dataDir, logsDir, userFolder, type UserFolderKind, type Where } from './dirs.ts';
+export {
+  dataDir,
+  logsDir,
+  redirectedFolder,
+  userFolder,
+  type UserFolderKind,
+  type Where
+} from './dirs.ts';
 export { run, type RunOptions, type RunResult } from './exec.ts';
 export { startSupervised, type Supervised, type SupervisedOptions } from './supervised.ts';
 export { runGrouped, type GroupedOptions, type GroupedResult } from './grouped.ts';
@@ -41,7 +48,7 @@ export {
   restoreFromTrash,
   trashFiles
 } from './actions/files.ts';
-export { frontApp, frontWindowTitle } from './actions/front.ts';
+export { frontApp, frontWindowTitle, windowsIdleMs } from './actions/front.ts';
 export { linuxWorktreeAvailable, linuxWorktreeCommand } from './actions/git-linux.ts';
 export { linuxDefender, type LinuxDefender } from './actions/defender-linux.ts';
 export {

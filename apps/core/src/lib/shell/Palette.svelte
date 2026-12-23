@@ -10,7 +10,7 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { FIND_HEADING, findable, type FindAnswer, type FindHit, type FindKind } from './find.ts';
   import { findSettings, sectionFor } from '../settings/catalog.ts';
-  import { PLACES } from './places.ts';
+  import { placesFor } from './places.ts';
   import { palette } from './palette.svelte.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
@@ -186,7 +186,7 @@
         });
     }
     const beforePlaces = out.length;
-    for (const p of PLACES)
+    for (const p of placesFor(platform.words.system))
       if (has(p.label) || p.words.some(has))
         out.push({
           heading: q && out.length === beforePlaces ? 'Places' : undefined,

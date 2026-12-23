@@ -1,5 +1,6 @@
 <script lang="ts">
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
+  import { palette } from '#lib/shell/palette.svelte.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { api } from '#lib/api.ts';
@@ -37,7 +38,6 @@
   import { isWaiting, type KeeperView } from '#lib/keepers/types.ts';
   import { homeView, NOW_LINE, sayBack, type Entry } from '#lib/keepers/views.ts';
   import { platform } from '#lib/platform.svelte.ts';
-  import { palette } from '#lib/shell/palette.svelte.ts';
   import { refreshWatch, setWatch, watch } from '#lib/shell/watch.svelte.ts';
   import HomeVoice from '#lib/settings/HomeVoice.svelte';
   import Count from '#lib/ui/Count.svelte';
@@ -212,17 +212,11 @@
    * Up to three asks under the box, from the person's own items; a reply only where none is got and
    * one fits.
    */
-  const setup = $derived(watch.view?.chatSetup);
-  let searchText = $state('');
-  const examples = $derived.by(() => {
-    if (!kept.loaded || setup || (platform.os === 'linux' && !watch.view)) return [];
-    const context = watch.view?.taskLimit
-      ? 'question'
-      : watch.view?.daySource === 'none'
-        ? 'tasks'
-        : 'all';
-    return exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id), 3, context);
-  });
+  const examples = $derived(
+    kept.loaded && !platform.sample
+      ? exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id))
+      : []
+  );
   /**
    * Writes a reply on an item, as the person asked: a reply, never the plan Get it ready may pick
    * by the job. Under the box when its row is not in view.
@@ -289,7 +283,9 @@
         <p class="text-content-muted text-small">{today}</p>
       </div>
       <p class="text-content-secondary text-reading mt-1.5" aria-live="polite">
-        {#if !kept.loaded || !watch.view}
+        {#if platform.sample}
+          Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
+        {:else if !kept.loaded || !watch.view}
           &nbsp;
         {:else if watch.view.daySource === 'none' && !watch.view.paused}
           No activity sources selected.
@@ -330,39 +326,16 @@
       </p>
     </header>
 
-    {#if setup}
-      <form
-        class="field flex flex-col gap-2 rounded-14 px-3.5 py-3 focus-within:border-accent-line"
-        aria-label="Search on this computer"
-        onsubmit={(e) => {
-          e.preventDefault();
-          palette.query = searchText.trim();
-          palette.open = true;
-        }}
+    {#if platform.sample}
+      <button
+        type="button"
+        class="field pressable flex items-center gap-3 px-4 py-3 text-start text-body hover:bg-surface-card-hover"
+        aria-haspopup="dialog"
+        onclick={() => (palette.open = true)}
       >
-        <div class="flex items-center gap-2 text-content-secondary">
-          <Icon name="search" size={18} />
-          <input
-            type="search"
-            bind:value={searchText}
-            aria-label="Search on this computer"
-            placeholder="Find a file, chat or task"
-            class="text-reading text-content-primary min-w-0 flex-1 bg-transparent outline-none"
-          />
-          <button type="submit" class="text-small text-accent-label font-medium">Search</button>
-        </div>
-        <p class="text-small text-content-secondary">
-          {setup === 'private-mode'
-            ? 'Private mode is on. Search stays on this computer.'
-            : 'You can search without AI.'}
-          <a
-            class="text-accent-label inline-block underline underline-offset-2"
-            href={setup === 'private-mode' ? '/settings#private-mode' : '/settings#primary'}
-          >
-            {setup === 'private-mode' ? 'Review Private mode' : 'Connect an AI for chat'}
-          </a>
-        </p>
-      </form>
+        <Icon name="search" size={17} /> Search the garden club sample
+        <kbd class="ms-auto text-small text-content-muted">{platform.shortcut.label('K')}</kbd>
+      </button>
     {:else}
       <form
         class="in-turn field focus-within:border-accent-line flex flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"

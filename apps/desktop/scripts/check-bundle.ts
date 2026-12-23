@@ -2,6 +2,7 @@
 // fails the release, one line each.
 //
 //   node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
+//   node apps/desktop/scripts/check-bundle.ts --windows --server apps/desktop/stage/server
 //   node apps/desktop/scripts/check-bundle.ts --app <Uuli.app> [--version x.y.z]
 //
 // What it refuses:
@@ -17,6 +18,7 @@
 // With --app: also Node and the shell, and the version in Info.plist.
 // Signatures are not checked here: scripts/sign.ts does that. Node built-ins only.
 import { createHash } from 'node:crypto';
+import { windowsModels } from './windows-models.ts';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
 import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
 import { intact } from '../../../packages/models/src/model-files.ts';
@@ -34,6 +36,7 @@ import {
 import { basename, extname, join, relative, sep } from 'node:path';
 import {
   SHIP_TARGET,
+  WINDOWS_VOICE_TARGET,
   readManifest,
   sha256,
   type ShippingManifest
@@ -139,38 +142,25 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
 
   problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
   const stamp = join(root, MODELS, 'RELEASE.json');
-  if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
-  else {
-    let r: { tag?: string; files?: string[] } = {};
-    try {
-      r = JSON.parse(readFileSync(stamp, 'utf8'));
-    } catch {
-      problems.push(`${MODELS}/RELEASE.json is not JSON`);
-    }
-    const got = [...(r.files ?? [])].sort();
-    const want = m.assets.map((a) => a.name).sort();
-    if (r.tag !== m.tag) problems.push(`the models are from ${r.tag}, not ${m.tag}`);
-    for (const f of got) if (m.never.includes(f)) problems.push(`the models include ${f}`);
-    if (got.join(',') !== want.join(','))
-      problems.push(`the models were unpacked from ${got.join(', ')}, not ${want.join(', ')}`);
-  }
-
-  for (const piece of NEEDED)
-    if (!existsSync(join(root, piece))) problems.push(`missing: ${piece}`);
-  return problems;
+  return [...problems, ...checkRelease(root, m, stamp)];
 }
 
-/** Common data and licence checks. Only the signed release carries setup audio. */
 export async function checkPayload(
   root: string,
   m: ShippingManifest,
   target: string,
-  allowed = new Set<string>()
-): Promise<string[]> {
-  const problems: string[] = [];
+  allowed = new Set<string>(),
+  windows = false
+) {
   const { files, links } = walk(root);
+  const problems: string[] = [];
+  const pins = windows ? windowsModels() : null;
   for (const link of links) {
     const rel = relative(root, link).split(sep).join('/');
+    if (windows) {
+      problems.push('Unexpected link in Windows installer: ' + rel);
+      continue;
+    }
     let target: string;
     try {
       target = realpathSync(link);
@@ -188,6 +178,14 @@ export async function checkPayload(
     const name = basename(file);
     const ext = extname(name).toLowerCase();
 
+    if (pins && rel.startsWith(MODELS + '/')) {
+      const name = rel.slice(MODELS.length + 1);
+      const pin = pins.get(name);
+      if (!pin) problems.push('Unexpected model file: ' + name);
+      else if ((await sha256(file)) !== pin) problems.push('Changed Windows model file: ' + name);
+      pins.delete(name);
+    }
+
     const speech =
       AUDIO.has(ext) ||
       ext === '.safetensors' ||
@@ -201,7 +199,7 @@ export async function checkPayload(
         ? m.speechFiles[rel.slice(MODELS.length + 1)]
         : undefined;
       if (!want) problems.push(`a voice or audio file that shipping.json does not list: ${rel}`);
-      else if ((await sha256(file)) !== want)
+      else if (!windows && (await sha256(file)) !== want)
         problems.push(`not the file shipping.json lists: ${rel}`);
     }
 
@@ -233,7 +231,9 @@ export async function checkPayload(
   if (existsSync(join(root, evaluationModel)))
     problems.push(`an evaluation model: ${evaluationModel}`);
 
+  if (pins) for (const file of pins.keys()) problems.push('Missing Windows model file: ' + file);
   if (
+    !windows &&
     m.dictation &&
     !(await intact(join(root, MODELS, 'dictation', m.dictation), dictationFiles[m.dictation]))
   )
@@ -241,6 +241,47 @@ export async function checkPayload(
   for (const path of ['node_modules/@uuli/models/dev-assets', MODELS + '/uuli/decima']) {
     if (existsSync(join(root, path))) problems.push('Unexpected local model data: ' + path);
   }
+  return problems;
+}
+
+export async function checkWindowsServer(server: string, arch = process.arch): Promise<string[]> {
+  if (!existsSync(server)) return ['Missing Windows server folder'];
+  const root = realpathSync(server);
+  const problems = await checkPayload(root, readManifest(), WINDOWS_VOICE_TARGET, new Set(), true);
+  for (const piece of [
+    'apps/core/build/index.js',
+    'apps/core/mcp-bridge.mjs',
+    'node_modules/@uuli/models/runtime.json',
+    `node_modules/@koromix/koffi-win32-${arch}/package.json`,
+    `node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/onnxruntime_binding.node`,
+    `node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/onnxruntime.dll`,
+    'licenses/LICENSE',
+    'licenses/NOTICE'
+  ])
+    if (!existsSync(join(root, piece))) problems.push('missing: ' + piece);
+  return problems;
+}
+
+function checkRelease(root: string, m: ShippingManifest, stamp: string) {
+  const problems: string[] = [];
+  if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
+  else {
+    let r: { tag?: string; files?: string[] } = {};
+    try {
+      r = JSON.parse(readFileSync(stamp, 'utf8'));
+    } catch {
+      problems.push(`${MODELS}/RELEASE.json is not JSON`);
+    }
+    const got = [...(r.files ?? [])].sort();
+    const want = m.assets.map((a) => a.name).sort();
+    if (r.tag !== m.tag) problems.push(`the models are from ${r.tag}, not ${m.tag}`);
+    for (const f of got) if (m.never.includes(f)) problems.push(`the models include ${f}`);
+    if (got.join(',') !== want.join(','))
+      problems.push(`the models were unpacked from ${got.join(', ')}, not ${want.join(', ')}`);
+  }
+
+  for (const piece of NEEDED)
+    if (!existsSync(join(root, piece))) problems.push(`missing: ${piece}`);
   return problems;
 }
 
@@ -277,7 +318,10 @@ async function main(): Promise<void> {
     console.error('check-bundle: give --server <dir> or --app <Uuli.app>');
     process.exit(1);
   }
-  const problems = await checkServer(server, readManifest());
+  if (app && args.includes('--windows')) throw Error('Use --server with --windows.');
+  const problems = args.includes('--windows')
+    ? await checkWindowsServer(server)
+    : await checkServer(server, readManifest());
   if (app) problems.push(...checkApp(app, flag('--version')));
   if (problems.length) {
     for (const line of problems) console.error(`check-bundle: ${line}`);

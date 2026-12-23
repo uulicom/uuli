@@ -10,7 +10,8 @@ export const NO_AI_LINE = {
   before: 'Uuli has no AI to use yet. Pick one in ',
   text: 'Settings',
   after: ', under AI providers.',
-  href: '/settings#connect'
+  href: '/settings#connect',
+  sampleText: 'AI is off in the garden sample. Open regular Uuli to choose a provider.'
 };
 
 /** The same line as plain text: what the server answers, and what the floating panel shows. */

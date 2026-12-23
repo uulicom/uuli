@@ -22,7 +22,7 @@ const { memory } = await import('@uuli/memory');
 const { GET } = await import('../src/routes/api/agents/+server.ts');
 const { POST } = await import('../src/routes/api/chats/[id]/participants/+server.ts');
 const { consult, proposedQuestion } = await import('../src/lib/server/workflows/consult.ts');
-const { getChat, listChats, withIdleChat } = await import('../src/lib/server/chats.ts');
+const { getChat, listChats, withIdleChat, tryAgain } = await import('../src/lib/server/chats.ts');
 const mem = await memory();
 const access = {
   agent: { cli: 'codex' as const, profileDir },
@@ -285,8 +285,33 @@ test('repeated directives preserve prose and failed guests have complete trails'
     assert.deepEqual(failed.trail?.steps, []);
     assert.equal(failed.trail?.summary, '');
     assert.equal(typeof failed.trail?.ms, 'number');
+    assert.equal(await tryAgain('park', failed.id), null);
+    assert.equal((await getChat('park'))!.messages.at(-1)?.id, failed.id);
   } finally {
     useCliRunner(fake.runner);
+  }
+});
+
+test('a first mention names a new chat and respects an existing title', async () => {
+  for (const [id, title] of [
+    ['seedling', 'New chat'],
+    ['garden', 'Planting plans']
+  ]) {
+    await mem.db.query('insert into chats(id,title) values ($1,$2)', [id, title]);
+    const brief = '@Leo Which seeds should we start?';
+    await consult(
+      id,
+      {
+        action: 'mention',
+        after: null,
+        folder: '',
+        recipients: ['builtin-architect'],
+        brief,
+        revision
+      },
+      new AbortController().signal
+    );
+    assert.equal((await getChat(id))?.chat.title, title === 'New chat' ? brief : title);
   }
 });
 

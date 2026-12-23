@@ -69,6 +69,11 @@
           })
         : null)
   );
+  const shared = $derived(
+    data?.folders
+      .filter((f) => f.redirected && !choice?.folders.includes(f.path))
+      .map((f) => f.name) ?? []
+  );
   const options = $derived(
     mode === 'connected' && choice ? readyOptions(choice, platform.can('mail')) : null
   );
@@ -107,6 +112,12 @@
         </span>
       {/if}
     </div>
+  {/if}
+  {#if shared.length}
+    <p class="text-small text-content-secondary max-w-[29rem] text-balance">
+      Windows redirects {shared.join(', ')}. These folders may be shared with another computer. Uuli
+      will skip them unless you select them in “Choose what it reads”.
+    </p>
   {/if}
   {#if options && choice}
     {@const current = choice}
@@ -162,8 +173,7 @@
       Choose what it reads
     </Button>
   </div>
-  {#if firstRun && mayNote(choice, true, platform.os)}<NoteDay
-      apps={choice?.sources.apps}
+  {#if firstRun && !platform.sample && mayNote(choice, true, platform.os)}<NoteDay
       bind:noteDay
     />{/if}
 </div>

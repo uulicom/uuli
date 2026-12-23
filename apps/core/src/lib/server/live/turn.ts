@@ -1,3 +1,4 @@
+import { available } from '@uuli/platform';
 import { retireThread } from '../ai/continuity.ts';
 import type { scope } from '../diagnostics.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
@@ -237,13 +238,16 @@ export function liveTools(access: AccessChoice | null): TurnTools | null {
   const linux = os === 'linux' && !isScratchCopy() && !process.env.UULI_SCAN_HOME;
   return {
     files: readHome() !== null,
-    calendar: !linux && calendarOn(access),
+    calendar: available('calendar') && calendarOn(access),
     messages: !linux && access.deep?.messages === true,
-    ...(!linux && access.deep?.mail === true ? { mail: true as const } : {}),
+    ...(available('mail') && access.deep?.mail === true ? { mail: true as const } : {}),
     pages: true,
     ...(historyOn(access) && readHome() !== null ? { history: true as const } : {}),
     ...(access.liveWrites === true && readHome() !== null ? { writes: true as const } : {}),
-    ...(!linux && access.liveWrites === true && readHome() !== null && installsOn(access)
+    ...(available('live-commands') &&
+    access.liveWrites === true &&
+    readHome() !== null &&
+    installsOn(access)
       ? { installs: true as const }
       : {})
   };

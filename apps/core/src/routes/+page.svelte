@@ -25,6 +25,7 @@
     PRIVACY_MODES,
     firstChoice,
     quickChoice,
+    withRead,
     setupDisclosure,
     canStart,
     connectedPicks,
@@ -39,6 +40,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Toasts from '#lib/ui/Toasts.svelte';
   import { ms, settle } from '#lib/ui/motion.ts';
 
@@ -194,13 +196,13 @@
   const PATH = $derived<Screen[]>(
     !firstRun
       ? ['ready', 'run']
-      : platform.os === 'linux'
-        ? ['landing', 'ready', 'run']
-        : ['landing', 'ready', 'folders', 'run']
+      : platform.can('full-disk-access')
+        ? ['landing', 'ready', 'folders', 'run']
+        : ['landing', 'ready', 'run']
   );
   const PATH_WORDS: Record<string, string> = {
     landing: 'Choose a mode',
-    folders: platform.os === 'linux' ? 'Permissions' : 'Mac permissions',
+    folders: 'Folder permissions',
     ready: 'Review',
     access: 'Your choices',
     run: 'Getting to know you'
@@ -220,7 +222,7 @@
   const narration = $derived.by((): SetupStep | null => {
     if (!checked || screen === 'reveal' || interrupted) return null;
     if (comparing) return 'compare';
-    if (choosingAI) return mode === 'private' ? 'ready' : 'profiles';
+    if (choosingAI) return mode === 'private' || platform.os === 'win32' ? 'ready' : 'profiles';
     if (screen === 'landing') return null;
     if (screen === 'folders') return allowing ? 'files' : 'disk';
     return screen;
@@ -452,7 +454,7 @@
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
       ({ id } = await api.startRun(choice, {
-        noteDay: firstRun && mayNote(choice, noteDay, platform.os)
+        noteDay: firstRun && !platform.sample && mayNote(choice, noteDay, platform.os)
       }));
     } catch (e) {
       error = e instanceof Error ? e.message : 'Uuli could not start the run.';
@@ -553,7 +555,7 @@
           <button
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
-            aria-label={choosingAI ? 'Back to privacy choices' : 'Back'}
+            aria-label={choosingAI && !platform.sample ? 'Back to privacy choices' : 'Back'}
             onclick={back}
             disabled={checking}
           >
@@ -563,7 +565,7 @@
         {/if}
         {#if comparing}
           <span class="text-content-secondary text-small ps-2.5" role="status">
-            1 of 2 · Choose a mode
+            1 of 2 · {platform.sample ? 'Garden club' : 'Choose a mode'}
           </span>
         {:else if choosingAI}
           <span class="step-label text-content-secondary text-small" role="status">
@@ -621,7 +623,19 @@
           notice={rebuilt ? REBUILT_LINE : undefined}
         />
         {#if comparing}
-          <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+          {#if platform.sample}
+            <section class="mx-auto flex max-w-md flex-col items-center gap-4 px-5 text-center">
+              <h1 class="text-level-4 font-semibold">Explore the garden club sample</h1>
+              <p class="text-body text-content-secondary">
+                Try a reveal with fictional files, browser visits and chat alerts. This sample uses
+                Private mode and starts fresh each time. Close this window to end the sample. Your
+                usual profile stays separate.
+              </p>
+              <Button size="lg" onclick={() => choosePrivacy('private')}>Start sample</Button>
+            </section>
+          {:else}
+            <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+          {/if}
           {#if rebuilt}<p class="text-small mt-2">{REBUILT_LINE}</p>{/if}
         {:else if choosingAI}
           <div class="mx-auto flex w-full max-w-[44rem] flex-col items-center gap-2 text-center">
@@ -641,10 +655,37 @@
             {/if}
             {#if pending}
               {@const choice = pending}
+              {#if platform.os === 'win32' && platform.can('messages')}
+                <div
+                  class="flex w-full max-w-md items-center justify-between gap-3 rounded-12 bg-surface-card p-3 text-start"
+                >
+                  <div>
+                    <p class="text-body font-medium">{w.chats.read}</p>
+                    <p class="text-small text-content-secondary">
+                      {platform.sample
+                        ? 'Include two fictional alerts from Slack and Teams.'
+                        : 'Include saved notification previews from chat apps. Some alerts may be missing or cut short.'}
+                    </p>
+                  </div>
+                  <Toggle
+                    label={w.chats.read}
+                    checked={!!choice.sources.messages}
+                    disabled={checking || preparing}
+                    onchange={(on) => (pending = withRead(choice, 'messages', on))}
+                  />
+                </div>
+              {/if}
               <p class="text-small text-content-secondary text-balance">
-                {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '')}
+                {setupDisclosure(
+                  choice,
+                  picks,
+                  choice.agent ? AI_NAME[choice.agent.cli] : '',
+                  w.system
+                )}
               </p>
-              {#if noteDay && mayNote(choice, true, platform.os)}<p class="text-small">
+              {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
+                  class="text-small"
+                >
                   Note my day will start after the scan.
                 </p>{/if}
               <Button
@@ -723,8 +764,8 @@
                 and setup starts over in this window. You can’t undo this.
               </p>
               <p>
-                Production, project files, Mac permissions and sign-ins in other apps stay as they
-                are.
+                Production, project files, {w.computer} permissions and sign-ins in other apps stay as
+                they are.
               </p>
               {#if resetNote}<p role="alert" class="text-status-danger-label">{resetNote}</p>{/if}
             </Confirm>

@@ -393,9 +393,10 @@ interface Folded {
   complete: boolean;
 }
 
-function isFile(path: string): boolean {
+function isFile(path: string, singleName = false): boolean {
   try {
-    return lstatSync(path).isFile();
+    const file = lstatSync(path);
+    return file.isFile() && (!singleName || file.nlink === 1);
   } catch {
     return false;
   }
@@ -482,7 +483,7 @@ export function journalDrafts(dirs: readonly string[]) {
       !file ||
       batch.restored.has(file.to) ||
       !dirs.includes(dirname(file.to)) ||
-      !isFile(file.to)
+      !isFile(file.to, true)
     )
       return [];
     return [{ id: batch.head.id, title: batch.head.title, file: file.to }];

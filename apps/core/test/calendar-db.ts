@@ -1,8 +1,8 @@
 // Calendar's own database in a made-up home, cut to the tables and columns the calendar reader
 // asks for. One builder for every test, so a change to what the reader asks for is made once.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { APPLE_EPOCH_OFFSET } from '@uuli/funnel';
 
 export interface CalendarRow {
@@ -35,9 +35,9 @@ export function calendarDb(home: string, rows: CalendarRow[]): void {
   const occurrences = rows.flatMap((r, i) =>
     Array.from({ length: r.weeks ?? 1 }, (_, w) => `(${i + 1}, ${start(r) + w * 7 * 86_400})`)
   );
-  execFileSync('/usr/bin/sqlite3', [
-    db,
-    `create table Calendar (ROWID integer primary key, title text);
+  const calendar = new DatabaseSync(db);
+  try {
+    calendar.exec(`create table Calendar (ROWID integer primary key, title text);
 create table Location (ROWID integer primary key, title text);
 create table Participant (ROWID integer primary key, owner_id integer, status integer, is_self integer);
 create table CalendarItem (ROWID integer primary key, summary text, start_date real, end_date real, all_day integer,
@@ -47,6 +47,8 @@ create table OccurrenceCache (event_id integer, occurrence_date real, occurrence
 ${calendars.map((c, i) => `insert into Calendar values (${i + 1}, '${c}');`).join('\n')}
 ${places.map((p, i) => `insert into Location values (${i + 1}, '${p}');`).join('\n')}
 ${rows.length ? `insert into CalendarItem (ROWID, summary, start_date, end_date, all_day, calendar_id, location_id, has_recurrences, status) values\n  ${rows.map(item).join(',\n  ')};` : ''}
-${rows.length ? `insert into OccurrenceCache (event_id, occurrence_date) values ${occurrences.join(', ')};` : ''}`
-  ]);
+${rows.length ? `insert into OccurrenceCache (event_id, occurrence_date) values ${occurrences.join(', ')};` : ''}`);
+  } finally {
+    calendar.close();
+  }
 }

@@ -73,6 +73,28 @@ const DATA = {
 const MAC = () => true;
 
 describe('quickChoice', () => {
+  test('a redirected Windows folder needs a choice even in fully connected mode', () => {
+    const path = '\\\\Host\\Home\\Downloads';
+    const data = {
+      ...DATA,
+      folders: [
+        ...DATA.folders,
+        { name: 'Downloads', path, kind: 'everyday' as const, redirected: true }
+      ]
+    };
+    const options = {
+      data,
+      can: MAC,
+      mode: 'connected' as const,
+      fullDisk: false,
+      answer: { yes: true }
+    };
+    const first = quickChoice(options);
+    assert.ok(!first.folders.includes(path));
+    assert.ok(first.folders.includes('/home/ada/Documents'));
+    const saved = { ...first, folders: [path] };
+    assert.deepEqual(quickChoice({ ...options, data: { ...data, saved } }).folders, [path]);
+  });
   test('a first run reads the defaults and every place, with messages and calendar off', () => {
     const c = quickChoice({ data: DATA, can: MAC, answer: null, fullDisk: false });
     assert.equal(c.sources.apps, true);
@@ -292,6 +314,17 @@ describe('readsLine', () => {
   test('the question names only what this computer can read', () => {
     assert.equal(readsAsked(MAC), 'messages and calendar');
     assert.equal(
+      readsAsked((id) => id === 'messages' || id === 'alerts'),
+      'chat app alerts'
+    );
+    assert.equal(
+      readsLine({ sources: { messages: true }, folders: [] }, [], {
+        computer: 'computer',
+        system: 'Windows'
+      }),
+      'Uuli will read your chat app alerts on this computer. Your reveal stays on this computer.'
+    );
+    assert.equal(
       readsAsked((id) => id !== 'calendar'),
       'messages'
     );
@@ -331,6 +364,13 @@ test('noting requires a separate opt-in and a selected, permitted source', () =>
   assert.equal(mayNote({ ...choice, deep: undefined }, true), false);
   assert.equal(mayNote({ ...choice, sources: { calendar: true } }, true), true);
   assert.equal(mayNote(null, true), false);
+  const apps = { sources: { apps: true }, folders: [] };
+  assert.equal(mayNote(apps, false, 'win32'), false);
+  assert.equal(mayNote(apps, true, 'win32'), true);
+  assert.equal(mayNote(apps, true, 'darwin'), false);
+  assert.equal(mayNote({ ...choice, sources: { calendar: true } }, true, 'win32'), false);
+  assert.equal(mayNote({ ...choice, sources: { messages: true } }, true, 'win32'), true);
+  assert.equal(mayNote({ ...choice, deep: undefined }, true, 'win32'), false);
 });
 describe('noteAfterRun', () => {
   const run = () => ({
@@ -429,6 +469,30 @@ test('the meter drops as switches go off', async () => {
     '2 of 2 permissions selected',
     'a switch not shown does not count'
   );
+});
+
+test('Windows setup keeps redirected folders and chat alerts out until chosen', async () => {
+  const { firstChoice, setupDisclosure } = await import('../src/lib/flow/read-my-mac.ts');
+  const shared = { ...DATA.folders[0], path: 'Z:\\Documents', redirected: true };
+  const data = { ...DATA, folders: [...DATA.folders, shared] };
+  for (const { id: mode } of PRIVACY_MODES) {
+    const choice = firstChoice({
+      mode,
+      data,
+      agentKey: mode === 'private' ? 'none' : 'codex|C:\\studio',
+      can: (id) => !['mail', 'calendar', 'imessage'].includes(id)
+    });
+    const summary = (c: AccessChoice) => setupDisclosure(c, undefined, 'Codex', 'Windows');
+    assert.equal(choice.folders.includes(shared.path), false);
+    assert.equal(choice.deep.messages, false);
+    assert.equal(choice.sources.messages, false);
+    assert.doesNotMatch(summary(choice), /alerts|Messages|Calendar|Mac\b|Apple Mail/);
+    const selected = withRead(choice, 'messages', true);
+    assert.equal(selected.deep?.messages, true);
+    assert.match(summary(selected), /chat app alerts/);
+    assert.doesNotMatch(summary(selected), /Messages|Calendar|Mac\b|Apple Mail/);
+    assert.equal(summary(withRead(selected, 'messages', false)), summary(choice));
+  }
 });
 
 test('Linux presets cannot propose unavailable sources or start day notes automatically', async () => {

@@ -2,7 +2,7 @@
 // tests run it with plain Node; each screen passes in the computer's words from the page's store.
 import type { ScanProgress, Reveal } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
-import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
+import { sourceLabel } from '#lib/reveal/sources.ts';
 import { plural } from '#lib/settings/words.ts';
 
 /** How a source's line on the run screen looks: its mark, the mark's colour, and its words. */
@@ -11,7 +11,7 @@ export interface PhaseLook {
   mark: 'live' | 'tick' | 'dot';
   /** The mark's colour, from the design tokens. */
   tone: string;
-  words: (p: ScanProgress) => string;
+  words: (p: ScanProgress, w?: Words) => string;
 }
 
 const said = (p: ScanProgress) => p.message;
@@ -26,8 +26,8 @@ export const PHASE_LOOK = {
   partial: {
     mark: 'tick',
     tone: 'text-status-caution-label',
-    words: (p) =>
-      `${p.message.replace(/\.$/, '')}. ${SOURCE_LABEL[p.source]} was read only in part.`
+    words: (p, w?: Words) =>
+      `${p.message.replace(/\.$/, '')}. ${sourceLabel(p.source, w)} ${p.source === 'messages' && w?.system === 'Windows' ? 'were' : 'was'} read only in part.`
   },
   skipped: { mark: 'dot', tone: 'bg-content-muted', words: said },
   error: { mark: 'dot', tone: 'bg-status-danger', words: said }

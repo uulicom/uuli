@@ -282,8 +282,9 @@
   {@render children()}
 </div>
 <div
-  class:compact-actions={!toolbar && platform.os === 'linux'}
-  class="flex shrink-0 items-center {toolbar ? 'gap-2 flex-wrap' : 'flex-col justify-end gap-0.5'}"
+  class="flex shrink-0 items-center {toolbar
+    ? 'gap-2 flex-wrap'
+    : 'compose-actions flex-col justify-end gap-0.5'}"
 >
   <input
     hidden
@@ -324,11 +325,10 @@
 </div>
 
 <style>
-  @media (max-height: 820px) {
-    .compact-actions {
+  @media (min-width: 760px) and (max-height: 720px) {
+    .compose-actions {
       flex-direction: row;
-      align-self: end;
-      gap: 0.25rem;
+      align-items: flex-end;
     }
   }
 </style>

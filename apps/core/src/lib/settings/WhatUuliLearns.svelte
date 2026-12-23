@@ -17,8 +17,8 @@
    */
 
   const LEARN = 'Learn from my chats';
-  const promptsText = $derived(switchText('aiPrompts', platform.words));
-  const turnsText = $derived(switchText('aiTurns', platform.words));
+  const PROMPTS = $derived(switchText('aiPrompts', platform.words));
+  const TURNS = $derived(switchText('aiTurns', platform.words));
 
   let loaded = $state(false);
   let failed = $state(false);
@@ -150,24 +150,24 @@
       </div>
     {:else}<div id="first-prompt" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">{promptsText.label}</div>
-          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{promptsText.reads}</div>
+          <div class="text-body font-medium">{PROMPTS.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{PROMPTS.reads}</div>
         </div>
         <Toggle
           checked={ai !== 'off'}
-          label={promptsText.label}
+          label={PROMPTS.label}
           onchange={(on) => setAi(on ? 'first' : 'off')}
         />
       </div>
       <!-- Nested under the first: every message is read only on top of each first one. -->
       <div id="all-prompts" tabindex="-1" class="flex items-center gap-4 py-3 ps-8 pe-4">
         <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">{turnsText.label}</div>
-          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{turnsText.reads}</div>
+          <div class="text-body font-medium">{TURNS.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{TURNS.reads}</div>
         </div>
         <Toggle
           checked={ai === 'all'}
-          label={turnsText.label}
+          label={TURNS.label}
           disabled={ai === 'off'}
           onchange={(on) => setAi(on ? 'all' : 'first')}
         />

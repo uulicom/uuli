@@ -6,8 +6,8 @@ import type { Capabilities, FeatureId, Machine, Os } from '@uuli/platform';
 
 /** The computer's own name for each thing Uuli mentions in a sentence. */
 export interface Words {
-  /** "Mac", "PC", "computer": "on this Mac", "your PC's voice". */
-  computer: Machine;
+  /** The name in sentences such as “on this computer”. */
+  computer: 'Mac' | 'computer';
   /** The system's name: "Finder or macOS said no". */
   system: string;
   /** Where a file is shown: "Show in Finder". */
@@ -51,7 +51,7 @@ const WORDS: Record<Machine, Words> = {
     chats: MAC_CHATS
   },
   PC: {
-    computer: 'PC',
+    computer: 'computer',
     system: 'Windows',
     fileManager: 'File Explorer',
     trash: 'Recycle Bin',

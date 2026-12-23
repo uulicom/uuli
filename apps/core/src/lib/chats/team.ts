@@ -18,6 +18,12 @@ export type TeamLibrary = {
   notes?: Record<string, string>;
 };
 
+export function limitedGuest(library: TeamLibrary | undefined, guests: AgentDefinition[]) {
+  return guests.find((a) =>
+    library?.profiles.some((p) => p.id === a.target.profileId && p.limited)
+  );
+}
+
 /** History only. A saved override, including a retired one, owns its name. */
 export function inactiveStarter(
   id: string,

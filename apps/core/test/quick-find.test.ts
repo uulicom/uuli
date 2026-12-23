@@ -320,7 +320,10 @@ describe('Show in Finder', () => {
 
   test('never from a test copy', async () => {
     const r = await showFoundFile('file-quince', process.env);
-    assert.deepEqual(r, { ok: false, said: `A test copy does not open ${here.fileManager}.` });
+    assert.deepEqual(r, {
+      ok: false,
+      said: `A test copy does not open ${process.platform === 'win32' ? 'File Explorer' : process.platform === 'darwin' ? 'Finder' : 'your file manager'}.`
+    });
   });
 
   test('only a file memory knows, inside the home, still there', async () => {

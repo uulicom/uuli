@@ -126,7 +126,12 @@
         {/if}
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-small text-content-muted">
-            Uuli saves the ZIP in Downloads. Nothing is sent automatically.
+            {#if platform.os === 'win32'}
+              Uuli saves the ZIP in Downloads. Windows may share or sync this folder. Uuli does not
+              upload the report.
+            {:else}
+              Uuli saves the ZIP in Downloads. Nothing is sent automatically.
+            {/if}
           </p>
           <Button
             busy={busy === 'export'}

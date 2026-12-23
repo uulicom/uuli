@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { platform } from '#lib/platform.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { send } from '#lib/api.ts';
@@ -20,12 +21,17 @@
   let practice = $state(false);
   let access = $state<boolean | null>();
   let openFailed = $state(false);
-  let main: HTMLElement;
+  let main = $state<HTMLElement>();
   let heading = $state<HTMLHeadingElement>();
   const dictate = $derived(activeShortcut(settings, 'dictation'));
   const agent = $derived(activeShortcut(settings, 'voice'));
 
   onMount(() => {
+    if (platform.os === 'win32') {
+      void goto('/settings#microphone', { replaceState: true });
+      return;
+    }
+    if (!voiceBridge) return;
     if (platform.os === 'linux' || !voiceBridge) return;
     let revision = 0;
     async function check() {
@@ -50,41 +56,26 @@
   async function changeStep(next: boolean) {
     practice = next;
     await tick();
-    main.scrollTop = 0;
+    if (main) main.scrollTop = 0;
     heading?.focus({ preventScroll: true });
   }
 </script>
 
 <svelte:head><title>Voice setup | Uuli</title></svelte:head>
 
-<main bind:this={main} class="h-full overflow-y-auto">
-  <div class="mx-auto grid max-w-[46rem] gap-4 px-6 pt-7 pb-8 md:px-9">
-    <div class="text-content-secondary text-small flex items-center justify-between">
-      <a href="/home" class="hover:text-content-primary inline-flex items-center gap-1.5">
-        <Icon name="arrow-right" class="rotate-180" size={15} /> Home
-      </a>
-      {#if platform.os !== 'linux'}<div class="flex items-center gap-2">
+{#if platform.os !== 'win32'}
+  <main bind:this={main} class="h-full overflow-y-auto">
+    <div class="mx-auto grid max-w-[46rem] gap-4 px-6 pt-7 pb-8 md:px-9">
+      <div class="text-content-secondary text-small flex items-center justify-between">
+        <a href="/home" class="hover:text-content-primary inline-flex items-center gap-1.5">
+          <Icon name="arrow-right" class="rotate-180" size={15} /> Home
+        </a>
+        <div class="flex items-center gap-2">
           Step {practice ? 2 : 1} of 2
           <span class="progress bg-accent rounded-full"></span>
           <span class="progress rounded-full {practice ? 'bg-accent' : 'bg-border-control'}"></span>
-        </div>{/if}
-    </div>
-    {#if platform.os === 'linux'}
-      <header>
-        <h1 class="text-title font-bold">Speak in a chat</h1>
-        <p class="text-content-secondary text-reading mt-1">
-          Uuli uses your computer’s default microphone and transcribes your words here.
-        </p>
-      </header>
-      <ol class="text-body grid list-decimal gap-2 ps-5">
-        <li>In a chat, press the microphone. Allow access until you quit Uuli.</li>
-        <li>Hold the microphone while you speak. Let go to review your words.</li>
-        <li>Add the words to your message, edit them and send when you’re ready.</li>
-      </ol>
-      <a class="text-accent-label text-small font-semibold hover:underline" href="/settings#speech">
-        Voice settings
-      </a>
-    {:else}
+        </div>
+      </div>
       <header>
         <h1 bind:this={heading} tabindex="-1" class="text-title font-bold outline-none">
           {practice ? 'Speak, point and draw' : 'Set up voice shortcuts'}
@@ -191,9 +182,9 @@
           </Button>
         {/if}
       </footer>
-    {/if}
-  </div>
-</main>
+    </div>
+  </main>
+{/if}
 
 <style>
   .progress {

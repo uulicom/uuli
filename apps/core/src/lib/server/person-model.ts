@@ -527,7 +527,11 @@ export function sentParts(
   sealed: string
 ): Pick<PersonModelView, 'parts' | 'left'> {
   // The answer is the last block: the fence rules come first, and indented JSON has no blank line.
-  const sent = JSON.parse(sealed.split('\n\n').at(-1) ?? '') as {
+  const answer = sealed.split('\n\n').at(-1) ?? '';
+  // Full text may be off, or have been revoked while the model was being built.
+  // In that case the gate sealed only a plain-language count, with no editable lines.
+  if (!answer.startsWith('{')) return { parts: [], left: [sealed] };
+  const sent = JSON.parse(answer) as {
     about?: { heading: string; lines: string[] }[];
     not_included?: string[];
   };

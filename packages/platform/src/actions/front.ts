@@ -12,6 +12,11 @@ import { linuxFocus } from './front-linux.ts';
 import * as windows from './front-windows.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
+/** Milliseconds since input in the current Windows session, or null when unknown. */
+export async function windowsIdleMs(): Promise<number | null> {
+  return os === 'win32' ? windows.idleMs() : null;
+}
+
 /** The app in front. An idle GNOME session reports the gap instead of an app. */
 export async function frontApp(
   onIdle?: (ms: number) => void
@@ -36,16 +41,19 @@ export async function frontApp(
 export async function frontWindowTitle({
   allowedOnWindows,
   allowedOnLinux,
-  expectedApp
+  expectedApp,
+  pages
 }: {
   allowedOnWindows: boolean;
   allowedOnLinux?: boolean;
+  /** Capture only the previously sampled app, and skip browser titles when pages are off. */
   expectedApp?: string;
+  pages?: boolean;
 }): Promise<string | null | Unavailable> {
   const off = unavailable('watch-window-titles');
   if (off) return off;
+  if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle(expectedApp, pages) : null;
   if (os === 'linux') return allowedOnLinux && expectedApp ? linuxFocus(expectedApp) : null;
-  if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle() : null;
   const r = await run(
     '/usr/bin/osascript',
     [

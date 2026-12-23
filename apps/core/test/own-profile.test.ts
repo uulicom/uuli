@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { bridgeReply } from './mcp-fixture.ts';
 import { useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('own-profile', { scan: true });
@@ -140,22 +141,25 @@ test('an entry in the profile is insufficient when Claude cannot reach Uuli', as
   await provision(agent);
   const server = JSON.parse(
     _claudeAddArgs(
-      process.platform === 'linux' ? 'linux' : 'darwin',
+      process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin',
       endpoint,
-      '',
       profileId(agent)
     ).args.at(-1)!
   );
   writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
   let response = 'Status: ✘ Failed to connect';
   readyClaude();
-  _useConnectRunner(async (_cmd, args) => ({
-    ok: true,
-    out:
-      args[0] === 'auth'
-        ? '{"loggedIn":true}'
-        : 'uuli:\n Scope: User config\n URL: ' + endpoint + '\n ' + response
-  }));
+  _useConnectRunner(async (_cmd, args) =>
+    _cmd === process.execPath
+      ? bridgeReply(response.endsWith('✔ Connected'))
+      : {
+          ok: true,
+          out:
+            args[0] === 'auth'
+              ? '{"loggedIn":true}'
+              : 'uuli:\n Scope: User config\n URL: ' + endpoint + '\n ' + response
+        }
+  );
   try {
     const connected = async (port: number) => {
       const url = new URL('http://127.0.0.1:' + port + '/api/connect?cli=claude');
@@ -184,7 +188,7 @@ test('a folder outside every home, or missing, is not', () => {
 
 test('a link in the home that points outside it is not', () => {
   const link = join(home, '.claude-linked');
-  symlinkSync(elsewhere, link);
+  symlinkSync(elsewhere, link, process.platform === 'win32' ? 'junction' : 'dir');
   assert.equal(ownProfileDir(link, home), false);
 });
 
