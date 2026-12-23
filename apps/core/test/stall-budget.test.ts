@@ -200,6 +200,7 @@ test('a memory search over thousands of names and a long conversation leave the 
   const { peopleCares } = await import('../src/lib/server/cares/infer.ts');
   await emptyMemory();
   const mem = await memory();
+  await mem.mergeSetting('access', { aiReadsText: true });
   await mem.db.query(
     `insert into nodes (id, type, label, facts)
      select 'e:' || i, 'entity', 'Sample' || i || ' Record',
