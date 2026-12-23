@@ -482,10 +482,12 @@ jobs:
           rpms=("$bundle"/rpm/*.rpm)
           deb=${debs[0]}
           rpm=${rpms[0]}
+          set -x
           test "$(dpkg-deb -f "$deb" Version)" = "$VERSION"
           test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
           test "$(rpm -qp --qf '%{VERSION}-%{ARCH}' "$rpm")" = "$VERSION-$(uname -m)"
-          dpkg-deb -c "$deb" | grep -E ' /?\./usr/bin/uuli$'
+          # Tauri's tar entries can be usr/bin/uuli or ./usr/bin/uuli.
+          dpkg-deb --fsys-tarfile "$deb" | tar -tf - | grep -Ex '(\./|/)?usr/bin/uuli'
           rpm -qpl "$rpm" | grep -Fx /usr/bin/uuli
           mkdir installers
           cp "$deb" "$rpm" installers/
