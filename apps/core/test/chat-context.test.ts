@@ -24,7 +24,7 @@ after(() => useEmbedder(null));
 const { Memory, memory } = await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { toolThrough } = await import('./tool-notes.ts');
-const { chatPrompt, UNREACHABLE } = await import('../src/lib/server/ask.ts');
+const { chatPrompt } = await import('../src/lib/server/ask.ts');
 const { createChat, getChat, say, sendNow, stopAnswer, waiting } =
   await import('../src/lib/server/chats.ts');
 const { HELD_LINE } = await import('../src/lib/server/gate/index.ts');
@@ -364,11 +364,17 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     const res = await post(id, { text: 'What is on Saturday?' });
 
     assert.equal(res.status, 200);
-    const failed = ((await res.json()) as { reply: { text: string; failed: boolean } }).reply;
-    assert.deepEqual([failed.text, failed.failed], [UNREACHABLE, true]);
+    const failed = (
+      (await res.json()) as {
+        reply: { text: string; failed: boolean; trail: { claudeStop: string } };
+      }
+    ).reply;
+    assert.equal(failed.failed, true);
+    assert.equal(failed.trail.claudeStop, 'claude-stopped');
+    assert.match(failed.text, /Claude stopped before finishing/);
     reply = () => ({ text: 'The market at 9.' });
     await say(id, 'And Sunday?');
-    assert.ok(!asked[1].includes(UNREACHABLE), 'the failed line is not conversation');
+    assert.ok(!asked[1].includes(failed.text), 'the failed line is not conversation');
     assert.match(asked[1], /They said: What is on Saturday\?/);
   });
 

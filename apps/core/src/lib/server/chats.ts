@@ -1103,6 +1103,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           ...(profileReply ? { profileReply: true as const } : {}),
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
+          ...(!stopped && a?.claudeStop ? { claudeStop: a.claudeStop } : {}),
           ...(!stopped && a?.signIn
             ? { signIn: a.signIn }
             : failure && scope()
@@ -1187,6 +1188,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               trail.contextReport ||
               trail.stopped ||
               trail.signIn ||
+              trail.claudeStop ||
               trail.diagnostic ||
               trail.followUps?.length ||
               trail.postIds?.length ||

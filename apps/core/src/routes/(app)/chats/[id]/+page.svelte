@@ -2019,6 +2019,8 @@
                 {@const known = specialist ?? room?.retired}
                 {@const author = l.trail?.profileReply ? undefined : (known ?? room?.inactive)}
                 {@const speaker = l.trail?.guest}
+                {@const claudeStop =
+                  l.failed && !speaker && !l.trail?.stopped ? l.trail?.claudeStop : undefined}
                 {#if speaker && !speaker.direct}
                   <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
                     <summary class="cursor-pointer">
@@ -2061,7 +2063,11 @@
                   {:else}
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
-                      <AnswerText text={l.text} line={l.id} open={showPassage} />
+                      {#if !claudeStop}<AnswerText
+                          text={l.text}
+                          line={l.id}
+                          open={showPassage}
+                        />{/if}
                       {#if l.trail?.runs?.length}
                         <nav aria-label="Run details" class="grid gap-1.5 text-small">
                           {#each l.trail.runs as run (run.id)}
@@ -2182,7 +2188,7 @@
                         </Button>
                       </div>
                     {:else if signIn}
-                      {#if retry}
+                      {#snippet reconnect()}
                         {#key l.id}<ChatSignIn
                             chat={id}
                             cli={signIn}
@@ -2193,9 +2199,19 @@
                               : undefined}
                             retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                           />{/key}
+                      {/snippet}
+                      {#if claudeStop}
+                        <InterruptedAnswer
+                          diagnostic={l.trail?.diagnostic}
+                          reason={claudeStop}
+                          children={retry ? reconnect : undefined}
+                        />
+                      {:else if retry}
+                        {@render reconnect()}
                       {/if}
-                    {:else if canRetry || l.trail?.diagnostic}
+                    {:else if claudeStop || canRetry || l.trail?.diagnostic}
                       <InterruptedAnswer
+                        reason={claudeStop}
                         diagnostic={l.trail?.diagnostic}
                         retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                       />

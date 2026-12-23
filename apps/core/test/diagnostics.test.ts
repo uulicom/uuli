@@ -63,6 +63,45 @@ test('rejects private values and unknown fields before persistence', async () =>
   assert.ok(!readFileSync(file).includes(secret));
   db.close();
 });
+test('Claude recovery records only a closed reason in storage and exports', async () => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'claude-check');
+  const db = openHistory(dir);
+  const secret = 'fake-provider-output@example.invalid';
+  const ended = {
+    provider: 'claude',
+    purpose: 'chat',
+    ms: 5,
+    firstLineMs: null,
+    firstTextMs: null,
+    apiMs: null,
+    turns: null,
+    tokens: null,
+    inputTokens: null,
+    outputTokens: null,
+    liveCalls: null,
+    toolCalls: null,
+    toolsDone: null
+  } as const;
+  await withHistory(db, () => {
+    record('claude.startup', { identity: 'rejected', ms: 1 });
+    record('ai.ended', { ...ended, reason: 'claude-effort' });
+    // @ts-expect-error provider text is never a failure reason
+    record('ai.ended', { ...ended, reason: secret });
+    // @ts-expect-error account details cannot accompany a rejected identity
+    record('claude.startup', { identity: 'rejected', ms: 1, email: secret });
+  });
+  assert.equal(db.read(0).length, 2);
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"reason":"claude-effort"/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});
+
 test('connection checks store and export only a bounded outcome', async () => {
   const { bundle } = await import('#lib/server/diagnostic-export.ts');
   const { unzipSync, strFromU8 } = await import('fflate');

@@ -1,3 +1,4 @@
+import { claudeMessage, isClaudeStop } from '../chats/claude-recovery.ts';
 import { connectionSummary } from '../connections.ts';
 import { isLocalProvider } from './gate/provider.ts';
 import { supportsAuto } from '../chats/models.ts';
@@ -287,6 +288,7 @@ export interface AskAnswer {
   /** No AI answered or none is picked: a chat keeps the line as failed and never resends it. */
   failed?: true;
   signIn?: Trail['signIn'];
+  claudeStop?: Trail['claudeStop'];
   /**
    * What the answer noted about the user's own life from their message (`noted.ts`), with the
    * cares each did and the list items it finished. A chat keeps them against the user's line.
@@ -1101,13 +1103,20 @@ async function answerChat(input: AskInput): Promise<AskAnswer> {
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
   const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const agent = choice?.agent;
+  if (!agent && input.chat && currentTarget()?.agent.cli === 'claude')
+    return {
+      ...nothing(),
+      failed: true,
+      claudeStop: 'claude-profile',
+      answer: claudeMessage('claude-profile')
+    };
   if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
   if (input.chat && agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN)
     return {
       ...nothing(),
       failed: true,
-      answer:
-        'Claude chats need your Claude Code sign-in. Remove the injected OAuth token and reopen Uuli.'
+      claudeStop: 'claude-token',
+      answer: claudeMessage('claude-token')
     };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
   const debug =
@@ -2032,8 +2041,17 @@ async function answerTurn(
   // An AI that left the answer field empty: the answer is what the turn kept and changed,
   // said from state; with nothing changed the turn failed, and says so with Try again.
   const stated = body || drafts.length || !raw ? [] : await saidFromState(turn, noted);
-  const failure =
-    !r.ok && r.why === 'timeout'
+  const claudeStop =
+    agent.cli === 'claude' && input.chat && !hasCards && !body && !stated.length
+      ? !r.ok && isClaudeStop(r.why)
+        ? r.why
+        : r.ok || r.why === 'failed' || r.why === 'unreadable'
+          ? 'claude-stopped'
+          : undefined
+      : undefined;
+  const failure = claudeStop
+    ? claudeMessage(claudeStop)
+    : !r.ok && r.why === 'timeout'
       ? 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
       : agent.cli === 'agy' && (r.ok || r.why === 'unreadable' || r.why === 'canceled')
         ? 'Antigravity ended this turn before writing a reply. Try again to continue.'
@@ -2050,7 +2068,7 @@ async function answerTurn(
               );
   const report = writes.summary();
   const answer =
-    !r.ok && isLocalStop(r.why)
+    claudeStop || (!r.ok && isLocalStop(r.why))
       ? [report, shown(failure)].filter(Boolean).join('\n\n')
       : report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
@@ -2110,6 +2128,7 @@ async function answerTurn(
   const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
   return {
     answer: recoveryNote ? [answer, recoveryNote].filter(Boolean).join('\n\n') : answer,
+    ...(claudeStop && !report && !recoveryNote ? { claudeStop } : {}),
     ...(!r.ok && r.why === 'sign-in' && !report
       ? { signIn: { cli: agent.cli, id: providerHealth(agent)?.id } }
       : {}),

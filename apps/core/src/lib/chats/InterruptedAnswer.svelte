@@ -4,9 +4,22 @@
   import { changeDiagnostics } from '#lib/settings/diagnostic-export.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import ActionCard from './ActionCard.svelte';
+  import { claudeRecovery, type ClaudeStop } from './claude-recovery.ts';
+  import type { Snippet } from 'svelte';
   import type { Trail } from './progress.ts';
 
-  let { diagnostic, retry }: { diagnostic: Trail['diagnostic']; retry?: () => void } = $props();
+  let {
+    diagnostic,
+    retry,
+    reason,
+    children
+  }: {
+    diagnostic: Trail['diagnostic'];
+    retry?: () => void;
+    reason?: ClaudeStop;
+    children?: Snippet;
+  } = $props();
+  const notice = $derived(reason && claudeRecovery[reason]);
   let saving = $state(false);
   let message = $state('');
 
@@ -37,12 +50,7 @@
   }
 </script>
 
-<ActionCard
-  icon="refresh"
-  label="Interrupted"
-  title="Uuli couldn’t finish this answer"
-  tone="neutral"
->
+{#snippet details()}
   {#if diagnostic}
     <div class="text-small text-content-secondary flex flex-wrap items-center gap-1">
       Reference <code class="copyable font-semibold">{diagnostic.reference}</code>
@@ -62,13 +70,39 @@
       to 30 seconds after. Uuli saves it in Downloads without chat text. Nothing is sent.
     </p>
   {/if}
-  <div class="action-footer">
-    {#if retry}<Button onclick={retry}>Try again</Button>{/if}
-    {#if diagnostic}
-      <Button variant="secondary" busy={saving} onclick={save}>Export diagnostics</Button>
-    {/if}
-  </div>
   {#if message}<p class="text-small text-content-secondary copyable" role="status">
       {message}
     </p>{/if}
+{/snippet}
+
+<ActionCard
+  icon="refresh"
+  label="Interrupted"
+  title={notice?.title ?? 'Uuli couldn’t finish this answer'}
+  meta={notice?.help}
+  tone={notice ? 'review' : 'neutral'}
+>
+  {#if !notice}{@render details()}{/if}
+  {#if children || retry || (diagnostic && !notice)}
+    <div class="action-footer {notice ? 'sm:ps-13.5' : ''}">
+      {@render children?.()}
+      {#if retry}<Button onclick={retry}>Try again</Button>{/if}
+      {#if diagnostic && !notice}
+        <Button variant="secondary" busy={saving} onclick={save}>Export diagnostics</Button>
+      {/if}
+    </div>
+  {/if}
+  {#if notice && diagnostic}
+    <details class="text-small text-content-muted border-t border-border-subtle pt-2">
+      <summary class="cursor-pointer">Diagnostics</summary>
+      <div class="mt-2 grid gap-2">
+        {@render details()}
+        <div>
+          <Button variant="secondary" size="sm" busy={saving} onclick={save}>
+            Export diagnostics
+          </Button>
+        </div>
+      </div>
+    </details>
+  {/if}
 </ActionCard>

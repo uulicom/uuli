@@ -1,3 +1,4 @@
+import { claudeRecovery, type ClaudeStop } from '../chats/claude-recovery.ts';
 import { localStops } from './ai/local-stop.ts';
 import { issueKinds } from './live/preview-issues.ts';
 import { z } from 'zod';
@@ -108,8 +109,7 @@ export const aiEvents = {
       'ok',
       'failed',
       'timeout',
-      'sign-in',
-      'limit',
+      ...(Object.keys(claudeRecovery) as ClaudeStop[]),
       'unreadable',
       ...(Object.keys(localStops) as (keyof typeof localStops)[]),
       'permission_denied',
