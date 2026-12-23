@@ -568,6 +568,8 @@ export async function decide(
 
 export async function recover(db: Db, live: string[]) {
   await db.transaction(async (tx) => {
+    // Never replay a claimed launch. A restart can interrupt setup before the first worker.
+    await tx.query("update workflow_proposals set status='interrupted' where status='launching'");
     // A new process cannot confirm that a previous provider session is still resumable.
     await tx.query("update workflow_tasks set escalation=null where status='paused_quota'");
     const rows = await tx.query<{ run_id: string }>(

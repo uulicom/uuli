@@ -159,10 +159,18 @@ test('Launch survives the end of a turn and a new session. Old codes and duplica
   assert.match(msg.text, /click launch/i);
   assert.ok(!msg.failed);
   const [original] = permitAsks();
-  assert.ok(original.until > Date.now() + 6 * 60_000);
+  assert.equal(original.tool, 'handoff_work');
   removeHandoff(original.id);
   assert.equal(permitAsks().length, 0);
-  await restoreHandoffs();
+  const { GET } = await import('../src/routes/api/permits/+server.ts');
+  const stream = (await GET()).body!.getReader();
+  const entry = await stream.read();
+  const hud = JSON.parse(new TextDecoder().decode(entry.value).slice(6));
+  const { hudCounts } = await import('#lib/chats/hud.ts');
+  assert.equal(hudCounts([], hud).decisions, 1);
+  assert.equal(hud[0].id, original.id);
+  assert.equal(hud[0].tool, 'handoff_work');
+  await stream.cancel();
   const [card] = permitAsks();
   assert.equal(card.id, original.id);
   assert.notEqual(card.code, original.code);
@@ -176,8 +184,50 @@ test('Launch survives the end of a turn and a new session. Old codes and duplica
     ['declined', false]
   );
   assert.match((await proposalNotes((await memory()).db, id)).join(), /declined/);
+  assert.match((await getChat(id))!.messages[0].trail!.cardActions![0].text, /dismissed/);
   await restoreHandoffs();
   assert.equal(permitAsks().length, 0);
+});
+test('provider worker requests resolve only against available profiles and valid model choices', async () => {
+  const { resolveWorker, workerSpec } = await import('#lib/server/workflows/spec.ts');
+  const agents: import('@uuli/contract').AgentDefinition[] = [];
+  const opus = { provider: 'claude', model: 'opus', reasoning: 'high', mode: 'auto' } as const;
+  const profile = {
+    id: 'private-profile',
+    label: 'Profile',
+    cli: 'claude' as const,
+    models: [{ id: 'opus', efforts: ['high'], defaultEffort: 'high' }],
+    saved: { model: '', effort: '' },
+    inherited: { model: 'opus', effort: 'high' }
+  };
+  assert.match(
+    resolveWorker(opus, [{ ...profile, signInId: 'expired' }], agents, true).problem!,
+    /Sign in to Claude/
+  );
+  assert.match(resolveWorker(opus, [profile], agents, false).problem!, /Developer Mode/);
+  for (const bad of [
+    { model: 'unknown' },
+    { reasoning: 'persistent' },
+    { reasoning: 'other' },
+    { agentId: 'builtin-builder' }
+  ]) {
+    assert.ok(resolveWorker({ ...opus, ...bad }, [profile], agents, true).problem);
+  }
+  assert.equal(agents.length, 0);
+  const { agentId } = resolveWorker(opus, [profile], agents, true);
+  assert.equal(agents.length, 1);
+  assert.deepEqual(workerSpec(agentId, agents[0].target), opus);
+  assert.equal(workerSpec('builtin-builder', agents[0].target), undefined);
+  for (const cli of ['ollama', 'lmstudio', 'grok', 'agy'] as const) {
+    const connected = {
+      ...profile,
+      cli,
+      models: [{ id: 'example', efforts: [], defaultEffort: '' }],
+      inherited: { model: 'example', effort: '' }
+    };
+    const selected = resolveWorker({ provider: cli, model: 'example' }, [connected], agents, false);
+    assert.equal(agents.find((a) => a.id === selected.agentId)?.target.cli, cli);
+  }
 });
 test('declining or changing access during review starts nothing', async () => {
   for (const approve of [false, true]) {
@@ -358,6 +408,14 @@ test(
     const agent = { cli: 'codex' as const, profileDir: join(home, '.codex') };
     mkdirSync(agent.profileDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(agent.profileDir, 'config.toml'), '');
+    writeFileSync(
+      join(agent.profileDir, 'models_cache.json'),
+      JSON.stringify({
+        models: [
+          { slug: 'gpt-5.4', visibility: 'list', supported_reasoning_levels: [{ effort: 'xhigh' }] }
+        ]
+      })
+    );
     const profile = idOf(agent);
     const settings = { ...access, agent, liveWrites: true };
     await mem.setSetting('access', settings);
@@ -484,7 +542,19 @@ test(
         const items = Array.from({ length: 5 }, (_, i) => ({
           title: 'Tree ' + i,
           brief: 'Label ' + i,
-          chain: [...chain]
+          chain:
+            i === 0
+              ? [
+                  {
+                    ...chain[0],
+                    agentId: undefined,
+                    provider: 'codex' as const,
+                    model: 'gpt-5.4',
+                    reasoning: 'xhigh'
+                  },
+                  chain[1]
+                ]
+              : [...chain]
         }));
         const launch = startChats(turn, items);
         await until(() => permitAsks().some((a) => !!a.chats));
@@ -502,7 +572,19 @@ test(
           await review(items.map(() => [chain[0], { ...chain[1], agentId: 'inline-0' }])),
           false
         );
-        assert.equal(await review(items.map(() => chain)), 'started');
+        const generic = card.chats!.tasks[0].chain![0].agentId;
+        assert.deepEqual(card.chats!.specialists!.find((a) => a.id === generic)?.spec, {
+          provider: 'codex',
+          model: 'gpt-5.4',
+          reasoning: 'xhigh',
+          mode: 'plan'
+        });
+        assert.equal(
+          await review(
+            items.map((_, i) => (i === 0 ? [{ ...chain[0], agentId: generic }, chain[1]] : chain))
+          ),
+          'started'
+        );
         assert.match(JSON.stringify(await launch), /waiting for the user/);
         const read = async () =>
           (
@@ -548,6 +630,20 @@ test(
           assert.equal(sessionOf(rows[i].child_chat_id)?.worktree?.folder, trees[i]);
           assert.match(rows[i].brief, /Ready/);
         }
+        const { sidebarRuns } = await import('#lib/server/workflows/sidebar.ts');
+        const sidebar = await sidebarRuns(
+          mem.db,
+          { active: 0, limit: 4, perFolder: new Map() },
+          null
+        );
+        const mixed = sidebar.find((r) => r.parent === id && r.title === 'Tree 0')!;
+        assert.equal(mixed.stages[0].spec?.provider, 'codex');
+        assert.equal(mixed.stages[0].attempts[0].spec?.reasoning, 'xhigh');
+        assert.equal(mixed.stages[1].spec, undefined);
+        const child = await getChat(mixed.stages[1].children[0]);
+        const incoming = child?.messages.find((m) => m.trail?.handoff)?.trail?.handoff;
+        assert.equal(incoming?.fromAgent?.spec?.model, 'gpt-5.4');
+        assert.equal(incoming?.toAgent.name, 'Byte');
         assert.equal(calls, 12);
       });
       await t.test(
@@ -897,6 +993,65 @@ test(
             agentNotes: { 'builtin-builder': 'Keep the existing tree labels.' }
           });
           await assert.rejects(launchParallel(input, agents, profiles));
+        }
+      );
+      await t.test(
+        'an ad hoc worker runs once with its reviewed model and appears in Activity',
+        async () => {
+          const spec = {
+            provider: 'codex',
+            model: 'gpt-5.4',
+            reasoning: 'xhigh',
+            mode: 'plan'
+          } as const;
+          turn.canStartChats = true;
+          const request = { title: 'Orchard benchmark', brief: 'Review row yields.' };
+          for (const invalid of [
+            { ...spec, reasoning: 'nonexistent' },
+            { ...spec, model: 'other' },
+            { provider: 'claude' as const }
+          ]) {
+            const rejected = await startChats(turn, [{ ...request, ...invalid }]);
+            assert.ok(rejected.refused);
+            assert.equal(permitAsks().length, 0);
+          }
+          const proposed = await startChats(turn, [{ ...request, ...spec }]);
+          assert.equal(proposed.waiting, true);
+          const [card] = permitAsks();
+          const key = card.chats!.tasks[0].agentId!;
+          assert.deepEqual(card.chats!.specialists!.find((a) => a.id === key)?.spec, spec);
+          const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+          const result = await POST({
+            params: { id: card.id },
+            request: new Request('http://localhost/api/permits/' + card.id, {
+              method: 'POST',
+              body: JSON.stringify({
+                code: card.code,
+                allow: true,
+                selection: { ...choice, selected: [0], specialists: [key], modes: ['plan'] }
+              })
+            })
+          } as Parameters<typeof POST>[0]);
+          assert.equal((await result.json()).outcome, 'started');
+          const { queueIdle } = await import('#lib/server/workflows/runtime.ts');
+          await until(queueIdle);
+          const { GET } = await import('../src/routes/api/agents/+server.ts');
+          const activity = await GET({
+            url: new URL('http://localhost/api/agents?parent=' + id)
+          } as Parameters<typeof GET>[0]);
+          const ticket = (await activity.json()).find(
+            (t: { title: string }) => t.title === request.title
+          );
+          assert.deepEqual(ticket.spec, spec);
+          assert.equal(ticket.status, 'completed');
+          assert.doesNotMatch(JSON.stringify(ticket), /profileId|private-profile/);
+          const selected = await mem.getSetting(chatChoiceKey(ticket.child));
+          assert.deepEqual(selected, {
+            profile,
+            mode: 'plan',
+            override: { model: 'gpt-5.4', effort: 'xhigh' }
+          });
+          assert.equal(calls, 17);
         }
       );
     } finally {

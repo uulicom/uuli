@@ -1246,6 +1246,12 @@ async function answerTurn(
         : [])
     ];
   }
+  if (canStartChats && input.chat) {
+    const { proposalNotes } = await import('./workflows/proposals.ts');
+    const notes = await proposalNotes((await memory()).db, input.chat);
+    if (notes.length)
+      (g.assignment ??= []).push('Recent handoff decisions, newest first.', ...notes);
+  }
   const worker =
     input.chat && input.context?.startsWith('handoff:')
       ? (await import('./workflows/active.ts')).workers.get(input.chat)

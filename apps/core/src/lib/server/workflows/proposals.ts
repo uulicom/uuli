@@ -33,21 +33,24 @@ export async function restoreHandoffs() {
   for (const row of rows) showHandoff(row.id, row.chat, row.batch);
 }
 
+const statusNotes: Record<string, string> = {
+  waiting: 'A handoff is waiting for Launch. It has no results.',
+  declined: 'The user declined a handoff. No workers started for it.',
+  launching: 'Launch was requested. Check worker status before reporting results.',
+  partial: 'Only some requested workers started. Check worker status before reporting results.',
+  interrupted: 'Launch was interrupted. Check Activity before proposing another handoff.',
+  failed: 'A handoff could not start.'
+};
+
 export async function proposalNotes(db: Tx, parent: string) {
   const { rows } = await db.query<{ status: string }>(
     `select p.status from workflow_proposals p
-    join chat_messages m on m.id=p.source where m.chat_id=$1 and p.status in ('waiting','declined','failed','launching')
+    join chat_messages m on m.id=p.source where m.chat_id=$1
     order by p.created_at desc limit 10`,
     [parent]
   );
-  return rows.map((r) =>
-    r.status === 'waiting'
-      ? 'A handoff is waiting for Launch. It has no results.'
-      : r.status === 'declined'
-        ? 'The user declined a handoff. No workers started for it.'
-        : r.status === 'launching'
-          ? 'Launch was requested. Check worker status before reporting results.'
-          : 'A handoff could not start.'
+  return rows.flatMap(({ status }) =>
+    Object.hasOwn(statusNotes, status) ? [statusNotes[status]] : []
   );
 }
 
@@ -57,13 +60,20 @@ export async function proposalReceipt(id: string) {
   ).db.query<{ status: string }>('select status from workflow_proposals where id=$1', [id]);
   switch (rows[0]?.status) {
     case 'waiting':
-      return 'I saved the handoff for review. Click Launch to start the selected workers or Cancel to dismiss it.';
+      return 'I saved the handoff for review. Click Launch to start the selected workers or Dismiss to cancel.';
     case 'declined':
       return 'You cancelled the handoff. No workers started.';
+    case 'interrupted':
+      return 'The launch was interrupted. Check Activity before trying again.';
+    case 'partial':
+      return 'Only some workers started. Check Activity before trying again.';
     case 'failed':
       return 'The handoff could not start. Check the project and AI settings.';
-    default:
+    case 'started':
+    case 'launching':
       return 'You approved the handoff. Check Activity for progress and results.';
+    default:
+      return 'This handoff is no longer available.';
   }
 }
 
@@ -85,8 +95,8 @@ export async function answerHandoff(id: string, code: string, allow: boolean, se
     if (!launch) return 'stale';
   }
   // Claim exactly once, even if two windows approved the same review concurrently.
-  const claim = await db.query(
-    "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' returning id",
+  const claim = await db.query<{ source: string }>(
+    "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' returning source",
     [id, allow ? 'launching' : 'declined']
   );
   if (!claim.rows.length) return false;
@@ -95,5 +105,15 @@ export async function answerHandoff(id: string, code: string, allow: boolean, se
   const outcome = launch ? await launch().catch(() => 'failed' as const) : 'declined';
   if (allow) await db.query('update workflow_proposals set status=$2 where id=$1', [id, outcome]);
   record('chat.handoff', { outcome });
+  if (view.chat) {
+    const { keepCardAction } = await import('../chat-actions.ts');
+    const message = {
+      declined: 'You dismissed the handoff. No workers started.',
+      started: 'You launched the selected workers.',
+      partial: 'Only some selected workers started. Check Activity.',
+      failed: 'The selected workers could not start. Check the project and AI settings.'
+    }[outcome];
+    await keepCardAction(view.chat, claim.rows[0].source, id, message).catch(() => false);
+  }
   return outcome;
 }

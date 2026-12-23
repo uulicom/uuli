@@ -43,6 +43,9 @@ export type RequestedWorker = Pick<
   'agentId' | 'provider' | 'model' | 'reasoning' | 'mode'
 >;
 
+const modeProblem =
+  'This mode needs Developer Mode for the project. Choose Ask or Plan, or enable Developer Mode in folder settings.';
+
 export function resolveWorker(
   requested: RequestedWorker,
   profiles: ChatProfile[],
@@ -50,13 +53,18 @@ export function resolveWorker(
   developer: boolean
 ): { agentId?: string; problem?: string } {
   const { agentId, provider, model, reasoning, mode } = requested;
+
   if (!provider) {
-    if (model || reasoning || mode)
+    if (model || reasoning || (mode && !agentId))
       return { problem: 'Specify a provider to choose a model, reasoning level or mode.' };
     if (agentId && (agentId.startsWith('inline-') || !agents.some((a) => a.id === agentId)))
       return {
         problem: 'Choose a saved agent available in this folder or specify a connected provider.'
       };
+    const saved = agents.find((a) => a.id === agentId);
+    if (faster(mode) && !developer) return { problem: modeProblem };
+    if (saved && mode && !supportsAuto(saved.target.cli))
+      return { problem: 'Omit mode to use this agent’s provider defaults.' };
     return { agentId };
   }
   if (agentId) return { problem: 'Choose either an agentId or a provider for each worker.' };
@@ -64,16 +72,14 @@ export function resolveWorker(
   const connected = profiles.filter((p) => p.cli === provider && !p.signInId && !p.limited);
   if (!connected.length)
     return {
-      problem: `Connect ${name} in Settings > Your AI and allow full text before proposing this handoff.`
+      problem: supportsAuto(provider)
+        ? `Sign in to ${name} in Settings > Your AI and allow full text before proposing this handoff.`
+        : `Connect ${name} in Settings > Your AI and load a model before proposing this handoff.`
     };
+  if (faster(mode) && !developer) return { problem: modeProblem };
   const local = !supportsAuto(provider);
   if (local && mode && mode !== 'ask')
     return { problem: `${name} uses its default mode. Omit mode for this worker.` };
-  if (faster(mode) && !developer)
-    return {
-      problem:
-        'This mode needs Developer Mode for the project. Choose Ask or Plan, or enable Developer Mode in folder settings.'
-    };
   for (const profile of connected) {
     if (local && !profile.models.length) continue;
     const choice = validChoice(profile, {
@@ -92,6 +98,7 @@ export function resolveWorker(
     const match = agents.find(
       (a) =>
         a.id.startsWith('inline-') &&
+        a.target.cli === target.cli &&
         a.target.profileId === target.profileId &&
         a.target.model === target.model &&
         a.target.effort === target.effort &&

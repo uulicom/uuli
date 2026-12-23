@@ -23,7 +23,7 @@ export type Proposed = z.infer<typeof stage>;
 export type Reviewed = z.infer<typeof reviewed>;
 
 // Resolve provider requests to a card-local ID before review.
-export type ResolvedStage = Pick<Proposed, 'role' | 'goal' | 'workspace' | 'gate'> & {
+export type ResolvedStage = Pick<Proposed, 'role' | 'goal' | 'workspace' | 'gate' | 'mode'> & {
   agentId: string;
 };
 
