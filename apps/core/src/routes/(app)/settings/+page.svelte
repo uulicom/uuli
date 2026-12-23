@@ -15,6 +15,7 @@
   import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
   import ProviderInstall from '#lib/flow/ProviderInstall.svelte';
+  import SignInCommand from '#lib/flow/SignInCommand.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -106,7 +107,16 @@
   ];
   let agents = $state<DetectedAgent[]>([]);
   let status = $state<
-    Record<string, { connected?: boolean; keyNote?: boolean; busy?: boolean; message?: string }>
+    Record<
+      string,
+      {
+        connected?: boolean;
+        keyNote?: boolean;
+        busy?: boolean;
+        message?: string;
+        loginCommand?: string;
+      }
+    >
   >({});
   /** Set once the AI logins have been looked for, so "none found" is not said too early. */
   let provider = $state<WelcomeAgent>();
@@ -411,6 +421,7 @@
         status[key] = {
           ...status[key],
           message: r.message ?? before?.message,
+          loginCommand: r.loginCommand,
           connected: r.connected,
           keyNote: keyNote(cli, r)
         };
@@ -479,10 +490,15 @@
 
   async function connect(cli: WelcomeAgent['cli'], dir: string) {
     const key = `${cli}|${dir}`;
-    status[key] = { ...status[key], busy: true, message: '' };
+    status[key] = { ...status[key], busy: true, message: '', loginCommand: undefined };
     const done = await runSave(() => connection.connect(cli, dir), toast);
     status[key] = done
-      ? { connected: done.value.ok, busy: false, message: done.value.message }
+      ? {
+          connected: done.value.ok,
+          busy: false,
+          message: done.value.message,
+          loginCommand: done.value.loginCommand
+        }
       : { ...status[key], busy: false };
     // Read again, so the note goes only once the settings file no longer holds the key.
     if (done?.value.ok) {
@@ -774,6 +790,7 @@
                 {#each clients as a (a.cli)}
                   {#each a.profiles as p (p.dir)}
                     {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
+                    {@const manual = !platform.interactiveSignIn && (p.setup || s.loginCommand)}
                     <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
                       <div class="min-w-0 flex-1 basis-40">
                         <div class="text-body font-medium">{a.label}</div>
@@ -828,11 +845,6 @@
                           {a.installing ? 'Continue setup' : 'Install'}
                         </Button>
                       {:else if p.setup && !platform.interactiveSignIn}
-                        <span class="text-small">
-                          Run <code>{p.setup}</code> in {platform.os === 'win32'
-                            ? 'PowerShell'
-                            : 'Terminal'}.
-                        </span>
                         <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
                       {:else}
                         {#if s.connected}
@@ -855,7 +867,13 @@
                         </Button>
                       {/if}
                       {#if s.busy}<SignInProgress {connection} />{/if}
-                      {#if s.message}
+                      {#if manual && manual !== 'Sign in'}
+                        <SignInCommand command={manual} />
+                      {:else if manual}
+                        <p class="text-content-secondary text-small w-full">
+                          Sign in to this profile in your AI app, then try again.
+                        </p>
+                      {:else if s.message}
                         <p class="text-content-secondary text-small w-full">{s.message}</p>
                       {/if}
                       {#if s.keyNote}

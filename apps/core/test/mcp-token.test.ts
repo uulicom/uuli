@@ -428,7 +428,10 @@ test('signed-out profiles get instructions before any registration changes', asy
       const request = new Request(url, { method: 'POST', body: JSON.stringify({ cli }) });
       const reply = await (await POST({ url, request } as never)).json();
       assert.equal(reply.ok, false);
-      assert.match(reply.message, /login/);
+      assert.equal(reply.signedOut, true);
+      assert.match(reply.message, /Sign in/);
+      assert.equal(reply.loginCommand, cli === 'claude' ? 'claude auth login' : 'codex login');
+      assert.ok(!reply.message.includes(reply.loginCommand));
     }
   } finally {
     _useConnectRunner(null);
