@@ -256,6 +256,8 @@ test('strict native marker and closed instrumentation cannot preserve text', asy
   const rows = db.read(0);
   assert.equal(rows.length, 4);
   assert.equal(rows[0].reference, data.reference);
+  const crash = payload(target, await device(), 'crash', rows[0], [], randomUUID(), Date.now());
+  assert.equal(crash.summary.topFrame, 'abc123abc123:20');
   const reporter = new Reporter(db, target, ok);
   reporter.apply({ ...enabled, since: Date.parse(rows[0].at) + 1 });
   reporter.observe(rows[0]);

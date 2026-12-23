@@ -57,6 +57,10 @@ function summary(primary: Row, rows: Row[]) {
   const data: Record<string, unknown> = {};
   Object.assign(data, cli?.data, start?.data, ai?.data, primary.data);
   const frame = primary.frames?.[0];
+  const native =
+    primary.event === 'app.crash' ? events['app.crash'].safeParse(primary.data).data : undefined;
+  const nativeFrame =
+    native?.hashedFile && native.line > 0 ? native.hashedFile + ':' + native.line : undefined;
   const result: Incident['summary'] = { primaryEvent: primary.event };
   for (const [key, value] of Object.entries({
     provider: 'provider' in data ? data.provider : undefined,
@@ -64,7 +68,7 @@ function summary(primary: Row, rows: Row[]) {
     reason: 'reason' in data ? data.reason : undefined,
     cliVersion: 'version' in data ? data.version : undefined,
     durationMs: 'ms' in data ? data.ms : undefined,
-    topFrame: frame ? frame.file + ':' + frame.line : undefined
+    topFrame: frame ? frame.file + ':' + frame.line : nativeFrame
   })) {
     if (value !== undefined && summarySchema.safeParse({ ...result, [key]: value }).success)
       Object.assign(result, { [key]: value });
