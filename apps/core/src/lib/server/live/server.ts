@@ -1001,7 +1001,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'report_handoff',
       {
         description:
-          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, ask one specific question in guidance. Name the decision, what you tried and what you recommend.',
+          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Name the decision and the options up front. Put what you tried, why it matters and your recommendation in summary.',
         inputSchema: {
           summary,
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
@@ -1071,7 +1071,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         tool,
         {
           description:
-            'Ask a self-contained question in summary. Explain what is blocked and recommend a next step in detail. For a decision, give 2 to 4 distinct options with labels and descriptions. This never grants tool access.',
+            'Use summary for one short, plain-language question. Lead with the decision. Include any action and its scope. Put background and your recommendation in detail. For a decision, give 2 to 4 short, distinct option labels. Describe each consequence in one sentence and mark your recommended choice in its description. This never grants tool access.',
           inputSchema: {
             kind: z.enum(['blocker', 'decision', 'approval', 'question']),
             summary,
@@ -1136,7 +1136,10 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
                 [
                   {
                     id: worker.task.id,
-                    question: input.summary + '\n' + input.detail,
+                    // Keep the full scope of approval requests visible.
+                    ...(input.kind === 'approval'
+                      ? { question: input.summary + '\n' + input.detail }
+                      : { question: input.summary, detail: input.detail }),
                     multiple: false,
                     choices: (input.options ?? []).map((o) => ({
                       label: o.label,

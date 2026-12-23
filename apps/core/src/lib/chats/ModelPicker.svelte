@@ -12,6 +12,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { AI_NAME } from './progress.ts';
   import {
+    prettyModelLabel as pretty,
     supportsAuto,
     defaultEfforts,
     modelOf,
@@ -59,12 +60,6 @@
   );
   const locked = $derived((disabled && !chat) || saving || checking);
   const changed = $derived(defaults ? !!(selected?.model || selected?.effort) : !!choice);
-  const pretty = (s: string) =>
-    s === 'xhigh'
-      ? 'Extra high'
-      : s.startsWith('gpt-')
-        ? 'GPT-' + s.slice(4)
-        : s.charAt(0).toUpperCase() + s.slice(1);
   const automatic = (s: string) => (s ? pretty(s) + ' (default)' : 'Profile default');
 
   let verified = $state('');

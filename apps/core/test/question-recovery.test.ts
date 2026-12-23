@@ -128,10 +128,13 @@ test('disconnect restores only projected display words, never the old reply or p
 });
 
 test('restart restores unanswered questions once with a fresh code and allows dismissal', async () => {
-  await saveQuestion('source', 'one', 'Workflow', questions);
+  const detail = 'The mobile layout uses this palette.';
+  await saveQuestion('source', 'one', 'Workflow', [{ ...questions[0], detail }]);
   await restoreQuestions();
   const [first] = permitAsks();
   assert.equal(first.server, 'Workflow');
+  assert.equal(first.questions?.[0].detail, detail);
+  assert.equal(first.questions?.[0].question, questions[0].question);
   await restoreQuestions();
   assert.deepEqual(permitAsks(), [first]);
   // Lose the process-local state, leaving the stored row untouched.

@@ -1,4 +1,5 @@
 import type { RunStatus, TaskStatus } from '@uuli/contract';
+import type { HandoffCardMeta } from './progress.ts';
 import type { WaitReason } from './workflow-activity.ts';
 import { agentsLink } from './team.ts';
 
@@ -15,6 +16,33 @@ export type StageAttempt = {
 };
 export function handoffId(taskId: string) {
   return 'handoff-' + taskId;
+}
+
+// A resume writes a new internal prompt for the same task. Keep one navigation
+// anchor and all the inspectable versions, without changing provider history.
+export function groupHandoffs(
+  lines: { id: string; blocked?: boolean; trail?: { handoff?: HandoffCardMeta } | null }[]
+) {
+  const first = new Map<string, string>();
+  const repeated = new Set<string>();
+  const updates = new Map<string, HandoffCardMeta[]>();
+  let spec: HandoffCardMeta['toAgent']['spec'];
+  for (const line of lines) {
+    const card = line.trail?.handoff;
+    if (line.blocked || card?.direction !== 'incoming') continue;
+    spec = card.toAgent.spec;
+    const key = JSON.stringify([card.runId, card.taskId, card.attempt]);
+    const anchor = first.get(key);
+    if (!anchor) {
+      first.set(key, line.id);
+      continue;
+    }
+    repeated.add(line.id);
+    const versions = updates.get(anchor) ?? [];
+    versions.push(card);
+    updates.set(anchor, versions);
+  }
+  return { repeated, updates, spec };
 }
 
 type AttemptTarget = Pick<StageAttempt, 'taskId' | 'child'>;

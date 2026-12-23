@@ -94,5 +94,7 @@ export type Part =
       passage?: true;
       reading?: true;
       agentBrief?: true;
+      /** A compact worker result for a tools-off parent summary. Keep masking inside its fence. */
+      workerReceipt?: true;
     }
   | { yours: string; agentBrief?: true };

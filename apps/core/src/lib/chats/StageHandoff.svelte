@@ -1,11 +1,16 @@
 <script lang="ts">
   import WorkflowChecks from './WorkflowChecks.svelte';
   import Icon from '../ui/Icon.svelte';
+  import WorkerIdentity from './WorkerIdentity.svelte';
   import AgentFace from './AgentFace.svelte';
   import type { HandoffCardMeta } from './progress.ts';
   import { attemptLink, handoffId, attemptStatus, type SidebarRun } from './sidebar-runs.ts';
 
-  let { handoff: h, runs }: { handoff: HandoffCardMeta; runs: SidebarRun[] } = $props();
+  let {
+    handoff: h,
+    runs,
+    updates = []
+  }: { handoff: HandoffCardMeta; updates?: HandoffCardMeta[]; runs: SidebarRun[] } = $props();
   const incoming = $derived(h.direction === 'incoming');
   const run = $derived(runs.find((r) => r.id === h.runId));
   const attempts = $derived(runs.flatMap((r) => r.stages.flatMap((s) => s.attempts)));
@@ -93,11 +98,19 @@
 >
   <header class="flex flex-wrap items-center gap-x-2 gap-y-2">
     <span class="inline-flex items-center gap-1 text-content-muted">
-      {#if h.fromAgent}<AgentFace agent={h.fromAgent} size={22} /><Icon
+      {#if h.fromAgent}{#if h.fromAgent.spec}<WorkerIdentity
+            spec={h.fromAgent.spec}
+            size={22}
+            iconOnly
+          />{:else}<AgentFace agent={h.fromAgent} size={22} />{/if}<Icon
           name="arrow-right"
           size={13}
         />{/if}
-      <AgentFace agent={h.toAgent} size={22} />
+      {#if h.toAgent.spec}<WorkerIdentity
+          spec={h.toAgent.spec}
+          size={22}
+          iconOnly
+        />{:else}<AgentFace agent={h.toAgent} size={22} />{/if}
     </span>
     <h3 class="min-w-0 break-words font-semibold">
       {heading} <span class="font-normal text-content-secondary">· {stage}</span>
@@ -198,14 +211,25 @@
           <Icon name="chevron-right" size={13} />Inspect full brief &amp; prompt
         </summary>
         <div class="mt-2 space-y-3 rounded-8 bg-surface-inset p-3">
-          {#each [['Agent instructions', h.instructions], ['Full brief', h.brief], ['Internal prompt', h.prompt]] as [title, body]}
-            {#if body}
-              <div>
-                <h4 class="mb-1 font-medium">{title}</h4>
-                <pre
-                  class="whitespace-pre-wrap break-words font-mono text-caption text-content-secondary">{body}</pre>
-              </div>
-            {/if}
+          {#snippet promptDetails(card: HandoffCardMeta)}
+            {#each [['Agent instructions', card.instructions], ['Full brief', card.brief], ['Internal prompt', card.prompt]] as [title, body]}
+              {#if body}
+                <div>
+                  <h4 class="mb-1 font-medium">{title}</h4>
+                  <pre
+                    class="whitespace-pre-wrap break-words font-mono text-caption text-content-secondary">{body}</pre>
+                </div>
+              {/if}
+            {/each}
+          {/snippet}
+          {@render promptDetails(h)}
+          {#each updates as update, i}
+            <details>
+              <summary class="cursor-pointer text-small font-medium text-accent-label">
+                Follow-up {i + 1}
+              </summary>
+              <div class="mt-2 space-y-3">{@render promptDetails(update)}</div>
+            </details>
           {/each}
         </div>
       </details>

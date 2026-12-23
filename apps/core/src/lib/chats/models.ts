@@ -7,6 +7,13 @@ export type NativeProvider = {
 }[AgentCli];
 export const supportsAuto = (cli?: AgentCli): cli is NativeProvider =>
   isProvider(cli) && providers[cli].supportsNativeWork;
+export const prettyModelLabel = (s: string) =>
+  s === 'xhigh'
+    ? 'Extra high'
+    : s.startsWith('gpt-')
+      ? 'GPT-' + s.slice(4)
+      : s.charAt(0).toUpperCase() + s.slice(1);
+
 export const modes = [
   { value: 'plan', label: 'Plan' },
   { value: 'ask', label: 'Ask me' },

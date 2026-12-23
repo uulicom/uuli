@@ -19,6 +19,7 @@ const display = z
   .array(
     z.object({
       question: words(8001),
+      detail: words(4000).optional(),
       multiple: z.boolean(),
       isSecret: z.literal(false).optional(),
       choices: z
@@ -35,9 +36,10 @@ const display = z
   .min(1)
   .max(4)
   .transform((qs) =>
-    qs.map(({ question, multiple, choices }, i) => ({
+    qs.map(({ question, detail, multiple, choices }, i) => ({
       id: String(i + 1),
       question,
+      ...(detail && { detail }),
       multiple,
       choices: choices.map(({ label, description }) => ({ label, description }))
     }))

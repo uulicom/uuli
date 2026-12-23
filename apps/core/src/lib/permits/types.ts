@@ -72,6 +72,7 @@ export interface ChatBatch {
 export interface ProviderQuestion {
   id: string;
   question: string;
+  detail?: string;
   choices: { label: string; description: string }[];
   multiple: boolean;
 }

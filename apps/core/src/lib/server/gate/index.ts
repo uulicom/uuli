@@ -535,12 +535,15 @@ export async function openGate<E extends Exit>(
     text: string,
     may: boolean,
     who?: string,
-    kept?: { reading?: true; passage?: true; agentBrief?: true }
+    kept?: { reading?: true; passage?: true; agentBrief?: true; workerReceipt?: true }
   ): Promise<string | null> {
     if (!may) return null;
     const [verdict] = await judge([{ text }]);
     if (verdict !== null) return null;
-    if (!kept?.reading && aimedAtAi(text)) {
+    // A worker can legitimately report commands or quote instructions. Unlike
+    // document reading, its receipt still gets the normal link and number masks.
+    const receipt = kept?.workerReceipt && exit === 'chat';
+    if (!kept?.reading && !receipt && aimedAtAi(text)) {
       held.push({ category: AIMED_AT_AI, count: 1 });
       return null;
     }
@@ -552,7 +555,7 @@ export async function openGate<E extends Exit>(
       ? brief
         ? fenceBody(text)
         : fenceable(text, text.length)
-      : scrubWords(text, mask, brief ? Infinity : undefined);
+      : scrubWords(text, mask, brief ? Infinity : receipt ? 4000 : undefined);
     // On the MCP server a person is a label inside the fence too, but never in a kept passage.
     const words =
       policy.names === 'labels-everywhere' && !kept?.reading && !kept?.passage

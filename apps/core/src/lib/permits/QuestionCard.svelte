@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import QuestionDetail from '#lib/chats/QuestionDetail.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -66,6 +67,9 @@
       <legend class={questions.length === 1 ? 'sr-only' : 'mb-2 font-semibold'}>
         {question.question}
       </legend>
+      {#if question.detail && question.detail !== question.question}
+        <QuestionDetail detail={question.detail} />
+      {/if}
       {#if question.multiple}<p class="text-content-secondary text-caption">
           Choose all that apply or write your own answer.
         </p>{/if}
