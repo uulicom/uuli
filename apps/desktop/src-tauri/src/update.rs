@@ -30,7 +30,90 @@ enum Phase {
     Open,
 }
 
+// Both the local splash and Settings read the same snapshot. Chunk callbacks
+// only count bytes. They never wait on the core or send a request per chunk.
+#[derive(Clone, Copy)]
+struct Transfer {
+    received: u64,
+    total: Option<u64>,
+    last: Instant,
+    sample: Instant,
+    baseline: u64,
+    speed: u64,
+    finishing: Option<&'static str>,
+}
+
+impl Transfer {
+    fn new(now: Instant) -> Self {
+        Self {
+            received: 0,
+            total: None,
+            last: now,
+            sample: now,
+            baseline: 0,
+            speed: 0,
+            finishing: None,
+        }
+    }
+
+    fn chunk(&mut self, bytes: usize, total: Option<u64>, now: Instant) {
+        if bytes == 0 {
+            return;
+        }
+        self.last = now;
+        self.received += bytes as u64;
+        self.total = total.filter(|&n| n >= self.received);
+        let elapsed = now.duration_since(self.sample).as_secs_f64();
+        if elapsed >= 1.0 {
+            self.speed = ((self.received - self.baseline) as f64 / elapsed) as u64;
+            self.sample = now;
+            self.baseline = self.received;
+        }
+    }
+
+    fn snapshot(&self, now: Instant) -> Value {
+        let idle = now.duration_since(self.last).as_secs();
+        let percent = self
+            .total
+            .map(|n| ((self.received as u128 * 100 / n as u128) as u64).min(100));
+        let mut detail = size(self.received);
+        if let Some(total) = self.total {
+            detail.push_str(&format!(" of {}", size(total)));
+        }
+        let note = if let Some(stage) = self.finishing {
+            stage
+        } else if idle >= 10 {
+            "No data for 10+ seconds. Check your connection."
+        } else if self.received == 0 {
+            "Connecting to the download server…"
+        } else {
+            if self.speed > 0 && idle < 3 {
+                detail.push_str(&format!(" · {}/s", size(self.speed)));
+            }
+            ""
+        };
+        json!({"percent":percent, "detail":detail, "note":note})
+    }
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1000 => format!("{bytes} B"),
+        1000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1000.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
+    }
+}
+
+const VERIFY: &str = "Verifying the update…";
+const CHECK_FAILED: &str = "Uuli couldn’t check for updates. Try again later.";
+const NETWORK_FAILED: &str =
+    "Uuli couldn’t download the update. Check your connection and try again.";
+const VERIFY_FAILED: &str = "Uuli couldn’t verify the update. Nothing was installed.";
+const SAVE_FAILED: &str = "Uuli couldn’t save the update. Check the available space on your Mac.";
+
 struct Launch {
+    transfer: Option<Transfer>,
+    failure: Option<&'static str>,
     phase: Phase,
     version: String,
     last_poll: Option<Instant>,
@@ -40,9 +123,20 @@ impl Launch {
     const fn new() -> Self {
         Self {
             phase: Phase::Waiting,
+            transfer: None,
+            failure: None,
             version: String::new(),
             last_poll: None,
         }
+    }
+
+    fn progress(&self) -> Option<Value> {
+        self.transfer.map(|t| t.snapshot(Instant::now()))
+    }
+
+    fn status(&self) -> Value {
+        let progress = self.progress();
+        json!({"phase":self.phase,"version":self.version,"progress":progress,"failure":self.failure})
     }
 
     fn offer(&mut self, version: &str) {
@@ -80,7 +174,7 @@ pub fn launch_update(action: String, version: Option<String>) -> Value {
     let mut launch = LAUNCH.lock().unwrap();
     launch.last_poll = Some(Instant::now());
     launch.choose(&action, version.as_deref());
-    json!({"phase": launch.phase, "version": launch.version})
+    launch.status()
 }
 
 // Keep the supervisor free to reap Node during installation. A core restart
@@ -149,7 +243,13 @@ fn launch_install() -> bool {
 }
 
 fn tell(port: u16, phase: &str, version: Option<&str>, launch: bool) -> Option<Value> {
-    let body = json!({"phase":phase,"version":version,"launch":launch}).to_string();
+    let mut body = json!({"phase":phase,"version":version,"launch":launch});
+    if phase == "downloading" {
+        body["progress"] = json!(LAUNCH.lock().unwrap().progress());
+    } else if phase == "failed" {
+        body["failure"] = json!(LAUNCH.lock().unwrap().failure);
+    }
+    let body = body.to_string();
     let (status, answer) = server::update_request(port, &body)?;
     if status != 200 {
         return None;
@@ -194,26 +294,74 @@ fn cached(update: &Update, path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn prepare(app: &AppHandle, port: u16, path: &Path) -> Result<Option<Update>, String> {
-    let Some(mut update) = check(app)? else {
+fn prepare(app: &AppHandle, port: u16, path: &Path) -> Result<Option<Update>, &'static str> {
+    LAUNCH.lock().unwrap().failure = None;
+    let Some(mut update) = check(app).map_err(|_| CHECK_FAILED)? else {
         let _ = fs::remove_file(path);
         return Ok(None);
     };
     LAUNCH.lock().unwrap().offer(&update.version);
     if cached(&update, path).is_none() {
-        tell(port, "downloading", Some(&update.version), false);
         update.timeout = Some(Duration::from_secs(15 * 60));
-        let bytes = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
-            .map_err(|e| e.to_string())?;
-        let temp = path.with_extension("part");
-        fs::write(&temp, bytes)
-            .and_then(|()| fs::rename(&temp, path))
-            .map_err(|e| {
-                let _ = fs::remove_file(&temp);
-                e.to_string()
-            })?;
+        LAUNCH.lock().unwrap().transfer = Some(Transfer::new(Instant::now()));
+        let result = thread::scope(|scope| {
+            // Join the reporter before ready/failed so a late sample cannot undo it.
+            let (done, stop) = std::sync::mpsc::channel::<()>();
+            let version = &update.version;
+            scope.spawn(move || loop {
+                tell(port, "downloading", Some(version), false);
+                if !matches!(
+                    stop.recv_timeout(Duration::from_millis(600)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            });
+            let result = download(&update, path);
+            drop(done);
+            result
+        });
+        LAUNCH.lock().unwrap().transfer = None;
+        result?;
     }
     Ok(Some(update))
+}
+
+fn download(update: &Update, path: &Path) -> Result<(), &'static str> {
+    let bytes = tauri::async_runtime::block_on(update.download(
+        |bytes, total| {
+            if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+                t.chunk(bytes, total, Instant::now());
+            }
+        },
+        || {
+            if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+                t.finishing = Some(VERIFY);
+            }
+        },
+    ))
+    .map_err(|_| {
+        if LAUNCH
+            .lock()
+            .unwrap()
+            .transfer
+            .is_some_and(|t| t.finishing.is_some())
+        {
+            VERIFY_FAILED
+        } else {
+            NETWORK_FAILED
+        }
+    })?;
+    if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+        t.finishing = Some("Saving the update…");
+    }
+    let temp = path.with_extension("part");
+    fs::write(&temp, bytes)
+        .and_then(|()| fs::rename(&temp, path))
+        .map_err(|_| {
+            let _ = fs::remove_file(&temp);
+            SAVE_FAILED
+        })
 }
 
 fn run(app: AppHandle, port: u16) {
@@ -239,9 +387,12 @@ fn run(app: AppHandle, port: u16) {
                         }
                         phase = if ready.is_some() { "ready" } else { "current" };
                     }
-                    Err(_) => {
-                        LAUNCH.lock().unwrap().finish();
-                        server::note(&log, "update check failed");
+                    Err(message) => {
+                        let mut state = LAUNCH.lock().unwrap();
+                        state.failure = Some(message);
+                        state.finish();
+                        drop(state);
+                        server::note(&log, message);
                         phase = "failed";
                         ready = None;
                     }
@@ -251,7 +402,9 @@ fn run(app: AppHandle, port: u16) {
             if let Some(update) = &ready {
                 if reply["install"].as_str() == Some(update.version.as_str()) {
                     let Some(bytes) = cached(update, &path) else {
-                        LAUNCH.lock().unwrap().finish();
+                        let mut state = LAUNCH.lock().unwrap();
+                        state.failure = Some(VERIFY_FAILED);
+                        state.finish();
                         ready = None;
                         phase = "failed";
                         continue;
@@ -286,6 +439,52 @@ fn run(app: AppHandle, port: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn counts_chunks_tracks_speed_and_does_not_guess_missing_totals() {
+        let start = Instant::now();
+        let mut t = Transfer::new(start);
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(t.snapshot(start)["percent"], Value::Null);
+        t.chunk(100_000_000, Some(200_000_000), at(0));
+        t.chunk(28_000_000, Some(200_000_000), at(2));
+        assert_eq!(
+            t.snapshot(at(2)),
+            json!({
+                "percent":64,"detail":"128.0 MB of 200.0 MB · 64.0 MB/s","note":""
+            })
+        );
+        t.chunk(0, None, at(11));
+        assert_eq!(t.snapshot(at(11))["note"], "");
+        let stalled = t.snapshot(at(12));
+        assert_eq!(stalled["percent"], 64);
+        assert_eq!(stalled["detail"], "128.0 MB of 200.0 MB");
+        assert!(stalled["note"].as_str().unwrap().contains("No data"));
+        t.chunk(1_000_000, None, at(13));
+        let resumed = t.snapshot(at(13));
+        assert_eq!(resumed["note"], "");
+        assert_eq!(resumed["percent"], Value::Null);
+        assert!(resumed["detail"].as_str().unwrap().starts_with("129.0 MB"));
+        t.chunk(1, Some(1), at(14));
+        assert_eq!(t.snapshot(at(14))["percent"], Value::Null);
+        t.finishing = Some(VERIFY);
+        assert_eq!(t.snapshot(at(30))["note"], VERIFY);
+    }
+
+    #[test]
+    fn a_splash_choice_does_not_restart_the_transfer() {
+        let mut launch = Launch::new();
+        launch.phase = Phase::Checking;
+        launch.offer("1.2.3");
+        let mut t = Transfer::new(Instant::now());
+        t.chunk(10, Some(40), Instant::now());
+        launch.transfer = Some(t);
+        assert_eq!(launch.status()["progress"]["percent"], 25);
+        launch.choose("install", Some("1.2.3"));
+        assert_eq!(launch.status()["progress"]["percent"], 25);
+        launch.choose("open", None);
+        assert_eq!(launch.phase, Phase::Open);
+    }
+
     #[test]
     fn opening_during_a_check_or_download_revokes_the_offer() {
         let mut launch = Launch::new();

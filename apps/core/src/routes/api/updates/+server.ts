@@ -59,8 +59,34 @@ export const POST: RequestHandler = async ({ request }) => {
         : version !== null
     )
       error(400);
+    const { progress, failure } = body;
+    if (
+      progress != null &&
+      (phase !== 'downloading' ||
+        (progress.percent !== null &&
+          (!Number.isInteger(progress.percent) ||
+            progress.percent < 0 ||
+            progress.percent > 100)) ||
+        typeof progress.detail !== 'string' ||
+        progress.detail.length > 100 ||
+        typeof progress.note !== 'string' ||
+        progress.note.length > 120)
+    )
+      error(400);
+    if (
+      failure != null &&
+      (phase !== 'failed' || typeof failure !== 'string' || failure.length > 160)
+    )
+      error(400);
     const before = u.view.phase;
-    const answer = u.report(phase, version, busy(), Date.now(), body.launch === true);
+    const answer = u.report(
+      phase,
+      version,
+      phase !== 'downloading' && busy(),
+      Date.now(),
+      body.launch === true,
+      { progress, failure }
+    );
     if (before !== u.view.phase)
       record(
         'update.phase',
