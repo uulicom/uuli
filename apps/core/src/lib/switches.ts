@@ -31,6 +31,13 @@ export const mailRowText = `${MAIL_READS} Turning it on reads the last 90 days o
 export const MAIL_ATTACHMENTS_READS =
   'The text of PDFs and Office files attached to the mail Uuli reads, from mail that arrives once this is on. Never a picture. Kept on this Mac like your documents; your AI reads them for what you ask, marked as not your words. Needs Read my mail.';
 
+function promptReads(key: 'aiPrompts' | 'aiTurns', w: Words): string {
+  const apps = `Claude Code, ${w.system === 'macOS' ? 'the Claude app, ' : ''}Codex, Grok Build, Cursor and Antigravity CLI`;
+  return key === 'aiPrompts'
+    ? `The first message you type in ${apps}`
+    : `Each message you type in ${apps} on this ${w.computer}. Uuli skips AI replies, files and long pastes. With full text on, your AI can read matching prompts.`;
+}
+
 /** A switch's label and words on the access screen, in this computer's words. */
 export function switchText(key: keyof DeepChoice, w: Words): { label: string; reads: string } {
   if (w.system === 'Linux') {
@@ -40,12 +47,6 @@ export function switchText(key: keyof DeepChoice, w: Words): { label: string; re
         reads:
           'Page titles, full addresses and searches from supported browsers. Turn off Sites you visit to skip browser history. Browser window titles also need Note window titles.'
       };
-    if (key === 'aiTurns')
-      return {
-        label: SWITCHES.aiTurns.label,
-        reads:
-          'Uuli reads your messages in Claude Code, Codex and Grok Build on this computer. It skips AI replies, files the AI read and long pastes. Your AI gets topics and counts only.'
-      };
     if (key === 'mail') return { label: 'Mail', reads: 'Mail messages and attachments.' };
     if (key === 'calendar')
       return { label: SWITCHES.calendar.label, reads: 'Appointments and upcoming events.' };
@@ -53,6 +54,8 @@ export function switchText(key: keyof DeepChoice, w: Words): { label: string; re
   }
   if (key === 'messages') return { label: w.chats.name, reads: messagesReads(w) };
   const s = SWITCHES[key];
+  if (key === 'aiPrompts' || key === 'aiTurns')
+    return { label: s.label, reads: promptReads(key, w) };
   return { label: s.label, reads: readsHere(s, w) };
 }
 
@@ -73,15 +76,13 @@ export const SWITCHES: Record<keyof DeepChoice, Switch> = {
   aiPrompts: {
     id: 'aiPrompts',
     label: 'What you ask your AI',
-    reads:
-      'The first message you type in Claude Code, the Claude app, Codex, Grok Build, Cursor and Antigravity CLI',
+    reads: promptReads('aiPrompts', wordsFor('Mac')),
     contents: true
   },
   aiTurns: {
     id: 'aiTurns',
     label: 'Everything you type to your AI',
-    reads:
-      'Each message you type in Claude Code, the Claude app, Codex, Grok Build, Cursor and Antigravity CLI. Uuli skips AI replies, files and long pastes. With full text on, your AI can read matching prompts.',
+    reads: promptReads('aiTurns', wordsFor('Mac')),
     contents: true
   },
   messages: {

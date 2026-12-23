@@ -871,9 +871,9 @@ describe('what each screen says on each computer', () => {
 });
 
 describe('where the provider icon looks', () => {
-  // The provider icon looks for a site icon in the same four Chromium browsers whose history Uuli
+  // The provider icon looks for a site icon in the same Chromium browsers whose history Uuli
   // reads, now taken from that one list. Nothing here reads the real home folder.
-  test("the provider icon looks in each Chromium browser's default profile, the same four as before", () => {
+  test("the provider icon looks in each Chromium browser's default profile", () => {
     if (os === 'linux') {
       assert.deepEqual(faviconFiles('/home/ana'), [
         '/home/ana/.config/microsoft-edge/Default/Favicons',
@@ -887,6 +887,10 @@ describe('where the provider icon looks', () => {
       '/Users/ana/Library/Application Support/Microsoft Edge/Default/Favicons',
       '/Users/ana/Library/Application Support/Google/Chrome/Default/Favicons',
       '/Users/ana/Library/Application Support/BraveSoftware/Brave-Browser/Default/Favicons',
+      '/Users/ana/Library/Application Support/Vivaldi/Default/Favicons',
+      '/Users/ana/Library/Application Support/Dia/User Data/Default/Favicons',
+      '/Users/ana/Library/Application Support/Comet/Default/Favicons',
+      '/Users/ana/Library/Application Support/com.openai.atlas/Default/Favicons',
       '/Users/ana/Library/Application Support/Arc/User Data/Default/Favicons'
     ]);
   });
