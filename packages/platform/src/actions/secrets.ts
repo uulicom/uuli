@@ -1,15 +1,17 @@
 // Secrets live in the system keychain, never in a file (hard rule 6). On the
 // Mac that is the login Keychain through `/usr/bin/security`; on Windows the
-// Credential Manager (`./secrets-windows.ts`); on Linux there is none yet, so
-// nothing is kept and the app works without the secret. A process that is not
-// the app (a test, the eval) puts a store of its own in the keychain's place
+// Credential Manager. On Linux the Secret Service through libsecret.
+// A process that is not the app (a test, the eval) puts a store of its own in the keychain's place
 // with `useSecretStore`; in a sandbox (`isSandboxed`) one kept in memory is
 // used when none is set, so no sandboxed process ever reaches the keychain.
 import { os } from '../os.ts';
 import { isSandboxed } from '../sandbox.ts';
 import { runAction } from './run.ts';
+import { linuxSecrets } from './secrets-linux.ts';
 import * as windows from './secrets-windows.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
+
+const linux = linuxSecrets(runAction);
 
 /** Which secret: the keychain's service and account names. */
 export interface SecretId {
@@ -84,6 +86,7 @@ export async function readSecret(
   if (off) return off;
   const own = secretStore(id);
   if (own) return own.read(id);
+  if (os === 'linux') return linux.readSecret(id, opts.strict);
   if (os === 'win32') return windows.readSecret(id);
   const r = await runAction(
     '/usr/bin/security',
@@ -108,6 +111,7 @@ export async function saveSecret(
   if (off) return off;
   const own = secretStore(id);
   if (own) return own.save(id, value);
+  if (os === 'linux') return linux.saveSecret(id, value);
   if (os === 'win32') return windows.saveSecret(id, value);
   // The command goes in on stdin, never as arguments: every account on the Mac can read a
   // process's arguments with `ps` while it runs, and the value is the secret itself. A line break
@@ -135,6 +139,7 @@ export async function deleteSecret(id: SecretId): Promise<boolean | Unavailable>
   if (off) return off;
   const own = secretStore(id);
   if (own) return own.delete(id);
+  if (os === 'linux') return linux.deleteSecret(id);
   if (os === 'win32') return windows.deleteSecret(id);
   const r = await runAction(
     '/usr/bin/security',

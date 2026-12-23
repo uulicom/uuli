@@ -582,7 +582,7 @@ async function change(
     finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
     return {
       ok: stopSession(chat),
-      receipt: 'You ended the work session. Your files stayed on this Mac.'
+      receipt: 'You ended the work session. Your files stayed on this computer.'
     };
   }
   if (body.skipCommands === true && id && body.requestId === id) {

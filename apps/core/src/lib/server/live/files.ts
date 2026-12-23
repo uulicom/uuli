@@ -5,6 +5,7 @@ import { basename, extname, join } from 'node:path';
 import { dayOf, type AccessChoice } from '@uuli/contract';
 import { AI_FILES, extractText, imageText, readableImage, readableKind } from '@uuli/funnel';
 import { cloudOnly } from '@uuli/platform';
+import { READ_HERE } from '../words.ts';
 import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { savedSlideText } from './changes.ts';
 import { ANY_MAX_BYTES } from './write-scope.ts';
@@ -110,7 +111,7 @@ export async function listFolder(
       file: true
     }
   };
-  return { heading: 'Read just now, on this Mac', lines: [line], notes };
+  return { heading: READ_HERE, lines: [line], notes };
 }
 
 /** True when the first bytes hold a NUL: a binary file, never sent as text. */
@@ -257,5 +258,5 @@ export async function readFile(
         ]
       : [])
   ];
-  return { heading: 'Read just now, on this Mac', lines: out, notes };
+  return { heading: READ_HERE, lines: out, notes };
 }

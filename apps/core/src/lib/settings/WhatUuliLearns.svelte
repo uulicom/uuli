@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, READ_FAILED, type ToldRow } from '#lib/api.ts';
-  import { AI_READS, SWITCHES, type AiReads } from '#lib/switches.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { AI_READS, switchText, type AiReads } from '#lib/switches.ts';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -16,8 +17,8 @@
    */
 
   const LEARN = 'Learn from my chats';
-  const PROMPTS = SWITCHES.aiPrompts;
-  const TURNS = SWITCHES.aiTurns;
+  const promptsText = $derived(switchText('aiPrompts', platform.words));
+  const turnsText = $derived(switchText('aiTurns', platform.words));
 
   let loaded = $state(false);
   let failed = $state(false);
@@ -149,24 +150,24 @@
       </div>
     {:else}<div id="first-prompt" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">{PROMPTS.label}</div>
-          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{PROMPTS.reads}</div>
+          <div class="text-body font-medium">{promptsText.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{promptsText.reads}</div>
         </div>
         <Toggle
           checked={ai !== 'off'}
-          label={PROMPTS.label}
+          label={promptsText.label}
           onchange={(on) => setAi(on ? 'first' : 'off')}
         />
       </div>
       <!-- Nested under the first: every message is read only on top of each first one. -->
       <div id="all-prompts" tabindex="-1" class="flex items-center gap-4 py-3 ps-8 pe-4">
         <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">{TURNS.label}</div>
-          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{TURNS.reads}</div>
+          <div class="text-body font-medium">{turnsText.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{turnsText.reads}</div>
         </div>
         <Toggle
           checked={ai === 'all'}
-          label={TURNS.label}
+          label={turnsText.label}
           disabled={ai === 'off'}
           onchange={(on) => setAi(on ? 'all' : 'first')}
         />

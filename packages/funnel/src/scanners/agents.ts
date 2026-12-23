@@ -3,6 +3,7 @@
 // `prompts.ts` read what the user typed in them. Never a CLAUDE.md, MEMORY.md,
 // any "memory" folder or ~/.codex/memories.
 import { basename, join, sep } from 'node:path';
+import { machine } from '@uuli/platform';
 import type { RawItem } from '@uuli/contract';
 import { mapLimit } from '../util/exec.ts';
 import {
@@ -101,8 +102,7 @@ function emptyHours(): Record<string, number> {
 export const agentsScanner: Scanner = {
   kind: 'agents',
   label: 'AI agents',
-  reads:
-    'How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this Mac only.',
+  reads: `How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this ${machine} only.`,
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const cutoff = ctx.now.getTime() - 30 * DAY_MS;
     const items: RawItem[] = [];

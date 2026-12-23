@@ -33,6 +33,24 @@ export const MAIL_ATTACHMENTS_READS =
 
 /** A switch's label and words on the access screen, in this computer's words. */
 export function switchText(key: keyof DeepChoice, w: Words): { label: string; reads: string } {
+  if (w.system === 'Linux') {
+    if (key === 'searches')
+      return {
+        label: SWITCHES.searches.label,
+        reads:
+          'Page titles, full addresses and searches from supported browsers. Turn off Sites you visit to skip browser history. Browser window titles also need Note window titles.'
+      };
+    if (key === 'aiTurns')
+      return {
+        label: SWITCHES.aiTurns.label,
+        reads:
+          'Uuli reads your messages in Claude Code, Codex and Grok Build on this computer. It skips AI replies, files the AI read and long pastes. Your AI gets topics and counts only.'
+      };
+    if (key === 'mail') return { label: 'Mail', reads: 'Mail messages and attachments.' };
+    if (key === 'calendar')
+      return { label: SWITCHES.calendar.label, reads: 'Appointments and upcoming events.' };
+    if (key === 'messages') return { label: w.chats.name, reads: w.chats.reads };
+  }
   if (key === 'messages') return { label: w.chats.name, reads: messagesReads(w) };
   const s = SWITCHES[key];
   return { label: s.label, reads: readsHere(s, w) };

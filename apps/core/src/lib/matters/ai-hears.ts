@@ -40,6 +40,7 @@ export interface HeardRow {
 /** What the section shows: the summary, or why there is none. */
 export type Heard =
   | { shows: 'failed' }
+  | { shows: 'counts' }
   | { shows: 'unmet' }
   | {
       shows: 'summary';
@@ -86,6 +87,7 @@ export function leftLine(line: string): string {
  */
 export function heardOf(view: PersonModelView | null, names: Record<string, string> = {}): Heard {
   if (!view) return { shows: 'failed' };
+  if (view.countsOnly) return { shows: 'counts' };
   if (!view.met) return { shows: 'unmet' };
   return {
     shows: 'summary',

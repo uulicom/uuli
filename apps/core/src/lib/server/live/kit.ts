@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
-import { run, unavailable } from '@uuli/platform';
+import { run, unavailable, linuxImage, os } from '@uuli/platform';
 
 /** The largest file a kit tool reads or makes. */
 export const KIT_MAX_BYTES = 100 * 1024 * 1024;
@@ -208,7 +208,7 @@ const px = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0
 /** One image, converted to `format` and cut or resized as asked, by sips into a folder of its own. */
 export async function convertImage(from: string, format: string, ask: ImageAsk): Promise<Kit> {
   if (unavailable('image-convert'))
-    return { ok: false, message: 'Uuli changes images only on a Mac.' };
+    return { ok: false, message: 'Image conversion is unavailable on this computer.' };
   for (const k of ['max', 'width', 'height', 'cropWidth', 'cropHeight'] as const)
     if (ask[k] !== undefined && !px(ask[k]))
       return { ok: false, message: `${k} is a whole number of pixels, 1 to 20,000.` };
@@ -217,6 +217,18 @@ export async function convertImage(from: string, format: string, ask: ImageAsk):
   const dir = mkdtempSync(join(tmpdir(), 'uuli-image-'));
   try {
     const out = join(dir, `out.${format === 'jpeg' ? 'jpg' : format}`);
+    if (os === 'linux') {
+      if (!['jpeg', 'png', 'bmp', 'tiff'].includes(format))
+        return { ok: false, message: 'Choose JPEG, PNG, BMP or TIFF for image output on Linux.' };
+      const converted = await linuxImage(from, out, format, ask).catch(() => null);
+      return converted
+        ? { ok: true, ...converted }
+        : {
+            ok: false,
+            message:
+              'Uuli couldn’t convert that image. Check the file type, image size and crop dimensions.'
+          };
+    }
     const args = ['-s', 'format', format];
     if (ask.cropWidth) args.push('-c', String(ask.cropHeight), String(ask.cropWidth));
     if (ask.width && ask.height) args.push('-z', String(ask.height), String(ask.width));

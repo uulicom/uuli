@@ -227,7 +227,7 @@ export function timeCares(spans: UseSpan[], from: number, now: number): Inferred
         statement: 'Weekends are yours',
         question: 'Should work wait until Monday?',
         evidence: [
-          `Under 20 minutes of work apps on ${free} of ${used.length} weekend days you used the Mac.`
+          `Under 20 minutes of work apps on ${free} of ${used.length} weekend days you used the computer.`
         ],
         score: clamp(30 + 45 * frac + Math.min(10, used.length * 2), 0, 88)
       });

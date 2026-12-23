@@ -221,7 +221,7 @@ export async function detectAgents(
   // The CLIs run with the folders they were found in, as this reader always gave them.
   const path = dirsOnPath.join(delimiterOf(os));
   const clis: AgentCli[] = ['claude', 'codex', 'agy', 'ollama', 'lmstudio'];
-  if (os === 'darwin') clis.push('grok');
+  if (os === 'darwin' || os === 'linux') clis.push('grok');
   const found = await Promise.all(
     clis.map(async (cli): Promise<DetectedAgent | null> => {
       const bin =

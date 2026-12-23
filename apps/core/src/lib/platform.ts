@@ -75,8 +75,13 @@ const WORDS: Record<Machine, Words> = {
     keychain: 'keyring',
     cloud: 'the cloud',
     videos: 'Videos',
-    // Off on Linux: the switch shows, turned off, saying what it reads where it works.
-    chats: MAC_CHATS
+    // No desktop notification history reader on Linux.
+    chats: {
+      name: 'Chat messages',
+      named: 'chat messages',
+      read: 'Read chat messages',
+      reads: 'Messages and notification previews from chat apps'
+    }
   }
 };
 

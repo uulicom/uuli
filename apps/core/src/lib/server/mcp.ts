@@ -646,7 +646,7 @@ function buildServer(mem: Memory): McpServer {
       annotations: { readOnlyHint: true },
       title: 'What the user did that day',
       description:
-        "One day on the user's Mac, hour by hour: apps in front with their window titles (the file, page, folder or command), AI coding sessions per project, pages visited, files changed per project, calendar events while the Calendar switch is on (a title someone else wrote inside a their_words block), and how many messages with whom (never what anyone wrote). Use it to see what they worked on and pick up where they left off.",
+        "One day on the user's computer, hour by hour: apps in front with their window titles (the file, page, folder or command), AI coding sessions per project, pages visited, files changed per project, calendar events while the Calendar switch is on (a title someone else wrote inside a their_words block), and how many messages with whom (never what anyone wrote). Use it to see what they worked on and pick up where they left off.",
       inputSchema: {
         day: z
           .string()
@@ -666,7 +666,7 @@ function buildServer(mem: Memory): McpServer {
       annotations: { readOnlyHint: true },
       title: 'Time in apps',
       description:
-        'Which apps the user was in over a stretch of days, measured on their Mac: time per app and per kind (editor, terminal, browser, chat...), switches, the moves they make most, time away, and for one day the order hour by hour. Says from when Uuli has app time. Work the days out from today\'s date. to is the last day, from when left out. weekdays keeps only those days (0 is Sunday, 6 Saturday), as for "on Mondays"; by_month says it month by month; everything is all Uuli has. With no days, a typical day over the 14 days before today.',
+        'Which apps the user was in over a stretch of days, measured on their computer: time per app and per kind (editor, terminal, browser, chat...), switches, the moves they make most, time away, and for one day the order hour by hour. Says from when Uuli has app time. Work the days out from today\'s date. to is the last day, from when left out. weekdays keeps only those days (0 is Sunday, 6 Saturday), as for "on Mondays"; by_month says it month by month; everything is all Uuli has. With no days, a typical day over the 14 days before today.',
       inputSchema: {
         from: z.string().optional().describe('A day, such as "2026-12-08"'),
         to: z.string().optional().describe('A day, such as "2026-12-08"'),

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { dateWords } from '@uuli/contract';
   import { send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -54,7 +56,10 @@
   async function set(field: 'saves' | 'readsText', on: boolean) {
     const saved = await runSave(() => send('/api/ai-access', 'POST', { [field]: on }), toast);
     if (saved) {
-      if (field === 'readsText') ontext?.(on);
+      if (field === 'readsText') {
+        ontext?.(on);
+        if (platform.os === 'linux') await refreshWatch();
+      }
       return;
     }
     if (field === 'saves') saves = !on;
@@ -99,9 +104,9 @@
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Let my AI read the full text</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        On, your AI can use saved passages, including other people's messages. Off, chats use your
-        current question and counts. Your reveal stays local. Background AI, images and chat tools
-        pause.
+        When on, your AI can read earlier chat messages, agent instructions and saved passages,
+        including other people’s messages. When off, it gets your current question and counts. Your
+        reveal stays local. Background AI, images and chat tools pause.
       </div>
     </div>
     <Toggle

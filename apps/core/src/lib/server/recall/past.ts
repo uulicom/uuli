@@ -257,7 +257,9 @@ export async function keptFrom(
       text: `What Uuli keeps word for word from ${opts.said}: ${[...counts]
         .sort((a, b) => b[1] - a[1])
         .map(([k, n]) => `${n} ${n === 1 ? k : (KIND_PLURAL[k] ?? k)}`)
-        .join(', ')}. These come from the Mac's own history and files, not from noting the day.`,
+        .join(
+          ', '
+        )}. These come from the computer's own history and files, not from noting the day.`,
       cite: cite('day')
     }
   ];

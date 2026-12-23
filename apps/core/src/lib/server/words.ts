@@ -6,3 +6,6 @@ import { wordsFor, type Words } from '../platform.ts';
 
 /** This computer's words, decided once at start. */
 export const here: Words = wordsFor(machine);
+
+/** Shared heading for a live read and its citation. */
+export const READ_HERE = `Read just now, on this ${here.computer}`;

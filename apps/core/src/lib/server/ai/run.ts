@@ -965,6 +965,7 @@ async function runDriver(
       (await Promise.race([
         driver({
           ...options,
+          checkCodexSignIn: run.cli === 'codex' && process.platform === 'linux',
           start,
           emit,
           signal,

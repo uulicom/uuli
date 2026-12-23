@@ -3,9 +3,8 @@
 // Run from apps/core: node --test test/organize.test.ts
 // Trash batches and their crashes use a stand-in Trash in the temp folder. One test goes
 // through the real Trash (Finder on the Mac, the Recycle Bin on Windows), on temp files only,
-// so the Mac plays the Trash sound. It runs only with UULI_FINDER_TEST=1. On Linux the Trash
-// and the locked check are skipped, and symlinks where the system refuses them, each with its
-// reason.
+// so it runs only with UULI_FINDER_TEST=1. Linux uses a private Trash in this
+// worker's throwaway home. Symlinks are skipped where the system refuses them.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs, {
@@ -58,7 +57,9 @@ import {
 import { POST } from '../src/routes/api/organize/apply/+server.ts';
 
 const DAY = 86_400_000;
-const NOW = Date.now();
+// Linux records the fixture's real birth time and cannot backdate it.
+// Advance the simulated planning day and date the files relative to it.
+const NOW = Date.now() + (process.platform === 'linux' ? 430 * DAY : 0);
 
 let home: string;
 let journal: string;
@@ -124,7 +125,10 @@ function approve(
  * can put files back.
  */
 function fakeTrash(how?: 'before the move' | 'after the move' | 'the first file vanishes') {
-  const dir = join(home, 'Trash');
+  const linux = process.platform === 'linux';
+  const base = join(home, 'uuli', 'Trash');
+  const dir = linux ? join(base, 'files') : join(home, 'Trash');
+  if (linux) mkdirSync(join(base, 'info'), { recursive: true, mode: 0o700 });
   mkdirSync(dir, { recursive: true });
   const landed: { from: string; to: string }[] = [];
   const vanished: { from: string; to: string }[] = [];
@@ -139,6 +143,11 @@ function fakeTrash(how?: 'before the move' | 'after the move' | 'the first file 
         return null;
       }
       const there = freeName(dir, basename(from));
+      if (linux)
+        writeFileSync(
+          join(base, 'info', basename(there) + '.trashinfo'),
+          '[Trash Info]\nPath=' + encodeURIComponent(from) + '\nDeletionDate=2026-12-01T13:00:00\n'
+        );
       renameSync(from, there);
       landed.push({ from, to: there });
       return there;
@@ -615,7 +624,7 @@ describe('apply and undo', () => {
     const p = await plan();
     const media = p.groups.find((g) => g.kind === 'old-media')!;
     // Windows has no Locked flag; Uuli counts a read-only file as locked there.
-    if (process.platform === 'win32') chmodSync(media.files[0].path, 0o444);
+    if (process.platform !== 'darwin') chmodSync(media.files[0].path, 0o444);
     else execFileSync('/usr/bin/chflags', ['uchg', media.files[0].path]);
     try {
       const l = await applyGroup(approve(p, media, 'move'), { plan: p, journal });
@@ -625,7 +634,7 @@ describe('apply and undo', () => {
       );
       assert.ok(existsSync(media.files[0].path));
     } finally {
-      if (process.platform === 'win32') chmodSync(media.files[0].path, 0o666);
+      if (process.platform !== 'darwin') chmodSync(media.files[0].path, 0o666);
       else execFileSync('/usr/bin/chflags', ['nouchg', media.files[0].path]);
     }
   });
@@ -974,10 +983,10 @@ describe('apply and undo', () => {
   });
 
   it(
-    'puts files in the Trash through Finder (on Windows the Recycle Bin) and brings them back',
+    'puts files in the system Trash and brings them back',
     {
       skip:
-        process.env.UULI_FINDER_TEST !== '1'
+        process.platform !== 'linux' && process.env.UULI_FINDER_TEST !== '1'
           ? 'uses the real Trash; set UULI_FINDER_TEST=1'
           : (unavailable('organize-trash')?.reason ?? false)
     },
@@ -993,7 +1002,14 @@ describe('apply and undo', () => {
         .split('\n')
         .map((l) => JSON.parse(l));
       const moved = lines.find((l) => l.type === 'file' && l.batch === r.batchId);
-      assert.match(moved.to, process.platform === 'win32' ? /\\\$Recycle\.Bin\\/i : /\/\.Trash\//);
+      assert.match(
+        moved.to,
+        process.platform === 'win32'
+          ? /\\\$Recycle\.Bin\\/i
+          : process.platform === 'linux'
+            ? /\/Trash\/files\//
+            : /\/\.Trash\//
+      );
       assert.ok(existsSync(moved.to), 'it sits in the Trash');
       assert.equal(
         readJournal(journal)[0].where,

@@ -76,7 +76,8 @@ function snapshot(home: string): string[] {
         : s.isFile()
           ? createHash('sha256').update(readFileSync(path)).digest('hex')
           : 'folder';
-      return `${rel} ${s.mtimeMs} ${s.birthtimeMs} ${bytes}`;
+      // Linux utimes cannot set the inode birth time. Still compare every mtime and byte.
+      return `${rel} ${s.mtimeMs} ${process.platform === 'linux' ? '' : s.birthtimeMs} ${bytes}`;
     });
 }
 
@@ -337,9 +338,8 @@ test('a persona is built on the weekday its words were written for', () => {
 });
 
 test('a dated document carries its date', () => {
-  const born = statSync(
-    join(folderOf('theo'), 'home/Documents/Channel/Newsletter August.md')
-  ).birthtimeMs;
+  const file = statSync(join(folderOf('theo'), 'home/Documents/Channel/Newsletter August.md'));
+  const born = process.platform === 'linux' ? file.mtimeMs : file.birthtimeMs;
   const due = builtToday('theo') - 100 * DAY;
   assert.ok(
     Math.abs(born - due) < DAY,

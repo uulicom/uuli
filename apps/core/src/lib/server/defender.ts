@@ -2,7 +2,8 @@
 // finding says why and how to fix it. Check SSH keys and list known configuration files by path.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { run as runFile } from '@uuli/platform';
+import { available, linuxDefender, run as runFile } from '@uuli/platform';
+import { linuxFindings } from './linux-protection.ts';
 import { BROWSERS } from '@uuli/funnel';
 import { NO_HOME, readHome } from './homes.ts';
 
@@ -623,9 +624,24 @@ export interface DefenderReport {
 
 /** The whole check. Slow (app signatures). */
 export async function defenderReport(): Promise<DefenderReport> {
+  // The route reports unavailable. Direct callers must not run Apple probes either.
+  if (!available('defender')) {
+    return {
+      at: new Date().toISOString(),
+      findings: [],
+      score: { good: 0, warn: 0, bad: 0, info: 0 }
+    };
+  }
+  if (process.platform === 'linux') {
+    const state = await linuxDefender();
+    return reportFor(state ? linuxFindings(state) : []);
+  }
   const home = readHome() ?? NO_HOME;
   const [p, e, s] = await Promise.all([protection(), exposure(), software(home)]);
-  const findings = [...p, ...e, ...secrets(home), ...s];
+  return reportFor([...p, ...e, ...secrets(home), ...s]);
+}
+
+function reportFor(findings: Finding[]): DefenderReport {
   const score = { good: 0, warn: 0, bad: 0, info: 0 };
   for (const f of findings) score[f.level]++;
   return { at: new Date().toISOString(), findings, score };

@@ -80,7 +80,7 @@ test('profiles have independent secrets, permissions and revocation', async () =
   assert.equal(await authenticate(one), null);
   assert.equal(await (await memory()).getSetting('mcp-token'), null);
 });
-test('Connect gives Claude a helper that reads the Keychain, never the token', async () => {
+test('Connect gives Claude a helper that reads the system keyring, never the token', async () => {
   const boundary = secretStore();
   useSecretStore(memorySecrets());
   const token = await mcpToken();
@@ -134,7 +134,9 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
     assert.match(
       added.headersHelper,
-      /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
+      process.platform === 'linux'
+        ? /secret-tool lookup -- uuli-service ai\.uuli\.mcp uuli-account uuli-[a-f0-9]{32}/
+        : /find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
     );
 
     const keyInFile = async (servers: Record<string, unknown>) => {
@@ -170,7 +172,12 @@ test('Claude 2.1.325 can register and roll back using positional JSON without le
   const agent = { cli: 'claude' as const, profileDir };
   const url = new URL('http://127.0.0.1:4700/api/connect');
   const prior = JSON.parse(
-    _claudeAddArgs('darwin', 'http://127.0.0.1:4600/mcp', '', profileId(agent)).args[5]
+    _claudeAddArgs(
+      process.platform === 'linux' ? 'linux' : 'darwin',
+      'http://127.0.0.1:4600/mcp',
+      '',
+      profileId(agent)
+    ).args[5]
   );
   const save = (uuli?: unknown) => writeFileSync(file, JSON.stringify({ mcpServers: { uuli } }));
   const commands: string[][] = [];
@@ -263,6 +270,17 @@ test('Claude receives one keyless JSON argument on the Mac and the existing Wind
   );
   assert.ok(!mac.args.some((a) => a.includes(token)), 'no Mac argument holds the token');
   assert.equal(mac.input, undefined);
+  const linux = _claudeAddArgs('linux', url, token, 'a'.repeat(32));
+  assert.equal(linux.args.length, 6);
+  assert.deepEqual(linux.args.slice(0, 5), mac.args.slice(0, 5));
+  const helper = JSON.parse(linux.args[5]).headersHelper;
+  assert.match(
+    helper,
+    /^\/usr\/bin\/secret-tool lookup -- uuli-service ai\.uuli\.mcp uuli-account uuli-a{32} \| \/usr\/bin\/sed /
+  );
+  assert.ok(!linux.args.some((a) => a.includes(token)));
+  assert.equal(linux.input, undefined);
+  assert.throws(() => _claudeAddArgs('linux', url, token, 'x;echo hello'));
   const pc = _claudeAddArgs('win32', url, token, 'a'.repeat(32));
   assert.deepEqual(pc.args, [
     'mcp',
@@ -281,10 +299,18 @@ test('Claude receives one keyless JSON argument on the Mac and the existing Wind
 
 for (const cli of ['codex', 'grok']) {
   test(
-    cli + ' stores a keyless Mac command and must actually list Uuli tools',
-    { skip: process.platform !== 'darwin' },
-    async () => {
+    cli + ' stores a keyless command and must actually list Uuli tools',
+    { skip: process.platform !== 'darwin' && process.platform !== 'linux' },
+    async (t) => {
       const profile = join(dir, 'home', '.' + cli);
+      if (process.platform === 'linux') {
+        const before = process.env.DBUS_SESSION_BUS_ADDRESS;
+        process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=' + join(dir, 'test-bus');
+        t.after(() => {
+          if (before === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+          else process.env.DBUS_SESSION_BUS_ADDRESS = before;
+        });
+      }
       mkdirSync(profile, { recursive: true });
       if (cli === 'grok')
         writeFileSync(
@@ -304,6 +330,10 @@ for (const cli of ['codex', 'grok']) {
         assert.equal(JSON.stringify([args, input]).includes(token), false);
         if (cmd === process.execPath) {
           probes++;
+          if (process.platform === 'linux') {
+            assert.equal(env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=' + join(dir, 'test-bus'));
+            assert.equal(env.XDG_RUNTIME_DIR, process.env.XDG_RUNTIME_DIR);
+          }
           assert.deepEqual(args, launch);
           const methods = input!
             .trim()
@@ -322,6 +352,8 @@ for (const cli of ['codex', 'grok']) {
         if (cli === 'grok') {
           if (args[0] === '--version') return { ok: true, out: 'grok 1.0.77' };
           assert.equal(env.GROK_HOME, profile);
+          assert.equal(env.DBUS_SESSION_BUS_ADDRESS, undefined);
+          assert.equal(env.XDG_RUNTIME_DIR, undefined);
           assert.equal(env.GROK_CLAUDE_MCPS_ENABLED, 'false');
         }
         if (args[0] === 'login') return { ok: true, out: 'Logged in using ChatGPT' };
@@ -392,7 +424,7 @@ test('signed-out profiles get instructions before any registration changes', asy
   }
 });
 
-test('Dev checks all three sign-ins without touching the installed MCP registrations', async () => {
+test('Dev checks supported sign-ins without touching the installed MCP registrations', async () => {
   const { handleMcp } = await import('../src/lib/server/mcp.ts');
   const before = process.env.VITE_UULI_DESKTOP_DEV;
   const calls: string[] = [];
@@ -417,6 +449,10 @@ test('Dev checks all three sign-ins without touching the installed MCP registrat
         );
       const url = new URL('http://127.0.0.1:4610/api/connect?cli=' + cli);
       const connected = async () => (await (await GET({ url } as never)).json()).connected;
+      if (cli === 'grok' && process.platform !== 'darwin' && process.platform !== 'linux') {
+        await assert.rejects(connected(), { status: 400 });
+        continue;
+      }
       assert.equal(await connected(), false);
       const request = new Request(url, {
         method: 'POST',

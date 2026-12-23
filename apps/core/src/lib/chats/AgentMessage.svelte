@@ -2,10 +2,13 @@
   import { onDestroy } from 'svelte';
   import type { AgentDefinition } from '@uuli/contract';
   import { unfinished } from '#lib/unfinished.svelte.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { MicrophoneError } from '#lib/voice/inputs.ts';
   import { Listener } from '#lib/voice/listen.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import TextLimit from './TextLimit.svelte';
   import Attachments from './Attachments.svelte';
   import { AI_NAME } from './progress.ts';
   import { startChat } from './store.svelte.ts';
@@ -45,7 +48,7 @@
     if (busy) return;
     problem = '';
     busy = true;
-    const current = mic ?? new Listener();
+    const current = mic ?? new Listener(platform.os);
     try {
       if (!mic) {
         mic = current;
@@ -57,10 +60,13 @@
         mic = undefined;
         box?.focus();
       }
-    } catch {
+    } catch (error) {
       current.cancel();
       mic = undefined;
-      problem = 'Couldn’t take dictation. Check your microphone and voice settings.';
+      problem =
+        error instanceof MicrophoneError
+          ? error.message
+          : 'Couldn’t take dictation. Check your microphone and voice settings.';
     } finally {
       busy = false;
     }
@@ -123,6 +129,7 @@
       </Button>
     {/snippet}
   </Attachments>
+  {#if profile?.textLimit}<TextLimit limit={profile.textLimit} agent />{/if}
 </form>
 {#if !profile}<p class="mt-2 text-small text-content-secondary">
     This agent’s profile is unavailable. Choose another to send a message.

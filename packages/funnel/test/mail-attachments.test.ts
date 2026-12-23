@@ -2,11 +2,12 @@
 // reader's output is what it was before the switch existed; on, only a PDF or Office file whose
 // bytes are that format is decoded, from the mail's own file, and never one in Junk or Trash.
 // Invented mail stores in temp homes only; no test reads this Mac's Mail.
+import '../../platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { writeMailStore, type MailFixture } from '../../../tools/persona-env/mail-store.ts';
-import { readMail, ATTACHED_MAILS_PER_READ } from '../src/mail/read.ts';
-import { ATTACHMENT_MAX_BYTES, attachmentFormat, mailFiles } from '../src/mail/mime.ts';
+const { readMail, ATTACHED_MAILS_PER_READ } = await import('../src/mail/read.ts');
+const { ATTACHMENT_MAX_BYTES, attachmentFormat, mailFiles } = await import('../src/mail/mime.ts');
 import { makeDocx, makeOdt, makeXlsx, wordParagraph } from './document-fixtures.ts';
 import { makePdf, tempHome } from './helpers.ts';
 

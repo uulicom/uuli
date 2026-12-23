@@ -74,7 +74,8 @@ const SEARCHES = 1_500;
 const DOCS = 150;
 
 // Chrome's history: pages and searches over the last few months.
-const historyDir = join(home, 'Library/Application Support/Google/Chrome/Default');
+const { BROWSERS } = await import('@uuli/funnel');
+const historyDir = join(home, BROWSERS.find((b) => b.id === 'chrome')!.chromium!, 'Default');
 mkdirSync(historyDir, { recursive: true });
 const h = new DatabaseSync(join(historyDir, 'History'));
 h.exec(`create table urls (id integer primary key, url text, title text, visit_count integer,
@@ -147,7 +148,8 @@ function watchThread() {
     last = now;
     lastCpu = used;
   };
-  const watch = setInterval(sample, 10);
+  // An assertion before the final check must not keep the test worker alive.
+  const watch = setInterval(sample, 10).unref();
   return () => {
     clearInterval(watch);
     sample();

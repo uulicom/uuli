@@ -189,11 +189,14 @@ export type Tool = {
   access: 'read' | 'write';
   accessOverride?: 'read' | 'write';
 };
+// Fixed marker only. Never pass a credential service's error text to the UI.
+export const credentialStoreError = 'credential_store_unavailable';
 export type Account = Draft & {
   id: string;
   slug: string;
   tools: Tool[];
   status: string;
+  last_error?: string | null;
   updated_at: string;
 };
 export function keys(c: Draft['config']) {

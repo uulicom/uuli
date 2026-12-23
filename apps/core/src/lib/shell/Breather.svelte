@@ -113,6 +113,15 @@
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  {:else if mode === 'off' && v.daySource === 'none'}
+    <a
+      href="/settings#choices"
+      class={control}
+      aria-label="Choose sources for day notes"
+      title="Choose sources for day notes"
+    >
+      <Icon name="play" size={18} />
+    </a>
   {:else}
     <button
       type="button"
@@ -122,8 +131,10 @@
         ? until
           ? 'Paused until ' + until + ' · Resume now'
           : 'Resume noting your day'
-        : 'Start noting messages, pages, files, the app in front and your calendar on this ' +
-          w.computer}
+        : platform.os === 'linux'
+          ? 'Start noting allowed sources, such as file changes, sites you visit and the app in front when available.'
+          : 'Start noting messages, pages, files, the app in front and your calendar on this ' +
+            w.computer}
       onclick={() => (mode === 'paused' ? back() : setWatch({ action: 'on' }))}
     >
       <Icon name="play" size={18} />

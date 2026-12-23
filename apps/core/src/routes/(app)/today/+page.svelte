@@ -1,13 +1,22 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { clock, dateWords, dueWords, weekdayOf, WEEKDAYS, type Day } from '@uuli/contract';
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import type { MomentsToForget } from '#lib/api.ts';
   import { itemSaves, saveItem } from '#lib/keepers/nudge.ts';
   import { startChat } from '#lib/chats/store.svelte.ts';
   import DayRibbon from '#lib/day/DayRibbon.svelte';
-  import { dayTabs, emptyTodayLine, pageDetail } from '#lib/day/lines.ts';
+  import {
+    dayRevision,
+    dayTabs,
+    emptyTodayLine,
+    linuxAppTime,
+    linuxDayLine,
+    linuxProjectCount,
+    pageDetail
+  } from '#lib/day/lines.ts';
   import KeeperRow from '#lib/keepers/KeeperRow.svelte';
   import KeepOrForget from '#lib/memory/KeepOrForget.svelte';
   import { PRIVATE_ITEM, type KeeperView } from '#lib/keepers/types.ts';
@@ -73,8 +82,11 @@
   let openGroup = $state<string | null>(null);
   let loaded = $state(false);
 
-  async function load() {
-    const r = await fetch(date ? `/api/day?date=${date}` : '/api/day');
+  let request = 0;
+  async function readDay(asked: Day | null) {
+    const ticket = ++request;
+    const r = await fetch(asked ? `/api/day?date=${asked}` : '/api/day').catch(() => null);
+    if (!r) return;
     if (!r.ok) return;
     const j = (await r.json()) as {
       day: Day;
@@ -84,6 +96,8 @@
       keepers: KeeperView[];
       days: { day: Day; n: number }[];
     };
+    // A tab change, Discard or Undo can overtake an earlier background read.
+    if (ticket !== request) return;
     date = j.day;
     today = j.today;
     current = j.current;
@@ -92,6 +106,7 @@
     days = j.days;
     loaded = true;
   }
+  const load = () => readDay(date);
 
   /** The day tabs, oldest first, said against the server's today. */
   const tabs = $derived(
@@ -105,7 +120,15 @@
   );
   const todayNoon = $derived(today ? new Date(`${today}T12:00:00`) : null);
 
-  onMount(load);
+  // The shell already checks the watcher on focus and every 20 seconds.
+  // Follow its changes on the current day only. The server handles the 4 AM boundary.
+  const revision = $derived(platform.os === 'linux' ? dayRevision(watch.view) : '');
+  $effect(() => {
+    void revision;
+    untrack(() => {
+      if (date === null || date === current) void readDay(null);
+    });
+  });
   // Rows that are simply here when the screen opens do not play in or glide.
   $effect(() => settle());
 
@@ -156,11 +179,11 @@
             key: `focus:${h}:${app}`,
             kind: 'focus',
             title: app,
-            // What was in front, by window title, when Uuli may see it: Accessibility on the Mac,
-            // Note window titles on Windows.
+            // Window titles need a separate opt-in. Linux also shows when
+            // each visit started without asking for any extra access.
             sub: list.find((x) => x.detail)?.detail?.split(' · ')[0] ?? 'App in front',
             ids: list.map((x) => x.id),
-            lines: list.filter((x) => x.detail),
+            lines: platform.os === 'linux' ? list : list.filter((x) => x.detail),
             minutes: min
           });
         }
@@ -201,9 +224,9 @@
             key: `agent:${h}`,
             kind: 'agent',
             title: [...new Set(agents.map((a) => a.detail ?? a.title))].join(', '),
-            sub: 'AI coding session',
+            sub: platform.os === 'linux' ? linuxProjectCount(agents.length) : 'AI coding session',
             ids: agents.map((x) => x.id),
-            lines: []
+            lines: platform.os === 'linux' ? agents : []
           });
         const files = ms.filter((x) => x.kind === 'file');
         if (files.length)
@@ -232,6 +255,7 @@
 
   /** Minutes in words: "42 min", "1h 5m". */
   const dur = (min: number) => {
+    if (platform.os === 'linux') return linuxAppTime(min);
     const m = Math.round(min);
     return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`;
   };
@@ -239,11 +263,13 @@
     !loaded
       ? ' '
       : moments.length
-        ? `${plural(total.messages, 'message')}, ${plural(total.pages, 'page')} and ${
-            total.minutes >= 60
-              ? `${Math.floor(total.minutes / 60)}h ${total.minutes % 60}m`
-              : `${total.minutes}m`
-          } in apps. Only what happened while Uuli was noting your day.`
+        ? platform.os === 'linux'
+          ? linuxDayLine(moments)
+          : `${plural(total.messages, 'message')}, ${plural(total.pages, 'page')} and ${
+              total.minutes >= 60
+                ? `${Math.floor(total.minutes / 60)}h ${total.minutes % 60}m`
+                : `${total.minutes}m`
+            } in apps. Only what happened while Uuli was noting your day.`
         : `Nothing noted ${isToday ? 'yet today' : 'on this day'}.`
   );
 
@@ -291,16 +317,22 @@
 
 <Page title={isToday ? 'Your day so far' : label} {lede} width="wide">
   {#snippet actions()}
-    <Button
-      onclick={() =>
-        startChat(
-          isToday ? 'Tell me about my day' : `Tell me about ${label}`,
-          date ? `day:${date}` : undefined
-        )}
-    >
-      <Icon name="sparkle" size={16} />
-      Tell me about {isToday ? 'my day' : 'this day'}
-    </Button>
+    {#if platform.os === 'linux' && watch.view?.chatSetup}
+      <a href="/settings#track" class="text-accent-label text-small font-semibold hover:underline">
+        Day settings
+      </a>
+    {:else if platform.os !== 'linux' || (loaded && watch.view && (watch.view.daySource !== 'none' || moments.length || keepers.length))}
+      <Button
+        onclick={() =>
+          startChat(
+            isToday ? 'Tell me about my day' : `Tell me about ${label}`,
+            date ? `day:${date}` : undefined
+          )}
+      >
+        <Icon name="sparkle" size={16} />
+        Tell me about {isToday ? 'my day' : 'this day'}
+      </Button>
+    {/if}
   {/snippet}
 
   {#if tabs.length > 1}
@@ -320,9 +352,11 @@
     </div>
   {/if}
 
-  <TitlesOffer />
+  {#if platform.os !== 'linux' || (isToday && watch.view?.collecting && watch.view.daySource === 'apps')}
+    <TitlesOffer />
+  {/if}
 
-  {#if moments.length}
+  {#if moments.length && (platform.os !== 'linux' || moments.some((m) => m.kind === 'focus'))}
     {#key date}
       <section class="card settle-in px-4 pt-4 pb-3.5" aria-label="The day at a glance">
         <DayRibbon moments={drawn} />
@@ -382,19 +416,28 @@
                       {:else}
                         {@render words(g)}
                       {/if}
-                      <!-- Below 640 px Discard wraps onto its own line under the words; wider, the box is not drawn. -->
-                      <span
-                        class="contents max-sm:order-last max-sm:flex max-sm:basis-full max-sm:justify-end"
-                      >
-                        <button
-                          type="button"
-                          class="pressable {HIDE} {DANGER} text-small relative h-7 shrink-0 rounded-8 px-2 font-medium group-focus-within/row:opacity-100 group-hover/row:opacity-100"
-                          onclick={() => discard(g.ids)}
-                          title="Forget this"
+                      {#if platform.os === 'linux' && g.kind === 'focus' && g.minutes}
+                        <span class="text-content-secondary text-small shrink-0 tabular-nums">
+                          {dur(g.minutes)}
+                        </span>
+                      {/if}
+                      <!-- Keep the whole collapsed row available for opening it. -->
+                      {#if platform.os !== 'linux' || !g.lines.length || open}
+                        <span
+                          class="contents max-sm:order-last max-sm:flex max-sm:basis-full max-sm:justify-end"
                         >
-                          Discard
-                        </button>
-                      </span>
+                          <button
+                            type="button"
+                            class="pressable {platform.os === 'linux'
+                              ? ''
+                              : HIDE} {DANGER} text-small relative h-7 shrink-0 rounded-8 px-2 font-medium group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+                            onclick={() => discard(g.ids)}
+                            title="Forget this"
+                          >
+                            Discard
+                          </button>
+                        </span>
+                      {/if}
                       {#if g.lines.length}
                         <Icon
                           name="chevron-right"
@@ -451,7 +494,11 @@
                                 </b>
                                 <span class="text-content-secondary">{l.detail}</span>
                               {:else if g.kind === 'focus'}
-                                <span class="text-content-secondary">{l.detail}</span>
+                                <span class="text-content-secondary">
+                                  {l.detail ?? (l.minutes ? dur(l.minutes) : '')}
+                                </span>
+                              {:else if g.kind === 'agent'}
+                                {l.detail ?? l.title}
                               {:else}
                                 {l.title}
                                 {#if g.kind === 'pages'}
@@ -487,9 +534,17 @@
         </ol>
       {:else if loaded}
         <Empty icon="day" title="Nothing noted {isToday ? 'yet today' : 'on this day'}.">
-          {isToday
-            ? emptyTodayLine(watch.view)
-            : 'Uuli was not noting your day then, or you discarded what it noted.'}
+          {#if isToday && watch.view?.daySource === 'none' && !watch.view.paused}
+            <a href="/settings#choices" class="text-accent-label underline">Choose sources</a>
+            to note app time, site visits, Claude Code projects or changes in selected folders.
+          {:else if isToday && watch.view?.collecting && watch.view.daySource === 'apps'}
+            Uuli checks for the active app about every 20 seconds. Time appears after you switch
+            apps. Some Linux desktops and apps don’t share which window is active.
+          {:else}
+            {isToday
+              ? emptyTodayLine(watch.view)
+              : 'Uuli was not noting your day then, or you discarded what it noted.'}
+          {/if}
         </Empty>
       {/if}
     </Section>

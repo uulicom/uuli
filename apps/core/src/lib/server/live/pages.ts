@@ -170,7 +170,7 @@ export async function readPage(
   if (fresh)
     return {
       page: { host: new URL(address).hostname, outcome: 'cached' },
-      heading: 'A page Uuli read from its site before, kept on this Mac',
+      heading: 'A page Uuli read from its site before, kept on this computer',
       lines: linesOf(kept.rows),
       notes: [
         `Uuli read ${address} on ${dateWords(dayOf(new Date(kept.rows[0].added)))}; nothing was asked of the site now.`

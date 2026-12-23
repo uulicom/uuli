@@ -7,7 +7,8 @@ The chat's AI asks for app time with typed days (`app_time` in `live/read-day-to
 - `period.ts` `periodBetween({ from, to, weekdays, byMonth, everything })`: the period typed days name, whole calendar days from midnight, stopping at now. A value that is not a day, a `from` ahead of today or a weekday outside 0 to 6 is refused with a sentence. `everything` starts on the first day Uuli has (`EVERYTHING`).
   - With no days: a typical day over the 14 calendar days before today (`typicalDay`).
   - `lastWeek(now)`: Monday to Sunday before this week, for the person model.
-- `history.ts`: two records, never overlapping.
+- On Linux, `history.ts` returns `unavailable` for the historical source. Only the watcher's own foreground samples can fill this record. Never infer use from an installation, a file change or the last active app across a gap. `context.ts` describes coverage without suggesting a permissions change. See `test/live-history-linux.test.ts` and `test/watch-linux.test.ts`.
+- On macOS, `history.ts` combines two records without overlapping them.
   - Before the cutoff (`historyCutoff`: the earlier of `watch.started` and the first focus moment, `firstNoted`): Screen Time's Biome AppUsage stream (never the front-app streams, which count an idle Mac as use), copied into memory's `app_history` at most every 10 minutes, only with the Full Disk Access switch. Each copy replaces every row kept.
   - `importAppHistory` reports `ScreenTime` (on, off, no access, unreadable). Off: nothing copied, and the coverage line says "Screen Time is off on this Mac".
   - From the cutoff: the watcher's focus moments plus the current stretch (`currentFront`), trimmed to times Screen Time saw use (`clipToUse`). Biome may take idle time away, never add it.

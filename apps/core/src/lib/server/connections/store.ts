@@ -24,10 +24,19 @@ export const key = (id: string) => ({
 // the Keychain command and names. The account UUID holds the only active pointer.
 const partSize = 3200;
 type Item = ReturnType<typeof key>;
+// Do not carry a keyring diagnostic or credential into logs or an HTTP response.
+export class CredentialStoreUnavailable extends Error {}
+
+function unavailable(): never {
+  throw new CredentialStoreUnavailable();
+}
 async function read(item: Item) {
-  const value = await readSecret(item, { strict: true });
-  if (value !== null && typeof value !== 'string') throw Error();
+  const value = await readSecret(item, { strict: true }).catch(unavailable);
+  if (value !== null && typeof value !== 'string') unavailable();
   return value;
+}
+async function write(item: Item, value: string) {
+  if ((await saveSecret(item, value).catch(unavailable)) !== true) unavailable();
 }
 function parts(root: Item, raw: string | null) {
   if (!raw?.startsWith('parts:')) return [];
@@ -41,7 +50,8 @@ function parts(root: Item, raw: string | null) {
 }
 async function erase(items: Item[]) {
   for (const item of items)
-    if ((await deleteSecret(item)) !== true && (await read(item)) !== null) throw Error();
+    if ((await deleteSecret(item).catch(unavailable)) !== true && (await read(item)) !== null)
+      unavailable();
 }
 async function clearVault(id: string) {
   const root = key(id);
@@ -90,11 +100,10 @@ export async function save(id: string, data: Vault) {
     for (const item of parts(root, next)) {
       const offset = staged.length * partSize;
       staged.push(item);
-      if ((await saveSecret(item, encoded.slice(offset, offset + partSize))) !== true)
-        throw Error();
+      await write(item, encoded.slice(offset, offset + partSize));
     }
     switching = true;
-    if ((await saveSecret(root, next)) !== true) throw Error();
+    await write(root, next);
   } catch (cause) {
     // A timeout can follow a successful switch. Never erase the active parts.
     if (!switching || (await read(root)) !== next) {

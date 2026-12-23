@@ -18,6 +18,47 @@ const SERVER = join(import.meta.dirname, '..', 'src', 'lib', 'server');
 
 /** Each file's sentences in source order: on the Mac, and on a PC. */
 const SITES: Record<string, { mac: string; pc: string }[]> = {
+  'ai/ollama.ts': Array(2).fill({
+    mac: 'Start Ollama on this Mac, then choose Connect again.',
+    pc: 'Start Ollama on this PC, then choose Connect again.'
+  }),
+  'ai/page.ts': [
+    {
+      mac: 'That address is on this Mac or its own network, so Uuli did not open it.',
+      pc: 'That address is on this PC or its own network, so Uuli did not open it.'
+    },
+    {
+      mac: '${host} resolves to this Mac or its own network',
+      pc: '${host} resolves to this PC or its own network'
+    }
+  ],
+  'ai/purposes.ts': [
+    {
+      mac: 'Your chat read this Mac (${tool})',
+      pc: 'Your chat read this PC (${tool})'
+    }
+  ],
+  'ask.ts': [
+    {
+      mac: 'Recall on this Mac (the embedding model, no AI)',
+      pc: 'Recall on this PC (the embedding model, no AI)'
+    }
+  ],
+  'live/map.ts': [
+    {
+      mac: 'What Uuli keeps on this Mac (counts and dates only: look inside with the tools)',
+      pc: 'What Uuli keeps on this PC (counts and dates only: look inside with the tools)'
+    }
+  ],
+  'live/writes.ts': [
+    { mac: 'Committed just now, on this Mac', pc: 'Committed just now, on this PC' }
+  ],
+  'quick-find.ts': [
+    { mac: 'A test copy does not open Finder.', pc: 'A test copy does not open File Explorer.' },
+    { mac: 'Could not open Finder.', pc: 'Could not open File Explorer.' }
+  ],
+  'their-words.ts': [{ mac: '[${kind} kept on this Mac]', pc: '[${kind} kept on this PC]' }],
+  'words.ts': [{ mac: 'Read just now, on this Mac', pc: 'Read just now, on this PC' }],
   'ideas.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this PC:' }],
   'mirror.ts': [{ mac: 'What Uuli found on this Mac:', pc: 'What Uuli found on this PC:' }],
   'organize/apply.ts': [{ mac: 'Trash', pc: 'Recycle Bin' }],
@@ -101,7 +142,7 @@ function sentences(source: string, words: Words): string[] {
 function rendered(words: Words): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const name of readdirSync(SERVER, { recursive: true, encoding: 'utf8' })) {
-    if (!name.endsWith('.ts') || name === 'words.ts') continue;
+    if (!name.endsWith('.ts')) continue;
     const found = sentences(readFileSync(join(SERVER, name), 'utf8'), words);
     if (found.length) out[name.split(sep).join('/')] = found;
   }
@@ -115,6 +156,19 @@ test('on the Mac every server sentence that names the computer reads as it did a
   const mac = rendered(wordsFor('Mac'));
   assert.ok(Object.keys(mac).length > 0, 'found no here.<word> at all: the reader is broken');
   assert.deepEqual(mac, expected('mac'));
+});
+
+test('on Linux server messages use computer and the file manager', () => {
+  const linux = rendered(wordsFor('computer'));
+  const neutral = Object.fromEntries(
+    Object.entries(expected('mac')).map(([file, lines]) => [
+      file,
+      lines.map((line) =>
+        line.replace(/\bMac\b/g, 'computer').replace(/\bFinder\b/g, 'your file manager')
+      )
+    ])
+  );
+  assert.deepEqual(linux, neutral);
 });
 
 test('on a PC the same sentences say PC, Recycle Bin and File Explorer, never Mac', () => {

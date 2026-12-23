@@ -323,7 +323,10 @@ create table record (rec_id integer primary key, app_id integer, uuid blob, data
       file,
       `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>app</key><string>${esc(BUNDLES[app] ?? app)}</string><key>req</key><dict><key>titl</key><string>${esc(channel)}</string><key>subt</key><string>${esc(who)}</string><key>body</key><string>${esc(body)}</string></dict></dict></plist>`
     );
-    execFileSync('/usr/bin/plutil', ['-convert', 'binary1', file]);
+    // The invented alert is already a valid XML property list. Mac tests exercise binary
+    // plists too. Linux reads the XML fixtures without relying on Apple utilities.
+    if (process.platform !== 'linux')
+      execFileSync('/usr/bin/plutil', ['-convert', 'binary1', file]);
     const hex = readFileSync(file).toString('hex');
     sql.push(
       `insert into record (rec_id, app_id, data, delivered_date) values (${i + 1}, ${apps.indexOf(app) + 1}, X'${hex}', ${appleSec(at(day, hour, i))});`
@@ -929,6 +932,18 @@ async function paperImage(
   const png = join(scratch, `${n}.png`);
   const turned = join(scratch, `${n}-turned.png`);
   const final = join(scratch, `${n}.${format}`);
+  if (process.platform === 'linux') {
+    const raster = format === 'heic' ? png : final;
+    execFileSync('/usr/bin/python3', [
+      '-I',
+      join(import.meta.dirname, 'paper-linux.py'),
+      pdf,
+      raster,
+      String(tilt)
+    ]);
+    if (format === 'heic') execFileSync('heif-enc', [png, '-o', final]);
+    return readFileSync(final);
+  }
   const sips = (args: string[]) => execFileSync('/usr/bin/sips', args, { stdio: 'ignore' });
   sips(['-s', 'format', 'png', '--resampleHeight', '2200', pdf, '--out', png]);
   // sips turns clockwise and takes no negative angle: a lean to the left is nearly a full turn.
@@ -983,7 +998,23 @@ async function writeDocument(d: { name: string; text: string; scan?: boolean }):
       const html = join(scratch, 'doc.html');
       writeFileSync(html, htmlOf(blocks, d.name));
       const out = join(scratch, `doc.${ext}`);
-      execFileSync('/usr/bin/textutil', ['-convert', ext, '-output', out, html]);
+      if (process.platform === 'linux') {
+        const { pathToFileURL } = await import('node:url');
+        const own = pathToFileURL(join(scratch, 'office')).href;
+        execFileSync(
+          'libreoffice',
+          [
+            '-env:UserInstallation=' + own,
+            '--headless',
+            '--convert-to',
+            ext,
+            '--outdir',
+            scratch,
+            html
+          ],
+          { timeout: 30000 }
+        );
+      } else execFileSync('/usr/bin/textutil', ['-convert', ext, '-output', out, html]);
       return readFileSync(out);
     }
     if (ext === 'xlsx') return xlsxOf(blocks);

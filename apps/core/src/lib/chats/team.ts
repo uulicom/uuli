@@ -2,6 +2,7 @@ import type { AgentDefinition, WorkflowDefinition } from '@uuli/contract';
 import type { ChatProfile, ChatChoice } from './models.ts';
 import { supportsAuto } from './models.ts';
 import { reviewedMode } from './workflow-ui.ts';
+import { starterFaces } from './starter-faces.ts';
 
 export type TeamLibrary = {
   teamRevision?: string;
@@ -16,6 +17,21 @@ export type TeamLibrary = {
   canElevate?: boolean;
   notes?: Record<string, string>;
 };
+
+/** History only. A saved override, including a retired one, owns its name. */
+export function inactiveStarter(
+  id: string,
+  library?: Pick<TeamLibrary, 'profiles' | 'agents' | 'removed'>
+) {
+  if (
+    !library ||
+    library.profiles.length ||
+    library.agents.some((a) => a.id === id) ||
+    library.removed?.some((a) => a.id === id)
+  )
+    return;
+  return starterFaces().find((face) => face.id === id);
+}
 
 export function roleLabel(a: AgentDefinition) {
   if (a.summary && a.summary !== a.instructions) return a.summary;

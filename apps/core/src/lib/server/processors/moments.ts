@@ -2,6 +2,7 @@
 // table, while the watcher collects. The door has already guarded each event.
 import { DAY_MS, type JsonValue, type UuliEvent } from '@uuli/contract';
 import { memory, type LoggedEvent } from '@uuli/memory';
+import { os } from '@uuli/platform';
 import { excerpt } from '../watch/excerpt.ts';
 import { calendarEvent } from '../sources/calendar.ts';
 import { THEIR_WORDS_DAYS } from '../retention.ts';
@@ -106,7 +107,10 @@ function focusMoment(e: LoggedEvent, b: Batch): Projected | null {
   const titles = [...(b.windows.get(e.id) ?? [])]
     .sort((x, y) => y.minutes - x.minutes)
     .slice(0, 6)
-    .map((w) => `${w.title} (${Math.max(1, Math.round(w.minutes))} min)`);
+    .map((w) => {
+      const time = os === 'linux' && w.minutes < 1 ? '<1' : Math.max(1, Math.round(w.minutes));
+      return `${w.title} (${time} min)`;
+    });
   return {
     fresh: false,
     row: {

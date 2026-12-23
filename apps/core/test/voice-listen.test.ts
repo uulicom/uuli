@@ -77,7 +77,7 @@ test('silence and the two notes alone are skipped, speech over the chime is kept
 function microphone(t: TestContext) {
   const calls: string[] = [];
   let emit = () => {};
-  const input = { audio: undefined as MediaStreamConstraints['audio'], sample: 0 };
+  const input = { audio: undefined as MediaStreamConstraints['audio'], sample: 0, mimeType: '' };
   const output = { time: 0, unavailable: false, notes: [] as { hz: number; at: number }[] };
   const stream = {
     getAudioTracks: () => [{ readyState: 'live' }],
@@ -102,6 +102,12 @@ function microphone(t: TestContext) {
     globalThis,
     'MediaRecorder',
     class {
+      static isTypeSupported(type: string) {
+        return type === 'audio/webm;codecs=opus';
+      }
+      constructor(_stream: MediaStream, options?: MediaRecorderOptions) {
+        input.mimeType = options?.mimeType ?? '';
+      }
       state = 'inactive';
       start() {
         calls.push('record');
@@ -155,6 +161,42 @@ function microphone(t: TestContext) {
   );
   return { calls, input, output, stub, fragment: () => emit() };
 }
+
+test('the first Linux press only asks and a denial never opens the system input', async (t) => {
+  const { stub, calls, input } = microphone(t);
+  let permission = 'denied';
+  stub(globalThis, '__TAURI_INTERNALS__', {
+    async invoke(command: string) {
+      assert.equal(command, 'voice_inputs');
+      return { selected: null, inputs: [], permission };
+    }
+  });
+  await assert.rejects(new Listener('linux').start(), /not allowed/);
+  permission = 'ready';
+  await assert.rejects(new Listener('linux').start(), /again to record/);
+  assert.deepEqual(calls, []);
+  permission = 'allowed';
+  const listener = new Listener('linux');
+  await listener.start();
+  assert.equal(input.mimeType, 'audio/webm;codecs=opus');
+  assert.deepEqual(calls, ['request', 'record', 'meter']);
+  listener.cancel();
+  assert.equal(calls.at(-1), 'release');
+});
+
+test('letting go during the system prompt leaves the microphone closed', async (t) => {
+  const { stub, calls } = microphone(t);
+  stub(globalThis, '__TAURI_INTERNALS__', {
+    async invoke() {
+      return { selected: null, inputs: [], permission: 'allowed' };
+    }
+  });
+  const listener = new Listener('linux');
+  const starting = listener.start();
+  listener.cancel();
+  await starting;
+  assert.deepEqual(calls, []);
+});
 
 test('live words update during capture, with one request at a time and none after cancellation', async (t) => {
   const { stub, fragment } = microphone(t);

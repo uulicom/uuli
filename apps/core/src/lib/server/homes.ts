@@ -29,6 +29,24 @@ export function installedMac(
   );
 }
 
+/** The packaged Linux desktop, never a development server, synthetic home or test.
+ * Only opt in to features with a Linux implementation. Native Mac grants stay separate. */
+export function installedLinux(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return (
+    production === true &&
+    os === 'linux' &&
+    env.UULI_APP === '1' &&
+    !!env.UULI_RESOURCES &&
+    env.VITE_UULI_DESKTOP_DEV === undefined &&
+    !env.UULI_SCAN_HOME &&
+    !isSandboxed(env)
+  );
+}
+
 export function macDesktop(env = process.env, os = process.platform) {
   return (
     installedMac(env, os) ||

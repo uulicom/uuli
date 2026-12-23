@@ -1139,7 +1139,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     assert.ok(holds(chat.args, [...CLAUDE_NO_USER_SETTINGS]));
   });
 
-  test('only a chat may read the Mac', async () => {
+  test('only a chat may read the computer', async () => {
     install(() => ({ text: 'ok' }));
     const agent = login('claude');
     const turn = openTurn({
@@ -1151,7 +1151,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     for (const purpose of ['panel', 'make', 'sort'] as const)
       await assert.rejects(
         callAi({ ...(await ask(purpose)), agent, live: turn }),
-        /may not read this Mac/
+        /may not read this computer/
       );
   });
 });
@@ -1381,6 +1381,25 @@ describe('what the AI may read, chosen on the watch screen', () => {
     await mem.setSetting('watch', { on: false, pausedUntil: null, aiSort: false });
   });
 
+  test(
+    'Linux keeps local search separate from sending to an AI',
+    { skip: process.platform !== 'linux' },
+    async () => {
+      const setup = async () => ((await (await GET()).json()) as { chatSetup?: string }).chatSetup;
+      const mem = await memory();
+      assert.equal(await setup(), 'connect');
+      await mem.setSetting('access', { ...ACCESS, privateMode: true });
+      assert.equal(await setup(), 'private-mode');
+      const agent = { cli: 'codex' } as const;
+      await mem.setSetting('access', { ...ACCESS, agent, privateMode: true });
+      assert.equal(await setup(), 'private-mode');
+      await mem.setSetting('access', { ...ACCESS, agent });
+      assert.equal(await setup(), undefined);
+      await mem.setSetting('access', { ...ACCESS, agent: { cli: 'ollama' }, privateMode: true });
+      assert.equal(await setup(), undefined);
+    }
+  );
+
   test('the AI reads level sets both switches, and other reads keep it', async () => {
     assert.equal(await level(), 'off');
     await setReads({ ai: 'all' });
@@ -1548,7 +1567,7 @@ describe('no AI picked', () => {
     assert.equal(NO_AI_LINE.text, 'Settings');
     assert.equal(NO_AI_LINE.href, '/settings#connect');
     assert.equal(NO_AI_LINE.before + NO_AI_LINE.text + NO_AI_LINE.after, NO_AI);
-    assert.equal(NO_AI, 'Uuli has no AI to use yet. Pick one in Settings, under Your AI.');
+    assert.equal(NO_AI, 'Uuli has no AI to use yet. Pick one in Settings, under AI providers.');
   });
 });
 
@@ -1649,6 +1668,7 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
     assert.match(policy, /extends = "strict"/);
     const [login] = JSON.parse(policy.match(/^read_only = (.+)$/m)![1]);
     loginFolders.push(login);
+    if (process.platform === 'linux') assert.equal(dirname(login), dirname(profileDir));
     assert.ok(!policy.includes(profileDir));
     assert.deepEqual(readdirSync(login), ['auth.json']);
     assert.equal(statSync(login).mode & 0o777, 0o700);

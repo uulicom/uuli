@@ -63,6 +63,14 @@ const GENERAL = [
   'What do you know about me?'
 ];
 
+// These suggestions start a chat immediately. Each must be answerable from
+// just the question if the selected profile can’t read personal context.
+const STARTERS = [
+  'Help me plan a focused morning',
+  'How can I organize my files?',
+  'What makes a good project brief?'
+];
+
 /**
  * Up to three example asks under Home's box, made from the person's own items in Home's order:
  * their week when anything is open, a reply to the first person who is owed one, then their
@@ -73,13 +81,16 @@ const GENERAL = [
 export function exampleAsks<K extends BoxItem>(
   items: K[],
   replyable: (k: K) => boolean,
-  most = 3
+  most = 3,
+  context: 'all' | 'tasks' | 'question' = 'all'
 ): ExampleAsk[] {
+  if (context === 'question') return STARTERS.slice(0, most).map((text) => ({ text }));
   const open = items.filter((k) => k.kind !== 'scam');
   const out: ExampleAsk[] = [];
   if (open.length) out.push({ text: 'What do I need to do this week?' });
   const owed = open.find((k) => replyable(k) && replyFits(k) && firstName(k.who));
   if (owed) out.push({ text: `Draft a reply to ${firstName(owed.who)}`, item: owed.id });
-  for (const text of GENERAL) if (out.length < most) out.push({ text });
+  for (const text of context === 'all' ? GENERAL : STARTERS)
+    if (out.length < most) out.push({ text });
   return out.slice(0, most);
 }

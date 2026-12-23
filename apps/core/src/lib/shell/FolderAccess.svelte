@@ -1,37 +1,47 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { get } from '#lib/api.ts';
+  import { folders } from '#lib/chats/folders.svelte.ts';
   import type { folderAccess } from '#lib/server/folder-defaults.ts';
   import Icon from '#lib/ui/Icon.svelte';
   let { id, inline = true }: { id: string; inline?: boolean } = $props();
-  const access = $derived(
-    get<Awaited<ReturnType<typeof folderAccess>>>(
+  const access = $derived.by(() => {
+    void folders.list;
+    void folders.accessRevision;
+    return get<Awaited<ReturnType<typeof folderAccess>>>(
       '/api/chats/folders/' + encodeURIComponent(id) + '?access'
-    )
-  );
+    );
+  });
 </script>
 
 <div class="text-caption text-content-secondary grid gap-2 px-2.5 py-2">
   {#await access}
     <span role="status">Checking access…</span>
   {:then data}
-    <div class="flex items-center gap-2">
-      <Icon name="terminal" size={15} />Developer Mode
-      <strong class="ms-auto">
-        {data.developer === 'off'
-          ? 'Off'
-          : data.developer === 'stale'
-            ? 'Check settings'
-            : data.developer === 'profile'
-              ? 'One profile'
-              : data.from
-                ? 'Inherited'
-                : 'On'}
-      </strong>
-    </div>
-    {#if data.developer !== 'off'}<span class="-mt-1 ps-6 text-content-muted">
-        {data.from ? 'From ' + data.from : 'Set here'}
-      </span>{/if}
-    <div class="border-t border-border-subtle pt-2 flex items-center gap-2">
+    {#if platform.os !== 'linux'}
+      <div class="flex items-center gap-2">
+        <Icon name="terminal" size={15} />Developer Mode
+        <strong class="ms-auto">
+          {data.developer === 'off'
+            ? 'Off'
+            : data.developer === 'stale'
+              ? 'Check settings'
+              : data.developer === 'profile'
+                ? 'One profile'
+                : data.from
+                  ? 'Inherited'
+                  : 'On'}
+        </strong>
+      </div>
+      {#if data.developer !== 'off'}<span class="-mt-1 ps-6 text-content-muted">
+          {data.from ? 'From ' + data.from : 'Set here'}
+        </span>{/if}
+    {/if}
+    <div
+      class="flex items-center gap-2 {platform.os === 'linux'
+        ? ''
+        : 'border-t border-border-subtle pt-2'}"
+    >
       <Icon name="key" size={15} />Folder connections<strong class="ms-auto">
         {data.entries.length}
       </strong>
@@ -45,11 +55,16 @@
             {entry.level === 'read' ? 'Read only' : 'Read & write'}
           </span>
         </div>
-        <span class="text-content-muted">
-          {entry.from ? 'From ' + entry.from : ''}{entry.status !== 'connected'
-            ? ' · Disconnected'
-            : ''}
-        </span>
+        {#if entry.from || entry.status !== 'connected'}
+          <span class="text-content-muted">
+            {[
+              entry.from ? 'From ' + entry.from : '',
+              entry.status !== 'connected' ? 'Disconnected' : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        {/if}
       </div>
     {/each}
   {:catch}

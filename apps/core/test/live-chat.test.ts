@@ -2,6 +2,7 @@
 // endpoint the way Claude does: the tool's line is numbered after the prompt's, cited, taken off
 // the answer, shown as a source, and never called "not found" by the check. Every name and file
 // is made up. docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import type { AccessChoice } from '@uuli/contract';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';

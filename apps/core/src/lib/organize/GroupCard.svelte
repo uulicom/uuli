@@ -208,9 +208,13 @@
         <span title={action.dest}>{where(action)}</span>?
       </p>
       <p class="text-content-secondary text-small mt-0.5">
-        You can undo this here{action.kind === 'trash'
-          ? `, and ${w.fileManager}'s Put Back still works.`
-          : '.'}
+        {#if action.kind === 'trash' && platform.os === 'darwin'}
+          You can undo this here, and {w.fileManager}'s Put Back still works.
+        {:else if action.kind === 'trash'}
+          You can undo this here while the files are in the {w.trash}.
+        {:else}
+          You can undo this here.
+        {/if}
       </p>
       <div class="mt-3 flex flex-wrap gap-2">
         <Button busy={step.at === 'working'} onclick={() => go(action)}>

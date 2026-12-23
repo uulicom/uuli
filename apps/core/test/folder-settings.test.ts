@@ -481,15 +481,24 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
       name: 'run_command',
       arguments: { command: 'meadowctl auth status --json' }
     }).then((r) => r.json());
-    const check = await card();
-    assert.equal(check.local!.credential!.cliSetup!.existing, 'folder');
-    assert.equal(check.local!.credential!.cliSetup!.check, 'meadowctl auth status --json');
-    assert.equal(
-      answerPermit(check.id, check.code, true, undefined, undefined, { verify: true, values }),
-      false
-    );
-    assert.ok(answerPermit(check.id, check.code, true, undefined, undefined, { verify: true }));
+    // The CLI setup service is mocked above. Linux still has no shell tool,
+    // even in a session where this fixture sets the command grant.
+    const shell = process.platform !== 'linux';
+    if (shell) {
+      const check = await card();
+      assert.equal(check.local!.credential!.cliSetup!.existing, 'folder');
+      assert.equal(check.local!.credential!.cliSetup!.check, 'meadowctl auth status --json');
+      assert.equal(
+        answerPermit(check.id, check.code, true, undefined, undefined, { verify: true, values }),
+        false
+      );
+      assert.ok(answerPermit(check.id, check.code, true, undefined, undefined, { verify: true }));
+    }
     const checked = await verify;
+    if (!shell) {
+      assert.ok(checked.error || checked.result?.isError, 'unregistered shell command');
+      assert.equal(permitAsks().length, 0);
+    }
     const invoke = () =>
       request('meadowctl', undefined, { action: 'run_cli', args: ['projects', 'list'] });
     assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
@@ -567,7 +576,11 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
       assert.doesNotMatch(JSON.stringify(receipts), /Worker not found/);
     }
     assert.ok(!JSON.stringify(details).includes(values[0]));
-    assert.match(JSON.stringify(details), /masked-key-field/);
+    if (process.platform === 'darwin') assert.match(JSON.stringify(details), /masked-key-field/);
+    else {
+      assert.equal(details.result.isError, true);
+      assert.match(JSON.stringify(details), /saved CLI could not start/);
+    }
     for (const [cli, scope] of [
       ['trailctl', 'chat'],
       ['valleyctl', 'folder']
@@ -674,7 +687,7 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     stopSession(chat);
     if (process.platform === 'darwin')
       assert.match(JSON.stringify(checked), /response included the selected account ID/);
-    assert.equal(checked.result._meta?.['uuli/outcome'], 'read');
+    if (shell) assert.equal(checked.result._meta?.['uuli/outcome'], 'read');
     for (const value of values.filter(Boolean))
       assert.ok(!JSON.stringify([checked, receipt]).includes(value));
     const checkedHistory = await mem.db.query(
@@ -683,7 +696,7 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     );
     assert.deepEqual(
       checkedHistory.rows.map((r) => r.scope),
-      ['once', 'once']
+      shell ? ['once', 'once'] : ['once']
     );
     const saved = (await cliSelection(other, local))!.row!;
     closeTurn(active);

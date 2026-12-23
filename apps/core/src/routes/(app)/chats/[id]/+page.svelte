@@ -23,6 +23,7 @@
   import ChatInvitation from '#lib/chats/ChatInvitation.svelte';
   import AgentEditor from '#lib/chats/AgentEditor.svelte';
   import { Participants } from '#lib/chats/participants.svelte.ts';
+  import TextLimit from '#lib/chats/TextLimit.svelte';
   import AgentInvite from '#lib/chats/AgentInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { roleLabel, agentsLink } from '#lib/chats/team.ts';
@@ -229,6 +230,9 @@
   let plan = $state<{ chat: string; usage: PlanUsage }>();
 
   let savingModel = $state(false);
+  let modelPicker = $state<ReturnType<typeof ModelPicker>>();
+  const missingChoice = $derived(modelPicker?.missingChoice(id));
+  const setup = $derived(watch.view?.chatSetup);
   const currentAI = $derived(
     progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
   );
@@ -393,18 +397,34 @@
   );
   $effect(() => {
     const current = room;
-    if (current) void current.load();
+    if (!current) return;
+    const reload = () => void current.load();
+    reload();
+    window.addEventListener('uuli-chat-models', reload);
+    return () => window.removeEventListener('uuli-chat-models', reload);
   });
   const discussion = $derived(room ?? new Participants(id, roomFolder, ''));
   const specialist = $derived(room?.host);
   const members = $derived(room?.members ?? []);
   const guest = $derived(members.find((a) => a.id === room?.selected && a.id !== specialist?.id));
-  const recipient = $derived(guest ?? specialist);
+  const identity = $derived(specialist ?? room?.inactive);
+  const recipient = $derived(guest ?? identity);
   const invitation = $derived(room?.invitation);
   function visibleDraft(draft: string) {
     return room ? draft.replace(/(?:^|\n)@ask(?: [^\n]*)?$/, '') : draft;
   }
   const addressed = $derived(invite?.addresses().agents ?? []);
+  // The main chat can answer a single question without full text. Guests
+  // need their instructions, so check the guests' profiles independently.
+  const guestLimit = $derived.by(() => {
+    const people = guest ? [guest] : addressed;
+    if (!people.length) return;
+    const profiles = (guest ? room?.library : invite?.addresses().library)?.profiles;
+    for (const person of people) {
+      const limit = profiles?.find((p) => p.id === person.target.profileId)?.textLimit;
+      if (limit) return limit;
+    }
+  });
   async function approveGuest(always: boolean, brief: string) {
     const current = room;
     const proposal = invitation;
@@ -826,6 +846,7 @@
   const clips = $derived([...openClips.values()].filter((c) => c.chat === id));
   let selectedClip = $state<{ owner: string; url: string } | undefined>();
   let sampling = $state(false);
+  let checkingLogin = $state(false);
   const clipForSend = $derived(
     selectedClip?.owner === id
       ? clips.find((c) => c.url === selectedClip?.url)
@@ -838,8 +859,20 @@
   async function submit(q?: string, now = false) {
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
-    if (!t || !id || savingModel || sampling) return;
+    if (!t || !id || savingModel || sampling || checkingLogin) return;
+    if (setup) {
+      toast(
+        setup === 'private-mode'
+          ? 'Chat is off in Private mode. Your draft is still here.'
+          : 'Choose an AI in Settings to send your draft.'
+      );
+      return;
+    }
     if (discussion.busy) return;
+    if (q === undefined && guestLimit) {
+      toast('Guest agents need full text. Review access or send to the main agent.');
+      return;
+    }
     if (q === undefined && invite) {
       const targets = invite.addresses();
       if (targets.loading) {
@@ -857,6 +890,7 @@
         }
         const current = discussion;
         current.library = targets.library;
+        tail?.resume();
         const done = composer.submit();
         const ok = await current.request(
           'mention',
@@ -885,11 +919,38 @@
         return;
       }
       const current = room;
+      if (q === undefined) tail?.resume();
       const done = q === undefined ? composer.submit() : undefined;
       const ok = await current.request('message', guest.id, t);
       done?.(ok);
       if (current === room) box?.focus();
       return;
+    }
+    if (missingChoice) {
+      toast('Choose an available AI profile in the message box before sending.');
+      return;
+    }
+    if (platform.linuxDesktop && modelPicker && (!lastLine || lastLine.failed || signInId)) {
+      const draft = composer;
+      const picker = modelPicker;
+      const target = id;
+      const originalClip = clipForSend;
+      checkingLogin = true;
+      try {
+        if (!(await picker.checkLogin())) return;
+        if (
+          id !== target ||
+          picker !== modelPicker ||
+          composer !== draft ||
+          savingModel ||
+          originalClip !== clipForSend ||
+          (q === undefined &&
+            (t !== withMarkers(text, composer.files) || guest || addressed.length))
+        )
+          return;
+      } finally {
+        checkingLogin = false;
+      }
     }
     const clip = q === undefined ? clipForSend : undefined;
     if (clip) {
@@ -920,7 +981,10 @@
         sampling = false;
       }
     }
-    if (q === undefined) selectedClip = undefined;
+    if (q === undefined) {
+      selectedClip = undefined;
+      tail?.resume();
+    }
     const done = q === undefined ? composer.submit() : undefined;
     if (!clip) void offerNote(id, t);
     if (dailyTiming) {
@@ -957,7 +1021,7 @@
 
   async function holdStart() {
     if (listener || transcribing || transcript) return;
-    const mic = new Listener();
+    const mic = new Listener(platform.os);
     listener = mic;
     try {
       await mic.start();
@@ -1567,7 +1631,7 @@
   {/if}
 {/snippet}
 
-<main class="flex h-full flex-col">
+<main class="flex h-full flex-col" class:linux-chat={platform.os === 'linux'}>
   <!-- The window's drag strip covers the top 40px, so the header's controls start below it. -->
   <header
     class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
@@ -1609,6 +1673,21 @@
               revoke={(_, to) => void room?.request('revoke', to)}
               disabled={thinking || !!room.busy}
             />
+          {:else if room?.inactive}
+            <span
+              class="flex min-w-0 items-center gap-2 border-e border-border-subtle pe-2 font-sans font-normal"
+            >
+              <AgentFace agent={room.inactive} size={38} />
+              <span class="min-w-0">
+                <span class="block truncate text-reading font-semibold">{room.inactive.name}</span>
+                <a
+                  class="block truncate text-caption text-accent-label underline"
+                  href="/settings#primary"
+                >
+                  Choose an AI
+                </a>
+              </span>
+            </span>
           {:else if room?.retired}
             <span class="flex items-center gap-2 text-small text-content-secondary">
               <AgentFace agent={room.retired} size={32} />{room.retired.name} · Removed
@@ -1698,7 +1777,7 @@
       {/key}
       {#if delegated.length || delegatedRuns.length}
         {#key id}
-          <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
+          <details class="mission-panel mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
             <summary class="cursor-pointer text-content-secondary">
               Mission Control ·
               {#if delegatedRuns.length}{delegatedRuns.length}
@@ -1777,7 +1856,7 @@
       <div
         bind:this={scroller}
         onscroll={readTail}
-        class="min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+        class="chat-lines min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
         {#if lines.some(isPrompt)}{#key id}<PromptNav
               view={scroller}
@@ -1930,7 +2009,8 @@
                   receipts.decisions.get(l.id) ??
                     l.trail?.decisions?.filter((d) => typeof d === 'string')
                 )}
-                {@const author = l.trail?.profileReply ? undefined : (specialist ?? room?.retired)}
+                {@const known = specialist ?? room?.retired}
+                {@const author = l.trail?.profileReply ? undefined : (known ?? room?.inactive)}
                 {@const speaker = l.trail?.guest}
                 {#if speaker && !speaker.direct}
                   <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
@@ -1958,7 +2038,7 @@
                       >
                         {speaker?.name ?? author?.name}
                       </strong>
-                      {speaker?.role ?? (author ? roleLabel(author) : '')}
+                      {speaker?.role ?? (author && known ? roleLabel(known) : '')}
                       {#if speaker?.recent}<span class="text-caption">
                           · Recent context shared
                         </span>{/if}
@@ -1991,12 +2071,12 @@
                           {/each}
                         </nav>
                       {/if}
-                      {#if saveReceipt(l.sets) && /approval|awaiting|pending|not saved|not yet saved|not written|no files were saved/i.test(l.text)}
+                      {#if saveReceipt(l.sets, w.computer) && /approval|awaiting|pending|not saved|not yet saved|not written|no files were saved/i.test(l.text)}
                         <p
                           class="text-small text-content-secondary flex items-center gap-1.5"
                           role="status"
                         >
-                          <Icon name="check" size={16} />{saveReceipt(l.sets)}
+                          <Icon name="check" size={16} />{saveReceipt(l.sets, w.computer)}
                         </p>
                       {/if}
                       {#if platform.macDesktop && !l.failed && /https:\/\//i.test(l.text)}
@@ -2072,11 +2152,31 @@
                     {@const signIn =
                       l.trail?.signIn?.cli ??
                       (used && l.text === signInMessage(used) ? used : undefined)}
-                    {#if signIn}
+                    {#if canRetry && missingChoice}
+                      <div class="flex flex-wrap items-center gap-2">
+                        <p class="text-small text-content-secondary">
+                          This chat’s AI profile is unavailable. Choose a profile before retrying.
+                        </p>
+                        {#if missingChoice.select}
+                          <Button
+                            variant="secondary"
+                            disabled={savingModel}
+                            onclick={missingChoice.select}
+                          >
+                            Use {missingChoice.label}
+                          </Button>
+                        {:else}
+                          <a class="text-accent-label underline" href="/settings#primary">
+                            Choose an AI in Settings
+                          </a>
+                        {/if}
+                      </div>
+                    {:else if signIn}
                       {#if retry}
                         {#key l.id}<ChatSignIn
                             chat={id}
                             cli={signIn}
+                            current={chatAI}
                             notice={chatAI === signIn &&
                             (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
                               ? signInId
@@ -2165,7 +2265,7 @@
                             {#each l.trail.pages as visit}
                               <p>
                                 {visit.host ?? 'Page'} · {visit.outcome === 'cached'
-                                  ? 'Read from this Mac'
+                                  ? `Read from this ${w.computer}`
                                   : visit.outcome === 'fetched'
                                     ? 'Fetched from site'
                                     : 'Unavailable'}
@@ -2500,7 +2600,7 @@
       </div>
 
       <div
-        class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
+        class="chat-composer max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >
         {#snippet activity()}
           {#if liveLine}
@@ -2535,7 +2635,7 @@
         {/snippet}
         {#if transcribing}
           <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
-            Transcribing on this Mac…
+            Transcribing on this {w.computer}…
           </p>
         {:else if transcript}
           <ActionCard
@@ -2704,8 +2804,12 @@
                   variant={wrong ? 'quiet' : 'primary'}
                   class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
                   disabled={!!discussion.busy ||
+                    !!setup ||
+                    checkingLogin ||
                     sampling ||
                     savingModel ||
+                    !!guestLimit ||
+                    (!!missingChoice && !guest && !addressed.length) ||
                     (!text.trim() && !composer.files.length)}
                   aria-label={sendLabel}
                   title={sendLabel}
@@ -2729,7 +2833,9 @@
               {#if guest}{AI_NAME[guest.target.cli]} · Guest{/if}
             </div>
           {/if}
-          {#if (guest || addressed.length) && !discussion.busy}
+          {#if guestLimit}
+            <TextLimit limit={guestLimit} guest />
+          {:else if (guest || addressed.length) && !discussion.busy}
             <label class="flex items-center gap-2 text-caption text-content-secondary">
               <input
                 type="checkbox"
@@ -2740,7 +2846,9 @@
           {/if}
           <div hidden={!!guest || !!addressed.length}>
             {#key id}<ModelPicker
+                bind:this={modelPicker}
                 chat={id}
+                agentChat={!!room}
                 disabled={thinking}
                 bind:saving={savingModel}
                 failure={lastLine?.failed ? lastLine.id : undefined}
@@ -2759,8 +2867,8 @@
             <span class="text-status-danger-label" role="status">{composerWarning}</span>
           {:else if thinking}
             Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
-          {:else if selected?.privateMode}
-            AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
+          {:else if selected?.privateMode || setup === 'private-mode'}
+            AI is off in Private mode. <a class="text-accent-label" href="/settings#private-mode">
               Review settings
             </a>
           {:else if selected && !currentAI}
@@ -2826,6 +2934,31 @@
 {/if}
 
 <style>
+  /* Linux has its own system title bar. Leave the message history readable
+     when a workflow, work session and composer share a short window. */
+  .linux-chat .chat-header {
+    padding-block-start: 1rem;
+  }
+  .linux-chat .mission-panel {
+    max-block-size: 34vh;
+    overflow-y: auto;
+  }
+  @media (max-height: 820px) {
+    .linux-chat .chat-header {
+      padding-block: 0.625rem;
+    }
+    .linux-chat .chat-lines {
+      padding-block: 0.75rem;
+    }
+    .linux-chat .chat-composer {
+      padding-block-end: 0.5rem;
+    }
+  }
+  @media (max-width: 1000px) {
+    .linux-chat .chat-composer {
+      padding-inline: 1rem;
+    }
+  }
   .chat-header {
     container: chat-header / inline-size;
   }

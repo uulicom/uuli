@@ -28,6 +28,7 @@
   );
   const index = $derived(options.findIndex((item) => item.value === value));
   const selected = $derived(items[index]?.label);
+  let open = $state(false);
 
   function choose(id: string) {
     const item = options[Number(id)];
@@ -41,13 +42,14 @@
 <Select.Root
   type="single"
   {items}
+  bind:open
   disabled={disabled || !items.length}
   bind:value={() => (index < 0 ? '' : String(index)), choose}
 >
   <Select.Trigger
     aria-label={label}
     data-no-carry
-    title={selected}
+    title={open ? undefined : selected}
     class="field text-small text-content-primary data-[state=open]:border-accent-line inline-flex min-w-0 max-w-full items-center justify-between gap-2 text-start disabled:opacity-45 {size ===
     'sm'
       ? 'h-7 px-2'

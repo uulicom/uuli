@@ -543,11 +543,11 @@
       >
         <!-- The map: always in view. On a narrow window it stays at the top while the names scroll. -->
         <section
-          class="bg-surface-page sticky top-0 z-10 flex flex-col gap-2 pb-3 @5xl:static @5xl:col-start-2 @5xl:row-start-1 @5xl:min-h-0 @5xl:pb-0"
+          class="border-border-subtle bg-surface-sunken sticky top-0 z-10 mb-3 flex flex-col overflow-hidden rounded-16 border @5xl:static @5xl:col-start-2 @5xl:row-start-1 @5xl:min-h-0 @5xl:mb-0"
           aria-label="The map"
         >
           <div
-            class="border-border-subtle bg-surface-sunken rounded-16 h-[44vh] min-h-[17rem] overflow-hidden border @5xl:h-auto @5xl:min-h-[14rem] @5xl:flex-1"
+            class="h-[44vh] min-h-[17rem] overflow-hidden @5xl:h-auto @5xl:min-h-0 @5xl:flex-1"
             role="group"
             aria-label="The map of what Uuli knows"
           >
@@ -567,9 +567,10 @@
             {/if}
           </div>
           {#if !selThing && !failed}
-            <p class="text-content-muted text-small @5xl:pb-6">
-              Point at a name to light it and what it links to. Press it to select it and see how
-              Uuli knows it.
+            <p
+              class="text-content-secondary border-border-subtle bg-surface-card text-small border-t px-3 py-2"
+            >
+              Point at a name to see its connections. Select it to see how Uuli knows it.
             </p>
           {/if}
         </section>
@@ -577,7 +578,7 @@
         {#if selThing}
           <div
             bind:this={detailBox}
-            class="mb-4 max-h-[26rem] scroll-mt-[calc(44vh+3.5rem)] overflow-y-auto @5xl:col-start-2 @5xl:row-start-2 @5xl:mt-3 @5xl:mb-6 @5xl:max-h-[50vh]"
+            class="mb-4 max-h-[26rem] scroll-mt-[calc(44vh+3.5rem)] overflow-y-auto @5xl:col-start-2 @5xl:row-start-2 @5xl:mt-3 @5xl:mb-6 @5xl:max-h-[min(42vh,calc(100vh-26rem))]"
           >
             {#key selThing.id}
               <ThingDetail

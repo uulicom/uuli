@@ -4,12 +4,13 @@
 // store a scan copy uses). A change the user's own words asked for is made at once with Undo; any
 // other waits for their Yes. Never an event someone else organised. Every person and event here is
 // made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { calendarDb, calendarDbPath } from './calendar-db.ts';
+const { calendarDb, calendarDbPath } = await import('./calendar-db.ts');
 import { ownAxes } from './fake-embed.ts';
 import { useThrowawayHome } from './home.ts';
 
@@ -571,8 +572,9 @@ describe('the tools', () => {
 describe('where a change is written', () => {
   test('a scan copy writes its own home; development, a scratch copy and a test with no home write nothing and say why', () => {
     assert.equal(calendarStore({ UULI_SCAN_HOME: home }).kind, 'home');
-    assert.equal(calendarStore({}).never, 'needs-app');
-    assert.equal(calendarStore({ UULI_APP: '1' }).never, 'needs-app');
+    const noHelper = process.platform === 'darwin' ? 'needs-app' : 'not-here';
+    assert.equal(calendarStore({}).never, noHelper);
+    assert.equal(calendarStore({ UULI_APP: '1' }).never, noHelper);
     assert.equal(calendarStore({ UULI_HOME: '/tmp/x' }).never, 'copy');
     assert.equal(calendarStore({ NODE_TEST_CONTEXT: 'child' }).never, 'copy');
     assert.equal(homeStore(home).never, undefined);

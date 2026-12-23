@@ -1,7 +1,11 @@
+import { os } from '@uuli/platform';
+import { isLocalProvider } from '#lib/server/gate/provider.ts';
 import { providerNotice } from '#lib/server/ai/health.ts';
+import { textLimit } from '#lib/server/mcp-grants.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
+import { linuxDaySource } from '#lib/flow/day-choice.ts';
 import { aiReads, isAiReads } from '#lib/switches.ts';
 import { listRows } from '#lib/server/truth/list.ts';
 import {
@@ -39,7 +43,23 @@ export async function GET() {
   const access = await mem.getSetting<AccessChoice>('access');
   return json({
     provider: providerNotice(access),
+    // The desktop's local-only entry points need no account names or login probes.
+    chatSetup:
+      os !== 'linux'
+        ? undefined
+        : access?.privateMode && !isLocalProvider(access.agent?.cli)
+          ? 'private-mode'
+          : !access?.agent
+            ? 'connect'
+            : undefined,
     on: s.on,
+    // Private tasks can run with a local model. Balanced mode also checks
+    // the chosen profile's access for loopback providers, as callAi does.
+    taskLimit:
+      os === 'linux' && access?.agent && !access.privateMode
+        ? await textLimit(access, access.agent)
+        : undefined,
+    daySource: os === 'linux' ? linuxDaySource(access) : undefined,
     collecting: collecting(s),
     paused,
     pausedUntil: paused && !s.pausedUntil!.startsWith('9999') ? s.pausedUntil : null,

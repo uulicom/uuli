@@ -1,6 +1,7 @@
 <script lang="ts">
   import Retention from './Retention.svelte';
   import Button from '#lib/ui/Button.svelte';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
 
   import OpenBrain from './OpenBrain.svelte';
 
@@ -47,6 +48,7 @@
       return;
     }
     exporting = true;
+    exportSaid = '';
     const r = (await post('/api/export', { password, folder })) as {
       ok: boolean;
       why?: string;
@@ -60,18 +62,25 @@
   async function doRestore() {
     if (!restoreFile) return;
     restoring = true;
-    const r = (await post('/api/restore', {
-      content: await restoreFile.text(),
-      password: restorePassword
-    })) as { ok: boolean; why?: string; restored?: Record<string, number> };
-    restoring = false;
-    if (!r.ok) {
-      restoreSaid = r.why ?? 'Uuli could not restore that file.';
-      return;
+    restoreSaid = '';
+    try {
+      const r = (await post('/api/restore', {
+        content: await restoreFile.text(),
+        password: restorePassword
+      })) as { ok: boolean; why?: string; restored?: Record<string, number> };
+      if (!r.ok) {
+        restoreSaid = r.why ?? 'Uuli could not restore that file.';
+        return;
+      }
+      const n = Object.values(r.restored ?? {}).reduce((a, b) => a + b, 0);
+      restoreSaid = n ? `Brought back ${n} ${n === 1 ? 'item' : 'items'}.` : 'No new items to add.';
+      restorePassword = '';
+      void refreshWatch();
+    } catch {
+      restoreSaid = 'Uuli could not read the export. Choose the file again and retry.';
+    } finally {
+      restoring = false;
     }
-    const n = Object.values(r.restored ?? {}).reduce((a, b) => a + b, 0);
-    restoreSaid = n ? `Brought back ${n} things.` : 'Everything in it was here already.';
-    restorePassword = '';
   }
 </script>
 
@@ -112,7 +121,9 @@
     />
     <Button variant="secondary" size="sm" disabled={exporting} onclick={doExport}>Export</Button>
   </div>
-  {#if exportSaid}<div class="text-small text-content-secondary">{exportSaid}</div>{/if}
+  {#if exportSaid}<div role="status" class="text-small text-content-secondary wrap-anywhere">
+      {exportSaid}
+    </div>{/if}
 </div>
 
 <div id="restore" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
@@ -124,8 +135,12 @@
     <input
       type="file"
       accept=".uuli"
-      class="text-small"
-      onchange={(e) => (restoreFile = (e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
+      class="text-small min-w-0 max-w-full"
+      disabled={restoring}
+      onchange={(e) => {
+        restoreFile = e.currentTarget.files?.[0] ?? null;
+        restoreSaid = '';
+      }}
       aria-label="Export file to restore"
     />
     <input
@@ -135,6 +150,7 @@
       autocomplete="current-password"
       bind:value={restorePassword}
       aria-label="The export's password"
+      disabled={restoring}
     />
     <Button
       variant="secondary"
@@ -145,5 +161,7 @@
       Restore
     </Button>
   </div>
-  {#if restoreSaid}<div class="text-small text-content-secondary">{restoreSaid}</div>{/if}
+  {#if restoreSaid}<div role="status" class="text-small text-content-secondary wrap-anywhere">
+      {restoreSaid}
+    </div>{/if}
 </div>

@@ -21,7 +21,7 @@
   let loading = $state(true);
   let open = $state<Record<string, boolean>>({});
   const scams = $derived(kept.open.filter((k) => k.kind === 'scam'));
-  /** The checks read how macOS is set up; elsewhere the screen says why and runs none. */
+  /** Each platform exposes its own read-only checks. */
   const off = platform.why('defender');
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
@@ -93,13 +93,15 @@
         throw new Error('Report unavailable');
       if (fresh && before) {
         if (Date.parse(next.at) <= Date.parse(before.at)) throw new Error('Stale report');
-        comparison = firewallComparison(before, next, new Date().toISOString());
+        if (platform.os === 'darwin')
+          comparison = firewallComparison(before, next, new Date().toISOString());
       }
       report = next;
       for (const f of next.findings) if (f.level === 'bad') open[f.id] = true;
     } catch {
       failed = true;
-      if (before) comparison = firewallComparison(before, null, new Date().toISOString());
+      if (before && platform.os === 'darwin')
+        comparison = firewallComparison(before, null, new Date().toISOString());
     } finally {
       loading = false;
     }
@@ -151,6 +153,8 @@
   const verdict = $derived.by(() => {
     if (failed) return 'The latest check failed.';
     if (!report) return '';
+    if (platform.os === 'linux')
+      return 'A local check of screen locking, app protection and firewall settings.';
     const { bad, warn } = report.score;
     if (bad)
       return `${bad} thing${bad === 1 ? '' : 's'} to fix first, and ${warn} more worth a look.`;
@@ -186,7 +190,8 @@
 {/snippet}
 
 {#snippet finding(f: Finding, i: number)}
-  {@const quick = f.id === 'firewall' && f.firewall === 'off' && !failed}
+  {@const quick =
+    platform.os === 'darwin' && f.id === 'firewall' && f.firewall === 'off' && !failed}
   <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
     <button
       type="button"
@@ -310,7 +315,7 @@
   title="Defender"
   width="mid"
   lede={off
-    ? `${off}: its checks look at how macOS is set up.`
+    ? `${off}. Uuli can’t check the security settings on this ${w.computer}.`
     : `${loading && !report ? `Checking this ${w.computer}…` : verdict} You decide what to change.`}
   {actions}
 >

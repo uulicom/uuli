@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { api, get } from '#lib/api.ts';
   import SwitchCard from './SwitchCard.svelte';
 
@@ -19,6 +20,11 @@
   {failed}
   save={api.setSlipping}
 >
-  A promise you made shows Slipping on Home and in the menu bar once it is late, and New date and
-  Ask me tomorrow from a day before. Off, it shows its date only.
+  {#if platform.os === 'linux'}
+    Home marks overdue promises as Slipping. Starting a day before the due date, you can choose New
+    date or Ask me tomorrow. Turn this off to show only the date.
+  {:else}
+    A promise you made shows Slipping on Home and in the menu bar once it is late, and New date and
+    Ask me tomorrow from a day before. Off, it shows its date only.
+  {/if}
 </SwitchCard>

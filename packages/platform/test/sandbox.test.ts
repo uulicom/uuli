@@ -103,6 +103,10 @@ test('in a sandbox a request to this Mac still answers', async (t) => {
 });
 
 test('a secret goes to the keychain on stdin, never on the command line', async (t) => {
+  // Windows writes through the native API. A process mock cannot intercept that call.
+  if (process.platform !== 'darwin' && process.platform !== 'linux')
+    return t.skip('Only the command line keyrings use stdin');
+  const linux = process.platform === 'linux';
   // Outside a sandbox `saveSecret` reaches the system keychain. Every process start is caught,
   // and `runAction` is a stand-in that records what it was given, so nothing real is run.
   catchStarts(t);
@@ -126,16 +130,24 @@ test('a secret goes to the keychain on stdin, never on the command line', async 
   delete process.env.UULI_SANDBOX;
   try {
     const id = { service: 'ai.uuli.elevenlabs', account: 'uuli', label: 'Uuli' };
-    await saveSecret(id, 'k-test');
-    assert.equal(await saveSecret(id, '"'.repeat(2048)), false);
-    assert.equal(await saveSecret(id, 'é'.repeat(2048)), false);
-    assert.equal(await saveSecret(id, 'x'.repeat(4070)), false);
+    assert.equal(await saveSecret(id, 'k-test'), true);
+    if (linux) {
+      // secret-tool reads a raw value from the pipe. Empty and NUL-containing values are invalid.
+      assert.equal(await saveSecret(id, ''), false);
+      assert.equal(await saveSecret(id, 'k\0test'), false);
+    } else {
+      // security -i has a command line limit, including the quoted and escaped value.
+      assert.equal(await saveSecret(id, '"'.repeat(2048)), false);
+      assert.equal(await saveSecret(id, 'é'.repeat(2048)), false);
+      assert.equal(await saveSecret(id, 'x'.repeat(4070)), false);
+    }
   } finally {
     Object.assign(process.env, saved);
   }
   assert.equal(calls.length, 1, 'one keychain call');
   const [call] = calls;
-  assert.equal(call.file, '/usr/bin/security');
+  assert.equal(call.file, linux ? '/usr/bin/secret-tool' : '/usr/bin/security');
   assert.ok(!call.args.some((a) => a.includes('k-test')), `argv: ${JSON.stringify(call.args)}`);
-  assert.match(call.input ?? '', /-w "k-test"/);
+  if (linux) assert.equal(call.input, 'k-test');
+  else assert.match(call.input ?? '', /-w "k-test"/);
 });

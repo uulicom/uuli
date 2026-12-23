@@ -1,15 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  availableSetting,
   findSettings,
   highlighted,
   sectionFor,
   settingGroup,
-  settings
+  settings,
+  settingsFor
 } from '../src/lib/settings/catalog.ts';
 import { suggestedPreference } from '../src/lib/settings/preferences.ts';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('settings-search', { closeMemory: true });
+test('Linux search matches in-chat dictation, manual updates and the available sources', () => {
+  const first = (query: string) => findSettings(query, false, 'linux')[0];
+  assert.equal(first('dictation').id, 'speech');
+  assert.equal(first('microphone').id, 'speech');
+  assert.equal(first('rpm').id, 'updates');
+  assert.match(first('updates').about, /package/);
+  assert.equal(first('installed apps').title, 'Installed apps');
+  assert.equal(first('Firefox').id, 'source-browser');
+  assert.match(first('AI agents').about, /Codex and Grok Build sessions/);
+  assert.match(first('AI agents').about, /Your day shows Claude Code projects/);
+  assert.equal(first('window titles').id, 'window-titles');
+  assert.match(settingGroup(first('window titles'), 'linux'), /Note my day/);
+  for (const term of ['music', 'calendar', 'read my mail', 'read chat messages'])
+    assert.match(first(term).about, /Not available on Linux/, term);
+  assert.equal(findSettings('dictation models', false, 'linux').length, 0);
+  assert.equal(findSettings('rpm', false, 'darwin').length, 0);
+  for (const row of settingsFor('linux')) {
+    if (availableSetting(row.id, false, 'linux'))
+      assert.equal(first(row.title)?.id, row.id, row.title);
+  }
+});
 test('search by goal, legacy name or source opens a specific setting', () => {
   for (const [query, id] of Object.entries({
     'SOUND like me': 'writing',

@@ -10,7 +10,7 @@ const { compile, starters, library } = await import('../src/lib/server/workflows
 const { agentBrief } = await import('../src/lib/server/workflows/agent-chat.ts');
 const { tokenReport } = await import('../src/lib/server/ai/usage.ts');
 const { GET, POST } = await import('../src/routes/api/agents/+server.ts');
-const { missingAgents } = await import('../src/lib/chats/team.ts');
+const { inactiveStarter, missingAgents } = await import('../src/lib/chats/team.ts');
 const targets = [{ profileId: 'test', cli: 'codex' as const, mode: 'plan' as const }];
 const mem = await memory();
 const db = mem.db;
@@ -25,6 +25,21 @@ const post = async (body: unknown) =>
       })
     } as Parameters<typeof POST>[0])
   ).json();
+
+test('an unavailable login preserves starter attribution without making the agent selectable', async () => {
+  const id = 'builtin-pm';
+  const disconnected = { ...(await teamRoster(db, undefined, [])), profiles: [] };
+  assert.equal(
+    disconnected.agents.some((a) => a.id === id),
+    false
+  );
+  assert.deepEqual(inactiveStarter(id, disconnected), { id, name: 'Mira', icon: 'portrait:pm' });
+  assert.equal(inactiveStarter('unknown', disconnected), undefined);
+  assert.equal(inactiveStarter(id), undefined);
+  const agents = await roster(db, undefined, targets);
+  assert.equal(inactiveStarter(id, { ...disconnected, agents }), undefined);
+  assert.equal(inactiveStarter(id, { ...disconnected, removed: agents }), undefined);
+});
 
 test('removal preserves history, warns about all affected stages and blocks relaunch', async () => {
   await db.query(

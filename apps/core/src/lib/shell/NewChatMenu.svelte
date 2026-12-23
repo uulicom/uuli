@@ -29,6 +29,9 @@
   } = $props();
   import { folderTree } from '#lib/chats/folder-tree.ts';
   import FolderAccess from './FolderAccess.svelte';
+  import { watch } from './watch.svelte.ts';
+  import { chatSetupAction } from '#lib/no-ai.ts';
+  const setup = $derived(chatSetupAction(watch.view?.chatSetup));
   import { palette } from './palette.svelte.ts';
   let open = $state(false);
   let dest = $state<string>();
@@ -62,7 +65,7 @@
     'flex min-h-9 cursor-default items-center gap-2.5 px-2.5 py-1.5 rounded-8 data-highlighted:bg-surface-inset';
 
   $effect(() => {
-    if (!open || missing) return;
+    if (!open || missing || setup) return;
     failed = false;
     library = undefined;
     let stale = false;
@@ -97,7 +100,9 @@
       sideOffset={7}
       collisionPadding={10}
       class="z-[70] w-72 max-w-[90vw] overflow-auto overscroll-contain rounded-14 border border-border-control bg-surface-card p-1.5 text-body text-content-primary shadow-2"
-      style="max-block-size:min(30rem,var(--bits-dropdown-menu-content-available-height,80vh))"
+      style="max-block-size:min({inspect
+        ? '40rem'
+        : '30rem'},var(--bits-dropdown-menu-content-available-height,80vh))"
     >
       <div class="px-2.5 pt-1.5 text-caption text-content-muted font-medium">New chat in</div>
       <DropdownMenu.Sub bind:open={choosing}>
@@ -156,7 +161,12 @@
         {/if}
       {/if}
       <DropdownMenu.Separator class="mx-1 my-1.5 border-t border-border-subtle" />
-      {#if !missing}
+      {#if setup}
+        {@const action = setup}
+        <DropdownMenu.Item class={item} onSelect={() => void goto(action.href)}>
+          <Icon name="settings" size={19} />{action.label}
+        </DropdownMenu.Item>
+      {:else if !missing}
         <DropdownMenu.Item class={item} onSelect={() => void start(folder?.id)}>
           <Icon name="chat-bubble" size={19} />New chat
           {#if primary}<span class="ms-auto text-caption text-content-muted">

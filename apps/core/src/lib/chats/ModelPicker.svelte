@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { untrack } from 'svelte';
   import { get, send } from '#lib/api.ts';
+  import TextLimit from './TextLimit.svelte';
   import ModePicker from './ModePicker.svelte';
   import type { ModeScope, PlanUsage } from './models.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -21,6 +23,7 @@
   let {
     chat,
     defaults = false,
+    agentChat = false,
     disabled = false,
     saving = $bindable(false),
     failure,
@@ -29,6 +32,7 @@
   }: {
     chat?: string;
     defaults?: boolean;
+    agentChat?: boolean;
     disabled?: boolean;
     saving?: boolean;
     failure?: string;
@@ -36,6 +40,7 @@
     home?: ChatChoice | null;
   } = $props();
 
+  let checking = $state(false);
   let data = $state<ChatModels>();
   let failed = $state(false);
   const choice = $derived(chat ? data?.choice : home);
@@ -45,7 +50,7 @@
   const effort = $derived(
     active && selected ? reasoningOf(active, { ...selected, effort: '' }) : ''
   );
-  const locked = $derived((disabled && !chat) || saving);
+  const locked = $derived((disabled && !chat) || saving || checking);
   const changed = $derived(defaults ? !!(selected?.model || selected?.effort) : !!choice);
   const pretty = (s: string) =>
     s === 'xhigh'
@@ -55,9 +60,41 @@
         : s.charAt(0).toUpperCase() + s.slice(1);
   const automatic = (s: string) => (s ? pretty(s) + ' (default)' : 'Profile default');
 
+  let verified = $state('');
+  export async function checkLogin() {
+    if (!platform.linuxDesktop || active?.cli === 'ollama' || active?.cli === 'lmstudio')
+      return true;
+    if (!active && chat && !checking && !saving) await refresh(chat);
+    if (!chat || !active || checking || saving) {
+      toast('Choose an available AI profile before sending.');
+      return false;
+    }
+    const id = active.id;
+    const target = chat;
+    checking = true;
+    verified = '';
+    try {
+      const result = await send<{ ok: boolean; message: string }>('/api/connect', 'POST', {
+        action: 'check-chat',
+        chat: target,
+        profile: id
+      });
+      if (chat !== target || active?.id !== id) return;
+      if (result.ok) {
+        verified = id;
+        return true;
+      } else toast(result.message || 'Couldn’t verify this profile.');
+    } catch {
+      toast('Couldn’t check this login. Try selecting the profile again.');
+    } finally {
+      checking = false;
+    }
+  }
+
   let generation = 0;
   async function refresh(id?: string) {
     if (saving) return;
+    verified = '';
     const version = ++generation;
     try {
       const next = await get<ChatModels>(
@@ -155,6 +192,44 @@
       await refresh(chat);
     }
   }
+  function switchProfile(profile: string) {
+    if (!data?.profiles.some((p) => p.id === profile)) return;
+    const mode = choice?.mode;
+    const keep =
+      chat &&
+      (mode === 'plan' || mode === 'ask') &&
+      supportsAuto(data?.profiles.find((p) => p.id === profile)?.cli);
+    // Recovery pins the reviewed login, even when it is today's default.
+    // Recheck it on the server and discard any previous automatic approvals.
+    if (chat && choice && !active) {
+      const native = supportsAuto(data.profiles.find((p) => p.id === profile)?.cli);
+      void choose(
+        native ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
+        undefined,
+        profile
+      );
+      return;
+    }
+    void choose(
+      keep ? { profile, mode } : profile === data?.primary ? null : { profile },
+      undefined,
+      profile
+    );
+  }
+  // A saved choice can disappear after a change to the primary account. Selecting
+  // a replacement never retries the turn or carries over a more permissive mode.
+  export function missingChoice(id: string) {
+    if (chat !== id || !data?.primary || active || failed) return;
+    const next = data.profiles.find((p) => p.id === data?.primary);
+    if (!next || next.signInId) return { label: '', select: undefined };
+    return {
+      label: AI_NAME[next.cli] + ' · ' + next.label,
+      select: () => {
+        if (chat === id && next.id === data?.primary && !active) switchProfile(next.id);
+      }
+    };
+  }
+  const replacement = $derived(chat ? missingChoice(chat) : undefined);
   function change(override: ModelChoice) {
     if (active) void choose({ profile: active.id, override, mode: choice?.mode });
   }
@@ -189,21 +264,11 @@
             AI_NAME[p.cli] +
             (p.label === 'Default' && !data?.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
               ? ''
-              : ' · ' + p.label)
+              : ' · ' + p.label) +
+            (p.signInId ? ' (sign in)' : '')
         }))}
         value={active?.id ?? ''}
-        onchange={(profile) => {
-          const mode = choice?.mode;
-          const keep =
-            chat &&
-            (mode === 'plan' || mode === 'ask') &&
-            supportsAuto(data?.profiles.find((p) => p.id === profile)?.cli);
-          void choose(
-            keep ? { profile, mode } : profile === data?.primary ? null : { profile },
-            undefined,
-            profile
-          );
-        }}
+        onchange={switchProfile}
       />
     {/if}
     {#if active && selected}
@@ -279,14 +344,39 @@
         {/if}
       {/if}
     {:else}
-      <span class="text-status-danger-label text-small">Choose an available profile.</span>
+      {#if data.profiles.length && !defaults}
+        {#if replacement && !failure}
+          <span class="text-small text-content-secondary" role="status">
+            This chat’s AI profile is unavailable.
+          </span>
+          {#if replacement.select}
+            <button
+              type="button"
+              class="pressable text-accent-label text-small max-w-full break-words rounded-6 px-2 py-1 font-medium hover:underline"
+              disabled={locked || disabled}
+              onclick={replacement.select}
+            >
+              Use {replacement.label}
+            </button>
+          {/if}
+          <a class="text-accent-label text-small underline" href="/settings#primary">
+            AI settings
+          </a>
+        {:else}
+          <span class="text-status-danger-label text-small">Choose an available profile.</span>
+        {/if}
+      {:else}
+        <a class="text-accent-label text-small underline" href="/settings#primary">
+          Choose an AI in Settings
+        </a>
+      {/if}
     {/if}
     {#if disabled && chat}
       <span class="text-caption text-content-muted">
         Profile and model changes apply to the next message.
       </span>
     {/if}
-    {#if changed}
+    {#if changed && !replacement}
       <button
         type="button"
         class="pressable text-accent-label text-caption ms-auto rounded-6 px-2 py-1 font-medium hover:underline"
@@ -295,6 +385,19 @@
       >
         {defaults ? 'Use profile defaults' : 'Reset'}
       </button>
+    {/if}
+    {#if platform.linuxDesktop && active && active.cli !== 'ollama' && active.cli !== 'lmstudio' && chat && !defaults}
+      <button
+        type="button"
+        class="text-small text-accent-label px-2 py-1 underline"
+        disabled={checking || saving || disabled}
+        onclick={checkLogin}
+      >
+        {checking ? 'Checking…' : verified === active.id ? 'Verified · Check again' : 'Check login'}
+      </button>
+    {/if}
+    {#if !defaults && active?.textLimit}
+      <TextLimit limit={active.textLimit} agent={agentChat} />
     {/if}
     {#if (chat || defaults) && active?.pageAccess}
       <div

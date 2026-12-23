@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onMount } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
 
@@ -49,7 +50,9 @@
       if (!r.ok) throw new Error();
       conflicts.shift();
       decisionMessage =
-        choice === 'local' ? 'Kept your Uuli version.' : 'Used the Open Brain version on this Mac.';
+        choice === 'local'
+          ? 'Kept your Uuli version.'
+          : `Used the Open Brain version on this ${platform.words.computer}.`;
       void refreshCount();
     } catch {
       decisionMessage =
@@ -207,7 +210,7 @@
     </p>
     {#if imported}<p class="text-content-muted mt-1">
         {count(imported)}
-        {imported === 1 ? 'thought' : 'thoughts'} imported on this Mac.
+        {imported === 1 ? 'thought' : 'thoughts'} imported on this {platform.words.computer}.
       </p>{/if}
   </div>
   {#if expanded && !active}

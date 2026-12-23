@@ -19,7 +19,7 @@ import { jumpProcessor, processorCursor, type CoreProcessor } from '../processor
 import { agentsSource } from '../sources/agents.ts';
 import { calendarSource } from '../sources/calendar.ts';
 import { filesSource } from '../sources/files.ts';
-import { FRONT_MS, sampleFront } from '../sources/front.ts';
+import { discardFront, FRONT_MS, sampleFront } from '../sources/front.ts';
 import { raiseWatchFloors } from '../sources/floors.ts';
 import { noteGaps } from '../sources/gaps.ts';
 import { mailSource } from '../sources/mail.ts';
@@ -44,6 +44,7 @@ const g = globalThis as unknown as {
     stamps?: Stamps;
     inboxTick?: () => void;
     tick?: () => void;
+    sampling?: boolean;
     frontTick?: () => void;
   };
 };
@@ -84,7 +85,11 @@ export async function setWatch(
   }
   if (g.uuliWatch) g.uuliWatch.stamps = undefined;
   await saveState(s);
-  if (action === 'on' || action === 'resume') void sweepNow({ now });
+  if (os === 'linux' && (action === 'off' || action === 'pause')) discardFront();
+  if (action === 'on' || action === 'resume') {
+    void sweepNow({ now });
+    if (os === 'linux') g.uuliWatch?.frontTick?.();
+  }
   return s;
 }
 
@@ -105,11 +110,12 @@ export async function setAiSort(on: boolean) {
   await saveState(s);
 }
 
-/** "Note window titles" (Windows only): the person's own yes, asked once on Your day. */
+/** "Note window titles" (Windows and Linux): the person's own yes, asked once on Your day. */
 export async function setTitles(on: boolean) {
   const s = await watchState();
   s.titles = on;
   await saveState(s);
+  if (os === 'linux' && !on) discardFront('titles');
 }
 
 // ---------------------------------------------------------------------------
@@ -331,12 +337,18 @@ export function startWatcher() {
     if (!detached()) void checkInboxes();
   };
   g.uuliWatch.frontTick = () => {
-    if (!detached()) void sampleFrontOnce();
+    const watcher = g.uuliWatch;
+    if (!watcher || detached() || watcher.sampling) return;
+    watcher.sampling = true;
+    void sampleFrontOnce().finally(() => {
+      watcher.sampling = false;
+    });
   };
   if (g.uuliWatch.sweep) return;
   if (os === 'darwin') setInterval(() => g.uuliWatch?.inboxTick?.(), INBOX_MS).unref();
   g.uuliWatch.sweep = setInterval(() => g.uuliWatch?.tick?.(), SWEEP_MS);
   if (available('watch-front-app'))
     g.uuliWatch.front = setInterval(() => g.uuliWatch?.frontTick?.(), FRONT_MS);
+  if (os === 'linux' && g.uuliWatch.front) g.uuliWatch.frontTick();
   setTimeout(() => g.uuliWatch?.tick?.(), 5_000);
 }

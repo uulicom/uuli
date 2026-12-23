@@ -1,9 +1,10 @@
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { AccessChoice, MemoryWriter, Processor, RawItem, UuliEvent } from '@uuli/contract';
-import { itemId } from '@uuli/funnel';
+const { itemId } = await import('@uuli/funnel');
 import { useEmbedder } from '@uuli/models';
 import { emptyMemory, useThrowawayHome } from './home.ts';
 import { claimFor, seedBeliefs } from './claims-seed.ts';

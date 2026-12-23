@@ -8,6 +8,7 @@
   import Segmented from '#lib/ui/Segmented.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
   import { AI_NAME } from './progress.ts';
   import { defaultPersonality, personalityLimit } from './agent-personality.ts';
@@ -34,11 +35,15 @@
   import { defaultRule, directory, serviceName } from '../connections.ts';
   const initial = untrack(() => agent);
   const editing = initial && !untrack(() => copy);
-  const modes = [
+  const modes = $derived([
     { value: 'plan', label: 'Plan' },
     { value: 'ask', label: 'Ask me' },
-    { value: 'auto', label: 'Auto' }
-  ];
+    ...(platform.os !== 'linux'
+      ? [{ value: 'auto', label: 'Auto' }]
+      : initial?.target.mode === 'auto'
+        ? [{ value: 'auto', label: 'Ask me on Linux', disabled: true }]
+        : [])
+  ]);
   const styles = [
     { id: 'uuli', label: 'Uuli style' },
     { id: 'custom', label: 'My style' }
@@ -544,7 +549,8 @@
           </p>
         {:else if mode === 'auto'}
           <p class="text-small text-content-secondary">
-            Auto starts at Ask me until you select Auto for a stage.
+            {#if platform.os === 'linux'}This agent has a saved Auto preference. Linux workflows use
+              Ask me instead.{:else}Auto starts at Ask me until you select Auto for a stage.{/if}
           </p>
         {/if}
       </div>

@@ -269,7 +269,7 @@
       </DropdownMenu.Root>
       <div class="flex-1"></div>
     </Breather>
-    <div class="relative z-40"><KeepAwake /></div>
+    {#if platform.os !== 'linux'}<div class="relative z-40"><KeepAwake /></div>{/if}
     {#each PLACES.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
   <ChatList {faces} hereMark={here_mark} />

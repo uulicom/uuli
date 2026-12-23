@@ -505,6 +505,7 @@ export interface SentLine {
 
 /** What your AI hears about you, as What matters shows it. */
 export interface PersonModelView {
+  countsOnly?: true;
   /** False before Uuli has met the user: who_am_i then says only that. */
   met: boolean;
   parts: { heading: string; lines: SentLine[] }[];

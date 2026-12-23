@@ -20,8 +20,9 @@ let pastingOff: Unavailable | null = null;
 mock.module('@uuli/platform', {
   exports: {
     ...platform,
+    os: 'darwin',
     unavailable: (id: platform.FeatureId) =>
-      id === 'panel-paste' && pastingOff ? pastingOff : platform.unavailable(id)
+      id === 'panel-paste' && pastingOff ? pastingOff : platform.unavailable(id, 'darwin')
   }
 });
 const { POST } = await import('../src/routes/api/overlay/+server.ts');

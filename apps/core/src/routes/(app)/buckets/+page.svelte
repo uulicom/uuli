@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { flip } from 'svelte/animate';
   import BucketCard, { type Open } from '#lib/buckets/BucketCard.svelte';
   import BucketGlyph from '#lib/buckets/BucketGlyph.svelte';
@@ -391,9 +392,14 @@
       {:else}
         <div class="max-w-[46rem]">
           <Empty icon="layers" title="No buckets yet.">
-            Run Uuli again, or press Suggest again. Uuli finds them from who owns your code, your
-            Slack workspaces, your browser profiles and calendars, your own addresses and your
-            family. Or make one of your own.
+            {#if platform.os === 'linux'}
+              Make a bucket for a project, a club or another part of your life. You can also press
+              Suggest again to look for groups in the sources you chose.
+            {:else}
+              Run Uuli again, or press Suggest again. Uuli finds them from who owns your code, your
+              Slack workspaces, your browser profiles and calendars, your own addresses and your
+              family. Or make one of your own.
+            {/if}
           </Empty>
         </div>
       {/if}
@@ -460,9 +466,9 @@
 
     {#if by && live.length}
       <p class="text-content-muted text-small">
-        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your Mac. Drag
-        anything from one bucket onto another to move it. Your choices, and the buckets you make, stay
-        when they are suggested again.
+        {by === 'ai' ? 'Named by your AI' : 'Suggested by Uuli'} from what Uuli found on your {platform
+          .words.computer}. Drag anything from one bucket onto another to move it. Your choices, and
+        the buckets you make, stay when they are suggested again.
       </p>
     {/if}
   </div>

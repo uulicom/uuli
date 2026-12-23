@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
   import CliSetup from './CliSetup.svelte';
@@ -424,8 +425,9 @@
         Developer Mode lets all compatible AI profiles use their own tools and the listed
         connections in this folder’s project. New chats here and in inheriting subfolders use Auto
         and isolated worktrees. Your provider reviews commands automatically and can use project
-        settings and MCP servers. Commands can run as your Mac user. The provider may keep session
-        history. Preview servers keep separate permissions. Turn it off in Folder Settings.
+        settings and MCP servers. Commands can run under your account on this {platform.words
+          .computer}. The provider may keep session history. Preview servers keep separate
+        permissions. Turn it off in Folder Settings.
       </p>
     {/if}
     <div class="action-footer">
@@ -455,7 +457,10 @@
   <ActionCard
     {busy}
     icon="terminal"
-    label={ask.local.detail + ' · Mac access'}
+    label={ask.local.detail +
+      ' · ' +
+      (platform.os === 'linux' ? 'Computer' : platform.words.computer) +
+      ' access'}
     title={ask.local.title}
   >
     <dl class="text-small grid min-w-0 gap-1">

@@ -28,7 +28,7 @@
   /** Noting your day: on or off, and whether your AI may sort what Uuli flags. */
   let { sources = false }: { sources?: boolean } = $props();
   onMount(refreshWatch);
-  // Window titles have their own switch only where no system step asks first (Windows).
+  // Window titles have their own switch where no system step asks first.
   onMount(() => {
     if (!sources) void readTitles();
   });
@@ -67,7 +67,7 @@
     }
   }
   onMount(() => {
-    if (sources) void loadAttachments();
+    if (sources && platform.can('mail')) void loadAttachments();
   });
   async function flipAttachments(on: boolean) {
     try {
@@ -82,8 +82,9 @@
     }
   }
 
-  const SORT_MORE =
-    'Your AI says which item on your list each new line is about, or that it is a new one, and words each as a job. Uuli checks what comes back on this Mac.';
+  const SORT_MORE = $derived(
+    `Your AI says which item on your list each new line is about, or that it is a new one, and words each as a job. Uuli checks what comes back on this ${w.computer}.`
+  );
 </script>
 
 <div class="card divide-border-subtle divide-y">
@@ -93,12 +94,20 @@
         <div class="text-body font-medium">Note my day</div>
         <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
           {v?.lastSweep ? `Last looked ${readWhen(v.lastSweep, new Date())}.` : 'Not started yet.'}
-          Take a breather from the sidebar any time.
+          {#if v.daySource === 'none'}
+            <a class="text-accent-label underline" href="/settings#choices">Choose sources</a>
+            to note app time, site visits, Claude Code projects or changes in selected folders.
+          {:else}
+            {#if platform.os === 'linux'}Uuli checks the sources you allow while it’s open.
+              {#if v.daySource === 'apps'}Some apps can’t report when they’re in front.{/if}
+            {/if} Take a breather from the sidebar any time.
+          {/if}
         </div>
       </div>
       <Toggle
         bind:checked={shown.on}
         label="Note my day"
+        disabled={v.daySource === 'none' && !v.on}
         onchange={(on: boolean) => flip('on', on, { action: on ? 'on' : 'off' })}
       />
     </div>
@@ -107,44 +116,61 @@
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">Note window titles</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-            The page, file or folder in front, not only the app. {whereTitlesGo(w.computer)}
+            {#if platform.os === 'linux'}
+              {#if v.daySource !== 'apps'}
+                Choose <a class="text-accent-label underline" href="/settings#source-apps">
+                  Installed apps
+                </a> to include app activity.
+              {:else if !v.on}
+                Turn on Note my day to include app activity.
+              {:else}
+                Only when an app reports its active window.
+              {/if}
+              Browser titles also need Sites you visit and Searches and pages.
+            {:else}The page, file or folder in front, not only the app.{/if}
+            {whereTitlesGo(w.computer)}
           </div>
         </div>
         <Toggle bind:checked={titles.on} label="Note window titles" onchange={answerTitles} />
       </div>
     {/if}
-    <div id="sort" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
-      <div class="min-w-0 flex-1">
-        <div class="text-body flex items-center gap-1 font-medium">
-          Let my AI sort what Uuli flags
-          <button
-            type="button"
-            class="pressable text-content-muted hover:text-content-primary grid size-6 place-items-center rounded-6"
-            aria-label="More about this: {SORT_MORE}"
-            title={SORT_MORE}
-          >
-            <Icon name="info" size={14} />
-          </button>
+    {#if platform.can('messages') || platform.can('mail')}<div
+        id="sort"
+        tabindex="-1"
+        class="flex items-center gap-4 px-4 py-3"
+      >
+        <div class="min-w-0 flex-1">
+          <div class="text-body flex items-center gap-1 font-medium">
+            Let my AI sort what Uuli flags
+            <button
+              type="button"
+              class="pressable text-content-muted hover:text-content-primary grid size-6 place-items-center rounded-6"
+              aria-label="More about this: {SORT_MORE}"
+              title={SORT_MORE}
+            >
+              <Icon name="info" size={14} />
+            </button>
+          </div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+            On to start. Every new line from the last day in the chats and mail Uuli reads, the two
+            before each, and the titles of your open items go to your own AI, each call listed in
+            What left this {w.computer}. Off, a reader on this {w.computer} finds asks, promises and changed
+            plans with the multilingual model and nothing with the English one, and you pick each date.
+          </div>
         </div>
-        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          On to start. Every new line from the last day in the chats and mail Uuli reads, the two
-          before each, and the titles of your open items go to your own AI, each call listed in What
-          left this Mac. Off, a reader on this Mac finds asks, promises and changed plans with the
-          multilingual model and nothing with the English one, and you pick each date.
-        </div>
+        <Toggle
+          bind:checked={shown.aiSort}
+          label="Let my AI sort what Uuli flags"
+          onchange={(on: boolean) => flip('aiSort', on, { aiSort: on })}
+        />
       </div>
-      <Toggle
-        bind:checked={shown.aiSort}
-        label="Let my AI sort what Uuli flags"
-        onchange={(on: boolean) => flip('aiSort', on, { aiSort: on })}
-      />
-    </div>
+    {/if}
   {:else}
     <div id="messages" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
       <div class="min-w-0 flex-1">
         <div class="text-body font-medium">{w.chats.read}</div>
         <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          {messagesRowText(w)}
+          {platform.can('messages') ? messagesRowText(w) : w.chats.reads}
         </div>
         <Unavailable feature="messages" />
       </div>
@@ -159,7 +185,9 @@
       <div class="min-w-0 flex-1">
         <div class="text-body font-medium">Read my calendar</div>
         <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          {readsHere(SWITCHES.calendar, w)}
+          {platform.os === 'linux'
+            ? 'Appointments and upcoming events.'
+            : readsHere(SWITCHES.calendar, w)}
         </div>
         <Unavailable feature="calendar" />
       </div>
@@ -173,7 +201,9 @@
     <div id="mail" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
       <div class="min-w-0 flex-1">
         <div class="text-body font-medium">Read my mail</div>
-        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{mailRowText}</div>
+        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          {platform.os === 'linux' ? 'Mail messages and attachments.' : mailRowText}
+        </div>
         <Unavailable feature="mail" />
       </div>
       <Toggle

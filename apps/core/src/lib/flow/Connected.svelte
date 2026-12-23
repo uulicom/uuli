@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { AccessChoice } from '@uuli/contract';
   import { untrack } from 'svelte';
 
@@ -35,7 +36,7 @@
     off: string;
   }
 
-  const vendor = $derived(vendorOf(choice.agent.cli));
+  const vendor = $derived(vendorOf(choice.agent.cli, platform.words.computer));
   // Sorting reads new lines only when messages or mail are read.
   const sorts = $derived(!!choice.sources.messages || !!choice.sources.mail);
   // The screen starts from the choice it was opened with; the picks are the user's from there.
@@ -56,7 +57,10 @@
       {
         key: 'text',
         title: `${ai} reads what Uuli keeps`,
-        on: `${ai} reads the passages an answer needs, other people's messages included, marked as theirs.`,
+        on:
+          platform.os === 'linux'
+            ? `${ai} can read relevant saved passages, agent instructions and earlier messages in this chat.`
+            : `${ai} reads the passages an answer needs, other people's messages included, marked as theirs.`,
         off: 'Your AI gets your current question and local counts. The reveal stays local. Background AI, images and chat tools pause.'
       },
       {
@@ -68,8 +72,8 @@
       {
         key: 'files',
         title: 'Open files when you ask',
-        on: 'Your AI can read files on this Mac during a chat. Changes need separate permission.',
-        off: 'Chats cannot open files on your Mac.'
+        on: `Your AI can read files on this ${platform.words.computer} during a chat. Changes need separate permission.`,
+        off: `Chats cannot open files on your ${platform.words.computer}.`
       }
     ];
     if (sorts)
@@ -96,7 +100,9 @@
     Review what {ai} can see and do. You can change them in Settings. Learning from chats and studying
     your writing have separate controls.
   </p>
-  <p class="text-small text-content-secondary" aria-live="polite">{left.words}</p>
+  {#if platform.os !== 'linux' || left.of > 1}
+    <p class="text-small text-content-secondary" aria-live="polite">{left.words}</p>
+  {/if}
 
   <div class="card divide-border-subtle w-full divide-y text-start">
     {#each rows as row (row.key)}
@@ -124,7 +130,11 @@
   </div>
 
   <p class="text-content-muted text-small max-w-[32rem]">
-    Nothing goes to us. What goes to {ai} is covered by {vendor}’s terms for your plan. Settings,
-    What left this Mac, lists every time something leaves.
+    {#if platform.os === 'linux' && (choice.agent.cli === 'ollama' || choice.agent.cli === 'lmstudio')}
+      Uuli connects to {ai} on this computer. Check the model you select in {ai} to see where it runs.
+    {:else}
+      Nothing goes to us. What goes to {ai} is covered by {vendor}’s terms for your plan. Settings,
+      What left this {platform.words.computer}, lists every time something leaves.
+    {/if}
   </p>
 </div>

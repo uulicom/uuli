@@ -60,6 +60,13 @@ export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> |
   return {
     scroll,
     resize,
+    // Sending a new message is an explicit return to the conversation.
+    // Continue honoring a reader who scrolls away during a slow response.
+    resume() {
+      if (destroyed) return;
+      following = true;
+      resize(true);
+    },
     destroy() {
       destroyed = true;
       if (retry) clearTimeout(retry);
@@ -126,6 +133,7 @@ export function followTail(view: HTMLElement, content: HTMLElement) {
   view.addEventListener('pointermove', drag);
   return {
     jumped: () => tail.scroll(),
+    resume: () => tail.resume(),
     destroy() {
       tail.destroy();
       cancelAnimationFrame(frame);

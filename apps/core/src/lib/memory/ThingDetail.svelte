@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import type { ToldRow } from '#lib/api.ts';
   import NotRight from '#lib/truth/NotRight.svelte';
   import type { SourceKind } from '@uuli/contract';
@@ -222,7 +223,7 @@
         <p class="text-content-secondary text-small font-medium">How Uuli knows</p>
         {#if receipts.length}
           <p class="text-content-muted text-caption mt-0.5">
-            {count(receipts.length, 'place')} on this Mac, from
+            {count(receipts.length, 'place')} on this {platform.words.computer}, from
             {list(sources.map((s) => SOURCE_LABEL[s]))}.
           </p>
           <ul class="mt-2 flex flex-col gap-1.5">

@@ -689,10 +689,20 @@ export async function composeDraft(
     pieces
   });
   if (!answer.ok) return { error: providerMessage(choice.agent, answer.why) };
-  const said = answer.value.did?.trim() || undefined;
+  // Some providers return valid JSON without a usable draft. Never
+  // journal a blank file or one whose body only repeats the title.
+  const incomplete = { error: 'Your AI returned an incomplete draft. Try again.' };
+  if (
+    typeof answer.value?.title !== 'string' ||
+    !answer.value.title.trim() ||
+    typeof answer.value.body !== 'string'
+  )
+    return incomplete;
+  const body = withoutTitle(answer.value.title, answer.value.body);
+  if (!body.trim()) return incomplete;
+  const said = (typeof answer.value.did === 'string' && answer.value.did.trim()) || undefined;
   // The AI's claim that it did something shows only if one of the user's tools finished a call.
   const finished = !!answer.toolsUsed?.some((t) => t.server !== 'builtin' && (t.done ?? 0) > 0);
-  const body = withoutTitle(answer.value.title, answer.value.body);
   const left = out ? out.around(Array.isArray(answer.value.around) ? answer.value.around : []) : [];
   // What Uuli holds against the request (eval 11 gap 3.8), from state by id, beside what a rule of
   // theirs left out.

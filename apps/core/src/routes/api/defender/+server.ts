@@ -6,7 +6,7 @@ import { requestFirewall } from '#lib/server/firewall-action.ts';
 
 const g = globalThis as unknown as { uuliDefender?: DefenderReport };
 
-/** The security check. Kept for ten minutes; ?fresh=1 looks again. Mac only today. */
+/** Read-only checks. Kept for ten minutes; ?fresh=1 looks again. */
 export async function GET({ url }) {
   const off = unavailable('defender');
   if (off) return json(off);
@@ -24,9 +24,9 @@ export async function GET({ url }) {
 export async function POST({ request, url }) {
   const off = unavailable('defender');
   if (off) return json({ ok: false, ...off });
+  if (process.platform !== 'darwin') return json({ ok: false }, { status: 403 });
   const body = await request.json().catch(() => null);
   if (body?.action === 'enable-firewall') {
-    if (process.platform !== 'darwin') return json({ ok: false }, { status: 403 });
     const outcome = await requestFirewall(request, url.origin, run);
     if (outcome === 'refused') return json({ ok: false }, { status: 403 });
     if (outcome !== 'busy') delete g.uuliDefender;

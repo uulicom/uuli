@@ -8,13 +8,17 @@
 // the title, so that yes cannot be skipped. The Mac never looks at it.
 import { run } from '../exec.ts';
 import { os } from '../os.ts';
+import { linuxFocus } from './front-linux.ts';
 import * as windows from './front-windows.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
-/** The name of the app in front, or null when there is none. */
-export async function frontApp(): Promise<string | null | Unavailable> {
+/** The app in front. An idle GNOME session reports the gap instead of an app. */
+export async function frontApp(
+  onIdle?: (ms: number) => void
+): Promise<string | null | Unavailable> {
   const off = unavailable('watch-front-app');
   if (off) return off;
+  if (os === 'linux') return linuxFocus(null, run, process.env, onIdle);
   if (os === 'win32') return windows.frontApp();
   const asn = await run('/usr/bin/lsappinfo', ['front'], { timeoutMs: 3_000 });
   if (!asn.ok || !asn.stdout.trim()) return null;
@@ -30,12 +34,17 @@ export async function frontApp(): Promise<string | null | Unavailable> {
  * Accessibility, or on Windows unless `allowedOnWindows` (the person's "Note window titles").
  */
 export async function frontWindowTitle({
-  allowedOnWindows
+  allowedOnWindows,
+  allowedOnLinux,
+  expectedApp
 }: {
   allowedOnWindows: boolean;
+  allowedOnLinux?: boolean;
+  expectedApp?: string;
 }): Promise<string | null | Unavailable> {
   const off = unavailable('watch-window-titles');
   if (off) return off;
+  if (os === 'linux') return allowedOnLinux && expectedApp ? linuxFocus(expectedApp) : null;
   if (os === 'win32') return allowedOnWindows ? windows.frontWindowTitle() : null;
   const r = await run(
     '/usr/bin/osascript',

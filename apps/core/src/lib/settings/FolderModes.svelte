@@ -49,10 +49,13 @@
           <div class="text-body truncate font-medium" title={f.path}>{nameOf(f.path)}</div>
           <div class="text-content-muted text-small mt-0.5">
             {f.titlesOnly
-              ? 'Titles and dates only. Uuli never opens these files, and a chat lists them without reading them.'
-              : 'Names and dates, and with documents on, what is inside.'}
+              ? 'Uuli lists these files without opening them.'
+              : 'Uuli can read the contents when Documents is on.'}
           </div>
         </div>
+        <span class="text-small text-content-secondary max-w-24 text-right">
+          Titles and dates only
+        </span>
         <Toggle
           bind:checked={f.titlesOnly}
           label="Titles and dates only for {nameOf(f.path)}"

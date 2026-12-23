@@ -46,14 +46,14 @@ async function permissionState(): Promise<PermissionState> {
     liveReads: a.liveReads === true,
     aiReadsText: true,
     learnChats,
-    writingStudy: writing.study,
+    ...(available('messages') || available('mail') ? { writingStudy: writing.study } : {}),
     noteDay: watch.on,
     aiSort: watch.aiSort
   };
   if (!desktopDev()) state.aiSaves = a.aiSaves === true;
   if (readHome()) {
     state.liveWrites = a.liveWrites === true;
-    state.liveInstalls = a.liveInstalls === true;
+    if (available('live-commands')) state.liveInstalls = a.liveInstalls === true;
   }
   if (!chatToolsAvailable() && toolsCanAsk(a.agent.cli)) state.agentTools = !!a.agentTools;
   if (available('calendar')) {

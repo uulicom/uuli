@@ -132,7 +132,9 @@ function parent(): void {
 
   test("in a sandbox, the panel's process runner refuses", () => {
     const r = row('overlay');
-    assert.match(r.error ?? '', /No clipboard or osascript in a sandbox/);
+    if (process.platform === 'linux') {
+      assert.deepEqual(r.answer, { unavailable: true, reason: 'Not available on Linux yet' });
+    } else assert.match(r.error ?? '', /No clipboard or osascript in a sandbox/);
     assert.deepEqual(r.started, []);
   });
 
@@ -172,6 +174,7 @@ function parent(): void {
 
   test('in a sandbox every home reader finds only the scratch home', () => {
     const r = row('readers');
+    assert.equal(r.error, null);
     assert.deepEqual(r.answer, {
       claudeServers: [],
       codexServers: [],
@@ -432,16 +435,27 @@ async function child(out: string): Promise<void> {
     // A plan made the day after the installer is old enough to offer.
     const now = Date.now() + (MIN_AGE_DAYS + 1) * 86_400_000;
     const plan = await buildPlan({ folders: [downloads], apps: [PLANTED_APP], now });
-    const group = plan.groups.find((g) => g.actions.some((a) => a.kind === 'trash'));
-    if (!group) throw new Error('the plan offers nothing to move to the Trash');
-    // Finder's move is a process, caught above, so the installer stays where it is.
-    const fileIds = group.files.map((f) => f.id);
-    await applyGroup(
-      { planId: plan.id, groupId: group.id, action: 'trash', fileIds },
-      { plan, journal }
-    );
-    const lines = readFileSync(journal, 'utf8').trim().split('\n');
-    const intents = lines.map((l) => JSON.parse(l) as { type: string; to: string });
+    let destinations: string[];
+    if (process.platform === 'linux') {
+      // Only the system Downloads folder qualifies on Linux. A folder just named Downloads
+      // outside the scratch home must be refused, and Trash must stay in the scratch copy.
+      assert.deepEqual(plan.roots, []);
+      const { linuxTrashDir } = await import('@uuli/platform');
+      assert.equal(linuxTrashDir(), join(process.env.UULI_HOME!, 'Trash'));
+      destinations = [linuxTrashDir()];
+    } else {
+      const group = plan.groups.find((g) => g.actions.some((a) => a.kind === 'trash'));
+      if (!group) throw new Error('the plan offers nothing to move to the Trash');
+      // Finder's move is a process, caught above, so the installer stays where it is.
+      const fileIds = group.files.map((f) => f.id);
+      await applyGroup(
+        { planId: plan.id, groupId: group.id, action: 'trash', fileIds },
+        { plan, journal }
+      );
+      const lines = readFileSync(journal, 'utf8').trim().split('\n');
+      const intents = lines.map((l) => JSON.parse(l) as { type: string; to: string });
+      destinations = intents.filter((e) => e.type === 'intent').map((e) => e.to);
+    }
     const where = (path: string) => (inRealHome(path) ? 'real home' : 'elsewhere');
     return {
       claudeServers: toolServers(claude),
@@ -460,7 +474,7 @@ async function child(out: string): Promise<void> {
       installedApps: installedApps().filter((a) => a === PLANTED_APP),
       pagePath: homeRelative(join(home, PAGE_FILE)),
       planHome: where(plan.home),
-      trashTo: intents.filter((e) => e.type === 'intent').map((e) => where(e.to))
+      trashTo: destinations.map(where)
     };
   });
 

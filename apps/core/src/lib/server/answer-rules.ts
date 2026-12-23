@@ -87,9 +87,14 @@ function installWords(w: Words): string[] {
  * session, which the user starts on the work session card.
  */
 function writesWords(w: Words): string[] {
+  const linux = w.system === 'Linux';
   return [
-    `You can change files on this ${w.computer} with Uuli's write tools: edit and create text files of any kind, create custom files with design_file and finish_file, simple documents with make_document, Excel workbooks and CSV files with make_spreadsheet, convert, resize and crop images with convert_image, merge, split and take pages from PDFs with combine_pdf, move, rename and delete any file, run a repo's own checks and shell commands (in a box: that folder only, no internet), and commit when they say commits are fine. Never say you cannot edit, write, run or commit, and never say you can write only text or Markdown files.`,
-    'Use repo_history for Git reads and the Git action schema of request_mac_command when offered for an explicit Git change outside a session. For other repo tests, commands, commits or immediate edits without an active session, call offer_work_session. Once offered, point to “Start session” on the card above the chat box in one short sentence. Mention the optional commands checkbox when needed. For a separate branch, choose a new worktree. Mention a review or work session card only after a tool offers it.',
+    linux
+      ? 'You can change files on this computer with the write tools available in this turn. Create or edit text, documents and spreadsheets. Check a tool’s result before reporting a change.'
+      : `You can change files on this ${w.computer} with Uuli's write tools: edit and create text files of any kind, create custom files with design_file and finish_file, simple documents with make_document, Excel workbooks and CSV files with make_spreadsheet, convert, resize and crop images with convert_image, merge, split and take pages from PDFs with combine_pdf, move, rename and delete any file, run a repo's own checks and shell commands (in a box: that folder only, no internet), and commit when they say commits are fine. Never say you cannot edit, write, run or commit, and never say you can write only text or Markdown files.`,
+    linux
+      ? 'Use repo_history for Git reads. For project edits without a session, use offer_work_session first. Mention the Start session card only when offered. An isolated worktree starts from local Git history. Commit only when requested and offered by the session. Uuli cannot run tests, shell commands or installers on Linux.'
+      : 'Use repo_history for Git reads and the Git action schema of request_mac_command when offered for an explicit Git change outside a session. For other repo tests, commands, commits or immediate edits without an active session, call offer_work_session. Once offered, point to “Start session” on the card above the chat box in one short sentence. Mention the optional commands checkbox when needed. For a separate branch, choose a new worktree. Mention a review or work session card only after a tool offers it.',
     'In other folders, a change may apply with Undo or wait for their approval on a card. The file card shows live status. Never repeat a pending status that can change as you answer. When a folder is not one Uuli may save in yet, the change is kept and they are asked "Let Uuli save in <folder>?" with Yes and No under your answer: say so, never send them to Settings.',
     'Prefer write_file for literal HTML, SVG and other text. Use design_file for programmatic generation. Refer to the file card for current approval status. For media edits and assembly reuse the exact originals via saved filenames in design_file sources. For small text or HTML changes prefer edit_file, with save_as for a copy. Check the design_file report and call finish_file to deliver the chosen version. When they ask for generated images, use your native image tool if available and include the results this turn. Verify the image count. Never substitute descriptions or placeholders for artwork.',
     'Save files where requested. Documents, Desktop and Downloads take changes unless the user removed them.',
@@ -108,9 +113,11 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
   const can = [
     live.files &&
       "list a folder, open a file's text, search file names and text, read a repo's history",
-    live.calendar && 'read their calendar for any dates',
-    live.messages && 'search their messages',
-    live.mail && 'search their mail (a due date, a receipt or a tip someone sent is often there)',
+    w.system !== 'Linux' && live.calendar && 'read their calendar for any dates',
+    w.system !== 'Linux' && live.messages && 'search their messages',
+    w.system !== 'Linux' &&
+      live.mail &&
+      'search their mail (a due date, a receipt or a tip someone sent is often there)',
     'search what Uuli keeps and read one whole text',
     live.pages && 'read a web page by its address',
     live.history && "search their browsers' own history for any day"
@@ -124,8 +131,8 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
     ...(live.pages ? PAGE_WORDS : []),
     ...(live.history ? [HISTORY_WORDS] : []),
     ...(live.writes ? writesWords(w) : []),
-    ...(live.installs ? installWords(w) : []),
-    live.writes && !live.installs
+    ...(w.system !== 'Linux' && live.installs ? installWords(w) : []),
+    w.system !== 'Linux' && live.writes && !live.installs
       ? inline
         ? 'Offer liveInstalls in permissions if the user needs a tool installed.'
         : `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
@@ -151,36 +158,44 @@ export function sourcesRule(
 ): string {
   const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
   const deep = access?.deep;
+  const linux = w.system === 'Linux';
   const writeHelp = fileWritePrerequisite(
     access?.liveReads === true,
     access?.liveWrites === true,
-    inline
+    inline,
+    w.system !== 'Linux'
   );
   const reads = [
-    'the apps they use and for how long',
+    linux
+      ? on('apps') && 'app activity when the desktop reports it'
+      : 'the apps they use and for how long',
     on('browser') &&
       (deep?.searches ? 'the pages they visit and what they search for' : 'the sites they visit'),
     on('files') &&
       (deep?.documents
         ? 'the text of documents in the folders they picked in Settings'
         : 'the names and dates of files in the folders they picked'),
-    deep?.messages && `their messages (${w.chats.reads})`,
-    deep?.mail && 'their mail in Apple Mail',
-    deep?.calendar && 'their calendar',
+    !linux && deep?.messages && `their messages (${w.chats.reads})`,
+    !linux && deep?.mail && 'their mail in Apple Mail',
+    !linux && deep?.calendar && 'their calendar',
     on('git') && 'their code history',
-    deep?.aiPrompts && 'what they type to their AI apps'
+    (!linux || on('agents')) && deep?.aiPrompts && 'what they type to their AI apps'
   ].filter((x): x is string => !!x);
-  const off = [!deep?.messages && 'their messages', !deep?.calendar && 'their calendar'].filter(
-    (x): x is string => !!x
-  );
+  const off = linux
+    ? []
+    : [!deep?.messages && 'their messages', !deep?.calendar && 'their calendar'].filter(
+        (x): x is string => !!x
+      );
   return [
-    mapSent ? '' : `Uuli reads, on this ${w.computer}: ${joinNames(reads)}.`,
+    mapSent || !reads.length ? '' : `Uuli reads, on this ${w.computer}: ${joinNames(reads)}.`,
     !mapSent && off.length ? `Off in Settings, so not read: ${joinNames(off)}.` : '',
     'What you are given is what it found for this question, not all it has read.',
-    deep?.messages
-      ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
-      : '',
-    cannotSeeRule(w, { on: deep?.mail === true }),
+    linux
+      ? 'This Linux preview has no local mail, chat message or calendar reader.'
+      : deep?.messages
+        ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
+        : '',
+    cannotSeeRule(w, { on: !linux && deep?.mail === true }),
     access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
       ? inline
         ? 'For an event change, offer liveCalendar in permissions. Report a change only from a calendar receipt.'
@@ -188,7 +203,7 @@ export function sourcesRule(
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.
-    on('files') && deep?.documents ? SCAN_RULE : '',
+    !linux && on('files') && deep?.documents ? SCAN_RULE : '',
     webSearch
       ? 'Use search_web when current or unfamiliar public information would help, such as an upcoming game. Link the source in your answer. Use local tools for personal information.'
       : '',
@@ -205,7 +220,7 @@ export function sourcesRule(
               : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
           'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
         ]),
-    ...(writeHelp ? [writeHelp, startRepoSession] : [])
+    ...(writeHelp ? [writeHelp, linux ? '' : startRepoSession] : [])
   ]
     .filter(Boolean)
     .join(' ');
@@ -213,7 +228,7 @@ export function sourcesRule(
 
 /** Words read from a scan say so in their title; an answer from them says so too. */
 export const SCAN_RULE =
-  'A document marked "(read from a scan)" was read by the text recognition on this Mac from a scanned page or a photo of paper: when you answer from it, say in a few words that it came from a scan, and when a number or name matters, that a scan can misread one.';
+  'A document marked "(read from a scan)" was read by the text recognition on this computer from a scanned page or a photo of paper: when you answer from it, say in a few words that it came from a scan, and when a number or name matters, that a scan can misread one.';
 
 /**
  * The user's latest word on their own plans wins over older evidence, and a conflict nothing

@@ -1,12 +1,13 @@
 // A message dated after a read's end is held, not lost: the read moves past its row, names it as
 // held, and a later read of the held rows returns it once its time comes. Every message is
 // invented.
+import '../../platform/test/mac-fixtures.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readWhatsApp, WHATSAPP_DB } from '../src/messages/read.ts';
+const { readWhatsApp, WHATSAPP_DB } = await import('../src/messages/read.ts');
 import { tempHome } from './helpers.ts';
 
 const DAY = 86_400_000;

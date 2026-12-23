@@ -31,6 +31,7 @@ import type { EntityPlan } from './understand.ts';
 import type { Words } from '../platform.ts';
 import { plural } from '#lib/settings/words.ts';
 import { here } from './words.ts';
+import { linuxObservations } from './reveal/linux.ts';
 import { cueWords, type RoleDoubt } from './life/relations.ts';
 
 export interface Findings {
@@ -175,11 +176,17 @@ export function summarize(f: Findings): string {
   const sys = by('system');
   if (sys.length)
     lines.push(`## This ${here.computer}`, ...sys.slice(0, 12).map((i) => factLine(i)));
-  lines.push('## Apps by use (Spotlight use count, last used)');
+  const installed = by('apps').filter((i) => i.kind === 'app' && i.facts?.uses === null);
+  if (installed.length)
+    lines.push(
+      '## Installed apps (no launch counts or usage history)',
+      ...installed.slice(0, 30).map((i) => factLine(i))
+    );
+  else lines.push('## Apps by use (Spotlight use count, last used)');
   lines.push(
     ...(() => {
       const apps = f.items.filter(
-        (i) => i.source === 'apps' && i.kind === 'app' && !i.facts?.unused
+        (i) => i.source === 'apps' && i.kind === 'app' && i.facts?.uses !== null && !i.facts?.unused
       );
       const s = shareOf(apps, 'app launches');
       return top(apps, () => true, 30).map((i) => factLine(i, s));
@@ -280,7 +287,7 @@ export function summarize(f: Findings): string {
   const chatApps = f.items.filter((i) => i.kind === 'messaging-app');
   if (chatApps.length) {
     lines.push(
-      '## Messages and chats (last 90 days; read on the Mac, never quoted)',
+      '## Messages and chats (last 90 days, read locally, never quoted)',
       ...chatApps.map((i) => `- ${i.text}`)
     );
     const convs = top(f.items, (i) => i.kind === 'conversation', 12);
@@ -790,11 +797,16 @@ export function earlyReveal(partial: string): AgentReveal | null {
 }
 
 /** A plainer reveal Uuli writes on its own, when no agent is chosen or it fails. */
-export function localReveal(f: Findings): AgentReveal {
+export function localReveal(f: Findings, words: Words = here): AgentReveal {
+  const linux = words.system === 'Linux';
   const obs: Observation[] = [];
   const add = (o: Omit<Observation, 'id'>) => obs.push({ ...o, id: `o${obs.length + 1}` });
-  const apps = top(f.items, (i) => i.source === 'apps' && i.kind === 'app' && !i.facts?.unused, 3);
-  if (apps.length) {
+  const apps = top(
+    f.items,
+    (i) => i.source === 'apps' && i.kind === 'app' && i.facts?.uses !== null && !i.facts?.unused,
+    3
+  );
+  if (!linux && apps.length) {
     add({
       claim: `${apps[0].label} is where you live.`,
       evidence: apps.map((a) => ({
@@ -830,7 +842,7 @@ export function localReveal(f: Findings): AgentReveal {
     const label = h === 0 ? 'midnight' : h < 12 ? `${h}am` : h === 12 ? 'noon' : `${h - 12}pm`;
     const span = commitSpan(f.items.filter(isRepo));
     add({
-      claim: `Your best hour is ${label}.`,
+      claim: linux ? `Your commits peak around ${label}.` : `Your best hour is ${label}.`,
       evidence: [
         {
           source: 'git',
@@ -846,19 +858,30 @@ export function localReveal(f: Findings): AgentReveal {
   const sessions = agentSessions(f.items);
   if (sessions > 0) {
     add({
-      claim: 'You work with AI agents every day.',
-      evidence: [{ source: 'agents', detail: `${fmt(sessions)} agent sessions in 30 days` }],
+      claim: linux
+        ? 'I can see work with AI agents in the past 30 days.'
+        : 'You work with AI agents every day.',
+      evidence: [
+        {
+          source: 'agents',
+          detail: `${fmt(sessions)} agent ${sessions === 1 ? 'session' : 'sessions'} in 30 days`
+        }
+      ],
       why: 'Work habit.',
       confidence: 'high',
       bucket: 'ai',
       highlights: [fmt(sessions)]
     });
   }
+  if (linux) linuxObservations(f.items).forEach(add);
   const script: ScriptBeat[] = [
     {
       id: 'b0',
       kind: 'open',
-      text: `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
+      text:
+        linux && !obs.length
+          ? 'Hi. I have too little to say much about you yet.'
+          : `Hi${f.firstName ? ` ${f.firstName}` : ''}. Here is what I can already see.`
     },
     ...obs.map((o, i) => ({
       id: `b${i + 1}`,

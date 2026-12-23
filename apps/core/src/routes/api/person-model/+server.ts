@@ -16,10 +16,20 @@ import {
  */
 async function summaryNow(): Promise<PersonModelView> {
   const gate = await openGate('mcp:who_am_i');
+  const limited: PersonModelView = {
+    countsOnly: true,
+    met: false,
+    parts: [],
+    left: [],
+    held: false
+  };
+  if (!gate.fullText) return limited;
   const now = new Date();
   const model = await readPersonModel(gate, now);
   if (!model) return { met: false, parts: [], left: [], held: false };
   const sealed = await gate.sealValue(answerOf(model, now));
+  // Permission may have changed while the summary was being built.
+  if (sealed.countsOnly) return limited;
   return { met: true, ...sentParts(model, sealed.text), held: gate.withheld().length > 0 };
 }
 

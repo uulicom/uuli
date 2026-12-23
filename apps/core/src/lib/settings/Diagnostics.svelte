@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { DAY_MS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { get } from '#lib/api.ts';
@@ -84,8 +85,8 @@
           <h3 class="text-body font-semibold">Export a report</h3>
           <p class="text-small text-content-secondary mt-1 max-w-[40rem]">
             The ZIP shows which features ran, when they ran and what went wrong. It includes app and
-            macOS versions, timings and counts. It leaves out chat text, file contents, people’s
-            names, paths and passwords.
+            {platform.words.system} versions, timings and counts. It leaves out chat text, file contents,
+            people’s names, paths and passwords.
           </p>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2">

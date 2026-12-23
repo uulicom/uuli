@@ -141,22 +141,26 @@ test(
   }
 );
 
-test('only the latest worktree offer can continue and only once', async () => {
-  const fake = fakeCli(() => ({ text: 'Project checked.' }));
-  useCliRunner(fake.runner);
-  offer(id, path, undefined, 'older');
-  assert.equal((await read()).offers[0].answerId, undefined);
-  offer(id, path, undefined, answerId);
-  assert.equal((await read()).offers[0].answerId, answerId);
-  const choice = { start: path, checkout: 'head', continue: true, answerId };
-  const results = await Promise.all([post(choice), post(choice)]);
-  assert.equal(results.filter((r) => r.continued).length, 1);
-  assert.ok(sessionOf(id)?.worktree);
-  await waitUntil(() => !waiting(id).thinking);
-  assert.equal(fake.runs.length, 1);
-  const messages = (await getChat(id))!.messages;
-  assert.equal(messages.filter((m) => m.role === 'you').length, 1);
-});
+test(
+  'only the latest worktree offer can continue and only once',
+  { skip: !mac && 'worktree creation uses the Mac sandbox' },
+  async () => {
+    const fake = fakeCli(() => ({ text: 'Project checked.' }));
+    useCliRunner(fake.runner);
+    offer(id, path, undefined, 'older');
+    assert.equal((await read()).offers[0].answerId, undefined);
+    offer(id, path, undefined, answerId);
+    assert.equal((await read()).offers[0].answerId, answerId);
+    const choice = { start: path, checkout: 'head', continue: true, answerId };
+    const results = await Promise.all([post(choice), post(choice)]);
+    assert.equal(results.filter((r) => r.continued).length, 1);
+    assert.ok(sessionOf(id)?.worktree);
+    await waitUntil(() => !waiting(id).thinking);
+    assert.equal(fake.runs.length, 1);
+    const messages = (await getChat(id))!.messages;
+    assert.equal(messages.filter((m) => m.role === 'you').length, 1);
+  }
+);
 
 test('a live worktree handoff owns its continuation even if the client also requests one', async () => {
   const { waitForWork, workRequest } = await import('../src/lib/server/live/work-wait.ts');

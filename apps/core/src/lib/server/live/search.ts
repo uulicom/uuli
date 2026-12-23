@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { gitEnv } from '@uuli/funnel';
 import { cloudOnly, os, run } from '@uuli/platform';
+import { READ_HERE } from '../words.ts';
 import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
 
@@ -232,5 +233,5 @@ export async function searchFiles(
       : []),
     'Open a hit with read_file to read around it.'
   ];
-  return { heading: 'Read just now, on this Mac', lines, notes };
+  return { heading: READ_HERE, lines, notes };
 }

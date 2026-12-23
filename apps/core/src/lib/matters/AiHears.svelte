@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
   import { READ_FAILED } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Section from '#lib/ui/Section.svelte';
@@ -21,8 +22,17 @@
   }
 </script>
 
-<Section title={HEARS.heading} about={HEARS.about}>
-  {#if heard.shows === 'failed'}
+<Section title={HEARS.heading} about={heard.shows === 'counts' ? undefined : HEARS.about}>
+  {#if heard.shows === 'counts'}
+    <p class="text-content-secondary text-small">
+      {#if watch.view?.chatSetup === 'private-mode'}Private mode is on. AI sharing is off.{:else if watch.view?.chatSetup === 'connect'}Full
+        text is off. Connected AI profiles can only see counts when they ask about you.{:else}Full
+        text is off. This profile can only see counts when it asks about you.{/if}
+      <a class="text-accent-label underline underline-offset-2" href="/settings#connect">
+        Review AI access
+      </a>
+    </p>
+  {:else if heard.shows === 'failed'}
     <p class="text-status-danger-label text-small" role="alert">{READ_FAILED}</p>
   {:else if heard.shows === 'unmet'}
     <p class="text-content-muted text-small">{HEARS.unmet}</p>

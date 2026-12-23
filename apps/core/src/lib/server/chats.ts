@@ -1153,7 +1153,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               if (alt) image.alt = alt;
               (trail.images ??= []).push(image);
             } catch {
-              (trail.asides ??= []).push({ text: 'An image could not be saved on this Mac.' });
+              (trail.asides ??= []).push({ text: 'An image could not be saved on this computer.' });
             }
           }
           generated.length = 0;

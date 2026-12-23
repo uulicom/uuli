@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiKnowsNames from '#lib/settings/AiKnowsNames.svelte';
   import PhotosChoice from '#lib/people/PhotosChoice.svelte';
   let savingPhotos = $state(false);
   let cached = $state(false);
@@ -225,10 +226,24 @@
       {/if}
     </div>{/if}
   <div class="min-h-0 flex-1">
-    {#if off}
+    {#if off && platform.os === 'linux'}
       <Page
         title="Your people"
-        lede="{off}: your people come from the faces you name in Apple Photos."
+        lede="Choose how Uuli describes people when it shares information with your AI."
+      >
+        <AiKnowsNames />
+        <div class="text-body text-content-secondary">
+          <h2 class="text-heading text-content-primary mb-1 font-semibold">Photo library</h2>
+          Uuli can’t read named faces or show photo previews on Linux.
+          <a class="text-accent-label underline underline-offset-2" href="/matters">
+            Review what you’ve told Uuli
+          </a>
+        </div>
+      </Page>
+    {:else if off}
+      <Page
+        title="Your people"
+        lede="{off}. Uuli can’t read the names you give people in your photo library."
       />
     {:else if data}
       {#key load}

@@ -47,7 +47,9 @@
     >
       <Icon name={ICONS[s.kind] ?? 'file'} size={16} class={on ? 'text-content-secondary' : ''} />
       <span class="flex min-w-0 flex-1 flex-col">
-        <span class="text-small truncate font-medium">{s.label}</span>
+        <span class="text-small font-medium" class:truncate={platform.os !== 'linux'}>
+          {s.label}
+        </span>
         <Unavailable feature={s.kind} />
       </span>
       {#if on}

@@ -2,6 +2,7 @@
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import type { AgentChoice, DetectedAgent } from '@uuli/contract';
   import { api } from '#lib/api.ts';
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -24,6 +25,7 @@
     onpick?: () => void;
   } = $props();
 
+  let checked = $state('');
   let switching = $state(false);
   let savingModel = $state(false);
   const w = $derived(platform.words);
@@ -45,12 +47,37 @@
   const gone = $derived(stored !== NONE && !choices.some((c) => c.key === stored));
 
   async function pick(key: string, agent: Parameters<typeof api.setAgent>[0]) {
-    if (key === stored || switching || savingModel) return;
+    if (switching || savingModel || (key === stored && (!agent || !platform.linuxDesktop))) return;
     switching = true;
+    checked = '';
+    if (platform.linuxDesktop && agent) {
+      try {
+        const result = await api.checkChatProfile(agent);
+        if (!result.ok) {
+          toast(result.message || 'Couldn’t verify this AI profile.');
+          switching = false;
+          return;
+        }
+        checked = key;
+      } catch {
+        toast('Couldn’t verify this login. Your AI selection hasn’t changed.');
+        switching = false;
+        return;
+      }
+      if (key === stored) {
+        switching = false;
+        window.dispatchEvent(new Event('uuli-chat-models'));
+        return;
+      }
+    }
     const was = stored;
     stored = key;
     if (!(await runSave(() => api.setAgent(agent), toast))) stored = was;
-    else onpick?.();
+    else {
+      onpick?.();
+      window.dispatchEvent(new Event('uuli-chat-models'));
+      void refreshWatch();
+    }
     switching = false;
   }
 </script>
@@ -59,14 +86,23 @@
   <div class="min-w-0 flex-1 basis-56">
     <div class="text-body font-medium">Uuli answers with</div>
     <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-      The default AI for chats, the panel, Make and the rest. With None, Uuli asks no AI. What it
-      does on this {w.computer} keeps working.
+      {#if platform.os === 'linux'}
+        {#if choices.length}
+          Choose a profile to check its login before saving. Select it again to recheck. Choose None
+          to keep working locally without AI.
+        {:else}
+          Sign in to an installed AI client or start a local model, then choose its profile here.
+        {/if}
+      {:else}
+        The default AI for chats, the panel, Make and the rest. With None, Uuli asks no AI. What it
+        does on this {w.computer} keeps working.
+      {/if}
     </div>
     {#if gone && saved && savedLogin}
       <div class="text-content-secondary text-small mt-0.5 max-w-[34rem]" aria-live="polite">
         {answersWithGone(w, saved.cli, savedLogin)}
       </div>
-    {:else if !choices.length}
+    {:else if !choices.length && platform.os !== 'linux'}
       <div class="text-content-secondary text-small mt-0.5 max-w-[34rem]">
         No AI found on this {w.computer} yet.
       </div>
@@ -85,7 +121,8 @@
           ? 'bg-surface-inset border-border-strong text-content-primary'
           : 'border-border-subtle text-content-secondary hover:text-content-primary hover:border-border-control'}"
       >
-        {c.label}
+        {c.label}{#if on && checked === c.key}
+          · Verified{/if}
       </button>
     {/each}
   </div>

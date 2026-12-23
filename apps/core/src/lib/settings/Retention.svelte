@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { AGE_CHOICES, TEXT_SOURCES, type Limits, type TextSource } from '#lib/retention.ts';
@@ -106,10 +107,10 @@
 <div id="reset" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Clear local memory</div>
   <p class="text-content-muted text-small max-w-[34rem]">
-    At the next start, delete face previews and clear the active database of chats, your list,
-    learned information and setup choices. Collection stops. Privacy rules, time limits and the
-    sharing record stay. Originals, exports, backups, Keychain items, logs, Undo files and provider
-    copies stay too.
+    At the next start, {platform.os === 'linux' ? '' : 'delete face previews and '}clear the active
+    database of chats, your list, learned information and setup choices. Collection stops. Privacy
+    rules, time limits and the sharing record stay. Originals, exports, backups, {platform.words
+      .keychain} items, logs, Undo files and provider copies stay too.
   </p>
   {#if pending}
     <p class="text-small" role="status">Scheduled. Quit and reopen Uuli to finish.</p>

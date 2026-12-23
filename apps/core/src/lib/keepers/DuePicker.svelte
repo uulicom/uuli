@@ -38,6 +38,17 @@
   // Keep the exact time requested or agreed in chat available when accepting a request.
   let now = $state(new Date());
   let refused = $state(false);
+  let trigger = $state<HTMLButtonElement | null>(null);
+  // In the single-column task editor the trigger can span nearly the entire
+  // content area. Flipping a side popover cannot help if neither side fits.
+  const centered = $derived.by(() => {
+    const width = innerWidth.current ?? 0;
+    if (width < 800) return true;
+    if (!open || !trigger) return false;
+    const rect = trigger.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return Math.max(rect.left, width - rect.right) < 21 * rem + 10 + 12;
+  });
   const choices = $derived(dueChoices(now, { asked, worked, newDate }));
   function choose(iso: string | null) {
     now = new Date();
@@ -60,6 +71,7 @@
 {#snippet button()}
   <Popover.Root bind:open>
     <Popover.Trigger
+      bind:ref={trigger}
       type="button"
       disabled={busy}
       class={triggerClass ??
@@ -71,7 +83,7 @@
       {@const title = label + ' for ' + item.title}
       {@const panel =
         'bg-surface-card text-content-primary border-border-control z-50 w-[21rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-16 border shadow-xl'}
-      {#if (innerWidth.current ?? 0) < 800}
+      {#if centered}
         <Popover.ContentStatic
           aria-label={title}
           class="{panel} fixed inset-0 m-auto h-fit max-h-[calc(100dvh-1.5rem)]"

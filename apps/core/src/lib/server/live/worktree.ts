@@ -7,7 +7,16 @@ import { copyFile, mkdtemp, writeFile, readdir, lstat, rm } from 'node:fs/promis
 import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
+import {
+  isUnavailable,
+  run,
+  runGrouped,
+  trashFiles,
+  linuxWorktreeAvailable,
+  linuxWorktreeCommand,
+  os,
+  machine
+} from '@uuli/platform';
 import { nativeEnvironment } from '../developer-env.ts';
 import { validRef } from './repo.ts';
 import { previousTreesKey, treeKey, connectorKey, checkoutSettings } from '../folder-defaults.ts';
@@ -102,7 +111,7 @@ export async function preferredBase(
       }
     }
     // Only prefer local commits when they include the last fetched tip.
-    if (hashes.local && hashes.main && hashes.main !== hashes.local && !boxMissing()) {
+    if (hashes.local && hashes.main && hashes.main !== hashes.local && !worktreeMissing()) {
       const tree = { source: repo.path, folder: repo.path, common, branch: 'uuli/read' };
       const result = await git(
         tree,
@@ -198,14 +207,11 @@ ${
   (regex #"^/Applications/Xcode[^/]*[.]app/Contents/Developer/usr/(bin|libexec/git-core)/git$")
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
-async function git(
-  tree: Worktree,
-  cwd: string,
-  args: string[],
-  mode: GitMode = 'create',
-  scratch?: string,
-  prefix?: number
-) {
+export function worktreeMissing() {
+  return os === 'linux' ? !linuxWorktreeAvailable() : !!boxMissing();
+}
+
+async function macWorktreeCommand(tree: Worktree, mode: GitMode, scratch?: string) {
   const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
     timeoutMs: 5000,
     env: { PATH: '/usr/bin:/bin' }
@@ -232,15 +238,35 @@ async function git(
     LOCK: join(heads, tree.branch + '.lock'),
     LOG: join(logs, tree.branch)
   };
+  return [
+    SANDBOX_EXEC,
+    '-p',
+    profile(mode),
+    ...Object.entries(params).flatMap(([k, v]) => ['-D', k + '=' + v]),
+    gitPath
+  ];
+}
+
+async function git(
+  tree: Worktree,
+  cwd: string,
+  args: string[],
+  mode: GitMode = 'create',
+  scratch?: string,
+  prefix?: number
+) {
+  const command =
+    os === 'linux'
+      ? linuxWorktreeCommand(tree, args, mode, scratch)
+      : await macWorktreeCommand(tree, mode, scratch);
+  if (!command) return null;
+  const [file, ...options] = command;
   // The normal runner retains the tail. Patches need their headers and first hunks.
   let start = '';
   const result = await runGrouped(
-    SANDBOX_EXEC,
+    file,
     [
-      '-p',
-      profile(mode),
-      ...Object.entries(params).flatMap(([k, v]) => ['-D', k + '=' + v]),
-      gitPath,
+      ...options,
       '--no-pager',
       '-c',
       'core.hooksPath=/dev/null',
@@ -544,7 +570,8 @@ export async function unignoredPreviewFile(tree: Worktree, paths: string[]) {
 // Read only local branch tips. Return the exact object the picker reviewed.
 export async function branchChoices(source: string) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing()) return [];
+  if (!access?.liveReads || !access.liveWrites || access.privateMode || worktreeMissing())
+    return [];
   const root = addable(source, access);
   if (!root.ok || root.kind !== 'code') return [];
   const common = commonDir(root.path);
@@ -850,7 +877,8 @@ export async function mergedTrees(
   };
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing()) return result;
+  if (!access?.liveReads || !access.liveWrites || access.privateMode || worktreeMissing())
+    return result;
   const project = addable(source, access);
   if (!project.ok || project.kind !== 'code') return result;
   const common = commonDir(project.path);
@@ -1061,7 +1089,7 @@ export async function reviewRemoval(
     const mem = await memory();
     if (await workflowUsesCheckout(session.chat, tree)) return { reason: workflow };
     const access = await mem.getSetting<AccessChoice>('access');
-    if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing())
+    if (!access?.liveReads || !access.liveWrites || access.privateMode || worktreeMissing())
       return {
         reason: 'Enable file access and changes outside private mode to clean up worktrees.'
       };
@@ -1226,7 +1254,9 @@ export async function removeWorktree(
           !lstatSync(tree.folder, { throwIfNoEntry: false });
         if (!removed)
           return failure(
-            'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
+            os === 'linux'
+              ? 'Uuli couldn’t move the worktree to Trash. Check the folder and its permissions.'
+              : 'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
           );
       }
     } finally {
@@ -1301,8 +1331,8 @@ export async function beginWork(
     const connectors = (await mem.getSetting<boolean>(connectorKey(chat))) !== false;
     if (!isolated) return startSession(chat, path, access, Date.now(), undefined, connectors);
     const a = addable(path, access);
-    if (!a.ok || a.kind !== 'code' || !readHome() || boxMissing())
-      return failure('Choose an available Git project on this Mac.');
+    if (!a.ok || a.kind !== 'code' || !readHome() || worktreeMissing())
+      return failure(`Choose an available Git project on this ${machine}.`);
     let tree: Worktree;
     if (mode === 'resume') {
       const saved = await mem.getSetting<Worktree>(treeKey(chat));

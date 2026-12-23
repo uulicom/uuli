@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
+  import NoAI from '#lib/chats/NoAI.svelte';
   import { DropdownMenu } from 'bits-ui';
   import { goto } from '$app/navigation';
   import { onDestroy, untrack } from 'svelte';
@@ -14,6 +16,8 @@
   import WorkflowEditor from './WorkflowEditor.svelte';
   import BatchLauncher from './BatchLauncher.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
+
+  const setup = $derived(watch.view?.chatSetup);
 
   let {
     library,
@@ -118,7 +122,7 @@
       <div>
         <h1 class="font-display text-display font-semibold">Workflows</h1>
         <p class="mt-1 text-content-secondary">
-          Save a sequence of steps for your agents to repeat.
+          {#if setup}<NoAI />{:else}Save a sequence of steps for your agents to repeat.{/if}
         </p>
       </div>
       <Button onclick={() => (creating = true)} disabled={!library.agents.length}>
@@ -223,7 +227,7 @@
       <p class="flex items-center gap-2 text-small text-content-secondary">
         <Icon name="info" size={16} />You can also save a run as a workflow from Activity.
       </p>
-    {:else}<p>Connect an AI profile to start working with a team.</p>{/if}
+    {:else if !setup}<p>Connect an AI profile to start working with a team.</p>{/if}
   </section>
   {#if creating}
     <WorkflowDialog title="New workflow" close={cancel}>
@@ -284,7 +288,7 @@
         </Button>
       </div>
     </WorkflowDialog>
-  {:else if launching !== undefined}
+  {:else if launching !== undefined && !setup}
     {#if library.project && folder}
       <BatchLauncher
         {folder}

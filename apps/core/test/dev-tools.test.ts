@@ -839,6 +839,12 @@ for (const cli of ['claude', 'codex'] as const) {
       const save = await wait();
       assert.equal(await rememberPermit(save.id, save.code), true);
       const result = await pending;
+      if (process.platform !== 'darwin') {
+        // The Mac sandbox is required even after an approval.
+        assert.equal(result.isError, true);
+        assert.equal(existsSync(marker), false);
+        return;
+      }
       assert.match(JSON.stringify(result), /garden-complete/);
       assert.ok(JSON.stringify(result).includes(secret));
       assert.equal((await allowed.run()).isError, true);

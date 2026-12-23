@@ -1,14 +1,17 @@
 // Apple Mail, read from an invented person's Mail store in a temp home (the same writer the
 // environment creator uses). No test reads this Mac's Mail.
+import '../../platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { writeMailStore, type MailFixture } from '../../../tools/persona-env/mail-store.ts';
-import { readMail, boxOf, emlxTail, neverRead, isSent, newestMailRow } from '../src/mail/read.ts';
-import { decodeWords, emlxMessage, htmlToText, parseMail, trimQuoted } from '../src/mail/mime.ts';
-import { mailScanner } from '../src/scanners/mail.ts';
-import { ScanSkipped } from '../src/types.ts';
+const { readMail, boxOf, emlxTail, neverRead, isSent, newestMailRow } =
+  await import('../src/mail/read.ts');
+const { decodeWords, emlxMessage, htmlToText, parseMail, trimQuoted } =
+  await import('../src/mail/mime.ts');
+const { mailScanner } = await import('../src/scanners/mail.ts');
+const { ScanSkipped } = await import('../src/types.ts');
 import { ctxFor, NO_CHMOD_DENY, tempHome } from './helpers.ts';
 
 const me = { name: 'Wren Okafor', address: 'wren@home.example' };

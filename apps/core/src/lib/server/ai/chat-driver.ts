@@ -491,6 +491,8 @@ export interface DriverHost {
   onStop?: (cleanup: () => Promise<void>) => void;
   /** Transfer a completed, idle child to the chat. Its owner must close it on every exit. */
   detach?: () => () => void;
+  /** Check the active Codex client before building a thread or sending its instructions. */
+  checkCodexSignIn?: boolean;
   verifyClaude?: (email: string | undefined, signal: AbortSignal) => Promise<boolean>;
   start: (args?: string[]) => import('node:child_process').ChildProcessWithoutNullStreams;
   emit: (event: Record<string, unknown>) => void;

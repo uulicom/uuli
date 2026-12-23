@@ -11,11 +11,13 @@
   let {
     chat,
     cli,
+    current,
     notice,
     retry
   }: {
     chat: string;
     cli: AgentCli;
+    current?: AgentCli;
     notice?: string;
     retry?: () => void;
   } = $props();
@@ -62,7 +64,7 @@
       <span class="text-small text-content-secondary" role="status">{message}</span>
     {/if}
     {#if pending}
-      {#if platform.os === 'darwin'}
+      {#if platform.providerSignIn}
         <Button {busy} onclick={reconnect}>Sign in to {AI_NAME[cli]}</Button>
       {:else}
         <a class="text-content-link underline underline-offset-2" href="/settings#primary">
@@ -72,7 +74,7 @@
     {/if}
     {#if retry}
       <Button variant={pending ? 'quiet' : 'primary'} disabled={busy} onclick={retry}>
-        Try again
+        {current && current !== cli ? 'Try again with ' + AI_NAME[current] : 'Try again'}
       </Button>
     {/if}
   {/if}

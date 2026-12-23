@@ -6,7 +6,8 @@
 // watcher started after `since`, a notice without a name (buffer overflow), a full set, or the
 // folder deleted or replaced (a watcher on a deleted folder hears nothing, even once remade).
 import { statSync, watch, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { os } from '@uuli/platform';
 import { fileTimes, neverNoted, skippedPath, walkChanged, within, WALK_LIMITS } from './changed.ts';
 
@@ -138,7 +139,13 @@ export async function changedOffMac(
   const watching = os === 'win32';
   // A picked folder inside one never noted is neither watched nor walked.
   const never = neverNoted();
-  const picked = folders.filter((f) => !within(f, never));
+  const picked: string[] = [];
+  for (const folder of folders) {
+    if (within(folder, never)) continue;
+    // A saved selection can be replaced by a link between sweeps.
+    if (os === 'linux' && (await realpath(folder).catch(() => null)) !== resolve(folder)) continue;
+    picked.push(folder);
+  }
   if (watching) dropReplaced(n);
   const { fromNotices, walk } = watching
     ? plan(n, picked, since)

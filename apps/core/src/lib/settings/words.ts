@@ -23,12 +23,17 @@ export function answersWithGone(w: Words, cli: AgentCli, login: string): string 
 
 /** The line under "What Uuli changed". */
 export const changedLine = (w: Words) =>
-  `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${w.trash}, or uninstalls a tool. Changes to Tasks are undone there.`;
+  w.computer === 'computer'
+    ? 'Review files Uuli moved, drafts it wrote and changes from chat, newest first. You can undo eligible changes here. Use Tasks to undo task changes.'
+    : `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${w.trash}, or uninstalls a tool. Changes to Tasks are undone there.`;
 
 /** "What Uuli changed" while it is empty. */
 export const changedEmpty = (w: Words) => ({
   title: `Uuli hasn't changed anything on this ${w.computer}.`,
-  body: 'When you say yes to a plan, ask for a draft, or a chat makes, changes or installs something, it shows here with an Undo.'
+  body:
+    w.computer === 'computer'
+      ? 'When Uuli moves or edits a file, you can review the change here.'
+      : 'When you say yes to a plan, ask for a draft, or a chat makes, changes or installs something, it shows here with an Undo.'
 });
 
 /** A row's tools line in "What left" when Codex ran a command. */

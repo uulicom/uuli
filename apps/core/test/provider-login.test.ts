@@ -199,3 +199,35 @@ test('Claude recovery requires the browser account to match the request sandbox'
     assert.equal(!providerNotice(access), name === 'selected');
   }
 });
+
+test('a Linux first send checks the pinned login without starting a session or registering tools', async () => {
+  const { idOf } = await import('#lib/server/chat-models.ts');
+  const mem = await memory();
+  const agent = { cli: 'codex' as const, profileDir: join(home, '.codex-orchard') };
+  mkdirSync(agent.profileDir, { recursive: true });
+  await mem.setSetting('access', { agent, sources: {}, folders: [], aiReadsText: false });
+  const body = { action: 'check-chat', chat: 'orchard-check', profile: idOf(agent) };
+  let ready = false;
+  const calls: string[] = [];
+  _useConnectRunner(async (cmd, args, env) => {
+    assert.equal(env.CODEX_HOME, agent.profileDir);
+    calls.push([cmd, ...args].join(' '));
+    return ready
+      ? { ok: true, out: 'Logged in using ChatGPT' }
+      : { ok: false, out: 'Not logged in' };
+  });
+  await assert.rejects(post({ ...body, profile: 'other' }), { status: 409 });
+  await assert.rejects(post({ ...body, interactive: true }), { status: 400 });
+  const fresh = { action: 'check-chat', newChat: true, profile: idOf(agent) };
+  await assert.rejects(post({ ...fresh, chat: 'other' }), { status: 400 });
+  await assert.rejects(post({ ...fresh, profile: 'removed' }), { status: 409 });
+  assert.equal((await ask(fresh)).signedOut, true);
+  assert.equal((await ask(body)).signedOut, true);
+  ready = true;
+  assert.equal((await ask({ ...fresh, profile: undefined })).ok, true);
+  assert.equal((await ask(body)).ok, true);
+  await mem.setSetting('access', { privateMode: true, agent });
+  assert.equal((await post(body)).status, 403);
+  assert.equal((await post({ ...fresh, cli: 'ollama' })).status, 403);
+  assert.deepEqual(calls, Array(4).fill('codex login status'));
+});

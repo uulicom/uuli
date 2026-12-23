@@ -3,6 +3,7 @@
 // the cue says so; no message's words are read for one. Every reader agreeing on the relation slot is `people-roles.property.test.ts`.
 // The reveal's people view keeps a person with no name under their handle and counts one person
 // across their chat apps. Every name, number and line is invented.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';

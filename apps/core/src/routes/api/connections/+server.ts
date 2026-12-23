@@ -2,12 +2,19 @@ import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { z } from 'zod';
 import { folderKey, resolvedFolder } from '#lib/server/folder-defaults.ts';
-import { accounts, add, remove, save, vault } from '#lib/server/connections/store.ts';
+import {
+  accounts,
+  add,
+  CredentialStoreUnavailable,
+  remove,
+  save,
+  vault
+} from '#lib/server/connections/store.ts';
 import { run, stop, serial } from '#lib/server/connections/hub.ts';
 import { oauthClient } from '#lib/server/connections/catalog.ts';
 import { localUrl } from '#lib/server/live/turn.ts';
 import { SignIn } from '#lib/server/connections/oauth.ts';
-import { macDesktop } from '#lib/server/homes.ts';
+import { installedLinux, macDesktop } from '#lib/server/homes.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { draft, slug, keys } from '#lib/connections.ts';
 import type { FolderDefaults } from '#lib/chats/models.ts';
@@ -39,7 +46,9 @@ export async function GET() {
   );
 }
 export async function POST({ request }) {
-  if (!macDesktop()) error(403);
+  // Both packages have a system secret store. The same review, folder
+  // grants, service ledger and write approvals apply on either system.
+  if (!macDesktop() && !installedLinux()) error(403);
   const body = await request.json();
   const parsed = z
     .enum(['create', 'sync', 'remove', 'bind', 'override', 'rename', 'auth'])
@@ -160,6 +169,7 @@ export async function POST({ request }) {
     ok = true;
     return json({ id });
   } catch (cause) {
+    if (cause instanceof CredentialStoreUnavailable) error(503);
     if ((cause as { code?: string })?.code === '23505') error(409);
     error(failure);
   } finally {

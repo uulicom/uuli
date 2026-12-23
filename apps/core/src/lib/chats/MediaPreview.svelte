@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { drawingPng } from './drawing.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -304,7 +305,7 @@
     {#if failed}
       <p class="text-small text-content-secondary p-3">
         {media.type === 'video'
-          ? 'This video could not play here. Try opening the file on your Mac.'
+          ? `This video could not play here. Try opening it on your ${platform.words.computer}.`
           : 'Preview unavailable.'}
         <Button size="sm" variant="secondary" onclick={() => retry++}>Try again</Button>
       </p>

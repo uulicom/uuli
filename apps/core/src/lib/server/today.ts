@@ -20,7 +20,7 @@ import {
  * once dropped that morning's shift (eval 11, docs/decisions/2026-12-08_say-only-what-is-backed.md).
  */
 export const TODAY_RULE =
-  "This is the user's own date and local time, from their Mac's clock. Use it over any other date you were given, including a line from the app you run in that says today's date: that one can be another day. When the user names a day or a time of day this line does not fit (\"it's Wednesday night\" in the small hours of a Wednesday), go by this line: say so in one short sentence first, and keep what is still ahead today.";
+  "This is the user's own date and local time, from their computer's clock. Use it over any other date you were given, including a line from the app you run in that says today's date: that one can be another day. When the user names a day or a time of day this line does not fit (\"it's Wednesday night\" in the small hours of a Wednesday), go by this line: say so in one short sentence first, and keep what is still ahead today.";
 
 /**
  * Today's date and time on this Mac's clock, so every time word in an answer rests on a real date.

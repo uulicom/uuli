@@ -1,6 +1,7 @@
 // Each call Uuli makes to the user's AI writes one ledger row with its purpose and what its
 // prompt held back, read from the rows and from what a fake AI app was sent. A throwaway memory
 // and an empty made-up home, so no case reads the developer's own settings. Every name is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { claimFor, seedBeliefs, type SeedLine } from './claims-seed.ts';
 import { execFileSync } from 'node:child_process';

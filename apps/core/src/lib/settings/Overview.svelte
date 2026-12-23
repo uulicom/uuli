@@ -6,7 +6,7 @@
   import { appearance, chooseAppearance, type Appearance } from './appearance.svelte.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import { platform } from '#lib/platform.svelte.ts';
-  import { settings } from './catalog.ts';
+  import { settingsFor } from './catalog.ts';
   const modes: { id: Appearance; label: string }[] = [
     { id: 'system', label: 'System' },
     { id: 'light', label: 'Light' },
@@ -50,7 +50,7 @@
 </script>
 
 {#snippet row(id: string, icon: IconName, value = '', cta = false)}
-  {@const item = settings.find((r) => r.id === id)!}
+  {@const item = settingsFor(platform.os).find((r) => r.id === id)!}
   <a
     class="hover:bg-surface-inset/60 flex flex-wrap items-center gap-3 px-4 py-4"
     href="/settings#{id}"
@@ -163,9 +163,16 @@
             }[info.agent] ?? info.agent)
           : 'None'
     )}
-    {@render row('pill', 'mic')}
+    {#if platform.os === 'linux'}{@render row('speech', 'speaker')}{:else}{@render row(
+        'pill',
+        'mic'
+      )}{/if}
     {@render row('track', 'refresh', tracking)}
-    {@render row('sort', 'list', sorting)}
+    {#if platform.can('messages') || platform.can('mail')}{@render row(
+        'sort',
+        'list',
+        sorting
+      )}{/if}
     {@render row(
       'due',
       'clock',

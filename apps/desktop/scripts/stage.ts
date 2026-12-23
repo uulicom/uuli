@@ -13,11 +13,11 @@
 //   stage/server/bin/uuli-read-scan        the scan reader (Vision text recognition), on the Mac
 //   stage/server/bin/uuli-screen           the pill's one picture of a window or region, on the Mac
 //
-// It stages for the platform it runs on, an Apple Silicon Mac or Windows x64,
-// and copies this Node (Node 24) to src-tauri/binaries/node-<target triple>
+// It stages for the platform it runs on, including Linux on ARM64 and x64,
+// and copies Node 24 to stage/node on Linux or src-tauri/binaries/node-<target triple>
 // (`.exe` on Windows), the sidecar the app carries. `--smoke` then starts the
 // staged core on port 4690 with a throwaway home and checks that /api/health
-// answers and that it quits when the app asks it to: SIGTERM on the Mac, its
+// answers and that it quits when the app asks it to: SIGTERM on the Mac and Linux, its
 // stdin closing on Windows, which has no SIGTERM.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -50,6 +50,8 @@ import { readManifest } from '../../../packages/models/scripts/shipping.ts';
  */
 const TRIPLES: Record<string, string> = {
   'darwin-arm64': 'aarch64-apple-darwin',
+  'linux-arm64': 'aarch64-unknown-linux-gnu',
+  'linux-x64': 'x86_64-unknown-linux-gnu',
   'win32-x64': 'x86_64-pc-windows-msvc'
 };
 const WINDOWS = process.platform === 'win32';
@@ -58,7 +60,11 @@ const ROOT = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
 const DESKTOP = join(ROOT, 'apps', 'desktop');
 const STAGE = join(DESKTOP, 'stage', 'server');
 const TRIPLE = TRIPLES[`${process.platform}-${process.arch}`];
-const NODE_BIN = join(DESKTOP, 'src-tauri', 'binaries', `node-${TRIPLE}${WINDOWS ? '.exe' : ''}`);
+// An externalBin named node would overwrite the distribution's /usr/bin/node.
+const NODE_BIN =
+  process.platform === 'linux'
+    ? join(DESKTOP, 'stage', 'node')
+    : join(DESKTOP, 'src-tauri', 'binaries', `node-${TRIPLE}${WINDOWS ? '.exe' : ''}`);
 const SCOPE = '@uuli/';
 /** Parts of a workspace package the server never reads. */
 const LEAVE_OUT = new Set([
@@ -84,10 +90,9 @@ const SKIP = new Set(['onnxruntime-web', 'sharp']);
  * sharp's native packages.
  */
 const SKIP_SCOPES = ['@img/'];
-// koffi calls the Windows API (packages/platform/src/actions/win32.ts, the only
-// importer) and is never loaded on the Mac, so the Mac app leaves out its
-// unsigned native library.
-if (!WINDOWS) SKIP.add('koffi');
+// Windows bindings and Linux's exclusive Trash rename use koffi. Leave
+// its unsigned native library out of the Mac app.
+if (process.platform === 'darwin') SKIP.add('koffi');
 
 // npm is a .cmd file on Windows, which only cmd.exe runs.
 const run = (cmd: string, args: string[], cwd = ROOT) =>
@@ -198,8 +203,8 @@ function stageSharpStub(): void {
 }
 
 /** onnxruntime-node ships every platform's library. The app needs this one's. */
-function pruneOnnx(): void {
-  const napi = join(STAGE, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
+function pruneOnnx(dir: string): void {
+  const napi = join(dir, 'bin', 'napi-v6');
   if (!existsSync(napi)) return;
   for (const platform of readdirSync(napi)) {
     if (platform !== process.platform) {
@@ -316,6 +321,9 @@ const pinnedFiles = dictation
 export function stagesModelFile(relativePath: string): boolean {
   if (relativePath === evaluationModel || relativePath.startsWith(evaluationModel + sep))
     return false;
+  const [root, target] = relativePath.split(sep);
+  if (root === 'pocket-tts' && /^(darwin|linux|win32)-/.test(target))
+    return target === `${process.platform}-${process.arch}`;
   return !relativePath.startsWith(voiceDir + sep) || relativePath === voiceFile;
 }
 
@@ -476,7 +484,7 @@ function stageScanHelper(): void {
 function stageNode(): void {
   if (!TRIPLE) {
     throw new Error(
-      `Stage on an Apple Silicon Mac or on Windows x64 (this is ${process.platform} ${process.arch}).`
+      `Stage on Apple Silicon, Windows x64 or Linux ARM64/x64 (this is ${process.platform} ${process.arch}).`
     );
   }
   if (!process.version.startsWith('v24.')) {
@@ -657,7 +665,9 @@ if (import.meta.main) {
   mkdirSync(STAGE, { recursive: true });
   const ws = workspaces();
   const copied = copyDependencies(ws);
-  pruneOnnx();
+  for (const dir of copied) {
+    if (dir.endsWith(sep + 'onnxruntime-node')) pruneOnnx(stagePath(dir));
+  }
   pruneKoffi();
   for (const [name, dir] of ws) stageWorkspace(name, dir);
   stageCore();

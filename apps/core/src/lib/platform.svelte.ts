@@ -4,7 +4,12 @@
 import type { Capabilities, FeatureId, Os } from '@uuli/platform';
 import { asMac, reasonOff, shortcutFor, wordsFor, type Shortcut, type Words } from './platform.ts';
 
-type Desktop = Capabilities & { macDesktop: boolean; voiceControl: boolean };
+type Desktop = Capabilities & {
+  macDesktop: boolean;
+  linuxDesktop: boolean;
+  voiceControl: boolean;
+  audioOutput?: boolean;
+};
 let table = $state<Desktop | null>(null);
 let loading: Promise<void> | null = null;
 
@@ -27,8 +32,19 @@ export const platform = {
   get macDesktop() {
     return table?.macDesktop === true;
   },
+  get linuxDesktop() {
+    return table?.linuxDesktop === true;
+  },
+  get providerSignIn() {
+    return this.os === 'darwin' || this.linuxDesktop;
+  },
   get voiceControl() {
     return table?.voiceControl === true;
+  },
+  get audioIssue() {
+    if (table?.audioOutput === false)
+      return 'Sound is unavailable. Start your desktop audio service and reopen Uuli to listen.';
+    return undefined;
   },
   /** Reads the table, once per app load; later calls wait on the first. */
   load(fetcher: typeof fetch = fetch): Promise<void> {

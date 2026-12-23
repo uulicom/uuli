@@ -35,6 +35,27 @@ test('follow a send, a delayed composer resize, rapid updates and a shorter fina
   assert.equal(v.scrollTop, 714);
 });
 
+test('sending from earlier history brings the new turn into view and lets the reader scroll back again', () => {
+  const v = viewport();
+  const tail = tailPosition(v);
+  tail.resize();
+  v.scrollTop = 84;
+  tail.scroll();
+  v.scrollHeight += 150;
+  tail.resize();
+  assert.equal(v.scrollTop, 84);
+  tail.resume();
+  assert.equal(v.scrollTop, 750);
+  v.scrollHeight += 170;
+  tail.resize();
+  assert.equal(v.scrollTop, 920);
+  v.scrollTop = 205;
+  tail.scroll();
+  v.scrollHeight += 200;
+  tail.resize();
+  assert.equal(v.scrollTop, 205);
+});
+
 test('keep the reading position until the user returns to the bottom', () => {
   const v = viewport();
   const t = tailPosition(v);

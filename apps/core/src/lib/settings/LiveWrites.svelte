@@ -53,7 +53,9 @@
   let busy = $state(false);
   let refused = $state('');
   const w = $derived(platform.words);
-  const permissionHelp = $derived(fileWritePrerequisite(readsOn, checked));
+  const permissionHelp = $derived(
+    fileWritePrerequisite(readsOn, checked, false, platform.can('live-commands'))
+  );
 
   async function load() {
     try {
@@ -124,8 +126,11 @@
       await load();
   }
 
-  const MORE =
-    'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed. Work sessions ask separately before running checks and commands.';
+  const MORE = $derived(
+    platform.can('live-commands')
+      ? 'Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed. Work sessions ask separately before running checks and commands.'
+      : 'Review changes in chat. You can undo them under the answer or in What Uuli changed.'
+  );
 </script>
 
 {#if compact}
@@ -192,7 +197,7 @@
               onchange={isolation}
             />
           </div>
-          {#if platform.macDesktop && readsOn}<Worktrees />{/if}
+          {#if (platform.macDesktop || platform.linuxDesktop) && readsOn}<Worktrees />{/if}
         </div>
         <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
           <div class="text-small font-medium">Shortcuts for direct requests</div>

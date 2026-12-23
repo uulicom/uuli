@@ -2,6 +2,7 @@
 // guardrails keep, and tracks what changed between scans.
 import type { SourceKind } from '@uuli/contract';
 import { SOURCE_KINDS } from '@uuli/contract';
+import { available, os } from '@uuli/platform';
 import { SCANNERS } from './scanners/index.ts';
 
 export { SCANNERS };
@@ -90,7 +91,10 @@ export { readAllMessages, partOfDay } from './scanners/messages.ts';
 export { withCopy, queryJson, APPLE_EPOCH_OFFSET } from './util/sqlite.ts';
 export {
   BROWSERS,
+  chromiumRoots,
   chromiumProfiles,
+  firefoxHistories,
+  firefoxVisitSql,
   countedSql,
   DEEP_DAYS,
   historyRow,
@@ -122,7 +126,8 @@ export function describeSources(): SourceDescription[] {
   return SOURCE_KINDS.map((kind) => ({
     kind,
     label: SCANNERS[kind].label,
-    reads: SCANNERS[kind].reads,
+    reads:
+      os === 'linux' && !available(kind) ? 'Not available on Linux yet.' : SCANNERS[kind].reads,
     needsPrompt: kind === 'files' || kind === 'browser'
   }));
 }

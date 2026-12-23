@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
+  import NoAI from '#lib/chats/NoAI.svelte';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ago } from '#lib/keepers/types.ts';
@@ -19,6 +21,8 @@
     type Ticket,
     workerFace
   } from './workflow-activity.ts';
+
+  const setup = $derived(watch.view?.chatSetup);
 
   let {
     groups,
@@ -280,7 +284,10 @@
     {#if all.length}
       <div class="flex items-center gap-3 flex-wrap">
         <Segmented label="Layout" options={layouts} bind:value={view} />
-        {#if startTask}<Button variant={waiting ? 'secondary' : 'primary'} onclick={startTask}>
+        {#if startTask && !setup}<Button
+            variant={waiting ? 'secondary' : 'primary'}
+            onclick={startTask}
+          >
             <Icon name="plus" />Start a task
           </Button>{/if}
       </div>
@@ -360,9 +367,10 @@
       <MarkCircle size={56} label="" />
       <h2 class="font-display font-semibold text-heading">No tasks yet</h2>
       <p class="text-content-secondary text-body max-w-sm">
-        Start a task to follow each handoff and see when your team needs you.
+        {#if setup}<NoAI />{:else}Start a task to follow each handoff and see when your team needs
+          you.{/if}
       </p>
-      {#if startTask}<Button class="mt-2" onclick={startTask}>
+      {#if startTask && !setup}<Button class="mt-2" onclick={startTask}>
           <Icon name="plus" />Start a task
         </Button>{/if}
       {#if !library?.workflows.length}<a

@@ -1,11 +1,12 @@
 // Settings' "What Uuli has read", for the calendar: the watcher's sweep reads a made-up Calendar
 // database in this file's temp home, and the row is read back from the route the page calls.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { AccessChoice } from '@uuli/contract';
 import type { ReadSource } from '../src/lib/api.ts';
-import { calendarDb } from './calendar-db.ts';
+const { calendarDb } = await import('./calendar-db.ts');
 import { useThrowawayHome } from './home.ts';
 import { sameVector } from './fake-embed.ts';
 

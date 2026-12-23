@@ -526,6 +526,7 @@
   {@const badge = runBadge(t, reviewing)}
   {@const provider = AI_NAME[t.cli as keyof typeof AI_NAME] ?? t.cli}
   <article
+    class:worker-overview={!!workerRun}
     class="rounded-14 border border-border-control bg-surface-card min-w-0 wrap-anywhere grid gap-2 {parent
       ? 'p-3 text-small'
       : 'p-4'}"
@@ -625,7 +626,7 @@
       {#key t.id + ':' + t.version}<RunGuidance ticket={t} {requests} />{/key}
     {/if}
     {#if workerRun && !requests.length && t.summary && !t.private}<p
-        class="line-clamp-3 text-content-secondary"
+        class="worker-summary line-clamp-3 text-content-secondary"
       >
         {t.summary}
       </p>{/if}
@@ -1202,6 +1203,24 @@
 {/if}
 
 <style>
+  @media (max-height: 820px) {
+    :global(.linux-chat) .worker-overview {
+      gap: 0.25rem;
+      padding-block: 0.375rem;
+    }
+    :global(.linux-chat) .worker-summary {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
+    :global(.linux-chat) .worker-overview > footer {
+      padding-block-start: 0.25rem;
+    }
+  }
+  @media (max-height: 700px) {
+    :global(.linux-chat) .worker-summary {
+      display: none;
+    }
+  }
   .board {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   }

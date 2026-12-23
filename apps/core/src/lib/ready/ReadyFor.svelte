@@ -1,7 +1,8 @@
 <script lang="ts">
+  import NoAI from '#lib/chats/NoAI.svelte';
   import { slide } from 'svelte/transition';
   import type { KeeperView } from '#lib/keepers/types.ts';
-  import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
+  import { NO_AI } from '#lib/no-ai.ts';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import { ms } from '#lib/ui/motion.ts';
   import ReadyCard from './ReadyCard.svelte';
@@ -45,8 +46,8 @@
 {#if !ready.working[k.id] && ready.said[k.id]}
   {@const said = ready.said[k.id]}
   <p class="text-content-secondary text-small" role="alert">
-    {#if said === NO_AI}<LinkLine
-        line={NO_AI_LINE}
-      />{:else if typeof said === 'string'}{said}{:else}<LinkLine line={said} />{/if}
+    {#if said === NO_AI}<NoAI />{:else if typeof said === 'string'}{said}{:else}<LinkLine
+        line={said}
+      />{/if}
   </p>
 {/if}

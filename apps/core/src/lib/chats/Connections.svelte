@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { watch } from '#lib/shell/watch.svelte.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import { onMount, tick } from 'svelte';
+  import { folders as chatFolders } from './folders.svelte.ts';
   import { get, send, Refused } from '../api.ts';
   import {
     directory,
+    credentialStoreError,
     folderTree,
     directoryMatch,
     registeredClient,
@@ -28,6 +32,18 @@
     resolved?: Record<string, string>;
   };
   const api = '/api/connections';
+  const storageHint = $derived(
+    platform.os === 'linux'
+      ? 'Uuli couldn’t use your keyring. Make sure the desktop Secret Service is running and your keyring is unlocked, then try again.'
+      : `Uuli couldn’t use your ${platform.words.keychain}. Check that it’s available and unlocked, then try again.`
+  );
+  const needsStore = (a: Account) => a.status === 'error' && a.last_error === credentialStoreError;
+  const accessOpen = $state<Record<string, boolean>>({});
+  const accessHint = $derived(
+    platform.os === 'linux'
+      ? 'Uuli asks before changes unless you’ve already approved the tool for this session or folder.'
+      : 'Read & write allows automatic changes in Developer Mode Auto.'
+  );
   let data = $state<{ redirectUrl?: string; accounts: Account[]; folders: Folder[] }>({
     accounts: [],
     folders: []
@@ -123,18 +139,30 @@
     await tick();
     heading?.focus();
   }
+  let revision = 0;
   async function load() {
+    const version = ++revision;
     try {
-      data = await get(api);
+      const latest = await get<typeof data>(api);
+      if (version !== revision) return;
+      data = latest;
       loaded = true;
       loadFailed = false;
       if (link && data.accounts.some((a) => a.id === active && a.status === 'connected')) link = '';
     } catch {
-      loadFailed = true;
+      if (version === revision) loadFailed = true;
+    } finally {
+      // A failed test can change connection status too.
+      if (version === revision) chatFolders.accessRevision++;
     }
   }
-  onMount(() => {
+  // A folder created, moved or renamed from the sidebar must immediately
+  // have its actual permissions here, including access inherited from a parent.
+  $effect(() => {
+    void chatFolders.list;
     void load();
+  });
+  onMount(() => {
     const refresh = () => {
       if (link) void load();
     };
@@ -188,20 +216,28 @@
       const status = cause instanceof Refused ? cause.status : 0;
       problem =
         status === 403
-          ? 'Open Uuli for Mac or daily Dev to manage connections.'
+          ? platform.os === 'linux'
+            ? 'Open the installed Uuli app to manage connections.'
+            : 'Open Uuli for Mac or daily Dev to manage connections.'
           : status === 409
             ? 'That name is taken. Change the account name or its slug in Advanced settings.'
-            : status === 502
-              ? 'The connection test failed. Check the server and sign-in details, then try again.'
-              : status === 400
-                ? 'Check the account details and required fields.'
-                : 'Couldn’t reach Uuli. Try again.';
+            : status === 503
+              ? action === 'sync'
+                ? `Couldn’t refresh tools. Check your ${platform.words.keychain}.`
+                : storageHint
+              : status === 502
+                ? 'The connection test failed. Check the server and sign-in details, then try again.'
+                : status === 400
+                  ? 'Check the account details and required fields.'
+                  : 'Couldn’t reach Uuli. Try again.';
     } finally {
       await load();
       busy = false;
     }
   }
+  const canBuild = $derived(platform.os !== 'linux' || (!!watch.view && !watch.view.chatSetup));
   async function build() {
+    if (!canBuild) return;
     busy = true;
     try {
       edit(await send<Draft>(api + '/assist', 'POST', { question }));
@@ -284,7 +320,9 @@
         ? 'Turned off'
         : a.status === 'needs_auth'
           ? 'Sign-in required'
-          : 'Unreachable'}
+          : needsStore(a)
+            ? 'Check ' + platform.words.keychain
+            : 'Unreachable'}
   </span>
 {/snippet}
 
@@ -397,7 +435,7 @@
       </p>
     {:else if data.accounts.length}
       <p class="text-small text-content-secondary">
-        Changes save immediately. Read &amp; write allows automatic changes in Developer Mode Auto.
+        Changes save immediately. {accessHint}
       </p>
     {/if}
     {#each data.folders.filter((f) => f.id === folder) as f}
@@ -518,8 +556,8 @@
                   </label>{/if}
               {:else}
                 <p class="@lg:col-span-2">
-                  Local commands run as you with Mac and network access. They can install software.
-                  Only use a publisher you trust. Keep secrets out of arguments.
+                  Local commands run as you with access to this {platform.words.computer} and the network.
+                  They can install software. Only use a publisher you trust. Keep secrets out of arguments.
                 </p>
                 <label class="grid gap-1 text-small font-medium">
                   Command<input class={field} bind:value={c.command} />
@@ -553,7 +591,7 @@
                 {:else if review?.kind === 'slack'}Open Basic Information in your Slack app and find
                   App Credentials.
                 {:else}Only enter credentials if your service requires a registered OAuth client.{/if}
-                Credentials are stored in Keychain.
+                Credentials are stored in {platform.words.keychain}.
               </p>
               {#if data.redirectUrl}
                 <div>Register this redirect URL</div>
@@ -583,7 +621,8 @@
           {#if !preset}{@render technical(review)}{/if}
           {#if oauth && (!preset || registered)}{@render credentials()}{/if}
           {#each keys(c) as k}<label class="grid gap-1 text-small font-medium">
-              {known && review.kind === 'github' ? 'Personal access token' : k} · Keychain<input
+              {known && review.kind === 'github' ? 'Personal access token' : k} · {platform.words
+                .keychain}<input
                 class={field}
                 type="password"
                 autocomplete="off"
@@ -675,25 +714,27 @@
             </div>
           {/if}<Button onclick={paste}>Review import</Button>
         {:else}
-          <h3 class="text-heading font-semibold">Set up with AI</h3>
-          <p class="text-small text-content-secondary">
-            Your primary AI may search the web for this description. Leave out account details and
-            keys.
-          </p>
-          <input
-            class={field}
-            aria-label="Describe what you want to connect"
-            placeholder="My second Linear workspace"
-            bind:value={question}
-          />
-          <Button
-            variant="secondary"
-            class="justify-self-start"
-            disabled={busy || !question.trim()}
-            onclick={build}
-          >
-            Build with AI
-          </Button>
+          {#if canBuild}
+            <h3 class="text-heading font-semibold">Set up with AI</h3>
+            <p class="text-small text-content-secondary">
+              Your primary AI may search the web for this description. Leave out account details and
+              keys.
+            </p>
+            <input
+              class={field}
+              aria-label="Describe what you want to connect"
+              placeholder="My second Linear workspace"
+              bind:value={question}
+            />
+            <Button
+              variant="secondary"
+              class="justify-self-start"
+              disabled={busy || !question.trim()}
+              onclick={build}
+            >
+              Build with AI
+            </Button>
+          {/if}
           <h3 class="text-heading font-semibold">Choose an app</h3>
           <div class="grid gap-3 @md:grid-cols-2 @2xl:grid-cols-3">
             {#each directory as d}
@@ -792,20 +833,28 @@
                       variant="secondary"
                       size="sm"
                       disabled={busy}
-                      onclick={() => reconnectAccount(a)}
+                      onclick={() =>
+                        needsStore(a) ? act('sync', { id: a.id }) : reconnectAccount(a)}
                     >
-                      {a.status === 'needs_auth' ? 'Sign in again' : 'Reconnect'}
+                      {needsStore(a)
+                        ? 'Try again'
+                        : a.status === 'needs_auth'
+                          ? 'Sign in again'
+                          : 'Reconnect'}
                     </Button>
                   {/if}
                 </div>
               </div>
               {#if !ok && !['needs_auth', 'disabled'].includes(a.status)}
                 <p class="mt-2 text-small text-status-caution-label">
-                  Check the server and reconnect to try again.
+                  {needsStore(a) ? storageHint : 'Check the server and reconnect to try again.'}
                 </p>
               {/if}
               <div class="mt-3 border-bs border-border-subtle pt-1">
-                <details open={active === a.id && ok}>
+                <details
+                  open={accessOpen[a.id] ?? (active === a.id && ok)}
+                  ontoggle={(e) => (accessOpen[a.id] = e.currentTarget.open)}
+                >
                   <summary>
                     <Icon name="folder" size={16} /> Folder access
                     <span class="detail">
@@ -820,8 +869,7 @@
                     <Icon name="chevron-right" size={15} />
                   </summary>
                   <p class="text-small text-content-secondary">
-                    New accounts start off. Read &amp; write permits automatic changes in Developer
-                    Mode Auto. Changes save immediately.
+                    New accounts start off. {accessHint} Changes save immediately.
                   </p>
                   {#if !data.folders.length}<p>
                       Create a chat folder to enable this account.
@@ -968,8 +1016,8 @@
       removing = undefined;
     }}
   >
-    This deletes this account’s credentials and local data from this Mac and removes access in every
-    folder. You can’t undo this.
+    This deletes this account’s credentials and local data from this {platform.words.computer} and removes
+    access in every folder. You can’t undo this.
   </Confirm>
 {/if}
 

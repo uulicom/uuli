@@ -1,13 +1,14 @@
 // Page titles are contents, so the browser scanner reads them only with the Searches and pages
 // switch on, in Chrome and in Safari. Site counts are read either way. The databases are built
 // here in a temp home, from public news sites and made-up headlines.
+import '../../platform/test/mac-fixtures.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
-import { browserScanner } from '../src/scanners/browser.ts';
+const { browserScanner } = await import('../src/scanners/browser.ts');
 import { ctxFor, tempHome } from './helpers.ts';
 
 const NOW = new Date('2026-11-18T12:00:00Z');

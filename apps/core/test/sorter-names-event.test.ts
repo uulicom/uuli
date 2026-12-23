@@ -5,12 +5,13 @@
 // linked to it by the calendar's own id, so a plan titled otherwise than its event shows no Add to
 // Calendar. With the Calendar switch off no title is shown. A fake AI app answers; every person,
 // event and line is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import { dayOf } from '@uuli/contract';
-import { calendarDb } from './calendar-db.ts';
+const { calendarDb } = await import('./calendar-db.ts');
 import { useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('sorter-names-event', { tmp: true, closeMemory: true });

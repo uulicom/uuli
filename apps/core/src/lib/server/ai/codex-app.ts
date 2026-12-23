@@ -222,7 +222,7 @@ interface Turn {
 
 // Only a completed plain exchange may keep its ephemeral thread. Never replay a failed turn.
 export function codexApp(turn: Turn): ChatDriver {
-  return async ({ start, emit, signal, executable, detach, onStop }) => {
+  return async ({ start, emit, signal, executable, detach, onStop, checkCodexSignIn }) => {
     let since = performance.now();
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
     const link = turn.native?.trusted ? turn.native.thread : undefined;
@@ -252,6 +252,9 @@ export function codexApp(turn: Turn): ChatDriver {
     const write = (frame: Frame) => {
       if (!signal.aborted && child.stdin.writable) child.stdin.write(JSON.stringify(frame) + '\n');
     };
+    const readConfig = () =>
+      write({ id: 1, method: 'config/read', params: { cwd: turn.cwd, includeLayers: false } });
+    let checkingSignIn = false;
     let thread = old?.thread ?? '',
       active = '',
       phase = 0;
@@ -744,6 +747,19 @@ export function codexApp(turn: Turn): ChatDriver {
           continue;
         }
         if (!method) {
+          if (checkingSignIn) {
+            if (id !== 'uuli-sign-in') return false;
+            checkingSignIn = false;
+            const data = obj(frame.result);
+            // Only an explicit missing login is conclusive. Non-OpenAI providers can run
+            // with no OpenAI account. Keep identity, plan and errors out of every event.
+            if (!frame.error && data.requiresOpenaiAuth === true && data.account === null) {
+              emit({ type: 'error', message: 'login required' });
+              return false;
+            }
+            readConfig();
+            continue;
+          }
           if (imageReply(frame)) continue;
           if (typeof id === 'number' && id >= 4 && id < nextId && id !== startId) {
             preparing.get(id)?.(frame.error ? null : frame.result);
@@ -777,11 +793,14 @@ export function codexApp(turn: Turn): ChatDriver {
           const data = obj(frame.result);
           if (phase === 0) {
             write({ method: 'initialized' });
-            write({
-              id: 1,
-              method: 'config/read',
-              params: { cwd: turn.cwd, includeLayers: false }
-            });
+            if (checkCodexSignIn) {
+              checkingSignIn = true;
+              write({
+                id: 'uuli-sign-in',
+                method: 'account/read',
+                params: { refreshToken: false }
+              });
+            } else readConfig();
           } else if (phase === 1) {
             const config = obj(data.config);
             const shell = obj(config.shell_environment_policy);
@@ -980,6 +999,15 @@ export function codexApp(turn: Turn): ChatDriver {
         }
         if (!active) continue;
         if (method === 'turn/completed' && obj(p.turn).id === active) {
+          if (obj(p.turn).status === 'failed') {
+            // Trust only the terminal status for this turn, never a transient retry or a
+            // connector's own auth failure. Do not forward any provider-supplied strings.
+            const info = obj(obj(p.turn).error).codexErrorInfo;
+            if (info === 'unauthorized') emit({ type: 'turn.failed', message: 'login required' });
+            if (info === 'usageLimitExceeded')
+              emit({ type: 'turn.failed', message: 'usage limit' });
+            return false;
+          }
           if (obj(p.turn).status !== 'completed' || pending.size) return false;
           answerId = '';
           if (answers.length) {

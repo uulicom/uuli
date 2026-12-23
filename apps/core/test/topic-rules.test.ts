@@ -3,6 +3,7 @@
 // is a topic their AI applies to what it writes for someone
 // (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md). Every scanner here is a test
 // one and every site is made up.
+import '../../../packages/platform/test/mac-fixtures.ts';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

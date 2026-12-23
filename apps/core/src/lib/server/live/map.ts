@@ -8,11 +8,11 @@ import type { AccessChoice, SensitiveCategory } from '@uuli/contract';
 import { memory, type Memory } from '@uuli/memory';
 import { heldName } from '#lib/held.ts';
 import type { Part } from '../gate/types.ts';
+import { here } from '../words.ts';
 import type { TurnTools } from './turn.ts';
 
 /** The heading the map goes under. */
-export const MAP_HEADING =
-  'What Uuli keeps on this Mac (counts and dates only: look inside with the tools)';
+export const MAP_HEADING = `What Uuli keeps on this ${here.computer} (counts and dates only: look inside with the tools)`;
 
 /** A kind of passage as the map names it, by its source and kind. */
 const KIND_NAMES: Record<string, string> = {

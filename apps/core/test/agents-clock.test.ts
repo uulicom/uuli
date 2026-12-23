@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import type { ReadContext, UuliEvent } from '@uuli/contract';
 import type { WatchState } from '../src/lib/server/watch/state.ts';
 import { useThrowawayHome } from './home.ts';
@@ -29,12 +29,15 @@ writeFileSync(log, '{}\n');
 const written = (NOW.getTime() + 0.3) / 1000;
 utimesSync(log, written, written);
 
-async function read(since?: string): Promise<UuliEvent[]> {
+async function read(
+  since?: string,
+  switches: ReadContext['switches'] = { agents: true }
+): Promise<UuliEvent[]> {
   const ctx: ReadContext = {
     home,
     folders: [],
     now: NOW,
-    switches: { agents: true },
+    switches,
     cursor: () => {},
     log: () => {},
     missed: () => {}
@@ -50,6 +53,7 @@ test('a log written within the millisecond of the read is read as a session', as
     mtime > NOW.getTime() && mtime < NOW.getTime() + 1,
     `the log is written inside the read's millisecond, after its clock (mtime ${mtime})`
   );
+  if (process.platform === 'linux') assert.deepEqual(await read(undefined, {}), []);
   const first = await read();
   assert.equal(first.length, 1, 'the session is read');
   assert.deepEqual(first[0].body, { project: 'orchard' });
@@ -64,6 +68,7 @@ test('a log written within the millisecond of the read is read as a session', as
 
 test('two reads over a log from the same millisecond log one event and leave one moment', async () => {
   const mem = await memory();
+  await mem.setSetting('access', { sources: { agents: true }, folders: [] });
   // The day's moments are written only while the watcher is collecting.
   await mem.setSetting('watch', {
     on: true,

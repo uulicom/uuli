@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { send } from '../api.ts';
   import { compatibleCheckout } from './checkout.ts';
   import { faster } from './models.ts';
@@ -33,7 +34,11 @@
     )
   );
   let autoSave = $state(untrack(() => faster(offer.mode)));
-  let commands = $state(untrack(() => offer.mode === 'approve' || offer.mode === 'auto'));
+  let commands = $state(
+    untrack(
+      () => platform.can('live-commands') && (offer.mode === 'approve' || offer.mode === 'auto')
+    )
+  );
   let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
   let details = $state(false);
   let branches = $state<{ ref: string; sha: string }[]>([]);
@@ -166,29 +171,35 @@
         deletions still need approval.
       </p>
     {/if}
-    <label class="flex items-center gap-2">
-      <input
-        type="checkbox"
-        class="accent-(--color-accent) size-4 shrink-0"
-        bind:checked={commands}
-        disabled={busy}
-      />
-      Allow checks and commands that can edit files
-    </label>
-    {#if offer.purpose && !commands}
-      <p class="text-caption text-content-muted ms-6">
-        Required for {offer.purpose === 'checkout-pr' ? 'PR checkout' : 'development servers'}.
-      </p>
-    {/if}
-    {#if commands && offer.downloads && (offer.mode === 'approve' || offer.mode === 'auto')}
+    {#if platform.can('live-commands')}
       <label class="flex items-center gap-2">
         <input
           type="checkbox"
           class="accent-(--color-accent) size-4 shrink-0"
-          bind:checked={downloads}
+          bind:checked={commands}
           disabled={busy}
-        />Allow package and Git downloads for this session
+        />
+        Allow checks and commands that can edit files
       </label>
+      {#if offer.purpose && !commands}
+        <p class="text-caption text-content-muted ms-6">
+          Required for {offer.purpose === 'checkout-pr' ? 'PR checkout' : 'development servers'}.
+        </p>
+      {/if}
+      {#if commands && offer.downloads && (offer.mode === 'approve' || offer.mode === 'auto')}
+        <label class="flex items-center gap-2">
+          <input
+            type="checkbox"
+            class="accent-(--color-accent) size-4 shrink-0"
+            bind:checked={downloads}
+            disabled={busy}
+          />Allow package and Git downloads for this session
+        </label>
+      {/if}
+    {:else}
+      <p class="text-caption text-content-muted">
+        Checks and shell commands are unavailable on {platform.words.system}.
+      </p>
     {/if}
   </div>
   <div class="action-footer">

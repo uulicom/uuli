@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import {
@@ -152,7 +153,7 @@
               : ''}
         </p>
       {:else}
-        <p>All worktree files will stay on this Mac.</p>
+        <p>All worktree files will stay on this {platform.words.computer}.</p>
       {/if}
     </div>
     {#if review.completed && cleanup.error}<p>

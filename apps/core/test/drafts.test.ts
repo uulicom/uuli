@@ -2,7 +2,15 @@
 // to iCloud, Make's drafts go through the journal, and Show in Finder opens only a drafts folder.
 // A made-up home and memory, and a stand-in AI app.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import { mock, test } from 'node:test';
 import type { AccessChoice } from '@uuli/contract';
@@ -174,6 +182,33 @@ test("Make's In progress lists each chat that holds a piece, newest card and ver
   } finally {
     await db.query(`delete from chats where id in ('make-c1', 'make-c2')`);
   }
+});
+
+test('an incomplete AI draft is refused without creating a file or an undo entry', async () => {
+  await (
+    await memory()
+  ).setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  } satisfies AccessChoice);
+  const before = readJournal();
+  const dir = (await draftsDir()).dir;
+  const files = () => (existsSync(dir) ? readdirSync(dir) : []);
+  const previous = files();
+  for (const value of [
+    { title: 'Lunch' },
+    { title: 'Lunch', body: '# Lunch\n' },
+    { title: 1, body: 'Hello' }
+  ]) {
+    useCliRunner(fakeCli(() => ({ value })).runner);
+    assert.deepEqual(await writeDraft('outline', 'a lunch meeting'), {
+      error: 'Your AI returned an incomplete draft. Try again.'
+    });
+  }
+  assert.deepEqual(files(), previous);
+  assert.deepEqual(readJournal(), before);
 });
 
 test('a draft Make writes is journaled too', async () => {

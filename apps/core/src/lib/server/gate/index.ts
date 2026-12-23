@@ -234,7 +234,7 @@ export const ownAi = (exit: Exit): boolean => OWN_AI.has(exit) || exit.startsWit
  * a piece it writes, what was held is left out with one line saying so, never a placeholder.
  */
 export const HELD_LINE =
-  'The omitted context was withheld from this request. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their Mac. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
+  'The omitted context was withheld from this request. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their computer. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
 
 /** Omitted context is reported to the AI by count. */
 export function heldLine(held: Withheld[], _exit?: Exit): string {
@@ -246,9 +246,12 @@ export function heldLine(held: Withheld[], _exit?: Exit): string {
 class Sealed<E extends Exit> {
   readonly #gate: Gate<E>;
   readonly text: string;
-  constructor(gate: Gate<E>, text: string) {
+  /** A counts-only overview is plain text, even when the caller provided a structured value. */
+  readonly countsOnly?: true;
+  constructor(gate: Gate<E>, text: string, countsOnly?: true) {
     this.#gate = gate;
     this.text = text;
+    if (countsOnly) this.countsOnly = true;
   }
   /** The gate that sealed it: its exit is the ledger row's purpose, its count the row's. */
   get gate(): Gate<E> {
@@ -757,7 +760,7 @@ export async function openGate<E extends Exit>(
         (exit.startsWith('mcp:') || exit.startsWith('live:')) &&
         (!fullText || !(await fullTextAllowed(await mem.getSetting<AccessChoice>('access'))))
       )
-        return new Sealed(gate, await overview());
+        return new Sealed(gate, await overview(), true);
       const v = await sealed(value, 'top');
       const said = v === GONE ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2);
       await namer.saved();

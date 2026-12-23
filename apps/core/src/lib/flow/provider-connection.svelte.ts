@@ -18,14 +18,16 @@ export class ProviderConnection {
     add = api.connect
   ): Promise<ProviderProgress> {
     const profile = { cli, profileDir };
-    return this.follow(add({ ...profile, interactive: platform.os === 'darwin' }), () =>
+    return this.follow(add({ ...profile, interactive: platform.providerSignIn }), () =>
       add(profile)
     );
   }
 
-  reconnect(id: string, chat?: string) {
+  async reconnect(id: string, chat?: string) {
     // Reconnection verifies the account on the server without registering any MCP tools.
-    return this.follow(api.reconnect(id, chat));
+    const result = await this.follow(api.reconnect(id, chat));
+    if (result.ok) window.dispatchEvent(new Event('uuli-chat-models'));
+    return result;
   }
 
   private async follow(start: Promise<ProviderProgress>, verify?: () => Promise<ProviderProgress>) {

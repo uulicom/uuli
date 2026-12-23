@@ -1,5 +1,6 @@
 // Third-party links and long numeric runs still use stand-ins.
 import assert from 'node:assert/strict';
+import { machine } from '@uuli/platform';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 
@@ -130,7 +131,7 @@ test('on the MCP server a mask says what was there, never its words, and has no 
   const text = 'call +44 7700 900123 or see https://pay.example/x, the deposit is 350 000';
   assert.equal(
     scrubWords(text),
-    'call [number kept on this Mac] or see [link kept on this Mac] the deposit is 350 000'
+    `call [number kept on this ${machine}] or see [link kept on this ${machine}] the deposit is 350 000`
   );
   assert.equal(scrubWords(text, KEPT_ON_MAC), scrubWords(text));
   const gate = await openGate('mcp:my_list');

@@ -7,7 +7,7 @@ const SYSTEMS: Os[] = ['darwin', 'win32', 'linux'];
 
 // What works off the Mac today. A feature that gains a system moves into its list in the same
 // change that flips its row in capabilities.ts.
-const ON_LINUX: FeatureId[] = [
+const SHARED: FeatureId[] = [
   'tools',
   'git',
   'agents',
@@ -20,36 +20,44 @@ const ON_LINUX: FeatureId[] = [
   'document-rtf',
   'document-opendocument',
   'document-sheet',
+  'apps',
+  'system',
+  'screenshots',
+  'agent-icon',
+  'watch-pages',
+  'watch-files',
+  'watch-front-app',
+  'watch-window-titles',
+  'organize-trash',
+  'organize-in-use',
   'open-item',
+  'secrets',
+  'show-in-folder',
+  'add-to-calendar',
+  'account-name',
   // Kyutai's Pocket TTS program is built for all three.
   'uuli-voice'
+];
+const ON_LINUX: FeatureId[] = [
+  ...SHARED,
+  'choose-folder',
+  'defender',
+  'git-worktrees',
+  'image-convert',
+  'word-documents'
 ];
 // Windows also has the readers that use its own stores (the registry, PowerShell) and the
 // actions built on its own APIs.
 const ON_WINDOWS: FeatureId[] = [
-  ...ON_LINUX,
-  'apps',
-  'system',
-  'screenshots',
-  'secrets',
-  'show-in-folder',
-  'add-to-calendar',
+  ...SHARED,
   'system-voice',
-  'watch-front-app',
-  'watch-window-titles',
-  'watch-pages',
-  'watch-files',
-  'organize-trash',
-  'organize-in-use',
   'file-details',
   'voice-study-documents',
   'panel-capture',
   'panel-paste',
   // The messages switch reads chat app alerts alone on Windows.
   'messages',
-  'alerts',
-  'account-name',
-  'agent-icon'
+  'alerts'
 ];
 
 test('every scanner kind is a feature, and ids are short kebab-case words', () => {

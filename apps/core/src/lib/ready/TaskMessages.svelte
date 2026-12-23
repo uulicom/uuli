@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { get, send } from '#lib/api.ts';
@@ -18,6 +19,18 @@
     $props();
   type Thread = Awaited<ReturnType<typeof taskMessages>>;
   let data = $state<Thread>();
+  const canSend = $derived(platform.can('send-message'));
+  async function copyDraft(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Draft copied. Paste it into your messaging app.');
+    } catch {
+      toast(
+        'Select the draft text and copy it with ' +
+          (platform.os === 'darwin' ? 'Command+C.' : 'Ctrl+C.')
+      );
+    }
+  }
   let people = $state<Awaited<ReturnType<typeof contacts>>>([]);
   let composing = $state(false);
   let recipient = $state<HTMLInputElement>();
@@ -63,7 +76,8 @@
   $effect(() => {
     const term = draft.to.trim();
     people = [];
-    if (term.length < 2 || !data?.reading || term.includes('@') || !/\p{L}/u.test(term)) return;
+    if (!canSend || term.length < 2 || !data?.reading || term.includes('@') || !/\p{L}/u.test(term))
+      return;
     let active = true;
     const timer = setTimeout(async () => {
       try {
@@ -115,7 +129,9 @@
       });
       to.clear();
       words.clear();
-      toast('Draft saved. Check the recipient and message before sending.');
+      toast(
+        canSend ? 'Draft saved. Check the recipient and message before sending.' : 'Draft saved.'
+      );
     } catch {
       toast('Couldn’t save the draft. Check the recipient.');
     }
@@ -188,13 +204,19 @@
       </div>
     {/if}
   {/if}
-  {#if !data.reading}<p class="text-caption text-content-secondary">
+  {#if !canSend}
+    <p class="text-caption text-content-secondary">
+      Save a draft and copy it into your messaging app. Uuli can’t send messages or read replies on {platform
+        .words.system}.
+    </p>
+  {:else if !data.reading}<p class="text-caption text-content-secondary">
       Replies appear here when Uuli can read Messages. You can change access in Settings.
     </p>{/if}
   {#each data.messages as m (m.id)}
     <div class="rounded-12 bg-surface-inset p-3 grid gap-2">
       <strong>
-        {m.status === 'ready' && !archived ? 'Message draft' : 'To ' + m.to_handle} · Messages
+        {m.status === 'ready' && !archived ? 'Message draft' : 'To ' + m.to_handle}{#if canSend}
+          · Messages{/if}
       </strong>
       {#if m.status !== 'ready' || archived}<p class="copyable whitespace-pre-wrap">
           {m.text}
@@ -247,6 +269,20 @@
               }}
             >
               Discard edits
+            </Button>
+          </div>
+        {:else if !canSend}
+          <div class="flex flex-wrap gap-2">
+            <Button size="sm" disabled={busy} onclick={() => void copyDraft(m.text)}>
+              Copy draft
+            </Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={busy}
+              onclick={() => run(() => dismiss(m.id))}
+            >
+              Discard
             </Button>
           </div>
         {:else}
@@ -311,8 +347,12 @@
       {:else if m.status === 'failed'}
         <p role="status">
           {m.result === 'not-running'
-            ? 'Not sent. Open Messages and try again.'
-            : 'Send unconfirmed. Check Messages before trying again.'}
+            ? canSend
+              ? 'Not sent. Open Messages and try again.'
+              : 'Not sent. Copy the draft to your messaging app.'
+            : canSend
+              ? 'Send unconfirmed. Check Messages before trying again.'
+              : 'Check your messaging app to see whether this was sent.'}
         </p>
         {#if !archived && !reviewing}<Button
             size="sm"

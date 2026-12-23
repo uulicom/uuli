@@ -31,50 +31,55 @@ async function screenshotDates(folder: string): Promise<Date[]> {
 
 // The items repeat the Mac reader's shapes (`../screenshots.ts`) rather than share a builder
 // with it, so the Mac reader stays exactly as it was.
-export const windowsScreenshotsScanner: Scanner = {
-  kind: 'screenshots',
-  label: 'Screenshots',
-  reads: 'How many screenshots you take, per month. Never the images.',
-  async run(ctx: ScanContext): Promise<RawItem[]> {
-    const folder = await userFolder('screenshots', { home: ctx.home });
-    const dates = await screenshotDates(folder);
-    // From the start of the day 30 days ago, as the Mac's `$time.today(-30)`.
-    const since = new Date(ctx.now);
-    since.setHours(0, 0, 0, 0);
-    const recentFrom = since.getTime() - 30 * DAY_MS;
-    const total = dates.length;
-    const recent = dates.filter((d) => d.getTime() >= recentFrom).length;
-    const items: RawItem[] = [
-      {
-        source: 'screenshots',
-        kind: 'screenshots',
-        key: 'screenshots',
-        label: 'Screenshots',
-        text: `${fmt(total)} screenshots on this PC, ${fmt(recent)} in the last 30 days.`,
-        weight: total,
-        facts: { total, last30d: recent }
+// Linux uses the same counts in the Screenshots folder inside XDG Pictures.
+function folderScreenshotsScanner(machine: 'PC' | 'computer'): Scanner {
+  return {
+    kind: 'screenshots',
+    label: 'Screenshots',
+    reads: 'How many screenshots you take, per month. Never the images.',
+    async run(ctx: ScanContext): Promise<RawItem[]> {
+      const folder = await userFolder('screenshots', { home: ctx.home });
+      const dates = await screenshotDates(folder);
+      // From the start of the day 30 days ago, as the Mac's `$time.today(-30)`.
+      const since = new Date(ctx.now);
+      since.setHours(0, 0, 0, 0);
+      const recentFrom = since.getTime() - 30 * DAY_MS;
+      const total = dates.length;
+      const recent = dates.filter((d) => d.getTime() >= recentFrom).length;
+      const items: RawItem[] = [
+        {
+          source: 'screenshots',
+          kind: 'screenshots',
+          key: 'screenshots',
+          label: 'Screenshots',
+          text: `${fmt(total)} screenshots on this ${machine}, ${fmt(recent)} in the last 30 days.`,
+          weight: total,
+          facts: { total, last30d: recent }
+        }
+      ];
+      // The user's own months, as the Mac reader counts them.
+      const perMonth = new Map<string, number>();
+      for (const d of dates) {
+        const month = monthOf(d);
+        perMonth.set(month, (perMonth.get(month) ?? 0) + 1);
       }
-    ];
-    // The user's own months, as the Mac reader counts them.
-    const perMonth = new Map<string, number>();
-    for (const d of dates) {
-      const month = monthOf(d);
-      perMonth.set(month, (perMonth.get(month) ?? 0) + 1);
-    }
-    for (const [month] of monthRanges(ctx.now)) {
-      const n = perMonth.get(month) ?? 0;
-      if (n <= 0) continue;
-      items.push({
-        source: 'screenshots',
-        kind: 'screenshot-month',
-        key: month,
-        label: month,
-        text: `${fmt(n)} screenshots taken in ${month}.`,
-        weight: n,
-        facts: { count: n }
-      });
-    }
-    return items;
-  },
-  summarize: screenshotsScanner.summarize
-};
+      for (const [month] of monthRanges(ctx.now)) {
+        const n = perMonth.get(month) ?? 0;
+        if (n <= 0) continue;
+        items.push({
+          source: 'screenshots',
+          kind: 'screenshot-month',
+          key: month,
+          label: month,
+          text: `${fmt(n)} screenshots taken in ${month}.`,
+          weight: n,
+          facts: { count: n }
+        });
+      }
+      return items;
+    },
+    summarize: screenshotsScanner.summarize
+  };
+}
+export const windowsScreenshotsScanner = folderScreenshotsScanner('PC');
+export const linuxScreenshotsScanner = folderScreenshotsScanner('computer');

@@ -6,6 +6,8 @@ import {
   folderItemCount,
   groupRuns,
   inputFirst,
+  isListedSummary,
+  missingRunChat,
   layers,
   runBadge,
   runLink,
@@ -21,6 +23,27 @@ async function read(query: string) {
   ).json();
 }
 const snapshot = async () => (await read('sidebar')).runs as SidebarRun[];
+
+test('a new run can finish before its parent and worker enter the chat list', () => {
+  const steps = [{ name: 'Memo', agent: 'Mira', children: ['worker'], attempts: [] }];
+  const runs = [{ parent: 'orchard', stages: steps }];
+  const parent = { id: 'orchard' };
+  assert.equal(missingRunChat([], []), false);
+  assert.equal(missingRunChat([{ parent: 'orchard', stages: [] }], []), true);
+  assert.equal(missingRunChat(runs, [parent]), true);
+  assert.equal(missingRunChat(runs, [parent, { id: 'worker' }]), false);
+});
+
+test('a team summary counts once when the full set of runs is visible', () => {
+  const a = { id: 'apricots' },
+    b = { id: 'plums' };
+  assert.equal(isListedSummary([a]), false);
+  assert.equal(isListedSummary([a], []), false);
+  assert.equal(isListedSummary([a], [b]), false);
+  assert.equal(isListedSummary([a], [a, b]), false);
+  assert.equal(isListedSummary([a, b], [a]), true);
+  assert.equal(isListedSummary([a, b], [a, b]), true);
+});
 
 test('five stacks represent fifteen workers, including read, paused, stopped and queued stages', async () => {
   const { db } = await memory();

@@ -151,7 +151,7 @@ function readOf(a: NonNullable<Keeper['about']>): NonNullable<ListEntry['read']>
 
 /** Said in place of a message that looked written to steer an AI. */
 export const WORDS_HELD =
-  'Their message looked written to steer an AI, so Uuli kept it on the Mac. Ask the user what it needs.';
+  'Their message looked written to steer an AI, so Uuli kept it on the computer. Ask the user what it needs.';
 
 /** The answer's sections that list items. */
 type Sections = Pick<MyList, 'waiting_on_you' | 'you_are_on_it' | 'dates_ahead' | 'older_asks'>;

@@ -1,4 +1,4 @@
-//! Uuli for the Mac. A Tauri shell that runs the core server (Node, as a
+//! Uuli desktop. A Tauri shell that runs the core server (Node, as a
 //! sidecar) and shows it in a window. What it does, step by step, is in
 //! `apps/desktop/CLAUDE.md`.
 
@@ -12,11 +12,15 @@ mod artifact;
 mod awake;
 mod env;
 mod menu;
+#[cfg(target_os = "linux")]
+mod microphone;
 mod overlay;
 #[cfg(target_os = "macos")]
 mod page_zoom;
 #[cfg(target_os = "macos")]
 mod pill;
+#[cfg(target_os = "linux")]
+mod renderer;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod runtime;
 mod server;
@@ -31,6 +35,7 @@ mod window_controls;
 #[cfg(target_os = "macos")]
 mod window_frame;
 
+#[cfg(not(target_os = "linux"))]
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;
 use std::thread;
@@ -102,6 +107,8 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    renderer::prepare();
     #[cfg(all(target_os = "macos", debug_assertions))]
     if std::env::args_os()
         .nth(1)
@@ -113,10 +120,10 @@ fn main() {
         return;
     }
     let builder = tauri::Builder::<Wry>::default();
-    // A second Uuli on Windows brings the running one's window forward and quits, before it
+    // A second Uuli on Windows or Linux brings the running one's window forward and quits, before it
     // starts anything of its own (apps/desktop/CLAUDE.md, step 1). macOS keeps one copy of an
     // app opened from the Finder itself. First, so no other plugin sets up in the copy that quits.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = if env::one_instance(env::port()) {
         builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show(app)
@@ -124,9 +131,13 @@ fn main() {
     } else {
         builder
     };
-    let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    // The shortcut plugin uses X11. A Wayland session may have no X server.
+    let builder = if overlay::supports_shortcut() {
+        builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    } else {
+        builder
+    };
     // The silent notice for a promise due soon, posted from Rust by the menu thread
     // (src/menu.rs). No capability grants the page the plugin's commands.
     #[cfg(target_os = "macos")]
@@ -154,9 +165,15 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             server::observe_panics();
+            #[cfg(target_os = "linux")]
+            if tray(&handle).is_err() {
+                say("desktop tray unavailable");
+            }
+            #[cfg(not(target_os = "linux"))]
             tray(&handle)?;
             // Registered here, not by the plugin's builder: there a shortcut another program
             // holds fails the plugin, and with it the whole app.
+            if overlay::supports_shortcut() {
             if let Err(e) = handle.global_shortcut().on_shortcut(overlay::SHORTCUT, |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
                     ask(app);
@@ -165,6 +182,7 @@ fn main() {
                 say(&format!(
                     "the panel shortcut could not be registered ({e}); the menu bar item still works"
                 ));
+            }
             }
             thread::spawn(move || start(&handle));
             Ok(())
@@ -182,8 +200,8 @@ fn main() {
                 }
                 if window.label() == MAIN {
                     api.prevent_close();
-                    if desktop_dev(window.app_handle()) {
-                        // The pill and its hidden stage would otherwise keep Dev running.
+                    // GNOME may not offer a tray to reopen a hidden app.
+                    if desktop_dev(window.app_handle()) || cfg!(target_os = "linux") {
                         window.app_handle().exit(0);
                     } else {
                         let _ = window.hide();
@@ -191,6 +209,18 @@ fn main() {
                 }
             }
         });
+    #[cfg(target_os = "linux")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        renderer::window_ready,
+        microphone::voice_inputs,
+        awake::awake_status,
+        awake::awake_start,
+        awake::awake_extend,
+        awake::awake_update,
+        awake::awake_stop,
+        startup::launch_update,
+        startup::startup_export
+    ]);
     // "Put it in" on Windows: the shell pastes, because only the program in front may bring
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
@@ -345,7 +375,14 @@ fn start(app: &AppHandle) {
         );
     }
     startup::step(Step::Files);
-    let Some(node) = node_binary() else {
+    #[cfg(not(target_os = "linux"))]
+    let node = node_binary();
+    // Keep our Node private to Uuli even when another Node is installed in /usr/bin.
+    #[cfg(target_os = "linux")]
+    let node = resources(app)
+        .map(|dir| dir.join("node"))
+        .filter(|path| path.is_file());
+    let Some(node) = node else {
         return startup_error(
             app,
             Issue::MissingFiles,
@@ -415,6 +452,8 @@ fn start(app: &AppHandle) {
     };
     startup::step(Step::Environment);
     let server = Server {
+        #[cfg(target_os = "linux")]
+        version: app.package_info().version.to_string(),
         dev,
         node,
         code,
@@ -476,6 +515,7 @@ fn start(app: &AppHandle) {
 /// beside `uuli.exe` on Windows. A debug build without the bundle falls back
 /// to the copy the stage script leaves in `binaries/`, named for the target
 /// the way Tauri names a sidecar.
+#[cfg(not(target_os = "linux"))]
 fn node_binary() -> Option<PathBuf> {
     let beside = std::env::current_exe()
         .ok()?
@@ -527,6 +567,14 @@ fn show_loading(app: &AppHandle) {
         .inner_size(420.0, 300.0)
         .resizable(false)
         .center();
+    #[cfg(target_os = "linux")]
+    let builder = builder.visible(false).on_page_load(|window, load| {
+        if matches!(load.event(), tauri::webview::PageLoadEvent::Finished)
+            && renderer::show_first_screen(&window).is_err()
+        {
+            let _ = window.show();
+        }
+    });
     #[cfg(not(target_os = "macos"))]
     let builder = builder.background_color(BACKGROUND);
     #[cfg(target_os = "macos")]
@@ -553,13 +601,37 @@ fn open_main(app: &AppHandle, url: &Url) {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
         // Let the chat receive dropped files through WebKit, just like the file picker.
         .disable_drag_drop_handler()
-        .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
+        .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" });
+    #[cfg(target_os = "linux")]
+    let builder = {
+        let (width, height) = renderer::initial_size(app);
+        builder
+            .inner_size(width, height)
+            .min_inner_size(width.min(860.0), height.min(620.0))
+            .maximized(width < 860.0 || height < 620.0)
+            .center()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 620.0)
         .center();
     #[cfg(not(target_os = "macos"))]
     let builder = builder.background_color(BACKGROUND);
     let builder = keep_on_core(builder, url);
+    #[cfg(target_os = "linux")]
+    let (builder, frame) = {
+        app.manage(microphone::Gate::new(url));
+        let (frame, rx) = renderer::FirstFrame::new();
+        app.manage(frame);
+        let splash = app.get_webview_window(LOADING).is_some();
+        (
+            builder
+                .on_permission_request(microphone::permission)
+                .visible(!splash),
+            splash.then_some(rx),
+        )
+    };
     #[cfg(target_os = "macos")]
     let builder = builder
         .visible(false)
@@ -572,14 +644,24 @@ fn open_main(app: &AppHandle, url: &Url) {
             if desktop_dev(app) {
                 let _ = window.set_badge_label(Some("DEV".into()));
             }
+            #[cfg(target_os = "linux")]
+            renderer::watch(&window, url);
             install_window_controls(&window);
             #[cfg(target_os = "macos")]
             window_frame::show(&window, false);
-            startup::opened();
-            if let Some(loading) = app.get_webview_window(LOADING) {
-                let _ = loading.close();
+            // The core can answer before the UI draws. Keep the progress
+            // window up until setup or Home is ready, including on slow VMs.
+            #[cfg(target_os = "linux")]
+            if let Some(frame) = frame {
+                thread::spawn(move || {
+                    let _ = frame.recv_timeout(std::time::Duration::from_secs(12));
+                    if renderer::show_first_screen(&window).is_err() {
+                        startup::stop(Issue::Window);
+                    }
+                });
+                return;
             }
-            say(&format!("opened the window on {url}"));
+            window_opened(app);
         }
         Err(e) => startup_error(
             app,
@@ -587,6 +669,14 @@ fn open_main(app: &AppHandle, url: &Url) {
             &format!("Uuli could not open its window: {e}"),
         ),
     }
+}
+
+fn window_opened(app: &AppHandle) {
+    startup::opened();
+    if let Some(loading) = app.get_webview_window(LOADING) {
+        let _ = loading.close();
+    }
+    say("opened the window");
 }
 
 #[cfg(target_os = "macos")]
@@ -732,11 +822,14 @@ fn say(line: &str) {
     // A shell message can carry paths, URLs or a system error. Persist only fixed categories.
     let category = match line {
         "quitting"
+        | "opened the window"
+        | "window renderer stopped"
+        | "print dialog unavailable"
+        | "window recovery unavailable"
         | "the core restarted, reloading the window"
         | "the pill is ready"
         | "could not save the pill setting" => line,
         _ if line.starts_with("starting the core on ") => "starting the core",
-        _ if line.starts_with("opened the window on ") => "opened the window",
         _ if line.starts_with("the pill could not open:") => "pill failed",
         _ if line.starts_with("the panel shortcut could not") => "panel shortcut unavailable",
         _ if line.starts_with("registered the ") => "shortcut registered",

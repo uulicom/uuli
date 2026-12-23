@@ -2,13 +2,14 @@
 // record how long each visit stayed, the minutes on it when that is more (2026-12-08). Safari keeps
 // no such time, so its pages weigh the minutes they were visited in. The databases
 // are built here in temp homes, from public news sites and made-up headlines.
+import '../../platform/test/mac-fixtures.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
-import { PAGE_CAP, browserScanner } from '../src/scanners/browser.ts';
+const { PAGE_CAP, browserScanner } = await import('../src/scanners/browser.ts');
 import { ctxFor, tempHome } from './helpers.ts';
 
 const NOW = new Date('2026-11-18T12:00:00Z');

@@ -111,7 +111,6 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   const problems: string[] = [];
   if (!existsSync(server)) return [`no server folder at ${server}`];
   const root = realpathSync(server);
-  const { files, links } = walk(root);
   const clips: Record<string, string> = JSON.parse(
     readFileSync(join(root, 'setup-clips/clips.json'), 'utf8')
   );
@@ -138,6 +137,38 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   ])
     if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
 
+  problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
+  const stamp = join(root, MODELS, 'RELEASE.json');
+  if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
+  else {
+    let r: { tag?: string; files?: string[] } = {};
+    try {
+      r = JSON.parse(readFileSync(stamp, 'utf8'));
+    } catch {
+      problems.push(`${MODELS}/RELEASE.json is not JSON`);
+    }
+    const got = [...(r.files ?? [])].sort();
+    const want = m.assets.map((a) => a.name).sort();
+    if (r.tag !== m.tag) problems.push(`the models are from ${r.tag}, not ${m.tag}`);
+    for (const f of got) if (m.never.includes(f)) problems.push(`the models include ${f}`);
+    if (got.join(',') !== want.join(','))
+      problems.push(`the models were unpacked from ${got.join(', ')}, not ${want.join(', ')}`);
+  }
+
+  for (const piece of NEEDED)
+    if (!existsSync(join(root, piece))) problems.push(`missing: ${piece}`);
+  return problems;
+}
+
+/** Common data and licence checks. Only the signed release carries setup audio. */
+export async function checkPayload(
+  root: string,
+  m: ShippingManifest,
+  target: string,
+  allowed = new Set<string>()
+): Promise<string[]> {
+  const problems: string[] = [];
+  const { files, links } = walk(root);
   for (const link of links) {
     const rel = relative(root, link).split(sep).join('/');
     let target: string;
@@ -193,7 +224,7 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
       rel.startsWith(`${MODELS}/pocket-tts/`) &&
       parts.length > 5 &&
       /^(darwin|linux|win32)-/.test(parts[4]) &&
-      parts[4] !== SHIP_TARGET
+      parts[4] !== target
     )
       problems.push(`a Pocket TTS program for another system: ${rel}`);
   }
@@ -210,25 +241,6 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   for (const path of ['node_modules/@uuli/models/dev-assets', MODELS + '/uuli/decima']) {
     if (existsSync(join(root, path))) problems.push('Unexpected local model data: ' + path);
   }
-  const stamp = join(root, MODELS, 'RELEASE.json');
-  if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
-  else {
-    let r: { tag?: string; files?: string[] } = {};
-    try {
-      r = JSON.parse(readFileSync(stamp, 'utf8'));
-    } catch {
-      problems.push(`${MODELS}/RELEASE.json is not JSON`);
-    }
-    const got = [...(r.files ?? [])].sort();
-    const want = m.assets.map((a) => a.name).sort();
-    if (r.tag !== m.tag) problems.push(`the models are from ${r.tag}, not ${m.tag}`);
-    for (const f of got) if (m.never.includes(f)) problems.push(`the models include ${f}`);
-    if (got.join(',') !== want.join(','))
-      problems.push(`the models were unpacked from ${got.join(', ')}, not ${want.join(', ')}`);
-  }
-
-  for (const piece of NEEDED)
-    if (!existsSync(join(root, piece))) problems.push(`missing: ${piece}`);
   return problems;
 }
 

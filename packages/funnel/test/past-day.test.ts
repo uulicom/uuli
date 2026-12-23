@@ -1,25 +1,22 @@
 // A scan at a past day reads nothing dated after it: a browser visit or bookmark, a commit, a
 // file and a message from 10 days back are read at a scan 5 days back, and the same from 1 day
 // back are not. Everything lives in a temp home; every name and address is made up.
+import '../../platform/test/mac-fixtures.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { RawItem } from '@uuli/contract';
-import { browserScanner } from '../src/scanners/browser.ts';
-import { filesScanner } from '../src/scanners/files.ts';
-import { findGit, gitScanner } from '../src/scanners/git.ts';
-import { messagesScanner } from '../src/scanners/messages.ts';
-import {
-  NOTIFICATIONS_DB,
-  WHATSAPP_DB,
-  readAlerts,
-  readIMessage,
-  readWhatsApp,
-  type Msg
-} from '../src/messages/read.ts';
-import { runScan } from '../src/index.ts';
+const { browserScanner } = await import('../src/scanners/browser.ts');
+const { filesScanner } = await import('../src/scanners/files.ts');
+const { findGit, gitScanner } = await import('../src/scanners/git.ts');
+import { setTimeout as delay } from 'node:timers/promises';
+const { messagesScanner } = await import('../src/scanners/messages.ts');
+import type { Msg } from '../src/messages/read.ts';
+const { NOTIFICATIONS_DB, WHATSAPP_DB, readAlerts, readIMessage, readWhatsApp } =
+  await import('../src/messages/read.ts');
+const { runScan } = await import('../src/index.ts');
 import { ctxFor, tempHome } from './helpers.ts';
 
 const DAY = 86_400_000;
@@ -230,6 +227,7 @@ test("a repo with none of the user's commits shows its last commit as of the sca
 test('the files scanner lists no file born after the scan day, nor reads its text', async () => {
   const docs = join(home, 'Documents');
   mkdirSync(docs, { recursive: true });
+  let cutoff = SCAN_DAY;
   for (const [name, text, when] of [
     ['old-ferry-notes.txt', 'Notes on the winter ferry and the old pier.', TEN_DAYS_BACK],
     ['new-ferry-notes.txt', 'Notes on the summer ferry and the new pier.', ONE_DAY_BACK]
@@ -238,8 +236,14 @@ test('the files scanner lists no file born after the scan day, nor reads its tex
     writeFileSync(path, text);
     // On APFS, setting the modified time earlier moves the creation time with it.
     utimesSync(path, when, when);
+    if (process.platform !== 'darwin' && when === TEN_DAYS_BACK) {
+      // utimes cannot change creation time here. Put the cutoff between the actual births.
+      await delay(30);
+      cutoff = new Date();
+      await delay(30);
+    }
   }
-  const items = await filesScanner.run(ctxFor(home, [docs], SCAN_DAY, { documents: true }));
+  const items = await filesScanner.run(ctxFor(home, [docs], cutoff, { documents: true }));
   const read = JSON.stringify(items);
   assert.ok(items.some((i) => i.kind === 'file' && i.label === 'old-ferry-notes.txt'));
   assert.match(read, /winter ferry/);

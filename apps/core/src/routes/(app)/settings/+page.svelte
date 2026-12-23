@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { refreshWatch } from '#lib/shell/watch.svelte.ts';
   import { page } from '$app/state';
   import { goto, afterNavigate } from '$app/navigation';
   import {
@@ -8,7 +9,8 @@
     highlighted,
     sectionFor,
     settingGroup,
-    settings
+    settings,
+    settingsFor
   } from '#lib/settings/catalog.ts';
   import Diagnostics from '#lib/settings/Diagnostics.svelte';
   import Overview from '#lib/settings/Overview.svelte';
@@ -123,6 +125,7 @@
       });
       if (!res.ok) throw Error();
       privateMode = enter;
+      void refreshWatch();
       profileRevision++;
       if (enter) {
         connection.cancel();
@@ -185,7 +188,7 @@
           const { ids }: { ids: string[] } = await response.json();
           rows = ids
             .filter((id) => availableSetting(id, import.meta.env.DEV, os, platform.macDesktop))
-            .flatMap((id) => settings.filter((row) => row.id === id));
+            .flatMap((id) => settingsFor(os).filter((row) => row.id === id));
         }
       } catch {
         // Local search is optional while the model is loading.
@@ -202,7 +205,7 @@
   const results = $derived.by(() => {
     const groups = new Map<string, typeof settings>();
     for (const item of related ?? direct) {
-      const group = settingGroup(item);
+      const group = settingGroup(item, platform.os);
       if (!groups.has(group)) groups.set(group, []);
       groups.get(group)!.push(item);
     }
@@ -240,6 +243,7 @@
     // Account cards and other saved settings can resize the page after navigation.
     // Stop following the result when the person moves on.
     function stopFollowing() {
+      target?.removeAttribute('data-setting-match');
       resize?.disconnect();
       observer?.disconnect();
     }
@@ -362,6 +366,20 @@
         for (const profile of client.profiles)
           profile.account = agent?.profiles.find((p) => p.dir === profile.dir)?.account ?? null;
       }
+      // Keep first-time logins on the setup card until there is a usable profile.
+      if (platform.os === 'linux') {
+        agents = agents.map((agent) => ({
+          ...agent,
+          profiles: agent.profiles.filter((p) =>
+            clients.some(
+              (c) =>
+                c.cli === agent.cli &&
+                !c.install &&
+                c.profiles.some((q) => q.dir === p.dir && !q.setup)
+            )
+          )
+        }));
+      }
       agentsLoaded = true;
       for (const a of clients)
         for (const p of a.profiles) {
@@ -452,7 +470,11 @@
     // Read again, so the note goes only once the settings file no longer holds the key.
     if (done?.value.ok) {
       profileRevision++;
-      check(cli, dir);
+      if (platform.os === 'linux') {
+        await loadClients();
+        await refreshWatch();
+        window.dispatchEvent(new Event('uuli-chat-models'));
+      } else check(cli, dir);
     }
   }
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
@@ -531,8 +553,8 @@
           class="card divide-border-subtle divide-y overflow-hidden"
         >
           {#each results as r, i (r.id)}
-            {@const group = settingGroup(r)}
-            {#if i === 0 || group !== settingGroup(results[i - 1])}
+            {@const group = settingGroup(r, platform.os)}
+            {#if i === 0 || group !== settingGroup(results[i - 1], platform.os)}
               <div
                 role="presentation"
                 class="bg-surface-inset text-caption text-content-secondary flex items-center gap-2 px-4 py-2 font-semibold"
@@ -565,7 +587,7 @@
           {/each}
         </div>
         {#if !results.length && !searching}<p class="text-content-secondary mt-2">
-            Try “writing”, “calendar” or “permissions”.
+            Try “writing”, “folders” or “permissions”.
           </p>{/if}
       </div>
     </div>
@@ -578,7 +600,9 @@
       <div>
         <h1 class="text-title font-bold">{section === 'overview' ? 'Your settings' : topic[1]}</h1>
         <p class="text-content-secondary text-body mt-1">
-          {topic[3] || 'Personalize Uuli and check what’s working on this ' + w.computer + '.'}
+          {platform.os === 'linux' && section === 'voice'
+            ? 'Choose how Uuli sounds and learn how to dictate in chat.'
+            : topic[3] || 'Personalize Uuli and check what’s working on this ' + w.computer + '.'}
         </p>
       </div>
       {#if section === 'overview'}
@@ -611,10 +635,12 @@
           )}
           <CollectionSettings />
           <a
-            href="/settings#messages"
+            href={platform.os === 'linux' ? '/settings#choices' : '/settings#messages'}
             class="text-status-busy text-small justify-self-start hover:underline"
           >
-            Manage Messages, Calendar and Mail ›
+            {platform.os === 'linux'
+              ? 'Review sources and folders'
+              : 'Manage Messages, Calendar and Mail'} ›
           </a>
         </section>
         <section class="grid gap-3">
@@ -626,7 +652,9 @@
         <section class="grid gap-3">
           {@render heading(
             'Conversations & calendar',
-            'Chat alerts include available notification previews. Uuli cannot read a full Slack workspace from alerts.'
+            platform.os === 'linux'
+              ? 'With AI agents and day notes on, Your day shows each active Claude Code project once per hour. Chat apps, mail and calendars are unavailable.'
+              : 'Chat alerts include available notification previews. Uuli cannot read a full Slack workspace from alerts.'
           )}
           <CollectionSettings sources />
           <div id="prompts" tabindex="-1"><WhatUuliLearns prompts /></div>
@@ -673,8 +701,8 @@
               </Button>
             </div>
             <p class="text-small text-content-muted">
-              Stops AI sharing and cancels active requests. Your memory and sign-ins stay here. You
-              choose what to reconnect later.
+              Switching to Private mode stops AI sharing and cancels active requests. Your memory
+              and sign-ins stay here. You choose what to reconnect later.
             </p>
             <div id="primary" tabindex="-1" class="card">
               {#if failed}<p class="p-4">
@@ -695,6 +723,14 @@
                 {#if devProfile}
                   Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli
                   for context.
+                {:else if platform.os === 'linux'}
+                  This optional connection lets another AI app ask Uuli for context over MCP. To
+                  chat inside Uuli, choose a signed-in profile under <a
+                    href="/settings#primary"
+                    class="text-accent-label underline"
+                  >
+                    Uuli answers with
+                  </a>. Review Profile access before sharing saved text.
                 {:else}
                   Connect your agent to Uuli's local MCP server so it can look up your work,
                   commitments and preferences. Your agent can check your sharing rules before
@@ -734,7 +770,7 @@
                         >
                           {a.installing ? 'Continue setup' : 'Install'}
                         </Button>
-                      {:else if p.setup && platform.os !== 'darwin'}
+                      {:else if p.setup && !platform.providerSignIn}
                         <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
                         <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
                       {:else}
@@ -771,7 +807,15 @@
               </ul>
             {:else if agentsLoaded}
               <Empty icon="chat" title="No AI found on this {w.computer} yet.">
-                Install and sign in to one, then come back here to connect it.
+                {#if platform.os === 'linux'}
+                  Install and sign in to Codex, Claude Code, Antigravity or Grok Build, or start a
+                  local model.
+                  <button type="button" class="text-accent-label underline" onclick={loadClients}>
+                    Check again
+                  </button>
+                {:else}
+                  Install and sign in to one, then come back here to connect it.
+                {/if}
               </Empty>
             {/if}
             <details id="agent-instructions" tabindex="-1" class="text-small">
@@ -807,7 +851,7 @@
               <AiAccess dev={!!devProfile} ontext={(value) => (fullText = value)} />
             </div>
             <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
-              {#if !devProfile || devProfile === 'daily'}
+              {#if platform.os !== 'linux' && (!devProfile || devProfile === 'daily')}
                 {#key profileRevision}<ChatPreview {fullText} legacy={!devProfile} />{/key}
               {/if}
               <OwnSetup />
@@ -821,13 +865,15 @@
         {#key profileRevision}<ProfileGrants {fullText} {privateMode} refresh={loadClients} />{/key}
       {:else if section === 'actions'}
         <section class="grid gap-3">
-          <h2 class="text-heading font-semibold">Files, installs & calendar</h2>
+          <h2 class="text-heading font-semibold">
+            {platform.os === 'linux' ? 'File access' : 'Files, installs & calendar'}
+          </h2>
           <div class="card divide-border-subtle divide-y">
-            <AppPermissions />
+            {#if platform.macDesktop}<AppPermissions />{/if}
             <div id="files" tabindex="-1"><LiveReads bind:checked={liveReads} save /></div>
             <div id="write" tabindex="-1"><LiveWrites readsOn={liveReads} save /></div>
-            <div id="install" tabindex="-1"><LiveInstalls /></div>
-            <div id="events" tabindex="-1"><LiveCalendar /></div>
+            {#if platform.os !== 'linux'}<div id="install" tabindex="-1"><LiveInstalls /></div>
+              <div id="events" tabindex="-1"><LiveCalendar /></div>{/if}
           </div>
         </section>
         {#if platform.macDesktop}<DeveloperTools />{/if}
@@ -835,52 +881,81 @@
             <Credentials />
           </div>{/if}
         <section id="permissions" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            w.computer + ' permissions',
-            'Review system access in ' + w.settingsApp + '.'
-          )}
-          <Setup target={destination} />
+          {#if platform.os === 'linux'}
+            {@render heading(
+              'Computer permissions',
+              'Uuli can only open files your Linux account can read. Choose what Uuli remembers separately.'
+            )}
+            <a
+              href="/settings#choices"
+              class="text-status-busy text-small justify-self-start hover:underline"
+            >
+              Review sources and folders ›
+            </a>
+            <a
+              href="/settings#track"
+              class="text-status-busy text-small justify-self-start hover:underline"
+            >
+              Manage app activity and window titles ›
+            </a>
+            <p class="text-content-muted text-small">
+              Running commands, installing software and changing calendar events from chat are
+              unavailable on Linux.
+            </p>
+          {:else}
+            {@render heading(
+              w.computer + ' permissions',
+              'Review system access in ' + w.settingsApp + '.'
+            )}
+            <Setup target={destination} />{/if}
         </section>
       {:else if section === 'voice'}
-        <section id="pill" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Heads-up display',
-            devProfile
-              ? 'These settings apply only to this Dev profile. Sharing a window is a separate choice.'
-              : 'Choose how to reach Uuli from other apps. Sharing a window is a separate choice.'
-          )}
-          {#if platform.os === 'darwin'}
-            <a
-              href="/home/voice"
-              class="text-accent-label text-small inline-flex w-fit items-center gap-1.5 font-semibold hover:underline"
-            >
-              Walk through voice setup <Icon name="arrow-right" size={14} />
-            </a>
-          {/if}
-          <div class="card divide-border-subtle divide-y">
-            <HeadsUpDisplay /><PillSees />
-          </div>
-        </section>
-        <section id="dictation-models" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Dictation models',
-            'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
-          )}
-          <DictationModels />
-        </section>
-        <section id="vocabulary" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Custom vocabulary',
-            'Choose how Dictation spells names and phrases. Corrections stay on this Mac and apply only to the Dictation shortcut.'
-          )}
-          <Vocabulary />
-        </section>
+        {#if platform.os !== 'linux'}<section id="pill" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Heads-up display',
+              devProfile
+                ? 'These settings apply only to this Dev profile. Sharing a window is a separate choice.'
+                : 'Choose how to reach Uuli from other apps. Sharing a window is a separate choice.'
+            )}
+            {#if platform.os === 'darwin'}
+              <a
+                href="/home/voice"
+                class="text-accent-label text-small inline-flex w-fit items-center gap-1.5 font-semibold hover:underline"
+              >
+                Walk through voice setup <Icon name="arrow-right" size={14} />
+              </a>
+            {/if}
+            <div class="card divide-border-subtle divide-y">
+              <HeadsUpDisplay /><PillSees />
+            </div>
+          </section>
+          <section id="dictation-models" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Dictation models',
+              'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+            )}
+            <DictationModels />
+          </section>
+          <section id="vocabulary" tabindex="-1" class="grid gap-3">
+            {@render heading(
+              'Custom vocabulary',
+              'Choose how Dictation spells names and phrases. Corrections stay on this Mac and apply only to the Dictation shortcut.'
+            )}
+            <Vocabulary />
+          </section>
+        {/if}
         <section id="speech" tabindex="-1" class="grid gap-3">
           {@render heading(
             'Uuli’s voice',
             'Use Uuli’s local voice or connect ElevenLabs with your own key.'
           )}
           <VoiceSettings />
+          {#if platform.os === 'linux'}<p class="text-small text-content-muted">
+              <a href="/home/voice" class="text-accent-label font-semibold hover:underline">
+                Learn how to dictate in chat
+              </a>. The floating voice controls and system-wide dictation shortcut are unavailable
+              on Linux.
+            </p>{/if}
         </section>
         <section id="updates" tabindex="-1" class="grid gap-3"><Updates /></section>
         <div id="reactions" tabindex="-1"><Reactions /></div>
@@ -1020,7 +1095,7 @@
             'Your data',
             'Bring in what you kept in Open Brain, or save everything you told Uuli to a file only your password opens.'
           )}
-          <Vault />
+          {#if platform.os !== 'linux'}<Vault />{/if}
           <YourData />
         </section>
       {:else if section === 'help'}
@@ -1057,7 +1132,9 @@
   main :global([data-setting-match]) {
     scroll-margin-block: 1rem;
     outline: 2px solid var(--color-accent-label);
-    outline-offset: -2px;
+    outline-offset: 6px;
+    border-radius: var(--radius-8);
+    box-shadow: 0 0 0 6px var(--color-accent-surface);
     background-color: var(--color-accent-surface);
   }
 </style>

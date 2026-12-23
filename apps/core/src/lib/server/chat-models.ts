@@ -1,3 +1,5 @@
+import { lstatSync } from 'node:fs';
+import { os } from '@uuli/platform';
 import { isLocalProvider } from './gate/provider.ts';
 import { clearPlan, planUsage } from './ai/plan-usage.ts';
 import { refreshGrokPlanUsage } from './ai/grok.ts';
@@ -9,7 +11,7 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { providerHealth } from './ai/health.ts';
 import { pageAccess } from './live/page-access.ts';
-import { profileId, grants } from './mcp-grants.ts';
+import { profileId, grants, textLimit } from './mcp-grants.ts';
 import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
@@ -38,6 +40,26 @@ export const idOf = (agent: AgentChoice) =>
     profileDir: agent.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, agent.cli)
   });
 
+// A Linux loopback model service can run without a folder in the user's home.
+// Only use this for a local HTTP endpoint, never CLI config or tools.
+// An existing entry (including a broken link) still needs the usual checks.
+export function localWithoutFolder(
+  agent: Required<Pick<AgentChoice, 'cli' | 'profileDir'>>,
+  home: string
+) {
+  if (
+    os !== 'linux' ||
+    (agent.cli !== 'ollama' && agent.cli !== 'lmstudio') ||
+    agent.profileDir !== defaultProfileDir(home, agent.cli)
+  )
+    return false;
+  try {
+    return !lstatSync(agent.profileDir, { throwIfNoEntry: false });
+  } catch {
+    return false;
+  }
+}
+
 async function profiles(primary: AgentChoice) {
   const home = readHome();
   if (!home) return [];
@@ -56,9 +78,13 @@ async function profiles(primary: AgentChoice) {
     !a.path
       ? []
       : a.profiles.flatMap((p) => {
-          if (!ownProfileDir(p.dir)) return [];
           const agent = { cli: a.cli, profileDir: p.dir };
           const id = idOf(agent);
+          if (
+            !ownProfileDir(p.dir, home) &&
+            (id !== idOf(primary) || !localWithoutFolder(agent, home))
+          )
+            return [];
           if (a.cli === 'grok' && !grokProfile(p.dir)) return [];
           if (
             id !== idOf(primary) &&
@@ -96,6 +122,9 @@ export async function catalog(chat?: string) {
         .filter((p) => !access.privateMode || isLocalProvider(p.agent.cli))
         .map(async (p) => {
           const profile = await details(p.agent, p.label);
+          // Mirror the gate for this specific login, including any narrower profile limit.
+          const limit = await textLimit(access, p.agent);
+          if (limit) profile.textLimit = limit;
           if (profile.signInId) clearPlan(p.agent);
           else if (chat) {
             profile.usage = planUsage(p.agent);
@@ -148,13 +177,20 @@ export async function checkedChoice(
 
 // Snapshot a turn before accepting any files. A removed profile never falls back to a
 // different sign-in. Model preferences apply only to chat, never to background work.
-export async function chatAgent(chat: string) {
+export async function chatAgent(chat: string | { profile?: string }) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli))) return;
   const primary = access.agent;
-  const pick = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
-  return resolveAgent(primary, pick);
+  const pick =
+    typeof chat === 'string'
+      ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat))
+      : chat.profile
+        ? { profile: chat.profile }
+        : null;
+  const selected = await resolveAgent(primary, pick);
+  if (access.privateMode && !isLocalProvider(selected.agent.cli)) return;
+  return selected;
 }
 
 async function resolveAgent(primary: AgentChoice, pick: ChatChoice | null | undefined) {

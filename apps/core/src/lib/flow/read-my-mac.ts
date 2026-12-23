@@ -200,7 +200,7 @@ export function readsLine(
     );
   const what = words.length ? `your ${listed(words)}` : 'what you picked';
   const reads = `Uuli will read ${what} on this ${w.computer}.`;
-  if (!choice.agent) return reads + ' Your reveal stays on this Mac.';
+  if (!choice.agent) return reads + ` Your reveal stays on this ${w.computer}.`;
   const ai = agents.find((a) => a.cli === choice.agent?.cli)?.label ?? 'your AI';
   return (
     reads +
@@ -284,7 +284,7 @@ export function experienceLeft(
 }
 
 /** Whose terms cover what the AI app sends: the company behind it. */
-export function vendorOf(cli: AgentCli): string {
+export function vendorOf(cli: AgentCli, computer: Words['computer'] = 'Mac'): string {
   return cli === 'claude'
     ? 'Anthropic'
     : cli === 'grok'
@@ -292,9 +292,9 @@ export function vendorOf(cli: AgentCli): string {
       : cli === 'agy'
         ? 'Google'
         : cli === 'lmstudio'
-          ? 'LM Studio (local on this Mac)'
+          ? `LM Studio (local on this ${computer})`
           : cli === 'ollama'
-            ? 'Ollama (local on this Mac)'
+            ? `Ollama (local on this ${computer})`
             : 'OpenAI';
 }
 

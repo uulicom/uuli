@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import MediaPreview from './MediaPreview.svelte';
@@ -101,9 +102,17 @@
           ? 'Some changes were skipped. Checks did not start.'
           : 'Changes saved. The chat could not resume checks.'
       );
-    if (body.autoSave && r?.value.ok && work.chat === chat) {
+    // Saving or restoring a file changes the session’s Git review even
+    // when the chat has the same number of messages. Refresh after partial
+    // results too, without replacing a different chat’s work view.
+    if (r && work.chat === chat && (body.autoSave || work.view?.session)) {
       await work.load(chat);
-      if (work.chat === chat && work.view?.session?.fileSaving === 'auto')
+      if (
+        body.autoSave &&
+        r.value.ok &&
+        work.chat === chat &&
+        work.view?.session?.fileSaving === 'auto'
+      )
         toast('Auto-save is on. Change it in Session details.');
     }
     await again();
@@ -267,7 +276,7 @@
 {#if removal}
   <Confirm
     title={removal.path
-      ? 'Remove this saved file from your Mac?'
+      ? `Remove this saved file from your ${platform.words.computer}?`
       : 'Undo these changes and remove newly saved files?'}
     confirm={removal.path ? 'Remove saved file' : 'Undo changes'}
     oncancel={() => (removal = undefined)}
@@ -486,7 +495,7 @@
                   disabled={blocked}
                   onclick={() => void show({ show: i.id })}
                 >
-                  <Icon name="folder" size={15} /> Show in Finder
+                  <Icon name="folder" size={15} /> Show in {platform.words.fileManager}
                 </Button>
               {/if}
               {#if toggle}

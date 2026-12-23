@@ -203,6 +203,14 @@
     moveTo(cam, ms);
   }
 
+  // Explicit Fit always resets a manual zoom, even if closing the detail
+  // panel resizes the canvas. Escape alone preserves a manually placed view.
+  function fitAll() {
+    handled = false;
+    if (selected) choose(null, true);
+    else fit();
+  }
+
   // ---- Focus ----
 
   let ticket = 0;
@@ -616,7 +624,7 @@
     let used = true;
     if (e.key === '+' || e.key === '=') zoomAt(1.5, mx, my, true);
     else if (e.key === '-' || e.key === '_') zoomAt(1 / 1.5, mx, my, true);
-    else if (e.key === '0') fit();
+    else if (e.key === '0') fitAll();
     else if (e.key === 'Enter' || e.key === ' ') {
       if (!walk) step({ region: ring[0], member: -1 });
       else {
@@ -660,7 +668,14 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape is caught here for the whole map, panel included; every control inside is a real button) -->
-<div class="mm" bind:this={root} data-awake={awake} data-focus={selected ?? ''} {onkeydown}>
+<div
+  class="mm"
+  class:embedded={!panel && !list}
+  bind:this={root}
+  data-awake={awake}
+  data-focus={selected ?? ''}
+  {onkeydown}
+>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the stage is the map's one keyboard stop: arrows walk it, as its label says) -->
   <div
     class="stage"
@@ -691,12 +706,14 @@
       <strong>{counts.things.toLocaleString()}</strong>
       {counts.things === 1 ? 'thing' : 'things'}
       <span class="dot"></span>
-      <strong>{scene.regions.length}</strong> areas
+      <strong>{scene.regions.length}</strong>
+      {scene.regions.length === 1 ? 'area' : 'areas'}
       <span class="dot"></span>
       <strong>{counts.bridges.toLocaleString()}</strong> seen across sources
       {#if counts.topics}
         <span class="dot"></span>
-        <strong>{counts.topics.toLocaleString()}</strong> topics
+        <strong>{counts.topics.toLocaleString()}</strong>
+        {counts.topics === 1 ? 'topic' : 'topics'}
       {/if}
     </p>
   {/if}
@@ -722,12 +739,7 @@
           />
         </svg>
       </button>
-      <button
-        type="button"
-        class="fit pressable"
-        aria-label="Fit the whole map"
-        onclick={() => (selected ? choose(null, true) : fit())}
-      >
+      <button type="button" class="fit pressable" aria-label="Fit the whole map" onclick={fitAll}>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
           <path
             d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"
@@ -796,7 +808,7 @@
   {#if scene && list}
     <nav class="sr" aria-label="Your memory as a list">
       <p>
-        {plural(counts.things, 'thing', 'things')} in {scene.regions.length} areas, {counts.bridges}
+        {plural(counts.things, 'thing', 'things')} in {plural(scene.regions.length, 'area')}, {counts.bridges}
         seen across sources.
       </p>
       {#each ring as at (scene.regions[at].slug)}
@@ -841,6 +853,12 @@
       color-mix(in oklab, var(--color-band-4) 7%, transparent),
       transparent 70%
     );
+  }
+
+  /* The Memory page gives the map a sized row above the selected item.
+     At short window heights the toolbar must stay inside that row. */
+  .mm.embedded {
+    min-block-size: 0;
   }
 
   .stage {

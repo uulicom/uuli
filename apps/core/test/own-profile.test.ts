@@ -2,7 +2,7 @@
 // The folder decides which programs the AI app starts, so another account's folder could run its
 // code as this one.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
@@ -23,13 +23,129 @@ mkdirSync(mine);
 const elsewhere = join(dir, 'shared', 'x');
 mkdirSync(elsewhere, { recursive: true });
 
+test('checking a chat login neither registers an MCP client nor needs a working keyring', async () => {
+  const { grantFor, profileId } = await import('../src/lib/server/mcp-grants.ts');
+  const { memorySecrets, secretStore, useSecretStore } = await import('@uuli/platform');
+  const store = secretStore();
+  const url = new URL('http://127.0.0.1:4600/api/connect');
+  const profileDir = join(home, '.codex');
+  const profile = { cli: 'codex' as const, profileDir };
+  const key = profileId(profile);
+  let loggedIn = true;
+  let writes = 0;
+  const calls: string[] = [];
+  const check = (interactive: boolean, origin = url.origin, folder = profileDir) =>
+    POST({
+      url,
+      request: new Request(url, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ ...profile, action: 'check-chat', profileDir: folder, interactive })
+      })
+    } as never);
+  useSecretStore({
+    ...memorySecrets(),
+    save: async () => {
+      writes++;
+      return false;
+    }
+  });
+  _useConnectRunner(async (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    return loggedIn ? { ok: true, out: 'Logged in' } : { ok: false, out: 'Not logged in' };
+  });
+  try {
+    await assert.rejects(check(true, 'https://example.com'), { status: 403 });
+    await assert.rejects(check(false, url.origin, elsewhere), { status: 400 });
+    assert.equal(calls.length, 0);
+    assert.equal((await (await check(true)).json()).ok, true);
+    assert.equal((await (await check(false)).json()).ok, true);
+    loggedIn = false;
+    const failed = await (await check(false)).json();
+    assert.equal(failed.ok, false);
+    assert.equal(failed.signedOut, true);
+    assert.deepEqual(calls, Array(3).fill('codex login status'));
+    assert.equal(writes, 0);
+    assert.equal(await grantFor(key), null);
+  } finally {
+    _useConnectRunner(null);
+    useSecretStore(store);
+  }
+});
+
+for (const cli of ['ollama', 'lmstudio'] as const)
+  test(
+    `Choose and Check all can use Linux ${cli} without creating a profile folder`,
+    { skip: process.platform !== 'linux' },
+    async () => {
+      const { useOllamaTransport } = await import('../src/lib/server/ai/ollama.ts');
+      const { useLmStudioTransport } = await import('../src/lib/server/ai/lmstudio.ts');
+      const { grantFor, profileId } = await import('../src/lib/server/mcp-grants.ts');
+      const url = new URL('http://127.0.0.1:4600/api/connect');
+      const local = join(home, '.' + cli);
+      const probe = (interactive: boolean, profileDir = local) =>
+        POST({
+          url,
+          request: new Request(url, {
+            method: 'POST',
+            headers: { origin: url.origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ cli, profileDir, action: 'check-chat', interactive })
+          })
+        } as never);
+      const key = profileId({ cli, profileDir: local });
+      const calls: string[] = [];
+      _useConnectRunner(async () => assert.fail('local chat must not launch a command'));
+      useOllamaTransport(async (url) => {
+        calls.push(new URL(url).pathname);
+        return Response.json({ models: [{ name: 'orchard', capabilities: ['completion'] }] });
+      });
+      useLmStudioTransport(async (url) => {
+        calls.push(new URL(url).pathname);
+        return Response.json({ models: [{ key: 'orchard', type: 'llm' }] });
+      });
+      try {
+        for (const interactive of [false, true]) {
+          const before = calls.length;
+          await assert.rejects(probe(interactive, elsewhere), { status: 400 });
+          assert.equal(calls.length, before);
+          assert.equal((await (await probe(interactive)).json()).ok, true);
+          assert.ok(calls.length > before);
+          assert.equal(existsSync(local), false);
+        }
+        const permitted = cli === 'ollama' ? ['/api/tags', '/api/show'] : ['/api/v1/models'];
+        assert.ok(calls.every((path) => permitted.includes(path)));
+        assert.equal(await grantFor(key), null);
+        const before = calls.length;
+        symlinkSync(join(home, 'absent'), local);
+        try {
+          await assert.rejects(probe(false), { status: 400 });
+          await assert.rejects(probe(true), { status: 400 });
+          assert.equal(calls.length, before);
+        } finally {
+          unlinkSync(local);
+        }
+      } finally {
+        useOllamaTransport(null);
+        useLmStudioTransport(null);
+        _useConnectRunner(null);
+      }
+    }
+  );
+
 test('an entry in the profile is insufficient when Claude cannot reach Uuli', async () => {
   const endpoint = 'http://127.0.0.1:4600/mcp';
   const { _claudeAddArgs } = await import('../src/routes/api/connect/+server.ts');
   const { profileId, provision } = await import('../src/lib/server/mcp-grants.ts');
   const agent = { cli: 'claude' as const, profileDir: mine };
   await provision(agent);
-  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '', profileId(agent)).args.at(-1)!);
+  const server = JSON.parse(
+    _claudeAddArgs(
+      process.platform === 'linux' ? 'linux' : 'darwin',
+      endpoint,
+      '',
+      profileId(agent)
+    ).args.at(-1)!
+  );
   writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
   let response = 'Status: ✘ Failed to connect';
   readyClaude();

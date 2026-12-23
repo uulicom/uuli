@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { tick, type Snippet } from 'svelte';
   import { Portal, Tooltip } from 'bits-ui';
   import type { unfinished } from '#lib/unfinished.svelte.ts';
@@ -281,6 +282,7 @@
   {@render children()}
 </div>
 <div
+  class:compact-actions={!toolbar && platform.os === 'linux'}
   class="flex shrink-0 items-center {toolbar ? 'gap-2 flex-wrap' : 'flex-col justify-end gap-0.5'}"
 >
   <input
@@ -320,3 +322,13 @@
 
   {@render actions()}
 </div>
+
+<style>
+  @media (max-height: 820px) {
+    .compact-actions {
+      flex-direction: row;
+      align-self: end;
+      gap: 0.25rem;
+    }
+  }
+</style>

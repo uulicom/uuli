@@ -14,7 +14,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { AI_NAME } from './progress.ts';
-  import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
+  import { chatsWord, folders, moveChats, type ChatFolder } from './folders.svelte.ts';
   import {
     developerApproval,
     defaultEfforts,
@@ -345,6 +345,7 @@
             ? { developer: developerApproval(initial, approveFresh, approvedConnections) }
             : {})
         });
+        folders.accessRevision++;
         toast('Folder settings saved.');
       }
       busy = false;

@@ -65,7 +65,12 @@ test('GET /api/platform answers what works on this computer, each feature with a
     assert.equal(typeof f.available, 'boolean', id);
     if (!f.available) assert.match(f.reason, /^Not available on \w+ yet$/, id);
   }
-  assert.deepEqual(body, { ...capabilities(), macDesktop: false, voiceControl: false });
+  assert.deepEqual(body, {
+    ...capabilities(),
+    macDesktop: false,
+    linuxDesktop: false,
+    voiceControl: false
+  });
 });
 
 describe('what each screen says on each computer', () => {
@@ -282,6 +287,43 @@ describe('what each screen says on each computer', () => {
     assert.ok(sourcesRule(null, mac).includes(cannotSeeRule(mac)));
   });
 
+  test('Linux chat guidance matches the available sources and local work session tools', async () => {
+    const { appHelp } = await import('../src/lib/capabilities.ts');
+    const w = wordsFor('computer');
+    const linux = sourcesRule(
+      {
+        sources: { files: true },
+        deep: {
+          documents: true,
+          searches: false,
+          aiPrompts: true,
+          fullDisk: false,
+          calendar: true,
+          mail: true,
+          messages: true
+        },
+        liveWrites: true,
+        liveReads: true
+      },
+      w,
+      true,
+      { files: true, writes: true, mail: true, messages: true, calendar: true, installs: true }
+    );
+    assert.match(linux, /the text of documents/);
+    assert.match(linux, /isolated worktree/);
+    assert.doesNotMatch(
+      linux,
+      /Apple Mail|Mac\b|request_mac_command|Homebrew|recognition|read their calendar|search their messages|search their mail|app activity|type to their AI/
+    );
+    assert.doesNotMatch(
+      sourcesRule({ sources: {} }, w),
+      /run repo commands|allow checks|Uuli reads, on this computer: \./
+    );
+    const help = appHelp(w);
+    assert.match(help, /check screen lock/);
+    assert.match(help, /AI can use names/);
+  });
+
   test('the sources line says what Uuli reads by their switches, and what an answer cannot do', () => {
     const mac = wordsFor('Mac');
     const on = sourcesRule(
@@ -351,6 +393,32 @@ describe('what each screen says on each computer', () => {
       keptLine({ kept: 0, buckets: 0 }, wordsFor('PC')),
       'Nothing yet. What Uuli learns about you is kept here, on this PC.'
     );
+  });
+
+  test('Linux source choices describe this computer and the separate browser controls', () => {
+    const w = wordsFor('computer');
+    for (const key of [
+      'documents',
+      'searches',
+      'aiPrompts',
+      'aiTurns',
+      'messages',
+      'calendar',
+      'mail'
+    ] as const) {
+      const text = switchText(key, w);
+      assert.doesNotMatch(
+        text.label + ' ' + text.reads,
+        /\b(Mac|MacOS|Finder|Apple|PC|Safari)\b/i,
+        key
+      );
+    }
+    assert.match(switchText('aiTurns', w).reads, /on this computer/);
+    assert.doesNotMatch(switchText('aiTurns', w).reads, /Claude app/);
+    assert.match(switchText('searches', w).reads, /full addresses/);
+    assert.match(switchText('searches', w).reads, /turn off Sites you visit/i);
+    assert.match(switchText('aiTurns', wordsFor('PC')).reads, /on this PC/);
+    assert.equal(switchText('aiTurns', wordsFor('Mac')).reads, SWITCHES.aiTurns.reads);
   });
 
   test("the Calendar switch says the user's AI sees event titles too, in the computer's words", () => {
@@ -768,6 +836,15 @@ describe('where the provider icon looks', () => {
   // The provider icon looks for a site icon in the same four Chromium browsers whose history Uuli
   // reads, now taken from that one list. Nothing here reads the real home folder.
   test("the provider icon looks in each Chromium browser's default profile, the same four as before", () => {
+    if (os === 'linux') {
+      assert.deepEqual(faviconFiles('/home/ana'), [
+        '/home/ana/.config/microsoft-edge/Default/Favicons',
+        '/home/ana/.config/google-chrome/Default/Favicons',
+        '/home/ana/.config/BraveSoftware/Brave-Browser/Default/Favicons',
+        '/home/ana/.config/chromium/Default/Favicons'
+      ]);
+      return;
+    }
     assert.deepEqual(faviconFiles('/Users/ana'), [
       '/Users/ana/Library/Application Support/Microsoft Edge/Default/Favicons',
       '/Users/ana/Library/Application Support/Google/Chrome/Default/Favicons',

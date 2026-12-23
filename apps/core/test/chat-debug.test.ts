@@ -1,6 +1,7 @@
 // The chat debug view's server side: the switch, one trace per answer, the routes and Clear.
 // One throwaway memory and a stand-in AI. Every item here is made up.
 import assert from 'node:assert/strict';
+import { machine } from '@uuli/platform';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -528,7 +529,7 @@ describe('the chat debug trace', () => {
       ]
     );
     assert.equal(trace.calls[0].purpose, 'recall');
-    assert.match(trace.calls[0].label, /^Recall on this Mac/);
+    assert.match(trace.calls[0].label, new RegExp(`^Recall on this ${machine}`));
     const answer = trace.calls[1];
     assert.equal(answer.prompt, asked[0].input);
     assert.equal(answer.ok, true);

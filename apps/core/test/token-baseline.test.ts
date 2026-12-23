@@ -251,7 +251,7 @@ test('offline chat sizes for both interactive drivers', async (t) => {
         const row = rows[count];
         assert.equal(!!row.bytes.connections, full);
         assert.equal(!!row.bytes.writes, full);
-        assert.equal(!!row.bytes.calendar, full);
+        assert.equal(!!row.bytes.calendar, full && process.platform !== 'linux');
         if (profile === 'reads' || profile === 'full') assert.ok(row.tools > rows[count - 1].tools);
         if (profile === 'history') {
           assert.equal(row.bytes.definitions, rows[count - 1].bytes.definitions);

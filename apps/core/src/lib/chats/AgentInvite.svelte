@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Popover } from 'bits-ui';
   import { atCursor, recipients, routing } from './mentions.ts';
   import { AI_NAME } from './progress.ts';
   import { tick, untrack } from 'svelte';
@@ -39,6 +40,7 @@
   let revision = $state(0);
   let problem = $state(false);
   let root = $state<HTMLElement>();
+  let panel = $state<HTMLDivElement | null>(null);
   let cursor = $state({ start: 0, end: 0 });
   function position() {
     if (!box) return;
@@ -193,7 +195,7 @@
       close();
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       active = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % (matches.length || 1);
-      root?.querySelectorAll('[data-agent]')[active]?.scrollIntoView({ block: 'nearest' });
+      panel?.querySelectorAll('[data-agent]')[active]?.scrollIntoView({ block: 'nearest' });
     } else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && matches[active])
       choose(matches[active]);
     else return false;
@@ -204,7 +206,13 @@
 
 <svelte:window
   onpointerdown={(e) => {
-    if (open && e.target instanceof Node && !root?.contains(e.target) && e.target !== box) {
+    if (
+      open &&
+      e.target instanceof Node &&
+      !root?.contains(e.target) &&
+      !panel?.contains(e.target) &&
+      e.target !== box
+    ) {
       button = false;
       dismissed = text;
     }
@@ -225,68 +233,83 @@
   >
     <Icon name="at" size={15} />Bring in an agent
   </button>
-  {#if open}
-    <div
-      class="absolute start-0 bottom-full z-30 mb-3 w-[min(25rem,72vw)] rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small shadow-2"
-      role="group"
-      aria-label="Choose an agent"
-    >
-      <div class="mb-1.5 flex items-center justify-between gap-2 px-2 py-1.5">
-        <strong>Bring in an agent</strong>
-        {#if library?.profiles.length}<button
-            type="button"
-            class="flex items-center gap-1 text-accent-label"
-            onclick={() => (creating = true)}
-          >
-            <Icon name="plus" size={15} />New agent
-          </button>{/if}
-      </div>
-      <div class="max-h-[min(36vh,20rem)] overflow-auto">
-        {#if problem}<button type="button" class="p-3" onclick={() => revision++}>
-            Couldn’t load agents. Retry
-          </button>
-        {:else if library}
-          {#each matches as agent, i}
-            <button
-              type="button"
-              data-agent
-              class="flex w-full items-center gap-3 rounded-10 px-3 py-2.5 text-start hover:bg-surface-inset {active ===
-              i
-                ? 'bg-accent-surface'
-                : ''}"
-              onclick={() => choose(agent)}
-            >
-              <AgentFace {agent} size={38} />
-              <span class="min-w-0 flex-1 text-content-secondary">
-                <span class="block truncate">
-                  <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
-                </span><span class="block truncate text-caption">
-                  {AI_NAME[agent.target.cli]} · {agent.target.model ?? 'Default model'} · {agent
-                    .target.mode}
-                </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
-              </span>
-              {#if active === i}<span class="text-accent-label">↵</span>{/if}
-            </button>
-          {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
-        {:else}<p class="p-3">Loading agents…</p>{/if}
-      </div>
-      {#if library?.project && list.length}<button
-          type="button"
-          class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
-          onclick={() => void handoff()}
-        >
-          Hand off to separate worktrees…
-        </button>{/if}
-      <a
-        href={agentsLink(folder, 'workflows')}
-        class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
+  <!-- The composer scrolls independently. Keep the suggestions outside its
+       clipping area and leave keyboard focus in the text box while filtering. -->
+  <Popover.Root {open}>
+    <Popover.Portal>
+      <Popover.Content
+        bind:ref={panel}
+        customAnchor={root}
+        side="top"
+        align="start"
+        sideOffset={10}
+        collisionPadding={12}
+        trapFocus={false}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeydown={(e) => e.preventDefault()}
+        class="z-50 w-[min(25rem,72vw)] overflow-y-auto overscroll-contain rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small text-content-primary shadow-2"
+        style="max-block-size:var(--bits-popover-content-available-height)"
+        role="group"
+        aria-label="Choose an agent"
       >
-        <Icon name="flow" />Use a workflow instead<span class="ms-auto">
-          <Icon name="chevron-right" />
-        </span>
-      </a>
-    </div>
-  {/if}
+        <div class="mb-1.5 flex items-center justify-between gap-2 px-2 py-1.5">
+          <strong>Bring in an agent</strong>
+          {#if library?.profiles.length}<button
+              type="button"
+              class="flex items-center gap-1 text-accent-label"
+              onclick={() => (creating = true)}
+            >
+              <Icon name="plus" size={15} />New agent
+            </button>{/if}
+        </div>
+        <div class="max-h-[min(36vh,20rem)] overflow-auto">
+          {#if problem}<button type="button" class="p-3" onclick={() => revision++}>
+              Couldn’t load agents. Retry
+            </button>
+          {:else if library}
+            {#each matches as agent, i}
+              <button
+                type="button"
+                data-agent
+                class="flex w-full items-center gap-3 rounded-10 px-3 py-2.5 text-start hover:bg-surface-inset {active ===
+                i
+                  ? 'bg-accent-surface'
+                  : ''}"
+                onclick={() => choose(agent)}
+              >
+                <AgentFace {agent} size={38} />
+                <span class="min-w-0 flex-1 text-content-secondary">
+                  <span class="block truncate">
+                    <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
+                  </span><span class="block truncate text-caption">
+                    {AI_NAME[agent.target.cli]} · {agent.target.model ?? 'Default model'} · Guest
+                  </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
+                </span>
+                {#if active === i}<span class="text-accent-label">↵</span>{/if}
+              </button>
+            {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
+          {:else}<p class="p-3">Loading agents…</p>{/if}
+        </div>
+        {#if library?.project && list.length}<button
+            type="button"
+            class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
+            onclick={() => void handoff()}
+          >
+            Hand off to separate worktrees…
+          </button>{/if}
+        <a
+          href={agentsLink(folder, 'workflows')}
+          class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
+        >
+          <Icon name="flow" />Use a workflow instead<span class="ms-auto">
+            <Icon name="chevron-right" />
+          </span>
+        </a>
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>
 </div>
 {#if tagged.length}
   <div

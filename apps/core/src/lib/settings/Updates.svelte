@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { clock, dateWords } from '@uuli/contract';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -12,7 +13,9 @@
 </script>
 
 <h2 class="text-heading font-semibold">Software updates</h2>
-{#if !v}
+{#if platform.os === 'linux'}<p class="text-small text-content-muted">
+    To update this preview, install a newer Uuli package for your Linux distribution.
+  </p>{:else if !v}
   <p class="text-small text-content-muted">Connecting to Uuli…</p>
 {:else if !v.current}
   <p class="text-small text-content-muted">

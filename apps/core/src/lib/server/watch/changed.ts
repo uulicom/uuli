@@ -30,6 +30,18 @@ const SKIPPED_FOLDERS = new Set(['node_modules', 'Library', 'AppData', 'target',
 export function neverNoted(): string[] {
   const roots = [uuliHome(), logsDir()];
   if (os === 'win32') roots.push(join(readHome() ?? NO_HOME, 'AppData'));
+  if (os === 'linux') {
+    const home = readHome() ?? NO_HOME;
+    for (const folder of ['.config', '.cache', '.local', '.ssh', '.gnupg', '.mozilla', '.var'])
+      roots.push(join(home, folder));
+    for (const path of [
+      process.env.XDG_CONFIG_HOME,
+      process.env.XDG_DATA_HOME,
+      process.env.XDG_CACHE_HOME,
+      process.env.XDG_STATE_HOME
+    ])
+      if (path && isAbsolute(path)) roots.push(path);
+  }
   return roots;
 }
 

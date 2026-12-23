@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
@@ -26,6 +26,9 @@ test('the packaged app investigates the scan and saves the broader script', asyn
       writeFileSync(f, subject + '. Results for batch number ' + i + ' are ready to review.');
       const d = new Date(+now - (7 * i + 1) * 86400000);
       utimesSync(f, d, d);
+      // The scan excludes files born after its cutoff. Linux utimes cannot
+      // backdate birth time, and the filesystem clock has sub-ms precision.
+      now.setTime(Math.max(+now, Math.ceil(statSync(f).birthtimeMs)));
     }
   }
   useEmbedder(async (texts) =>

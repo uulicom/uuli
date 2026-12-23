@@ -120,7 +120,7 @@ export const PLACES: Place[] = [
   {
     href: '/mirror',
     label: 'The Mirror',
-    help: 'revisit what your Mac says about you',
+    help: 'revisit what Uuli learned about you',
     icon: 'eye',
     group: 'mac',
     words: ['mirror', 'reflect', 'who am i', 'look again']

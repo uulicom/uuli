@@ -17,7 +17,12 @@ export interface ChatFolder {
   created_at: string;
 }
 
-export const folders = $state<{ list: ChatFolder[] }>({ list: [] });
+// Open permission cards also need to refresh when a connection or grant changes
+// without changing the folder list itself.
+export const folders = $state<{ list: ChatFolder[]; accessRevision: number }>({
+  list: [],
+  accessRevision: 0
+});
 
 /** "1 chat", "7 chats". */
 export const chatsWord = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;

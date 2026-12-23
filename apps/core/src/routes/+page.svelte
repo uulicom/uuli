@@ -82,6 +82,9 @@
     'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
   let error = $state('');
   let muted = $state(false);
+  const soundLabel = $derived(
+    platform.audioIssue ?? (muted ? 'Unmute onboarding voice' : 'Mute onboarding voice')
+  );
 
   let allowing = $state(false);
 
@@ -189,11 +192,15 @@
   }
 
   const PATH = $derived<Screen[]>(
-    firstRun ? ['landing', 'ready', 'folders', 'run'] : ['ready', 'run']
+    !firstRun
+      ? ['ready', 'run']
+      : platform.os === 'linux'
+        ? ['landing', 'ready', 'run']
+        : ['landing', 'ready', 'folders', 'run']
   );
   const PATH_WORDS: Record<string, string> = {
     landing: 'Choose a mode',
-    folders: 'Mac permissions',
+    folders: platform.os === 'linux' ? 'Permissions' : 'Mac permissions',
     ready: 'Review',
     access: 'Your choices',
     run: 'Getting to know you'
@@ -220,7 +227,7 @@
   });
 
   $effect(() => {
-    if (!muted && narration) return narrate(narration);
+    if (!platform.audioIssue && !muted && narration) return narrate(narration);
   });
 
   function back() {
@@ -317,7 +324,7 @@
       }
       restartScan(choice);
     } catch {
-      error = 'Couldn’t check Mac permissions. Please try again.';
+      error = 'Couldn’t check permissions. Please try again.';
     } finally {
       checking = false;
     }
@@ -370,12 +377,21 @@
         await goto('/home', { replaceState: true });
         return;
       }
+      checked = true;
     } catch {
       // A failed read must never replace a saved setup with a fresh one.
       loadFailed = true;
-      return;
+    } finally {
+      if (platform.linuxDesktop) {
+        await tick();
+        const shell = (
+          window as Window & {
+            __TAURI_INTERNALS__?: { invoke(name: string): Promise<unknown> };
+          }
+        ).__TAURI_INTERNALS__;
+        void shell?.invoke('window_ready').catch(() => {});
+      }
     }
-    checked = true;
   });
 
   function chooseAccess(choice: AccessChoice, on: 'ready' | 'access') {
@@ -435,7 +451,9 @@
       for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
-      ({ id } = await api.startRun(choice, { noteDay: firstRun && mayNote(choice, noteDay) }));
+      ({ id } = await api.startRun(choice, {
+        noteDay: firstRun && mayNote(choice, noteDay, platform.os)
+      }));
     } catch (e) {
       error = e instanceof Error ? e.message : 'Uuli could not start the run.';
       screen = pickedOn;
@@ -522,6 +540,7 @@
     class:steps={!pickingAI && at >= 0}
     class:review={choosingAI}
     bind:this={onboarding}
+    class:short-setup={comparing || screen === 'access' || (platform.linuxDesktop && choosingAI)}
     class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
   >
     {#if (at >= 0 && screen !== 'landing') || pickingAI}
@@ -577,16 +596,20 @@
         <button
           type="button"
           class="pressable text-content-secondary hover:bg-surface-card-hover hover:text-content-primary inline-flex size-7 items-center justify-center rounded-full"
-          aria-label={muted ? 'Unmute onboarding voice' : 'Mute onboarding voice'}
-          title={muted ? 'Unmute onboarding voice' : 'Mute onboarding voice'}
+          aria-label={soundLabel}
+          title={soundLabel}
+          disabled={!!platform.audioIssue}
           onclick={() => (muted = !muted)}
         >
-          <Icon name={muted ? 'speaker-off' : 'speaker'} size={16} />
+          <Icon name={muted || platform.audioIssue ? 'speaker-off' : 'speaker'} size={16} />
         </button>
       </nav>
     {/if}
 
-    <div class="flex w-full shrink-0 flex-col items-center">
+    <div
+      class="flex w-full shrink-0 flex-col items-center"
+      class:choosing-sources={screen === 'access' && platform.linuxDesktop}
+    >
       {#if pickingAI || (at >= 0 && screen !== 'landing')}
         <ConnectWelcome
           {comparing}
@@ -621,7 +644,7 @@
               <p class="text-small text-content-secondary text-balance">
                 {setupDisclosure(choice, picks, choice.agent ? AI_NAME[choice.agent.cli] : '')}
               </p>
-              {#if noteDay && mayNote(choice, true)}<p class="text-small">
+              {#if noteDay && mayNote(choice, true, platform.os)}<p class="text-small">
                   Note my day will start after the scan.
                 </p>{/if}
               <Button
@@ -739,7 +762,7 @@
           />
         </div>
       {:else if screen === 'access'}
-        <div class="w-full pt-6" in:fly={arrive}>
+        <div class="access-panel w-full pt-6" in:fly={arrive}>
           {#if error}
             <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
               {error}
@@ -807,6 +830,29 @@
   }
   .setup.review {
     padding-block: 2.6rem 1rem;
+  }
+  @media (min-width: 701px) and (min-height: 500px) {
+    .choosing-sources {
+      block-size: 100%;
+      max-block-size: 48rem;
+      min-block-size: 0;
+      flex-shrink: 1;
+    }
+    .choosing-sources .access-panel {
+      min-block-size: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding-block-start: clamp(0.5rem, 1.5vh, 1rem);
+    }
+  }
+  @media (max-height: 720px) and (min-width: 701px) {
+    .setup.short-setup {
+      padding-block-end: 0.75rem;
+    }
+    .setup.short-setup .access-panel {
+      padding-block-start: 0.375rem;
+    }
   }
   .setup-progress {
     inset-block-start: calc(20px * var(--title-scale, 1));

@@ -9,6 +9,7 @@ import type { MemoryNode } from '@uuli/contract';
 
 import { memory, type Memory } from '@uuli/memory';
 import { embedOne } from '@uuli/models';
+import { here } from './words.ts';
 import { isUnavailable, showInFolder } from '@uuli/platform';
 import { presentable } from '#lib/memory/known.ts';
 import {
@@ -321,7 +322,8 @@ export async function showFoundFile(
   id: string,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ ok: true } | FinderRefusal> {
-  if (isScratchCopy(env)) return { ok: false, said: 'A test copy does not open Finder.' };
+  if (isScratchCopy(env))
+    return { ok: false, said: `A test copy does not open ${here.fileManager}.` };
   const home = readHome(env);
   const node = await (await memory()).node(id);
   if (!home || !node || node.hidden || node.source !== 'files' || node.kind !== 'file' || !node.key)
@@ -332,5 +334,5 @@ export async function showFoundFile(
     return { ok: false, said: 'That file is no longer where Uuli saw it.' };
   const shown = await showInFolder(path);
   if (isUnavailable(shown)) return { ok: false, said: shown.reason };
-  return shown ? { ok: true } : { ok: false, said: 'Finder did not open.' };
+  return shown ? { ok: true } : { ok: false, said: `Could not open ${here.fileManager}.` };
 }
