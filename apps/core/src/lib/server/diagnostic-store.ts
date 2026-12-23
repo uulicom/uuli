@@ -26,9 +26,7 @@ export function openHistory(dir: string, now = Date.now, limit = LIMIT) {
   db.exec(`PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON;
  PRAGMA auto_vacuum=FULL; PRAGMA max_page_count=${Math.floor(limit / pageSize)};
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, body TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS expiry ON history(stamp);
- CREATE INDEX IF NOT EXISTS spans ON history(json_extract(body,'$.request')) WHERE json_valid(body);
- CREATE TABLE IF NOT EXISTS reporting(name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+ CREATE INDEX IF NOT EXISTS expiry ON history(stamp);`);
   const remove = db.prepare('DELETE FROM history WHERE stamp < ? OR stamp > ?');
   const prune = () => {
     const t = now();
@@ -38,20 +36,34 @@ export function openHistory(dir: string, now = Date.now, limit = LIMIT) {
   const trim = db.prepare(
     'DELETE FROM history WHERE seq IN (SELECT seq FROM history ORDER BY seq LIMIT 512)'
   );
-  prune();
+  // Older installations can be right at the page limit before the request index exists.
+  // Make room in the disposable history only. Keep consent, receipts and the outbox intact.
+  function withSpace<T>(write: () => T): T {
+    for (;;) {
+      try {
+        return write();
+      } catch (e) {
+        if ((e as { errcode?: number }).errcode !== 13 || !trim.run().changes) throw e;
+      }
+    }
+  }
+  try {
+    prune();
+    withSpace(() =>
+      db.exec(`CREATE TABLE IF NOT EXISTS reporting(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS spans ON history(json_extract(body,'$.request')) WHERE json_valid(body);`)
+    );
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   function add(input: unknown) {
     const row = validate(input);
     if (!row) return false;
     const at = Date.parse(row.at);
     if (at < now() - HISTORY_MS || at > now() + 60000) return false;
     const body = JSON.stringify(row);
-    try {
-      insert.run(at, body);
-    } catch (e) {
-      if ((e as { errcode?: number }).errcode !== 13) throw e;
-      trim.run();
-      insert.run(at, body);
-    }
+    withSpace(() => insert.run(at, body));
     return true;
   }
   function* rows(since: number, until = now()) {
@@ -155,7 +167,9 @@ export function openHistory(dir: string, now = Date.now, limit = LIMIT) {
   const reporting = {
     read: (key: string) => db.prepare('SELECT value FROM reporting WHERE name=?').get(key)?.value,
     write: (key: string, value: string) =>
-      db.prepare('INSERT OR REPLACE INTO reporting(name,value) VALUES(?,?)').run(key, value)
+      withSpace(() =>
+        db.prepare('INSERT OR REPLACE INTO reporting(name,value) VALUES(?,?)').run(key, value)
+      )
   };
   return {
     add,

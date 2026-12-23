@@ -33,7 +33,8 @@ const { memory } = await import('@uuli/memory');
 const { useEmbedder } = await import('@uuli/models');
 const { scanAll } = await import('#lib/server/sources/scan.ts');
 const { runTopicStage, topicsBeforeDoor } = await import('#lib/server/topics-stage.ts');
-const { forgetRuns, startRun } = await import('#lib/server/pipeline.ts');
+const { forgetRuns, startRun, revealBusy, discoverTopics } =
+  await import('#lib/server/pipeline.ts');
 const { decide, TURN_SEP } = await import('@uuli/funnel');
 const { topicEntityEdges, topicText } = await import('#lib/server/topics-stage.ts');
 const { findTopics: engine } = await import('@uuli/topics');
@@ -245,6 +246,7 @@ describe('the topics a whole run finds', () => {
     const now = new Date();
     chromeHistory(now, history, interests);
     const run = startRun(ACCESS, { now });
+    assert.equal(revealBusy(), true);
     const events = await new Promise<RunEvent[]>((resolve) => {
       const end = () => resolve(run.events);
       if (run.done) return end();
@@ -252,6 +254,7 @@ describe('the topics a whole run finds', () => {
         if ((e.type === 'stage' && e.stage === 'done') || e.type === 'error') end();
       });
     });
+    assert.equal(revealBusy(), false);
     forgetRuns();
     assert.deepEqual(
       events.filter((e) => e.type === 'error'),
@@ -761,4 +764,18 @@ describe('typed turns and page visits in the topic stage', () => {
     );
     assert.deepEqual(given, [runClock, runClock]);
   });
+});
+
+test('a failed topic engine skips topic replacement and lets the guarded scan continue', async () => {
+  let called = false;
+  const stage = await discoverTopics(
+    bodies,
+    async () => {
+      called = true;
+      throw new Error('synthetic topic failure');
+    },
+    NOW
+  );
+  assert.ok(called);
+  assert.equal(stage, undefined);
 });

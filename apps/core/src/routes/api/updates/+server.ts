@@ -6,8 +6,7 @@ import { MacUpdates, updateGate, type Preferences } from '#lib/server/updates.ts
 import { fromShell } from '#lib/server/sign-in.ts';
 import { chatsRunning } from '#lib/server/chats.ts';
 import { sendsPending } from '#lib/server/ready/index.ts';
-import { currentRunId, getRun } from '#lib/server/pipeline.ts';
-import { afterRunState } from '#lib/server/after-run.ts';
+import { revealBusy } from '#lib/server/pipeline.ts';
 import { commandsRunning } from '#lib/server/live/guard.ts';
 
 const setting = 'mac-updates';
@@ -25,17 +24,8 @@ function updates() {
 }
 
 function busy() {
-  const id = currentRunId();
-  const run = id ? getRun(id) : undefined;
-  const after = afterRunState();
   return (
-    updateGate.writes > 0 ||
-    chatsRunning() ||
-    sendsPending() ||
-    !!commandsRunning() ||
-    !!(run && !run.done) ||
-    after === 'waiting for the reveal' ||
-    after === 'running'
+    updateGate.writes > 0 || chatsRunning() || sendsPending() || !!commandsRunning() || revealBusy()
   );
 }
 

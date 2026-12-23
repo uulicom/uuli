@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, existsSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import {
+  readFileSync,
+  existsSync,
+  copyFileSync,
+  mkdirSync,
+  rmSync,
+  lstatSync,
+  symlinkSync
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { save } from './state.mjs';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -30,6 +38,45 @@ export function run(file, args, input, options = {}) {
     );
     proc.stdin.end(input);
   });
+}
+
+// A Git worktree has source but no ignored weights. Resolve the main checkout
+// through Git even for worktrees outside the repository. Never replace local files.
+export async function prepareMacSearch(root, execute = run) {
+  const assets = join(root, 'packages/models/assets');
+  if (!lstatSync(assets, { throwIfNoEntry: false })) {
+    const common = await execute(
+      'git',
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      null,
+      { cwd: root }
+    );
+    const shared = join(dirname(common), 'packages/models/assets');
+    if (existsSync(shared)) symlinkSync(shared, assets, 'dir');
+  }
+  if (!existsSync(assets))
+    throw Error(
+      'Missing Mac Dev models. Prepare packages/models/assets in the main checkout or repair the worktree link.'
+    );
+  // Verify inference, not just the directory, before stopping a working Dev session.
+  const probe = `
+    import {embed, setEmbedder} from '@uuli/models';
+    for (const model of ['multilingual-e5-small', 'bge-small-en']) {
+      setEmbedder(model);
+      const [v] = await embed(['Uuli Dev search check']);
+      if (v.length !== 384 || !v.every(Number.isFinite)) process.exit(1);
+    }
+    process.exit(0);`;
+  try {
+    await execute(process.execPath, ['--input-type=module', '-e', probe], null, {
+      cwd: root,
+      timeout: 30000
+    });
+  } catch {
+    throw Error(
+      'Mac Dev cannot run local search. Check dependencies and search weights in packages/models/assets before retrying.'
+    );
+  }
 }
 
 // A lost Parallels response can mean the command already ran. Only replay
