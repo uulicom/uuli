@@ -1,5 +1,5 @@
-// Give the managed command read access to the selected originals. Nothing copies
-// their contents into Git, a journal, temporary storage or a process-wide map.
+// Managed preview links never copy file contents. A separately approved worktree
+// copy stays in the worktree when preview links are removed.
 import {
   lstatSync,
   mkdirSync,
@@ -170,6 +170,7 @@ export async function checkPreviewFiles(tree: Worktree, files: string[]) {
 
 export function linkPreviewFiles(tree: Worktree, files: string[]) {
   const held: Lease[] = [];
+  const copies: string[] = [];
   const release = () => {
     for (const lease of held.splice(0)) {
       if (--lease.count) continue;
@@ -180,6 +181,11 @@ export function linkPreviewFiles(tree: Worktree, files: string[]) {
   try {
     for (const name of files.filter((f) => !examplePath(f))) {
       const path = destination(tree, name);
+      if (tree.copied?.includes(name)) {
+        // A reviewed worktree copy belongs to this checkout and lives past the preview.
+        copies.push(fileAt(tree.folder, name).path);
+        continue;
+      }
       let source: string;
       try {
         source = fileAt(tree.source, name).path;
@@ -224,10 +230,13 @@ export function linkPreviewFiles(tree: Worktree, files: string[]) {
       held.push(lease);
     }
     return {
-      files: held.flatMap(({ entry }) => [
-        join(tree.source, entry.name),
-        join(tree.folder, entry.name)
-      ]),
+      files: [
+        ...copies,
+        ...held.flatMap(({ entry }) => [
+          join(tree.source, entry.name),
+          join(tree.folder, entry.name)
+        ])
+      ],
       release
     };
   } catch (e) {

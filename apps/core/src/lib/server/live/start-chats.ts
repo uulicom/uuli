@@ -27,7 +27,12 @@ import { preferredBase, worktreeMissing } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
 // Resolve the destination here. The model can supply only text, never a profile, path or grant.
-async function destination(parent: string, line: string, turn?: LiveTurn) {
+export async function destination(
+  parent: string,
+  line: string,
+  turn?: LiveTurn,
+  requestedProject?: string
+) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || access.privateMode || access.aiReadsText === false) return;
@@ -57,6 +62,7 @@ async function destination(parent: string, line: string, turn?: LiveTurn) {
   const path =
     session?.worktree?.source ??
     session?.folder ??
+    requestedProject ??
     (await mem.getSetting<string>(projectKey(parent)));
   const project = path ? addable(path, access) : undefined;
   if (project && !project.ok) return;
@@ -274,7 +280,7 @@ export type Proposal = {
   shared?: import('../workflows/store.ts').Handoff['shared'];
 };
 
-export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
+export async function startChats(turn: LiveTurn, requested: RequestTask[], projectName?: string) {
   const parent = turn.chat;
   const line = turn.list?.line;
   if (!turn.canStartChats || !parent || !line || turn.closed || turn.signal.aborted)
@@ -341,17 +347,24 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
     shared = { task, folder: tree.folder, branch: tree.branch };
     tasks = [{ ...tasks[0], sharedBranch: tree.branch }];
   }
+  let needsProject = false;
   if (tasks.some((t) => t.chain)) {
+    if (where.hidden) return said('Ordered handoffs need a shared chat.');
+    const sameFolder =
+      where.folder && where.folderProject && where.project?.shown === where.folderProject;
+    if (!sameFolder) {
+      const { registeredProject } = await import('../projects.ts');
+      needsProject =
+        !where.project ||
+        where.project.kind !== 'code' ||
+        !(await registeredProject(where.project.shown));
+    }
     if (
-      where.hidden ||
-      !where.folder ||
-      !where.folderProject ||
-      where.project?.kind !== 'code' ||
-      where.project.shown !== where.folderProject ||
-      (!where.base && !where.developer?.isolated)
+      !needsProject &&
+      (where.project?.kind !== 'code' || (!where.base && !where.developer?.isolated))
     )
       return said(
-        'Choose a shared chat in a code folder with isolated worktrees to propose ordered handoffs.'
+        'Check that file writes and isolated Git worktrees are available for this project.'
       );
     if (
       tasks.some(
@@ -386,6 +399,11 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
   if (tasks.some((t) => hasToken(t.brief)))
     return said('Omit sensitive or withheld details from the goal.');
   const batch: ChatBatch = {
+    ...(needsProject && {
+      needsProject: true,
+      projectName:
+        projectName && !hasToken(projectName) && !aimedAtAi(projectName) ? projectName : undefined
+    }),
     folder: where.folder,
     specialists: agents.flatMap((a) => {
       const profile = profiles.find((p) => p.id === a.target.profileId && p.cli === a.target.cli);
@@ -429,7 +447,11 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[]) {
     return said('This turn cannot request more handoffs.');
   turn.canStartChats = false;
   turn.handoffProposal = await saveProposal(line, { parent, where, batch, agents, notes, shared });
-  return waitingFor(waiting);
+  return waitingFor(
+    needsProject
+      ? 'The proposed steps are saved. The user needs to choose or create a project, then review and launch. Wait for the user.'
+      : waiting
+  );
 }
 
 export async function prepareLaunch(
@@ -437,6 +459,7 @@ export async function prepareLaunch(
   { parent, where, batch, agents, notes, shared }: Proposal,
   choice: NonNullable<ChatBatch['choice']>
 ) {
+  if (batch.needsProject) return;
   const tasks = batch.tasks;
   const currentDestination = async () => {
     const current = await destination(parent, line);
@@ -484,8 +507,8 @@ export async function prepareLaunch(
         chain: choice.chains![i]
       }));
       if (
-        !where.folder ||
-        !where.folderProject ||
+        !where.project ||
+        where.project.kind !== 'code' ||
         !(await currentDestination()) ||
         items.some((item) => hasToken(item.brief))
       )
@@ -494,12 +517,13 @@ export async function prepareLaunch(
       await launchChains(
         parent,
         where.folder,
-        where.folderProject,
+        where.project.shown,
         batchId,
         items,
         agents,
         notes,
-        signal
+        signal,
+        !where.folder || where.project.shown !== where.folderProject
       );
       accepted += indices.length;
     }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ProjectConfig from './ProjectConfig.svelte';
+  import { library as projects, refreshProjects } from './projects.svelte.ts';
   import Connections from './Connections.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { onMount, untrack } from 'svelte';
@@ -170,6 +172,7 @@
   const row =
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
   onMount(() => {
+    void refreshProjects();
     if (!ids)
       void get<{ agents: typeof specialists; workflows: typeof workflows }>(
         '/api/agents?library&folder=' + encodeURIComponent(folder.id)
@@ -631,6 +634,22 @@
                       </Button>
                     {/if}
                   </div>
+                  {#if projects.projects.length}<Dropdown
+                      label="Choose a project"
+                      value=""
+                      onchange={(v) => {
+                        project = v;
+                      }}
+                      options={projects.projects.map((p) => ({
+                        value: p.path,
+                        label: p.name + ' · ' + p.path
+                      }))}
+                    />{/if}
+                  {#if !ids}{#each projects.projects.filter((p) => p.path === project) as linked (linked.id)}<ProjectConfig
+                        path={project}
+                        name={linked.name}
+                        ondone={refreshProjects}
+                      />{/each}{/if}
                   {#if locations.length}
                     <Dropdown
                       label="Choose a saved folder"

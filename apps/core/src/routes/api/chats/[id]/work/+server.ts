@@ -1,3 +1,4 @@
+import { approvedRepoConfig } from '#lib/server/repo-config.ts';
 import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
@@ -79,6 +80,15 @@ async function viewOf(chat: string, ending = false, latest?: string) {
     return {
       chat,
       tips,
+      preferredBranch:
+        project &&
+        suggested === path &&
+        isolated &&
+        access?.liveReads &&
+        access.liveWrites &&
+        !access.privateMode
+          ? (await approvedRepoConfig(project))?.worktree?.baseBranch
+          : undefined,
       mode: choice?.mode,
       purpose: purposeOf(chat, path),
       previews: macCommandsAvailable(),

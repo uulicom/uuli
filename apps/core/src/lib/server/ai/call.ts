@@ -1,7 +1,7 @@
 import { here } from '../words.ts';
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
-import { observePlan, foregroundCall } from './plan-usage.ts';
+import { observePlan, foregroundCall, workerLimited } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
 import { localCatalog } from './local-catalog.ts';
 import {
@@ -23,7 +23,7 @@ import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { beginDevCall } from './turn-metrics.ts';
 import { fitsChat } from '../attachment-limits.ts';
 import { othersEntered, chatScope } from '../live/taint.ts';
-import { TurnTime, WORKER_SILENCE_MS } from './turn-time.ts';
+import { TurnTime, WORKER_SILENCE_MS, AGY_WORKER_SILENCE_MS } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driver.ts';
@@ -678,8 +678,37 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     pieces: asked.pieces ?? null
   };
   // The turn's token answers only while this call runs.
-  const r = await recorded({ ...start, gate }, async () => {
+  let steered = false;
+  const cleanWorker = () =>
+    !!(
+      workerTurn &&
+      live?.chat &&
+      activity?.workers.get(live.chat) === workerTurn &&
+      !workerTurn.controller?.signal.aborted &&
+      !workerTurn.report &&
+      !workerTurn.blocked &&
+      !workerTurn.proposal &&
+      !live.closed &&
+      !live.signal.aborted &&
+      !asked.signal?.aborted &&
+      !sharing.aborted &&
+      !steered &&
+      !live.calls &&
+      !live.setupBlocked &&
+      !live.made?.length &&
+      !live.write?.offered &&
+      !live.write?.set &&
+      !live.write?.files.size &&
+      !live.write?.noReplay &&
+      !permitAsks().some((a) => a.chat === live.chat) &&
+      !workerLimited(asked.agent) &&
+      (!live.native ||
+        (live.native.reviewMode && !live.native.thread?.resume && live.native.current()))
+    );
+  const attempt = async () => {
     const latest = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
+    if (clock.retryClean && !cleanWorker())
+      return { ok: false as const, why: 'timeout' as const, tokens: null };
     if (claudeChat && !sameProfile(latest?.agent, asked.agent))
       return { ok: false as const, why: 'claude-profile' as const, tokens: null };
     if (
@@ -754,6 +783,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
               !asked.signal?.aborted && !live?.closed && sessionOf(session.chat)?.id === session.id;
             asked.bindInput?.(async (text, files = []) => {
               if (!valid()) return 'queue';
+              steered = true;
               const gate = await openGate('chat');
               if (!gate.fullText) return 'queue';
               const pictures = files.flatMap(({ picture }) => (picture ? [picture] : []));
@@ -948,7 +978,17 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     )
       finish(result);
     return result;
-  }).finally(() => live && closeTurn(live));
+  };
+  const sendOnce = () => recorded({ ...start, gate }, attempt);
+  // The second process gets a fresh directory, permission check, timer and ledger entry.
+  const r = await sendOnce()
+    .then((first) => {
+      if (!clock.retryClean || !first.ledgerId || first.out.ok || !cleanWorker()) return first;
+      record('provider.retries', { provider: 'agy', retries: 1 });
+      live?.decision?.('Antigravity stopped responding. Trying once more.');
+      return sendOnce();
+    })
+    .finally(() => live && closeTurn(live));
   clock.cancelled = asked.signal?.aborted;
   const since = (t?: number) => (t === undefined ? null : Math.round(t - clock.start));
   const res = clock.result as
@@ -1193,6 +1233,7 @@ interface Clock {
   sent?: TokenCounts & { toolsUsed?: ToolUse[] | null };
   cancelled?: boolean;
   keepReadThread?: boolean;
+  retryClean?: boolean;
   /** In a debug-on copy only: the turn's blocks in order, sizes only (`outlineOf`). */
   outline?: OutlineStep[];
   /** In a traced chat turn only: Claude's messages as they came, for the turn's steps. */
@@ -1381,11 +1422,16 @@ async function send<T>(
     function startTimer() {
       const timer = new TurnTime(
         undefined,
-        req.workerTurn ? WORKER_SILENCE_MS : undefined,
+        req.workerTurn
+          ? req.agent.cli === 'agy'
+            ? AGY_WORKER_SILENCE_MS
+            : WORKER_SILENCE_MS
+          : undefined,
         req.live?.chat ?? undefined
       );
       if (t) {
         t.onTool = () => timer.activity('tool');
+        t.onHandoff = (terminal) => timer.handoff(terminal);
         t.pauseIdle = () => timer.pauseIdle();
       }
       return timer;
@@ -1443,9 +1489,11 @@ async function send<T>(
     }
     if (req.agent.cli === 'agy') {
       let timer = turnTime;
+      let idleDrop = false;
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
       const forwardEvent = (event: Record<string, unknown>) => {
+        if (event.type === 'agy.stream' && event.reason === 'idle') idleDrop = true;
         timer?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
@@ -1492,6 +1540,20 @@ async function send<T>(
       };
       let out = await agyTurn(options, runCli);
       let meta = agyResultMeta(out.stdout);
+      // Native Auto could have acted before a stream drop. Only a restricted
+      // worker with no writes, approvals or new input can repeat this request.
+      clock.retryClean = !!(
+        req.workerTurn &&
+        (out.timedOut || idleDrop) &&
+        !req.signal?.aborted &&
+        !meta.hasResult &&
+        meta.readOnly &&
+        !meta.permissionDenied &&
+        !meta.wroteText &&
+        !meta.canceled &&
+        !clock.chars &&
+        !providerIssue(out, jsonEvents(out.stdout), null)
+      );
       let transcript = out.stdout;
       const id = meta.conversationId;
       let used = agyToolsUsed(transcript);

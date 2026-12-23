@@ -7,6 +7,7 @@
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { resumeScreen, type SetupDraft } from '#lib/flow/setup-draft.ts';
   import { setupProgress } from '#lib/flow/setup-progress.ts';
+  import ProjectDiscovery from '#lib/chats/ProjectDiscovery.svelte';
   import TelemetryConsent from '#lib/flow/TelemetryConsent.svelte';
   import { api, send, get, followRun, saveSwitches, type RevealPosition } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -79,6 +80,14 @@
   let hasReveal = $state(false);
   let runId = $state('');
   let leaving = $state(false);
+  let findingProjects = $state(false);
+  let addedProjects = $state(0);
+
+  async function bringProjects(paths: string[]) {
+    const { importProjects } = await import('#lib/chats/projects.svelte.ts');
+    await importProjects(paths);
+    addedProjects += paths.length;
+  }
   const homeReady = $derived(
     screen === 'run' &&
       !hasReveal &&
@@ -790,7 +799,38 @@
               </span>
             {/if}
           </div>
+          {#if pending?.liveReads && pending.sources?.agents && !pending.privateMode}
+            <div
+              class="mt-7 flex w-full flex-wrap items-center justify-between gap-3 rounded-12 border border-border-subtle bg-surface-card p-4 text-start"
+            >
+              <div class="flex-1 basis-52">
+                <p role="status" class="font-semibold">
+                  {#if addedProjects}
+                    {addedProjects} {addedProjects === 1 ? 'project' : 'projects'} added
+                  {:else}
+                    Bring your projects into Uuli
+                  {/if}
+                </p>
+                <p class="mt-1 text-small text-content-secondary">
+                  {addedProjects
+                    ? 'Open Projects in the sidebar to pick up where you left off.'
+                    : 'Find working folders from your recent AI sessions.'}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                disabled={leaving}
+                onclick={() => (findingProjects = true)}
+              >
+                <Icon name="folder" size={16} />
+                {addedProjects ? 'Find more' : 'Find projects'}
+              </Button>
+            </div>
+          {/if}
         </section>
+        {#if findingProjects}
+          <ProjectDiscovery onclose={() => (findingProjects = false)} onimport={bringProjects} />
+        {/if}
       {:else if pickingAI || (at >= 0 && screen !== 'landing')}
         <ConnectWelcome
           {comparing}

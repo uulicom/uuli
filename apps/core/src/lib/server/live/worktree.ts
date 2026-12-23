@@ -1,7 +1,20 @@
 // Worktree setup uses only folder settings and the selected local Git revision.
 // docs/decisions/2026-12-17_isolated-worktrees.md
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { copyFile, mkdtemp, writeFile, readdir, lstat, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
@@ -47,6 +60,7 @@ export type Worktree = {
   base?: 'main' | 'local' | 'head' | 'branch';
   baseRef?: string;
   cargoTarget?: string;
+  copied?: string[];
 };
 export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume' | 'branch';
 
@@ -616,6 +630,73 @@ function setupDirectory(root: string, name: string, missing = false) {
     if (!directory(path) || lstatSync(join(path, '.git'), { throwIfNoEntry: false })) return;
   }
   return path;
+}
+
+// An approved copy is independent of the original. Require Git to ignore the file
+// on both sides and never replace anything already in the checkout.
+async function copySettings(chat: string, tree: Worktree, signal?: AbortSignal) {
+  const { approvedCopies } = await import('../repo-config.ts');
+  const plan = await approvedCopies(chat, tree.source);
+  if (!plan) return true;
+  if (tree.base === 'branch' && (!plan.baseBranch || tree.baseRef !== plan.baseBranch)) return true;
+  const { files } = plan;
+  if (await unignoredPreviewFile(tree, files)) return false;
+  const ignored = await git(tree, tree.source, ['check-ignore', '--', ...files], 'inspect');
+  const matches = new Set(ignored?.trimEnd().split('\n'));
+  if (files.some((name) => !matches.has(name))) return false;
+  const { fileAt } = await import('./development.ts');
+  if (
+    !tree.initial ||
+    (await previewHead(tree)) !== tree.initial ||
+    (await approvedCopies(chat, tree.source))?.revision !== plan.revision ||
+    !linked(tree) ||
+    signal?.aborted
+  )
+    return false;
+  const copies = files.map((name) => {
+    const { path, info } = fileAt(tree.source, name);
+    const parent = dirname(name);
+    const target = join(tree.folder, name);
+    if (
+      (parent !== '.' && !setupDirectory(tree.folder, parent)) ||
+      lstatSync(target, { throwIfNoEntry: false })
+    )
+      throw Error();
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const st = fstatSync(fd);
+      if (
+        !st.isFile() ||
+        st.nlink !== 1 ||
+        st.ino !== info.ino ||
+        st.dev !== info.dev ||
+        st.size !== info.size ||
+        realpathSync(path) !== path
+      )
+        throw Error();
+      const data = Buffer.alloc(st.size);
+      if (readSync(fd, data, 0, data.length, 0) !== data.length) throw Error();
+      return { name, target, data };
+    } finally {
+      closeSync(fd);
+    }
+  });
+  for (const { name, target, data } of copies) {
+    if (realpathSync(dirname(target)) !== dirname(target)) throw Error();
+    const fd = openSync(
+      target,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600
+    );
+    try {
+      if (realpathSync(target) !== target || !linked(tree)) throw Error();
+      writeFileSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+    (tree.copied ??= []).push(name);
+  }
+  return true;
 }
 
 export async function prepareTree(
@@ -1358,12 +1439,20 @@ export async function beginWork(
       if (
         setup &&
         purposeOf(chat, path) !== 'checkout-pr' &&
+        !(await copySettings(chat, tree, signal).catch(() => false))
+      )
+        return failure(
+          'Check that the selected files exist and are ignored in both checkouts. The new worktree was kept.'
+        );
+      if (
+        setup &&
+        purposeOf(chat, path) !== 'checkout-pr' &&
         !(await prepareTree(chat, tree, signal, setup === 'links').catch(() => false))
       )
         return failure(
           'Worktree setup failed. The new checkout was kept. Check ignored folders, access and the setup command before trying again.'
         );
-      if (tree.cargoTarget) await mem.setSetting(treeKey(chat), tree);
+      if (tree.cargoTarget || tree.copied) await mem.setSetting(treeKey(chat), tree);
     }
     const now = await mem.getSetting<AccessChoice>('access');
     if (

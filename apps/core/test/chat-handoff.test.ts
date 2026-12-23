@@ -186,6 +186,102 @@ test('a silent worker pauses for retry with an explicit failure while the parent
   assert.match(rows[0].receipt.summary, /worker timed out/);
 });
 
+test('a lost final message preserves completed and findings receipts and still honors failed checks', async () => {
+  const { queueIdle } = await import('../src/lib/server/workflows/runtime.ts');
+  const { trackRequest } = await import('#lib/server/ai/health.ts');
+  const { stopAnswer } = await import('#lib/server/chats.ts');
+  for (const outcome of [
+    'completed',
+    'findings',
+    'bad check',
+    'blocked',
+    'invalid',
+    'stop',
+    'quota'
+  ] as const) {
+    const { id } = await createChat({});
+    let parent = true;
+    let limit: number | undefined;
+    const summary = 'The pear orchard has five rows.';
+    useCliRunner(
+      fakeCli(async (run) => {
+        if (parent) {
+          parent = false;
+          await toolThrough(run, 'start_chats', { tasks: [tasks[0]] });
+          return { text: 'Review the work.' };
+        }
+        if (run.turnTime?.idleLimitMs === undefined) return { text: 'A summary.' };
+        await toolThrough(run, 'report_handoff', {
+          summary,
+          outcome: ['bad check', 'quota', 'stop'].includes(outcome)
+            ? 'completed'
+            : outcome === 'invalid'
+              ? 'findings'
+              : outcome,
+          checks: [{ name: 'Count', passed: outcome !== 'bad check' }],
+          ...(outcome === 'findings'
+            ? {
+                findings: [
+                  { id: 'water', severity: 'suggestion', summary: 'Review the watering schedule.' }
+                ]
+              }
+            : {}),
+          ...(outcome === 'blocked' ? { guidance: 'Which row should I plant first?' } : {})
+        });
+        limit = run.turnTime?.idleLimitMs;
+        if (outcome === 'quota') trackRequest(access.agent)({ ok: false, why: 'limit' });
+        if (outcome === 'stop') {
+          const { workers } = await import('#lib/server/workflows/active.ts');
+          const child = [...workers.keys()].find(
+            (key) => workers.get(key)!.run.parent_chat_id === id
+          )!;
+          stopAnswer(child, (await getChat(child))!.messages.findLast((m) => m.role === 'you')!.id);
+        }
+        return outcome === 'findings' ? { code: 1 } : { timedOut: true };
+      }).runner
+    );
+    const original = say(id, 'Ask for a separate chat to count orchard rows.');
+    await until(() => permitAsks().some((a) => a.chat === id));
+    const card = permitAsks().find((a) => a.chat === id)!;
+    assert.equal(
+      await answerHandoff(card.id, card.code, true, { ...choice, selected: [0] }),
+      'started'
+    );
+    await original;
+    await until(() => limit !== undefined);
+    await until(queueIdle);
+    const { rows } = await (
+      await memory()
+    ).db.query<{
+      status: string;
+      child_chat_id: string;
+      receipt: { summary: string; outcome: string };
+    }>(
+      'select t.status,t.child_chat_id,t.receipt from workflow_tasks t join workflow_runs r on r.id=t.run_id where r.parent_chat_id=$1',
+      [id]
+    );
+    const row = rows[0];
+    const terminal = outcome !== 'blocked' && outcome !== 'invalid';
+    assert.equal(limit, terminal ? 25000 : 240000, outcome);
+    if (outcome === 'quota' || outcome === 'stop') {
+      trackRequest(access.agent)({ ok: true });
+      assert.equal(row.status, outcome === 'quota' ? 'paused_quota' : 'cancelled');
+      continue;
+    }
+    assert.equal(
+      row.status,
+      terminal && outcome !== 'bad check' ? 'completed' : 'waiting_user',
+      outcome
+    );
+    if (terminal) {
+      assert.equal(row.receipt.summary, summary);
+      assert.equal(row.receipt.outcome, outcome === 'bad check' ? 'completed' : outcome);
+      const reply = (await getChat(row.child_chat_id))!.messages.at(-1)!;
+      assert.equal(reply.text, summary);
+      assert.ok(!reply.failed);
+    }
+  }
+});
 test('Launch survives the end of a turn and a new session. Old codes and duplicate replies cannot run it', async () => {
   const { id } = await createChat({ title: 'Branch survey' });
   let receipt = '';

@@ -129,6 +129,7 @@ export interface LiveTurn {
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
+  onHandoff?: (terminal: boolean) => void;
   pauseIdle?: () => () => void;
   decision?: (text: string) => void;
   imageSlots?: number;
@@ -404,6 +405,7 @@ export function closeTurn(turn: LiveTurn): void {
   turn.closed = true;
   delete turn.diagnostics;
   delete turn.onTool;
+  delete turn.onHandoff;
   delete turn.pauseIdle;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();

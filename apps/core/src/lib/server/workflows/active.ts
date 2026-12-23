@@ -21,6 +21,14 @@ export interface Worker {
     builds?: import('@uuli/contract').BuildSlice[];
   };
 }
+// A worker can deliver the result before its provider sends the final chat message.
+export function terminalReport(worker: Worker) {
+  const report = worker.report;
+  if (worker.blocked || !report?.summary?.trim()) return;
+  if (report.outcome === 'completed' || (report.outcome === 'findings' && report.findings?.length))
+    return report.summary;
+}
+
 export const workers = new Map<string, Worker>();
 
 // Only the worker named in a reviewed preview handoff may request a managed start.

@@ -12,9 +12,10 @@ import { avatarIcon, identityRequest, identityPrompt } from '#lib/server/workflo
 const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
 export async function GET({ url }) {
-  const icon = 'avatar:' + url.searchParams.get('avatar');
+  const project = url.searchParams.has('projectAvatar');
+  const icon = 'avatar:' + url.searchParams.get(project ? 'projectAvatar' : 'avatar');
   if (!avatarIcon.test(icon)) error(404);
-  const png = await (await memory()).getSetting<string>('agent-' + icon);
+  const png = await (await memory()).getSetting<string>((project ? 'project-' : 'agent-') + icon);
   if (!png) error(404);
   return new Response(new Uint8Array(Buffer.from(png, 'base64')), {
     headers: { ...headers, 'content-type': 'image/png' }

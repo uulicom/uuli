@@ -1,3 +1,5 @@
+import { error } from '@sveltejs/kit';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { memory, type Tx } from '@uuli/memory';
 import { handoffCard, showHandoff, removeHandoff } from '../ai/permits.ts';
@@ -61,9 +63,14 @@ export async function proposalNotes(db: Tx, parent: string) {
 export async function proposalReceipt(id: string) {
   const { rows } = await (
     await memory()
-  ).db.query<{ status: string }>('select status from workflow_proposals where id=$1', [id]);
+  ).db.query<{ status: string; needs_project: string | null }>(
+    "select status,proposal->'batch'->>'needsProject' as needs_project from workflow_proposals where id=$1",
+    [id]
+  );
   switch (rows[0]?.status) {
     case 'waiting':
+      if (rows[0].needs_project === 'true')
+        return 'I saved the steps. Choose or create a project, then review the handoff and click Launch.';
       return 'I saved the handoff for review. Click Launch to start the selected workers or Dismiss to cancel.';
     case 'declined':
       return 'You cancelled the handoff. No workers started.';
@@ -120,4 +127,55 @@ export async function answerHandoff(id: string, code: string, allow: boolean, se
     await keepCardAction(view.chat, claim.rows[0].source, id, message).catch(() => false);
   }
   return outcome;
+}
+
+// Replace the waiting card with a fresh approval code. The project choice never launches work.
+export async function prepareProject(
+  id: string,
+  code: string,
+  parent: string,
+  path: string,
+  attach: (tx: Tx) => Promise<void>
+) {
+  const view = handoffCard(id, code);
+  if (!view?.chats?.needsProject || view.chat !== parent) error(409, 'Reopen the pending handoff.');
+  const { db } = await memory();
+  const { rows } = await db.query<{ source: string; proposal: Proposal }>(
+    "select source,proposal from workflow_proposals where id=$1 and status='waiting'",
+    [id]
+  );
+  const row = rows[0];
+  if (!row?.proposal.batch.needsProject || row.proposal.parent !== parent)
+    error(409, 'The handoff has changed.');
+  const { destination } = await import('../live/start-chats.ts');
+  const current = await destination(parent, row.source);
+  if (!current || !isDeepStrictEqual(JSON.parse(JSON.stringify(current)), row.proposal.where))
+    error(409, 'The chat changed. Ask for a fresh handoff.');
+  const where = await destination(parent, row.source, undefined, path);
+  if (
+    !where ||
+    where.hidden ||
+    where.project?.shown !== path ||
+    where.project.kind !== 'code' ||
+    !where.base ||
+    where.developer
+  )
+    error(409, 'Choose a Git project with file access and isolated worktrees enabled.');
+  const batch = {
+    ...row.proposal.batch,
+    needsProject: undefined,
+    project: path,
+    developer: undefined,
+    base: { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
+  };
+  await db.transaction(async (tx) => {
+    const claim = await tx.query(
+      "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal->'batch'->>'needsProject'='true' returning id",
+      [id, JSON.stringify({ ...row.proposal, where, batch })]
+    );
+    if (!claim.rows.length) error(409, 'The handoff has already changed.');
+    await attach(tx);
+  });
+  removeHandoff(id);
+  showHandoff(id, parent, batch, view.created);
 }

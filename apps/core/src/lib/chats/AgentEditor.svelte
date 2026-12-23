@@ -7,6 +7,14 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
+  import {
+    artStyles,
+    imageTypes,
+    imageProblem,
+    openAvatar,
+    cropAvatar,
+    generateAvatar
+  } from './avatar-image.ts';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
@@ -44,10 +52,6 @@
         ? [{ value: 'auto', label: 'Auto (saved)', disabled: true }]
         : [])
   ]);
-  const styles = [
-    { id: 'uuli', label: 'Uuli style' },
-    { id: 'custom', label: 'My style' }
-  ];
   let name = $state(initial ? (editing ? initial.name : initial.name.slice(0, 59) + ' copy') : '');
   let summary = $state(initial ? roleLabel(initial) : '');
   const defaultTone = defaultPersonality(initial?.id);
@@ -117,30 +121,9 @@
 
   // Keep the original local. Only the square preview is saved, when the user saves the agent.
   async function preview(file: Blob) {
-    if (
-      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
-      file.size > 20 * 1024 * 1024
-    )
-      throw Error();
-    const image = await createImageBitmap(file);
+    const image = await openAvatar(file);
     try {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 256;
-      const context = canvas.getContext('2d');
-      if (!context) throw Error();
-      const side = Math.min(image.width, image.height);
-      context.drawImage(
-        image,
-        (image.width - side) / 2,
-        (image.height - side) / 2,
-        side,
-        side,
-        0,
-        0,
-        256,
-        256
-      );
-      portrait = canvas.toDataURL('image/png');
+      portrait = cropAvatar(image);
     } finally {
       image.close();
     }
@@ -156,7 +139,7 @@
       await preview(file);
       generating = generated = false;
     } catch {
-      problem = 'Choose a PNG, JPEG or WebP image up to 20 MB.';
+      problem = imageProblem;
     } finally {
       busy = '';
     }
@@ -168,22 +151,14 @@
     busy = 'portrait';
     pending = new AbortController();
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'portrait', profile: artist, description, style }),
-        signal: pending.signal
-      });
-      if (response.status === 403) {
-        problem = 'Check text sharing for this Codex profile in Settings.';
-        return;
-      }
-      if (!response.ok) throw Error();
-      await preview(await response.blob());
+      await preview(await generateAvatar(artist, description, style, pending.signal));
       generated = true;
-    } catch {
+    } catch (e) {
       if (!pending.signal.aborted)
-        problem = 'Codex didn’t return a portrait. Try another description or upload an image.';
+        problem =
+          e instanceof Refused && e.status === 403
+            ? 'Check text sharing for this Codex profile in Settings.'
+            : 'Codex didn’t return a portrait. Try another description or upload an image.';
     } finally {
       busy = '';
     }
@@ -288,7 +263,7 @@
         <input
           hidden
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept={imageTypes.join(',')}
           bind:this={picker}
           onchange={upload}
         />
@@ -331,7 +306,7 @@
           {#if codex.length}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <fieldset disabled={busy === 'portrait'}>
-                <Segmented label="Portrait style" bind:value={style} options={styles} />
+                <Segmented label="Portrait style" bind:value={style} options={artStyles} />
               </fieldset>
               {#if codex.length > 1}
                 <Dropdown

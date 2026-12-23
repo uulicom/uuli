@@ -9,6 +9,8 @@ import { hasIdleThread, plainHistory } from './ai/continuity.ts';
 import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { isLocalStop } from './ai/local-stop.ts';
+import { workerLimited } from './ai/plan-usage.ts';
+import { terminalReport } from './workflows/active.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
@@ -2014,7 +2016,18 @@ async function answerTurn(
   if (turn?.lines.length) recalled.evidence = [...recalled.evidence, ...turn.lines];
   const drafts = draftsOf(turn);
   const hasCards = r.ok && drafts.length > 0;
-  progress?.answered(!!raw || hasCards || !!input.signal?.aborted);
+  const delivered = worker && terminalReport(worker);
+  const recovered =
+    delivered &&
+    !raw.trim() &&
+    !hasCards &&
+    !input.signal?.aborted &&
+    !worker?.controller?.signal.aborted &&
+    (r.ok || r.why !== 'limit') &&
+    !workerLimited(agent)
+      ? delivered
+      : undefined;
+  progress?.answered(!!raw || !!recovered || hasCards || !!input.signal?.aborted);
   raw = raw.trim();
   // What the user told Uuli and asked it to forget came through the note and forget tools.
   const automatic = notesOf(turn);
@@ -2071,14 +2084,14 @@ async function answerTurn(
   // said from state; with nothing changed the turn failed, and says so with Try again.
   const stated = body || drafts.length || !raw ? [] : await saidFromState(turn, noted);
   const claudeStop =
-    agent.cli === 'claude' && input.chat && !hasCards && !body && !stated.length
+    agent.cli === 'claude' && input.chat && !hasCards && !recovered && !body && !stated.length
       ? !r.ok && isClaudeStop(r.why)
         ? r.why
         : r.ok || r.why === 'failed' || r.why === 'unreadable'
           ? 'claude-stopped'
           : undefined
       : undefined;
-  const workerTimeout = !!worker && !r.ok && r.why === 'timeout';
+  const workerTimeout = !!worker && !recovered && !r.ok && r.why === 'timeout';
   const failure = claudeStop
     ? claudeMessage(claudeStop)
     : !r.ok && r.why === 'timeout'
@@ -2098,12 +2111,13 @@ async function answerTurn(
                   ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
                   : UNREACHABLE
               );
-  if (workerTimeout && worker) {
+  if (workerTimeout && worker && !delivered) {
     worker.report = { ...worker.report, outcome: 'failed', summary: failure };
   }
   const report = writes.summary();
-  const answer =
-    workerTimeout || claudeStop || (!r.ok && isLocalStop(r.why))
+  const answer = recovered
+    ? [report, shown(recovered)].filter(Boolean).join('\n\n')
+    : workerTimeout || claudeStop || (!r.ok && isLocalStop(r.why))
       ? [report, shown(failure)].filter(Boolean).join('\n\n')
       : report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
@@ -2138,7 +2152,7 @@ async function answerTurn(
   // What the answer says was held: only what may bear on the question (`gate.aside` in recall).
   const held = gate.heldSaid();
   const failed =
-    !workerTimeout && (hasCards || (raw && (body || stated.length)))
+    !workerTimeout && (recovered || hasCards || (raw && (body || stated.length)))
       ? {}
       : { failed: true as const };
   // A turn that asked to forget keeps no trace: its prompt held the line it forgot.

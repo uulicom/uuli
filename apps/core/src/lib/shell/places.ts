@@ -157,7 +157,7 @@ export function placesFor(system: string): Place[] {
 }
 
 export const railPlaces = PLACES.filter((p) =>
-  ['/home', '/list', '/agents', '/agents?tab=connections'].includes(p.href)
+  ['/home', '/list', '/agents', '/agents?tab=connections', '/defender'].includes(p.href)
 );
 
 export interface Notice {
