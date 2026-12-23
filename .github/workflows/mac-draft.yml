@@ -255,8 +255,7 @@ jobs:
           test "$(uname -m)" = arm64
           brew install librsvg
           python -m pip install --require-hashes --only-binary=:all: -r apps/desktop/scripts/requirements-dmg.txt
-          npm ci --ignore-scripts --no-audit --no-fund
-          dotnet --list-runtimes -w @uuli/desktop
+          npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
@@ -437,19 +436,29 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       TRIPLE: ${{ matrix.triple }}
       CPU: ${{ matrix.cpu }}
-      UULI_BUILD_SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require the planned revision on main before using it
+        shell: bash
+        env:
+          REVISION: ${{ needs.plan.outputs.sha }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$REVISION" HEAD
+          git checkout --detach "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+          package-manager-cache: false
           architecture: ${{ matrix.cpu }}
-      - name: Match CPU, commit and app version to this draft
+      - name: Match CPU and app version to this draft
         run: |
-          node -e "if(process.arch!==process.env.CPU || require('child_process').execSync('git rev-parse HEAD').toString().trim()!==process.env.UULI_BUILD_SHA) throw Error('Wrong runner or revision')"
+          node -e "if(process.arch!==process.env.CPU) throw Error('Wrong runner architecture')"
           node apps/desktop/scripts/desktop-draft.mjs version
       - name: Install Linux build tools
         if: runner.os == 'Linux'
@@ -538,18 +547,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require the planned revision on main before using it
+        shell: bash
+        env:
+          REVISION: ${{ needs.plan.outputs.sha }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$REVISION" HEAD
+          git checkout --detach "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+          package-manager-cache: false
       - id: publisher
         name: Prepare the locked bundler without package scripts
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if (!$env:WINDOWS_PUBLISHER) { throw 'No Windows publisher configured' }
           "name=$env:WINDOWS_PUBLISHER" >> $env:GITHUB_OUTPUT
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
           dotnet --list-runtimes
           rustup target add $env:TRIPLE
           node apps/desktop/scripts/desktop-draft.mjs version
@@ -600,11 +620,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require the planned revision on main before using it
+        shell: bash
+        env:
+          REVISION: ${{ needs.plan.outputs.sha }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$REVISION" HEAD
+          git checkout --detach "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+          package-manager-cache: false
           architecture: ${{ matrix.cpu }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
