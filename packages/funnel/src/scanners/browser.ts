@@ -662,7 +662,9 @@ const X_RESERVED = words(
 function quotedPost(title: string, on: RegExp): string | null {
   const m = title.match(on);
   if (!m) return null;
-  return m[1]
+  return title
+    .slice(m.index! + m[0].length)
+    .trim()
     .replace(/^["“]|["”]$/g, '')
     .replace(MENTION, '$1')
     .trim();
@@ -705,7 +707,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'stories' || (first && !IG_RESERVED.has(first)))
         return { kind: 'profile', platform: pid };
       if (first === 'p' || first === 'reel' || first === 'tv') {
-        const post = quotedPost(title, /on Instagram:\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on Instagram:/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -719,7 +721,10 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'messages' || first === 'i') return PRIVATE;
       if (first && !X_RESERVED.has(first)) {
         if (seg[1] !== 'status') return { kind: 'profile', platform: pid };
-        const post = quotedPost(title, /on (?:X|Twitter):\s*(.+?)\s*\/\s*(?:X|Twitter)\s*$/i);
+        const end = title.lastIndexOf('/');
+        if (end < 0 || !/^(?:X|Twitter)$/i.test(title.slice(end + 1).trim()))
+          return { kind: 'skip' };
+        const post = quotedPost(title.slice(0, end), /on (?:X|Twitter):/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -727,7 +732,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
     case 'threads':
       if (first.startsWith('@')) {
         if (seg[1] !== 'post') return { kind: 'profile', platform: pid };
-        const post = quotedPost(title, /on Threads:?\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on Threads:?/i);
         if (!post) return { kind: 'skip' };
         title = post;
       }
@@ -746,7 +751,7 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
       if (first === 'in' || first === 'pub') return { kind: 'profile', platform: pid };
       if (first === 'messaging' || first === 'feed' || first === 'mynetwork') return PRIVATE;
       if (first === 'posts') {
-        const post = quotedPost(title, /on LinkedIn:\s*(.+?)\s*$/i);
+        const post = quotedPost(title, /on LinkedIn:/i);
         if (!post) return { kind: 'skip' };
         title = post.replace(/\s*\|\s*\d+\s+comments?$/i, '');
       }
@@ -773,9 +778,15 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
     case 'spotify':
       if (first === 'user') return { kind: 'profile', platform: pid };
       // "Song - song and lyrics by Artist" keeps the artist; a playlist's maker may be a private person.
-      title = title
-        .replace(/\s+-\s+playlist by .+?(?=\s+\|\s+Spotify|$)/i, '')
-        .replace(/\s+-\s+(song|album|single|ep)( and lyrics)? by\s+/i, ', by ');
+      title = title.replace(/\s+/g, ' ');
+      {
+        const start = title.search(/ - playlist by /i);
+        if (start >= 0) {
+          const suffix = title.slice(start).match(/ \| Spotify$/i);
+          title = title.slice(0, start) + (suffix?.[0] ?? '');
+        }
+      }
+      title = title.replace(/ - (song|album|single|ep)( and lyrics)? by /i, ', by ');
       break;
   }
 

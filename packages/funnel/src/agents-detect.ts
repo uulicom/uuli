@@ -38,7 +38,7 @@ const PROFILE_MARKERS: Record<AgentCli, string[]> = {
 
 /** "2.1.328 (Claude Code)" or "codex-cli 0.167.0" gives the version number. */
 export function parseVersion(text: string): string | null {
-  return /(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?)/.exec(text)?.[1] ?? null;
+  return /(?<!\d)(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?)/.exec(text)?.[1] ?? null;
 }
 
 /** The folder's own name as a label: ".claude-work" gives "work". */

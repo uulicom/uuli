@@ -727,7 +727,8 @@ function mailText(m: PersonaMail): string {
   if (!m.html) return m.text ?? m.subject;
   const plain = (h: string) =>
     h
-      .replace(/<[^>]+>/g, '')
+      .replace(/<[^<>]*>/g, '')
+      .replaceAll('<', '‹')
       .replace(/&amp;/g, '&')
       .trim();
   return m.html

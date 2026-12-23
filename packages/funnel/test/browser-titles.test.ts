@@ -64,14 +64,8 @@ test('page titles are read only with the Searches and pages switch, in Chrome an
   assert.deepEqual(byKind(off, 'page'), []);
   assert.deepEqual(byKind(off, 'search'), []);
   const domains = byKind(off, 'domain').map((d) => d.key);
-  assert.ok(
-    domains.some((k) => k.endsWith('nytimes.com')),
-    'Chrome sites still count'
-  );
-  assert.ok(
-    domains.some((k) => k.endsWith('bbc.com')),
-    'Safari sites still count'
-  );
+  assert.ok(domains.includes('nytimes.com'), 'Chrome sites still count');
+  assert.ok(domains.includes('bbc.com'), 'Safari sites still count');
 
   // Full Disk Access alone does not read Safari's titles.
   const fullDisk = await browserScanner.run(ctxFor(home, [], NOW, { fullDisk: true }));

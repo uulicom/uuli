@@ -118,7 +118,8 @@ test('isUnavailable knows an unavailable answer from every other answer', () => 
 // exists only on macOS and Linux.
 const saysSigterm = (file: string) => [
   '-e',
-  `process.on('SIGTERM', () => { require('node:fs').writeFileSync(${JSON.stringify(file)}, 'term'); process.exit(0); }); setInterval(() => {}, 1000);`
+  `process.on('SIGTERM', () => { require('node:fs').writeFileSync(process.argv[1], 'term'); process.exit(0); }); setInterval(() => {}, 1000);`,
+  file
 ];
 
 test(
