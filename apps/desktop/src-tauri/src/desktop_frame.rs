@@ -124,6 +124,29 @@ mod native {
         }
     }
 
+    // Mutter can discard a maximize request before it has mapped the
+    // hidden main window. Apply it on the first map only, so hiding and
+    // reopening a window later respects the user's subsequent adjustments.
+    #[cfg(target_os = "linux")]
+    fn maximize(window: &WebviewWindow) {
+        use gtk::prelude::*;
+        let parent = window.clone();
+        let _ = window.with_webview(move |_| {
+            let Ok(gtk) = parent.gtk_window() else { return };
+            if gtk.is_mapped() {
+                gtk.maximize();
+                return;
+            }
+            let first = std::cell::Cell::new(true);
+            gtk.connect_map_event(move |mapped, _| {
+                if first.replace(false) {
+                    mapped.maximize();
+                }
+                gtk::glib::Propagation::Proceed
+            });
+        });
+    }
+
     pub fn restore(window: &WebviewWindow, splash: bool) {
         let saved = read(window.app_handle());
         let monitors = window.available_monitors().unwrap_or_default();
@@ -154,6 +177,9 @@ mod native {
             let _ = window.set_size(PhysicalSize::new(f.width, f.height));
             let _ = window.set_position(PhysicalPosition::new(f.x, f.y));
             if f.maximized {
+                #[cfg(target_os = "linux")]
+                maximize(window);
+                #[cfg(not(target_os = "linux"))]
                 let _ = window.maximize();
             }
         }
