@@ -78,7 +78,8 @@ export function asyncQuestions(raw: unknown, developer = false): ProviderQuestio
 export function validReplies(
   questions: ProviderQuestion[],
   replies: unknown,
-  developer = false
+  developer = false,
+  limit = 2000
 ): replies is string[][] {
   return (
     Array.isArray(replies) &&
@@ -90,7 +91,7 @@ export function validReplies(
         answers.length > 0 &&
         answers.length <= 12 &&
         new Set(answers).size === answers.length &&
-        answers.every((a) => text(a, 2000, developer)) &&
+        answers.every((a) => text(a, limit, developer)) &&
         (answers.length === 1 ||
           (q.multiple && answers.every((a) => q.choices.some((c) => c.label === a))))
       );

@@ -56,7 +56,11 @@
   {#each permits.asks as ask (ask.id)}
     <div class="decision">
       {@render source(
-        ask.chat ? rows.find((r) => r.id === ask.chat)?.title || 'Requesting chat' : ask.where,
+        ask.chat
+          ? rows.find((r) => r.id === ask.chat)?.title ||
+              ask.local?.workflowInput?.workerName ||
+              'Requesting chat'
+          : ask.where,
         ask.chat,
         'permit-' + ask.id
       )}

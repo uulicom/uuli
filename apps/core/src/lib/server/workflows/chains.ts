@@ -17,7 +17,8 @@ export async function launchChains(
   agents: AgentDefinition[],
   notes: Record<string, string> | undefined,
   signal: AbortSignal,
-  chatProject = false
+  chatProject = false,
+  permissions?: import('../live/worker-grants.ts').WorkerPermissions
 ) {
   const { db } = await memory();
   await db.transaction(async (tx) => {
@@ -38,6 +39,7 @@ export async function launchChains(
       const steps = compile(stages, agents, notes);
       for (const [i, step] of steps.entries()) {
         step.project = project;
+        step.permissions = permissions;
         if (chatProject) step.chatProject = true;
         step.workers[0].target.mode = chain[i].mode;
       }

@@ -10,7 +10,7 @@ import {
   treeKey,
   connectorKey
 } from '../folder-defaults.ts';
-import { sessionOf, setCommandsFine, setSessionSaving, setPreset } from '../live/session.ts';
+import { sessionOf, setSessionSaving, setPreset } from '../live/session.ts';
 import { addable } from '../live/write-scope.ts';
 import { beginWork, linked } from '../live/worktree.ts';
 import { startAuto } from '../live/mode.ts';
@@ -122,7 +122,8 @@ export async function handoffWorkspace(
   }
   if (!session && h.developer) {
     const mode = h.choice.mode;
-    const review = mode === 'auto' ? undefined : mode === 'plan' ? 'plan' : 'ask';
+    const review =
+      mode === 'auto' && !run.stages[0].permissions ? undefined : mode === 'plan' ? 'plan' : 'ask';
     if (review && mode !== review)
       await mem.setSetting(chatChoiceKey(id), { ...h.choice, mode: review });
     try {
@@ -134,7 +135,7 @@ export async function handoffWorkspace(
           project,
           signal,
           true,
-          review ? false : 'links',
+          review && !run.stages[0].permissions?.commands ? false : 'links',
           review,
           false
         )) ?? null;
@@ -147,16 +148,12 @@ export async function handoffWorkspace(
       h.path,
       h.base,
       undefined,
-      h.commands ? 'links' : false,
+      run.stages[0].permissions?.commands ? 'links' : false,
       signal
     );
     if (!result.ok) throw Error();
     session = result.session;
-    if (
-      !setSessionSaving(id, session.id, h.autoSave ? 'auto' : 'review') ||
-      (h.commands && !setCommandsFine(id, session.id, true))
-    )
-      throw Error();
+    if (!setSessionSaving(id, session.id, 'review')) throw Error();
   }
   if (!session || signal.aborted) throw Error();
   if (h.developer?.isolated === false) {
@@ -166,6 +163,7 @@ export async function handoffWorkspace(
   const mode = h.choice.mode;
   if (
     h.developer &&
+    !run.stages[0].permissions &&
     mode &&
     mode !== 'ask' &&
     mode !== 'plan' &&

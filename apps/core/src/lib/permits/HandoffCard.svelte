@@ -21,6 +21,7 @@
   import { modes, type ChatMode } from '../chats/models.ts';
   import { untrack } from 'svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { answer } from './permits.svelte.ts';
@@ -88,9 +89,27 @@
   let stageModes = $state(
     untrack(() => specialists.map((id, i) => batch.tasks[i].mode ?? preferred(id)))
   );
-  let worktrees = $state(false);
-  let commands = $state(false);
-  let autoSave = $state(false);
+  const requested = $derived(batch.proposedPermissions);
+  const suggested = $derived([
+    ...new Set(requested?.commandPrefixes?.map((s) => s.trim().replace(/ +/g, ' ')) ?? [])
+  ]);
+  let worktrees = $state(
+    untrack(
+      () =>
+        !developer &&
+        !!(
+          (batch.base || batch.needsProject) &&
+          (requested?.autoSave || requested?.commands || suggested.length)
+        )
+    )
+  );
+  const isolated = $derived(developer ? batch.developer === 'isolated' : ordered || worktrees);
+  let commands = $state(
+    untrack(() => !!(requested?.commands ?? requested?.commandPrefixes?.length))
+  );
+  let autoSave = $state(untrack(() => !!requested?.autoSave));
+  let prefixes = $state(untrack(() => [...suggested]));
+  let allChecks = $state(untrack(() => !suggested.length));
   let busy = $state(false);
   let problem = $state('');
   const durable = $derived(ask.id.startsWith('handoff-'));
@@ -119,8 +138,9 @@
               modes: stageModes,
               developer,
               worktrees: ordered ? !developer : worktrees,
-              commands: worktrees && commands,
-              autoSave: worktrees && autoSave
+              commands: isolated && commands,
+              ...(isolated && commands && !allChecks && { commandPrefixes: prefixes }),
+              autoSave: isolated && autoSave
             }
           : undefined
       );
@@ -519,7 +539,9 @@
               : batch.developer === 'isolated'
                 ? 'Each chat can run commands and edit its own worktree.'
                 : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
-            {#if developer && selected.some((i) => chains[i].some((s) => s.mode === 'auto') || stageModes[i] === 'auto')}
+            {#if developer && isolated && (requested || commands || autoSave)}
+              The permissions below take precedence over Auto. Plan stays read-only.
+            {:else if developer && selected.some((i) => chains[i].some((s) => s.mode === 'auto') || stageModes[i] === 'auto')}
               Auto lets your provider make changes without asking.
             {/if}
           </span>
@@ -544,27 +566,76 @@
             </span>
           </span>
         </label>
-        {#if worktrees}
-          <div class="grid gap-2 ps-6">
-            <label class="flex items-start gap-2">
-              <input
-                class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
-                type="checkbox"
-                bind:checked={commands}
-              /> Allow commands and checks to edit files in each worktree
-            </label>
-            <label class="flex items-start gap-2">
-              <input
-                class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
-                type="checkbox"
-                bind:checked={autoSave}
-              /> Save ordinary edits automatically, even after reading other sources
-            </label>
-            <p class="text-content-secondary">
-              Sessions last up to 8 hours. Downloads and commits need separate approval.
-            </p>
+      {/if}
+      {#if isolated || requested}
+        <section class="grid gap-3 border border-border-control rounded-12 p-3">
+          <div>
+            <h3 class="font-semibold">Permissions for these workers</h3>
+            {#if requested}
+              <p class="mt-1 text-content-secondary wrap-anywhere">
+                <span class="font-medium">
+                  Requested by {batch.requestedBy ?? batch.provider}
+                </span>{#if requested.reason}
+                  · {requested.reason}{/if}
+              </p>
+            {/if}
           </div>
-        {/if}
+          {#if !isolated}
+            <p class="text-content-secondary">These permissions require an isolated worktree.</p>
+          {/if}
+          <div class="flex items-center justify-between gap-3">
+            <span>Auto-save edits inside isolated worktrees</span>
+            <Toggle
+              label="Auto-save edits inside isolated worktrees"
+              disabled={!isolated}
+              checked={isolated && autoSave}
+              onchange={(value) => (autoSave = value)}
+            />
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <span>Run sandboxed checks inside isolated worktrees</span>
+            <Toggle
+              label="Run sandboxed checks inside isolated worktrees"
+              disabled={!isolated}
+              checked={isolated && commands}
+              onchange={(value) => {
+                if (value && !prefixes.length) prefixes = [...suggested];
+                commands = value;
+              }}
+            />
+          </div>
+          {#if suggested.length && isolated && commands}
+            <div class="grid gap-2">
+              {#if !allChecks}
+                <div class="flex flex-wrap gap-1.5">
+                  {#each prefixes as prefix (prefix)}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={'Remove ' + prefix}
+                      class="max-w-full min-w-0"
+                      onclick={() => {
+                        prefixes = prefixes.filter((s) => s !== prefix);
+                        if (!prefixes.length) commands = false;
+                      }}
+                    >
+                      <code class="truncate" title={prefix}>{prefix}</code>
+                      <span aria-hidden="true">×</span>
+                    </Button>
+                  {/each}
+                </div>
+              {/if}
+              <div class="flex items-center justify-between gap-3 text-content-secondary">
+                <span>Allow all supported sandboxed checks</span>
+                <Toggle label="Allow all supported sandboxed checks" bind:checked={allChecks} />
+              </div>
+            </div>
+          {/if}
+          <p class="text-content-secondary">
+            Scoped to these isolated worktrees only. Commits, pushes, deletes, secrets, and external
+            tools still ask you.
+          </p>
+        </section>
       {/if}
       {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
       <div class="action-footer">

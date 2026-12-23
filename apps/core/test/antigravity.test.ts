@@ -770,6 +770,7 @@ describe('callAi integration with Antigravity', () => {
       const runs: CliRun[] = [];
       useCliRunner(async (run) => {
         runs.push(run);
+        assert.equal(run.turnTime?.idleLimitMs, kind === 'foreground' ? undefined : 360000, kind);
         if (kind === 'pending') live.calls++;
         if (kind === 'stop') signal.abort();
         const lines = [
@@ -825,8 +826,6 @@ describe('callAi integration with Antigravity', () => {
       assert.equal(runs.length, retry ? 2 : 1, kind);
       assert.equal((await mem.egress({ limit: 100 })).length - before, runs.length);
       assert.equal(answer.ok, retry && kind !== 'twice', kind);
-      for (const run of runs)
-        assert.equal(run.turnTime?.idleLimitMs, kind === 'foreground' ? undefined : 150000, kind);
       if (retry) {
         assert.notEqual(runs[0].cwd, runs[1].cwd);
         assert.notEqual(runs[0].turnTime, runs[1].turnTime);

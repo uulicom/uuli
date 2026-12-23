@@ -101,6 +101,7 @@ const state = ((globalThis as { uuliPermits?: PermitState }).uuliPermits ??= {
   calls: new Map(),
   pending: new Map(),
   handoffs: new Map(),
+  inputs: new Map(),
   recovered: new Map(),
   allowed: new Map(),
   watchers: new Set()
@@ -110,6 +111,7 @@ interface PermitState {
   calls: Map<string, PermitCall>;
   pending: Map<string, Pending>;
   handoffs: Map<string, PermitAsk>;
+  inputs: Map<string, PermitAsk>;
   recovered: Map<string, PermitAsk>;
   /** Each scope's allowed tools, by full name; oldest scope first. */
   allowed: Map<string, Map<string, Allowed>>;
@@ -266,6 +268,9 @@ export function closeChatPermits(chat: string) {
   for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
   forgetPermits('chat:' + chat);
   removeRecoveredQuestions(chat);
+  for (const ask of state.inputs.values())
+    if (ask.chat === chat || ask.local?.workflowInput?.parent === chat)
+      syncWorkflowInputs([], ask.local!.workflowInput!.runId);
   for (const ask of state.handoffs.values()) if (ask.chat === chat) removeHandoff(ask.id);
 }
 
@@ -885,6 +890,30 @@ export function handoffCard(id: string, code: string) {
   return view && sameCode(view.code, code) ? view : undefined;
 }
 
+// The task receipt is durable. A code is good only for this version of this pause, in this
+// process. A second SSE subscriber must not invalidate the first window's open card.
+export function syncWorkflowInputs(views: Omit<PermitAsk, 'code'>[], run?: string) {
+  const next = new Set(views.map((view) => view.id));
+  let changed = false;
+  for (const [id, ask] of state.inputs) {
+    if ((!run || ask.local?.workflowInput?.runId === run) && !next.has(id)) {
+      state.inputs.delete(id);
+      changed = true;
+    }
+  }
+  for (const view of views) {
+    if (state.inputs.has(view.id)) continue;
+    state.inputs.set(view.id, { ...view, code: randomBytes(18).toString('base64url') });
+    changed = true;
+  }
+  if (changed) tell();
+}
+
+export function workflowInputCard(id: string, code: string) {
+  const view = state.inputs.get(id);
+  return view && sameCode(view.code, code) ? view : undefined;
+}
+
 /** A detached Dev window can return to its caller. Saved proposals are safe to reload. */
 export function liveDecisionsPending() {
   return state.pending.size > 0;
@@ -935,7 +964,11 @@ export function removeRecoveredQuestions(chat: string, id?: string) {
 export function permitAsks(): PermitAsk[] {
   return [...state.pending.values()]
     .map((p) => p.view)
-    .concat([...state.handoffs.values()], [...state.recovered.values()]);
+    .concat(
+      [...state.inputs.values()],
+      [...state.handoffs.values()],
+      [...state.recovered.values()]
+    );
 }
 
 /** Hears the waiting cards each time they change, and at once. Returns the way to stop. */

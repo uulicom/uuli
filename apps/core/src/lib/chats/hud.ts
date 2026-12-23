@@ -68,6 +68,40 @@ export function hudChat(
   return { id, title, status, reviews, revision: active?.fileRevision, work: active?.workApproval };
 }
 
+// A worker question already has its own decision in the HUD. Keep the parent
+// review only when it has a separate gate, rework controls or another pause.
+export function hudWorkflowParents(
+  parents: string[],
+  asks: Pick<PermitAsk, 'local'>[],
+  runs: (parent: string) => { id: string; runstate: string }[]
+) {
+  const represented = new Set<string>();
+  const covered = new Set<string>();
+  for (const ask of asks) {
+    const input = ask.local?.workflowInput;
+    if (!input?.parent || input.rework) continue;
+    represented.add(input.parent);
+    covered.add(input.runId);
+  }
+  return new Set(
+    parents.filter(
+      (parent) =>
+        !represented.has(parent) ||
+        runs(parent).some(
+          (run) =>
+            !covered.has(run.id) &&
+            [
+              'needs_user',
+              'waiting_alignment',
+              'waiting_gate',
+              'paused_quota',
+              'interrupted'
+            ].includes(run.runstate)
+        )
+    )
+  );
+}
+
 export function hudCounts(rows: HudChat[], asks: Pick<PermitAsk, 'chat'>[]) {
   const counts = { running: 0, waiting: 0, blocked: 0, finished: 0, decisions: asks.length };
   const pending = new Set(asks.flatMap((a) => (a.chat ? [a.chat] : [])));

@@ -67,6 +67,13 @@ async function settled(parent: string) {
     assert.ok(task.receipt);
   }
 }
+async function cancelPausedWorker(parent: string) {
+  const { answerWorkflowInput } = await import('#lib/server/workflows/input.ts');
+  const card = permitAsks().find((a) => a.local?.workflowInput?.parent === parent);
+  assert.ok(card?.questions?.[0].choices.length);
+  assert.ok(await answerWorkflowInput(card.id, card.code, false, undefined));
+  await until((await import('#lib/server/workflows/runtime.ts')).queueIdle);
+}
 const choice = { selected: [0, 2], worktrees: false, commands: false, autoSave: false };
 test('one review starts just the chosen items concurrently, with separate context and no shared approvals', async () => {
   const folder = await createFolder('Growing season');
@@ -184,6 +191,7 @@ test('a silent worker pauses for retry with an explicit failure while the parent
   assert.equal(rows[0].status, 'waiting_user');
   assert.equal(rows[0].receipt.outcome, 'failed');
   assert.match(rows[0].receipt.summary, /worker timed out/);
+  await cancelPausedWorker(id);
 });
 
 test('a lost final message preserves completed and findings receipts and still honors failed checks', async () => {
@@ -280,6 +288,7 @@ test('a lost final message preserves completed and findings receipts and still h
       assert.equal(reply.text, summary);
       assert.ok(!reply.failed);
     }
+    if (row.status === 'waiting_user') await cancelPausedWorker(id);
   }
 });
 test('Launch survives the end of a turn and a new session. Old codes and duplicate replies cannot run it', async () => {
@@ -444,6 +453,12 @@ test(
     const { id } = await createChat({ title: 'Growing plan' });
     await mem.setSetting(projectKey(id), '~/Code/orchard');
     await mem.db.query('update chats set title_private=true where id=$1', [id]);
+    const requestedPermissions = {
+      autoSave: true,
+      commands: true,
+      commandPrefixes: ['node --test'],
+      reason: 'Verify the orchard map.'
+    };
     let calls = 0;
     let response = '';
     useCliRunner(
@@ -462,7 +477,7 @@ test(
                 jsonrpc: '2.0',
                 id: 1,
                 method: 'tools/call',
-                params: { name: 'start_chats', arguments: { tasks } }
+                params: { name: 'handoff_work', arguments: { tasks, requestedPermissions } }
               })
             })
           );
@@ -475,6 +490,7 @@ test(
     await until(() => !!permitAsks().length || !!response);
     const ask = permitAsks()[0];
     assert.equal(ask?.chats?.base, 'local main', response);
+    assert.deepEqual(ask.chats?.proposedPermissions, requestedPermissions);
     assert.ok(
       await answerHandoff(ask.id, ask.code, true, {
         ...choice,
@@ -495,8 +511,9 @@ test(
       assert.ok((await markedPrivate([row])).has(row.id));
       const session = sessionOf(row.id);
       assert.ok(session?.worktree);
-      assert.equal(session.commandsFine, true);
-      assert.equal(session.fileSaving, 'auto');
+      // The checkout survives for review, the worker's launch grants do not.
+      assert.ok(!session.commandsFine);
+      assert.equal(session.fileSaving, 'review');
       assert.ok(!session.fetchesFine && !session.commitsFine);
       paths.add(session.folder);
     }
@@ -598,9 +615,25 @@ test(
     assert.match((await handoffRoster(id))!, /Byte \(builtin-builder, build\)/);
     let calls = 0;
     const { workflowUsage } = await import('../src/lib/server/ai/ledger.ts');
+    const { delegatedSavingAllowed, delegatedCommandAllowed } =
+      await import('#lib/server/live/session.ts');
+    const grants = new Set<string>();
     useCliRunner(
       fakeCli(() => {
-        if (workflowUsage.getStore()?.taskId) calls++;
+        const usage = workflowUsage.getStore();
+        if (usage?.taskId) {
+          calls++;
+          const s = usage.chatId && sessionOf(usage.chatId);
+          if (
+            s &&
+            delegatedSavingAllowed(s) &&
+            delegatedCommandAllowed(s, 'node --test') &&
+            !delegatedCommandAllowed(s, 'npm test') &&
+            !s.commandsFine &&
+            !s.preset
+          )
+            grants.add(s.chat);
+        }
         return { text: 'Ready.' };
       }).runner
     );
@@ -707,15 +740,20 @@ test(
                 ]
               : [...chain]
         }));
-        const launch = startChats(turn, items);
+        const proposed = { autoSave: false, commands: true, commandPrefixes: ['npm test'] };
+        const launch = startChats(turn, items, undefined, proposed);
         await until(() => permitAsks().some((a) => !!a.chats));
         const card = permitAsks().find((a) => a.chats)!;
+        assert.deepEqual(card.chats?.proposedPermissions, proposed);
         const selected = items.map((_, i) => i);
         const review = (chains: unknown) =>
           answerHandoff(card.id, card.code, true, {
             ...choice,
             selected,
             developer: true,
+            commands: true,
+            autoSave: true,
+            commandPrefixes: ['node --test'],
             chains
           });
         assert.equal(await review([]), false);
@@ -732,7 +770,16 @@ test(
         });
         assert.equal(
           await review(
-            items.map((_, i) => (i === 0 ? [{ ...chain[0], agentId: generic }, chain[1]] : chain))
+            items.map((_, i) =>
+              i === 0
+                ? [{ ...chain[0], agentId: generic }, chain[1]]
+                : i === 1
+                  ? [
+                      { ...chain[0], mode: 'ask' },
+                      { ...chain[1], mode: 'auto' }
+                    ]
+                  : chain
+            )
           ),
           'started'
         );
@@ -766,6 +813,21 @@ test(
         );
         assert.equal(new Set(rows.map((r) => r.batch_id)).size, 1);
         assert.equal(new Set(rows.map((r) => r.run_id)).size, 5);
+        // Four Plan stages stay read-only. Ask and Auto both stay within the reviewed prefixes.
+        assert.equal(grants.size, 6);
+        assert.ok(
+          rows.filter((r) => r.stage_id === 'chain-2').every((r) => grants.has(r.child_chat_id))
+        );
+        const snapshots = await mem.db.query<{
+          stages: import('#lib/server/workflows/engine.ts').Step[];
+        }>('select stages from workflow_runs where batch_id=$1', [rows[0].batch_id]);
+        for (const { stages } of snapshots.rows) {
+          assert.equal(stages.length, 2);
+          for (const step of stages) {
+            assert.ok(step.permissions?.autoSave && step.permissions.commands);
+            assert.deepEqual(step.permissions.commandPrefixes, ['node --test']);
+          }
+        }
         const { treeKey } = await import('../src/lib/server/folder-defaults.ts');
         const trees = await Promise.all(
           rows.map(
@@ -778,7 +840,11 @@ test(
           assert.ok(trees[i]);
           assert.equal(trees[i], trees[i - 1]);
           assert.equal(sessionOf(rows[i - 1].child_chat_id), null);
-          assert.equal(sessionOf(rows[i].child_chat_id)?.worktree?.folder, trees[i]);
+          const session = sessionOf(rows[i].child_chat_id)!;
+          assert.equal(session?.worktree?.folder, trees[i]);
+          assert.ok(
+            !delegatedSavingAllowed(session) && !delegatedCommandAllowed(session, 'node --test')
+          );
           assert.match(rows[i].brief, /Ready/);
         }
         const { sidebarRuns } = await import('#lib/server/workflows/sidebar.ts');
@@ -898,6 +964,11 @@ test(
           assert.equal(pretend.runs.length, 1);
           assert.ok(instructions.includes('handoff_work'), 'handoff_work');
           assert.ok(instructions.includes('handoff_status'), 'handoff_status');
+          assert.match(
+            instructions,
+            /requestedPermissions in handoff_work: autoSave.+commandPrefixes/
+          );
+          assert.match(instructions, /Only the user can grant them on the launch card/);
           assert.ok(instructions.includes('builtin-builder'), 'builtin-builder');
           assert.doesNotMatch(instructions, /Keep the existing tree labels/);
           assert.ok(!(await listChats()).some((c) => c.context === 'handoff:' + parent));

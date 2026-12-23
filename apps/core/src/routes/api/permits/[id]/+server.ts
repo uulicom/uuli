@@ -35,6 +35,13 @@ export async function POST({ params, request }) {
     (body.remember || !body.allow || (scope !== 'chat' && scope !== 'always'))
   )
     error(400);
+  if (params.id.startsWith('workflow-')) {
+    if (body.remember || index !== undefined || scope !== undefined) error(400);
+    const { answerWorkflowInput } = await import('#lib/server/workflows/input.ts');
+    if (!(await answerWorkflowInput(params.id, body.code, body.allow, body.selection)))
+      error(409, 'This worker question changed or could not be answered.');
+    return json({ ok: true });
+  }
   if (params.id.startsWith('recovered-')) {
     if (
       body.remember ||

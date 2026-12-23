@@ -6,6 +6,34 @@ function obj(value: unknown): Event {
 }
 function reduced(e: Event): Event | undefined {
   const { type } = e;
+  if (e.event === 'init') return { event: 'init', conversation_id: e.conversation_id };
+  if (e.event === 'step_update') {
+    const s = obj(e.step_update);
+    if (s.step_type !== 'TOOL_CALL') return;
+    const params = obj(obj(s.tool_info).parameters);
+    return {
+      event: 'step_update',
+      step_update: {
+        step_type: s.step_type,
+        step_index: s.step_index,
+        state: s.state,
+        tool_name: s.tool_name,
+        ...(s.tool_name === 'call_mcp_tool'
+          ? {
+              mcp_server_name: params.ServerName,
+              mcp_tool_name: params.ToolName
+            }
+          : {})
+      }
+    };
+  }
+  if (e.event === 'result') {
+    const { status, conversation_id, response, usage, duration_seconds } = obj(e.result);
+    return {
+      event: 'result',
+      result: { status, conversation_id, response, usage, duration_seconds }
+    };
+  }
   if (type === 'item.completed') {
     const i = obj(e.item),
       r = obj(i.result);

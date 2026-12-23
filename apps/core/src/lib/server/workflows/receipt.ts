@@ -95,6 +95,8 @@ export function receipt(
     outcome: report?.outcome ?? 'completed',
     summary: report?.summary || summary,
     ...(report?.guidance && { guidance: report.guidance }),
+    ...((report?.outcome === 'blocked' || report?.outcome === 'failed') &&
+      report.options?.length && { options: report.options }),
     checks: report?.checks ?? [],
     findings: report?.findings ?? [],
     commits: [],

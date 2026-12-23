@@ -68,6 +68,7 @@ import { cloudOnly, os } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
+import { activeWorkerGrant, workerCommandSignal } from './worker-grants.ts';
 import { deferGrant, offer, sessionOf, sessionDeadline, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
 import { withPausedIdle, TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
@@ -318,7 +319,9 @@ async function change(
     active?.id === w.session.id &&
     active.folder === c.root.path;
   const ordinary = inSession && !made && kind !== 'delete' && projectPath(c.root.path, name);
-  const scoped = ordinary && (docs || active?.fileSaving === 'auto');
+  const delegated =
+    ordinary && !review && active && activeWorkerGrant(active)?.permissions.autoSave;
+  const scoped = ordinary && (delegated || docs || active?.fileSaving === 'auto');
   const shortcut =
     !proposal &&
     kind !== 'delete' &&
@@ -361,7 +364,10 @@ async function change(
       const latest = recheckSession(w.chat, w.session);
       if (!latest || latest.id !== w.session?.id || latest.folder !== c.root.path)
         return said(NO_SESSION);
-      if (latest.fileSaving !== active?.fileSaving)
+      if (
+        latest.fileSaving !== active?.fileSaving ||
+        (delegated && !activeWorkerGrant(latest)?.permissions.autoSave)
+      )
         return said('File permissions changed. Check the file and try again.');
     }
     const r = applyFile({
@@ -1211,17 +1217,22 @@ export function listChecks(turn: LiveTurn): LiveRead {
 
 const COMMANDS_OFF =
   'No command ran. The user can choose Allow checks and commands in this session. Do not retry without approval.';
-async function ensureCommands(turn: LiveTurn, w: WriteTurn) {
-  if (commandsAllowed(w)) return true;
+async function ensureCommands(turn: LiveTurn, w: WriteTurn, command?: string) {
+  if (commandsAllowed(w, command)) return true;
   if (!w.requestCommands) {
     deferGrant(w, 'commandsFine');
     return false;
   }
   return (await withPausedIdle(turn, w.requestCommands)) && commandsAllowed(w);
 }
-function commandsAllowed(w: WriteTurn) {
+function commandsAllowed(w: WriteTurn, command?: string) {
   const latest = recheckSession(w.chat, w.session);
-  return latest && latest.id === w.session?.id && latest.commandsFine === true;
+  return (
+    latest &&
+    latest.id === w.session?.id &&
+    (latest.commandsFine === true ||
+      (command !== undefined && !!workerCommandSignal(latest, command)))
+  );
 }
 
 /** Runs one command in the box, the folder kept first so Undo puts it back. */
@@ -1241,7 +1252,15 @@ async function boxed(
     credential?: CredentialCommand;
   }
 ): Promise<LiveRead> {
-  if (!(await ensureCommands(turn, w))) return said(COMMANDS_OFF);
+  // A scoped launch approval can only take the local, sandboxed path. Check
+  // the actual argv rather than the display label or a truncated command.
+  const command =
+    c.net || c.credential || c.macReason !== undefined
+      ? undefined
+      : c.kind === 'check'
+        ? c.argv.join(' ')
+        : c.argv[2];
+  if (!(await ensureCommands(turn, w, command))) return said(COMMANDS_OFF);
   const approved =
     c.macReason !== undefined
       ? await prepareMacCommand(turn, {
@@ -1266,7 +1285,8 @@ async function boxed(
   const set = setOf(w);
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.liveWrites !== true || access.liveReads !== true) return said(NO_SESSION);
-  if (!commandsAllowed(w)) return said(COMMANDS_OFF);
+  if (access.privateMode || !commandsAllowed(w, command)) return said(COMMANDS_OFF);
+  const delegated = command === undefined ? undefined : workerCommandSignal(session, command);
   if (
     c.net &&
     (!access.liveInstalls || !recheckSession(w.chat, w.session)?.fetchesFine || access.privateMode)
@@ -1290,7 +1310,12 @@ async function boxed(
         argv: c.argv,
         cwd: c.cwd,
         ms: c.ms,
-        signal: AbortSignal.any([turn.signal, sessionDeadline(session)]),
+        delegated: !!delegated,
+        signal: AbortSignal.any([
+          turn.signal,
+          sessionDeadline(session),
+          ...(delegated ? [delegated] : [])
+        ]),
         ...(c.net ? { net: c.net } : {})
       });
   const changed = (await changedSince(snap.id)) ?? [];
@@ -1416,7 +1441,10 @@ export async function runCommand(
   if (typeof w === 'string') return said(w);
   const s = w.session;
   if (!s) return said(NO_SESSION);
-  if (!(await ensureCommands(turn, w))) return said(COMMANDS_OFF);
+  if (
+    !(await ensureCommands(turn, w, macReason === undefined && !credential ? command : undefined))
+  )
+    return said(COMMANDS_OFF);
   if (!command.trim()) return said('The command is empty.');
   let dir = s.folder;
   if (cwd) {

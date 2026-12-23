@@ -18,6 +18,11 @@ import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
 import { addable, ADD_REFUSED } from './write-scope.ts';
 
+import {
+  activeWorkerGrant,
+  workerCommandSignal,
+  revokeWorkerPermissions
+} from './worker-grants.ts';
 import { onSessionChange, sessionChanged } from './session-events.ts';
 
 /** Temporary sessions expire. A persistent grant rechecks at each renewal boundary. */
@@ -245,6 +250,7 @@ export function startSession(
     commitsFine: null,
     fetchesFine: null
   };
+  if (list.some((s) => s.chat === chat)) revokeWorkerPermissions([chat]);
   save([...list, session]);
   return { ok: true, session };
 }
@@ -299,7 +305,10 @@ export function stopSessions(chats: ReadonlySet<string>, now = Date.now()) {
     stopped.push(s.id);
     return { ...s, stopped: new Date(now).toISOString() };
   });
-  if (stopped.length) save(sessions);
+  if (stopped.length) {
+    revokeWorkerPermissions([...chats]);
+    save(sessions);
+  }
   return stopped;
 }
 
@@ -419,6 +428,7 @@ export function revokeInherited(folder: string) {
   revokeMatching((_, _key, path) => path.at(-1) !== folder && path.includes(folder));
 }
 export function revokeMoved(chats: string[], folders: string[] = []) {
+  revokeWorkerPermissions([...chats, ...folders]);
   revokeMatching((s, _, path) => chats.includes(s.chat) || path.some((id) => folders.includes(id)));
 }
 
@@ -552,6 +562,32 @@ export function recheckSession(chat: string, snapshot?: Session | null) {
   return forMode(current, current.preset?.mode, profile);
 }
 
+// Launch restrictions take precedence over a role's default mode. Leave
+// only review access on disk, so cleanup, a crash or revocation fails closed.
+export function restrictWorkerSession(chat: string, id: string) {
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && s.worktree);
+  if (!current || sessionOf(chat)?.id !== id) return false;
+  delete current.preset;
+  delete current.cli;
+  current.fileSaving = 'review';
+  current.commandsFine = false;
+  current.fetchesFine = null;
+  current.commitsFine = null;
+  save(sessions);
+  return true;
+}
+
+// Always recheck the live session even for an earlier provider snapshot.
+export function delegatedSavingAllowed(session: Session) {
+  return (
+    !!activeWorkerGrant(session)?.permissions.autoSave && sessionOf(session.chat)?.id === session.id
+  );
+}
+export function delegatedCommandAllowed(session: Session, command: string) {
+  return !!workerCommandSignal(session, command) && sessionOf(session.chat)?.id === session.id;
+}
+
 export function setSessionSaving(
   chat: string,
   id: string,
@@ -565,6 +601,7 @@ export function setSessionSaving(
     delete current.preset.native;
     current.preset.edits = false;
   }
+  if (mode !== 'auto' && activeWorkerGrant(current)) revokeWorkerPermissions([chat]);
   if (mode === 'default') delete current.fileSaving;
   else current.fileSaving = mode;
   save(sessions);
@@ -587,7 +624,10 @@ export function setCommandsFine(
         s.preset.commands = false;
         if (!fine) s.preset.downloads = false;
       }
-      if (!fine) delete s.cli;
+      if (!fine) {
+        delete s.cli;
+        revokeWorkerPermissions([chat]);
+      }
       return { ...s, commandsFine: fine, ...(!fine ? { fetchesFine: null } : {}) };
     })
   );

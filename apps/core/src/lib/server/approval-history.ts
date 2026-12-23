@@ -208,7 +208,11 @@ export function permitAudit(view: PermitAsk) {
     )
       return false;
     const batch = view.chats?.choice;
-    if (batch?.worktrees && decision === 'allowed') {
+    if (
+      batch &&
+      (batch.worktrees || (batch.developer && view.chats?.developer === 'isolated')) &&
+      decision === 'allowed'
+    ) {
       await log('work-session', 'session');
       if (batch.commands) await log('commands', 'session');
       if (batch.autoSave) await log('file-saving', 'session');

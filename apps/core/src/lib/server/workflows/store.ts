@@ -40,13 +40,12 @@ export interface Handoff {
   folderProject?: string;
   developer?: { identity: string; isolated: boolean };
   base?: 'head' | 'local' | 'main';
-  commands: boolean;
-  autoSave: boolean;
   connectors?: boolean | null;
 }
 
 export interface Dispatch {
   handoff?: Handoff;
+  permissions?: import('../live/worker-grants.ts').WorkerPermissions;
   parent: string;
   child: string;
   folder?: string;
@@ -86,6 +85,7 @@ export async function track(db: Db, d: Dispatch, taskId: string = randomUUID()) 
           ...stage,
           project: d.project,
           handoff: d.handoff,
+          permissions: d.permissions,
           workers: [{ id: d.agentId ?? 'inline-handoff', target: d.target, instructions: '' }]
         }
       : stage;

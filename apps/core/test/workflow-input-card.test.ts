@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { PermitAsk } from '#lib/permits/types.ts';
+import { useThrowawayHome } from './home.ts';
+import { ownAxes } from './fake-embed.ts';
+
+useThrowawayHome('workflow-input-card', { scan: true });
+const models = await import('@uuli/models');
+models.useEmbedder(ownAxes());
+models.useReactor(async () => null);
+const { memory } = await import('@uuli/memory');
+const mem = await memory();
+const { useCliRunner } = await import('#lib/server/ai/run.ts');
+const { fakeCli } = await import('./fake-cli.ts');
+const { toolThrough } = await import('./tool-notes.ts');
+const { createChat, say, getChat } = await import('#lib/server/chats.ts');
+const { permitAsks, syncWorkflowInputs } = await import('#lib/server/ai/permits.ts');
+const { queueIdle } = await import('#lib/server/workflows/runtime.ts');
+const { recover } = await import('#lib/server/workflows/engine.ts');
+const { answerHandoff } = await import('#lib/server/workflows/proposals.ts');
+const { GET } = await import('../src/routes/api/permits/+server.ts');
+const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+const { hudCounts, hudWorkflowParents } = await import('#lib/chats/hud.ts');
+const { markPrivate } = await import('#lib/server/chat-privacy.ts');
+await mem.setSetting('access', {
+  agent: { cli: 'claude' },
+  aiReadsText: true,
+  liveReads: true,
+  sources: {},
+  folders: []
+});
+after(() => {
+  useCliRunner(null);
+  models.useEmbedder(null);
+  models.useReactor(null);
+});
+
+const guidance = 'Which orchard should I survey?';
+const summary = 'The north field is ready for inspection.';
+const options = [
+  { label: 'North field', description: 'Check the pear trees.', recommended: true },
+  { label: 'South field', description: 'Check the plum trees.' }
+];
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return;
+    await delay(10);
+  }
+  assert.fail('Expected worker state was never reached');
+}
+
+async function pause(reason: 'question' | 'check' | 'timeout') {
+  const { id } = await createChat({});
+  const attempts: string[] = [];
+  let first = true;
+  useCliRunner(
+    fakeCli(async (run) => {
+      if (first) {
+        first = false;
+        await toolThrough(run, 'handoff_work', {
+          tasks: [{ title: 'Orchard', brief: 'Inspect fruit trees.' }]
+        });
+        return { text: 'Review the handoff.' };
+      }
+      if (run.turnTime?.idleLimitMs === undefined) return { text: 'Summary.' };
+      attempts.push(JSON.stringify([run.input, run.args, run.chatInput?.system]));
+      if (attempts.length > 1) {
+        await toolThrough(run, 'report_handoff', { summary: 'Survey done.', outcome: 'completed' });
+        return { text: 'Survey done.' };
+      }
+      if (reason === 'timeout') return { timedOut: true };
+      await toolThrough(
+        run,
+        'report_handoff',
+        reason === 'question'
+          ? {
+              outcome: 'blocked',
+              guidance,
+              summary,
+              options
+            }
+          : { outcome: 'completed', summary, checks: [{ name: 'Types', passed: false }] }
+      );
+      return { text: summary };
+    }).runner
+  );
+  const launched = say(id, 'Start a worker to inspect fruit trees.');
+  await until(() => permitAsks().some((a) => a.chat === id));
+  const launch = permitAsks().find((a) => a.chat === id)!;
+  assert.equal(
+    await answerHandoff(launch.id, launch.code, true, {
+      selected: [0],
+      worktrees: false,
+      commands: false,
+      autoSave: false
+    }),
+    'started'
+  );
+  await launched;
+  await until(() => attempts.length > 0);
+  await until(queueIdle);
+  const [card] = permitAsks();
+  assert.ok(card?.local?.workflowInput);
+  assert.equal(card.local.workflowInput.parent, id);
+  assert.notEqual(card.chat, id);
+  assert.equal(card.tool, 'question');
+  return { card, attempts, id };
+}
+
+async function post(ask: PermitAsk, selection?: unknown, allow = true) {
+  return POST({
+    params: { id: ask.id },
+    request: new Request('http://localhost/api/permits/' + ask.id, {
+      method: 'POST',
+      body: JSON.stringify({ allow, code: ask.code, selection })
+    })
+  } as Parameters<typeof POST>[0]);
+}
+
+const stream = async () => (await GET()).body!.getReader();
+async function read(reader: Awaited<ReturnType<typeof stream>>): Promise<PermitAsk[]> {
+  const next = await reader.read();
+  return JSON.parse(new TextDecoder().decode(next.value).slice('data: '.length));
+}
+
+test('a blocked handoff survives turn end and restart, one option resumes once across chat and HUD', async () => {
+  const { card, attempts } = await pause('question');
+  assert.deepEqual(card.questions, [
+    {
+      id: card.local!.workflowInput!.taskId,
+      question: guidance,
+      detail: summary,
+      choices: options,
+      multiple: false
+    }
+  ]);
+  assert.equal(hudCounts([], permitAsks()).decisions, 1);
+  const input = card.local!.workflowInput!;
+  const paused = { id: input.runId, runstate: 'needs_user' };
+  const parent = input.parent!;
+  assert.equal(hudWorkflowParents([parent], permitAsks(), () => [paused]).size, 0);
+  assert.ok(
+    hudWorkflowParents([parent], permitAsks(), () => [
+      paused,
+      { id: 'other', runstate: 'waiting_gate' }
+    ]).has(parent)
+  );
+  syncWorkflowInputs([]);
+  await recover(mem.db, []);
+  const [restored] = permitAsks();
+  assert.equal(card.id, restored.id);
+  assert.notEqual(card.code, restored.code);
+  assert.deepEqual(restored.questions, card.questions);
+  assert.equal(attempts.length, 1);
+  await assert.rejects(post(card, [['North field']]), { status: 409 });
+  await assert.rejects(post(restored, [['North field', 'South field']]), { status: 409 });
+  const chat = await stream(),
+    hud = await stream();
+  try {
+    assert.deepEqual(await read(chat), await read(hud));
+    const clicks = await Promise.allSettled([
+      post(restored, [['North field']]),
+      post(restored, [['South field']])
+    ]);
+    assert.equal(clicks.filter((c) => c.status === 'fulfilled').length, 1);
+    const answer = clicks[0].status === 'fulfilled' ? 'North field' : 'South field';
+    assert.deepEqual(await read(chat), []);
+    assert.deepEqual(await read(hud), []);
+    await until(() => attempts.length === 2);
+    await until(queueIdle);
+    assert.ok(attempts[1].includes(answer));
+    const history = (await getChat(card.chat!))!.messages;
+    const entries = history.flatMap((m) => m.trail?.cardActions ?? []);
+    assert.equal(entries.filter((d) => d.text.includes(answer)).length, 1);
+    assert.deepEqual(permitAsks(), []);
+  } finally {
+    await chat.cancel();
+    await hud.cancel();
+  }
+});
+
+test('failed checks offer retry and custom replies are feedback, never action names', async () => {
+  const { card, attempts } = await pause('check');
+  const q = card.questions![0];
+  assert.match(q.detail!, /Types/);
+  assert.equal(q.choices[0].label, 'Retry this stage');
+  assert.equal(q.choices[0].recommended, true);
+  assert.ok(q.choices.length >= 2);
+  await post(card, [['Cancel run']]);
+  await until(() => attempts.length === 2);
+  await until(queueIdle);
+  assert.ok(attempts[1].includes('Cancel run'));
+  assert.deepEqual(permitAsks(), []);
+});
+
+test('a timeout can be cancelled explicitly and cannot be answered again', async () => {
+  const { card, attempts } = await pause('timeout');
+  assert.ok(card.questions![0].choices.length >= 2);
+  await post(card, undefined, false);
+  await until(queueIdle);
+  await assert.rejects(post(card, [['Retry this stage']]), { status: 409 });
+  assert.deepEqual(permitAsks(), []);
+  assert.equal(attempts.length, 1);
+});
+
+test('making the parent private removes the question and invalidates open windows', async () => {
+  const { card, id } = await pause('question');
+  assert.ok(await markPrivate(id, true));
+  assert.deepEqual(permitAsks(), []);
+  await recover(mem.db, []);
+  assert.deepEqual(permitAsks(), []);
+  await assert.rejects(post(card, [['North field']]), { status: 409 });
+  assert.ok(await markPrivate(id, false));
+  const [again] = permitAsks();
+  assert.notEqual(again.code, card.code);
+  const { archiveChats, unarchiveChats } = await import('#lib/server/chat-folders.ts');
+  assert.equal(await archiveChats([again.chat]), 1);
+  assert.deepEqual(permitAsks(), []);
+  assert.equal(await unarchiveChats([again.chat]), 1);
+  const [restored] = permitAsks();
+  assert.notEqual(restored.code, again.code);
+  await post(restored, undefined, false);
+  await until(queueIdle);
+});

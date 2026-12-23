@@ -174,3 +174,30 @@ test('an accepted report shortens the active worker deadline only and a non-term
   }
   assert.equal(expiries, 2);
 });
+
+test('Antigravity waits 45s from init only, then allows six minutes of active silence', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  let expired = 0;
+  const time = new TurnTime(Date.now, 360_000, 'agy');
+  time.start(() => expired++);
+  t.mock.timers.tick(64_000);
+  time.agyInit();
+  t.mock.timers.tick(44_999);
+  time.agyInit();
+  assert.equal(expired, 0);
+  t.mock.timers.tick(1);
+  assert.equal(expired, 1);
+  const active = new TurnTime(Date.now, 360_000, 'agy');
+  active.start(() => expired++);
+  active.agyInit();
+  t.mock.timers.tick(40_000);
+  active.agyStep();
+  t.mock.timers.tick(359_999);
+  assert.equal(expired, 1);
+  const resume = active.pauseIdle();
+  t.mock.timers.tick(900_000);
+  assert.equal(expired, 1);
+  resume();
+  t.mock.timers.tick(360_000);
+  assert.equal(expired, 2);
+});

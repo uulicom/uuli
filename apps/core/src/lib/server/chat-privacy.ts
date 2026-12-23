@@ -94,7 +94,10 @@ export async function markPrivate(id: string, on: boolean | null): Promise<boole
   const r = await (
     await memory()
   ).db.query(`update chats set title_private = $2 where id = $1 returning id`, [id, on]);
-  if (r.rows.length && on !== false) {
+  if (r.rows.length && on === false) {
+    const { restoreWorkflowInputs } = await import('./workflows/input.ts');
+    await restoreWorkflowInputs((await memory()).db);
+  } else if (r.rows.length) {
     const { forgetPrivateQuestions } = await import('./ai/recovery.ts');
     await forgetPrivateQuestions(id);
   }

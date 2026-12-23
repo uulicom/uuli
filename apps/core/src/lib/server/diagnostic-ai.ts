@@ -331,6 +331,9 @@ export const aiEvents = {
   'chat.recovery': z.strictObject({
     outcome: z.enum(['restored', 'answered', 'dismissed'])
   }),
+  'chat.workerReview': z.strictObject({
+    outcome: z.enum(['activated', 'expired', 'revoked', 'answered', 'cancelled', 'changed'])
+  }),
   'chat.handoff': z.strictObject({
     outcome: z.enum(['waiting', 'declined', 'failed', 'partial', 'started'])
   }),

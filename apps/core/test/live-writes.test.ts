@@ -2402,6 +2402,83 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.notEqual(await preferredBase(realRepo(), ACCESS), 'main');
   });
 
+  test('delegated edits and checks are scoped to the worker checkout and active turn', async () => {
+    const { beginWork } = await import('#lib/server/live/worktree.ts');
+    const { createChat } = await import('#lib/server/chats.ts');
+    const { reviewWorkerPermissions, activateWorkerPermissions } =
+      await import('#lib/server/live/worker-grants.ts');
+    const { delegatedSavingAllowed, delegatedCommandAllowed, setSessionSaving } =
+      await import('#lib/server/live/session.ts');
+    const { id: chat } = await createChat({});
+    const access = { ...ACCESS, autoEditFiles: false, autoCreateFiles: false };
+    await (await memory()).setSetting('access', access);
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const s = made.session;
+    const stop = new AbortController();
+    const grant = reviewWorkerPermissions('parent', [], {
+      selected: [0],
+      worktrees: true,
+      autoSave: true,
+      commands: true,
+      commandPrefixes: ['node --test', 'npm run test']
+    });
+    assert.ok(grant);
+    assert.ok(setSessionSaving(chat, s.id, 'review'));
+    const release = activateWorkerPermissions(s, grant, stop.signal);
+    const turn = openTurn({
+      agent: ACCESS.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      chat,
+      question: 'Test the form.'
+    })!;
+    let prompts = 0;
+    turn.write!.requestCommands = async () => {
+      prompts++;
+      return false;
+    };
+    try {
+      assert.ok(delegatedSavingAllowed(s) && delegatedCommandAllowed(s, 'node --test'));
+      assert.match(
+        await call(turn.token, 'write_file', {
+          path: 'src/form.ts',
+          text: 'export const form = true;'
+        }),
+        /Applied in the work session/
+      );
+      assert.ok(existsSync(join(s.folder, 'src/form.ts')));
+      assert.match(
+        await call(turn.token, 'run_command', { command: 'node --test tide.test.js' }),
+        /exit code 0/
+      );
+      assert.match(await call(turn.token, 'run_check', { name: 'npm run test' }), /exit code 0/);
+      assert.equal(prompts, 0);
+      assert.match(
+        await call(turn.token, 'write_file', { path: '~/Notes/no.md', text: 'outside' }),
+        /outside this session/
+      );
+      await call(turn.token, 'delete_file', { path: 'README.md' });
+      assert.ok(existsSync(join(s.folder, 'README.md')));
+      for (const command of ['npm run build', 'git push', 'git commit', 'node --test; git push'])
+        await call(turn.token, 'run_command', { command });
+      assert.equal(prompts, 4);
+      stop.abort();
+      assert.ok(!delegatedSavingAllowed(s) && !delegatedCommandAllowed(s, 'node --test'));
+      await call(turn.token, 'run_command', { command: 'node --test' });
+      assert.equal(prompts, 5);
+      await call(turn.token, 'write_file', { path: 'src/after.ts', text: 'export {};' });
+      assert.ok(!existsSync(join(s.folder, 'src/after.ts')));
+    } finally {
+      release?.();
+      closeTurn(turn);
+      stopSession(chat);
+      git('worktree', 'remove', '--force', s.folder);
+      await (await memory()).setSetting('access', ACCESS);
+    }
+  });
+
   test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {
     const { beginWork } = await import('../src/lib/server/live/worktree.ts');
     const { createChat } = await import('../src/lib/server/chats.ts');

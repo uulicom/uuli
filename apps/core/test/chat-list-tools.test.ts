@@ -683,60 +683,84 @@ test('headless providers can ask for a decision through the current turn only', 
   }
 });
 
-test(
-  'the HTTP endpoint keeps a pending provider question alive and delivers its sole reply',
-  { timeout: 20_000 },
-  async (t) => {
-    const { POST } = await import('../src/routes/mcp/local/+server.ts');
-    const turn = turnFor('Choose a target', { cli: 'agy' });
-    const started = Promise.withResolvers<void>();
-    const choice = Promise.withResolvers<string[][]>();
-    turn.ask = () => {
-      started.resolve();
-      return choice.promise;
-    };
-    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-    try {
-      const request = new Request('http://127.0.0.1/mcp/local', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          authorization: 'Bearer ' + turn.token,
-          'mcp-protocol-version': '2025-06-18'
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 99,
-          method: 'tools/call',
-          params: {
-            name: 'ask_question',
-            arguments: { question: 'Which target?' },
-            _meta: { progressToken: 77 }
-          }
-        })
-      });
-      const pending = POST({ request } as Parameters<typeof POST>[0]);
-      await started.promise;
-      t.mock.timers.tick(15000);
-      const response = await pending;
-      assert.equal(response.headers.get('content-type'), 'text/event-stream');
-      t.mock.timers.tick(15 * 60_000);
-      choice.resolve([['Mobile']]);
-      const events = (await response.text())
-        .split('\n')
-        .filter((line) => line.startsWith('data: '))
-        .map((line) => JSON.parse(line.slice(6)));
-      const reply = events.pop();
-      assert.equal(reply.id, 99);
-      assert.match(reply.result.content[0].text, /Mobile/);
-      assert.ok(events.length > 1);
-      assert.ok(
-        events.every((e) => e.method === 'notifications/progress' && e.params.progressToken === 77)
-      );
-    } finally {
-      choice.resolve([]);
-      closeTurn(turn);
+for (const cli of ['agy', 'grok'] as const)
+  test(
+    'the HTTP endpoint keeps a pending provider question alive and delivers its sole reply · ' +
+      cli,
+    { timeout: 20_000 },
+    async (t) => {
+      const { POST } = await import('../src/routes/mcp/local/+server.ts');
+      const turn = turnFor('Choose a target', { cli });
+      let asked = 0;
+      const started = Promise.withResolvers<void>();
+      const choice = Promise.withResolvers<string[][]>();
+      turn.ask = () => {
+        asked++;
+        started.resolve();
+        return choice.promise;
+      };
+      t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+      try {
+        const request = new Request('http://127.0.0.1/mcp/local', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: 'Bearer ' + turn.token,
+            'mcp-protocol-version': '2025-06-18'
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 99,
+            method: 'tools/call',
+            params: {
+              name: 'ask_question',
+              arguments: { question: 'Which target?' },
+              _meta: { progressToken: 77 }
+            }
+          })
+        });
+        const pending = POST({ request } as Parameters<typeof POST>[0]);
+        await started.promise;
+        t.mock.timers.tick(15000);
+        const response = await pending;
+        assert.equal(response.headers.get('content-type'), 'text/event-stream');
+        const stream = response.text();
+        if (cli === 'agy') {
+          t.mock.timers.tick(110_000 - 15_000);
+          await stream; // The receipt closes HTTP at 110s while the question stays open.
+        }
+        t.mock.timers.tick(15 * 60_000);
+        choice.resolve([['Mobile']]);
+        const events = (await stream)
+          .split('\n')
+          .filter((line) => line.startsWith('data: '))
+          .map((line) => JSON.parse(line.slice(6)));
+        const reply = events.pop();
+        assert.equal(reply.id, 99);
+        const answer = reply.result.content[0].text;
+        if (cli === 'agy') {
+          // A long Antigravity call returns a receipt before the transport
+          // deadline. Polling delivers the same answer once, without re-asking.
+          assert.equal(reply.result._meta['uuli/outcome'], 'waiting');
+          const receipt = /receipt ([0-9a-f-]{36})/.exec(answer)?.[1];
+          assert.ok(receipt);
+          const collect = () => call(turn.token, 'wait_for_review', { receipt });
+          const result = await collect();
+          assert.equal(result.error, false);
+          assert.match(result.text, /Mobile/);
+          assert.equal((await collect()).error, true);
+        } else assert.match(answer, /Mobile/);
+        assert.equal(asked, 1);
+        assert.ok(events.length > 1);
+        assert.ok(
+          events.every(
+            (e) => e.method === 'notifications/progress' && e.params.progressToken === 77
+          )
+        );
+      } finally {
+        choice.resolve([]);
+        closeTurn(turn);
+      }
     }
-  }
-);
+  );

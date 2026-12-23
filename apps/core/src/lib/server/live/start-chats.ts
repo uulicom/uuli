@@ -1,7 +1,8 @@
 import { agentInstructions } from '../../chats/agent-personality.ts';
 import { randomUUID } from 'node:crypto';
 import { track, roster } from '../workflows/store.ts';
-import { folderDefaults } from '../folder-defaults.ts';
+import { reviewWorkerPermissions, type WorkerPermissions } from './worker-grants.ts';
+import { folderDefaults, resolvedFolder } from '../folder-defaults.ts';
 import { catalog, checkedChoice, validChoice } from '../chat-models.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import type { AgentDefinition, AccessChoice } from '@uuli/contract';
@@ -105,7 +106,8 @@ async function startOne(
   batch: string,
   specialist?: AgentDefinition,
   gate?: 'pause' | 'auto',
-  shared?: import('../workflows/store.ts').Handoff['shared']
+  shared?: import('../workflows/store.ts').Handoff['shared'],
+  permissions?: WorkerPermissions
 ) {
   const mem = await memory();
   const child = await createChat(
@@ -173,6 +175,7 @@ async function startOne(
         mem.db,
         {
           parent,
+          permissions,
           handoff: {
             choice: selected,
             shared,
@@ -182,8 +185,7 @@ async function startOne(
             folderProject: where.folderProject,
             developer: developer || undefined,
             base: choice.worktrees ? where.base : undefined,
-            commands: choice.commands,
-            autoSave: choice.autoSave,
+
             connectors: where.connectors
           },
           child: id,
@@ -280,7 +282,12 @@ export type Proposal = {
   shared?: import('../workflows/store.ts').Handoff['shared'];
 };
 
-export async function startChats(turn: LiveTurn, requested: RequestTask[], projectName?: string) {
+export async function startChats(
+  turn: LiveTurn,
+  requested: RequestTask[],
+  projectName?: string,
+  proposedPermissions?: ChatBatch['proposedPermissions']
+) {
   const parent = turn.chat;
   const line = turn.list?.line;
   if (!turn.canStartChats || !parent || !line || turn.closed || turn.signal.aborted)
@@ -398,7 +405,11 @@ export async function startChats(turn: LiveTurn, requested: RequestTask[], proje
   }));
   if (tasks.some((t) => hasToken(t.brief)))
     return said('Omit sensitive or withheld details from the goal.');
+  const proposer =
+    turn.guest?.id ?? (where.context?.startsWith('agent:') ? where.context.slice(6) : undefined);
   const batch: ChatBatch = {
+    proposedPermissions,
+    requestedBy: proposedPermissions && agents.find((a) => a.id === proposer)?.name,
     ...(needsProject && {
       needsProject: true,
       projectName:
@@ -460,6 +471,13 @@ export async function prepareLaunch(
   choice: NonNullable<ChatBatch['choice']>
 ) {
   if (batch.needsProject) return;
+  const folders = where.folder
+    ? (await resolvedFolder((await memory()).db, where.folder)).path
+    : [];
+  const isolated = choice.worktrees || (choice.developer && batch.developer === 'isolated');
+  const permissions = isolated
+    ? reviewWorkerPermissions(parent, folders, choice, !!batch.proposedPermissions)
+    : undefined;
   const tasks = batch.tasks;
   const currentDestination = async () => {
     const current = await destination(parent, line);
@@ -523,7 +541,8 @@ export async function prepareLaunch(
         agents,
         notes,
         signal,
-        !where.folder || where.project.shown !== where.folderProject
+        !where.folder || where.project.shown !== where.folderProject,
+        permissions
       );
       accepted += indices.length;
     }
@@ -566,7 +585,8 @@ export async function prepareLaunch(
         batchId,
         specialist,
         choice.gates?.[i] ?? tasks[i].gate,
-        shared
+        shared,
+        permissions
       ).catch(() => false);
       if (status) accepted++;
     }

@@ -5,6 +5,8 @@
   let {
     icon,
     label,
+    avatar,
+    badge,
     title,
     meta,
     busy = false,
@@ -16,6 +18,8 @@
   }: {
     icon: IconName;
     label: string;
+    avatar?: Snippet;
+    badge?: string;
     title: string;
     meta?: string;
     busy?: boolean;
@@ -35,23 +39,28 @@
   aria-busy={busy}
 >
   <div class="@container flex items-start gap-3">
-    <span class="tile">
-      {#if busy}
-        <span role="status">
-          <span class="sr-only">{label} in progress</span>
-          <span
-            aria-hidden="true"
-            class="block size-5 animate-spin rounded-full border-2 border-current border-e-transparent motion-reduce:hidden"
-          ></span>
-          <span aria-hidden="true" class="hidden motion-reduce:block">…</span>
-        </span>
-      {:else}
-        <Icon name={icon} size={21} />
-      {/if}
-    </span>
+    {#if avatar && !busy}{@render avatar()}{:else}<span class="tile">
+        {#if busy}
+          <span role="status">
+            <span class="sr-only">{label} in progress</span>
+            <span
+              aria-hidden="true"
+              class="block size-5 animate-spin rounded-full border-2 border-current border-e-transparent motion-reduce:hidden"
+            ></span>
+            <span aria-hidden="true" class="hidden motion-reduce:block">…</span>
+          </span>
+        {:else}
+          <Icon name={icon} size={21} />
+        {/if}
+      </span>{/if}
     <div class="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1 @md:flex-row @md:items-start">
       <div class="min-w-0">
-        <p class="label text-caption font-semibold">{label}</p>
+        <p class="label text-caption font-semibold">
+          {label}
+          {#if badge}<span class="ms-1 inline-block rounded-6 bg-accent-surface px-1.5 py-0.5">
+              {badge}
+            </span>{/if}
+        </p>
         <h3 class="font-display text-body font-bold">{title}</h3>
         {#if meta}<p class="text-small text-content-secondary mt-1">{meta}</p>{/if}
       </div>

@@ -22,7 +22,10 @@ export function GET(event?: { url: URL }) {
   const stream = new ReadableStream({
     async start(controller) {
       const { restoreHandoffs } = await import('#lib/server/workflows/proposals.ts');
+      const { memory } = await import('@uuli/memory');
+      const { restoreWorkflowInputs } = await import('#lib/server/workflows/input.ts');
       await restoreHandoffs();
+      await restoreWorkflowInputs((await memory()).db);
       stop = watchPermits((asks: PermitAsk[]) => {
         try {
           controller.enqueue(enc.encode(`data: ${JSON.stringify(asks)}\n\n`));

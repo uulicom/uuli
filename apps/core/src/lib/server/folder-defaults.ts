@@ -1,3 +1,4 @@
+import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { asSetup, launchFiles } from '../chats/development.ts';
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -631,6 +632,7 @@ export async function saveDefaults(
         'insert into settings(key,value) values ($1,$2::jsonb) on conflict(key) do update set value=excluded.value',
         [folderKey(id), JSON.stringify(defaults)]
       );
+    revokeWorkerPermissions([id]);
     return { previous, migrated };
   });
   (await import('./live/session-events.ts')).sessionChanged();

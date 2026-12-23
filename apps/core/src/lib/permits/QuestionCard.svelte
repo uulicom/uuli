@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import QuestionDetail from '#lib/chats/QuestionDetail.svelte';
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -12,6 +14,7 @@
   let custom = $state<string[]>(untrack(() => questions.map(() => '')));
   let busy = $state(false);
   let problem = $state('');
+  const input = $derived(ask.local?.workflowInput);
   const replies = $derived(selections.map((s, i) => (custom[i].trim() ? [custom[i].trim()] : s)));
   const instant = $derived(
     !ask.recovered &&
@@ -39,21 +42,33 @@
     try {
       await answer(ask, send, false, undefined, undefined, send ? replies : undefined);
     } catch {
-      problem = ask.recovered
-        ? 'Check that this chat is idle and its AI can read text, then try again.'
-        : send
-          ? 'Couldn’t send this answer. Check for sensitive text or a cancelled request.'
-          : 'Couldn’t stop the turn. Check whether it has already ended.';
+      problem = input
+        ? 'Couldn’t update this run. Check the latest question and try again.'
+        : ask.recovered
+          ? 'Check that this chat is idle and its AI can read text, then try again.'
+          : send
+            ? 'Couldn’t send this answer. Check for sensitive text or a cancelled request.'
+            : 'Couldn’t stop the turn. Check whether it has already ended.';
     } finally {
       busy = false;
     }
   }
 </script>
 
+{#snippet avatar()}
+  {#if input?.worker?.spec}
+    <WorkerIdentity spec={input.worker.spec} size={40} iconOnly />
+  {:else if input?.worker}
+    <AgentFace agent={input.worker} size={40} />
+  {/if}
+{/snippet}
+
 <ActionCard
   {busy}
   icon="chat"
-  label={ask.server + ' · Your input'}
+  avatar={input?.worker ? avatar : undefined}
+  label={input?.workerName ?? ask.server + ' · Your input'}
+  badge={input?.stageName}
   title={questions.length === 1 ? questions[0].question : 'A few questions before continuing'}
 >
   {#if ask.recovered}
@@ -82,6 +97,13 @@
         >
           <span class="min-w-0 flex-1">
             <span class="font-semibold">{choice.label}</span>
+            {#if choice.recommended}
+              <span
+                class="ms-1 inline-block rounded-6 bg-accent-surface px-1.5 py-0.5 text-caption font-semibold text-accent-label"
+              >
+                Recommended
+              </span>
+            {/if}
             {#if choice.description}<span class="block text-caption text-content-secondary">
                 {choice.description}
               </span>{/if}
@@ -95,19 +117,25 @@
             />{/if}
         </button>
       {/each}
-      <input
+      <textarea
+        rows="1"
+        title="Enter to send, Shift+Enter for a new line"
         class="focus-visible:outline-none focus:border-accent-label rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
-        maxlength="2000"
-        placeholder="Type your own answer"
+        maxlength={input ? 40000 : 2000}
+        placeholder={question.choices.length ? 'Or type a custom reply…' : 'Type your answer'}
         aria-label={'Your answer to ' + question.question}
         bind:value={custom[i]}
         onkeydown={(event) => {
-          if (event.key === 'Enter' && !event.isComposing) {
+          if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.isComposing &&
+            event.keyCode !== 229
+          ) {
             event.preventDefault();
-            void reply(true);
+            if (!event.repeat) void reply(true);
           }
-        }}
-      />
+        }}></textarea>
     </fieldset>
   {/each}
   {#if problem}<p role="alert" class="text-status-danger-label text-small">{problem}</p>{/if}
@@ -116,7 +144,7 @@
       {ask.recovered ? 'Send in new turn' : questions.length === 1 ? 'Send answer' : 'Send answers'}
     </Button>
     <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
-      {ask.recovered ? 'Dismiss' : 'Cancel and stop'}
+      {input ? 'Cancel run' : ask.recovered ? 'Dismiss' : 'Cancel and stop'}
     </Button>
   </div>
 </ActionCard>

@@ -4,7 +4,7 @@
   import { chats } from '#lib/chats/store.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import PermitCard from './PermitCard.svelte';
-  import { followPermits, permits } from './permits.svelte.ts';
+  import { followPermits, permits, inlineRuns } from './permits.svelte.ts';
 
   /**
    * The tools waiting for the user's yes, over whatever screen is open: Make something's, a
@@ -13,7 +13,12 @@
   $effect(() => followPermits());
 
   const here = $derived(
-    permits.asks.filter((a) => !a.recovered && (!a.chat || a.chat !== permits.shownIn))
+    permits.asks.filter(
+      (a) =>
+        !a.recovered &&
+        (!a.chat || a.chat !== permits.shownIn) &&
+        !(a.local?.workflowInput && inlineRuns.has(a.local.workflowInput.runId))
+    )
   );
 </script>
 
@@ -37,7 +42,7 @@
           >
             <Icon name="chat" size={16} class="text-content-secondary shrink-0" />
             <bdi class="min-w-0 flex-1 font-semibold wrap-anywhere line-clamp-2" title={row?.title}>
-              {row?.title || 'Requesting chat'}
+              {row?.title || ask.local?.workflowInput?.workerName || 'Requesting chat'}
             </bdi>
             <span
               class="text-accent-label text-caption flex shrink-0 items-center gap-1 font-semibold"
