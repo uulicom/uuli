@@ -689,12 +689,7 @@
                 class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
               >
                 <p class="text-small text-content-secondary text-pretty">
-                  {setupFooter(
-                    choice,
-                    picks,
-                    choice.agent ? AI_NAME[choice.agent.cli] : '',
-                    w.system
-                  )}
+                  {setupFooter(choice, picks, w.system)}
                 </p>
                 {#if choice.agent && picks?.text}
                   <details class="text-small">

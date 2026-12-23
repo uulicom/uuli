@@ -14,7 +14,7 @@ import {
   readsAsked,
   readsLine
 } from '../src/lib/flow/read-my-mac.ts';
-import { connectionQueue } from '../src/lib/flow/agent-pick.ts';
+import { connectionQueue, pickedAgent } from '../src/lib/flow/agent-pick.ts';
 import { noteAfterRun } from '../src/lib/server/note-after-run.ts';
 
 test('setup previews each mode and its sharing scope in experience order', () => {
@@ -660,9 +660,24 @@ test('the onboarding footer names this computer, the selected AI and only enable
   const opts = { data: DATA, mode: 'connected' as const, can: MAC, agentKey: 'codex|/demo' };
   const mac = firstChoice(opts);
   assert.equal(
-    setupFooter(mac, connectedPicks(mac), 'Codex', 'macOS'),
+    setupFooter(mac, connectedPicks(mac), 'macOS'),
     'Everything stays on your Mac, and nothing goes to Uuli. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval.'
   );
+  const picks = connectedPicks(mac);
+  let pending = mac;
+  for (const [cli, label] of [
+    ['agy', 'Antigravity'],
+    ['grok', 'Grok Build'],
+    ['lmstudio', 'LM Studio'],
+    ['ollama', 'Ollama'],
+    ['claude', 'Claude Code'],
+    ['codex', 'Codex']
+  ]) {
+    pending = { ...pending, agent: pickedAgent(cli + '|/demo', pending.agent) };
+    const footer = setupFooter(pending, picks, 'macOS');
+    assert.ok(footer.includes(label + ' only receives'), footer);
+    assert.equal(footer.includes('Codex'), cli === 'codex');
+  }
   for (const system of ['Windows', 'Linux']) {
     const choice = firstChoice({
       ...opts,
@@ -671,7 +686,7 @@ test('the onboarding footer names this computer, the selected AI and only enable
         !['mail', 'calendar', 'imessage'].includes(id) &&
         (id !== 'messages' || system === 'Windows')
     });
-    const text = setupFooter(choice, connectedPicks(choice), 'Claude Code', system);
+    const text = setupFooter(choice, connectedPicks(choice), system);
     assert.match(text, /^Everything stays on your Computer,/);
     assert.match(text, /Claude Code only receives/);
     assert.doesNotMatch(text, /Mac|calendar|mail|Codex/);

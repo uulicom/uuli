@@ -4,6 +4,7 @@ import type { AccessChoice, AgentCli, SourceKind } from '@uuli/contract';
 import type { FeatureId } from '@uuli/platform';
 import type { SourcesAnswer } from '#lib/api.ts';
 import type { Words } from '#lib/platform.ts';
+import { AI_NAME } from '#lib/settings/words.ts';
 import { nextDeep } from '#lib/switches.ts';
 import { pickedAgent, preselectAgent } from './agent-pick.ts';
 
@@ -339,9 +340,9 @@ export function firstChoice(
 export function setupFooter(
   choice: AccessChoice,
   picks: ConnectedPicks | undefined,
-  ai: string,
   system: Words['system']
 ) {
+  const ai = choice.agent ? AI_NAME[choice.agent.cli] : '';
   if (!choice.agent || !picks?.text) return setupDisclosure(choice, picks, ai, system);
   const s = choice.sources;
   const list = (items: string[], conjunction = 'and') =>
