@@ -185,6 +185,22 @@ async function exercise(app, page, shots, draftFile) {
           start.getBoundingClientRect().bottom > tabs.getBoundingClientRect().top
         )
           result.push('New chat overlaps Chats and Runs');
+        const logo = document.querySelector('#sidebar .rail [aria-label="Uuli, home"]');
+        if (logo && start && matchMedia('(min-width: 40rem)').matches) {
+          const center = (element) => {
+            const rect = element.getBoundingClientRect();
+            return rect.top + rect.height / 2;
+          };
+          const banner = document.querySelector('.dev-flag');
+          if (
+            banner &&
+            (start.getBoundingClientRect().top >= banner.getBoundingClientRect().bottom ||
+              start.getBoundingClientRect().right > banner.getBoundingClientRect().left)
+          )
+            result.push('The sample banner displaced or covered New chat');
+          if (Math.abs(center(logo) - center(start)) > 2)
+            result.push('Shortcut rail starts below New chat');
+        }
       }
       for (const e of document.querySelectorAll(
         'button, a, input, textarea, img, [aria-current="page"]'

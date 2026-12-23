@@ -103,6 +103,8 @@ docs/         decisions/ (one file per decision); design-2026-11-20.md, the dash
 
 ## Commands
 
+When asked to get work on Dev, run `npm run dev:all` from the feature worktree on the Mac. This updates Mac, Windows 11, Ubuntu and Fedora together. Stage reviewed new source files or use `-- --include <path>` for each one. Check the result for each desktop, retry failed targets only and report any blockers. Leave this worktree in place while Mac Dev runs from it. See `apps/desktop/scripts/dev-all/CLAUDE.md`.
+
 Keep `main` clean. Use a separate Git worktree and branch based on current main for each feature. Test and launch Uuli Dev from that checkout (`apps/desktop/CLAUDE.md`).
 
 ```sh

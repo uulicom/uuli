@@ -4,7 +4,7 @@
   import { watchAppearance } from '#lib/settings/appearance.svelte.ts';
   import { activityTarget } from '#lib/chats/hud.ts';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
   import { reviewTarget } from '#lib/permits/permits.svelte.ts';
   import { page } from '$app/state';
@@ -12,9 +12,77 @@
   import { copySelection } from '#lib/ui/copy-selection.ts';
   import { isFileDrag } from '#lib/chats/attachments.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
+  import Icon from '#lib/ui/Icon.svelte';
   import Horizon from '#lib/shell/Horizon.svelte';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
+  let build = $state('');
+  let buildId = $state('');
+  let copyState = $state<'copy' | 'check' | 'alert'>('copy');
+  let resetCopy: ReturnType<typeof setTimeout> | undefined;
+  async function copyBuild() {
+    const id = buildId;
+    try {
+      await navigator.clipboard.writeText(id);
+      if (id !== buildId) return;
+      copyState = 'check';
+    } catch {
+      if (id !== buildId) return;
+      copyState = 'alert';
+    }
+    clearTimeout(resetCopy);
+    resetCopy = setTimeout(() => (copyState = 'copy'), 2000);
+  }
+  let flag: HTMLDivElement | undefined = $state();
+  onMount(() => {
+    if (
+      !import.meta.env.DEV ||
+      devProfile !== 'daily' ||
+      ['/pill', '/panel'].includes(location.pathname)
+    )
+      return;
+    const url = '/api/health?dev-build';
+    async function confirmBuild() {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) return;
+      const { id, label, nonce, sidebar } = await response.json();
+      if (sidebar && location.pathname === '/' && !location.search) await goto('/home');
+      if (buildId !== id) copyState = 'copy';
+      buildId = id;
+      build = label;
+      await tick();
+      // WebKitGTK mounts the hidden view before its first allocation.
+      if (sidebar) {
+        if (innerWidth < 640) return;
+        await document.fonts.ready;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      if (flag?.isConnected && flag.textContent?.includes(label) && flag.offsetWidth) {
+        const mid = (selector: string) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect ? Math.round(rect.top + rect.height / 2) : NaN;
+        };
+        const first = mid('.rail [aria-label="Uuli, home"]') - mid('#sidebar [aria-keyshortcuts]');
+        const second =
+          mid('.rail a.shortcut[href="/home"]') - mid('#sidebar [aria-label="Sidebar view"]');
+        if (sidebar && (!Number.isFinite(first + second) || innerWidth < 640)) return;
+        await fetch(url, {
+          method: 'POST',
+          headers: {
+            'x-uuli-rendered': nonce,
+            'x-uuli-layout': 'rail ' + first + ',' + second + ' at ' + innerWidth
+          }
+        });
+      }
+    }
+    const check = () => void confirmBuild().catch(() => {});
+    check();
+    import.meta.hot?.on('uuli:build', check);
+    return () => {
+      clearTimeout(resetCopy);
+      import.meta.hot?.off('uuli:build', check);
+    };
+  });
   let { children } = $props();
   afterNavigate(({ to }) => {
     const name = to?.url.pathname.split('/')[1];
@@ -92,22 +160,44 @@
   {#if platform.sample}
     <div class="dev-flag">Garden club sample · Cleared on close</div>
   {:else if devProfile && page.url.pathname !== '/pill'}
-    <div class="dev-flag">
-      Uuli Dev · {devProfile === 'fresh'
-        ? 'Fresh start'
-        : 'Local'}{#if import.meta.env.VITE_UULI_CHECKOUT}
-        · {import.meta.env.VITE_UULI_CHECKOUT}{/if}
+    <div class="dev-flag" class:identified={!!buildId} bind:this={flag}>
+      {#if buildId}
+        <span class="truncate">Uuli Dev · {build}</span>
+        <button
+          type="button"
+          aria-label="Copy Dev build ID"
+          title={copyState === 'check' ? 'Build ID copied' : 'Copy build ID ' + buildId}
+          onclick={copyBuild}
+        >
+          <Icon name={copyState} size={14} />
+        </button>
+        <span class="sr-only" role="status">
+          {copyState === 'check'
+            ? 'Build ID copied'
+            : copyState === 'alert'
+              ? 'Could not copy the build ID'
+              : ''}
+        </span>
+      {:else}
+        Uuli Dev · {devProfile === 'fresh'
+          ? 'Fresh start'
+          : 'Local'}{#if import.meta.env.VITE_UULI_CHECKOUT}
+          · {import.meta.env.VITE_UULI_CHECKOUT}{/if}{/if}
     </div>
   {/if}
 </div>
 
 <style>
-  .sample-screen {
-    /* Reserve space so the sample label never covers navigation or search. */
-    padding-block-start: 1.3125rem;
-  }
   .sample-screen .dev-flag {
     max-inline-size: calc(100vw - 1rem);
+  }
+
+  /* Overlay the sample like Dev. Keep the label clear of New chat even at full sidebar width. */
+  @media (min-width: 40rem) {
+    .relative:has(:global(#sidebar .rail)) > .dev-flag {
+      inset-inline-start: max(50%, min(50vw, 640px) + 10rem);
+      max-inline-size: 20rem;
+    }
   }
 
   .dev-flag {
@@ -128,6 +218,28 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     pointer-events: none;
+  }
+  .dev-flag.identified {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-block: 0;
+    padding-inline-end: 2px;
+  }
+  .dev-flag button {
+    pointer-events: auto;
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 26px;
+    block-size: 24px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .dev-flag button:hover,
+  .dev-flag button:focus-visible {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    outline-offset: -3px;
   }
   :global(.setup:has(.setup-progress)) ~ .dev-flag {
     inset-inline-start: auto;

@@ -222,6 +222,53 @@ export const handle: Handle = async ({ event, resolve }) => {
     process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
     process.env.UULI_APP === '1'
   ) {
+    if (
+      !denied &&
+      event.url.pathname === '/api/health' &&
+      event.url.searchParams.has('dev-build')
+    ) {
+      const { readFileSync, writeFileSync } = await import('node:fs');
+      const { join, resolve } = await import('node:path');
+      const { homedir } = await import('node:os');
+      const root = join(homedir(), '.uuli-dev-all');
+      try {
+        const probe = JSON.parse(readFileSync(join(root, 'probe.json'), 'utf8'));
+        if (
+          resolve(process.cwd(), '../..') !== probe.source ||
+          !/^[a-f0-9]{8}-[a-f0-9]{10}$/.test(probe.id) ||
+          !probe.label?.endsWith(' · ' + probe.id.slice(-10)) ||
+          !/^[a-f0-9]{16}$/.test(probe.nonce) ||
+          !/^(Mac|Windows|Ubuntu|Fedora) · [a-f0-9]{10}$/.test(probe.label)
+        )
+          return new Response(null, { status: 404 });
+        if (
+          event.request.method === 'POST' &&
+          event.request.headers.get('x-uuli-rendered') === probe.nonce
+        ) {
+          const layout = event.request.headers.get('x-uuli-layout') ?? '';
+          writeFileSync(
+            join(root, 'rendered.json'),
+            JSON.stringify({
+              ...probe,
+              pid: process.pid,
+              layout: /^rail -?\d+,-?\d+ at \d+$/.test(layout) ? layout : ''
+            })
+          );
+          return new Response(null, { status: 204 });
+        }
+        return Response.json(
+          {
+            nonce: probe.nonce,
+            label: probe.label,
+            id: probe.id,
+            sidebar: Math.abs(Date.now() - probe.sidebar) < 90000
+          },
+          { headers: { 'cache-control': 'no-store' } }
+        );
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    }
     if (denied?.status === 303 && event.url.pathname === '/sign-in') {
       restoreDevPage(event.url, denied);
       if (denied.headers.get('location') === '/') {
@@ -244,13 +291,15 @@ export const handle: Handle = async ({ event, resolve }) => {
       fromShell(event.request)
     ) {
       const mode = event.url.searchParams.get('window');
-      if (mode !== 'detached' && mode !== 'attached') return new Response(null, { status: 400 });
+      if (mode !== 'detached' && mode !== 'attached' && mode !== 'replace')
+        return new Response(null, { status: 400 });
       const { setDetached } = await import('#lib/server/runtime.ts');
-      setDetached(mode === 'detached');
+      if (mode !== 'replace') setDetached(mode === 'detached');
       if (mode === 'attached') return new Response('busy');
       const { chatsRunning } = await import('#lib/server/chats.ts');
       const { previewsRunning } = await import('#lib/server/live/dev-server.ts');
       const busy = chatsRunning() || previewsRunning() || commandsRunning() || updateGate.writes;
+      if (mode === 'replace' && !busy) updateGate.restartingUntil = Date.now() + 5000;
       return new Response(busy ? 'busy' : 'idle', { headers: { 'cache-control': 'no-store' } });
     }
   }
