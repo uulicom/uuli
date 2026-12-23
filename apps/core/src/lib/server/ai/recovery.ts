@@ -43,9 +43,10 @@ const display = z
     }))
   );
 
-async function visible(db: Tx, chat: string) {
+async function visible(db: Tx, chat: string, lock = false) {
   const { rows } = await db.query<{ id: string; title_private: boolean | null }>(
-    'select id,title_private from chats where id=$1 and archived_at is null',
+    'select id,title_private from chats where id=$1 and archived_at is null' +
+      (lock ? ' for update' : ''),
     [chat]
   );
   return rows.length > 0 && !(await markedPrivate(rows, db)).has(chat);
@@ -59,26 +60,32 @@ export async function saveQuestion(
   line: string,
   chat: string,
   provider: string,
-  questions: NonNullable<PermitAsk['questions']>
+  questions: NonNullable<PermitAsk['questions']>,
+  stop?: AbortSignal
 ) {
   if (!providers.has(provider)) return;
   const checked = display.safeParse(questions);
   if (!checked.success) return;
   const { db } = await memory();
   const id = 'recovered-' + randomUUID();
-  if (!(await visible(db, chat))) return;
-  const { rows } = await db.query(
-    `insert into chat_questions(id,source,provider,questions)
-     select $1,id,$4,$5::jsonb from chat_messages
-     where id=$2 and chat_id=$3 and role='you' returning id`,
-    [id, line, chat, provider, JSON.stringify(checked.data)]
-  );
-  if (!rows.length) return;
-  return (settled: boolean) => (settled ? discard(id) : restoreQuestions(id));
+  // Serialize with a title privacy change or deletion. If privacy changes
+  // during this write, its cleanup must see the committed question too.
+  const saved = await db.transaction(async (tx) => {
+    if (!(await visible(tx, chat, true)) || stop?.aborted) return false;
+    const { rows } = await tx.query(
+      `insert into chat_questions(id,source,provider,questions)
+       select $1,id,$4,$5::jsonb from chat_messages
+       where id=$2 and chat_id=$3 and role='you' returning id`,
+      [id, line, chat, provider, JSON.stringify(checked.data)]
+    );
+    return rows.length > 0;
+  });
+  if (!saved) return;
+  return (settled: boolean) => (settled ? discard(id) : restoreQuestions(id, stop));
 }
 
 // Called once at startup, or for a single request after its connection ends.
-export async function restoreQuestions(id?: string) {
+export async function restoreQuestions(id?: string, stop?: AbortSignal) {
   const { db } = await memory();
   const { rows } = await db.query<{
     id: string;
@@ -98,7 +105,8 @@ export async function restoreQuestions(id?: string) {
       !checked.success ||
       !row.id.startsWith('recovered-') ||
       !providers.has(row.provider) ||
-      !(await visible(db, row.chat))
+      !(await visible(db, row.chat)) ||
+      stop?.aborted
     ) {
       await discard(row.id);
       continue;
@@ -110,12 +118,15 @@ export async function restoreQuestions(id?: string) {
 // Becoming private also removes questions saved before the change.
 export async function forgetPrivateQuestions(chat: string) {
   const { db } = await memory();
-  if (await visible(db, chat)) return;
-  await db.query(
-    'delete from chat_questions where source in (select id from chat_messages where chat_id=$1)',
-    [chat]
-  );
-  removeRecoveredQuestions(chat);
+  const hidden = await db.transaction(async (tx) => {
+    if (await visible(tx, chat, true)) return false;
+    await tx.query(
+      'delete from chat_questions where source in (select id from chat_messages where chat_id=$1)',
+      [chat]
+    );
+    return true;
+  });
+  if (hidden) removeRecoveredQuestions(chat);
 }
 
 // Recheck the original chat on every click. Concurrent clicks, even from
