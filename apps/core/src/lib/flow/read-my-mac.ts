@@ -334,6 +334,47 @@ export function firstChoice(
   };
 }
 
+// The short footer describes this setup. The expandable disclosure below it
+// spells out the individual kinds of data and what the selected AI receives.
+export function setupFooter(
+  choice: AccessChoice,
+  picks: ConnectedPicks | undefined,
+  ai: string,
+  system: Words['system']
+) {
+  if (!choice.agent || !picks?.text) return setupDisclosure(choice, picks, ai, system);
+  const s = choice.sources;
+  const list = (items: string[], conjunction = 'and') =>
+    new Intl.ListFormat('en-US', {
+      type: conjunction === 'and' ? 'conjunction' : 'disjunction'
+    }).format(items);
+  const sources = [
+    s.apps && 'apps',
+    s.files && (choice.deep?.documents ? 'documents' : 'file details'),
+    s.browser && (choice.deep?.searches ? 'browser history' : 'browser details'),
+    s.messages && (system === 'Windows' ? 'chat app alerts' : 'messages'),
+    s.mail && 'mail',
+    s.calendar && 'calendar',
+    s.agents && (choice.deep?.aiPrompts ? 'AI chats' : 'AI session details')
+  ].filter((item): item is string => !!item);
+  if (!sources.length) return setupDisclosure(choice, picks, ai, system);
+  const share = ['the relevant context'];
+  if (picks.names) share.push('names');
+  if (picks.files) share.push('files');
+  const actions = [];
+  if (picks.files && choice.liveWrites) actions.push('edits files');
+  if (choice.deep?.calendar && choice.liveCalendar) actions.push('updates your calendar');
+  if (choice.agentTools) actions.push('uses connected tools');
+  const sort = picks.sort && (s.messages || s.mail);
+  const device = system === 'macOS' ? 'Mac' : 'Computer';
+  return (
+    `Everything stays on your ${device}, and nothing goes to Uuli. ` +
+    `To answer your questions and keep your tasks current, Uuli indexes your ${list(sources)} locally. ` +
+    `When you ask for help${sort ? ' or sort new messages' : ''}, ${ai} only receives ${list(share)} needed for that request` +
+    (actions.length ? `, and only ${list(actions, 'or')} with your approval.` : '.')
+  );
+}
+
 export function setupDisclosure(
   choice: AccessChoice,
   picks: ConnectedPicks | undefined,

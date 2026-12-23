@@ -2,8 +2,6 @@
 // (`lib/server/ai/permits.ts`) and the page shows it (`PermitCard.svelte`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 
-/** Base budget for tool execution. Human decisions have no deadline. */
-export const PERMIT_WAIT_MS = 5 * 60_000;
 /** One field of what the tool would be sent, its value as text. */
 export interface PermitField {
   name: string;

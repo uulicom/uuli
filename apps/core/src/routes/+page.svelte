@@ -26,6 +26,7 @@
     firstChoice,
     quickChoice,
     setupDisclosure,
+    setupFooter,
     canStart,
     connectedPicks,
     withConnected,
@@ -688,13 +689,23 @@
                 class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
               >
                 <p class="text-small text-content-secondary text-pretty">
-                  {setupDisclosure(
+                  {setupFooter(
                     choice,
                     picks,
                     choice.agent ? AI_NAME[choice.agent.cli] : '',
                     w.system
                   )}
                 </p>
+                {#if choice.agent && picks?.text}
+                  <details class="text-small">
+                    <summary class="cursor-pointer text-accent-label">
+                      What data is included?
+                    </summary>
+                    <p class="mt-2 text-pretty">
+                      {setupDisclosure(choice, picks, AI_NAME[choice.agent.cli], w.system)}
+                    </p>
+                  </details>
+                {/if}
                 {#if !platform.sample && noteDay && mayNote(choice, true, platform.os)}<p
                     class="text-small"
                   >

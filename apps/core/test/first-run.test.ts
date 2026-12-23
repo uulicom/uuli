@@ -653,3 +653,29 @@ test('Fully connected previews every supported tool and preserves custom exclusi
   assert.equal(none.deep.documents, false);
   assert.equal(canStart(none), true);
 });
+
+test('the onboarding footer names this computer, the selected AI and only enabled sources and actions', async () => {
+  const { firstChoice, connectedPicks, setupFooter } =
+    await import('../src/lib/flow/read-my-mac.ts');
+  const opts = { data: DATA, mode: 'connected' as const, can: MAC, agentKey: 'codex|/demo' };
+  const mac = firstChoice(opts);
+  assert.equal(
+    setupFooter(mac, connectedPicks(mac), 'Codex', 'macOS'),
+    'Everything stays on your Mac, and nothing goes to Uuli. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval.'
+  );
+  for (const system of ['Windows', 'Linux']) {
+    const choice = firstChoice({
+      ...opts,
+      agentKey: 'claude|/demo',
+      can: (id) =>
+        !['mail', 'calendar', 'imessage'].includes(id) &&
+        (id !== 'messages' || system === 'Windows')
+    });
+    const text = setupFooter(choice, connectedPicks(choice), 'Claude Code', system);
+    assert.match(text, /^Everything stays on your Computer,/);
+    assert.match(text, /Claude Code only receives/);
+    assert.doesNotMatch(text, /Mac|calendar|mail|Codex/);
+    assert.equal(text.includes('chat app alerts'), system === 'Windows');
+    assert.equal(text.includes('sort new messages'), system === 'Windows');
+  }
+});

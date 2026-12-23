@@ -10,18 +10,10 @@ import { scope as diagnosticScope, resume, span, record } from '../diagnostics.t
 // shows a card where the call came from and waits for the answer. A live request waits until answered or cancelled.
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import {
-  PERMIT_WAIT_MS,
-  type ChatSetup,
-  type PermitAsk,
-  type PermitField
-} from '#lib/permits/types.ts';
+import { type ChatSetup, type PermitAsk, type PermitField } from '#lib/permits/types.ts';
 import { PERMIT_SERVER } from '../agent-tools.ts';
 import { othersCount, othersEntered } from '../live/taint.ts';
 import { localUrl } from '../live/turn.ts';
-
-/** Legacy tool execution budget. Never a deadline for the person answering. */
-export { PERMIT_WAIT_MS };
 
 /** The most characters of a tool's input a card carries; the rest is cut and said so. */
 const SHOWN_CHARS = 100_000;
