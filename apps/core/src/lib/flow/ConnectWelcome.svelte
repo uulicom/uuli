@@ -987,7 +987,6 @@
     opacity: 0;
   }
   .station {
-    --provider: var(--color-provider-codex);
     display: grid;
     align-content: center;
     gap: 0.25rem;
@@ -1010,9 +1009,6 @@
       border-color var(--motion-base),
       background var(--motion-base),
       scale var(--motion-fast);
-  }
-  .station.claude {
-    --provider: var(--color-provider-claude);
   }
   .welcome.compact {
     padding-block: 0.25rem;
@@ -1043,22 +1039,22 @@
   }
   .station:enabled:hover,
   .station:focus-visible {
-    border-color: var(--provider);
+    border-color: var(--color-accent);
     scale: 1.025;
   }
   .station:enabled:active {
     scale: 0.98;
   }
   .station.linked {
-    border-color: color-mix(in srgb, var(--provider) 54%, var(--color-surface-card));
+    border-color: color-mix(in srgb, var(--color-accent) 54%, var(--color-surface-card));
     background: linear-gradient(
       135deg,
-      color-mix(in srgb, var(--provider) 13%, var(--color-surface-card)),
+      color-mix(in srgb, var(--color-accent) 13%, var(--color-surface-card)),
       var(--color-surface-sunken)
     );
   }
   .station.selected {
-    border-color: var(--provider);
+    border-color: var(--color-accent);
   }
   @media (max-height: 43rem) {
     .station {
@@ -1100,12 +1096,16 @@
     mask: var(--symbol) center / contain no-repeat;
   }
   .linked .emblem {
-    background: var(--provider);
+    background: var(--color-provider-codex);
     color: var(--color-content-inverted);
   }
-  .linked.claude .emblem {
-    background: color-mix(in srgb, var(--provider) 15%, var(--color-surface-window));
-    color: var(--provider);
+  .claude .emblem {
+    background: color-mix(
+      in srgb,
+      var(--color-provider-claude-mark) 15%,
+      var(--color-surface-window)
+    );
+    color: var(--color-provider-claude-mark);
   }
   .primary-path {
     overflow-wrap: anywhere;
@@ -1127,11 +1127,9 @@
     font-size: var(--text-caption);
     font-weight: 550;
   }
-  .attention .card-state {
-    color: var(--color-accent-label);
-  }
+  .attention .card-state,
   .linked .card-state {
-    color: var(--provider);
+    color: var(--color-accent-label);
   }
   .primary-tag {
     position: absolute;
