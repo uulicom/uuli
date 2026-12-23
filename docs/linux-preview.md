@@ -4,7 +4,7 @@ This is a local preview for ARM64 and x86-64 Linux desktops with glibc and WebKi
 
 ## Install and launch
 
-Use `uname -m` to identify the machine, then choose one package.
+For [desktop drafts](desktop-drafts.md), use the downloaded filenames including the run numbers. Use `uname -m` to identify the machine, then choose one package.
 
 | CPU                                         | Fedora                      | Ubuntu or Debian        |
 | ------------------------------------------- | --------------------------- | ----------------------- |

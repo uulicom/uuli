@@ -1,4 +1,5 @@
 // Plan the patch from published Mac releases. Drafts never consume a version.
+import { draftAssets, managedDesktopAsset } from './desktop-draft.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
@@ -58,9 +59,9 @@ const plan = () => releasePlan(api('--paginate', '--slurp', releasesUrl + '?per_
 const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
 
 // latest.json is a stable URL. Upload it only once the archive it names exists.
-export function assetsFor(files, version) {
+export function assetsFor(files, version, desktopBuild = '') {
   const dmg = files.find((name) => name.endsWith('.dmg'));
-  const checksum = files.find((name) => name.startsWith('SHA256SUMS-'));
+  const checksum = files.find((name) => /^SHA256SUMS-\d+-\d+\.txt$/.test(name));
   if (!dmg?.startsWith('Uuli-' + version + '-macOS-arm64-') || !checksum)
     throw Error('Missing Mac installer or checksum');
   const archive = dmg.slice(0, -4) + '.app.tar.gz';
@@ -70,6 +71,7 @@ export function assetsFor(files, version) {
     dmg.slice(0, -4) + '.models.json',
     archive,
     archive + '.sig',
+    ...(desktopBuild ? draftAssets(version, desktopBuild) : []),
     'latest.json'
   ];
   if (ordered.some((name) => !files.includes(name)))
@@ -164,7 +166,7 @@ async function attach() {
     if (!['ahead', 'identical'].includes(comparison.status))
       throw new Error('The draft and the build are on different histories.');
   }
-  const assets = assetsFor(readdirSync('dist'), version);
+  const assets = assetsFor(readdirSync('dist'), version, process.env.DESKTOP_BUILD);
   const generated = await generateNotes(tag, sha, previous?.tag_name);
   const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated;
   if (draft?.tag_name !== tag) {
@@ -210,6 +212,7 @@ async function attach() {
   for (const asset of current.assets) {
     if (assets.includes(asset.name)) continue;
     if (
+      !managedDesktopAsset(asset.name) &&
       !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.(?:dmg|models\.json|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
         asset.name
       )

@@ -99,7 +99,7 @@ scripts/      build-map.mjs: updates a live map's status in ~/Downloads (the bui
 docs/         decisions/ (one file per decision); design-2026-11-20.md, the dashboard's design contract.
 .github/      workflows/check.yml: on every pull request, format, affected types and tests, with Core tests split across four Macs when affected.
               workflows/windows.yml: exercise the unsigned Windows x64 preview on pull requests and manual runs.
-              workflows/mac-draft.yml: the Mac installer draft on main except for documentation-only pushes. Build, sign and verify run separately.
+              workflows/mac-draft.yml: the desktop installer draft on main except for documentation-only pushes. Build, sign and verify run separately.
               workflows/cache-cleanup.yml: when a pull request closes, deletes its Actions caches.
               dependabot.yml: weekly update pull requests for npm, Cargo and the workflows' actions.
 ```

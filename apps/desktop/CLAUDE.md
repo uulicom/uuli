@@ -18,7 +18,7 @@ has no global panel shortcut, and Linux never captures selections or pastes.
 
 ## Windows preview
 
-See `docs/windows-preview.md` for setup, release checks and known gaps. `scripts/bundle-windows.ts` uses the Node architecture for the Rust target, checks the stage, then builds a current-user NSIS installer. `scripts/windows-models.ts` limits shipped files to the offline models and approved voice. Pocket TTS uses x64 on both targets. The Windows resource compiler comes from the installed SDK, including when shipping x64 from an Arm host.
+See `docs/desktop-drafts.md` for Azure signing on main and Linux draft packages. See `docs/windows-preview.md` for setup, release checks and known gaps. `scripts/bundle-windows.ts` uses the Node architecture for the Rust target, checks the stage, then builds a current-user NSIS installer. `scripts/windows-models.ts` limits shipped files to the offline models and approved voice. Pocket TTS uses x64 on both targets. The Windows resource compiler comes from the installed SDK, including when shipping x64 from an Arm host.
 
 `scripts/windows-sample.mjs` starts a fictional home on port 4688. It has no tray or panel shortcut. Closing the sample exits that process and lets the launcher remove its own temporary folder. The regular app still uses 4600.
 

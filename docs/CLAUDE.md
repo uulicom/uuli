@@ -7,6 +7,7 @@
 - `windows-data.md`. Local sources, day tracking, connected accounts, limits and follow-up tests on Windows.
 - `windows-qa.md`. How to test the packaged Windows desktop and what the preview checks cover.
 - `linux-preview.md`. Building the native preview, exercising it with synthetic data and checking desktop coverage.
+- `desktop-drafts.md`. Azure signing, Windows and Linux builds and install checks.
 - `mac-releases.md`. Building the Mac installer on main, setting up the Apple identity and publishing a draft.
 
 - `sharing.md`. Generated sharing inventory for the privacy page.

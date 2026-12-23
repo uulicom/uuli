@@ -62,6 +62,13 @@ jobs:
           apps/core/test/list-states.test.ts
           packages/models/test/shipping.test.ts
           apps/desktop/test/windows-sample.test.ts
+      - name: Check draft planning and parse the Windows signing scripts without an identity
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test apps/desktop/test/mac-draft.test.ts apps/desktop/test/desktop-draft.test.ts
+          foreach ($file in 'windows-draft.ps1','windows-sign.ps1') {
+            $null = [scriptblock]::Create((Get-Content "apps/desktop/scripts/$file" -Raw))
+          }
       - name: Test installer checks with fictional files
         run: node --test --test-name-pattern=Windows apps/desktop/test/check-bundle.test.ts
       # Pull requests need neither a private model archive nor a signing identity.
