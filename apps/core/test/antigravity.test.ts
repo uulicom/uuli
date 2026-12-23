@@ -489,6 +489,84 @@ describe('callAi integration with Antigravity', () => {
   });
   after(() => useCliRunner(null));
 
+  test('Dev uses short Uuli instructions and offers scoped help unless explicitly disabled', async (t) => {
+    const { createChat, say } = await import('../src/lib/server/chats.ts');
+    const { turnOf } = await import('../src/lib/server/live/turn.ts');
+    const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
+    const keys = [
+      'VITE_UULI_DESKTOP_DEV',
+      'UULI_AGY_PROMPT',
+      'UULI_DIAGNOSTICS',
+      'UULI_APP',
+      'UULI_TOKEN_METRICS'
+    ];
+    const env = new Map(keys.map((key) => [key, process.env[key]]));
+    const { useReactor } = await import('@uuli/models');
+    useReactor(async () => null);
+    t.after(() => {
+      useReactor(null);
+      for (const [key, value] of env) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      useAgyUsageReader(null);
+      useAgyModelLister(null);
+    });
+    useAgyUsageReader(async () => null);
+    useAgyModelLister(async () => null);
+    process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+    const inputs: string[] = [];
+    const results: string[] = [];
+    useCliRunner(async (run) => {
+      const content = JSON.parse(run.input!).message.content;
+      inputs.push(content);
+      const config = JSON.parse(readFileSync(join(run.cwd, '.agents', 'mcp_config.json'), 'utf8'));
+      const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);
+      const catalog = await localCatalog(turnOf(token)!);
+      if (catalog?.spec.tools.some((tool) => tool.name === 'uuli_help')) {
+        const res = await catalog.call(
+          'uuli_help',
+          { topic: 'settings' },
+          new AbortController().signal
+        );
+        results.push(JSON.stringify(res.content));
+      }
+      if (catalog?.spec.tools.some((tool) => tool.name === 'capability_help')) {
+        const res = await catalog.call(
+          'capability_help',
+          { topics: ['list'] },
+          new AbortController().signal
+        );
+        results.push(JSON.stringify(res.content));
+      }
+      const stdout = JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: 'Ready' }
+      });
+      return { code: 0, timedOut: false, stdout, stderr: '' };
+    });
+    for (const variant of [undefined, 'original', 'help']) {
+      if (variant === 'help')
+        Object.assign(process.env, {
+          UULI_APP: '1',
+          UULI_DIAGNOSTICS: '1',
+          UULI_TOKEN_METRICS: '1'
+        });
+      if (variant) process.env.UULI_AGY_PROMPT = variant;
+      else delete process.env.UULI_AGY_PROMPT;
+      const { id } = await createChat({});
+      await say(id, 'Where are settings?');
+    }
+    assert.equal(inputs.length, 3);
+    assert.match(inputs[2], /capability_help/);
+    assert.match(inputs[0], /uuli_help/);
+    assert.doesNotMatch(inputs[1], /uuli_help/);
+    assert.ok(inputs[0].length < 0.7 * inputs[1].length, inputs.map((s) => s.length).join(', '));
+    assert.equal(results.length, 2);
+    assert.match(results[1], /Uuli v1 list/);
+    assert.match(results[0], /Sources & folders/);
+  });
+
   test('runs isolated non-native structured call, writes ledger row and never mutates settings.json', async () => {
     let seen: CliRun | null = null;
     let schemaContents = '';
@@ -886,4 +964,112 @@ test('permission aborts close sibling steps and never become empty successes', (
       why: status === 'SUCCESS' ? 'unreadable' : 'failed'
     });
   }
+});
+
+test('thinking and retry events show progress without exposing reasoning or error text', async (t) => {
+  const { TurnTime } = await import('../src/lib/server/ai/turn-time.ts');
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const { withHistory } = await import('../src/lib/server/diagnostics.ts');
+  const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
+  const db = openHistory(join(root, 'agy-stream'));
+  t.after(() => db.close());
+  const events: Record<string, unknown>[] = [];
+  const progress = new AnswerProgress('question', []);
+  progress.asking('agy', false);
+  let now = 0;
+  const time = new TurnTime(() => now);
+  time.start();
+  const adapt = agyStreamAdapter((e) => {
+    events.push(e);
+    time.event(e);
+    progress.line(e);
+  });
+  const step = (value: unknown) =>
+    adapt(JSON.stringify({ event: 'step_update', step_update: value }));
+  const secret = 'DO_NOT_SHOW';
+  withHistory(db, () => {
+    step({ step_index: 1, step_type: 'thought', thought_delta: secret });
+    now = 60000;
+    step({ step_index: 1, step_type: 'thought', thinking_delta: secret });
+    assert.equal(progress.view().steps.at(-1)?.text, 'Thinking it over');
+    assert.equal(JSON.stringify(events).match(/content_block_start/g)?.length, 1);
+    assert.equal(JSON.stringify(events).match(/thinking_delta/g)?.length, 2);
+    now += 12;
+    adapt(
+      JSON.stringify({
+        event: 'error',
+        error: 'API error (attempt 1): stream idle timeout ' + secret
+      })
+    );
+    assert.match(progress.view().steps.at(-1)!.text, /timed out, retrying/);
+    time.stop();
+    assert.deepEqual(time.metrics(), { idleMs: 12, lastActivity: 'output' });
+    step({ step_index: 1, step_type: 'thought', thinking_delta: secret });
+    assert.equal(progress.view().steps.at(-1)?.text, 'Thinking it over');
+    step({ step_type: 'error_message', step_index: 2, text_delta: secret });
+    step({ step_type: 'agent_response', step_index: 3, error: secret, state: 'ERROR' });
+    adapt(JSON.stringify({ event: 'error_message', error_message: secret }));
+    assert.match(progress.view().steps.at(-1)!.text, /stream error/);
+  });
+  const rows = db.read(0);
+  assert.equal(rows.filter((r) => r.event === 'provider.failure').length, 4);
+  assert.ok(rows.some((r) => r.event === 'provider.retries'));
+  assert.ok(!JSON.stringify([events, progress.finish(), rows]).includes(secret));
+});
+
+test('sandboxed startups release on init or early exit without serializing the turn', async (t) => {
+  const { withHistory } = await import('../src/lib/server/diagnostics.ts');
+  const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
+  const db = openHistory(join(root, 'agy-start'));
+  t.after(() => db.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const launches: CliRun[] = [];
+  const finish = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<void>();
+  const launch = (name: string) => {
+    const cwd = join(root, name);
+    mkdirSync(cwd);
+    return withHistory(db, () =>
+      agyTurn(
+        {
+          agent: AGY_AGENT,
+          cwd,
+          system: 'test',
+          prompt: 'ready',
+          pictures: [],
+          search: false,
+          schema: null,
+          ms: 5000
+        },
+        async (run) => {
+          launches.push(run);
+          if (name === 'first') await finish.promise;
+          if (name === 'second') throw Error('fixture failed');
+          if (name === 'stale') await stale.promise;
+          return { code: 0, timedOut: false, stdout: '', stderr: '' };
+        }
+      )
+    );
+  };
+  const first = launch('first');
+  const second = assert.rejects(launch('second'), /fixture failed/);
+  const third = launch('third');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(launches.length, 1);
+  withHistory(db, () => launches[0].onLine?.('{"event":"init"}'));
+  await Promise.all([second, third]);
+  assert.equal(launches.length, 3);
+  finish.resolve();
+  await first;
+  const blocked = launch('stale');
+  const queued = launch('queued');
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(2999);
+  assert.equal(launches.length, 4);
+  t.mock.timers.tick(1);
+  await queued;
+  assert.equal(launches.length, 5);
+  stale.resolve();
+  await blocked;
+  assert.equal(db.read(0).filter((r) => r.event === 'agy.startup').length, 1);
 });

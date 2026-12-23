@@ -6,6 +6,7 @@ import type { AgentChoice, ToolUse } from '@uuli/contract';
 import { isSandboxed, pathList, run } from '@uuli/platform';
 import type { ChatMode, ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
+import { record } from '../diagnostics.ts';
 import { nativeInput, outputTail, shellTool } from './native-progress.ts';
 import { observePlan } from './plan-usage.ts';
 import { jsonEvents, parseObject } from './tools-used.ts';
@@ -356,6 +357,22 @@ export interface AgyTurn {
   onLine?: CliRun['onLine'];
 }
 
+// Isolated processes share the CLI's startup lock. Let the next one launch as
+// soon as this one initializes, exits, or has had a short head start.
+let nextStartup = Promise.resolve();
+async function staggerStartup() {
+  const previous = nextStartup;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  nextStartup = promise;
+  await previous;
+  const timer = setTimeout(resolve, 3000);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+    resolve();
+  };
+}
+
 /**
  * Runs one Antigravity CLI turn in stream-json headless mode (`--input-format stream-json --output-format stream-json`).
  * Prompts travel strictly on stdin (never argv). Non-native calls run isolated in `cwd` with
@@ -455,19 +472,34 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     : `${t.system}\n\n${t.prompt}${pictureNote}`;
   const input = `${JSON.stringify({ event: 'user', message: { content: body } })}\n`;
 
-  return await runCli({
-    cli: 'agy',
-    agent,
-    native,
-    cwd,
-    args,
-    input,
-    ...(t.bindInput && live ? { streamInput: agyInput(t.bindInput, signal) } : {}),
-    ms: t.ms,
-    signal,
-    turnTime: t.turnTime,
-    onLine: t.onLine
-  });
+  const release = native ? undefined : await staggerStartup();
+  const start = performance.now();
+  let initialized = false;
+  try {
+    if (signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+    return await runCli({
+      cli: 'agy',
+      agent,
+      native,
+      cwd,
+      args,
+      input,
+      ...(t.bindInput && live ? { streamInput: agyInput(t.bindInput, signal) } : {}),
+      ms: t.ms,
+      signal,
+      turnTime: t.turnTime,
+      onLine(line) {
+        if (!initialized && parseObject(line)?.event === 'init') {
+          initialized = true;
+          release?.();
+          record('agy.startup', { phase: 'init', ms: Math.round(performance.now() - start) });
+        }
+        t.onLine?.(line);
+      }
+    });
+  } finally {
+    release?.();
+  }
 }
 
 // Stream-json processes each user frame in order. A result settles one
@@ -579,6 +611,9 @@ function denial(value: unknown) {
 
 const NON_TOOL_STEPS = new Set([
   '',
+  'error',
+  'error_message',
+  'retry',
   'user_input',
   'agent_response',
   'thinking',
@@ -603,6 +638,21 @@ export function agyStreamAdapter(
   } = {}
 ): (rawLine: string) => void {
   const activeTools = new Set<string>();
+  const thinkingBlocks = new Set<number>();
+  const reportedErrors = new Set<string>();
+  let retries = 0;
+  // Only closed statuses leave this adapter. Neither errors nor thoughts are display text.
+  const streamError = (line: string, retry: boolean) => {
+    const idle = /stream idle timeout/i.test(line);
+    const retrying = retry || /retrying|will retry|API error \(attempt \d+\)/i.test(line);
+    record(
+      'provider.failure',
+      { provider: 'agy', reason: idle ? 'stream-idle' : 'stream' },
+      'warn'
+    );
+    if (retrying) record('provider.retries', { provider: 'agy', retries: ++retries });
+    onNormalized({ type: 'agy.stream', reason: idle ? 'idle' : 'error', retrying });
+  };
   let sawStart = false;
   let completed = 0;
   let activeModel = opts.model ?? '';
@@ -615,12 +665,16 @@ export function agyStreamAdapter(
   return (rawLine: string) => {
     const raw = parseObject(rawLine);
     if (!raw) return;
+    const kind = str(raw.event) || str(raw.type);
+    if (kind === 'error' || kind === 'error_message' || kind === 'retry') {
+      streamError(rawLine, kind === 'retry');
+      return;
+    }
     // Allow tests or drivers that already emit normalized events to pass through cleanly.
     if (typeof raw.type === 'string' && !raw.event) {
       onNormalized(raw);
       return;
     }
-    const kind = str(raw.event);
     if (kind === 'init') {
       const init = asObj(raw.init);
       const convId = str(raw.conversation_id) || str(init.conversation_id);
@@ -644,6 +698,34 @@ export function agyStreamAdapter(
         sawStart = true;
         onNormalized({ type: 'stream_event', event: { type: 'message_start' } });
       }
+      const id = 'agy-step-' + (completed ? completed + '-' : '') + stepIndex;
+      // A failed tool still needs a paired tool_result. Provider failures are not tools.
+      const streamFailure =
+        (step.error || state === 'ERROR') &&
+        (NON_TOOL_STEPS.has(stepType) || /stream idle timeout|API error \(attempt/i.test(rawLine));
+      if (
+        stepType === 'error_message' ||
+        stepType === 'error' ||
+        stepType === 'retry' ||
+        streamFailure
+      ) {
+        // A single failed step can be updated several times, including on a later attempt.
+        const attempt = /API error \(attempt (\d+)\)/i.exec(rawLine)?.[1];
+        const key = attempt ? 'attempt-' + attempt : id;
+        if (typeof step.step_index !== 'number' || !reportedErrors.has(key)) {
+          reportedErrors.add(key);
+          streamError(rawLine, stepType === 'retry');
+        }
+        if (activeTools.delete(id)) {
+          onNormalized({
+            type: 'user',
+            message: {
+              content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: '' }]
+            }
+          });
+        }
+        return;
+      }
       if (stepType === 'agent_response' && step.usage) {
         const used = agyUsedTokens(step.usage);
         if (used) {
@@ -652,13 +734,28 @@ export function agyStreamAdapter(
         }
       }
       const thinking = str(step.thinking_delta) || str(step.thought_delta);
-      if (thinking || stepType === 'thinking' || stepType === 'thought') {
+      if (
+        (thinking || stepType === 'thinking' || stepType === 'thought') &&
+        !thinkingBlocks.has(stepIndex)
+      ) {
+        thinkingBlocks.add(stepIndex);
         onNormalized({
           type: 'stream_event',
           event: {
             type: 'content_block_start',
             index: stepIndex,
             content_block: { type: 'thinking' }
+          }
+        });
+      }
+      if (thinking) {
+        // A constant heartbeat keeps the stream alive without copying private reasoning.
+        onNormalized({
+          type: 'stream_event',
+          event: {
+            type: 'content_block_delta',
+            index: stepIndex,
+            delta: { type: 'thinking_delta', thinking: '…' }
           }
         });
       }
@@ -674,7 +771,6 @@ export function agyStreamAdapter(
         });
       }
       if (!NON_TOOL_STEPS.has(stepType)) {
-        const id = 'agy-step-' + (completed ? completed + '-' : '') + stepIndex;
         const { name, input, output } = agyToolDetails(step);
         if (!activeTools.has(id)) {
           activeTools.add(id);
@@ -718,6 +814,8 @@ export function agyStreamAdapter(
       emitContext(latestContextUsed ?? agyUsedTokens(res.usage));
       completed++;
       activeTools.clear();
+      thinkingBlocks.clear();
+      reportedErrors.clear();
       latestContextUsed = null;
       onNormalized({
         type: 'result',

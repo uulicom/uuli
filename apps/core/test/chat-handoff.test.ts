@@ -144,6 +144,48 @@ test('one review starts just the chosen items concurrently, with separate contex
     await settled(id);
   }
 });
+test('a silent worker pauses for retry with an explicit failure while the parent stays untimed', async () => {
+  const { id } = await createChat({});
+  const { queueIdle } = await import('../src/lib/server/workflows/runtime.ts');
+  let isParent = true;
+  let system = '';
+  let limit: number | undefined;
+  useCliRunner(
+    fakeCli(async (run) => {
+      if (isParent) {
+        isParent = false;
+        assert.equal(run.turnTime?.idleLimitMs, undefined);
+        await toolThrough(run, 'start_chats', { tasks: [tasks[0]] });
+        return { text: 'Check the sidebar.' };
+      }
+      limit = run.turnTime?.idleLimitMs;
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1];
+      return { timedOut: true };
+    }).runner
+  );
+  const parent = say(id, 'Start a separate chat for the orchard layout.');
+  await until(() => !!permitAsks().length);
+  const [card] = permitAsks();
+  assert.equal(
+    await answerHandoff(card.id, card.code, true, { ...choice, selected: [0] }),
+    'started'
+  );
+  await parent;
+  await until(() => limit !== undefined);
+  await until(queueIdle);
+  assert.equal(limit, 240000);
+  assert.match(system, /report_handoff .*always allowed.*read-only or no tools/);
+  const { rows } = await (
+    await memory()
+  ).db.query<{ status: string; receipt: { outcome: string; summary: string } }>(
+    'select t.status,t.receipt from workflow_tasks t join workflow_runs r on r.id=t.run_id where r.parent_chat_id=$1',
+    [id]
+  );
+  assert.equal(rows[0].status, 'waiting_user');
+  assert.equal(rows[0].receipt.outcome, 'failed');
+  assert.match(rows[0].receipt.summary, /worker timed out/);
+});
+
 test('Launch survives the end of a turn and a new session. Old codes and duplicate replies cannot run it', async () => {
   const { id } = await createChat({ title: 'Branch survey' });
   let receipt = '';
@@ -218,6 +260,19 @@ test('provider worker requests resolve only against available profiles and valid
   assert.equal(agents.length, 1);
   assert.deepEqual(workerSpec(agentId, agents[0].target), opus);
   assert.equal(workerSpec('builtin-builder', agents[0].target), undefined);
+  const agy = {
+    ...profile,
+    cli: 'agy' as const,
+    models: [{ id: 'gemini-4-neon', efforts: ['medium', 'high', 'xhigh'], defaultEffort: 'high' }],
+    inherited: { model: 'gemini-4-neon', effort: 'high' }
+  };
+  for (const reasoning of [undefined, 'high', 'xhigh']) {
+    const selected = resolveWorker({ provider: 'agy', reasoning }, [agy], agents, false);
+    assert.equal(
+      agents.find((a) => a.id === selected.agentId)?.target.effort,
+      reasoning ?? 'medium'
+    );
+  }
   for (const cli of ['ollama', 'lmstudio', 'grok', 'agy'] as const) {
     const connected = {
       ...profile,

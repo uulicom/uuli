@@ -201,7 +201,8 @@ export async function runCli(run: CliRun): Promise<CliOut> {
     record('cli.started', {
       provider,
       operation,
-      timeoutMs: run.turnTime ? 0 : run.ms
+      timeoutMs: run.turnTime ? 0 : run.ms,
+      ...(run.turnTime?.idleLimitMs ? { idleLimitMs: run.turnTime.idleLimitMs } : {})
     });
     const elapsed = () => Math.round(performance.now() - start);
     try {
@@ -858,7 +859,7 @@ function runProcess(
       stop();
     };
     const timer = run.turnTime ? undefined : activeDeadline(run.ms, expire, run.decisionScope);
-    run.turnTime?.start();
+    run.turnTime?.start(expire);
     run.signal?.addEventListener('abort', stop, { once: true });
     const stream = run.streamInput && child.stdin ? run.streamInput(child.stdin) : undefined;
     const line = (text: string) => {
@@ -962,7 +963,7 @@ async function runDriver(
   run.signal?.addEventListener('abort', abort, { once: true });
   if (run.signal?.aborted) abort();
   const timer = run.turnTime ? undefined : activeDeadline(run.ms, expire, run.decisionScope);
-  run.turnTime?.start();
+  run.turnTime?.start(expire);
   try {
     const ok =
       !signal.aborted &&

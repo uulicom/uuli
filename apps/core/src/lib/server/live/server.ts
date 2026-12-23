@@ -73,7 +73,7 @@ import { publish, pullStatus } from './pull-request.ts';
 import { helpTopics } from '../ai/chat-instructions.ts';
 import { MAC_COMMAND_RULE } from './mac-command.ts';
 import { CALENDAR_TOOLS_RULE } from './calendar-rule.ts';
-import { said, type LiveRead } from './lines.ts';
+import { actionResult, said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
 import { searchFiles } from './search.ts';
@@ -1063,7 +1063,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             worker.task,
             result
           );
-          return current() ? said('Result received. ' + preview) : said(ENDED);
+          return current() ? actionResult('Result received. ' + preview, 'changed') : said(ENDED);
         })
     );
     for (const tool of ['report_blocker', 'escalate_to_user'] as const)
@@ -1157,7 +1157,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
                   summary: input.detail,
                   guidance: input.summary
                 };
-                return said('No answer. Stop and wait for the user.');
+                return actionResult('No answer. Stop and wait for the user.', 'changed');
               }
               const words = response.flat().join('\n');
               return {

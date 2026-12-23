@@ -495,7 +495,17 @@ export class AnswerProgress {
         }
         return;
       }
-      this.events.push(event);
+      if (type === 'agy.stream') {
+        const issue =
+          event.reason === 'idle'
+            ? 'Antigravity stream timed out'
+            : 'Antigravity reported a stream error';
+        this.begin('think', issue + (event.retrying ? ', retrying…' : ''));
+        return;
+      }
+      // Thinking deltas are activity only. Never retain them in the transcript.
+      if (type !== 'stream_event' || obj(obj(event.event).delta).type !== 'thinking_delta')
+        this.events.push(event);
       if (type.startsWith('item.')) this.codex(type, event.item);
       else this.claude(type, event);
     });
@@ -553,7 +563,10 @@ export class AnswerProgress {
         }
       } else if (ev.type === 'content_block_delta') {
         const delta = obj(ev.delta);
-        if (delta.type === 'text_delta' && typeof delta.text === 'string') this.wrote();
+        if (delta.type === 'thinking_delta' && str(delta.thinking)) {
+          this.thinking();
+          this.notify();
+        } else if (delta.type === 'text_delta' && typeof delta.text === 'string') this.wrote();
         else if (
           delta.type === 'input_json_delta' &&
           typeof delta.partial_json === 'string' &&
@@ -672,7 +685,8 @@ export class AnswerProgress {
 
   private thinking(): void {
     const last = this.steps.at(-1);
-    if (last?.kind === 'think' && last.end === undefined) return;
+    if (last?.kind === 'think' && last.text === 'Thinking it over' && last.end === undefined)
+      return;
     this.begin('think', 'Thinking it over');
   }
 

@@ -1,15 +1,20 @@
 import { os } from '@uuli/platform';
 import { metricsEnabled } from './token-metrics.ts';
 
-// Only interactive Dev experiments. Unset either switch to restore the original.
+function promptSetting(cli?: string) {
+  if (cli === 'claude') return process.env.UULI_CLAUDE_PROMPT;
+  if (cli === 'codex') return process.env.UULI_CODEX_PROMPT;
+  if (cli === 'agy') return process.env.UULI_AGY_PROMPT;
+}
+
+export function useCompactPrompt(cli?: string) {
+  return (cli === 'claude' || cli === 'codex' || cli === 'agy') && !promptSetting(cli);
+}
+
+// Explicit variants are for interactive Dev experiments only.
 export function promptVariant(cli: string) {
   if (!metricsEnabled()) return 'original';
-  const mode =
-    cli === 'claude'
-      ? process.env.UULI_CLAUDE_PROMPT
-      : cli === 'codex'
-        ? process.env.UULI_CODEX_PROMPT
-        : '';
+  const mode = promptSetting(cli);
   return mode === 'short' || mode === 'help' ? mode : 'original';
 }
 

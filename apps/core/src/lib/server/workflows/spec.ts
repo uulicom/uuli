@@ -3,7 +3,7 @@ import type { ChatProfile } from '../../chats/models.ts';
 import { faster, reasoningOf, supportsAuto } from '../../chats/models.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import type { WorkerSpec } from '../../permits/types.ts';
-import { validChoice } from '../chat-models.ts';
+import { validChoice, workerEffort } from '../chat-models.ts';
 import type { Proposed } from './chain-schema.ts';
 
 // Only public model choices belong on worker cards. Never expose the profile ID.
@@ -91,7 +91,7 @@ export function resolveWorker(
       cli: provider,
       profileId: profile.id,
       model: choice.model || profile.inherited.model,
-      effort: reasoningOf(profile, choice),
+      effort: reasoning || workerEffort(profile, choice) || reasoningOf(profile, choice),
       mode: mode ?? 'ask'
     };
     if (!validChoice(profile, { model: target.model, effort: target.effort })) continue;

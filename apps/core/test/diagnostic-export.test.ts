@@ -19,6 +19,23 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('Antigravity startup and stream failures export no private provider data', async (t) => {
+  const db = openHistory(join(root, 'agy'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('agy.startup', { phase: 'init', ms: 415 });
+    record('provider.failure', { provider: 'agy', reason: 'stream-idle' });
+    // @ts-expect-error startup diagnostics must not contain provider output
+    record('agy.startup', { phase: 'init', ms: 415, output: secret });
+    // @ts-expect-error no API messages in failure reasons
+    record('provider.failure', { provider: 'agy', reason: secret });
+  });
+  assert.equal(db.read(0).length, 2);
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"event":"agy.startup"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('provider folder retries report outcomes without paths or errors', async (t) => {
   const db = openHistory(join(root, 'cleanup'));
   t.after(() => db.close());

@@ -1,5 +1,8 @@
+import { watchDecisions } from '../decision-time.ts';
+
 // Interactive chat ends on completion, disconnect, revocation or Stop.
-// Measure silence without imposing a deadline on the provider.
+// Only background workers opt into a limit on silence, never total duration.
+export const WORKER_SILENCE_MS = 240_000;
 type Activity = 'accepted' | 'tool' | 'output';
 export class TurnTime {
   private last?: { at: number; kind: Activity };
@@ -9,12 +12,41 @@ export class TurnTime {
   private readonly now: () => number;
   private pauses = 0;
   private commands = new Set<string>();
-  constructor(now = () => performance.now()) {
+  private timer?: ReturnType<typeof setTimeout>;
+  private expire?: () => void;
+  private idleErrors = 0;
+
+  private unregister?: () => void;
+  private readonly scope?: string;
+  readonly idleLimitMs?: number;
+  constructor(now = () => performance.now(), idleLimitMs?: number, scope?: string) {
+    this.scope = scope;
+    this.idleLimitMs = idleLimitMs;
     this.now = now;
   }
-  start() {
+  start(expire?: () => void) {
     this.startedAt = this.now();
+    if (this.idleLimitMs && expire && !this.finished) {
+      if (this.scope) this.unregister = watchDecisions(this.scope, () => this.pauseIdle());
+      this.expire = expire;
+      this.check();
+    }
   }
+  // One timer per worker, not one per token. Tool completion starts a fresh window.
+  private check = () => {
+    if (!this.expire || !this.idleLimitMs) return;
+    clearTimeout(this.timer);
+    const elapsed = this.now() - (this.last?.at ?? this.startedAt);
+    const remaining = this.busy ? this.idleLimitMs : this.idleLimitMs - elapsed;
+    if (remaining <= 0 || (this.idleErrors > 1 && !this.busy)) {
+      const expire = this.expire;
+      this.stop();
+      expire();
+      return;
+    }
+    this.timer = setTimeout(this.check, Math.ceil(remaining));
+    this.timer.unref();
+  };
   get busy() {
     return !this.finished && (this.pauses > 0 || this.commands.size > 0);
   }
@@ -27,11 +59,15 @@ export class TurnTime {
       resumed = true;
       this.pauses--;
       this.activity('tool');
+      if (this.idleErrors > 1) this.check();
     };
   }
   stop() {
     if (this.finished) return;
     this.finished = true;
+    this.unregister?.();
+    clearTimeout(this.timer);
+    this.expire = undefined;
     this.idle =
       this.pauses || this.commands.size
         ? 0
@@ -42,6 +78,10 @@ export class TurnTime {
   }
   event(e: Record<string, unknown>) {
     if (this.finished) return;
+    if (e.type === 'agy.stream' && e.reason === 'idle') {
+      if (++this.idleErrors > 1) this.check();
+      return;
+    }
     const item = e.item as { type?: string; id?: string } | undefined;
     const tool =
       item?.type &&
@@ -92,8 +132,10 @@ export class TurnTime {
       const type = item?.type;
       if (type === 'agent_message' || type === 'reasoning' || type === 'plan')
         this.activity('output');
-      if (tool && type !== 'dynamic_tool_call') this.activity('tool');
+      if (tool && (type !== 'dynamic_tool_call' || e.type === 'item.completed'))
+        this.activity('tool');
     }
+    if (this.idleErrors > 1 && !this.busy) this.check();
   }
   metrics() {
     return {
