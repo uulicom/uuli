@@ -725,12 +725,17 @@ function codexLines(s: AiSession, id: string, cwd: string, time: (k: number) => 
  */
 function mailText(m: PersonaMail): string {
   if (!m.html) return m.text ?? m.subject;
-  const plain = (h: string) =>
-    h
-      .replace(/<[^<>]*>/g, '')
-      .replaceAll('<', '‹')
-      .replace(/&amp;/g, '&')
-      .trim();
+  // Keep only text outside markup, including when a receipt has a broken tag.
+  const plain = (h: string) => {
+    let text = '',
+      tag = false;
+    for (const c of h) {
+      if (c === '<') tag = true;
+      else if (tag && c === '>') tag = false;
+      else if (!tag) text += c;
+    }
+    return text.replaceAll('&amp;', '&').trim();
+  };
   return m.html
     .replace(/<h[1-6][^>]*>(.*?)<\/h[1-6]>/gi, (_, t: string) => `\n# ${plain(t)}\n`)
     .replace(

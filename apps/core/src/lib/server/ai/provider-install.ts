@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -156,12 +157,23 @@ async function install(cli: InstallableCli, job: Job) {
         vendor.digest,
         async (input) => {
           job.progress.message = 'Installing ' + vendor.label + ' on this Mac…';
-          const opts = { ...options, input, timeoutMs: 0 };
-          const installed =
-            cli === 'codex'
-              ? await run('/bin/sh', ['-s'], opts)
-              : await run('/bin/bash', ['-s'], opts);
-          return installed;
+          // Only the verified vendor script goes to stdin. Neither shell takes a command argument.
+          return new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
+            const child = execFile(
+              cli === 'codex' ? '/bin/sh' : '/bin/bash',
+              ['-s'],
+              {
+                ...options,
+                shell: false,
+                encoding: 'utf8',
+                maxBuffer: 64 * 1024 * 1024,
+                killSignal: 'SIGKILL'
+              },
+              (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr })
+            );
+            child.stdin?.on('error', () => resolve({ ok: false, stdout: '', stderr: '' }));
+            child.stdin?.end(input);
+          });
         },
         () => !!findTool(cli, dirs)
       );
