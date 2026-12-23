@@ -479,11 +479,14 @@ async function execute(worker: Worker) {
     reason = 'Reconnect the chosen AI profile or check its model and effort.';
     const choice =
       h?.choice ??
-      (await checkedChoice({
-        profile: task.target.profileId,
-        override: { model: task.target.model ?? '', effort: task.target.effort ?? '' },
-        mode: supportsAuto(task.target.cli) ? task.target.mode : undefined
-      }));
+      (await checkedChoice(
+        {
+          profile: task.target.profileId,
+          override: { model: task.target.model ?? '', effort: task.target.effort ?? '' },
+          mode: supportsAuto(task.target.cli) ? task.target.mode : undefined
+        },
+        'worker'
+      ));
     const elevated = choice.mode && !['ask', 'plan'].includes(choice.mode);
     if (elevated && choice.mode === 'auto') choice.autoProject = stageProject(run);
     if (h && !child) throw Error();

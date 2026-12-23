@@ -155,6 +155,7 @@ export const aiEvents = {
     identity: z.enum(['matched', 'rechecked', 'rejected']),
     ms: count
   }),
+  'agy.startup': z.strictObject({ phase: z.enum(['init']), ms: count }),
   'codex.startup': z.strictObject({
     phase: z.enum(['fresh', 'reuse', 'fallback', 'initialize', 'config', 'thread']),
     ms: count
@@ -197,7 +198,16 @@ export const aiEvents = {
   'provider.cleanup': z.strictObject({ outcome: z.enum(['recovered', 'failed']) }),
   'provider.failure': z.strictObject({
     provider,
-    reason: z.enum(['startup', 'permission', 'sign-in', 'arguments', 'configuration', 'exit'])
+    reason: z.enum([
+      'startup',
+      'permission',
+      'sign-in',
+      'arguments',
+      'configuration',
+      'exit',
+      'stream',
+      'stream-idle'
+    ])
   }),
   'provider.health': z.strictObject({
     provider,

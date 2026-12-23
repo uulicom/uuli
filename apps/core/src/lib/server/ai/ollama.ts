@@ -422,7 +422,7 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
     timeout.abort();
   };
   const timer = t.turnTime ? undefined : setTimeout(expire, t.ms);
-  t.turnTime?.start();
+  t.turnTime?.start(expire);
   const signal = AbortSignal.any([
     timeout.signal,
     ...(t.signal ? [t.signal] : []),

@@ -17,13 +17,13 @@ import { sessionOf, watchGrant } from '../live/session.ts';
 import { openGate } from '../gate/index.ts';
 import type { BindInput } from './steering.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
-import { compact, promptVariant } from './compact.ts';
+import { compact, promptVariant, useCompactPrompt } from './compact.ts';
 import { metricsEnabled } from './token-metrics.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { beginDevCall } from './turn-metrics.ts';
 import { fitsChat } from '../attachment-limits.ts';
 import { othersEntered, chatScope } from '../live/taint.ts';
-import { TurnTime } from './turn-time.ts';
+import { TurnTime, WORKER_SILENCE_MS } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driver.ts';
@@ -259,6 +259,7 @@ export interface AiRequest extends CallOptions {
 
 /** A request as it is sent: its purpose and its words. */
 interface Asked extends CallOptions {
+  workerTurn?: boolean;
   hasAttachments?: boolean;
   ask?: import('./questions.ts').QuestionHandler;
   preview?: Preview;
@@ -487,7 +488,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     throw new Error(`A call for ${asked.purpose} may not read this ${here.computer}`);
   // The only place the tools rule is added, so it is sent once and only with tools on.
   const variant =
-    live && asked.preview && interactiveChat(asked) && !live.tools.makeIdea
+    live &&
+    (asked.preview || asked.agent.cli === 'agy') &&
+    interactiveChat(asked) &&
+    !live.tools.makeIdea
       ? promptVariant(asked.agent.cli)
       : 'original';
   const help = new Map<string, string>();
@@ -501,16 +505,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : compact[topic];
   }
   const short =
-    !(asked.agent.cli === 'claude'
-      ? process.env.UULI_CLAUDE_PROMPT
-      : process.env.UULI_CODEX_PROMPT) &&
     variant === 'original' &&
     optimizedChat() &&
     interactiveChat(asked) &&
     live?.chat &&
     !live.write?.session &&
     !live.native &&
-    (asked.agent.cli === 'codex' || asked.agent.cli === 'claude');
+    useCompactPrompt(asked.agent.cli);
   const brief = short && !!live.guide;
   const segments = [
     asked.system,
@@ -627,7 +628,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const workerTurn = live?.chat && activity?.workers.get(live.chat);
   if (workerTurn) {
     segments.push(
-      'You are a workflow worker. Report results with report_handoff and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge or fetch.' +
+      'You are a workflow worker. Report your final result with report_handoff (this is Uuli’s delivery channel and is always allowed even when a brief says read-only or no tools) and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision and 2 to 4 options, each with a label and description. Never publish, push, commit, merge or fetch.' +
         (activity?.previewWorker(workerTurn)
           ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Never launch a shell server.'
           : ' Never launch servers. Inspect existing previews only.') +
@@ -910,6 +911,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
         model,
         bindInput,
         ask,
+        workerTurn: !!workerTurn,
         signal: requestSignal
       },
       system,
@@ -1377,14 +1379,18 @@ async function send<T>(
       : undefined;
     const search = req.purpose === 'web-search';
     function startTimer() {
-      const timer = new TurnTime();
+      const timer = new TurnTime(
+        undefined,
+        req.workerTurn ? WORKER_SILENCE_MS : undefined,
+        req.live?.chat ?? undefined
+      );
       if (t) {
         t.onTool = () => timer.activity('tool');
         t.pauseIdle = () => timer.pauseIdle();
       }
       return timer;
     }
-    const turnTime = interactiveChat(req) ? startTimer() : undefined;
+    const turnTime = req.workerTurn || interactiveChat(req) ? startTimer() : undefined;
     const own =
       req.agent.cli === 'grok' ||
       req.agent.cli === 'agy' ||
@@ -1446,7 +1452,10 @@ async function send<T>(
           rememberStep(heard, event);
         if (!req.onLine && !clock.metrics) return;
         clock.firstLine ??= performance.now();
-        const delta = (event.event as { delta?: { partial_json?: string; text?: string } })?.delta;
+        const delta = (
+          event.event as { delta?: { partial_json?: string; text?: string; thinking?: string } }
+        )?.delta;
+        if (delta?.thinking) clock.firstText ??= performance.now();
         const piece = delta?.partial_json ?? delta?.text;
         if (piece) {
           clock.firstText ??= performance.now();
@@ -1513,7 +1522,7 @@ async function send<T>(
           t.closed ||
           !meta.readOnly ||
           meta.wroteText ||
-          clock.firstText !== undefined
+          !!clock.chars
         )
           return false;
         if (
