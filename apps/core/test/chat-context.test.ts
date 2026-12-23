@@ -76,6 +76,62 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     asked = [];
   });
 
+  test('answering a restored question creates one separate Plan turn without replaying permissions', async () => {
+    const { saveQuestion, restoreQuestions } = await import('../src/lib/server/ai/recovery.ts');
+    const { permitAsks } = await import('../src/lib/server/ai/permits.ts');
+    const { currentTarget } = await import('../src/lib/server/chat-context.ts');
+    const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+    const { id } = await createChat({});
+    const line = crypto.randomUUID();
+    await db.query(
+      "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','Choose a colour')",
+      [line, id]
+    );
+    await saveQuestion(line, id, 'Claude', [
+      { id: 'hidden', question: 'Which shade of blue?', multiple: false, choices: [] }
+    ]);
+    await restoreQuestions();
+    const card = permitAsks().find((c) => c.chat === id && c.recovered)!;
+    assert.ok(card);
+    const submit = (body: object) =>
+      POST({
+        params: { id: card.id },
+        request: new Request('http://localhost/api/permits/' + card.id, {
+          method: 'POST',
+          body: JSON.stringify({
+            code: card.code,
+            chat: id,
+            allow: true,
+            selection: [['Sky blue']],
+            ...body
+          })
+        })
+      } as Parameters<typeof POST>[0]);
+    await assert.rejects(submit({ remember: true }), { status: 400 });
+    await assert.rejects(submit({ chat: 'another' }), { status: 409 });
+    await assert.rejects(submit({ selection: [[]] }), { status: 409 });
+    assert.equal(asked.length, 0);
+    let mode;
+    reply = () => {
+      mode = currentTarget()?.mode;
+      return { text: 'Sky blue selected.' };
+    };
+    assert.equal((await submit({})).status, 200);
+    await assert.rejects(submit({}), { status: 409 });
+    for (let i = 0; i < 400 && waiting(id).thinking; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    assert.equal(waiting(id).thinking, false);
+    assert.equal(asked.length, 1);
+    assert.equal(mode, 'plan');
+    assert.match(asked[0], /Which shade of blue/);
+    assert.match(asked[0], /Sky blue/);
+    assert.ok(!asked[0].includes(card.code));
+    const lines = (await getChat(id))!.messages.filter((m) => m.role === 'you');
+    assert.equal(lines.length, 2);
+    assert.doesNotMatch(lines[1].text, /Which shade/);
+    assert.match(lines[1].text, /Sky blue/);
+  });
+
   test('only the managed trigger is marked and outgoing receipts never enter the next model prompt', async () => {
     const { id } = await createChat({});
     const handoff = {

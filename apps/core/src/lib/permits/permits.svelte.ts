@@ -65,6 +65,7 @@ export async function answer(
     {
       allow,
       code: ask.code,
+      ...(ask.recovered && { chat: ask.chat }),
       launchScope,
       launchIndex,
       selection,
@@ -74,6 +75,11 @@ export async function answer(
   if (result?.outcome === 'partial') toast('Some workers could not start. Check Team activity.');
   if (result?.outcome === 'failed') toast('No workers started. Review the handoff and try again.');
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
+  if (ask.recovered && allow && ask.chat) {
+    const { chats } = await import('#lib/chats/store.svelte.ts');
+    const { refresh } = await import('#lib/chats/thread.ts');
+    void refresh(chats, ask.chat);
+  }
   if (typeof window !== 'undefined')
     window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }

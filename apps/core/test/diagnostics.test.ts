@@ -267,12 +267,18 @@ test('handoff diagnostics keep decisions but never briefs, model names or profil
   await withHistory(db, async () => {
     for (const outcome of ['waiting', 'declined', 'started', 'partial', 'failed'] as const)
       record('chat.handoff', { outcome });
+    for (const outcome of ['restored', 'answered', 'dismissed'] as const)
+      record('chat.recovery', { outcome });
+    // @ts-expect-error never include question content
+    record('chat.recovery', { outcome: 'answered', question: secret });
+    // @ts-expect-error never include arbitrary outcome values
+    record('chat.recovery', { outcome: secret });
     // @ts-expect-error worker metadata must stay out of diagnostics
     record('chat.handoff', { outcome: 'waiting', model: secret, brief: secret, profileId: secret });
     // @ts-expect-error only approved status values
     record('chat.handoff', { outcome: secret });
   });
-  assert.equal(db.read(0).length, 5);
+  assert.equal(db.read(0).length, 8);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));

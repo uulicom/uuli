@@ -13,7 +13,10 @@
   let problem = $state('');
   const replies = $derived(selections.map((s, i) => (custom[i].trim() ? [custom[i].trim()] : s)));
   const instant = $derived(
-    questions.length === 1 && !questions[0].multiple && !!questions[0].choices.length
+    !ask.recovered &&
+      questions.length === 1 &&
+      !questions[0].multiple &&
+      !!questions[0].choices.length
   );
   const ready = $derived(replies.every((r) => r.length > 0));
 
@@ -26,7 +29,7 @@
         ? before.filter((v) => v !== value)
         : [...before, value]
       : [value];
-    if (questions.length === 1 && !questions[i].multiple) void reply(true);
+    if (instant) void reply(true);
   }
   async function reply(send: boolean) {
     if (busy || (send && !ready)) return;
@@ -35,9 +38,11 @@
     try {
       await answer(ask, send, false, undefined, undefined, send ? replies : undefined);
     } catch {
-      problem = send
-        ? 'Couldn’t send this answer. Check for sensitive text or a cancelled request.'
-        : 'Couldn’t stop the turn. Check whether it has already ended.';
+      problem = ask.recovered
+        ? 'Check that this chat is idle and its AI can read text, then try again.'
+        : send
+          ? 'Couldn’t send this answer. Check for sensitive text or a cancelled request.'
+          : 'Couldn’t stop the turn. Check whether it has already ended.';
     } finally {
       busy = false;
     }
@@ -50,6 +55,12 @@
   label={ask.server + ' · Your input'}
   title={questions.length === 1 ? questions[0].question : 'A few questions before continuing'}
 >
+  {#if ask.recovered}
+    <p class="text-small text-content-secondary">
+      The earlier turn ended. Your reply starts a new turn in Plan mode with this chat’s current AI.
+      Any action needs fresh approval.
+    </p>
+  {/if}
   {#each questions as question, i (question.id)}
     <fieldset disabled={busy} class="flex min-w-0 flex-col gap-2 text-small">
       <legend class={questions.length === 1 ? 'sr-only' : 'mb-2 font-semibold'}>
@@ -98,10 +109,10 @@
   {#if problem}<p role="alert" class="text-status-danger-label text-small">{problem}</p>{/if}
   <div class="flex flex-wrap items-center gap-2">
     <Button size="sm" disabled={busy || !ready} onclick={() => reply(true)}>
-      Send {questions.length === 1 ? 'answer' : 'answers'}
+      {ask.recovered ? 'Send in new turn' : questions.length === 1 ? 'Send answer' : 'Send answers'}
     </Button>
     <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
-      Cancel and stop
+      {ask.recovered ? 'Dismiss' : 'Cancel and stop'}
     </Button>
   </div>
 </ActionCard>

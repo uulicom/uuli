@@ -60,7 +60,13 @@
         ask.chat,
         'permit-' + ask.id
       )}
-      <PermitCard {ask} />
+      {#if ask.recovered}
+        <p class="bg-surface-card px-3 py-2 text-content-secondary">
+          Open the chat to answer a saved question.
+        </p>
+      {:else}
+        <PermitCard {ask} />
+      {/if}
     </div>
   {/each}
   {#if workflows.length}

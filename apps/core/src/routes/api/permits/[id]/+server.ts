@@ -13,6 +13,7 @@ export async function POST({ params, request }) {
     launchScope?: unknown;
     launchIndex?: unknown;
     selection?: unknown;
+    chat?: unknown;
     code?: unknown;
   } | null;
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
@@ -34,6 +35,20 @@ export async function POST({ params, request }) {
     (body.remember || !body.allow || (scope !== 'chat' && scope !== 'always'))
   )
     error(400);
+  if (params.id.startsWith('recovered-')) {
+    if (
+      body.remember ||
+      index !== undefined ||
+      scope !== undefined ||
+      typeof body.chat !== 'string' ||
+      !body.chat
+    )
+      error(400);
+    const { answerRecovery } = await import('#lib/server/ai/answer-recovery.ts');
+    const ok = await answerRecovery(params.id, body.code, body.chat, body.allow, body.selection);
+    if (!ok) error(409, 'This question could not be answered. Check the chat and its connection.');
+    return json({ ok: true });
+  }
   if (params.id.startsWith('handoff-')) {
     if (body.remember || index !== undefined || scope !== undefined) error(400);
     const { answerHandoff } = await import('#lib/server/workflows/proposals.ts');
