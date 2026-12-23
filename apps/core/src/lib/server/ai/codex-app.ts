@@ -387,6 +387,15 @@ export function codexApp(turn: Turn): ChatDriver {
     const questionIds = new Set<string>();
     const explained = new Set<NativeBlock>();
     const answers: Promise<string | null>[] = [];
+    // After turn/completed the reader can be awaiting a card instead of reading
+    // the next frame. EOF or a dead child must still invalidate that answer.
+    const disconnected = new AbortController();
+    const disconnect = () => disconnected.abort();
+    const questionSignal = AbortSignal.any([signal, disconnected.signal]);
+    lines.once('close', disconnect);
+    child.stdout.once('close', disconnect);
+    child.stdin.once('close', disconnect);
+    child.once?.('exit', disconnect);
     let startId = 3;
     function startTurn(input: unknown[]) {
       explained.clear();
@@ -418,8 +427,9 @@ export function codexApp(turn: Turn): ChatDriver {
       questions: NonNullable<ReturnType<typeof asyncQuestions>>,
       batch: number
     ) {
-      const replies = await turn.ask?.(questions, signal);
-      if (!replies || signal.aborted) return null;
+      if (questionSignal.aborted) return null;
+      const replies = await turn.ask?.(questions, questionSignal);
+      if (!replies || questionSignal.aborted) return null;
       const text =
         'Answers to question batch ' +
         batch +
@@ -1016,7 +1026,8 @@ export function codexApp(turn: Turn): ChatDriver {
             // A missing acknowledgement is ambiguous. Never send the same answer twice.
             for (const finish of preparing.values()) finish(null);
             const replies = await Promise.all(answers.splice(0));
-            if (signal.aborted || replies.includes(null)) return false;
+            if (questionSignal.aborted || !child.stdin.writable || replies.includes(null))
+              return false;
             const input = replies
               .filter(Boolean)
               .map((text) => ({ type: 'text', text, text_elements: [] }));
@@ -1355,6 +1366,11 @@ export function codexApp(turn: Turn): ChatDriver {
       }
       return false;
     } finally {
+      lines.off('close', disconnect);
+      child.stdout.off('close', disconnect);
+      child.stdin.off('close', disconnect);
+      child.off?.('exit', disconnect);
+      disconnect();
       turn.bindInput?.();
       signal.removeEventListener('abort', stopArchive);
       await archive();

@@ -59,7 +59,7 @@ import type { SentLine } from '../recall/index.ts';
 import { listFolder, readFile } from './files.ts';
 import { readCalendarRange, readWhole, searchMail, searchMemory, searchMessages } from './known.ts';
 import { canLaunch, launch } from './launch.ts';
-import { PERMIT_WAIT_MS } from '../ai/permits.ts';
+import { streamLongCall } from './stream-long-call.ts';
 import { activeDeadline } from '../decision-time.ts';
 import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
@@ -132,7 +132,7 @@ export const TOOL_MS = {
   reply_to_worker: null,
   escalate_to_user: null,
   start_chats: null,
-  open_application: PERMIT_WAIT_MS + 15000,
+  open_application: 315_000,
   list_folder: 3_000,
   read_file: 10_000,
   search_files: 9_000,
@@ -168,16 +168,16 @@ export const TOOL_MS = {
   list_checks: 5_000,
   // These commands end on exit or Stop. Approval waits end only when answered or cancelled.
   run_check: null,
-  connection_tools: PERMIT_WAIT_MS + 45000,
-  connection_call: PERMIT_WAIT_MS + 45000,
-  read_service: PERMIT_WAIT_MS + 45000,
+  connection_tools: 345_000,
+  connection_call: 345_000,
+  read_service: 345_000,
   dev_server: null,
-  pull_request: 3 * PERMIT_WAIT_MS + 540000,
+  pull_request: 1_440_000,
   request_mac_command: null,
   run_command: null,
-  commit: PERMIT_WAIT_MS + 90_000,
+  commit: 390_000,
   // Allow setup checks, a local version check and the full install.
-  install_tool: PERMIT_WAIT_MS + INSTALL_MS + 60_000,
+  install_tool: INSTALL_MS + 360_000,
   // The list tools: a read of the list, or one change to it with its claims and card.
   list_items: 10_000,
   change_item: 10_000,
@@ -2641,7 +2641,7 @@ function localOrigin(origin: string): boolean {
  * One request to the local endpoint. Stateless: a fresh server per request, built for the turn
  * its token opened. No open turn for the token: 401, so between calls it answers nothing.
  */
-export async function handleLocalMcp(request: Request): Promise<Response> {
+export async function handleLocalMcp(request: Request, remote = false): Promise<Response> {
   const origin = request.headers.get('origin');
   if (origin && !localOrigin(origin)) return new Response('forbidden', { status: 403 });
   const token = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
@@ -2654,11 +2654,14 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
   // The SDK can reject a call before invoking its handler. Count only known names,
   // without copying the request, arguments or provider error into diagnostics.
   const pending: LiveTool[] = [];
-  if (history())
+  const log = history();
+  const progress: (string | number | undefined)[] = [];
+  if (log || remote)
     transport.onmessage = (message) => {
       if (!('method' in message) || message.method !== 'tools/call' || !('id' in message)) return;
       const name = message.params?.name;
-      if (typeof name === 'string' && Object.hasOwn(LIVE_TOOLS, name))
+      if (remote) progress.push(message.params?._meta?.progressToken);
+      if (log && typeof name === 'string' && Object.hasOwn(LIVE_TOOLS, name))
         pending.push(name as LiveTool);
     };
   const group = new URL(request.url).searchParams.get('scope');
@@ -2673,7 +2676,7 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
     agentId: worker?.task.agent_id ?? undefined,
     taskId: worker?.task.id
   };
-  return workflowUsage.run(attribution, () =>
+  const reply = workflowUsage.run(attribution, () =>
     withLiveMetrics(turn, () =>
       resume(turn.diagnostics, () =>
         span(async () => {
@@ -2710,6 +2713,7 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
       )
     )
   );
+  return remote ? streamLongCall(reply, progress, request.signal) : reply;
 }
 
 /** A JSON-RPC message, read only as far as the debug log needs. */
