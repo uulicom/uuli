@@ -1789,6 +1789,7 @@ async function send<T>(
                       }
                     : {})
                 },
+                decisionScope: permit?.chat ?? permit?.scope,
                 ownSetup: !tools && own.length === 0,
                 input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
                 cwd,

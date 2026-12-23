@@ -1,4 +1,4 @@
-import { PERMIT_WAIT_MS } from '../../permits/types.ts';
+import { pauseForDecision } from '../decision-time.ts';
 
 type Request = { kind: 'start' | 'commands'; target: string; id: string };
 type Pending = Request & { finish: (session: string | null) => void };
@@ -21,17 +21,16 @@ export function waitForWork(
   kind: Request['kind'],
   target: string,
   signal: AbortSignal,
-  show: (kind?: Request['kind']) => void,
-  ms = PERMIT_WAIT_MS
+  show: (kind?: Request['kind']) => void
 ) {
   if (signal.aborted || pending.has(chat)) return Promise.resolve(null);
   return new Promise<string | null>((resolve) => {
     const id = crypto.randomUUID();
     const stop = () => finish(null);
-    const timer = setTimeout(stop, ms);
+    const resume = pauseForDecision(chat);
     function finish(session: string | null) {
       if (pending.get(chat)?.id !== id) return;
-      clearTimeout(timer);
+      resume();
       signal.removeEventListener('abort', stop);
       pending.delete(chat);
       show();

@@ -1,3 +1,4 @@
+import { activeDeadline } from '../decision-time.ts';
 import { createInterface } from 'node:readline';
 import { DriverSummary } from './driver-summary.ts';
 // The one place Uuli starts the user's AI app. Every call to it, and every
@@ -131,6 +132,8 @@ export interface CliRun {
   /** Duration limit only for noninteractive calls. */
   ms: number;
   turnTime?: TurnTime;
+  /** The scope of approvals delivered via a separate MCP request. */
+  decisionScope?: string;
   /** Each non-empty stdout line, as it arrives. */
   onLine?: (line: string) => void;
   /** Stops the process on cancellation, a new question sent now or revoked access. */
@@ -842,7 +845,7 @@ function runProcess(
     // it ends, so a stop is followed by an outright end and then by a give-up: a call never hangs.
     const stop = () => {
       if (later.length) return;
-      clearTimeout(timer);
+      timer?.stop();
       run.turnTime?.stop();
       child.kill('SIGTERM');
       later.push(
@@ -854,7 +857,7 @@ function runProcess(
       timedOut = true;
       stop();
     };
-    const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
+    const timer = run.turnTime ? undefined : activeDeadline(run.ms, expire, run.decisionScope);
     run.turnTime?.start();
     run.signal?.addEventListener('abort', stop, { once: true });
     const stream = run.streamInput && child.stdin ? run.streamInput(child.stdin) : undefined;
@@ -865,7 +868,7 @@ function runProcess(
     const finish = (code: number | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer?.stop();
       run.turnTime?.stop();
       for (const t of later) clearTimeout(t);
       run.signal?.removeEventListener('abort', stop);
@@ -893,7 +896,7 @@ function runProcess(
     child.on('error', (e) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer?.stop();
       run.turnTime?.stop();
       for (const t of later) clearTimeout(t);
       run.signal?.removeEventListener('abort', stop);
@@ -958,7 +961,7 @@ async function runDriver(
   );
   run.signal?.addEventListener('abort', abort, { once: true });
   if (run.signal?.aborted) abort();
-  const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
+  const timer = run.turnTime ? undefined : activeDeadline(run.ms, expire, run.decisionScope);
   run.turnTime?.start();
   try {
     const ok =
@@ -979,7 +982,7 @@ async function runDriver(
       ]));
     return { code: ok && !signal.aborted ? 0 : 1, stdout: events.stdout(), stderr: '', timedOut };
   } finally {
-    clearTimeout(timer);
+    timer?.stop();
     run.turnTime?.stop();
     run.signal?.removeEventListener('abort', abort);
     abort();
