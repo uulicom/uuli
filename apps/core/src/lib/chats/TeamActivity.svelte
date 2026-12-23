@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { watch } from '#lib/shell/watch.svelte.ts';
   import NoAI from '#lib/chats/NoAI.svelte';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
@@ -153,13 +154,15 @@
       {@const variant = needs && t === groups.waiting[0] ? 'primary' : 'secondary'}
       <li class="task grid items-center gap-x-4 gap-y-3 px-5 py-4 hover:bg-surface-card-hover">
         <span class="relative self-start inline-flex mt-0.5">
-          <AgentFace
-            agent={{
-              ...agent,
-              icon: t.icon || agent.icon || agent.id.replace(/^builtin-/, 'portrait:')
-            }}
-            size={40}
-          />
+          {#if t.spec && !t.private}<WorkerIdentity spec={t.spec} size={40} iconOnly />{:else}
+            <AgentFace
+              agent={{
+                ...agent,
+                icon: t.icon || agent.icon || agent.id.replace(/^builtin-/, 'portrait:')
+              }}
+              size={40}
+            />
+          {/if}
           <span
             class="absolute -end-0.5 [inset-block-end:-0.125rem] size-3.5 grid place-items-center rounded-full ring-2 ring-surface-card {needs
               ? 'bg-status-caution'
@@ -200,7 +203,10 @@
               </span>{/if}
           </div>
           <p class="mt-1 text-small text-content-secondary line-clamp-2 wrap-anywhere">
-            {describe(t, agent.name)}{#if library?.removed?.some((a) => a.id === t.agent)}
+            {#if t.spec && !t.private}<WorkerIdentity spec={t.spec} textOnly />{:else}{describe(
+                t,
+                agent.name
+              )}{/if}{#if library?.removed?.some((a) => a.id === t.agent)}
               · Removed{/if}
           </p>
           {#if !t.private}

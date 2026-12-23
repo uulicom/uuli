@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
   import {
     openClips,
@@ -436,6 +437,7 @@
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
   type WorkerContext = {
+    spec?: import('#lib/permits/types.ts').WorkerSpec;
     child: string;
     private: boolean;
     idx: number;
@@ -447,6 +449,12 @@
     effort?: string;
   };
   let workerContext = $state<WorkerContext>();
+  const workerSpec = $derived(
+    chat?.private
+      ? undefined
+      : (workerRun?.stages.flatMap((s) => s.attempts).find((a) => a.child === id)?.spec ??
+          (workerContext?.child === id ? workerContext.spec : undefined))
+  );
   $effect(() => {
     const parent = chat?.context?.startsWith('handoff:') && chat.context.slice(8);
     const child = id;
@@ -1649,7 +1657,8 @@
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
       >
         <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
-        {#if workerContext && workerContext.child === id && !chat.private}
+        {#if workerSpec}<WorkerIdentity spec={workerSpec} size={26} />
+        {:else if workerContext && workerContext.child === id && !chat.private}
           <span class="text-content-secondary truncate">
             Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
               workerContext.specialist ?? workerContext.stage,
@@ -2035,7 +2044,9 @@
                   aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
                 >
-                  {#if speaker || author}
+                  {#if workerSpec && !speaker}
+                    <WorkerIdentity spec={workerSpec} size={32} />
+                  {:else if speaker || author}
                     <a
                       href={agentsLink(chat?.folder_id ?? '')}
                       class="flex w-fit items-center gap-2 text-small text-content-secondary hover:text-accent-label"

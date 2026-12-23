@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
   import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
   import RunUsage from './RunUsage.svelte';
@@ -569,18 +570,20 @@
         </a>{/if}
     {/if}
     <div class="flex flex-wrap items-center gap-2 text-small text-content-secondary">
-      <AgentFace
-        agent={{
-          ...agent,
-          icon: t.icon ?? (agent.icon || agent.id.replace(/^builtin-/, 'portrait:'))
-        }}
-        size={26}
-      />
-      <span class="min-w-0">
-        {agent.name} · {parent
-          ? provider
-          : [provider, t.model, t.effort].filter(Boolean).join(' · ')}
-      </span>
+      {#if t.spec && !t.private}<WorkerIdentity spec={t.spec} size={28} />{:else}
+        <AgentFace
+          agent={{
+            ...agent,
+            icon: t.icon ?? (agent.icon || agent.id.replace(/^builtin-/, 'portrait:'))
+          }}
+          size={26}
+        />
+        <span class="min-w-0">
+          {agent.name} · {parent
+            ? provider
+            : [provider, t.model, t.effort].filter(Boolean).join(' · ')}
+        </span>
+      {/if}
       <span
         class="ms-auto flex items-center gap-1 rounded-full px-2 py-1 text-caption font-semibold {badge.tone} {badge.label ===
         'Needs input'

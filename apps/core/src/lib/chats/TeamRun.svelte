@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
   import { tick } from 'svelte';
@@ -227,7 +228,11 @@
       onclick={() => (expanded = !expanded)}
     >
       <span class="flex -space-x-2">
-        {#each stages.slice(0, 3) as stage}<AgentFace agent={stage.agent} size={28} />{/each}
+        {#each stages.slice(0, 3) as stage}{#if stage.latest?.spec}<WorkerIdentity
+              spec={stage.latest.spec}
+              size={28}
+              iconOnly
+            />{:else}<AgentFace agent={stage.agent} size={28} />{/if}{/each}
       </span>
       <span class="truncate font-semibold">
         {current.name}{#if library?.removed?.some((a) => a.id === current.id)}
@@ -289,10 +294,19 @@
               </p>
             {:else if prior}<div class="h-5"></div>{/if}
             <article class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5">
-              <AgentFace {agent} size={36} />
+              {#if step?.spec}<WorkerIdentity
+                  spec={step.spec}
+                  size={36}
+                  iconOnly
+                />{:else}<AgentFace {agent} size={36} />{/if}
               <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap pt-1">
-                  <h3 class="text-reading font-semibold">{agent.name}</h3>
+                  <h3 class="text-reading font-semibold">
+                    {#if step.spec}<WorkerIdentity
+                        spec={step.spec}
+                        textOnly
+                      />{:else}{agent.name}{/if}
+                  </h3>
                   {#if library?.removed?.some((a) => a.id === step.agent)}<span
                       class="text-small text-content-secondary"
                     >
@@ -477,7 +491,11 @@
           <li class="relative">
             {#snippet row()}
               <span class="relative flex">
-                <AgentFace agent={s.agent} size={38} />
+                {#if s.latest?.spec}<WorkerIdentity
+                    spec={s.latest.spec}
+                    size={38}
+                    iconOnly
+                  />{:else}<AgentFace agent={s.agent} size={38} />{/if}
                 {#if s.done}<span
                     class="absolute end-0 bottom-0 rounded-full bg-status-success text-surface-page p-0.5"
                   >

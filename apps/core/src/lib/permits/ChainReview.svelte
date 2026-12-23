@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { send } from '#lib/api.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -13,7 +14,7 @@
     developer,
     title
   }: { batch: ChatBatch; steps: Reviewed[]; developer: boolean; title: string } = $props();
-  const agents = $derived(batch.specialists?.filter((a) => !a.profile) ?? []);
+  const agents = $derived(batch.specialists?.filter((a) => !a.profile || a.spec) ?? []);
   let saving = $state(false);
   let name = $state('');
   let status = $state('');
@@ -44,6 +45,7 @@
     <li class="grid gap-2 border-s-2 border-border-subtle ps-3">
       <div class="flex flex-wrap items-center gap-2">
         <strong>{j + 1}</strong>
+        {#if agent?.spec}<WorkerIdentity spec={agent.spec} size={24} iconOnly />{/if}
         <Dropdown
           label={label + ' agent'}
           value={step.agentId}
@@ -104,31 +106,33 @@
     </li>
   {/each}
 </ol>
-<details class="py-2">
-  <summary class="cursor-pointer font-medium text-accent-label">Save as workflow…</summary>
-  <p class="my-2 text-content-secondary">
-    Reuse the agents, goals, worktrees and gates. The task brief and permissions stay here.
-  </p>
-  <div class="flex items-center gap-2">
-    <input
-      class="min-w-0 flex-1 rounded-8 bg-surface-inset p-2"
-      aria-label="Workflow name"
-      placeholder="Workflow name"
-      maxlength="100"
-      bind:value={name}
-      oninput={() => (status = '')}
-    />
-    <Button
-      size="sm"
-      variant="secondary"
-      disabled={!!saving ||
-        !name.trim() ||
-        steps.some((s) => !s.goal.trim()) ||
-        status === 'Saved to Workflows'}
-      onclick={save}
-    >
-      Save
-    </Button>
-  </div>
-  <span role="status">{status}</span>
-</details>
+{#if !steps.some((step) => agents.some((a) => a.id === step.agentId && a.spec))}
+  <details class="py-2">
+    <summary class="cursor-pointer font-medium text-accent-label">Save as workflow…</summary>
+    <p class="my-2 text-content-secondary">
+      Reuse the agents, goals, worktrees and gates. The task brief and permissions stay here.
+    </p>
+    <div class="flex items-center gap-2">
+      <input
+        class="min-w-0 flex-1 rounded-8 bg-surface-inset p-2"
+        aria-label="Workflow name"
+        placeholder="Workflow name"
+        maxlength="100"
+        bind:value={name}
+        oninput={() => (status = '')}
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!!saving ||
+          !name.trim() ||
+          steps.some((s) => !s.goal.trim()) ||
+          status === 'Saved to Workflows'}
+        onclick={save}
+      >
+        Save
+      </Button>
+    </div>
+    <span role="status">{status}</span>
+  </details>
+{/if}
