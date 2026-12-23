@@ -1,3 +1,4 @@
+import { chatProjectMatches } from './chains.ts';
 import { checkLabel } from '../../chats/workflow-checks.ts';
 import { receiveHandoff } from './cards.ts';
 import { waitingWave, collaborationPrompt } from './builds.ts';
@@ -22,7 +23,7 @@ import {
 import { workflowUsage } from '../ai/ledger.ts';
 import { startSummaries, summariesIdle } from './summary.ts';
 import { providerHealth } from '../ai/health.ts';
-import { planUsage } from '../ai/plan-usage.ts';
+import { planUsage, workerLimited } from '../ai/plan-usage.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { sessionOf, startSession, setPreset, stopSession } from '../live/session.ts';
 import {
@@ -40,7 +41,7 @@ import { enqueue, reportState, settle, transition, locked, event, type Task } fr
 import { activeReview } from '../../chats/review-findings.ts';
 import { mergeChecks, receipt, reviewRecords } from './receipt.ts';
 
-import { workers, type Worker } from './active.ts';
+import { workers, terminalReport, type Worker } from './active.ts';
 let starting = Promise.resolve();
 let draining = false;
 let again = false;
@@ -49,6 +50,18 @@ function stageProject(run: Worker['run']) {
   return run.stages[run.current_stage_index].project;
 }
 
+async function workingDefaults(run: Worker['run']) {
+  const db = (await memory()).db;
+  const folder = run.folder_id ? (await resolvedFolder(db, run.folder_id)).defaults : undefined;
+  const stage = run.stages[run.current_stage_index];
+  if (stage.chatProject) {
+    if (!stage.project || !(await chatProjectMatches(db, run.parent_chat_id, stage.project)))
+      throw Error();
+    return { project: stage.project, connectors: folder?.connectors };
+  }
+  if (!folder) throw Error();
+  return folder;
+}
 // A resumed or shared task must use the same registration even if the chat changed checkouts.
 async function verifyCheckout(
   run: string,
@@ -75,9 +88,8 @@ async function verifyCheckout(
 async function workspace(worker: Worker, child: string, access: AccessChoice) {
   const { run, task } = worker;
   const db = (await memory()).db;
-  if (!run.folder_id || !access.liveReads || !access.liveWrites || access.privateMode)
-    throw Error();
-  const { defaults } = await resolvedFolder(db, run.folder_id);
+  if (!access.liveReads || !access.liveWrites || access.privateMode) throw Error();
+  const defaults = await workingDefaults(run);
   const project = defaults.project && addable(defaults.project, access);
   if (!project || !project.ok || project.kind !== 'code') throw Error();
   if (stageProject(run) !== defaults.project) throw Error();
@@ -101,7 +113,7 @@ async function workspace(worker: Worker, child: string, access: AccessChoice) {
   const source = project.path;
   async function reuse(owner: string, sourceRun = run.id) {
     const owned = await db.query(
-      'select id from chats where id=$1 and folder_id=$2 and archived_at is null and (id=$3 or context=$4)',
+      'select id from chats where id=$1 and folder_id is not distinct from $2 and archived_at is null and (id=$3 or context=$4)',
       [owner, run.folder_id, run.parent_chat_id, 'handoff:' + run.parent_chat_id]
     );
     if (!owned.rows.length) throw Error();
@@ -502,14 +514,10 @@ async function execute(worker: Worker) {
     )
       throw Error();
     reason = 'Restore the approved project in folder settings before resuming.';
-    if (
-      !h &&
-      (!run.folder_id ||
-        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
-    )
-      throw Error();
+    if (!h && stageProject(run) !== (await workingDefaults(run)).project) throw Error();
     let approvedIdentity: string | undefined;
     if (!h && elevated) {
+      if (!run.folder_id) throw Error();
       reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
       const path = stageProject(run);
       const root = path && addable(path, access);
@@ -534,12 +542,6 @@ async function execute(worker: Worker) {
       throw Error();
     if (h && (target.model !== task.target.model || target.effort !== task.target.effort))
       throw Error();
-    const limited = () => {
-      const health = providerHealth(target.agent);
-      if (health?.issue === 'limit' && health.retryAt > Date.now()) return true;
-      const p = planUsage(target.agent);
-      return p?.week?.left === 0 || p?.fiveHours?.left === 0;
-    };
     async function recordReset() {
       const p = planUsage(target!.agent);
       const exhausted = [p?.week, p?.fiveHours].filter((w) => w?.left === 0);
@@ -550,7 +552,7 @@ async function execute(worker: Worker) {
         [task.id, JSON.stringify({ reset })]
       );
     }
-    if (limited()) {
+    if (workerLimited(target.agent)) {
       admitted(task.id, 'queued');
       await recordReset();
       await settle(
@@ -568,7 +570,7 @@ async function execute(worker: Worker) {
         (
           await createChat(
             {
-              folder: run.folder_id,
+              folder: run.folder_id ?? undefined,
               context: 'handoff:' + run.parent_chat_id,
               title: hidden ? 'Private chat' : run.title
             },
@@ -661,12 +663,7 @@ async function execute(worker: Worker) {
     const session = await setup;
     if (!h && !session?.worktree) throw Error();
     reason = 'Check folder access and the active work session.';
-    if (
-      !h &&
-      (!run.folder_id ||
-        stageProject(run) !== (await resolvedFolder(mem.db, run.folder_id)).defaults.project)
-    )
-      throw Error();
+    if (!h && stageProject(run) !== (await workingDefaults(run)).project) throw Error();
     const latest = await mem.getSetting<AccessChoice>('access');
     if (h && latest) await checkHandoff(run, id, latest);
     if (
@@ -691,6 +688,7 @@ async function execute(worker: Worker) {
     )
       throw Error();
     if (!h && elevated) {
+      if (!run.folder_id) throw Error();
       reason = 'This mode requires Developer Mode for the approved isolated folder and profile.';
       const grant = await developerFolder(id, choice.profile, session!.worktree!.source);
       if (
@@ -813,9 +811,9 @@ async function execute(worker: Worker) {
       ? 'interrupted'
       : answer.reply.trail?.stopped
         ? 'cancelled'
-        : answer.reply.failed && limited()
+        : answer.reply.failed && workerLimited(target.agent)
           ? 'paused_quota'
-          : answer.reply.failed
+          : answer.reply.failed && !terminalReport(worker)
             ? 'waiting_user'
             : reportState(stage, result, !!worker.report);
     if (
@@ -988,7 +986,7 @@ export async function drain() {
       active++;
       perFolder.set(folder, (perFolder.get(folder) ?? 0) + 1);
       void (
-        defaults || (!folder && run.stages[0].handoff)
+        defaults || (!folder && (run.stages[0].handoff || run.stages[0].chatProject))
           ? execute({ run, task })
           : settle(
               mem.db,

@@ -35,6 +35,8 @@ import { folderKey, projectKey } from '../folder-defaults.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { addable } from './write-scope.ts';
 import { linked } from './worktree.ts';
+import { titlesOnlyAt } from './scope.ts';
+import { repositoryDefaults } from '../repo-config.ts';
 
 import type { Session } from './session.ts';
 import type { LiveTurn } from './turn.ts';
@@ -325,10 +327,29 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   const mem = await memory();
   const project = await mem.getSetting<string>(projectKey(session.chat));
   if (!project) return;
-  const ctx = await context(session.chat);
-  const folder = ctx?.path[0]?.id;
-  if (!ctx || !folder) return;
-  const defaults = await mem.getSetting<FolderDefaults>(folderKey(folder));
+  let ctx = await context(session.chat);
+  if (!ctx) return;
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
+  const root = addable(project, access);
+  if (!root.ok || root.kind !== 'code' || root.path !== tree.source) return;
+  const folder = ctx.path[0]?.id;
+  let defaults = folder ? await mem.getSetting<FolderDefaults>(folderKey(folder)) : undefined;
+  // Project defaults have their own identity and no credential grants. Never let a
+  // draft or a stale sidebar folder adopt the project's saved permission scope.
+  if (
+    !draft &&
+    (!defaults?.development || defaults.project !== project) &&
+    !titlesOnlyAt(root.path, access)
+  ) {
+    const repo = await repositoryDefaults(project, root.path);
+    if (repo) {
+      const { id } = repo;
+      ctx = { ...ctx, path: [{ id, name: 'Repository' }], stamp: ctx.stamp + '/' + id };
+      defaults = repo.defaults;
+    }
+  }
+  if (!ctx.path.length) return;
   const saved = defaults?.development;
   const developer = !!(session.preset?.native && session.preset.native.developer);
   if (
@@ -339,18 +360,7 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   const config = draft ? { launches: [...(saved ? asSetup(saved).launches : []), draft] } : saved;
   if (!config || !defaults || defaults.project !== project || !validDevelopment(config, developer))
     return;
-  const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
-  const root = addable(project, access);
-  if (
-    defaults.isolated !== true ||
-    !root.ok ||
-    root.kind !== 'code' ||
-    root.path !== tree.source ||
-    tree.folder !== session.folder ||
-    !linked(tree)
-  )
-    return;
+  if (defaults.isolated !== true || tree.folder !== session.folder || !linked(tree)) return;
   const { launches } = asSetup(config);
   const launch =
     name === undefined

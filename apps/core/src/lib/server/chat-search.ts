@@ -50,21 +50,27 @@ export function snippetOf(text: string, words: string[], max = SNIPPET_CHARS): s
  * The chats whose title and lines together hold every word of `q`, newest first, each with the
  * line that holds most of them.
  */
-export async function searchChats(q: string): Promise<ChatFound[]> {
+export async function searchChats(q: string, project?: string): Promise<ChatFound[]> {
   const words = chatWords(q);
   if (!words.length) return [];
   const db = (await memory()).db;
   // Any word, read as a word start; each chat then needs all of them.
   const any = `(^|[^[:alnum:]])(${words.join('|')})`;
+  // Scope before either global limit so busy unrelated chats cannot hide project matches.
+  const scope = `select c.id from chats c join settings s on s.key='chat-project:'||c.id
+    join settings p on p.key like 'project-library:%' and p.value->'path'=s.value
+    where c.archived_at is null and coalesce(c.context,'') not like 'handoff:%'
+    and ($2::text='all' or p.value->>'id'=$2)`;
+  const args = project ? [any, project] : [any];
   const [titles, lines] = await Promise.all([
     db.query<{ id: string; title: string | null }>(
-      `select id, title from chats where coalesce(title, '') ~* $1`,
-      [any]
+      `select id, title from chats where coalesce(title, '') ~* $1 ${project ? 'and id in (' + scope + ')' : ''}`,
+      args
     ),
     db.query<{ chat_id: string; text: string; created_at: Date | string }>(
       `select chat_id, text, created_at from chat_messages
-        where text ~* $1 order by created_at desc limit $2`,
-      [any, LINES_READ]
+        where text ~* $1 ${project ? 'and chat_id in (' + scope + ')' : ''} order by created_at desc limit $${args.length + 1}`,
+      [...args, LINES_READ]
     )
   ]);
   const byChat = new Map<string, { title: string; lines: string[]; at: number }>();
@@ -92,6 +98,7 @@ export async function searchChats(q: string): Promise<ChatFound[]> {
     found.push({ id, at: e.at, best });
   }
   found.sort((a, b) => b.at - a.at);
+  if (project) return found.map(({ id }) => ({ id }));
   const top = found.slice(0, CHATS_FOUND);
   if (!top.length) return [];
   const rows = await db.query<TitledChat>(

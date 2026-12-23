@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChatProject from '#lib/chats/ChatProject.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
   import {
@@ -1743,6 +1744,9 @@
           {/if}
           <ChatResources chat={id} />
         {/if}
+        {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
+              chat={id}
+            />{/key}{/if}
         <div class="more">
           <ChatMenu
             archived={!!chat?.archived_at}

@@ -98,6 +98,7 @@ export interface WorkSession {
 export type WorkOffer = {
   chat: string;
   tips?: { local?: string; main?: string };
+  preferredBranch?: string;
   previews?: boolean;
   purpose?: import('./checkout.ts').PreviewPurpose;
   mode?: import('./models.ts').ChatMode;

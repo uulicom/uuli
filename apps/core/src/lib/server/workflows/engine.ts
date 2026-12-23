@@ -20,6 +20,7 @@ import { reconcile } from './receipt.ts';
 export interface Step extends StageDefinition {
   slice?: BuildSlice;
   project?: string;
+  chatProject?: boolean;
   handoff?: import('./store.ts').Handoff;
   pull?: import('./sources.ts').Pin;
   workers: { id: string; target: SpecialistTarget; instructions: string }[];

@@ -7,5 +7,8 @@ import { searchChats } from '#lib/server/chat-search.ts';
  */
 export async function GET({ url }) {
   const q = (url.searchParams.get('q') ?? '').trim();
-  return json({ q, chats: q.length >= 2 ? await searchChats(q) : [] });
+  return json({
+    q,
+    chats: q.length >= 2 ? await searchChats(q, url.searchParams.get('project') || undefined) : []
+  });
 }

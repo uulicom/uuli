@@ -25,7 +25,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { buildSlices } from '../workflows/builds.ts';
 import { SLOT as workflowSlot } from '../watch/context.ts';
-import { workers as workflowWorkers, previewWorker } from '../workflows/active.ts';
+import { workers as workflowWorkers, previewWorker, terminalReport } from '../workflows/active.ts';
 import {
   ITEM_ANSWERS,
   ITEM_STATUSES,
@@ -1040,18 +1040,19 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             .optional()
         }
       },
-      (report) =>
-        answer(turn, 'report_handoff', async () => {
+      async (report) => {
+        const payload = {
+          ...report,
+          findings: report.findings?.map((f) => ({ ...f, raisedBy: [worker.task.agent_id] }))
+        };
+        const reply = await answer(turn, 'report_handoff', async () => {
           if (!current()) return said(ENDED);
           const ids = report.findings?.map((f) => f.id) ?? [];
           if (ids.length !== new Set(ids).size || (report.outcome === 'findings' && !ids.length))
             return said(
               'Use a distinct ID for each finding. Include every finding before signing off.'
             );
-          worker.report = {
-            ...report,
-            findings: report.findings?.map((f) => ({ ...f, raisedBy: [worker.task.agent_id] }))
-          };
+          if (report.outcome === 'blocked' || report.outcome === 'failed') worker.report = payload;
           if ((report.outcome === 'blocked' || report.outcome === 'failed') && !report.guidance)
             return said(
               'This stage will pause for the user. Report again with guidance asking the exact question they need to answer. Put the reason and your recommendation in summary.'
@@ -1059,7 +1060,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           const { memory } = await import('@uuli/memory');
           const { handoffPreview } = await import('../workflows/engine.ts');
           const { receipt, mergeChecks } = await import('../workflows/receipt.ts');
-          const result = receipt(report.summary, worker.report);
+          const result = receipt(report.summary, payload);
           result.checks = mergeChecks(worker.checks, result.checks);
           if (worker.blocked) result.outcome = 'blocked';
           const preview = await handoffPreview(
@@ -1069,7 +1070,14 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             result
           );
           return current() ? actionResult('Result received. ' + preview, 'changed') : said(ENDED);
-        })
+        });
+        // Only a live, accepted receipt may complete the worker on a lost final message.
+        if (current() && '_meta' in reply && reply._meta?.['uuli/outcome'] === 'changed') {
+          worker.report = payload;
+          turn.onHandoff?.(!!terminalReport(worker));
+        }
+        return reply;
+      }
     );
     for (const tool of ['report_blocker', 'escalate_to_user'] as const)
       server.registerTool(

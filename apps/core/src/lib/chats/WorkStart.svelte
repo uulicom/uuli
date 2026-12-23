@@ -3,7 +3,7 @@
   import { send } from '../api.ts';
   import { compatibleCheckout } from './checkout.ts';
   import { faster } from './models.ts';
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import ActionCard from './ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -29,7 +29,9 @@
       offer.isolated || offer.purpose
         ? offer.resume && compatibleCheckout(offer.purpose, 'resume')
           ? 'resume'
-          : offer.base
+          : !offer.purpose && offer.preferredBranch === 'main' && offer.tips?.local
+            ? 'local'
+            : offer.base
         : 'current'
     )
   );
@@ -44,7 +46,17 @@
   let branches = $state<{ ref: string; sha: string }[]>([]);
   let selected = $state('');
   let loading = $state(false);
-  async function pick(value: string) {
+  onMount(() => {
+    if (
+      offer.isolated &&
+      offer.preferredBranch &&
+      !offer.purpose &&
+      checkout !== 'resume' &&
+      offer.preferredBranch !== 'main'
+    )
+      void pick('branch', offer.preferredBranch);
+  });
+  async function pick(value: string, preferred?: string) {
     checkout = value;
     if (value !== 'branch') return;
     selected = '';
@@ -56,6 +68,12 @@
         { branches: offer.path }
       );
       branches = result.branches;
+      if (preferred && checkout === 'branch') {
+        const branch =
+          branches.find((b) => b.ref === 'refs/heads/' + preferred) ??
+          branches.find((b) => b.ref === 'refs/remotes/origin/' + preferred);
+        if (branch) selected = branch.ref + '@' + branch.sha;
+      }
     } catch {
       branches = [];
     } finally {

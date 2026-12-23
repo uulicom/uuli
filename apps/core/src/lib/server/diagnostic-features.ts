@@ -9,6 +9,14 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'project.change': z.strictObject({
+    action: z.enum(['create', 'import', 'edit', 'folder', 'link', 'prepare']),
+    ok: z.boolean()
+  }),
+  'project.discovery': z.strictObject({
+    sessions: z.boolean(),
+    outcome: z.enum(['ready', 'disabled', 'unavailable', 'failed'])
+  }),
   'connector.writeBlocked': z.strictObject({
     reason: z.enum(['duplicate_payload', 'duplicate_target', 'uncertain', 'missing_line'])
   }),

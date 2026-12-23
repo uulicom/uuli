@@ -3,6 +3,8 @@ import { watchDecisions } from '../decision-time.ts';
 // Interactive chat ends on completion, disconnect, revocation or Stop.
 // Only background workers opt into a limit on silence, never total duration.
 export const WORKER_SILENCE_MS = 240_000;
+export const AGY_WORKER_SILENCE_MS = 150_000;
+const FINISH_SILENCE_MS = 25_000;
 type Activity = 'accepted' | 'tool' | 'output';
 export class TurnTime {
   private last?: { at: number; kind: Activity };
@@ -11,17 +13,36 @@ export class TurnTime {
   private idle = 0;
   private readonly now: () => number;
   private pauses = 0;
-  private commands = new Set<string>();
+  private commands = new Map<string, boolean>();
   private timer?: ReturnType<typeof setTimeout>;
   private expire?: () => void;
   private idleErrors = 0;
 
   private unregister?: () => void;
   private readonly scope?: string;
-  readonly idleLimitMs?: number;
+  private finishing = false;
+  private readonly initialLimit?: number;
+  get idleLimitMs() {
+    return this.finishing ? FINISH_SILENCE_MS : this.initialLimit;
+  }
+  handoff(terminal: boolean) {
+    if (this.finished || !this.initialLimit) return;
+    this.finishing = terminal;
+    // The local result can arrive even if the provider loses its tool_result event.
+    if (terminal) {
+      for (const [id, report] of this.commands) if (report) this.commands.delete(id);
+    }
+    this.idleErrors = 0;
+    this.activity('tool');
+    this.check();
+  }
+  private begin(id: string, name?: string) {
+    const report = typeof name === 'string' && /(?:^|__|\/)report_handoff$/.test(name);
+    if (!report || !this.finishing) this.commands.set(id, report);
+  }
   constructor(now = () => performance.now(), idleLimitMs?: number, scope?: string) {
     this.scope = scope;
-    this.idleLimitMs = idleLimitMs;
+    this.initialLimit = idleLimitMs;
     this.now = now;
   }
   start(expire?: () => void) {
@@ -82,7 +103,7 @@ export class TurnTime {
       if (++this.idleErrors > 1) this.check();
       return;
     }
-    const item = e.item as { type?: string; id?: string } | undefined;
+    const item = e.item as { type?: string; id?: string; tool?: string; name?: string } | undefined;
     const tool =
       item?.type &&
       [
@@ -97,14 +118,14 @@ export class TurnTime {
         'dynamic_tool_call'
       ].includes(item.type);
     if (tool && item.id) {
-      if (e.type === 'item.started') this.commands.add(item.id);
+      if (e.type === 'item.started') this.begin(item.id, item.tool ?? item.name);
       if (e.type === 'item.completed') this.commands.delete(item.id);
     }
     const blocks = (e.message as { content?: unknown })?.content;
     if (Array.isArray(blocks))
       for (const block of blocks) {
         if (e.type === 'assistant' && block?.type === 'tool_use' && block.id)
-          this.commands.add(block.id);
+          this.begin(block.id, block.name);
         if (
           e.type === 'user' &&
           block?.type === 'tool_result' &&

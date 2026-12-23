@@ -716,6 +716,125 @@ describe('callAi integration with Antigravity', () => {
     assert.equal(existsSync(runCwd), false, 'private call dir removed after call');
   });
 
+  test('only an untouched Antigravity worker gets one fresh request after silence', async (t) => {
+    const { workers } = await import('../src/lib/server/workflows/active.ts');
+    const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+    const mem = await memory();
+    const parent = crypto.randomUUID(),
+      chat = crypto.randomUUID();
+    await mem.db.query("insert into chats(id,title) values($1,'Parent'),($2,'Worker')", [
+      parent,
+      chat
+    ]);
+    const ids = await track(mem.db, {
+      parent,
+      child: chat,
+      batch: crypto.randomUUID(),
+      target: { cli: 'agy', profileId: 'fixture', mode: 'plan' },
+      title: 'Count',
+      brief: 'Count rows',
+      isolated: false
+    });
+    const worker = await trackedWorker(mem.db, ids);
+    useAgyUsageReader(async () => null);
+    t.after(() => {
+      workers.delete(chat);
+      useAgyUsageReader(null);
+      clearPlan(AGY_AGENT);
+    });
+    for (const kind of [
+      'success',
+      'twice',
+      'stream',
+      'write',
+      'read',
+      'pending',
+      'stop',
+      'partial',
+      'quota',
+      'foreground'
+    ]) {
+      clearPlan(AGY_AGENT);
+      if (kind === 'foreground') workers.delete(chat);
+      else workers.set(chat, worker);
+      const signal = new AbortController();
+      const live = openTurn({
+        chat,
+        mode: 'plan',
+        signal: signal.signal,
+        agent: AGY_AGENT,
+        access: await mem.getSetting<AccessChoice>('access'),
+        firstLine: 1,
+        now: new Date()
+      })!;
+      const runs: CliRun[] = [];
+      useCliRunner(async (run) => {
+        runs.push(run);
+        if (kind === 'pending') live.calls++;
+        if (kind === 'stop') signal.abort();
+        const lines = [
+          { event: 'init', conversation_id: crypto.randomUUID() },
+          ...(kind === 'write' || kind === 'read'
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: {
+                    step_type: kind === 'write' ? 'write_file' : 'read_file',
+                    state: 'DONE',
+                    step_index: 1
+                  }
+                }
+              ]
+            : []),
+          ...(kind === 'partial'
+            ? [
+                {
+                  event: 'step_update',
+                  step_update: { step_type: 'agent_response', text_delta: 'Starting' }
+                }
+              ]
+            : []),
+          ...(kind === 'stream' && runs.length === 1
+            ? [{ event: 'error', error: 'stream idle timeout' }]
+            : []),
+          ...(runs.length === 2 && kind !== 'twice'
+            ? [{ event: 'result', result: { status: 'SUCCESS', response: 'Recovered' } }]
+            : [])
+        ].map((e) => JSON.stringify(e));
+        for (const line of lines) run.onLine?.(line);
+        return {
+          code: kind === 'stream' && runs.length === 1 ? 1 : 0,
+          timedOut: kind !== 'stream' && (runs.length === 1 || kind === 'twice'),
+          stdout: lines.join('\n'),
+          stderr: kind === 'quota' ? 'rate limit exceeded' : ''
+        };
+      });
+      const gate = await openGate('chat');
+      const sealed = await gate.seal({ system: ['You are Uuli.'], prompt: ['Count the rows'] });
+      const before = (await mem.egress({ limit: 100 })).length;
+      const answer = await callAi<string>({
+        agent: AGY_AGENT,
+        system: sealed.system,
+        prompt: sealed.prompt,
+        signal: signal.signal,
+        permit: { chat, scope: 'chat:' + chat, where: 'A chat' },
+        live,
+        ms: 5000
+      });
+      const retry = ['success', 'twice', 'stream', 'read'].includes(kind);
+      assert.equal(runs.length, retry ? 2 : 1, kind);
+      assert.equal((await mem.egress({ limit: 100 })).length - before, runs.length);
+      assert.equal(answer.ok, retry && kind !== 'twice', kind);
+      for (const run of runs)
+        assert.equal(run.turnTime?.idleLimitMs, kind === 'foreground' ? undefined : 150000, kind);
+      if (retry) {
+        assert.notEqual(runs[0].cwd, runs[1].cwd);
+        assert.notEqual(runs[0].turnTime, runs[1].turnTime);
+        assert.ok(!runs[1].args.includes('--conversation'));
+      }
+    }
+  });
+
   test('a blocked read resumes the same conversation once, without replaying the task', async () => {
     const id = '12345678-1234-4567-8567-123456789012';
     for (const kind of [

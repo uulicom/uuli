@@ -211,3 +211,69 @@ test('the primary AI drafts an account for review without creating or testing it
     useCliRunner(fake.runner);
   }
 });
+
+test('project icons keep the chosen style and send no folder details to the generator', async () => {
+  const input = { ...portrait, project: true };
+  const { system, prompt } = identityPrompt(identityRequest.parse(input));
+  assert.match(system.join(' '), /square project icon/);
+  assert.match(system.join(' '), /clay object/);
+  assert.deepEqual(prompt, [{ theirs: portrait.description }]);
+  const own = identityPrompt(identityRequest.parse({ ...input, style: 'custom' }));
+  assert.doesNotMatch(own.system.join(' '), /clay|pastel|circular/);
+  assert.equal(identityRequest.safeParse({ ...input, path: '~/secret' }).success, false);
+  const result = await generate(input);
+  assert.equal(result.headers.get('content-type'), 'image/png');
+  assert.match(fake.runs.at(-1)!.input, /square project icon/);
+  assert.equal(fake.runs.at(-1)!.ownSetup, false);
+  assert.equal((await mem.egress({ limit: 1 }))[0].tools, false);
+});
+
+test('project photos save with their project and stay separate from agent portraits', async () => {
+  const { saveProjectIcon, collectProjectIcon } =
+    await import('../src/lib/server/workflows/identity.ts');
+  const { previewPrefix, validProjectIcon } = await import('../src/lib/chats/project-icon.ts');
+  const store = (value: unknown) => mem.db.transaction((tx) => saveProjectIcon(tx, value));
+  const image = (icon: string) =>
+    GET({
+      url: new URL('http://localhost/api/agents/identity?projectAvatar=' + icon.slice(7))
+    } as Parameters<typeof GET>[0]);
+  for (const invalid of [
+    'https://example.org',
+    'data:image/svg+xml;base64,abc',
+    previewPrefix + 'bad',
+    'box'
+  ])
+    await assert.rejects(store(invalid), { status: 400 });
+  assert.equal(await store(''), '');
+  const icon = await store(previewPrefix + png.toString('base64'));
+  assert.equal(validProjectIcon(icon), true);
+  assert.equal(await store(icon), icon);
+  await assert.rejects(read(icon), { status: 404 });
+  const key = 'project-library:sample';
+  await mem.setSetting(key, { icon });
+  await mem.db.transaction((tx) => collectProjectIcon(tx, icon));
+  assert.equal(PNG.sync.read(Buffer.from(await (await image(icon)).arrayBuffer())).width, 256);
+  await mem.db.query('delete from settings where key=$1', [key]);
+  await mem.db.transaction((tx) => collectProjectIcon(tx, icon));
+  await assert.rejects(image(icon), { status: 404 });
+  await assert.rejects(store(icon), { status: 409 });
+});
+
+test('repository icons select safe bundled marks or one emoji and fall back to a stable default', async () => {
+  const { projectMark, validRepoIcon } = await import('../src/lib/chats/project-icon.ts');
+  for (const icon of ['trees', 'gamepad', 'camera', 'layers', 'box', 'key', '🎄', '👩🏽‍💻'])
+    assert.equal(validRepoIcon(icon), true);
+  for (const icon of [
+    '🎄🦊',
+    'avatar:' + '1'.repeat(64),
+    '../../logo.png',
+    'https://example.org',
+    '<svg>',
+    ''
+  ])
+    assert.equal(validRepoIcon(icon), false);
+  assert.equal(projectMark('Forest', 'camera').symbol, 'camera');
+  assert.equal(projectMark('Game', '🎄').emoji, '🎄');
+  assert.deepEqual(projectMark('  GAME '), projectMark('game'));
+  assert.deepEqual(projectMark('Game', 'https://example.org'), projectMark('Game'));
+});

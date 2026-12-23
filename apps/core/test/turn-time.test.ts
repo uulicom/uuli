@@ -120,3 +120,57 @@ test('only workers stop after two idle failures on one turn, after any open deci
     time.stop();
   }
 });
+
+test('terminal handoff re-arms silence immediately despite a missing tool result, preserving real waits', (t) => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  let expiries = 0;
+  const time = new TurnTime(Date.now, 150000, 'team');
+  time.start(() => expiries++);
+  const tool = (id: string, name: string) =>
+    time.event({ type: 'assistant', message: { content: [{ id, name, type: 'tool_use' }] } });
+  clock.tick(149999);
+  tool('report', 'mcp__uuli-local__report_handoff');
+  tool('other', 'read_file');
+  time.handoff(true);
+  assert.equal(time.idleLimitMs, 25000);
+  clock.tick(90000);
+  assert.equal(expiries, 0);
+  const resume = pauseForDecision('team');
+  time.event({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'other' }] }
+  });
+  clock.tick(3600000);
+  assert.equal(expiries, 0);
+  resume();
+  assert.equal(time.busy, false);
+  clock.tick(24999);
+  assert.equal(expiries, 0);
+  clock.tick(1);
+  assert.equal(expiries, 1);
+  clock.tick(25000);
+  assert.equal(expiries, 1);
+});
+test('an accepted report shortens the active worker deadline only and a non-terminal correction restores it', (t) => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  let expiries = 0;
+  for (const limit of [undefined, 240000, 150000]) {
+    const time = new TurnTime(Date.now, limit);
+    time.start(() => expiries++);
+    time.handoff(true);
+    assert.equal(time.idleLimitMs, limit ? 25000 : undefined);
+    time.handoff(false);
+    assert.equal(time.idleLimitMs, limit);
+    clock.tick(26000);
+    time.handoff(true);
+    clock.tick(24000);
+    time.activity('output');
+    clock.tick(24000);
+    assert.equal(time.metrics().idleMs, 0);
+    clock.tick(1000);
+    time.stop();
+  }
+  assert.equal(expiries, 2);
+});

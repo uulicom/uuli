@@ -2,7 +2,7 @@
 // Only keep the two display windows in this process, never the raw account response.
 import type { AgentChoice } from '@uuli/contract';
 import type { PlanUsage, PlanWindow } from '../../chats/models.ts';
-import { providerKey, sortingPaused } from './health.ts';
+import { providerHealth, providerKey, sortingPaused } from './health.ts';
 
 const cache = new Map<string, PlanUsage>();
 const attempts = new Map<string, number>();
@@ -49,6 +49,13 @@ export function planUsage(agent: AgentChoice, now = Date.now()) {
   // The Codex composer reports the weekly window. Scheduling also uses its shorter window.
   if (agent.cli !== 'codex') return usage;
   return usage?.week ? { week: usage.week, fiveHours: undefined, asOf: usage.asOf } : undefined;
+}
+
+export function workerLimited(agent: AgentChoice) {
+  const health = providerHealth(agent);
+  if (health?.issue === 'limit' && health.retryAt > Date.now()) return true;
+  const plan = planUsage(agent);
+  return plan?.week?.left === 0 || plan?.fiveHours?.left === 0;
 }
 
 export function clearPlan(agent: AgentChoice) {

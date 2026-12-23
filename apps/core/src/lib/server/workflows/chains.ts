@@ -10,24 +10,27 @@ import type { Reviewed } from './chain-schema.ts';
 
 export async function launchChains(
   parent: string,
-  folder: string,
+  folder: string | undefined,
   project: string,
   batch: string,
   items: { title: string; brief: string; chain: Reviewed[] }[],
   agents: AgentDefinition[],
   notes: Record<string, string> | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  chatProject = false
 ) {
   const { db } = await memory();
   await db.transaction(async (tx) => {
     const chats = await tx.query<TitledChat>(
-      'select id,title,created_at,title_private from chats where id=$1 and folder_id=$2 and archived_at is null for update',
-      [parent, folder]
+      'select id,title,created_at,title_private from chats where id=$1 and folder_id is not distinct from $2 and archived_at is null for update',
+      [parent, folder ?? null]
     );
     if (
       !chats.rows.length ||
       (await markedPrivate(chats.rows, tx)).size ||
-      (await resolvedFolder(tx, folder)).defaults.project !== project
+      (chatProject
+        ? !(await chatProjectMatches(tx, parent, project))
+        : !folder || (await resolvedFolder(tx, folder)).defaults.project !== project)
     )
       throw Error('Destination changed');
     for (const { title, brief, chain } of items) {
@@ -35,12 +38,13 @@ export async function launchChains(
       const steps = compile(stages, agents, notes);
       for (const [i, step] of steps.entries()) {
         step.project = project;
+        if (chatProject) step.chatProject = true;
         step.workers[0].target.mode = chain[i].mode;
       }
       const run = randomUUID();
       await tx.query(
         "insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages) values($1,$2,$3,$4,$5,'draft',$6)",
-        [run, batch, folder, parent, title, JSON.stringify(steps)]
+        [run, batch, folder ?? null, parent, title, JSON.stringify(steps)]
       );
       await enqueue(tx, (await locked(tx, run))!, 0);
     }
@@ -48,4 +52,18 @@ export async function launchChains(
   });
   const { drain } = await import('./runtime.ts');
   void drain();
+}
+
+// A chat may use its own project without inheriting the default folder's grants.
+export async function chatProjectMatches(
+  tx: import('@uuli/memory').Tx,
+  parent: string,
+  project: string
+) {
+  const result = await tx.query(
+    `select 1 from settings s join settings p on p.key like 'project-library:%' and p.value->'path'=s.value
+ where s.key='chat-project:'||$1 and s.value=to_jsonb($2::text)`,
+    [parent, project]
+  );
+  return !!result.rows.length;
 }

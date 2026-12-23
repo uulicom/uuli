@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { library as projects, refreshProjects, projectHref } from '#lib/chats/projects.svelte.ts';
+  import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
+  import type { Project } from '#lib/chats/projects.ts';
   import { goto } from '$app/navigation';
   import { onMount, tick } from 'svelte';
   import { fade, fly, scale } from 'svelte/transition';
@@ -43,6 +46,7 @@
     /** A date beside the hint. */
     when?: string;
     /** The heading of the group this row starts. */
+    project?: Project;
     heading?: string;
     /** Pressing it opens a preview in the box, so the box stays open. */
     stays?: true;
@@ -155,6 +159,20 @@
       );
     }
     if (matching) {
+      projects.projects
+        .filter((p) => has(p.name) || has(p.path))
+        .slice(0, 5)
+        .forEach((p, i) =>
+          out.push({
+            id: 'project-' + p.id,
+            icon: 'box',
+            project: p,
+            label: p.name,
+            heading: i === 0 ? 'Projects' : undefined,
+            hint: p.path,
+            run: () => goto(projectHref(p.id))
+          })
+        );
       showChats(matching.titles, 'Chats');
       tree
         .filter(({ f }) => has(f.name))
@@ -275,6 +293,7 @@
   $effect(() => {
     if (palette.open) {
       highlighted = undefined;
+      void refreshProjects();
       text = palette.query ?? '';
       found = null;
       preview = null;
@@ -551,7 +570,15 @@
                 }
               }}
             >
-              <Icon name={r.icon} size={16} class={i === at ? 'text-accent-label' : ''} />
+              {#if r.project}<ProjectIcon
+                  name={r.project.name}
+                  icon={r.project.icon || r.project.repoIcon}
+                  size={20}
+                />{:else}<Icon
+                  name={r.icon}
+                  size={16}
+                  class={i === at ? 'text-accent-label' : ''}
+                />{/if}
               <span class="min-w-0 flex-1 truncate">{r.label}</span>
               {#if r.hint}
                 <span class="text-content-muted text-caption max-w-[11rem] shrink-0 truncate">
