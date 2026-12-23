@@ -379,6 +379,8 @@ describe('what may start a process or fetch', () => {
       'only the bundled model worker, private IPC and no command-line arguments',
     'packages/models/src/speech.ts#start':
       'only the bundled speech worker, local audio over IPC and no command-line arguments',
+    'packages/models/src/runtime.ts#install':
+      'only system tar from Windows System32 or /usr/bin, fixed arguments to extract a verified model archive into staging',
     'packages/models/src/decision.ts#start':
       'this same Node, running only decision-worker.ts with no arguments to classify a spoken app request in Dev',
     [`${RUN}#spawnCli`]: "the runner (runCli): the user's AI app, with the prompt callAi hands it",
