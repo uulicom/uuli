@@ -21,6 +21,7 @@ import {
 } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import { available } from '@uuli/platform';
+import { sanitizeScan } from '../scan-records.ts';
 import { admit } from '../core/door.ts';
 import { homeOnly, limitedToHome, NO_HOME, readHome } from '../homes.ts';
 import { withoutForgotten } from '../item-marks.ts';
@@ -141,7 +142,9 @@ export async function scanAll(
         messages: reading?.then((m) => m.messages),
         scanners: opts.scanners
       }
-    ).then(withoutForgotten);
+    )
+      .then(sanitizeScan)
+      .then(withoutForgotten);
     mark('scan.scanners', { ms: Date.now() - scanStart, items: scanned.length });
     // Topic discovery only needs the scanner output. The reveal still needs processed passages.
     await opts.beforeDoor?.(scanned.filter(isBodyItem));
@@ -161,7 +164,18 @@ export async function scanAll(
     const doorStart = Date.now();
     const events = await changes(kind, items, now, { gone: phases.get(kind) === 'done' });
     const changedMs = Date.now() - doorStart;
-    const r = await admit({ id: kind, runs: 'scan' }, events);
+    const source = { id: kind, runs: 'scan' } as const;
+    const r = await admit(
+      source,
+      events.filter((e) => e.kind !== 'gone')
+    );
+    if (r.skipped) {
+      phases.set(kind, 'partial');
+      missed.set(kind, [...(missed.get(kind) ?? []), { part: 'Some records', why: 'unreadable' }]);
+    } else {
+      const gone = events.filter((e) => e.kind === 'gone');
+      if (gone.length) r.admitted += (await admit(source, gone)).admitted;
+    }
     mark(`door.${kind}`, {
       ms: Date.now() - doorStart,
       changesMs: changedMs,

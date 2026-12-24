@@ -9,6 +9,62 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'scan.record': z.strictObject({
+    source: z.enum([
+      'apps',
+      'system',
+      'tools',
+      'git',
+      'agents',
+      'browser',
+      'files',
+      'screenshots',
+      'music',
+      'messages',
+      'calendar',
+      'mail',
+      'other'
+    ]),
+    recordType: z.enum([
+      'hardware',
+      'os',
+      'locale',
+      'dock',
+      'desktop',
+      'device',
+      'login-item',
+      'shell',
+      'app',
+      'repo',
+      'domain',
+      'file',
+      'tool',
+      'doc',
+      'page',
+      'search',
+      'prompt',
+      'gone',
+      'other'
+    ]),
+    outcome: z.enum(['repaired', 'skipped', 'failed']),
+    code: z.enum([
+      'none',
+      '22001',
+      '22003',
+      '22007',
+      '22008',
+      '22021',
+      '22P02',
+      '22P05',
+      '53100',
+      '53200',
+      '08006',
+      '23505',
+      'XX000',
+      '54000',
+      'other'
+    ])
+  }),
   'project.change': z.strictObject({
     action: z.enum(['create', 'import', 'edit', 'folder', 'link', 'prepare']),
     ok: z.boolean()

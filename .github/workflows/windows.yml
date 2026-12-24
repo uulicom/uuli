@@ -38,6 +38,7 @@ jobs:
           apps/core/test/projects.test.ts
           apps/core/test/agent-identity.test.ts
           apps/core/test/windows-reveal.test.ts
+          apps/core/test/scan-records.test.ts
           apps/core/test/windows-diagnostics.test.ts
           apps/core/test/diagnostic-export.test.ts
           apps/core/test/windows-tools.test.ts

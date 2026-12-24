@@ -72,32 +72,75 @@ const toEvent = (r: EventRow): LoggedEvent => ({
  * re-read of a message puts back the text the processors took out. `allowedBy` is not kept.
  * Returns how many rows were new, not how many were refreshed.
  */
-export async function appendEvents(db: Db, events: UuliEvent[]): Promise<number> {
+export async function appendEvents(
+  db: Db,
+  events: UuliEvent[],
+  onScanError?: ScanError
+): Promise<number> {
   if (events.length === 0) return 0;
   let inserted = 0;
   // In transactions of a few hundred, so a first read of a year of messages lets a
   // request waiting on the database in between. Callers hold the log's turn, so no other writer
   // interleaves, and a re-append keeps each id's place, so a read cut short is whole next time.
   for (let i = 0; i < events.length; i += APPEND_CHUNK)
-    inserted += await appendChunk(db, events.slice(i, i + APPEND_CHUNK));
+    inserted += await appendChunk(db, events.slice(i, i + APPEND_CHUNK), onScanError);
   return inserted;
 }
 
 /** How many events one transaction appends. */
 const APPEND_CHUNK = 300;
 
-async function appendChunk(db: Db, events: UuliEvent[]): Promise<number> {
+export type ScanError = (event: UuliEvent, code: unknown, skipped: boolean) => void;
+const rowErrors = new Set(['22001', '22003', '22007', '22008', '22021', '22P02', '22P05']);
+
+async function appendChunk(db: Db, events: UuliEvent[], onScanError?: ScanError): Promise<number> {
+  if (!onScanError) return writeChunk(db, events);
+  let total = 0;
+  // Only retry after rollback. Replay the good prefix once and continue after
+  // the rejected item. Failures outside a row write must always propagate.
+  let start = 0;
+  while (start < events.length) {
+    const failure: { event?: UuliEvent; error?: unknown } = {};
+    try {
+      return total + (await writeChunk(db, events.slice(start), failure));
+    } catch (error) {
+      if (!failure.event || failure.error !== error) throw error;
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      const skip = failure.event.kind === 'item' && typeof code === 'string' && rowErrors.has(code);
+      onScanError(failure.event, code, skip);
+      if (!skip) throw error;
+      const index = events.indexOf(failure.event, start);
+      if (index > start) total += await writeChunk(db, events.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return total;
+}
+
+async function writeChunk(
+  db: Db,
+  events: UuliEvent[],
+  failure?: { event?: UuliEvent; error?: unknown }
+): Promise<number> {
   let inserted = 0;
   await db.transaction(async (tx) => {
     for (const e of events) {
-      const r = await tx.query<{ inserted: boolean }>(
-        `insert into events (id, at, seen, source, kind, handles, body)
+      try {
+        const r = await tx.query<{ inserted: boolean }>(
+          `insert into events (id, at, seen, source, kind, handles, body)
          values ($1, $2, $3, $4, $5, $6, $7::jsonb)
          on conflict (id) do update set body = excluded.body
          returning (xmax = 0) as inserted`,
-        [e.id, e.at, e.seen, e.source, e.kind, e.handles, JSON.stringify(e.body)]
-      );
-      if (r.rows[0].inserted) inserted++;
+          [e.id, e.at, e.seen, e.source, e.kind, e.handles, JSON.stringify(e.body)]
+        );
+        if (r.rows[0].inserted) inserted++;
+      } catch (error) {
+        if (failure) {
+          failure.event = e;
+          failure.error = error;
+        }
+        throw error;
+      }
     }
   });
   return inserted;
