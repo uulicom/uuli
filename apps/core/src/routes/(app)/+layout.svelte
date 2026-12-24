@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { get, send } from '#lib/api.ts';
+  import TelemetryConsent from '#lib/flow/TelemetryConsent.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import { restoreTyping } from '#lib/unfinished.svelte.ts';
   onMount(restoreTyping);
   import TaskSend from '#lib/ready/TaskSend.svelte';
@@ -28,6 +31,34 @@
    * The dashboard's shell: the sidebar on the window's ground, and each screen on a lifted sheet.
    */
   let { children } = $props();
+
+  let notice = $state<'preview' | 'live' | null>(null);
+  let saving = $state(false);
+  onMount(() => {
+    if (platform.sample || page.url.pathname === '/settings') return;
+    void get<{ notice: typeof notice }>('/api/telemetry?daily-notice')
+      .then((result) => {
+        if (
+          !document.querySelector('dialog[open], [aria-modal="true"]') &&
+          page.url.pathname !== '/settings'
+        )
+          notice = result.notice;
+      })
+      .catch(() => {});
+  });
+  async function answerNotice(dailyNotice: boolean) {
+    if (saving) return;
+    saving = true;
+    try {
+      const { saved } = await send<{ saved: boolean }>('/api/telemetry', 'POST', { dailyNotice });
+      if (saved) window.dispatchEvent(new Event('daily-choice'));
+    } catch {
+      toast('Couldn’t save your choice. Check Settings → Diagnostics.');
+    } finally {
+      saving = false;
+      notice = null;
+    }
+  }
 
   $effect(() => pollWatch());
   onMount(watchActivity);
@@ -161,6 +192,9 @@
   </div>
 </div>
 
+{#if notice}
+  <TelemetryConsent daily={notice} busy={saving} choose={answerNotice} />
+{/if}
 <WorktreeCleanup />
 <Palette />
 <PermitLayer />

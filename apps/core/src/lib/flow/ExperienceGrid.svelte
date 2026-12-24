@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import AgentFace from '#lib/chats/AgentFace.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
@@ -9,9 +10,13 @@
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
 
   let {
+    daily = $bindable(),
+    local = false,
     preview = $bindable(),
     oncontinue
   }: {
+    daily?: boolean;
+    local?: boolean;
     preview?: PrivacyMode;
     oncontinue: (choice: PrivacyMode) => void;
   } = $props();
@@ -98,6 +103,21 @@
           permission.{/if}
         You can review sources and tools before the scan.
       </p>
+      {#if daily !== undefined}
+        <div class="text-small mb-3 flex items-center justify-center gap-3">
+          <span id="daily-note">
+            Count this installation once each day you use Uuli. {local
+              ? 'Dev keeps this count local.'
+              : 'No device ID or content is sent.'}
+          </span>
+          <Toggle
+            label="Include in daily active count"
+            describedBy="daily-note"
+            checked={daily}
+            onchange={(v) => (daily = v)}
+          />
+        </div>
+      {/if}
     {/if}
     <Button size="lg" onclick={() => oncontinue(selected.id)}>
       Continue with {selected.title}<Icon name="arrow-right" size={16} />

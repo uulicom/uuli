@@ -770,7 +770,7 @@ export async function agentReveal(
      */
     passages?: Part[];
   }
-): Promise<{ reveal: AgentReveal; tokens?: number } | null> {
+): Promise<{ reveal: AgentReveal; recovered?: boolean; tokens?: number } | null> {
   // Outside the call: a failure reading what they told Uuli fails the run, as it did when the run
   // read it, and never sends the reveal without it.
   const prompt = await revealRequest(
@@ -833,6 +833,7 @@ export async function agentReveal(
   });
   if (proposed && !kept) return null;
   return {
+    recovered: !r.ok,
     reveal: renderRevealNames(checked, names, 'summary', opts.diagnostics),
     tokens: r.ok ? (r.tokens ?? undefined) : undefined
   };

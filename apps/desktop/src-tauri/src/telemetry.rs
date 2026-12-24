@@ -108,7 +108,13 @@ fn file_id(file: &str) -> Option<String> {
     Some(format!("{hash:x}")[..12].to_string())
 }
 
-fn marker(home: &Path, code: i32, location: Option<(&str, u32)>) -> io::Result<()> {
+fn marker(
+    home: &Path,
+    code: i32,
+    reason: &str,
+    recovery: &str,
+    location: Option<(&str, u32)>,
+) -> io::Result<()> {
     let mut random = [0u8; 6];
     getrandom::fill(&mut random).map_err(|_| io::ErrorKind::Other)?;
     let reference: String = random.iter().map(|b| format!("{b:02X}")).collect();
@@ -130,13 +136,20 @@ fn marker(home: &Path, code: i32, location: Option<(&str, u32)>) -> io::Result<(
     let result = serde_json::to_writer(
         &mut file,
         &serde_json::json!({
-            "signalOrCode":code,"hashedFile":hashed,"line":line,"reference":reference
+            "reason":reason,"recovery":recovery,"signalOrCode":code,"hashedFile":hashed,"line":line,"reference":reference
         }),
     );
     drop(file);
-    let saved = result
-        .map_err(io::Error::other)
-        .and_then(|_| fs::rename(&tmp, home.join("telemetry-crash.json")));
+    let saved = result.map_err(io::Error::other).and_then(|_| {
+        fs::rename(
+            &tmp,
+            home.join(if reason == "renderer-exit" {
+                "telemetry-renderer.json"
+            } else {
+                "telemetry-crash.json"
+            }),
+        )
+    });
     if saved.is_err() {
         let _ = fs::remove_file(tmp);
     }
@@ -151,15 +164,54 @@ pub fn unexpected_exit(home: &Path, exit: &ExitStatus) {
     };
     #[cfg(not(unix))]
     let signal = None;
-    let _ = marker(home, exit.code().or(signal).unwrap_or(-1), None);
+    let reason = match signal {
+        // The core handles SIGINT and SIGTERM by exiting cleanly. The
+        // supervisor has already excluded shutdowns requested by the app.
+        None if exit.success() => "interrupted",
+        #[cfg(windows)]
+        None if exit.code() == Some(0xC000_013A_u32 as i32) => "interrupted", // STATUS_CONTROL_C_EXIT
+        Some(-15 | -2 | -1) => "interrupted",
+        Some(_) => "backend-signal",
+        None => "backend-exit",
+    };
+    let _ = marker(
+        home,
+        exit.code().or(signal).unwrap_or(-1),
+        reason,
+        "unknown",
+        None,
+    );
+}
+#[cfg(target_os = "linux")]
+static MARKER_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+#[cfg(target_os = "linux")]
+pub fn renderer_exit(reload: bool) {
+    let Some(home) = MARKER_HOME.get() else {
+        return;
+    };
+    let _ = marker(
+        home,
+        0,
+        "renderer-exit",
+        if reload { "reload-requested" } else { "quit" },
+        None,
+    );
 }
 
 pub fn watch_panics(home: PathBuf) {
+    #[cfg(target_os = "linux")]
+    let _ = MARKER_HOME.set(home.clone());
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(move || {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let _ = marker(&home, -1, info.location().map(|l| (l.file(), l.line())));
+            let _ = marker(
+                &home,
+                -1,
+                "native-panic",
+                "unknown",
+                info.location().map(|l| (l.file(), l.line())),
+            );
             previous(info);
         }));
     });
@@ -180,6 +232,30 @@ mod tests {
         #[cfg(any(windows, target_os = "macos"))]
         assert!(!verified(""));
     }
+    #[cfg(unix)]
+    #[test]
+    fn unexpected_shutdown_is_distinct_from_a_backend_fault() {
+        use std::os::unix::process::ExitStatusExt;
+        let home = std::env::temp_dir().join(crate::server::new_key().unwrap());
+        fs::create_dir(&home).unwrap();
+        for (status, code, reason) in [
+            (0, 0, "interrupted"),
+            (15, -15, "interrupted"),
+            (2, -2, "interrupted"),
+            (1, -1, "interrupted"),
+            (9, -9, "backend-signal"),
+            (1 << 8, 1, "backend-exit"),
+        ] {
+            unexpected_exit(&home, &ExitStatus::from_raw(status));
+            let value: serde_json::Value =
+                serde_json::from_slice(&fs::read(home.join("telemetry-crash.json")).unwrap())
+                    .unwrap();
+            assert_eq!(value["reason"], reason);
+            assert_eq!(value["signalOrCode"], code);
+            assert_eq!(value["recovery"], "unknown");
+        }
+        fs::remove_dir_all(&home).unwrap();
+    }
     #[test]
     fn marker_has_only_closed_fields_and_no_external_paths() {
         let home = std::env::temp_dir().join(crate::server::new_key().unwrap());
@@ -187,16 +263,31 @@ mod tests {
         let read = || -> serde_json::Value {
             serde_json::from_slice(&fs::read(home.join("telemetry-crash.json")).unwrap()).unwrap()
         };
-        marker(&home, -1, Some(("src\\main.rs", 25))).unwrap();
+        marker(
+            &home,
+            -1,
+            "native-panic",
+            "unknown",
+            Some(("src\\main.rs", 25)),
+        )
+        .unwrap();
         let value = read();
-        assert_eq!(value.as_object().unwrap().len(), 4);
+        assert_eq!(value.as_object().unwrap().len(), 6);
+        assert_eq!(value["reason"], "native-panic");
         assert_eq!(value["line"], 25);
         assert_eq!(
             value["hashedFile"],
             file_id("apps/desktop/src-tauri/src/main.rs").unwrap()
         );
         assert_eq!(value["reference"].as_str().unwrap().len(), 12);
-        marker(&home, -9, Some(("/Users/private/file.rs", 40))).unwrap();
+        marker(
+            &home,
+            -9,
+            "backend-signal",
+            "unknown",
+            Some(("/Users/private/file.rs", 40)),
+        )
+        .unwrap();
         let value = read();
         assert_eq!(value["signalOrCode"], -9);
         assert!(value["hashedFile"].is_null());

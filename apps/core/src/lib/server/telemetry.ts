@@ -1,3 +1,4 @@
+import { dailyStatus } from './activity-count.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { DAY_MS, HOUR_MS, type AccessChoice } from '@uuli/contract';
@@ -113,7 +114,11 @@ export class Reporter {
     if (!this.consent.enabled || Date.parse(row.at) < this.consent.since) return;
     if (row.event === 'app.resources') this.resources = row.data;
     if (this.consent.performance && metric(row)) {
-      if (this.perf.length === 200) this.perf.shift();
+      if (this.perf.length === 200) {
+        const index = this.perf.findIndex((r) => r.event !== 'reveal.outcome');
+        if (index < 0 && row.event !== 'reveal.outcome') return;
+        this.perf.splice(Math.max(index, 0), 1);
+      }
       this.perf.push(row);
     }
     if (row.level !== 'error' || !row.reference) return;
@@ -263,6 +268,7 @@ export async function sharingStatus() {
   return {
     enabled: saved?.enabled ?? false,
     performance: saved?.performance ?? false,
+    daily: await dailyStatus(),
     chosen: !!saved,
     privateMode,
     available: !!reporter,

@@ -33,6 +33,11 @@
   }
   onMount(() => {
     void refresh();
+    function counted() {
+      if (status) status.daily.today = true;
+    }
+    window.addEventListener('daily-counted', counted);
+    return () => window.removeEventListener('daily-counted', counted);
   });
   async function save(enabled: boolean, performance: boolean) {
     busy = true;
@@ -41,6 +46,18 @@
       status = await send<Sharing>('/api/telemetry', 'POST', { enabled, performance });
     } catch {
       await refresh();
+      error = 'Couldn’t save that change. Try again.';
+    } finally {
+      busy = false;
+    }
+  }
+  async function saveDaily(daily: boolean) {
+    busy = true;
+    error = '';
+    try {
+      status = await send<Sharing>('/api/telemetry', 'POST', { daily });
+      window.dispatchEvent(new Event('daily-choice'));
+    } catch {
       error = 'Couldn’t save that change. Try again.';
     } finally {
       busy = false;
@@ -56,6 +73,27 @@
 
 <div class="card grid min-w-0 gap-3 p-4">
   {#if status}
+    {#if status.daily.mode !== 'off'}
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 class="text-body font-semibold">Daily active count</h3>
+          <p id="daily-detail" class="text-small text-content-secondary mt-1 max-w-[40rem]">
+            Count this installation once each day you use Uuli. No device ID or content is sent.
+            {#if status.daily.mode === 'preview'}Dev keeps this count on this device. {status.daily
+                .today
+                ? 'Counted today.'
+                : 'No count today.'}{/if}
+          </p>
+        </div>
+        <Toggle
+          label="Daily active count"
+          describedBy="daily-detail"
+          checked={status.daily.enabled}
+          disabled={busy || (status.privateMode && !status.daily.enabled)}
+          onchange={saveDaily}
+        />
+      </div>
+    {/if}
     <div class="flex items-start justify-between gap-4">
       <div>
         <h3 class="text-body font-semibold">Share anonymous telemetry</h3>
@@ -77,7 +115,8 @@
         <div>
           <h4 class="text-body font-medium">Also share slowdowns and reliability metrics</h4>
           <p id="performance-note" class="text-small text-content-secondary mt-1">
-            Send timing and status summaries every 15 minutes while Uuli is idle.
+            Send timing summaries and Reveal outcomes (including AI fallback) every 15 minutes while
+            Uuli is idle.
           </p>
         </div>
         <Toggle

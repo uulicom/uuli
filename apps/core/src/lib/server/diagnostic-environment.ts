@@ -16,6 +16,8 @@ export function environment(): Fields<'app.start'> {
 }
 
 export async function sampleResources() {
+  if (process.platform === 'linux' && process.env.UULI_HOME)
+    await consumeCrash(process.env.UULI_HOME, true).catch(() => {});
   try {
     const stats = await statfs(logsDir()).catch(() => null);
     const disk = stats ? (stats.bavail * stats.bsize) / 2 ** 30 : null;
@@ -56,16 +58,31 @@ export async function sampleResources() {
   }
 }
 
-// Only the shell can note a panic or an installer failure after Node has stopped.
-export async function consumeCrash(dir: string) {
-  const file = join(dir, 'telemetry-crash.json');
+// The shell writes backend and renderer markers independently.
+export async function consumeCrash(dir: string, renderer = false) {
+  const file = join(dir, renderer ? 'telemetry-renderer.json' : 'telemetry-crash.json');
   const info = await lstat(file);
   if (!info.isFile() || info.size > 1024 || info.nlink !== 1) return;
   const raw = await readFile(file, 'utf8');
   await unlink(file);
   if (Date.now() - info.mtimeMs > 7 * 86400000) return;
   const parsed = events['app.crash'].safeParse(JSON.parse(raw));
-  if (parsed.success) record('app.crash', parsed.data, 'error', [], Math.floor(info.mtimeMs));
+  if (!parsed.success) return;
+  const data = parsed.data;
+  // Only the supervised backend carries a restart count. The shell omits
+  // the previous exit code when a Unix signal stopped the backend.
+  if (
+    !renderer &&
+    Number(process.env.UULI_RESTARTS) > 0 &&
+    (data.reason === 'backend-exit' ||
+      data.reason === 'backend-signal' ||
+      data.reason === 'interrupted') &&
+    (process.env.UULI_PREVIOUS_EXIT === undefined
+      ? data.signalOrCode < 0
+      : Number(process.env.UULI_PREVIOUS_EXIT) === data.signalOrCode)
+  )
+    data.recovery = 'restarted';
+  record('app.crash', data, 'error', [], Math.floor(info.mtimeMs));
 }
 
 export function consumeNative() {

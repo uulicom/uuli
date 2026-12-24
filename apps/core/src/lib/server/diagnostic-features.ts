@@ -77,6 +77,10 @@ export const featureEvents = {
     reason: z.enum(['duplicate_payload', 'duplicate_target', 'uncertain', 'missing_line'])
   }),
   'app.crash': z.strictObject({
+    reason: z
+      .enum(['native-panic', 'backend-exit', 'backend-signal', 'renderer-exit', 'interrupted'])
+      .optional(),
+    recovery: z.enum(['restarted', 'reload-requested', 'quit', 'unknown']).optional(),
     signalOrCode: z.int32(),
     hashedFile: z
       .string()
@@ -142,6 +146,9 @@ export const featureEvents = {
     fullDisk: z.boolean(),
     accessibility: z.boolean(),
     messages: z.boolean()
+  }),
+  'reveal.outcome': z.strictObject({
+    outcome: z.enum(['generated', 'recovered', 'fallback', 'disabled', 'failed'])
   }),
   'reveal.result': z.strictObject({
     by: z.enum(['local', 'claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']),

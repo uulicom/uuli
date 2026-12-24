@@ -309,6 +309,7 @@ fn reopen(app: &AppHandle, core: &Url) {
                 ControlFlow::Break
             });
         });
+        crate::telemetry::renderer_exit(true);
         if window.navigate(server::sign_in(core, "/", None)).is_err() {
             super::fail(app, "Uuli couldn’t restore its window. Please reopen Uuli.");
         }
@@ -373,6 +374,7 @@ pub fn watch(window: &WebviewWindow, core: &Url) {
                         .parent(&parent)
                         .blocking_show();
                     if !reload {
+                        crate::telemetry::renderer_exit(false);
                         app.exit(1);
                         return;
                     }

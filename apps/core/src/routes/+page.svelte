@@ -112,6 +112,8 @@
   const REBUILT_LINE =
     'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
   let error = $state('');
+  let daily = $state<boolean>();
+  let localCount = $state(false);
   let telemetry = $state<boolean>();
   let consent = $state<{ choice: AccessChoice; from: 'access' | 'ready' }>();
   let savingConsent = $state(false);
@@ -163,7 +165,7 @@
       (screen === 'run' && !firstRun)
     )
       return;
-    if (screen === 'landing' && !mode && !preview && !muted) {
+    if (screen === 'landing' && !mode && !preview && !muted && daily !== false) {
       void progress.save(null);
       return;
     }
@@ -182,6 +184,7 @@
       preview,
       agentKey,
       muted,
+      daily,
       telemetry,
       askDetail: null,
       allowing: false,
@@ -207,6 +210,7 @@
     const draft = await get<SetupDraft | null>('/api/onboarding');
     canResume = true;
     if (!draft) return;
+    if (daily !== undefined) daily = draft.daily ?? false;
     telemetry = draft.telemetry;
     muted = draft.muted;
     previousMode = mode = draft.mode;
@@ -448,6 +452,23 @@
         await goto('/home', { replaceState: true });
         return;
       }
+      if (
+        !latest.reveal &&
+        !latest.home &&
+        !latest.rebuilt &&
+        !latest.running &&
+        !platform.sample
+      ) {
+        const status = await get<{
+          daily: { mode: string; fresh: boolean };
+          chosen: boolean;
+          privateMode: boolean;
+        }>('/api/telemetry').catch(() => null);
+        if (status && status.daily.mode !== 'off' && status.daily.fresh) {
+          daily = !asked.has('landing') && !status.chosen && !status.privateMode;
+          localCount = status.daily.mode === 'preview';
+        }
+      }
       if (!latest.reveal && !asked.has('landing')) {
         await resumeSetup();
         if (latest.running) {
@@ -545,9 +566,16 @@
       for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
+      if (firstRun && daily !== undefined && !platform.sample) {
+        await send('/api/telemetry', 'POST', {
+          initial: true,
+          daily: daily && mode === 'connected' && !choice.privateMode
+        }).catch(() => toast('Couldn’t save the daily count choice. Check Settings.'));
+      }
       ({ id } = await api.startRun(choice, {
         noteDay: firstRun && !platform.sample && mayNote(choice, noteDay, platform.os)
       }));
+      if (firstRun && daily) window.dispatchEvent(new Event('daily-choice'));
     } catch (e) {
       error = e instanceof Error ? e.message : 'Uuli could not start the run.';
       screen = pickedOn;
@@ -855,7 +883,7 @@
               <Button size="lg" onclick={() => choosePrivacy('private')}>Start sample</Button>
             </section>
           {:else}
-            <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+            <ExperienceGrid bind:daily local={localCount} bind:preview oncontinue={choosePrivacy} />
           {/if}
           {#if rebuilt}<p class="text-small mt-2">{REBUILT_LINE}</p>{/if}
         {:else if choosingAI && mode === 'private'}

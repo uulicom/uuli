@@ -296,6 +296,7 @@ export interface WriteCall {
 }
 
 export interface Written {
+  recovered?: boolean;
   reveal: Reveal;
   /** The Mirror chapter as insights, for the Mirror page. */
   mirror: Insight[];
@@ -512,6 +513,7 @@ export async function writeReveal(
   );
   return {
     reveal,
+    recovered,
     mirror: mirrorOf(reveal, pr),
     relations,
     calls,

@@ -10,6 +10,7 @@ import type { Target } from './telemetry-release.ts';
 
 export function metric(row: Row) {
   return (
+    row.event === 'reveal.outcome' ||
     row.event === 'read.slow' ||
     row.event === 'ai.ended' ||
     (row.event === 'database.operation' && row.level === 'warn') ||
@@ -95,8 +96,13 @@ export function payload(
   const selected = [
     primary,
     ...rows
+      .filter((r) => tier === 'perf' || r.event !== 'reveal.outcome')
       .filter((r) => !(r.at === primary.at && r.span === primary.span && r.event === primary.event))
-      .sort((a, b) => Number(!!b.reference) - Number(!!a.reference))
+      .sort(
+        (a, b) =>
+          Number(b.event === 'reveal.outcome') - Number(a.event === 'reveal.outcome') ||
+          Number(!!b.reference) - Number(!!a.reference)
+      )
   ];
   const incident: Incident = {
     schemaVersion: 1,
