@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream';
+import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -44,8 +46,57 @@ const read = (icon: string) =>
     url: new URL('http://localhost/api/agents/identity?avatar=' + icon.slice(7))
   } as Parameters<typeof GET>[0]);
 const portrait = { action: 'portrait', profile, style: 'uuli', description: 'A starry owl' };
-const fake = fakeCli((run) => {
+const fake = fakeCli(async (run) => {
   if (!run.driver) return { text: 'Iris' };
+  if (run.input.includes('event portrait')) {
+    const stdout = new PassThrough();
+    const start = (() => ({ stdin: new PassThrough(), stdout })) as unknown as DriverHost['start'];
+    const ids = { threadId: 'thread', turnId: 'turn' };
+    const result = png.toString('base64');
+    const item = { type: 'imageGeneration', id: 'avatar', status: 'completed', result };
+    const turn = { id: 'turn', status: 'completed' };
+    const frames = [
+      { id: 0, result: {} },
+      {
+        id: 1,
+        result: {
+          config: {
+            features: { tool_call_mcp_elicitation: true },
+            apps: { _default: { default_tools_approval_mode: 'prompt' } }
+          }
+        }
+      },
+      {
+        id: 2,
+        result: {
+          thread: { id: 'thread', ephemeral: true },
+          approvalPolicy: 'on-request',
+          approvalsReviewer: 'user',
+          sandbox: { type: 'readOnly', networkAccess: false }
+        }
+      },
+      { id: 3, result: { turn } },
+      { method: 'turn/started', params: { ...ids, turn } },
+      { method: 'item/completed', params: { ...ids, item } },
+      {
+        method: 'item/completed',
+        params: { ...ids, item: { type: 'agentMessage', text: 'Done' } }
+      },
+      { method: 'turn/completed', params: { ...ids, turn } }
+    ];
+    stdout.end(frames.map((f) => JSON.stringify(f)).join('\n') + '\n');
+    assert.equal(
+      await run.driver({
+        start,
+        emit: () => {},
+        env: {},
+        signal: new AbortController().signal,
+        executable: process.execPath
+      }),
+      true
+    );
+    return { stream: [{ type: 'turn.completed' }] };
+  }
   if (run.input.includes('starry owl')) {
     const path = join(run.cwd, '.codex', 'generated_images', 'fixture');
     mkdirSync(path, { recursive: true });
@@ -276,4 +327,10 @@ test('repository icons select safe bundled marks or one emoji and fall back to a
   assert.equal(projectMark('Game', '🎄').emoji, '🎄');
   assert.deepEqual(projectMark('  GAME '), projectMark('game'));
   assert.deepEqual(projectMark('Game', 'https://example.org'), projectMark('Game'));
+});
+
+test('portrait accepts a current-turn Codex image without a temporary file', async () => {
+  const response = await generate({ ...portrait, description: 'event portrait' });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(PNG.sync.read(bytes).width, 256);
 });
