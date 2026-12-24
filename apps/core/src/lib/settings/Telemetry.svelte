@@ -79,10 +79,9 @@
           <h3 class="text-body font-semibold">Daily active count</h3>
           <p id="daily-detail" class="text-small text-content-secondary mt-1 max-w-[40rem]">
             Count this installation once each day you use Uuli. No device ID or content is sent.
-            {#if status.daily.mode === 'preview'}Dev keeps this count on this device. {status.daily
-                .today
-                ? 'Counted today.'
-                : 'No count today.'}{/if}
+            {#if status.daily.mode === 'live'}Uuli verifies the app version, build and platform.{/if}
+            {#if status.daily.mode === 'preview'}Dev tests the verification work locally. Nothing is
+              sent. {status.daily.today ? 'Counted today.' : 'No count today.'}{/if}
           </p>
         </div>
         <Toggle

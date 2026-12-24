@@ -25,6 +25,16 @@ test(
         assert.ok(begin);
         await begin(() => true);
         assert.equal((await sharingStatus()).enabled, false);
+        const { postActivity } = await import('#lib/server/ai/telemetry-upload.ts');
+        assert.equal(await postActivity(async () => true), 'sent');
+        const activity = await (await memory()).egress({ limit: 2 });
+        assert.equal(activity.length, 2);
+        assert.ok(
+          activity.every(
+            (row) =>
+              row.purpose === 'telemetry' && row.pieces === 0 && row.to === new URL(endpoint).host
+          )
+        );
         assert.equal(await changeSharing(true, false), true);
         const reference = 'AABBCCDDEEFF';
         const hashedFile = 'abcdef012345';

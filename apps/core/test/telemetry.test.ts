@@ -387,3 +387,39 @@ test('local daily counter respects opt-out, Private mode, concurrent windows and
   assert.equal(await countDay(tomorrow), true);
   assert.equal(await countDay(now), false);
 });
+
+test('activity uses a separate scope and rechecks permission before the signed request', async (t) => {
+  const original = process.env;
+  process.env = { ...original, UULI_TELEMETRY_URL: target.endpoint, UULI_APP: '0' };
+  t.after(() => {
+    process.env = original;
+  });
+  const { postActivity } = await import('#lib/server/ai/telemetry-upload.ts');
+  let calls = 0,
+    allowed = true;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls++;
+    assert.equal(url, target.endpoint + '/v1/active/challenge');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    assert.deepEqual(Object.keys(JSON.parse(String(init.body))).sort(), [
+      'build',
+      'platform',
+      'version'
+    ]);
+    allowed = false;
+    return Response.json({
+      nonce: '2'.repeat(32),
+      issuedAt: Date.now(),
+      difficulty: 8,
+      sig: 'a'.repeat(64)
+    });
+  });
+  await assert.rejects(
+    postActivity(async () => allowed),
+    /paused/
+  );
+  assert.equal(calls, 1);
+  assert.equal(await postActivity(ok, true), 'preview');
+  assert.equal(calls, 1);
+});

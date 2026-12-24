@@ -43,7 +43,7 @@
       <p>
         {daily === 'preview'
           ? 'Dev records the day on this device only. Nothing is sent.'
-          : 'On days you use Uuli, it sends one empty request to telemetry.uuli.com. It includes no device ID or personal content.'}
+          : 'Uuli verifies its version, build and platform with telemetry.uuli.com to count daily use. No device ID or personal content is sent.'}
         Counting pauses in Private mode.
       </p>
     {:else}
