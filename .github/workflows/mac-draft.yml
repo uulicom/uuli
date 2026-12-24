@@ -784,7 +784,11 @@ jobs:
           $records = @(Get-ChildItem symbols -Recurse -Filter codeview.txt -ErrorAction SilentlyContinue)
           if (!$records.Count -and '${{ vars.UULI_RELEASE_TELEMETRY }}' -eq 'true') { throw 'Missing symbol identifier' }
           if ($records.Count) {
-            $latest = $records | Sort-Object { [int]($_.Directory.Name.Split('-')[-1]) } | Select-Object -Last 1
+            # A single artifact extracts directly into symbols/. Only retries have numbered subfolders.
+            $latest = $records[0]
+            if ($records.Count -gt 1) {
+              $latest = $records | Sort-Object { [int]($_.Directory.Name.Split('-')[-1]) } | Select-Object -Last 1
+            }
             node apps/desktop/scripts/native-symbols.ts "$env:LOCALAPPDATA\Uuli\uuli.exe" (Get-Content -Raw $latest.FullName)
           }
 
