@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAY_MS } from '@uuli/contract';
   import { send } from '#lib/api.ts';
   import '@fontsource-variable/plus-jakarta-sans';
   import '../app.css';
@@ -17,7 +18,7 @@
   import Horizon from '#lib/shell/Horizon.svelte';
 
   onMount(() => {
-    let checked = '';
+    let checked = -1;
     function active(event: Event) {
       if (
         !event.isTrusted ||
@@ -26,7 +27,8 @@
         platform.sample
       )
         return;
-      const day = new Date().toISOString().slice(0, 10);
+      // Fast request throttle only. The server owns the reporting date.
+      const day = Math.floor(Date.now() / DAY_MS);
       if (day === checked) return;
       checked = day;
       void send<{ counted: boolean }>('/api/telemetry', 'POST', { foreground: true })
@@ -36,7 +38,7 @@
         .catch(reset);
     }
     function reset() {
-      checked = '';
+      checked = -1;
     }
     window.addEventListener('daily-choice', reset);
     window.addEventListener('pointerdown', active, true);
