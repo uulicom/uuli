@@ -673,8 +673,8 @@ export class Memory {
 
   // The log (events.ts)
 
-  appendEvents(events: UuliEvent[]): Promise<number> {
-    return log.appendEvents(this.db, events);
+  appendEvents(events: UuliEvent[], onScanError?: log.ScanError): Promise<number> {
+    return log.appendEvents(this.db, events, onScanError);
   }
 
   loggedIds(ids: string[]): Promise<Set<string>> {
