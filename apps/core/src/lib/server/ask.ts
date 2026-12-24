@@ -2172,24 +2172,28 @@ async function answerTurn(
         : 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
       : agent.cli === 'agy' && (r.ok || r.why === 'unreadable' || r.why === 'canceled')
         ? 'Antigravity ended this turn before writing a reply. Try again to continue.'
-        : !r.ok && r.why === 'permission_denied'
-          ? 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
-          : r.ok
-            ? UNREACHABLE
-            : providerMessage(
-                agent,
-                r.why,
-                turn?.native
-                  ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
-                  : UNREACHABLE
-              );
+        : agent.cli === 'grok' && !r.ok && r.why === 'canceled'
+          ? 'Grok Build stopped before finishing. A tool may have needed approval. Review any changes before retrying in Ask me.'
+          : !r.ok && r.why === 'permission_denied'
+            ? 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
+            : r.ok
+              ? UNREACHABLE
+              : providerMessage(
+                  agent,
+                  r.why,
+                  turn?.native
+                    ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
+                    : UNREACHABLE
+                );
   if (workerTimeout && worker && !delivered) {
     worker.report = { ...worker.report, outcome: 'failed', summary: failure };
   }
   const report = writes.summary();
   const answer = recovered
     ? [report, shown(recovered)].filter(Boolean).join('\n\n')
-    : workerTimeout || claudeStop || (!r.ok && isLocalStop(r.why))
+    : workerTimeout ||
+        claudeStop ||
+        (!r.ok && (isLocalStop(r.why) || (agent.cli === 'grok' && r.why === 'canceled')))
       ? [report, shown(failure)].filter(Boolean).join('\n\n')
       : report || shown(body || stated.join('\n') || (raw || hasCards ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).

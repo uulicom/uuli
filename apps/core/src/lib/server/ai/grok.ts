@@ -147,6 +147,13 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
         'prompt_mode: extend',
         'mcpServers: ' + JSON.stringify(servers),
         '---',
+        ...(native?.trusted && t.live
+          ? [
+              'For Uuli tools, search for the exact prefix ' +
+                LIVE_SERVER +
+                '__ and pass that full tool name to use_tool. Only this server is connected to the current chat. Never call the separate uuli__ profile tools. If the scoped tool is missing, explain what you need instead.'
+            ]
+          : []),
         t.system,
         ''
       ].join('\n')
@@ -199,6 +206,8 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
               t.search ? 'todo_write,web_search' : 'todo_write',
               ...(t.search ? [] : ['--disable-web-search'])
             ]),
+        // The profile's persistent Uuli server is outside this turn's grant.
+        ...(native?.trusted && t.live ? ['--deny', 'MCPTool(uuli__*)'] : []),
         ...(t.live ? ['--allow', 'MCPTool(' + LIVE_SERVER + '__*)'] : []),
         ...(t.model ? ['--model', t.model] : []),
         ...(t.effort ? ['--reasoning-effort', t.effort] : []),

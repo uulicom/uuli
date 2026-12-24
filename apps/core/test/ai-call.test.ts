@@ -1800,6 +1800,19 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
     const definition = after1(run.args, '--agent')!;
     assert.equal(readFileSync(file, 'utf8'), 'Next step.');
     const instructions = readFileSync(definition, 'utf8');
+    assert.ok(holds(run.args, ['--deny', 'MCPTool(uuli__*)']));
+    assert.ok(!holds(run.args, ['--allow', 'MCPTool(uuli__*)']));
+    assert.match(instructions, /exact prefix uuli-local__/);
+    if (launched === 3)
+      return ok(
+        JSON.stringify({
+          type: 'result',
+          subtype: 'error_during_execution',
+          stop_reason: 'cancelled',
+          is_error: true,
+          errors: ['cancelled']
+        })
+      );
     assert.equal(instructions.includes('folder_settings inspect with changedPaths'), expectPreview);
     if (expectPreview) {
       assert.match(
@@ -1878,13 +1891,17 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
     live: turn
   });
   assert.ok(worktree.ok);
+  turn = open('auto');
+  turn.native = native;
+  const cancelled = await callAi({ ...(await ask('chat')), ...ASKS, agent, live: turn });
+  assert.equal(!cancelled.ok && cancelled.why, 'canceled');
   for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto'] as const) {
     const live = open(mode);
     live.native = { ...native, current: () => mode !== 'auto' };
     const rejected = await callAi({ ...(await ask('chat')), ...ASKS, agent, live });
     assert.ok(!rejected.ok);
   }
-  assert.equal(launched, 2);
+  assert.equal(launched, 3);
 });
 
 test('a missing Grok login asks for sign-in before sending the chat', async () => {
