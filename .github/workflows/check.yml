@@ -32,8 +32,6 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run format:check
-
       # Keep Turbo's dependency and task-input rules. Group zero handles all
       # type checks and every affected suite except Core.
       - id: plan
@@ -88,6 +86,12 @@ jobs:
         run: |
           sysctl hw.model hw.memsize hw.logicalcpu
           node -p "'Available CPUs ' + require('node:os').availableParallelism()"
+
+      # Formatting still gates the required check. Run it once alongside Core
+      # so none of the four longer shards has to wait for Prettier.
+      - name: Check formatting
+        if: matrix.group == 0
+        run: npm run format:check
 
       - name: Check types and other packages
         if: matrix.group == 0
