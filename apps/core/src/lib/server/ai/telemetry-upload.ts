@@ -98,3 +98,29 @@ export async function upload(
   });
   return response.status === 202 ? 'sent' : failure(response.status);
 }
+
+// Independent of diagnostic consent. No build credentials, incident fields or client identifiers.
+export async function postActivity(allowed: () => Promise<boolean>) {
+  const gate = await openGate('telemetry');
+  await recorded(
+    {
+      gate,
+      to: 'telemetry.uuli.com',
+      profile: null,
+      model: null,
+      tools: false,
+      pieces: 0,
+      bytes: 0
+    },
+    async () => {
+      if (!(await allowed())) throw new Error('Counting paused');
+      const response = await fetch('https://telemetry.uuli.com/v1/active', {
+        method: 'POST',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000)
+      });
+      return { ok: response.ok, tokens: null };
+    }
+  );
+}

@@ -338,3 +338,52 @@ test('private mode prevents an upload, and revocation cancels in-flight work', a
   assert.equal(db.reporting.read('last'), undefined);
   db.close();
 });
+
+test('only performance reports carry Reveal outcomes', async () => {
+  const crash = failure(Date.now());
+  const outcome: Row = {
+    ...failure(Date.now()),
+    reference: undefined,
+    event: 'reveal.outcome',
+    level: 'info',
+    data: { outcome: 'recovered' }
+  };
+  const sample = await device();
+  for (const tier of ['manual', 'crash'] as const) {
+    const report = payload(target, sample, tier, crash, [outcome], randomUUID(), Date.now());
+    assert.equal(report.events.length, 1);
+    assert.equal(
+      incidentSchema.safeParse({ ...report, events: [...report.events, outcome] }).success,
+      false
+    );
+  }
+  assert.equal(
+    payload(target, sample, 'perf', outcome, [], randomUUID(), Date.now()).events[0].event,
+    'reveal.outcome'
+  );
+});
+
+test('local daily counter respects opt-out, Private mode, concurrent windows and UTC rollover', async (t) => {
+  const { setDaily, countDay } = await import('#lib/server/activity-count.ts');
+  const old = process.env.VITE_UULI_DESKTOP_DEV;
+  process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+  t.after(() => {
+    if (old === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
+    else process.env.VITE_UULI_DESKTOP_DEV = old;
+  });
+  const db = await memory();
+  await db.setSetting('access', { sources: {} });
+  const now = new Date('2026-01-01T23:59:59Z');
+  assert.equal(await countDay(now), false);
+  await setDaily(false, true);
+  await setDaily(true, true);
+  assert.equal(await countDay(now), false);
+  await setDaily(true, false);
+  assert.equal((await Promise.all([countDay(now), countDay(now)])).filter(Boolean).length, 1);
+  const tomorrow = new Date(+now + 1000);
+  await db.setSetting('access', { privateMode: true });
+  assert.equal(await countDay(tomorrow), false);
+  await db.setSetting('access', { privateMode: false });
+  assert.equal(await countDay(tomorrow), true);
+  assert.equal(await countDay(now), false);
+});

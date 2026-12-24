@@ -32,6 +32,7 @@ export const summarySchema = z.strictObject({
       events['chat.failed'].shape.reason,
       events['mcp.live'].shape.reason,
       events['startup.failed'].shape.reason.unwrap(),
+      events['app.crash'].shape.reason.unwrap(),
       events['connector.writeBlocked'].shape.reason
     ])
     .optional(),
@@ -58,6 +59,7 @@ export const incidentSchema = z
     summary: summarySchema,
     events: z.array(row).min(1).max(200)
   })
+  .refine((v) => v.tier === 'perf' || !v.events.some((r) => r.event === 'reveal.outcome'))
   .refine((v) =>
     v.events.some(
       (r) =>

@@ -333,6 +333,8 @@ async function execute(
     });
   }, 1000);
   const mem = await memory();
+  let attemptedStory = false;
+  let attemptedSummary = false;
   try {
     const onboarding = fromScreen && !(await mem.latestReveal());
     const revealId = randomUUID();
@@ -368,7 +370,6 @@ async function execute(
 
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
-    let attemptedStory = false;
     let retrySummary = false;
     let claudeFailure: Reveal['claudeFailure'];
     let reasonForFallback: 'failed' | 'limit' | 'sign-in' | 'timeout' | 'unreadable' = 'failed';
@@ -760,8 +761,9 @@ async function execute(
       (broad && revealAgent && !written && !(await stillAllowed()))
         ? null
         : revealAgent;
+    attemptedSummary = !written && !!agent;
     const asked = written
-      ? { reveal: written.reveal as AgentReveal, tokens: undefined }
+      ? { reveal: written.reveal as AgentReveal, recovered: written.recovered, tokens: undefined }
       : agent
         ? await timed(
             'think.agent-reveal',
@@ -918,11 +920,24 @@ async function execute(
       // New rows each source wrote to the log, its gone events included.
       logged: Object.values(scan.admitted).reduce((a, b) => a + b, 0)
     });
+    if (fromScreen)
+      record('reveal.outcome', {
+        outcome:
+          by === 'local'
+            ? attemptedStory || attemptedSummary
+              ? 'fallback'
+              : 'disabled'
+            : !asked || asked.recovered || (attemptedStory && attemptedSummary)
+              ? 'recovered'
+              : 'generated'
+      });
     mark('after.done', { ms: Date.now() - afterStart });
     emit(state, { type: 'stage', stage: 'done', message: 'Ready' });
     // A reveal already on screen (written the fast way, or shown early) is not sent again.
     if (!shownEarly && !written) emit(state, { type: 'reveal', reveal });
   } catch (e) {
+    if (fromScreen && (attemptedStory || attemptedSummary))
+      record('reveal.outcome', { outcome: 'failed' });
     record('reveal.failed', { ms: Date.now() - t0 }, 'error', framesOf(e));
     diagnostics?.record({ step: 'failed' });
     console.error('uuli: run failed');

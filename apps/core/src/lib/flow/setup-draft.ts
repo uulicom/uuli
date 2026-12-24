@@ -48,6 +48,7 @@ export const setupDraft = z
     agentKey: z.string().max(4110).optional(),
     scanning: flag.optional(),
     muted: flag,
+    daily: flag.optional(),
     telemetry: flag.optional(),
     askDetail: z.enum(['disk', 'skip']).nullable(),
     answer: z.object({ yes: flag }).nullable(),

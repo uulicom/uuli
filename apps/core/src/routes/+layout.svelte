@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { send } from '#lib/api.ts';
   import '@fontsource-variable/plus-jakarta-sans';
   import '../app.css';
   import { watchAppearance } from '#lib/settings/appearance.svelte.ts';
@@ -14,6 +15,38 @@
   import { installTitleBar } from '#lib/shell/title-bar.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Horizon from '#lib/shell/Horizon.svelte';
+
+  onMount(() => {
+    let checked = '';
+    function active(event: Event) {
+      if (
+        !event.isTrusted ||
+        document.visibilityState !== 'visible' ||
+        !document.hasFocus() ||
+        platform.sample
+      )
+        return;
+      const day = new Date().toISOString().slice(0, 10);
+      if (day === checked) return;
+      checked = day;
+      void send<{ counted: boolean }>('/api/telemetry', 'POST', { foreground: true })
+        .then(({ counted }) => {
+          if (counted) window.dispatchEvent(new Event('daily-counted'));
+        })
+        .catch(reset);
+    }
+    function reset() {
+      checked = '';
+    }
+    window.addEventListener('daily-choice', reset);
+    window.addEventListener('pointerdown', active, true);
+    window.addEventListener('keydown', active, true);
+    return () => {
+      window.removeEventListener('daily-choice', reset);
+      window.removeEventListener('pointerdown', active, true);
+      window.removeEventListener('keydown', active, true);
+    };
+  });
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
   let build = $state('');
