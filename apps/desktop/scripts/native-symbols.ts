@@ -58,7 +58,25 @@ export function linuxIdentity(binary: string, debug: string) {
   return build;
 }
 
+// Tauri patches the package type in place after we split the Linux line tables.
+export function verifyPackage(binary: Buffer, packaged: Buffer, format: 'DEB' | 'RPM') {
+  if (binary.equals(packaged)) return;
+  const marker = '__TAURI_BUNDLE_TYPE_VAR_';
+  const stamped = Buffer.from(marker + format);
+  for (const original of ['UNK', 'DEB', 'RPM']) {
+    const offset = binary.indexOf(marker + original);
+    if (offset < 0 || !packaged.subarray(offset, offset + stamped.length).equals(stamped)) continue;
+    if (
+      binary.subarray(0, offset).equals(packaged.subarray(0, offset)) &&
+      binary.subarray(offset + stamped.length).equals(packaged.subarray(offset + stamped.length))
+    )
+      return;
+  }
+  throw Error('Packaged executable differs outside the Tauri format marker');
+}
+
 if (import.meta.main) {
   const [exe, id] = process.argv.slice(2);
-  verifyCodeView(readFileSync(exe), id);
+  if (id === 'DEB' || id === 'RPM') verifyPackage(readFileSync(exe), readFileSync(0), id);
+  else verifyCodeView(readFileSync(exe), id);
 }

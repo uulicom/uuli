@@ -1909,6 +1909,7 @@ async function send<T>(
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
     let generatedImage = false;
+    let portrait: Buffer | undefined;
     // Stream a Reveal in its own ephemeral, read-only thread. Chat leases remain chat-only.
     const app =
       interactiveChat(req) ||
@@ -2016,8 +2017,9 @@ async function send<T>(
             lease: catalog ? lease : undefined,
             catalog,
             onGeneratedImage:
-              req.onGeneratedImage &&
+              (req.onGeneratedImage || req.onPortrait) &&
               ((bytes) => {
+                if (req.onPortrait) portrait ??= bytes;
                 generatedImage = true;
                 req.onGeneratedImage?.(bytes);
               }),
@@ -2097,9 +2099,21 @@ async function send<T>(
         ? JSON.stringify({ answer: 'Generated an image.', sources: [] })
         : 'Generated an image.';
     if (req.onPortrait && !exit && !req.signal?.aborted) {
-      const { picturesFor } = await import('../live/visuals.ts');
-      const images = await picturesFor('![Avatar](generated:1)', { imageHome: cwd });
-      const first = typeof images === 'string' ? undefined : images.get('generated:1');
+      // Windows and Linux need not have a disposable CODEX_HOME. Use only
+      // this turn's verified event or the existing request-local file fallback.
+      const { decodePng, picturesFor } = await import('../live/visuals.ts');
+      let first;
+      if (portrait) {
+        try {
+          first = decodePng(portrait);
+        } catch {
+          // Ignore corrupt or unsupported output.
+        }
+      }
+      if (!first) {
+        const images = await picturesFor('![Avatar](generated:1)', { imageHome: cwd });
+        first = typeof images === 'string' ? undefined : images.get('generated:1');
+      }
       if (first) req.onPortrait(first.bytes);
       result = first ? 'Done' : null;
     }

@@ -58,25 +58,31 @@ function readPng(path: string): Picture {
     )
       throw Error();
     const bytes = Buffer.alloc(file.size);
-    if (
-      readSync(fd, bytes) !== bytes.length ||
-      bytes.toString('ascii', 12, 16) !== 'IHDR' ||
-      bytes.readUInt32BE(8) !== 13 ||
-      !sizeOK(bytes.readUInt32BE(16), bytes.readUInt32BE(20)) ||
-      bytes[24] !== 8 ||
-      bytes[28] !== 0
-    )
-      throw Error();
-    // Decode before use. Leave provider metadata and any trailing bytes out of the file.
-    const image = PNG.sync.read(bytes, { checkCRC: true });
-    return {
-      bytes: PNG.sync.write(image, { deflateLevel: 3 }),
-      width: image.width,
-      height: image.height
-    };
+    if (readSync(fd, bytes) !== bytes.length) throw Error();
+    return decodePng(bytes);
   } finally {
     closeSync(fd);
   }
+}
+
+export function decodePng(bytes: Buffer): Picture {
+  if (
+    bytes.length < 33 ||
+    bytes.length > MAX_BYTES ||
+    bytes.toString('ascii', 12, 16) !== 'IHDR' ||
+    bytes.readUInt32BE(8) !== 13 ||
+    !sizeOK(bytes.readUInt32BE(16), bytes.readUInt32BE(20)) ||
+    bytes[24] !== 8 ||
+    bytes[28] !== 0
+  )
+    throw Error();
+  // Decode before use. Leave provider metadata and any trailing bytes out of the file.
+  const image = PNG.sync.read(bytes, { checkCRC: true });
+  return {
+    bytes: PNG.sync.write(image, { deflateLevel: 3 }),
+    width: image.width,
+    height: image.height
+  };
 }
 
 let renderer: Promise<typeof import('@resvg/resvg-wasm')> | undefined;
