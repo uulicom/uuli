@@ -149,6 +149,20 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
   ];
 }
 
+export function planWriteRule(
+  access?: { liveReads?: boolean; liveWrites?: boolean } | null,
+  canSwitch = true
+) {
+  if (!canSwitch)
+    return 'Stay read-only. No file permission or mode switch card is available here.';
+  return (
+    (access?.liveWrites && access.liveReads
+      ? 'File access and changes are already enabled. Plan mode is the only switch blocking edits.'
+      : 'The Ask mode card includes missing file permissions.') +
+    ' Only when explicitly asked to create a file, PDF or document or make edits, return switchToAsk in permissions and point to the Ask mode button. Never offer a separate file or install switch in Plan mode.'
+  );
+}
+
 /**
  * What Uuli reads on this computer, from the user's switches, and what an answer cannot do, so the
  * AI never says it cannot see what Uuli reads, nor offers to open a file or look something up.
@@ -162,18 +176,20 @@ export function sourcesRule(
   tools = false,
   live: LiveReach | null = null,
   /** The lean turn's map of what is stored is sent: it already says what is read and what is off. */
-  { mapSent = false, webSearch = false, inline = false } = {}
+  { mapSent = false, webSearch = false, inline = false, planMode = false, canSwitch = true } = {}
 ): string {
   const windows = w.system === 'Windows';
   const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
   const deep = access?.deep;
   const linux = w.system === 'Linux';
-  const writeHelp = fileWritePrerequisite(
-    access?.liveReads === true,
-    access?.liveWrites === true,
-    inline,
-    !windows && !linux
-  );
+  const writeHelp = planMode
+    ? planWriteRule(access, inline && canSwitch)
+    : fileWritePrerequisite(
+        access?.liveReads === true,
+        access?.liveWrites === true,
+        inline,
+        !windows && !linux
+      );
   const reads = [
     linux
       ? on('apps') && 'app activity when the desktop reports it'
@@ -213,7 +229,10 @@ export function sourcesRule(
           ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
           : '',
     cannotSeeRule(w, { on: !linux && deep?.mail === true }),
-    access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
+    !planMode &&
+    access &&
+    w.computer === 'Mac' &&
+    (!deep?.calendar || access.liveCalendar === false)
       ? inline
         ? 'For an event change, offer liveCalendar in permissions. Report a change only from a calendar receipt.'
         : `To change an event, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
@@ -237,7 +256,9 @@ export function sourcesRule(
               : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
           'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
         ]),
-    ...(writeHelp ? [writeHelp, ...(!windows && !linux ? [startRepoSession] : [])] : [])
+    ...(writeHelp
+      ? [writeHelp, ...(!planMode && !windows && !linux ? [startRepoSession] : [])]
+      : [])
   ]
     .filter(Boolean)
     .join(' ');

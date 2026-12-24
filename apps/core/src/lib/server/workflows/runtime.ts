@@ -1,3 +1,4 @@
+import { admitted, admissions, cancelTasks, type Admission } from './cancellation.ts';
 import { recordInput, restoreWorkflowInputs, type InputReply } from './input.ts';
 import { chatProjectMatches } from './chains.ts';
 import { checkLabel } from '../../chats/workflow-checks.ts';
@@ -338,12 +339,6 @@ async function signOff(worker: Worker, result: ReturnType<typeof receipt>) {
   }
 }
 
-type Admission = true | false | 'queued';
-const admissions = new Map<string, (result: Admission) => void>();
-function admitted(id: string, result: Admission) {
-  admissions.get(id)?.(result);
-  admissions.delete(id);
-}
 export async function scheduleHandoff(insert: (taskId: string) => Promise<unknown>) {
   const task = randomUUID();
   const admission = Promise.withResolvers<Admission>();
@@ -509,6 +504,17 @@ async function execute(worker: Worker) {
         },
         'worker'
       ));
+    // A parent can disappear between profile verification and attaching the worker.
+    // Never recreate its child's settings after a cascade.
+    async function saveWorkerChoice(id: string) {
+      const saved = await mem.db.query(
+        `insert into settings(key,value)
+         select $1,$2::jsonb from chats where id=$3 and archived_at is null and context=$4
+         on conflict(key) do update set value=excluded.value returning key`,
+        [chatChoiceKey(id), JSON.stringify(choice), id, 'handoff:' + run.parent_chat_id]
+      );
+      if (!saved.rows.length) throw Error();
+    }
     const elevated = choice.mode && !['ask', 'plan'].includes(choice.mode);
     if (elevated && choice.mode === 'auto') choice.autoProject = stageProject(run);
     if (h && !child) throw Error();
@@ -542,7 +548,7 @@ async function execute(worker: Worker) {
       await checkHandoff(run, child, access);
       const current = await mem.getSetting<typeof choice>(chatChoiceKey(child));
       if (current?.profile !== choice.profile || current.mode !== choice.mode) throw Error();
-    } else if (child) await mem.setSetting(chatChoiceKey(child), choice);
+    } else if (child) await saveWorkerChoice(child);
     const target = child ? await chatTarget(child) : await workerTarget(access.agent, choice);
     if (
       !target ||
@@ -587,7 +593,7 @@ async function execute(worker: Worker) {
             false
           )
         ).id;
-      await mem.setSetting(chatChoiceKey(child), choice);
+      await saveWorkerChoice(child);
       const bound = await mem.db.query(
         "update workflow_tasks set child_chat_id=$2 where id=$1 and status='running' and child_chat_id is null returning id",
         [task.id, child]
@@ -814,6 +820,7 @@ async function execute(worker: Worker) {
         onAccepted: () => admitted(task.id, true)
       })
     );
+    worker.releaseGrant?.();
     releaseGrant?.();
     worker.turnSession = undefined;
     if (worker.modeChange) throw Error();
@@ -849,6 +856,12 @@ async function execute(worker: Worker) {
           : answer.reply.failed && !terminalReport(worker)
             ? 'waiting_user'
             : reportState(stage, result, !!worker.report);
+    // Never infer a failed provider turn from text supplied by a worker.
+    if (state === 'waiting_user' && answer?.reply.failed && !worker.blocked && !worker.report)
+      await mem.db.query(
+        `update workflow_tasks set escalation='{"providerFailure":true}' where id=$1 and status='running' and escalation is null`,
+        [task.id]
+      );
     if (
       state === 'completed' &&
       tree &&
@@ -923,6 +936,7 @@ async function execute(worker: Worker) {
         'interrupted'
       );
   } finally {
+    worker.releaseGrant?.();
     releaseGrant?.();
     admitted(task.id, false);
     if (child && workers.get(child) === worker) workers.delete(child);
@@ -1050,32 +1064,24 @@ export async function drain() {
   }
 }
 
-export async function cancelRun(id: string, version: number, reply?: InputReply) {
+export async function cancelRun(id: string, version: number, reply?: InputReply, parent?: string) {
   const db = (await memory()).db;
   const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (
       !run ||
+      (parent !== undefined && run.parent_chat_id !== parent) ||
       run.version !== version ||
       !run.stages[0]?.workers ||
       ['completed', 'failed', 'cancelled'].includes(run.status)
     )
       return false;
     if (reply && !(await recordInput(tx, run, reply))) return false;
-    await tx.query(
-      "update workflow_tasks set status='cancelled',finished_at=now() where run_id=$1 and status not in ('completed','failed','cancelled')",
-      [id]
-    );
-    const cancelled = await tx.query<{ id: string }>(
-      'select id from workflow_tasks where run_id=$1',
-      [id]
-    );
-    for (const task of cancelled.rows) admitted(task.id, false);
+    await cancelTasks(tx, [id]);
     await transition(tx, run, 'cancelled');
     return true;
   });
   if (ok) {
-    for (const worker of workers.values()) if (worker.run.id === id) worker.controller?.abort();
     await restoreWorkflowInputs(db, id);
     await startSummaries(db);
   }

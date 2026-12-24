@@ -1,9 +1,10 @@
 import { logApproval } from '#lib/server/approval-history.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { draftsIn } from '#lib/draft-cards.ts';
-import { continueTurn, getChat } from '#lib/server/chats.ts';
+import { continueTurn, getChat, waiting } from '#lib/server/chats.ts';
 import {
   canContinuePermission,
+  permissionGrants,
   permissionChoices,
   permissionLabels,
   permissionRequests,
@@ -14,15 +15,11 @@ import { savePermission } from '#lib/chats/permission-switches.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { available } from '@uuli/platform';
-import type { PermissionState } from '#lib/chats/permissions.ts';
 import { fullTextAllowed } from '#lib/server/mcp-grants.ts';
-import { chatToolsAvailable } from '#lib/server/ai/chat-driver.ts';
-import { toolsCanAsk } from '#lib/server/agent-tools.ts';
-import { watchState } from '#lib/server/watch/state.ts';
-import { learningOn } from '#lib/server/learned.ts';
-import { writingChoice } from '#lib/server/writing/state.ts';
-import { desktopDev, readHome } from '#lib/server/homes.ts';
+import { readHome } from '#lib/server/homes.ts';
+import { chatChoiceKey } from '#lib/server/chat-models.ts';
+import { sessionOf, setPreset } from '#lib/server/live/session.ts';
+import { permissionState, planChoice } from '#lib/server/permission-state.ts';
 
 // No login discovery, folder paths, calendar events or writing samples in a chat card.
 export async function GET(event?: { url: URL }) {
@@ -32,7 +29,7 @@ export async function GET(event?: { url: URL }) {
     const choice = setupChoice(access);
     return json({ choice: choice && (await fullTextAllowed(access)) ? choice : null }, { headers });
   }
-  return json(await permissionState(), { headers });
+  return json(await permissionState(event?.url.searchParams.get('chat') || undefined), { headers });
 }
 
 // Only older profiles can have a missing answer. A declined choice is final
@@ -43,59 +40,11 @@ function setupChoice(access: AccessChoice | null) {
   if (access.liveReads && access.liveWrites === undefined && readHome()) return 'liveWrites';
   return null;
 }
-async function permissionState(): Promise<PermissionState> {
-  const a = await (await memory()).getSetting<AccessChoice>('access');
-  if (!a?.agent || a.privateMode) return {};
-  if (!(await fullTextAllowed(a))) {
-    // A profile limit is never changed by switching on the global setting.
-    return a.aiReadsText === false && (await fullTextAllowed({ ...a, aiReadsText: true }))
-      ? { aiReadsText: false }
-      : {};
-  }
-  const [watch, writing, learnChats] = await Promise.all([
-    watchState(),
-    writingChoice(),
-    learningOn()
-  ]);
-  const state: PermissionState = {
-    liveReads: a.liveReads === true,
-    aiReadsText: true,
-    learnChats,
-    ...(available('messages') || available('mail') ? { writingStudy: writing.study } : {}),
-    noteDay: watch.on,
-    aiSort: watch.aiSort
-  };
-  if (!desktopDev()) state.aiSaves = a.aiSaves === true;
-  if (readHome()) {
-    state.liveWrites = a.liveWrites === true;
-    if (available('live-commands')) state.liveInstalls = a.liveInstalls === true;
-  }
-  if (!chatToolsAvailable() && toolsCanAsk(a.agent.cli)) state.agentTools = !!a.agentTools;
-  if (available('calendar')) {
-    state.calendar = (a.deep?.calendar ?? a.sources?.calendar) === true;
-    state.liveCalendar = a.liveCalendar !== false;
-  }
-  if (available('messages')) state.messages = !!a.deep?.messages;
-  if (available('mail')) {
-    state.mail = !!a.deep?.mail;
-    state.mailAttachments = !!a.deep?.mailAttachments;
-  }
-  if (available('browser')) {
-    state.browser = !!a.sources?.browser;
-    state.searches = !!a.deep?.searches;
-  }
-  if (available('files') && a.folders?.length) {
-    state.files = !!a.sources?.files;
-    state.documents = !!a.deep?.documents;
-  }
-  return state;
-}
-
 const saving = new Set<string>();
 
 /** The model can suggest a setting. Only a click on a currently offered card can enable it. */
 export async function POST({ request, fetch }) {
-  const { chat, line, id, allow, setup, continue: proceed } = await request.json();
+  const { chat, line, id, allow, setup, reviewed, continue: proceed } = await request.json();
   const [choice] = permissionRequests([id]);
   if (!choice || typeof chat !== 'string' || typeof line !== 'string' || typeof allow !== 'boolean')
     error(400);
@@ -118,10 +67,24 @@ export async function POST({ request, fetch }) {
     )
       requested.push('writingStudy');
     const answered = answer.trail?.cardActions?.map((a) => a.key) ?? [];
-    const state = await permissionState();
+    const state = await permissionState(chat);
     if (!offeredPermissions(requested, state, answered).includes(choice)) error(409);
+    const grants = permissionGrants(choice, state);
+    const switching = choice === 'switchToAsk';
+    if (
+      switching &&
+      (answer.trail?.stopped || waiting(chat).thinking || (allow && proceed !== true))
+    )
+      error(409);
+    // A changed setting may add a prerequisite. Never grant more than the card showed.
+    if (
+      allow &&
+      (switching || grants.length > 1 || reviewed !== undefined || !grants.includes(choice)) &&
+      JSON.stringify(reviewed) !== JSON.stringify(grants)
+    )
+      error(409);
     if (allow || setup === true) {
-      await savePermission(choice, allow, async (path, method, body) => {
+      const save = async (path: string, method: string, body: unknown) => {
         // Use the original local Settings endpoint, with the same window cookie and host checks.
         const endpoint = /^\/api\/([a-z-]+)$/.exec(path)?.[1];
         if (!endpoint) error(400);
@@ -131,29 +94,55 @@ export async function POST({ request, fetch }) {
           body: JSON.stringify(body)
         });
         if (!response.ok) error(409);
-      });
-      const after = await permissionState();
-      if (after[choice] !== allow) error(409);
+      };
+      for (const key of grants) {
+        if (key === 'switchToAsk') {
+          const old = await planChoice(chat);
+          if (!old || waiting(chat).thinking || (await getChat(chat))?.messages.at(-1)?.id !== line)
+            error(409);
+          // An existing Plan choice needs no new login or model selection. Compare the
+          // whole choice so a simultaneous profile or mode change wins over this card.
+          const result = await (
+            await memory()
+          ).db.query(
+            "update settings set value=jsonb_set(value - 'autoProject', '{mode}', to_jsonb('ask'::text)) where key=$1 and value=$2::jsonb returning key",
+            [chatChoiceKey(chat), JSON.stringify(old)]
+          );
+          if (!result.rows.length) error(409);
+          const session = sessionOf(chat);
+          if (session?.preset) setPreset(chat, session.id, '');
+          await logApproval(chat, 'chat-mode', 'allowed', 'chat');
+        } else {
+          await savePermission(key, allow, save);
+          if ((await permissionState())[key] !== allow) error(409);
+          await logApproval(chat, `setting:${key}`, allow ? 'allowed' : 'declined', 'always');
+        }
+      }
     }
+    const receipt = grants.map((key) => permissionChoices[key][1]).join(' ');
     const kept = await keepCardAction(
       chat,
       line,
       choice,
-      allow
-        ? permissionChoices[choice][1]
-        : 'You chose “Not now” for “' + permissionLabels[choice] + '”.'
+      allow ? receipt : 'You chose “Not now” for “' + permissionLabels[choice] + '”.'
     ).catch(() => false);
     // A chat may be removed while Settings saves the choice. Never tell the person
     // an enabled permission failed just because the chat receipt was lost.
     if (!kept && !allow && setup !== true) error(409);
-    await logApproval(chat, `setting:${choice}`, allow ? 'allowed' : 'declined', 'always');
+    if (!allow && setup !== true)
+      await logApproval(
+        chat,
+        switching ? 'chat-mode' : `setting:${choice}`,
+        'declined',
+        switching ? 'chat' : 'always'
+      );
     const continued =
       proceed === true &&
       kept &&
       allow &&
       setup !== true &&
       canContinuePermission(choice) &&
-      (await continueTurn(chat, line, permissionChoices[choice][1]));
+      (await continueTurn(chat, line, receipt));
     return json({ ok: true, recorded: kept, ...(proceed === true ? { continued } : {}) });
   } finally {
     saving.delete(choice);

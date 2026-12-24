@@ -2,6 +2,8 @@ import { send as defaultSend } from '../api.ts';
 import type { Permission } from './permissions.ts';
 
 export const scope: Record<Permission, string> = {
+  switchToAsk:
+    'Plan mode is read-only. Uuli will switch just this chat to Ask and continue your request.',
   liveReads:
     'Chats can read files in your home and chosen folders, repo history and web pages for a question. Personal sources have their own switches.',
   liveWrites:
@@ -44,6 +46,8 @@ export function savePermission(
   send: (path: string, method: string, body: unknown) => Promise<unknown> = defaultSend
 ): Promise<unknown> {
   switch (id) {
+    case 'switchToAsk':
+      throw Error('Switching modes requires a reviewed chat.');
     case 'liveReads':
       return send('/api/live-reads', 'POST', { on });
     case 'liveWrites':

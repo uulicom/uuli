@@ -188,3 +188,27 @@ test(
     for (const p of [pdf, book]) assert.equal(existsSync(p), false);
   }
 );
+
+test('Windows Plan mode only offers an available Ask switch for a PDF', () => {
+  for (const enabled of [true, false]) {
+    const rules = sourcesRule(
+      { ...access, liveReads: enabled, liveWrites: enabled },
+      here,
+      false,
+      null,
+      { inline: true, planMode: true }
+    );
+    assert.match(rules, /return switchToAsk in permissions/);
+    assert.doesNotMatch(rules, /liveWrites|liveInstalls|start a repo session/);
+    assert.match(
+      rules,
+      enabled ? /only switch blocking edits/ : /includes missing file permissions/
+    );
+  }
+  const blocked = sourcesRule(access, here, false, null, {
+    inline: true,
+    planMode: true,
+    canSwitch: false
+  });
+  assert.doesNotMatch(blocked, /switchToAsk|liveWrites|liveInstalls/);
+});

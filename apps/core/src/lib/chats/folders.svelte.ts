@@ -179,14 +179,7 @@ export async function renameFolder(id: string, name: string) {
 
 /** Deletes a folder. Its chats go back to the list, or with `withChats` are deleted too. */
 export async function deleteFolder(id: string, withChats: boolean) {
-  if (
-    withChats &&
-    !(await reviewTrees(
-      chats.list.filter((c) => c.folder_id === id && !c.archived_at).map((c) => c.id),
-      'Delete'
-    ))
-  )
-    return;
+  if (withChats && !(await reviewTrees([], 'Delete', id))) return;
   const name = folders.list.find((f) => f.id === id)?.name ?? 'the folder';
   const r = (await call(
     `/api/chats/folders/${id}${withChats ? '?chats=delete' : ''}`,

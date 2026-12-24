@@ -158,6 +158,7 @@ export const BUILDERS = {
   'live:report_blocker': viaLive('live:report_blocker'),
   'live:propose_stage_complete': viaLive('live:propose_stage_complete'),
   'live:reply_to_worker': viaLive('live:reply_to_worker'),
+  'live:manage_handoffs': viaLive('live:manage_handoffs'),
   'live:escalate_to_user': viaLive('live:escalate_to_user'),
   'live:start_chats': viaLive('live:start_chats'),
   'live:open_application': viaLive('live:open_application'),

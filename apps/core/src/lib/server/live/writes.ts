@@ -3,7 +3,7 @@ import { checkoutSettings } from '../folder-defaults.ts';
 import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
-import { awaitReview } from './changes.ts';
+import { awaitReview, applySet, codeFor } from './changes.ts';
 import { pauseForDecision } from '../decision-time.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
 // page), move and delete any file, and in a work session run the
@@ -68,7 +68,7 @@ import { cloudOnly, os } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
-import { activeWorkerGrant, workerCommandSignal } from './worker-grants.ts';
+import { activeWorkerGrant, workerCommandSignal, onWorkerGrant } from './worker-grants.ts';
 import { deferGrant, offer, sessionOf, sessionDeadline, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
 import { withPausedIdle, TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
@@ -462,7 +462,42 @@ async function change(
       ? {
           review: async (): Promise<LiveRead | undefined> => {
             const resumeBudget = pauseForDecision(turn.chat ?? null);
-            const state = await awaitReview(set, item, turn.signal).finally(resumeBudget);
+            const snapshot = JSON.stringify(item);
+            const off =
+              ordinary && !review && !made && !proposal && w.session?.worktree
+                ? onWorkerGrant(w.session, () => {
+                    void memory()
+                      .then((mem) => mem.getSetting<AccessChoice>('access'))
+                      .then((access) => {
+                        const session = recheckSession(w.chat, w.session);
+                        if (
+                          turn.closed ||
+                          turn.signal.aborted ||
+                          !access?.liveReads ||
+                          !access.liveWrites ||
+                          access.privateMode ||
+                          access.aiReadsText === false ||
+                          !session ||
+                          session.id !== set.sessionId ||
+                          session.folder !== item.root ||
+                          !activeWorkerGrant(session)?.permissions.autoSave ||
+                          !item.allowSessionSaving ||
+                          item.state !== 'waiting' ||
+                          !set.items.includes(item) ||
+                          JSON.stringify(item) !== snapshot
+                        )
+                          return;
+                        applySet(set, codeFor(set), access, [item.id]);
+                      })
+                      .catch(() => {
+                        /* Keep the existing review open on failure. */
+                      });
+                  })
+                : undefined;
+            const state = await awaitReview(set, item, turn.signal).finally(() => {
+              off?.();
+              resumeBudget();
+            });
             if (turn.signal.aborted || state === 'waiting') return;
             w.onChange?.(set);
             if (state !== 'applied')
@@ -1223,7 +1258,9 @@ async function ensureCommands(turn: LiveTurn, w: WriteTurn, command?: string) {
     deferGrant(w, 'commandsFine');
     return false;
   }
-  return (await withPausedIdle(turn, w.requestCommands)) && commandsAllowed(w);
+  return (
+    (await withPausedIdle(turn, () => w.requestCommands!(command))) && commandsAllowed(w, command)
+  );
 }
 function commandsAllowed(w: WriteTurn, command?: string) {
   const latest = recheckSession(w.chat, w.session);

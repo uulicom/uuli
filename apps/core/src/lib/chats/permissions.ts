@@ -2,6 +2,7 @@
 import { readSwitch, writeSwitch, installSwitch, voiceStudySwitch } from '../capabilities.ts';
 
 export const permissionLabels = {
+  switchToAsk: 'Switch this chat to Ask mode',
   liveReads: readSwitch,
   liveWrites: writeSwitch,
   liveInstalls: installSwitch,
@@ -28,6 +29,7 @@ export type PermissionState = Partial<Record<Permission, boolean>>;
 export const permissionIds = Object.keys(permissionLabels) as Permission[];
 
 export const needs: Partial<Record<Permission, Permission[]>> = {
+  switchToAsk: ['liveWrites'],
   liveWrites: ['liveReads'],
   liveInstalls: ['liveWrites'],
   liveCalendar: ['liveReads', 'calendar'],
@@ -57,6 +59,7 @@ export function permissionsIn(answer: string, declared: unknown): Permission[] {
   if (!text.includes('settings')) return [];
   return permissionIds
     .filter((id) => {
+      if (id === 'switchToAsk') return false;
       // Older replies used "automatic notes" for this switch.
       if (
         id === 'learnChats' &&
@@ -88,6 +91,7 @@ export function missingPermissions(requested: Permission[], state: PermissionSta
 
 /** The action on the button and the sentence left in the conversation. */
 export const permissionChoices: Record<Permission, [string, string]> = {
+  switchToAsk: ['Switch to Ask mode & continue', 'You switched this chat to Ask mode.'],
   liveReads: ['Allow file access', 'You let Uuli open files when you ask.'],
   liveWrites: ['Allow file changes', 'You let Uuli change files when you ask.'],
   liveInstalls: ['Enable install requests', 'You enabled software install requests.'],
@@ -115,14 +119,41 @@ export const permissionChoices: Record<Permission, [string, string]> = {
   aiReadsText: ['Allow full text access', 'You let your AI read the full text.']
 };
 
+const bundled = new Set<Permission>(['switchToAsk', 'liveWrites', 'liveCalendar']);
+
+function available(id: Permission, state: PermissionState): boolean {
+  return typeof state[id] === 'boolean' && (needs[id] ?? []).every((key) => available(key, state));
+}
+
+/** A combined card must show the same settings the server will actually enable. */
+export function permissionGrants(id: Permission, state: PermissionState): Permission[] {
+  if (!available(id, state)) return [];
+  if (bundled.has(id)) return missingPermissions([id], state);
+  return state[id] ? [] : [id];
+}
+
 export function offeredPermissions(
   requested: Permission[],
   state: PermissionState,
   answered: readonly string[]
 ) {
-  return missingPermissions(requested, state).filter(
-    (id) => !answered.includes(id) && (needs[id] ?? []).every((parent) => state[parent] === true)
-  );
+  const cards = new Set<Permission>();
+  const included = new Set<Permission>();
+  for (const id of requested) {
+    if (bundled.has(id)) {
+      const grants = permissionGrants(id, state);
+      // A duplicate prerequisite must not reappear after declining the combined card.
+      for (const key of grants) if (key !== id) included.add(key);
+      if (grants.length && !answered.includes(id) && !grants.some((key) => answered.includes(key)))
+        cards.add(id);
+    } else {
+      for (const key of missingPermissions([id], state)) {
+        if (!answered.includes(key) && (needs[key] ?? []).every((parent) => state[parent] === true))
+          cards.add(key);
+      }
+    }
+  }
+  return [...cards].filter((key) => !included.has(key));
 }
 
 export function canContinuePermission(id: Permission) {

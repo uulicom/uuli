@@ -1,6 +1,8 @@
 import type { HandoffReceipt } from '@uuli/contract';
 import type { Task, Run } from './engine.ts';
 export interface Worker {
+  steer?: import('../ai/steering.ts').Steer;
+  releaseGrant?: () => void;
   assignment?: string;
   reference?: string;
   turnSession?: string;
