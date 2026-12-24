@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  * {
+    margin: 0;
+    border: 0;
+  }
+  html,
+  body {
+    overflow: hidden;
+  }
+  iframe {
+    display: block;
+    transform-origin: 0 0;
+    background: white;
+  }
+  html.phone {
+    color-scheme: light dark;
+    background: color-mix(in srgb, CanvasText 5%, Canvas);
+  }
+  .phone iframe {
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 20%, transparent);
+  }
+</style>
+<iframe
+  title="Interactive file"
+  sandbox="allow-scripts"
+  referrerpolicy="no-referrer"
+  srcdoc="SOURCE"
+></iframe>
+<script>
+  const frame = document.querySelector('iframe');
+  let target = 0,
+    height = 0;
+  function fit(width, h) {
+    if (typeof width === 'number') {
+      target = width;
+      height = h > 0 ? h : 0;
+    }
+    if (!innerWidth || !innerHeight) return;
+    document.documentElement.classList.toggle('phone', !!height);
+    const w = target || innerWidth;
+    const pad = height ? Math.min(32, innerWidth / 4, innerHeight / 4) : 0;
+    const scale = Math.min(1, (innerWidth - pad) / w, height ? (innerHeight - pad) / height : 1);
+    frame.style.marginInlineStart = Math.max(0, (innerWidth - w * scale) / 2) + 'px';
+    frame.style.marginBlockStart = (height ? (innerHeight - height * scale) / 2 : 0) + 'px';
+    frame.style.width = w + 'px';
+    frame.style.height = (height || innerHeight / scale) + 'px';
+    frame.style.transform = 'scale(' + scale + ')';
+  }
+  addEventListener('resize', fit);
+  fit();
+</script>

@@ -6,7 +6,7 @@ import { mediaView, pictureOf, type Item, type ChangeSet } from './changes.ts';
 import { image, hashOf, KEEP_DAYS } from './journal.ts';
 import { videoType } from './video.ts';
 import { ANY_MAX_BYTES } from './write-scope.ts';
-import { os, linuxPdfPreview } from '@uuli/platform';
+import { os, linuxPdfPreview, windowsPdfPreview } from '@uuli/platform';
 import { convertImage } from './kit.ts';
 
 // Rasterize one page locally. No PDF actions, embedded scripts or remote assets in the webview.
@@ -25,8 +25,8 @@ async function pageImage(bytes: Buffer, page: number) {
   try {
     const path = join(dir, 'page.pdf');
     await writeFile(path, await sheet.save(), { mode: 0o600 });
-    if (os === 'linux') {
-      const bytes = await linuxPdfPreview(path);
+    if (os === 'linux' || os === 'win32') {
+      const bytes = await (os === 'linux' ? linuxPdfPreview(path) : windowsPdfPreview(path));
       return bytes ? { bytes, type: 'image/png', pages } : null;
     }
     const rendered = await convertImage(path, 'png', { max: 1600 });
@@ -47,7 +47,7 @@ async function render(set: ChangeSet, item: Item, kind: string, page: number) {
     bytes.length > (kind === 'video' ? ANY_MAX_BYTES : 24 * 1024 * 1024) ||
     (hash && hashOf(bytes) !== hash)
   )
-    return null;
+    return 'snapshot' as const;
   if (svg) return bytes.length <= 1_000_000 ? { type: 'text/plain;charset=utf-8', bytes } : null;
   if (kind === 'video') {
     const type = videoType(item.path, bytes);
@@ -77,7 +77,17 @@ export async function mediaOf(set: ChangeSet, id: string, revision: string | nul
   )
     return null;
   const result = await render(set, item, media.type, page).catch(() => null);
-  const ok = result && mediaView(item)?.revision === revision;
-  record('file.preview', { kind: media.type, outcome: ok ? 'ready' : 'unavailable' });
+  const ok = result && result !== 'snapshot' && mediaView(item)?.revision === revision;
+  if (ok) record('file.preview', { kind: media.type, outcome: 'ready' });
+  else
+    record(
+      'file.preview',
+      {
+        kind: media.type,
+        outcome: 'unavailable',
+        reason: result === 'snapshot' ? 'snapshot' : result ? 'revision' : 'render'
+      },
+      'error'
+    );
   return ok ? result : null;
 }

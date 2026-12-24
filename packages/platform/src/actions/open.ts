@@ -9,6 +9,7 @@ import { isSandboxed } from '../sandbox.ts';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { run, type RunOptions } from '../exec.ts';
 import { os } from '../os.ts';
+import { fileAction, shellPath } from './open-windows.ts';
 import { runAction } from './run.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
@@ -26,6 +27,7 @@ export async function openItem(
   if (os === 'win32') {
     const args = openArgs(target);
     if (!args) return false;
+    if (shellPath(target)) return fileAction(target, 'open');
     return explorer([args], { timeoutMs, windowsVerbatimArguments: true });
   }
   if (target.startsWith('-') || target.includes('\0')) return false;
@@ -79,25 +81,12 @@ async function explorer(args: string[], opts: RunOptions): Promise<boolean> {
   return (await runAction(file, args, opts)).code !== null;
 }
 
-/**
- * Explorer's command line that opens `path`'s folder with it selected, or null for anything but
- * a full local or network path. Explorer splits its command line at commas, so the path is
- * always quoted; a Windows path can never hold a quote, so the quotes cannot be broken out of.
- */
-export function selectArgs(path: string): string | null {
-  const full = win32.normalize(path).replace(TRAILING_BACKSLASHES, '');
-  if (!/^(?:[a-zA-Z]:\\|\\\\[^\\])/.test(full) || /["\0]/.test(full)) return null;
-  return `/select,"${full}"`;
-}
-
 /** Opens the file's folder with the file selected. */
 export async function showInFolder(path: string): Promise<boolean | Unavailable> {
   const off = unavailable('show-in-folder');
   if (off) return off;
   if (os === 'win32') {
-    const args = selectArgs(path);
-    if (!args) return false;
-    return explorer([args], { timeoutMs: 5_000, windowsVerbatimArguments: true });
+    return fileAction(path, 'select');
   }
   if (os === 'linux') {
     if (!isAbsolute(path) || path.includes('\0')) return false;
@@ -197,15 +186,36 @@ export async function launchOnMac(app: InstalledApp, path?: string): Promise<boo
   }
 }
 
-// Ask Launch Services for the HTTPS handler. No user path goes into the script.
+// Ask the system for its HTTPS handler, not the editor assigned to .html.
+// Resolve the file on the server and never put a path into script source.
 export async function openBrowserFile(path: string, unchanged: () => boolean) {
   if (
-    os !== 'darwin' ||
-    !path.startsWith('/') ||
+    !isAbsolute(path) ||
+    path.includes('\0') ||
     !/[.](html?|pdf|png|gif|jpe?g|webp|wav|mp4|webm|mov|m4v|txt)$/i.test(path) ||
-    unavailable('open-app')
+    unavailable('open-item')
   )
     return false;
+  if (os === 'win32') return fileAction(path, 'browser', unchanged);
+  if (os === 'linux') {
+    if (!unchanged()) return false;
+    const script = `
+from gi.repository import Gio
+import sys
+app = Gio.AppInfo.get_default_for_uri_scheme("https")
+if not app or not app.launch_uris([sys.argv[1]], None):
+    sys.exit(1)
+`;
+    return (
+      await runAction(
+        '/usr/bin/python3',
+        ['-I', '-c', script, pathToFileURL(path, { windows: false }).href],
+        {
+          timeoutMs: 5000
+        }
+      )
+    ).ok;
+  }
   const lookup = await runAction(
     '/usr/bin/osascript',
     [
