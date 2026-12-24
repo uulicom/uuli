@@ -365,7 +365,7 @@ test('a broad study can keep a full story with three supported Mirror insights',
     assert.equal(written.reveal.generatedBy, 'codex');
     assert.equal(fake.runs[0].args[0], 'app-server');
     assert.equal(fake.runs[0].chatInput?.effort, 'low');
-    assert.equal(fake.runs[0].ms, 90_000);
+    assert.equal(fake.runs[0].ms, 300_000);
     assert.ok(fake.runs[0].args.includes('web_search="disabled"'));
     assert.equal(written.reveal.chapters?.length, 5);
     assert.equal(written.reveal.observations.length, 18);
@@ -384,6 +384,21 @@ test('a broad study can keep a full story with three supported Mirror insights',
       written.reveal.observations.slice(-3).map((o) => o.claim.split(',')[0]),
       ['In one', 'In two', 'In three']
     );
+    const complete = {
+      ...chapters[0],
+      opener_rests_on: [],
+      truths: [sceneAt(0), truth('unsupported', [90001])]
+    };
+    const delta = '{"chapters":[' + JSON.stringify(complete) + ',{"title":"cut';
+    const interrupted = fakeCli(() => ({
+      timedOut: true,
+      stream: [{ type: 'item.updated', item: { type: 'agent_message' }, delta }]
+    }));
+    useCliRunner(interrupted.runner);
+    const recovered = await writeReveal(agent, study.evidence.portrait, { study, now });
+    assert.equal(recovered?.reveal.chapters?.length, 1);
+    assert.equal(recovered?.reveal.observations.length, 1);
+    assert.equal(recovered?.reveal.observations[0].claim, sceneAt(0).spoken);
   } finally {
     useCliRunner(null);
   }

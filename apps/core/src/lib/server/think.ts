@@ -1,6 +1,7 @@
 // Layer 4: one call to the user's own AI turns a compact summary of the scan into the reveal. The
 // summary holds only visible items, numbers over raw lists, and no file contents. Without an AI,
 // Uuli writes a plainer reveal from the same summary.
+import { completedItems, validation, rejectionCounts } from './reveal/recovery.ts';
 import { revealDelta, revealEffort, STORY_MS } from './reveal/request.ts';
 import { revealHelp } from '#lib/capabilities.ts';
 import {
@@ -672,6 +673,75 @@ export async function revealPrompt(
   return (await revealRequest(summary, now, [], passages)).prompt.text;
 }
 
+// Keep complete lines and their headings. Give later sources room even when a
+// single section is huge. Never slice fenced passages or reuse an old gate.
+export function compactSummary(text: string, limit = 12000) {
+  if (text.length <= limit) return text;
+  const sections = text.split(/\n(?=## )/).map((section) => section.split('\n'));
+  const sizes = sections.map(() => 0);
+  let left = limit;
+  for (let row = 0; left > 0; row++) {
+    let added = false;
+    sections.forEach((lines, i) => {
+      if (sizes[i] !== row || row >= lines.length) return;
+      const cost = lines[row].length + 1;
+      if (cost > left || cost > 2000) return;
+      left -= cost;
+      sizes[i]++;
+      added = true;
+    });
+    if (!added) break;
+  }
+  return sections.flatMap((lines, i) => lines.slice(0, sizes[i])).join('\n');
+}
+
+// A chapter title alone is not a Reveal. Require all linked observations,
+// concrete evidence and matching chapter IDs. Discard any unfinished script.
+export function recoverSummary(text: string): AgentReveal | null {
+  const chapters = completedItems<NonNullable<AgentReveal['chapters']>[number]>(
+    text,
+    'chapters',
+    SCHEMA.properties.chapters.items
+  );
+  const observations = completedItems<Observation>(
+    text,
+    'observations',
+    SCHEMA.properties.observations.items
+  );
+  const byId = new Map(observations.map((o) => [o.id, o]));
+  if (
+    byId.size !== observations.length ||
+    new Set(chapters.map((c) => c.id)).size !== chapters.length
+  )
+    return null;
+  const ready = chapters.filter(
+    (c) =>
+      c.observationIds.length &&
+      c.observationIds.every((id) => {
+        const o = byId.get(id);
+        return o?.chapterId === c.id && o.claim.trim() && o.evidence.some((e) => e.detail.trim());
+      })
+  );
+  if (!ready.length) return null;
+  const kept = ready.flatMap((c) => c.observationIds.map((id) => byId.get(id)!));
+  return {
+    headline: '',
+    chapters: ready.map((c) => ({ ...c, subtitle: '', restsOn: [] })),
+    observations: kept,
+    questions: [],
+    script: ready.flatMap((c, i): AgentReveal['script'] => [
+      { kind: 'chapter', id: 'chapter-' + i, text: c.title, chapterId: c.id },
+      ...c.observationIds.map((id, j) => ({
+        kind: 'observation' as const,
+        id: 'observation-' + i + '-' + j,
+        text: byId.get(id)!.claim,
+        chapterId: c.id,
+        observationId: id
+      }))
+    ])
+  };
+}
+
 /**
  * The reveal, written by the user's own AI from the run's summary. Returns null when the AI is
  * missing or fails, and the caller writes Uuli's own plainer reveal instead.
@@ -681,6 +751,7 @@ export async function agentReveal(
   summary: string,
   opts: {
     ms?: number;
+    compact?: boolean;
     onProgress?: (p: WritingProgress) => void;
     onFailure?: (reason: string) => void;
     /**
@@ -702,7 +773,12 @@ export async function agentReveal(
 ): Promise<{ reveal: AgentReveal; tokens?: number } | null> {
   // Outside the call: a failure reading what they told Uuli fails the run, as it did when the run
   // read it, and never sends the reveal without it.
-  const prompt = await revealRequest(summary, opts.now ?? new Date(), opts.withheld, opts.passages);
+  const prompt = await revealRequest(
+    opts.compact ? compactSummary(summary) : summary,
+    opts.now ?? new Date(),
+    opts.withheld,
+    opts.compact ? [] : opts.passages
+  );
   // The AI sees people as "contact N"; the user's own screen shows who each one is.
   const names = await revealContactNames();
   // Claude streams its answer, so the run screen can show how far the AI has got while it writes.
@@ -728,6 +804,7 @@ export async function agentReveal(
     agent,
     schema: SCHEMA,
     ms: opts.ms ?? STORY_MS,
+    recoverReveal: () => (early ? null : recoverSummary(partial)),
     effort: revealEffort(agent),
     onLine: (event) => {
       const delta = revealDelta(event);
@@ -744,15 +821,20 @@ export async function agentReveal(
       }
     }
   });
-  if (!r.ok) {
-    opts.onFailure?.(r.why);
-    return null;
-  }
-  const checked = reviewSummary(r.value);
-  if (r.value.observations?.length && !checked.observations.length) return null;
+  const value = r.ok ? r.value : r.partial;
+  if (!r.ok) opts.onFailure?.(r.why);
+  if (!value) return null;
+  const checked = reviewSummary(value);
+  const proposed = value.observations?.length ?? 0;
+  const kept = checked.observations.length;
+  validation('summary', proposed, kept, !r.ok, {
+    ...rejectionCounts(),
+    relationship: proposed - kept
+  });
+  if (proposed && !kept) return null;
   return {
     reveal: renderRevealNames(checked, names, 'summary', opts.diagnostics),
-    tokens: r.tokens ?? undefined
+    tokens: r.ok ? (r.tokens ?? undefined) : undefined
   };
 }
 

@@ -695,7 +695,7 @@ test('a timed out storyteller goes local without sending the larger summary', as
     assert.equal(shown.generatedBy, 'local');
     const requests = fake.runs.filter((r) => r.args.includes('--json-schema'));
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].ms, 90_000);
+    assert.equal(requests[0].ms, 300_000);
     assert.ok(requests[0].args.includes('low'));
   } finally {
     useCliRunner(null);
