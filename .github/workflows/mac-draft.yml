@@ -538,8 +538,8 @@ jobs:
           rpm -qpl "$rpm" | grep -Fx /usr/bin/uuli
           if [[ "$UULI_KEEP_SYMBOLS" == true ]]; then
             exe=apps/desktop/src-tauri/target/release/uuli
-            dpkg-deb --fsys-tarfile "$deb" | tar -xOf - --wildcards '*usr/bin/uuli' | cmp "$exe" -
-            rpm2cpio "$rpm" | cpio -i --to-stdout '*usr/bin/uuli' | cmp "$exe" -
+            dpkg-deb --fsys-tarfile "$deb" | tar -xOf - --wildcards '*usr/bin/uuli' | node apps/desktop/scripts/native-symbols.ts "$exe" DEB
+            rpm2cpio "$rpm" | cpio -i --to-stdout '*usr/bin/uuli' | node apps/desktop/scripts/native-symbols.ts "$exe" RPM
           fi
           mkdir installers
           cp "$deb" "$rpm" installers/

@@ -1,5 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { linuxIdentity, pdbIdentity, verifyCodeView } from '../scripts/native-symbols.ts';
+import {
+  linuxIdentity,
+  pdbIdentity,
+  verifyCodeView,
+  verifyPackage
+} from '../scripts/native-symbols.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -104,3 +109,13 @@ test(
     assert.throws(() => linuxIdentity(process.execPath, debug));
   }
 );
+
+test('Linux package verification permits only the matching Tauri stamp', () => {
+  const exe = (tag: string, end = 'code') => Buffer.from('elf__TAURI_BUNDLE_TYPE_VAR_' + tag + end);
+  for (const format of ['DEB', 'RPM'] as const) {
+    verifyPackage(exe('UNK'), exe(format), format);
+    verifyPackage(exe(format), exe(format), format);
+    assert.throws(() => verifyPackage(exe('UNK'), exe(format, 'changed'), format));
+    assert.throws(() => verifyPackage(exe('UNK'), exe('BAD'), format));
+  }
+});
