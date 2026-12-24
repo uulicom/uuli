@@ -9,6 +9,7 @@ export {
   type FeatureId
 } from './capabilities.ts';
 export { os, machine, osOf, machineOf, osName, type Os, type Machine } from './os.ts';
+export { windowsPdfPreview } from './actions/media-windows.ts';
 export { linuxImage, linuxPdfPreview, linuxDocumentFont } from './actions/media-linux.ts';
 export { linuxTrashDir } from './actions/files-linux.ts';
 export {

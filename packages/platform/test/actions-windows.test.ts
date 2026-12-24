@@ -26,9 +26,11 @@ import {
   restoreFromTrash,
   speakToFile,
   systemVoices,
-  trashFiles
+  trashFiles,
+  windowsPdfPreview
 } from '../src/index.ts';
-import { openArgs, selectArgs } from '../src/actions/open.ts';
+import { shellPath } from '../src/actions/open-windows.ts';
+import { openArgs } from '../src/actions/open.ts';
 import { binRecord } from '../src/actions/files-windows.ts';
 // The Credential Manager itself: through `index.ts` a test, being sandboxed, gets the store kept in memory.
 import { deleteSecret, readSecret, saveSecret } from '../src/actions/secrets-windows.ts';
@@ -62,22 +64,19 @@ test(
 );
 
 // Explorer is never started here: it would open a window. Only its command line is checked.
-test('showing a file in its folder quotes the whole path after /select, for Explorer', () => {
+test('the native shell gets the whole path even with commas and spaces', () => {
   const cases = [
-    [
-      String.raw`C:\Users\ana\My Files\a,b.txt`,
-      String.raw`/select,"C:\Users\ana\My Files\a,b.txt"`
-    ],
-    ['C:/Users/ana/notes.md', String.raw`/select,"C:\Users\ana\notes.md"`],
-    [String.raw`\\server\share\a.txt`, String.raw`/select,"\\server\share\a.txt"`],
-    [String.raw`C:\Users\ana\Folder\\`, String.raw`/select,"C:\Users\ana\Folder"`]
+    [String.raw`C:\Users\ana\My Files\a,b.txt`, String.raw`C:\Users\ana\My Files\a,b.txt`],
+    ['C:/Users/ana/notes.md', String.raw`C:\Users\ana\notes.md`],
+    [String.raw`\\server\share\a.txt`, String.raw`\\server\share\a.txt`],
+    [String.raw`C:\Users\ana\Folder\\`, 'C:\\Users\\ana\\Folder\\']
   ];
-  for (const [path, args] of cases) assert.equal(selectArgs(path), args, path);
+  for (const [path, args] of cases) assert.equal(shellPath(path), args, path);
 });
 
 test('showing a file in its folder refuses anything but a full path', () => {
   const bad = ['notes.md', String.raw`..\notes.md`, String.raw`/select,C:\x`, String.raw`\x`];
-  for (const path of [...bad, 'C:notes.md', '']) assert.equal(selectArgs(path), null, path);
+  for (const path of [...bad, 'C:notes.md', '']) assert.equal(shellPath(path), null, path);
 });
 
 test('opening a file or link quotes it whole for Explorer, even with a comma and no space', () => {
@@ -276,3 +275,34 @@ test('only a $R file in a Recycle Bin has a bin record beside it', () => {
   ])
     assert.equal(binRecord(other), null, other);
 });
+
+test(
+  'a single PDF page is rasterized locally into a bounded PNG on Windows',
+  { skip },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'uuli pdf-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, 'Résumé, #1.pdf');
+    // A blank page with no external references. Build the offsets instead of
+    // relying on a particular document toolkit in the platform package.
+    let pdf = '%PDF-1.4\n';
+    const offsets = ['0000000000 65535 f '];
+    for (const body of [
+      '/Type /Catalog /Pages 2 0 R',
+      '/Type /Pages /Kids [3 0 R] /Count 1',
+      '/Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << >>'
+    ]) {
+      const id = offsets.length;
+      offsets.push(String(pdf.length).padStart(10, '0') + ' 00000 n ');
+      pdf += id + ' 0 obj\n<< ' + body + ' >>\nendobj\n';
+    }
+    const start = pdf.length;
+    pdf += 'xref\n0 4\n' + offsets.join('\n') + '\ntrailer\n<< /Size 4 /Root 1 0 R >>\n';
+    writeFileSync(path, pdf + 'startxref\n' + start + '\n%%EOF\n');
+    const png = await windowsPdfPreview(path);
+    assert.ok(png);
+    assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), 1200);
+    assert.equal(png.readUInt32BE(20), 1600);
+  }
+);
