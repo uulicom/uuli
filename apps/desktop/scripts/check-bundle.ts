@@ -114,6 +114,26 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   const problems: string[] = [];
   if (!existsSync(server)) return [`no server folder at ${server}`];
   const root = realpathSync(server);
+  const allowed = await checkSetupClips(root, problems);
+  for (const dir of [
+    'Xenova/bge-small-en-v1.5',
+    'Xenova/multilingual-e5-small',
+    'onnx-community',
+    'uuli',
+    'pocket-tts/model'
+  ])
+    if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
+
+  problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
+  const stamp = join(root, MODELS, 'RELEASE.json');
+  return [...problems, ...checkRelease(root, m, stamp)];
+}
+
+async function checkSetupClips(root: string, problems: string[]) {
+  if (!existsSync(join(root, 'setup-clips/clips.json'))) {
+    problems.push('Missing setup clip manifest');
+    return new Set<string>();
+  }
   const clips: Record<string, string> = JSON.parse(
     readFileSync(join(root, 'setup-clips/clips.json'), 'utf8')
   );
@@ -131,18 +151,7 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
     )
       problems.push('Missing or altered setup clip ' + id);
   }
-  for (const dir of [
-    'Xenova/bge-small-en-v1.5',
-    'Xenova/multilingual-e5-small',
-    'onnx-community',
-    'uuli',
-    'pocket-tts/model'
-  ])
-    if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
-
-  problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
-  const stamp = join(root, MODELS, 'RELEASE.json');
-  return [...problems, ...checkRelease(root, m, stamp)];
+  return allowed;
 }
 
 export async function checkPayload(
@@ -244,10 +253,20 @@ export async function checkPayload(
   return problems;
 }
 
-export async function checkWindowsServer(server: string, arch = process.arch): Promise<string[]> {
+export async function checkWindowsServer(
+  server: string,
+  arch = process.arch,
+  beforeClips = false
+): Promise<string[]> {
   if (!existsSync(server)) return ['Missing Windows server folder'];
   const root = realpathSync(server);
-  const problems = await checkPayload(root, readManifest(), WINDOWS_VOICE_TARGET, new Set(), true);
+  const problems: string[] = [];
+  // The native job stages Windows binaries before Mac's verified clips arrive.
+  // Require the full clip set before signing and on the installed copy.
+  if (beforeClips && existsSync(join(root, 'setup-clips')))
+    problems.push('Unexpected setup clips in native stage');
+  const allowed = beforeClips ? new Set<string>() : await checkSetupClips(root, problems);
+  problems.push(...(await checkPayload(root, readManifest(), WINDOWS_VOICE_TARGET, allowed, true)));
   for (const piece of [
     'apps/core/build/index.js',
     'apps/core/mcp-bridge.mjs',
@@ -320,7 +339,7 @@ async function main(): Promise<void> {
   }
   if (app && args.includes('--windows')) throw Error('Use --server with --windows.');
   const problems = args.includes('--windows')
-    ? await checkWindowsServer(server)
+    ? await checkWindowsServer(server, process.arch, args.includes('--before-clips'))
     : await checkServer(server, readManifest());
   if (app) problems.push(...checkApp(app, flag('--version')));
   if (problems.length) {

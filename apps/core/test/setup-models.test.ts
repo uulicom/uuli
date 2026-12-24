@@ -5,7 +5,7 @@ import { useThrowawayHome } from './home.ts';
 useThrowawayHome('setup-models', { scan: true });
 
 test(
-  'Mac setup prioritizes search and queues voice controls without waiting for them',
+  'Setup waits for search, recovers offline and only queues voice controls on Mac',
   { timeout: 10000 },
   async (t) => {
     const search = Promise.withResolvers<void>();
@@ -13,6 +13,7 @@ test(
     const calls: string[] = [];
     let installed = true;
     let offline = false;
+    let english = true;
     const store = {
       ensure: async (key: string) => {
         calls.push(key);
@@ -30,7 +31,7 @@ test(
         ...(await import('@uuli/models')),
         usesPacks: () => true,
         activeStore: () => store,
-        embedderName: () => 'bge-small-en'
+        embedderName: () => (english ? 'bge-small-en' : 'multilingual-e5-small')
       }
     });
     const { POST } = await import('../src/routes/api/models/+server.ts');
@@ -48,9 +49,12 @@ test(
     offline = true;
     assert.equal((await POST()).status, 503);
     assert.deepEqual(calls.splice(0), ['english']);
-    offline = false;
     installed = false;
+    english = false;
+    assert.equal((await POST()).status, 503);
+    assert.deepEqual(calls.splice(0), ['search']);
+    offline = false;
     assert.equal((await POST()).status, 200);
-    assert.deepEqual(calls, ['english']);
+    assert.deepEqual(calls, ['search']);
   }
 );
