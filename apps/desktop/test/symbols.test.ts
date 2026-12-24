@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { linuxIdentity, pdbIdentity, verifyCodeView } from '../scripts/native-symbols.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,3 +55,52 @@ test('offline lookup uses the exact shipped JS, distinct route entries and one-b
   writeFileSync(join(stage, paths[0]), 'different');
   assert.throws(() => collectMaps(core, stage, out), /Staged code differs/);
 });
+
+test('Windows rejects a mismatched PDB GUID, age or corrupt directory', () => {
+  const pdb = Buffer.alloc(6 * 4096);
+  pdb.write('Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0');
+  pdb.writeUInt32LE(4096, 32);
+  pdb.writeUInt32LE(20, 44);
+  pdb.writeUInt32LE(1, 52);
+  pdb.writeUInt32LE(2, 4096);
+  [2, 32, 28, 3, 5].forEach((value, i) => pdb.writeUInt32LE(value, 8192 + 4 * i));
+  const guid = '00112233445566778899aabbccddeeff';
+  pdb.writeUInt32LE(1, 5 * 4096 + 8);
+  pdb.write(guid, 5 * 4096 + 12, 'hex');
+  const expected = guid + '01000000';
+  const exe = Buffer.concat([
+    Buffer.from('RSDS'),
+    Buffer.from(expected, 'hex'),
+    Buffer.from('uuli.pdb')
+  ]);
+  assert.equal(pdbIdentity(pdb), expected);
+  verifyCodeView(exe, expected);
+  assert.throws(() => verifyCodeView(exe.subarray(4), expected));
+  for (const position of [8, 12]) {
+    pdb[5 * 4096 + position] ^= 1;
+    assert.throws(() => verifyCodeView(exe, pdbIdentity(pdb)));
+    pdb[5 * 4096 + position] ^= 1;
+  }
+  pdb.writeUInt32LE(50, 8192 + 16);
+  assert.throws(() => pdbIdentity(pdb));
+});
+
+test(
+  'Linux retains matching private line tables and strips the installer executable',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'uuli-elf-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const exe = join(dir, 'uuli'),
+      debug = exe + '.debug';
+    execFileSync('cc', ['-g', '-Wl,--build-id', '-x', 'c', '-', '-o', exe], {
+      input: 'int main(void){return 0;}'
+    });
+    execFileSync('objcopy', ['--only-keep-debug', exe, debug]);
+    assert.throws(() => linuxIdentity(exe, debug));
+    execFileSync('strip', ['--strip-all', exe]);
+    assert.ok(linuxIdentity(exe, debug));
+    assert.throws(() => linuxIdentity(exe, exe));
+    assert.throws(() => linuxIdentity(process.execPath, debug));
+  }
+);

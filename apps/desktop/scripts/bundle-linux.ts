@@ -105,6 +105,10 @@ if (import.meta.main) {
     'release/uuli'
   );
   if (!lstatSync(binary).isFile()) throw Error('Linux desktop executable missing');
+  if (process.env.UULI_KEEP_SYMBOLS === 'true') {
+    execFileSync('objcopy', ['--only-keep-debug', binary, binary + '.debug'], options);
+    execFileSync('strip', ['--strip-all', binary], options);
+  }
   chmodSync(binary, 0o755);
   execFileSync('tauri', ['bundle', '--bundles', formats, ...config], options);
   const version = JSON.parse(readFileSync(join(options.cwd, config[1]), 'utf8')).version;
