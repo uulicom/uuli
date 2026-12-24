@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import ProjectPicker from '#lib/chats/ProjectPicker.svelte';
   import ProjectConfig from '#lib/chats/ProjectConfig.svelte';
   import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
@@ -138,8 +139,11 @@
               modes: stageModes,
               developer,
               worktrees: ordered ? !developer : worktrees,
-              commands: isolated && commands,
-              ...(isolated && commands && !allChecks && { commandPrefixes: prefixes }),
+              commands: platform.can('live-commands') && isolated && commands,
+              ...(platform.can('live-commands') &&
+                isolated &&
+                commands &&
+                !allChecks && { commandPrefixes: prefixes }),
               autoSave: isolated && autoSave
             }
           : undefined
@@ -592,49 +596,55 @@
               onchange={(value) => (autoSave = value)}
             />
           </div>
-          <div class="flex items-center justify-between gap-3">
-            <span>Run sandboxed checks inside isolated worktrees</span>
-            <Toggle
-              label="Run sandboxed checks inside isolated worktrees"
-              disabled={!isolated}
-              checked={isolated && commands}
-              onchange={(value) => {
-                if (value && !prefixes.length) prefixes = [...suggested];
-                commands = value;
-              }}
-            />
-          </div>
-          {#if suggested.length && isolated && commands}
-            <div class="grid gap-2">
-              {#if !allChecks}
-                <div class="flex flex-wrap gap-1.5">
-                  {#each prefixes as prefix (prefix)}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      aria-label={'Remove ' + prefix}
-                      class="max-w-full min-w-0"
-                      onclick={() => {
-                        prefixes = prefixes.filter((s) => s !== prefix);
-                        if (!prefixes.length) commands = false;
-                      }}
-                    >
-                      <code class="truncate" title={prefix}>{prefix}</code>
-                      <span aria-hidden="true">×</span>
-                    </Button>
-                  {/each}
-                </div>
-              {/if}
-              <div class="flex items-center justify-between gap-3 text-content-secondary">
-                <span>Allow all supported sandboxed checks</span>
-                <Toggle label="Allow all supported sandboxed checks" bind:checked={allChecks} />
-              </div>
+          {#if platform.can('live-commands')}
+            <div class="flex items-center justify-between gap-3">
+              <span>Run sandboxed checks inside isolated worktrees</span>
+              <Toggle
+                label="Run sandboxed checks inside isolated worktrees"
+                disabled={!isolated}
+                checked={isolated && commands}
+                onchange={(value) => {
+                  if (value && !prefixes.length) prefixes = [...suggested];
+                  commands = value;
+                }}
+              />
             </div>
+            {#if suggested.length && isolated && commands}
+              <div class="grid gap-2">
+                {#if !allChecks}
+                  <div class="flex flex-wrap gap-1.5">
+                    {#each prefixes as prefix (prefix)}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={'Remove ' + prefix}
+                        class="max-w-full min-w-0"
+                        onclick={() => {
+                          prefixes = prefixes.filter((s) => s !== prefix);
+                          if (!prefixes.length) commands = false;
+                        }}
+                      >
+                        <code class="truncate" title={prefix}>{prefix}</code>
+                        <span aria-hidden="true">×</span>
+                      </Button>
+                    {/each}
+                  </div>
+                {/if}
+                <div class="flex items-center justify-between gap-3 text-content-secondary">
+                  <span>Allow all supported sandboxed checks</span>
+                  <Toggle label="Allow all supported sandboxed checks" bind:checked={allChecks} />
+                </div>
+              </div>
+            {/if}
+            <p class="text-content-secondary">
+              Scoped to these isolated worktrees only. Commits, pushes, deletes, secrets, and
+              external tools still ask you.
+            </p>
+          {:else}
+            <p class="text-content-secondary">
+              Edits stay in the isolated worktree. Workers can’t run shell commands or tests here.
+            </p>
           {/if}
-          <p class="text-content-secondary">
-            Scoped to these isolated worktrees only. Commits, pushes, deletes, secrets, and external
-            tools still ask you.
-          </p>
         </section>
       {/if}
       {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}

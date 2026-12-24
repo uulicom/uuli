@@ -13,6 +13,14 @@ Open **Uuli** from Start. The first launch unpacks no extra model downloads. All
 5. Test the Windows default microphone in Settings. For a real AI chat, leave Private mode and choose a supported CLI profile under **AI providers**. Install the provider's Windows CLI separately and restart Uuli if it was just installed. Check the profile, text sharing, file access and folder permissions before use.
 6. Closing the window keeps Uuli in the tray. Opening it again brings back the same instance. **Quit Uuli** in the tray stops the app and its local server.
 
+## Team handoffs
+
+Use a local Git project with file reads and writes enabled. Uuli can also create a new project for a handoff using Git for Windows. Review the project and then select **Launch**. A project selection alone starts no workers.
+
+Each ordered run gets its own branch under `~/Uuli Worktrees`. Later stages can share that checkout. Choose a saved agent or a connected provider with a model, reasoning level and mode for each stage. Try Plan followed by Ask me. Check the changes in the review and use **Manage worktrees** in Settings when finished. Keep the branch if you remove the checkout.
+
+The Windows adapter reads local Git objects without running repository hooks, filters or setup scripts. Use a standard SHA-1 repository with regular files. Sparse or split indexes, unresolved conflicts, submodules and symbolic links are unsupported. Sandboxed shell commands, previews and test runs remain unavailable on Windows.
+
 ## Test a chat
 
 The Windows picker looks for [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://github.com/openai/codex/blob/main/README.md) and [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli). Use the Windows versions in the same user account as Uuli. A CLI installed only inside WSL runs in a separate environment. After installing a client, choose **Quit Uuli** in the tray and reopen it from Start to pick up the new command path.

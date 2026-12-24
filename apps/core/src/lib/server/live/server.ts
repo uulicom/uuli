@@ -2119,7 +2119,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 
 const SESSION_ON = (turn: LiveTurn) =>
   (turn.write?.session
-    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${os === 'linux' ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
+    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${!available('live-commands') ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
     : '') +
   " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
 
@@ -2134,7 +2134,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       .boolean()
       .optional()
       .describe(
-        os === 'linux'
+        !available('live-commands')
           ? 'Set true only on the final edit when waiting for the user to apply it before verifying the file with read_file. No shell commands or tests are available.'
           : 'Set true only on the final edit if you will pause for the user to apply it before running requested tests or checks. Grants no command permission.'
       );

@@ -1,3 +1,4 @@
+import { available } from '@uuli/platform';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import type { ChatSelection } from '../../permits/types.ts';
@@ -43,6 +44,10 @@ export function reviewWorkerPermissions(
   { autoSave, commands, commandPrefixes }: ChatSelection,
   reviewed = false
 ): WorkerPermissions | undefined {
+  if (!available('live-commands')) {
+    commands = false;
+    commandPrefixes = undefined;
+  }
   if (!reviewed && !autoSave && !commands) return;
   return { parent, folders, generation, revision, autoSave, commands, commandPrefixes };
 }

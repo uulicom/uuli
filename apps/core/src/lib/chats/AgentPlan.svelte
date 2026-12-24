@@ -55,7 +55,11 @@
   let saved = $state(false);
   let busy = $state(false);
   let issue = $state('');
-  const project = $derived(platform.os === 'win32' ? undefined : library.project);
+  const project = $derived(
+    (platform.os === 'win32' || platform.os === 'linux') && !platform.worktreeHandoffs
+      ? undefined
+      : library.project
+  );
   const limited = $derived(
     tasks
       .map(
@@ -217,7 +221,7 @@
           ? 'They work in order on one new worktree for ' +
             project +
             '. Later steps can see earlier results. The last step stops for review.'
-          : platform.can('live-commands')
+          : platform.worktreeHandoffs
             ? 'This starts a separate chat with the agent. Choose a folder with a project to run multiple steps.'
             : 'This starts a separate chat with the agent.'}
       </p>

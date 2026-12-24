@@ -113,7 +113,10 @@
     problem = '';
     pending = new AbortController();
     try {
-      await choose(await generateAvatar(profile, description, style, pending.signal, true), '');
+      await choose(
+        await generateAvatar(profile, description, style, pending.signal, { project: true }),
+        ''
+      );
     } catch (e) {
       if (!pending.signal.aborted)
         problem =

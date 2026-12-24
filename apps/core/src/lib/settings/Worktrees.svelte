@@ -93,7 +93,7 @@
         review = undefined;
         toast(
           result.ok
-            ? result.warning || 'Worktree moved to Trash.'
+            ? result.warning || 'Worktree moved to ' + platform.words.trash + '.'
             : result.message || 'Couldn’t move this worktree.'
         );
         void load();
@@ -208,8 +208,8 @@
 </div>
 {#if review}
   <Confirm
-    title="Move this worktree to Trash?"
-    confirm="Move to Trash"
+    title="Move this worktree to {platform.words.trash}?"
+    confirm="Move to {platform.words.trash}"
     {busy}
     oncancel={() => (review = undefined)}
     onconfirm={() => review && act('trash', review)}
@@ -218,8 +218,8 @@
     <p>
       {review.active ? 'This ends its work session. ' : ''}{review.dirty
         ? 'The worktree has uncommitted changes. '
-        : ''}The whole folder, including ignored files, goes to Trash. Git keeps the branch and
-      commits.
+        : ''}The whole folder, including ignored files, goes to {platform.words.trash}. Git keeps
+      the branch and commits.
     </p>
   </Confirm>
 {/if}

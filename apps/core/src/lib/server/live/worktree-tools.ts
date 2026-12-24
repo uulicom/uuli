@@ -1,12 +1,20 @@
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { openApp, openItem, os, linuxWorktreeAvailable, run } from '@uuli/platform';
+import {
+  openApp,
+  openItem,
+  os,
+  linuxWorktreeAvailable,
+  windowsWorktreeAvailable,
+  run
+} from '@uuli/platform';
 import { pathToFileURL } from 'node:url';
 import { macCommandsAvailable } from './mac-command.ts';
-import { readHome, installedLinux } from '../homes.ts';
+import { readHome, worktreeDesktop } from '../homes.ts';
 import { readdir, realpath, lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chatCheckouts, worktreeDirty, linkedCheckout, type Worktree } from './worktree.ts';
+import { gitFileName } from './worktree-paths.ts';
 import { addable } from './write-scope.ts';
 import { appBundle } from '../../chats/worktree-apps.ts';
 
@@ -33,8 +41,9 @@ export async function worktreeTool(tree: Worktree, tool: string) {
 async function managedRoot() {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const home = readHome();
+  const local = worktreeDesktop() && (windowsWorktreeAvailable() || linuxWorktreeAvailable());
   if (
-    (!macCommandsAvailable() && !(installedLinux() && linuxWorktreeAvailable())) ||
+    (!macCommandsAvailable() && !local) ||
     !home ||
     !access?.liveReads ||
     !access.liveWrites ||
@@ -66,34 +75,53 @@ export async function worktreeList() {
 
 export async function worktreeDetails(name: string, chat?: string, open = false) {
   const state = await managedRoot();
-  if (
-    !state ||
-    !name ||
-    basename(name) !== name ||
-    name === '.' ||
-    name === '..' ||
-    name.includes('\0')
-  )
-    return { ok: false };
+  if (!state || !name || basename(name) !== name || !gitFileName(name)) return { ok: false };
   const folder = join(state.root, name);
   if ((await realpath(folder).catch(() => null)) !== folder || !(await lstat(folder)).isDirectory())
     return { ok: false };
-  if (open && os === 'linux') return { ok: (await openItem(folder)) === true };
+  if (open && os !== 'darwin') return { ok: (await openItem(folder)) === true };
   if (open)
     return { ok: (await openApp('com.apple.finder', pathToFileURL(folder + '/').href)) === true };
   const match = chat ? (await chatCheckouts([chat])).find((c) => c.folder === folder) : undefined;
   const tree = match?.worktree;
   const checkout = tree && addable(tree.source, state.access).ok && linkedCheckout(tree);
-  const [usage, dirty] = await Promise.all([
-    run('/usr/bin/du', ['-skx', folder], { env: { PATH: '/usr/bin:/bin' } }),
+  const [bytes, dirty] = await Promise.all([
+    checkoutSize(folder),
     tree && checkout ? worktreeDirty(tree) : undefined
   ]);
-  const size = usage.ok ? Number(usage.stdout.split('\t')[0]) : NaN;
   return {
     ok: true,
-    bytes: Number.isFinite(size) ? size * 1024 : undefined,
+    bytes,
     dirty,
     branch: checkout ? (checkout.branch ?? 'Detached HEAD') : undefined,
     session: match?.id
   };
+}
+
+// Windows has no system du. Count only regular files in the managed checkout,
+// skipping junctions and other links. Omit the size if the walk is too large.
+async function checkoutSize(folder: string) {
+  if (os !== 'win32') {
+    const usage = await run('/usr/bin/du', ['-skx', folder], { env: { PATH: '/usr/bin:/bin' } });
+    const size = usage.ok ? Number(usage.stdout.split('\t')[0]) : NaN;
+    return Number.isFinite(size) ? size * 1024 : undefined;
+  }
+  try {
+    const pending = [folder];
+    let bytes = 0;
+    let budget = 20000;
+    while (pending.length) {
+      const dir = pending.pop()!;
+      if ((await realpath(dir)) !== dir || !(await lstat(dir)).isDirectory()) return;
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (--budget < 0) return;
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) pending.push(path);
+        if (entry.isFile()) bytes += (await lstat(path)).size;
+      }
+    }
+    return bytes;
+  } catch {
+    return;
+  }
 }

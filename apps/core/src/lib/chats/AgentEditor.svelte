@@ -151,7 +151,9 @@
     busy = 'portrait';
     pending = new AbortController();
     try {
-      await preview(await generateAvatar(artist, description, style, pending.signal));
+      await preview(
+        await generateAvatar(artist, description, style, pending.signal, { name, role: summary })
+      );
       generated = true;
     } catch (e) {
       if (!pending.signal.aborted)
@@ -350,7 +352,7 @@
                   ></span>
                   Codex is drawing your portrait…
                 {:else}
-                  <Icon name="info" size={14} /> Only your description and style go to Codex.
+                  <Icon name="info" size={14} /> Codex gets the agent’s name, role, description and style.
                 {/if}
               </span>
               {#if busy === 'portrait'}

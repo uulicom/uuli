@@ -61,16 +61,9 @@ export function installedLinux(
   return os === 'linux' && installedApp(env, production);
 }
 
-// Login requires the real home and a known profile at the same-origin endpoint.
-// Daily desktop Dev can open the provider browser without gaining installed-app permissions.
-export function interactiveSignIn(
-  env = process.env,
-  os = process.platform,
-  production = import.meta.env?.PROD,
-  development = import.meta.env?.DEV
-) {
-  if (os === 'darwin') return true;
-  if (os !== 'win32' && os !== 'linux') return false;
+// A daily desktop build can use the same local worktree and sign-in UI.
+// A sample, browser-only server or Fresh Start cannot inherit desktop access.
+function realDesktop(env: NodeJS.ProcessEnv, production?: boolean, development?: boolean) {
   return (
     installedApp(env, production) ||
     (development === true &&
@@ -82,6 +75,28 @@ export function interactiveSignIn(
       !env.UULI_SCAN_HOME &&
       !isSandboxed(env))
   );
+}
+
+export function interactiveSignIn(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD,
+  development = import.meta.env?.DEV
+) {
+  return (
+    os === 'darwin' ||
+    ((os === 'win32' || os === 'linux') && realDesktop(env, production, development))
+  );
+}
+
+// Worktree support does not grant shell access or extend to sample profiles.
+export function worktreeDesktop(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD,
+  development = import.meta.env?.DEV
+) {
+  return (os === 'win32' || os === 'linux') && realDesktop(env, production, development);
 }
 
 export function macDesktop(env = process.env, os = process.platform) {

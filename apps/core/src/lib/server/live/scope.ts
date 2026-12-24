@@ -67,7 +67,7 @@ function real(path: string): string {
 }
 
 /** True when `path` is `root` or inside it. */
-function inside(root: string, path: string): boolean {
+export function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
@@ -107,17 +107,17 @@ export function shown(path: string, home: string | null): string {
   return path;
 }
 
+export function ordinaryWindowsName(part: string) {
+  return (
+    !/[\\/:<>|?*"\x00-\x1f]|[ .]$/.test(part) &&
+    !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)
+  );
+}
+
 /** A drive path without DOS devices, ambiguous suffixes or secondary data streams. */
 export function ordinaryWindowsPath(path: string): boolean {
   if (!/^[a-z]:[\\/]/i.test(path)) return false;
-  return path
-    .slice(3)
-    .split(/[\\/]/)
-    .every(
-      (part) =>
-        !/[:<>|?*"\x00-\x1f]|[ .]$/.test(part) &&
-        !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)
-    );
+  return path.slice(3).split(/[\\/]/).every(ordinaryWindowsName);
 }
 
 /**

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useThrowawayHome } from './home.ts';
-import { join } from 'node:path';
-import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
+import { basename, delimiter, dirname, join } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, writeFileSync, symlinkSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ownAxes } from './fake-embed.ts';
 import { handoffName, matchesProject, projectSlug } from '../src/lib/chats/projects.ts';
@@ -70,9 +70,12 @@ test(
   }
 );
 test(
-  'a loose chat can restore a proposal, link a project and separately approve two isolated stages',
-  { skip: process.platform !== 'darwin' },
+  'a loose chat can link a project and launch isolated named and provider chains',
+  { timeout: 180_000 },
   async (t) => {
+    const { workflowUsage } = await import('#lib/server/ai/ledger.ts');
+    const { sessionOf } = await import('#lib/server/live/session.ts');
+    const { cleanChatTree, reviewChatTrees } = await import('#lib/server/live/worktree.ts');
     const { useCliRunner } = await import('#lib/server/ai/run.ts');
     const { fakeCli } = await import('./fake-cli.ts');
     const { startChats } = await import('#lib/server/live/start-chats.ts');
@@ -85,7 +88,9 @@ test(
     const agent = { cli: 'codex' as const, profileDir: join(home, '.codex') };
     const bin = join(home, '.local', 'bin');
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+    writeFileSync(join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'), '', {
+      mode: 0o700
+    });
     mkdirSync(agent.profileDir, { mode: 0o700 });
     writeFileSync(join(agent.profileDir, 'config.toml'), '');
     writeFileSync(
@@ -97,7 +102,7 @@ test(
       })
     );
     const prior = process.env.PATH;
-    process.env.PATH = bin + ':' + prior;
+    process.env.PATH = bin + delimiter + prior;
     const access = {
       agent,
       aiReadsText: true,
@@ -115,7 +120,33 @@ test(
     );
     const turn = openTurn({ agent, chat: parent, access, firstLine: 1, now: new Date() })!;
     Object.assign(turn, { list: { chat: parent, line }, canStartChats: true });
-    useCliRunner(fakeCli(() => ({ text: 'Ready.' })).runner);
+    const calls = new Map<
+      string,
+      { provider: string; model?: string; effort?: string; folder: string }
+    >();
+    const worktrees = join(realpathSync(home), 'Uuli Worktrees');
+    // Only the provider is simulated. Git, the project, approvals and child sessions are real.
+    useCliRunner(
+      fakeCli((run) => {
+        const usage = workflowUsage.getStore();
+        if (usage?.taskId && usage.chatId) {
+          const session = sessionOf(usage.chatId);
+          assert.ok(session?.worktree);
+          const folder = session.folder;
+          assert.equal(dirname(realpathSync(folder)), worktrees);
+          calls.set(usage.chatId, {
+            provider: run.cli,
+            model: run.chatInput?.model,
+            effort: run.chatInput?.effort,
+            folder
+          });
+          if (run.input.includes('Build it')) {
+            writeFileSync(join(folder, 'tree labels.txt'), 'Apple', { flag: 'wx' });
+          }
+        }
+        return { text: 'Ready.' };
+      }).runner
+    );
     t.after(() => {
       closeTurn(turn);
       process.env.PATH = prior;
@@ -141,6 +172,12 @@ test(
         mode: 'ask'
       }
     ] as const;
+    const direct = chain.map(({ agentId: _id, ...step }) => ({
+      ...step,
+      provider: 'codex' as const,
+      model: 'gpt-5.4',
+      reasoning: 'xhigh'
+    }));
     const { chatChoiceKey, idOf } = await import('#lib/server/chat-models.ts');
     const key = chatChoiceKey(parent);
     const profile = idOf(agent);
@@ -148,7 +185,10 @@ test(
     await mem.setSetting(key, original);
     const result = await startChats(
       turn,
-      [{ title: 'WX-1 · Plan → Build', brief: 'Make labels', chain: [...chain] }],
+      [
+        { title: 'WX-1 · Plan → Build', brief: 'Make labels', chain: [...chain] },
+        { title: 'WX-2 · Plan → Build', brief: 'Make labels with Codex', chain: direct }
+      ],
       'Orchard labels'
     );
     const read = () => permitAsks().find((a) => a.chat === parent)!;
@@ -195,9 +235,21 @@ test(
         .length,
       0
     );
+    const chains = ready.chats!.tasks.map((task) => task.chain!);
+    assert.deepEqual(chains[0], chain);
+    assert.equal(chains[1].length, 2);
+    for (const step of chains[1]) {
+      assert.match(step.agentId, /^inline-/);
+      assert.deepEqual(ready.chats?.specialists?.find((a) => a.id === step.agentId)?.spec, {
+        provider: 'codex',
+        model: 'gpt-5.4',
+        reasoning: 'xhigh',
+        mode: step.mode
+      });
+    }
     const choice = {
-      selected: [0],
-      chains: [chain],
+      selected: [0, 1],
+      chains,
       worktrees: true,
       commands: false,
       autoSave: false
@@ -206,20 +258,85 @@ test(
     assert.ok(await answerHandoff(ready.id, ready.code, true, choice));
     const readTasks = async () =>
       (
-        await mem.db.query<{ status: string; receipt: unknown }>(
-          'select t.status,t.receipt from workflow_tasks t join workflow_runs r on t.run_id=r.id where r.parent_chat_id=$1',
+        await mem.db.query<{
+          status: string;
+          receipt: unknown;
+          child: string;
+          run: string;
+          agent: string;
+          files?: string[];
+        }>(
+          `select t.status,t.receipt,t.child_chat_id as child,t.run_id as run,
+             t.agent_id as agent,e.payload->'deltaFiles' as files
+           from workflow_tasks t join workflow_runs r on t.run_id=r.id
+           left join workflow_events e on e.task_id=t.id and e.kind='build_delta'
+           where r.parent_chat_id=$1 order by t.run_id,t.stage_id`,
           [parent]
         )
       ).rows;
     let tasks = await readTasks();
-    for (let i = 0; i < 350 && tasks.some((t) => ['running', 'queued'].includes(t.status)); i++) {
+    for (let i = 0; i < 1800 && tasks.some((t) => ['running', 'queued'].includes(t.status)); i++) {
       await delay(50);
       tasks = await readTasks();
     }
     assert.deepEqual(
       tasks.map((t) => t.status),
-      ['completed', 'completed'],
+      Array(4).fill('completed'),
       JSON.stringify(tasks)
     );
+    const children = tasks.map((t) => t.child);
+    const folders = new Set<string>();
+    const project = join(home, 'Uuli', 'Projects', 'orchard-labels');
+    assert.equal(existsSync(join(project, 'tree labels.txt')), false);
+    assert.equal(calls.size, 4);
+    for (const i of [0, 2]) {
+      const [first, second] = tasks.slice(i, i + 2);
+      assert.equal(first.run, second.run);
+      assert.deepEqual(second.files, ['tree labels.txt']);
+      const folder = calls.get(first.child)!.folder;
+      assert.equal(calls.get(second.child)!.folder, folder);
+      folders.add(folder);
+      for (const row of [first, second]) {
+        const selected = await mem.getSetting<{ profile: string; mode: string }>(
+          chatChoiceKey(row.child)
+        );
+        assert.equal(selected?.profile, profile);
+        assert.equal(selected.mode, row === first ? 'plan' : 'ask');
+        const call = calls.get(row.child)!;
+        assert.equal(call.provider, 'codex');
+        if (row.agent.startsWith('inline-')) {
+          assert.equal(call.model, 'gpt-5.4');
+          assert.equal(call.effort, 'xhigh');
+        }
+      }
+    }
+    assert.deepEqual(
+      tasks.map((t) => t.agent).sort(),
+      chains
+        .flat()
+        .map((s) => s.agentId)
+        .sort()
+    );
+    assert.equal(folders.size, 2);
+    const reviews = await reviewChatTrees(children, () => false);
+    assert.equal(reviews.length, 2);
+    for (const review of reviews) {
+      assert.ok('deleteToken' in review, JSON.stringify(review));
+      assert.equal(review.chats.length, 2);
+      assert.equal(review.dirty, true);
+      assert.ok([...folders].some((folder) => basename(folder) === review.name));
+      const file = join(worktrees, review.name, 'tree labels.txt');
+      writeFileSync(file, 'Apple and pear');
+      const remove = (token: string) =>
+        cleanChatTree(review.chats, review.name, 'permanent', token, () => false);
+      assert.equal((await remove(review.deleteToken)).ok, false);
+      assert.equal(existsSync(file), true);
+      const [fresh] = await reviewChatTrees(review.chats, () => false);
+      assert.ok('deleteToken' in fresh, JSON.stringify(fresh));
+      const removed = await remove(fresh.deleteToken);
+      assert.ok(removed.ok, JSON.stringify(removed));
+      assert.equal(existsSync(join(worktrees, review.name)), false);
+    }
+    assert.equal(existsSync(join(project, '.git', 'HEAD')), true);
   }
 );

@@ -43,7 +43,7 @@
   let root = $state<HTMLElement>();
   let panel = $state<HTMLElement>();
   let inserted = $state<{ before: string; after: string; at: number }>();
-  const workSessions = $derived(platform.can('live-commands'));
+  const workSessions = $derived(platform.worktreeHandoffs);
   let cursor = $state({ start: 0, end: 0 });
   function position() {
     if (!box) return;
@@ -320,7 +320,7 @@
                     <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
                   </span><span class="block truncate text-caption">
                     {AI_NAME[agent.target.cli]} · {agent.target.model || 'Default model'} · {agent
-                      .target.mode === 'auto' && !workSessions
+                      .target.mode === 'auto' && !platform.can('live-commands')
                       ? 'Ask me'
                       : agent.target.mode}
                   </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>

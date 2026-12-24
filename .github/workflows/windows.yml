@@ -30,6 +30,10 @@ jobs:
           packages/platform/test/*.test.ts
           packages/funnel/test/*windows*.test.ts
           apps/core/test/windows-paths.test.ts
+          apps/core/test/worktree-paths.test.ts
+          apps/core/test/projects.test.ts
+          apps/core/test/agent-identity.test.ts
+          apps/core/test/worktree-paths.test.ts
           apps/core/test/windows-reveal.test.ts
           apps/core/test/windows-diagnostics.test.ts
           apps/core/test/diagnostic-export.test.ts

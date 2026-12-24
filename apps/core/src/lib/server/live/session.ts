@@ -15,7 +15,7 @@ import { readHome } from '../homes.ts';
 import { linked, linkedCheckout, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
-import { shown } from './scope.ts';
+import { inside, shown } from './scope.ts';
 import { addable, ADD_REFUSED } from './write-scope.ts';
 
 import {
@@ -104,7 +104,6 @@ const live = (s: Session, now: number) => persistent(s) || (!s.stopped && Date.p
 
 // A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
 const closing = new Map<string, string>();
-const insideCheckout = (root: string, path: string) => path === root || path.startsWith(root + '/');
 // Old builds kept just the last checkout in settings. While their session records
 // survive, we can also identify earlier checkouts without guessing from a path.
 export function recentTrees(chats: Set<string>) {
@@ -136,8 +135,8 @@ export function sharedCheckout(s: Checkout, ignoreChats?: ReadonlySet<string>) {
         other.worktree?.folder === s.folder
       ) &&
       live(other, Date.now()) &&
-      (insideCheckout(s.folder, other.folder) ||
-        (other.worktree && insideCheckout(s.folder, other.worktree.source)))
+      (inside(s.folder, other.folder) ||
+        (other.worktree && inside(s.folder, other.worktree.source)))
   );
 }
 export function reserveCheckout(s: Checkout, ignoreChats?: ReadonlySet<string>) {
@@ -229,7 +228,7 @@ export function startSession(
   if (
     closing.has(chat) ||
     [...closing.values()].some(
-      (root) => insideCheckout(root, a.path) || (worktree && insideCheckout(root, worktree.source))
+      (root) => inside(root, a.path) || (worktree && inside(root, worktree.source))
     )
   )
     return { ok: false, message: 'Wait for worktree cleanup to finish.' };

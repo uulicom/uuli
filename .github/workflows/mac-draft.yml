@@ -500,7 +500,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file rpm cpio
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file rpm libarchive-tools
       - name: Fetch reviewed model files
         env:
           GH_TOKEN: ${{ secrets.MODELS_READ_TOKEN }}
@@ -539,7 +539,7 @@ jobs:
           if [[ "$UULI_KEEP_SYMBOLS" == true ]]; then
             exe=apps/desktop/src-tauri/target/release/uuli
             dpkg-deb --fsys-tarfile "$deb" | tar -xOf - --wildcards '*usr/bin/uuli' | node apps/desktop/scripts/native-symbols.ts "$exe" DEB
-            rpm2cpio "$rpm" | cpio -i --to-stdout '*usr/bin/uuli' | node apps/desktop/scripts/native-symbols.ts "$exe" RPM
+            bsdtar -xOf "$rpm" '*usr/bin/uuli' | node apps/desktop/scripts/native-symbols.ts "$exe" RPM
           fi
           mkdir installers
           cp "$deb" "$rpm" installers/
