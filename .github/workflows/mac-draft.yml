@@ -186,6 +186,10 @@ jobs:
           symbols=$(node apps/desktop/scripts/symbols.ts collect)
           echo "dir=$symbols" >> "$GITHUB_OUTPUT"
           if [[ -z "$RECIPIENT" ]]; then
+            if [[ "${{ steps.diagnostics.outcome }}" == success ]]; then
+              echo "::error::Set UULI_SYMBOLS_RECIPIENT before drafting with diagnostics"
+              exit 1
+            fi
             echo "::warning::No UULI_SYMBOLS_RECIPIENT configured. The runner will discard this build's private symbols."
             exit 0
           fi
@@ -480,6 +484,17 @@ jobs:
           UULI_TELEMETRY_MASTER_KEY: ${{ secrets.UULI_TELEMETRY_MASTER_KEY }}
           UULI_TELEMETRY_SIGNER: ${{ vars.UULI_WINDOWS_PUBLISHER }}
         run: node apps/desktop/scripts/telemetry-release.mjs derive ${{ matrix.platform }}
+      - name: Check private symbol configuration
+        shell: bash
+        env:
+          RECIPIENT: ${{ vars.UULI_SYMBOLS_RECIPIENT }}
+        run: |
+          if [[ -n "$RECIPIENT" ]]; then
+            echo "UULI_KEEP_SYMBOLS=true" >> "$GITHUB_ENV"
+          elif [[ "${{ steps.diagnostics.outcome }}" == success ]]; then
+            echo "::error::Set UULI_SYMBOLS_RECIPIENT before drafting with diagnostics"
+            exit 1
+          fi
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         shell: bash
@@ -504,6 +519,9 @@ jobs:
           if [[ "${{ steps.diagnostics.outcome }}" == success ]]; then
             : "${UULI_TELEMETRY_BUILD_TOKEN:?}" "${UULI_TELEMETRY_BUILD:?}"
           fi
+          if [[ "$UULI_KEEP_SYMBOLS" == true ]]; then
+            export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off
+          fi
           npm run bundle:linux -w @uuli/desktop
           unset UULI_TELEMETRY_BUILD_TOKEN
           bundle=apps/desktop/src-tauri/target/release/bundle
@@ -518,6 +536,11 @@ jobs:
           # Tauri's tar entries can be usr/bin/uuli or ./usr/bin/uuli.
           dpkg-deb --fsys-tarfile "$deb" | tar -tf - | grep -Ex '(\./|/)?usr/bin/uuli'
           rpm -qpl "$rpm" | grep -Fx /usr/bin/uuli
+          if [[ "$UULI_KEEP_SYMBOLS" == true ]]; then
+            exe=apps/desktop/src-tauri/target/release/uuli
+            dpkg-deb --fsys-tarfile "$deb" | tar -xOf - --wildcards '*usr/bin/uuli' | cmp "$exe" -
+            rpm2cpio "$rpm" | cpio -i --to-stdout '*usr/bin/uuli' | cmp "$exe" -
+          fi
           mkdir installers
           cp "$deb" "$rpm" installers/
       - if: runner.os == 'Linux'
@@ -552,6 +575,10 @@ jobs:
           if ('${{ steps.diagnostics.outcome }}' -eq 'success' -and (!$env:UULI_TELEMETRY_BUILD_TOKEN -or !$env:UULI_TELEMETRY_BUILD)) {
             throw 'Missing Windows diagnostics credential'
           }
+          if ($env:UULI_KEEP_SYMBOLS -eq 'true') {
+            $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
+            $env:CARGO_PROFILE_RELEASE_DEBUG = '1'
+          }
           node ../../node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target $env:TRIPLE --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.nsis.conf.json
       - name: Verify the compiled diagnostics credential before registering this build
         if: steps.diagnostics.outcome == 'success'
@@ -562,8 +589,8 @@ jobs:
           app=apps/desktop/src-tauri/target
           if [[ -n "$TRIPLE" ]]; then binary="$app/$TRIPLE/release/uuli.exe"; else binary="$app/release/uuli"; fi
           node apps/desktop/scripts/telemetry-release.mjs verify ${{ matrix.platform }} "$binary"
-      - name: Collect private JavaScript maps for this native installer
-        if: steps.diagnostics.outcome == 'success'
+      - name: Collect and match native symbols and JavaScript maps
+        if: steps.diagnostics.outcome == 'success' || env.UULI_KEEP_SYMBOLS == 'true'
         id: symbols
         env:
           UULI_TELEMETRY_BUILD: ${{ steps.diagnostics.outputs.build }}
@@ -571,6 +598,30 @@ jobs:
         run: |
           symbols=$(node apps/desktop/scripts/symbols.ts collect)
           echo "dir=$symbols" >> "$GITHUB_OUTPUT"
+      - name: Encrypt private symbols outside the installer and signing inputs
+        if: env.UULI_KEEP_SYMBOLS == 'true'
+        env:
+          RECIPIENT: ${{ vars.UULI_SYMBOLS_RECIPIENT }}
+          SYMBOL_DIR: ${{ steps.symbols.outputs.dir }}
+        shell: bash
+        run: |
+          export GOBIN="$RUNNER_TEMP/age-bin"
+          go install filippo.io/age/cmd/age@v1.2.1
+          mkdir private-symbols
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            node -e "process.stdout.write(require(process.env.SYMBOL_DIR + '/symbols.json').native)" > private-symbols/codeview.txt
+            SYMBOL_DIR=$(cygpath -u "$SYMBOL_DIR")
+            GOBIN=$(cygpath -u "$GOBIN")
+          fi
+          tar -czf - -C "$SYMBOL_DIR" . | "$GOBIN/age" -r "$RECIPIENT" -o private-symbols/symbols.tar.gz.age
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: env.UULI_KEEP_SYMBOLS == 'true'
+        with:
+          name: ${{ matrix.platform }}-symbols-${{ matrix.cpu }}-${{ env.VERSION }}-${{ env.UULI_BUILD_SHA }}-${{ github.run_attempt }}
+          path: private-symbols/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Stage private frame names for this architecture with collection disabled
         if: steps.diagnostics.outcome == 'success'
         env:
@@ -722,6 +773,20 @@ jobs:
           CPU: ${{ matrix.cpu }}
           WINDOWS_PUBLISHER: ${{ needs.windows-sign.outputs.publisher }}
         run: ./apps/desktop/scripts/windows-draft.ps1 verify
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: windows-symbols-${{ matrix.cpu }}-${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.sha }}-*
+          path: symbols
+      - name: Match the signed installed executable to its private PDB
+        shell: pwsh
+        run: |
+          $records = @(Get-ChildItem symbols -Recurse -Filter codeview.txt -ErrorAction SilentlyContinue)
+          if (!$records.Count -and '${{ vars.UULI_RELEASE_TELEMETRY }}' -eq 'true') { throw 'Missing symbol identifier' }
+          if ($records.Count) {
+            $latest = $records | Sort-Object { [int]($_.Directory.Name.Split('-')[-1]) } | Select-Object -Last 1
+            node apps/desktop/scripts/native-symbols.ts "$env:LOCALAPPDATA\Uuli\uuli.exe" (Get-Content -Raw $latest.FullName)
+          }
 
   draft:
     needs: [plan, sign, verify, native, windows-sign, windows-install]

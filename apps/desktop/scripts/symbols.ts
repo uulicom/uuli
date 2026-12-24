@@ -10,6 +10,7 @@ import {
   readFileSync,
   writeFileSync
 } from 'node:fs';
+import { linuxIdentity, pdbIdentity, verifyCodeView } from './native-symbols.ts';
 import { SourceMap } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,12 +55,27 @@ export function retainSymbols() {
   const { version } = json(join(tauri, 'tauri.conf.json'));
   const target = join(tauri, 'target');
   const binary = join(target, 'aarch64-apple-darwin', 'release', 'uuli');
-  const native = process.platform === 'darwin' ? uuid(binary) : null;
+  let native: string | null = process.platform === 'darwin' ? uuid(binary) : null;
   const out = mkdtempSync(join(target, `symbols-${version}-`));
   if (native) {
     // Cargo's top-level dSYM can be a relative link into deps/.
     cpSync(binary + '.dSYM', join(out, 'uuli.dSYM'), { recursive: true, dereference: true });
     if (uuid(join(out, 'uuli.dSYM')) !== native) throw new Error('Wrong dSYM for this shell.');
+  }
+  if (process.env.UULI_KEEP_SYMBOLS === 'true' && process.platform !== 'darwin') {
+    if (process.arch !== process.env.CPU) throw Error('Unexpected symbol architecture');
+    if (process.platform === 'linux') {
+      const exe = join(target, 'release/uuli');
+      const debug = join(out, 'uuli.debug');
+      copyFileSync(exe + '.debug', debug);
+      native = linuxIdentity(exe, debug);
+    } else if (process.platform === 'win32') {
+      const release = join(target, process.env.TRIPLE!, 'release');
+      const pdb = join(out, 'uuli.pdb');
+      copyFileSync(join(release, 'uuli.pdb'), pdb);
+      native = pdbIdentity(readFileSync(pdb));
+      verifyCodeView(readFileSync(join(release, 'uuli.exe')), native);
+    } else throw Error('Unsupported symbol platform');
   }
   const core = join(desktop, '..', 'core');
   const stage = join(desktop, 'stage', 'server', 'apps', 'core', 'build');
@@ -68,7 +84,11 @@ export function retainSymbols() {
   const build = process.env.UULI_TELEMETRY_BUILD ?? commit?.slice(0, 12) ?? 'local';
   writeFileSync(
     join(out, 'symbols.json'),
-    JSON.stringify({ version, commit, build, native, files }, null, 2)
+    JSON.stringify(
+      { version, commit, build, native, platform: process.platform, cpu: process.arch, files },
+      null,
+      2
+    )
   );
   return out;
 }

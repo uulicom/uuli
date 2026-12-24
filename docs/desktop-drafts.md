@@ -25,6 +25,18 @@ When the repository variable `UULI_DESKTOP_DRAFTS` is `true`, the draft requires
 4. Check the frame registration step for each native build. It stages relative file names only. The collector keys by platform and build. Arm64 uses the first 12 lowercase hex digits of the planned commit. Windows and Linux x64 use the first 12 hex digits of SHA-256 over the full lowercase commit followed by `:x64`. The Mac DMG and updater share one binary. Debian and RPM share one binary per architecture. Retrying the same build may restage identical maps. A different map at the same ID fails the draft.
 5. A draft stays inactive unless an operator explicitly enables its staged IDs for a controlled test. Verify consent and opt-out in disposable profiles. After a maintainer publishes, check **Activate published diagnostics build**. The workflow reads the release assets, checks that the tagged commit belongs to main, and activates each matching identity. Rerun a failed activation after correcting the cause. Repeating activation cannot extend the lifetime or reverse a revocation.
 
+## Keep private symbols
+
+Set the public age recipient in the `models` environment as `UULI_SYMBOLS_RECIPIENT` before enabling diagnostics. Back up the private identity separately. Never put the identity in GitHub. Drafts with diagnostics enabled require encrypted symbols. No user reports are included.
+
+Before publishing, save the five matching Actions artifacts in private storage. GitHub keeps them for up to 90 days. Match the full commit, platform, CPU and build attempt to the specific installer. Keep older archives if you support an earlier build from the same commit. The archives are separate from public assets and signing inputs.
+
+- For `mac-symbols-*`, follow [Mac symbol recovery](mac-releases.md).
+- For `linux-symbols-{x64,arm64}-*`, the Debian and RPM executables must be identical. Compare the ELF build ID in `readelf -n` with `symbols.json` and `uuli.debug`. Use `addr2line -Cfe uuli.debug` with the image-relative address from the matching crash report.
+- For `windows-symbols-{x64,arm64}-*`, use the matching `uuli.pdb` in WinDbg. The installer test checks the signed app against the PDB GUID and age. Only that identifier, already in the executable, is also saved as `codeview.txt` outside the ciphertext.
+
+All five archives use the [same decryption and JavaScript lookup steps](mac-releases.md). Use the build ID from the decrypted manifest. Native symbols help with reports that contain addresses. They do not add stacks to telemetry.
+
 ## Check a draft
 
 Download the matching `SHA256SUMS-desktop-*.txt` with the installers and compare each SHA-256. The last two numbers identify the run and attempt. Follow the [Windows](windows-preview.md) and [Linux](linux-preview.md) checklists with disposable profiles. For Parallels on Apple Silicon, choose Arm64 Windows, arm64 Debian for Ubuntu and aarch64 RPM for Fedora. Linux packages are unsigned. Keep system security checks enabled.
