@@ -86,9 +86,9 @@ export async function countDay(now = new Date()) {
     [JSON.stringify(day)]
   );
   if (!result.rows.length) return false;
-  if (channel === 'live')
-    await postActivity(
-      async () => mode() === 'live' && (await allowed()) && (await dailyStatus()).enabled
-    );
+  await postActivity(
+    async () => mode() === channel && (await allowed()) && (await dailyStatus()).enabled,
+    channel === 'preview'
+  );
   return true;
 }

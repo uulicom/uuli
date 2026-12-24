@@ -1,10 +1,10 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { z } from 'zod';
 import { openGate } from '../gate/index.ts';
 import { recorded } from './ledger.ts';
 import { incidentSchema } from '../telemetry-wire.ts';
-import type { Target } from '../telemetry-release.ts';
+import { telemetryTarget, type Target } from '../telemetry-release.ts';
 
 const challenge = z.strictObject({
   nonce: z.string().regex(/^[0-9a-f]{32}$/),
@@ -48,6 +48,37 @@ export async function upload(
     events
   } = parsed.data;
   if (target.build !== build || target.version !== version) return 'drop';
+  return submit(target, platform, body, events.length, cancel, allowed, false);
+}
+
+// The activity path sends only release metadata and a proof for an empty body.
+// Resolve the destination through the same signed shell or loopback fixture as diagnostics.
+export async function postActivity(allowed: () => Promise<boolean>, preview = false) {
+  if (preview) {
+    // Exercise the default work cost locally without requesting a real challenge.
+    if (!(await allowed())) return 'drop';
+    await proof(proofMessage(randomBytes(16).toString('hex'), ''), 16, AbortSignal.timeout(15000));
+    return 'preview';
+  }
+  const target = telemetryTarget();
+  if (!target) return 'drop';
+  const platform =
+    process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
+  return submit(target, platform, '', 0, AbortSignal.timeout(15000), allowed, true);
+}
+function proofMessage(nonce: string, body: string) {
+  return nonce + ':' + createHash('sha256').update(body).digest('hex');
+}
+async function submit(
+  target: Target,
+  platform: string,
+  body: string,
+  pieces: number,
+  cancel: AbortSignal,
+  allowed: () => Promise<boolean>,
+  activity: boolean
+): Promise<Outcome> {
+  const { build, version } = target;
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(60_000)]);
   async function post(
     path: 'challenge' | 'ingest',
@@ -62,16 +93,17 @@ export async function upload(
         profile: null,
         model: null,
         tools: false,
-        pieces: path === 'challenge' ? 0 : events.length,
+        pieces: path === 'challenge' ? 0 : pieces,
         bytes: Buffer.byteLength(content)
       },
       async () => {
         if (!(await allowed())) throw new Error('Sharing paused');
         signal.throwIfAborted();
-        const response = await fetch(target.endpoint + '/v1/' + path, {
+        const route = activity ? (path === 'challenge' ? 'active/challenge' : 'active') : path;
+        const response = await fetch(target.endpoint + '/v1/' + route, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: content,
+          headers: content ? { 'Content-Type': 'application/json', ...headers } : headers,
+          body: content || undefined,
           redirect: 'error',
           credentials: 'omit',
           signal
@@ -85,7 +117,7 @@ export async function upload(
   const start = await post('challenge', JSON.stringify({ version, build, platform }));
   if (!start.ok) return failure(start.status);
   const token = challenge.parse(await start.json());
-  const message = token.nonce + ':' + createHash('sha256').update(body).digest('hex');
+  const message = proofMessage(token.nonce, body);
   const response = await post('ingest', body, {
     'X-Uuli-Build': build,
     'X-Uuli-Version': version,
@@ -96,31 +128,5 @@ export async function upload(
       .update(message)
       .digest('hex')
   });
-  return response.status === 202 ? 'sent' : failure(response.status);
-}
-
-// Independent of diagnostic consent. No build credentials, incident fields or client identifiers.
-export async function postActivity(allowed: () => Promise<boolean>) {
-  const gate = await openGate('telemetry');
-  await recorded(
-    {
-      gate,
-      to: 'telemetry.uuli.com',
-      profile: null,
-      model: null,
-      tools: false,
-      pieces: 0,
-      bytes: 0
-    },
-    async () => {
-      if (!(await allowed())) throw new Error('Counting paused');
-      const response = await fetch('https://telemetry.uuli.com/v1/active', {
-        method: 'POST',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000)
-      });
-      return { ok: response.ok, tokens: null };
-    }
-  );
+  return response.status === (activity ? 204 : 202) ? 'sent' : failure(response.status);
 }

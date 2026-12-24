@@ -108,7 +108,7 @@
           <span id="daily-note">
             Count this installation once each day you use Uuli. {local
               ? 'Dev keeps this count local.'
-              : 'No device ID or content is sent.'}
+              : 'Uuli checks the app build and platform without a device ID or personal content.'}
           </span>
           <Toggle
             label="Include in daily active count"
