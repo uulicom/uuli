@@ -123,13 +123,13 @@
     flex-wrap: wrap;
     align-items: center;
   }
-  .chat-action :global(button) {
+  .chat-action :global(button:where(:not([role='switch']))) {
     max-inline-size: 100%;
     white-space: normal;
     block-size: auto;
     min-block-size: 1.75rem;
   }
-  .chat-action :global(.action-footer > button) {
+  .chat-action :global(.action-footer > button:where(:not([role='switch']))) {
     min-block-size: 2.125rem;
     padding-inline: 0.75rem;
     border-radius: 0.625rem;
@@ -145,10 +145,10 @@
   [data-tone='danger'] :global(button.bg-action-primary) {
     background: var(--color-status-danger-label);
   }
-  .chat-action :global(button:hover:enabled) {
+  .chat-action :global(button:where(:not([role='switch'])):hover:enabled) {
     filter: brightness(1.07);
   }
-  .chat-action :global(button:disabled) {
+  .chat-action :global(button:where(:not([role='switch'])):disabled) {
     opacity: 0.5;
   }
 </style>
