@@ -143,7 +143,7 @@
   .decision :global(.chat-action .action-footer) {
     gap: 0.375rem;
   }
-  .decision :global(.chat-action .action-footer > button) {
+  .decision :global(.chat-action .action-footer > button:where(:not([role='switch']))) {
     min-block-size: 1.875rem;
     padding-inline: 0.625rem;
   }
