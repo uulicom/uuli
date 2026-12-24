@@ -170,6 +170,14 @@ fn needs_fallback(arm64: bool, wayland: bool, version: (u32, u32, u32)) -> bool 
     arm64 && wayland && version == (2, 48, 3)
 }
 
+fn parallels_buffers(
+    arm64: bool,
+    version: (u32, u32, u32),
+    vendor: impl FnOnce() -> String,
+) -> bool {
+    arm64 && version == (2, 54, 2) && vendor().trim() == "Parallels International GmbH."
+}
+
 fn software_x11(x64: bool, x11: bool, version: (u32, u32, u32), dri: bool) -> bool {
     x64 && x11 && version == (2, 50, 6) && !dri
 }
@@ -241,7 +249,11 @@ pub fn prepare() {
             webkit_get_micro_version(),
         )
     };
-    if needs_fallback(cfg!(target_arch = "aarch64"), wayland, version)
+    // WebKitGTK 2.54.2 in Parallels can decode frames but leave the displayed surfaces blank.
+    if (needs_fallback(cfg!(target_arch = "aarch64"), wayland, version)
+        || parallels_buffers(cfg!(target_arch = "aarch64"), version, || {
+            std::fs::read_to_string("/sys/class/dmi/id/sys_vendor").unwrap_or_default()
+        }))
         && std::env::var_os(BUFFER_SETTING).is_none()
     {
         std::env::set_var(BUFFER_SETTING, "1");
@@ -425,6 +437,18 @@ mod tests {
         assert!(!needs_fallback(true, false, (2, 48, 3)));
         assert!(!needs_fallback(true, true, (2, 48, 4)));
         assert!(!needs_fallback(true, true, (2, 54, 0)));
+    }
+
+    #[test]
+    fn parallels_buffer_fallback_is_limited_to_the_affected_guest() {
+        let version = (2, 54, 2);
+        assert!(parallels_buffers(true, version, || {
+            "Parallels International GmbH.\n".into()
+        }));
+        assert!(!parallels_buffers(true, version, String::new));
+        assert!(!parallels_buffers(true, version, || "Other".into()));
+        assert!(!parallels_buffers(false, version, || unreachable!()));
+        assert!(!parallels_buffers(true, (2, 54, 3), || unreachable!()));
     }
 
     #[test]
