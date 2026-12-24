@@ -1354,6 +1354,147 @@ test('saving a local excerpt keeps the answer intact and carries the latest copy
   assert.doesNotMatch(client.runs[1].input, /Bring a torch\./);
 });
 
+test('a Plan file request can switch only this chat and continue once with reviewed prerequisites', async () => {
+  const { createChat, getChat, say, waiting } = await import('#lib/server/chats.ts');
+  const { POST, GET } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const { idOf, chatChoiceKey } = await import('#lib/server/chat-models.ts');
+  const { offeredPermissions, permissionGrants } = await import('#lib/chats/permissions.ts');
+  const endpoints = {
+    '/api/live-reads': await import('../src/routes/api/live-reads/+server.ts'),
+    '/api/live-writes': await import('../src/routes/api/live-writes/+server.ts')
+  };
+  const mem = await memory();
+  const prompt = 'Create a PDF in Documents.';
+  const agent = ACCESS.agent;
+  for (const [offer, enabled, allow] of [
+    ['liveWrites', true, true],
+    ['liveInstalls', false, true],
+    ['switchToAsk', false, false]
+  ] as const) {
+    const chat = (await createChat({})).id;
+    await mem.setSetting('access', { ...ACCESS, agent, liveReads: enabled, liveWrites: enabled });
+    const choice = { profile: idOf(agent), mode: 'plan', override: { model: '', effort: '' } };
+    await mem.setSetting(chatChoiceKey(chat), choice);
+    let resumed = 0;
+    const client = fakeCli(async (run) => {
+      if (JSON.stringify(run).includes('Continue the pending user request')) {
+        resumed++;
+        return { text: 'Ready to create the PDF.' };
+      }
+      return {
+        value: {
+          answer: 'Switch to Ask mode below.',
+          sources: [],
+          permissions: [offer, 'aiReadsText']
+        }
+      };
+    });
+    useCliRunner(client.runner);
+    const answer = (await say(chat, prompt))!.reply;
+    assert.deepEqual(answer.trail?.permissions, ['switchToAsk']);
+    const system = client.runs.map(systemOf).join(' ');
+    assert.match(system, /return switchToAsk in permissions/);
+    assert.doesNotMatch(system, /offer liveWrites in permissions/);
+    if (enabled) assert.match(system, /already enabled/);
+    const state = await (
+      await GET({ url: new URL('http://localhost/api/settings/permissions?chat=' + chat) })
+    ).json();
+    assert.deepEqual(offeredPermissions(['switchToAsk'], state, []), ['switchToAsk']);
+    const grants = permissionGrants('switchToAsk', state);
+    const calls: string[] = [];
+    const click = (reviewed: string[]) =>
+      POST({
+        request: new Request('http://localhost/api/settings/permissions', {
+          method: 'POST',
+          body: JSON.stringify({
+            chat,
+            line: answer.id,
+            id: 'switchToAsk',
+            allow,
+            reviewed,
+            continue: allow
+          })
+        }),
+        fetch: async (path: keyof typeof endpoints, init: RequestInit) => {
+          calls.push(path);
+          return endpoints[path].POST({
+            request: new Request('http://localhost' + path, init)
+          } as never);
+        }
+      } as never);
+    if (!enabled && allow) await assert.rejects(click(['switchToAsk']), { status: 409 });
+    const result = await (await click(grants)).json();
+    assert.equal(result.continued ?? false, allow);
+    assert.deepEqual(calls, !allow || enabled ? [] : ['/api/live-reads', '/api/live-writes']);
+    assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), {
+      ...choice,
+      mode: allow ? 'ask' : 'plan'
+    });
+    await assert.rejects(click(grants), { status: 409 });
+    for (let i = 0; i < 400 && waiting(chat).thinking; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(waiting(chat).thinking, false);
+    assert.equal(resumed, allow ? 1 : 0);
+    const messages = (await getChat(chat))!.messages;
+    assert.equal(messages.filter((m) => m.role === 'you').length, 1);
+    if (allow)
+      assert.ok(
+        messages[1].trail?.cardActions?.[0].text.includes('You switched this chat to Ask mode.')
+      );
+  }
+});
+
+test('one current card enables only its reviewed file or calendar prerequisites', async () => {
+  const { createChat, say } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const endpoints = {
+    '/api/live-reads': await import('../src/routes/api/live-reads/+server.ts'),
+    '/api/live-writes': await import('../src/routes/api/live-writes/+server.ts'),
+    '/api/watch': await import('../src/routes/api/watch/+server.ts'),
+    '/api/calendar': await import('../src/routes/api/calendar/+server.ts')
+  };
+  const mem = await memory();
+  for (const [id, reviewed, paths] of [
+    ['liveWrites', ['liveReads', 'liveWrites'], ['/api/live-reads', '/api/live-writes']],
+    ['liveCalendar', ['calendar', 'liveCalendar'], ['/api/watch', '/api/calendar']]
+  ] as const) {
+    const chat = (await createChat({})).id;
+    await mem.setSetting('access', {
+      ...ACCESS,
+      liveReads: id === 'liveCalendar',
+      liveWrites: false,
+      liveCalendar: false
+    });
+    useCliRunner(
+      fakeCli(() => ({ value: { answer: 'Review access below.', sources: [], permissions: [id] } }))
+        .runner
+    );
+    const answer = (await say(chat, 'Can you make the requested changes?'))!.reply;
+    const calls: string[] = [];
+    const click = (grants: readonly string[]) =>
+      POST({
+        request: new Request('http://localhost/api/settings/permissions', {
+          method: 'POST',
+          body: JSON.stringify({ chat, line: answer.id, id, allow: true, reviewed: grants })
+        }),
+        fetch: async (path: keyof typeof endpoints, init: RequestInit) => {
+          calls.push(path);
+          return endpoints[path].POST({
+            request: new Request('http://localhost' + path, init)
+          } as never);
+        }
+      } as never);
+    await assert.rejects(click([id]), { status: 409 });
+    assert.equal((await (await click(reviewed)).json()).recorded, true);
+    assert.deepEqual(calls, paths);
+    const now = await mem.getSetting<AccessChoice>('access');
+    assert.equal(now?.liveReads, true);
+    assert.equal(now?.liveWrites, id === 'liveWrites');
+    assert.equal(now?.liveCalendar, id === 'liveCalendar');
+    assert.equal(!!now?.deep?.calendar, id === 'liveCalendar');
+  }
+});
+
 test('a current permission card can continue once, without replaying the request or adding a user line', async () => {
   const { createChat, getChat, say, continueTurn, waiting } = await import('#lib/server/chats.ts');
   const { POST } = await import('../src/routes/api/settings/permissions/+server.ts');

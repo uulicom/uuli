@@ -271,6 +271,7 @@ export const LIVE_TOOLS = {
   report_blocker: { label: 'Your chat reported a blocker', does: 'change' },
   propose_stage_complete: { label: 'Your chat proposed a stage result', does: 'offer' },
   reply_to_worker: { label: 'Your chat suggested worker guidance', does: 'offer' },
+  manage_handoffs: { label: 'Your chat managed handoffs', does: 'offer' },
   escalate_to_user: { label: 'Your chat asked for your decision', does: 'offer' },
   start_chats: { label: 'Your chat requested separate chats', does: 'offer' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },

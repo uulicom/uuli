@@ -13,7 +13,7 @@ export type LocalReply = {
 };
 
 // The compact view narrows the same authenticated tools and never grants permission.
-const handoffTools = new Set(['handoff_work', 'handoff_status']);
+const handoffTools = new Set(['handoff_work', 'handoff_status', 'manage_handoffs']);
 const workerTools = new Set([
   'propose_stage_complete',
   'report_handoff',

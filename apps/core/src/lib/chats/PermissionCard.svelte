@@ -9,6 +9,7 @@
     canContinuePermission,
     offeredPermissions,
     permissionLabels,
+    permissionGrants,
     permissionChoices,
     type Permission,
     type PermissionState
@@ -31,25 +32,48 @@
   let error = $state('');
   const visible = $derived(offeredPermissions(requested, current, answered));
 
+  function titleFor(id: Permission, grants: Permission[]) {
+    if (id === 'switchToAsk')
+      return grants.length > 1
+        ? 'Allow file changes and switch to Ask mode?'
+        : 'Continue in Ask mode?';
+    if (id === 'liveWrites' && grants.includes('liveReads'))
+      return 'Allow file access and document creation?';
+    if (id === 'liveCalendar' && grants.includes('calendar'))
+      return 'Allow calendar access and changes?';
+    if (id === 'writingStudy') return 'Let your AI learn your writing style?';
+    return permissionLabels[id] + '?';
+  }
+
   async function refresh(id?: Permission, allow = false, proceed = false) {
     if (busy) return;
     pending = id ?? 'refresh';
     const target = chat;
     try {
       if (id) {
-        const result = await send<{ recorded: boolean }>('/api/settings/permissions', 'POST', {
-          chat: target,
-          line,
-          id,
-          allow,
-          continue: proceed
-        });
-        if (id === 'aiReadsText' && allow) window.dispatchEvent(new Event('uuli-chat-models'));
+        const result = await send<{ recorded: boolean; continued?: boolean }>(
+          '/api/settings/permissions',
+          'POST',
+          {
+            chat: target,
+            line,
+            id,
+            allow,
+            reviewed: permissionGrants(id, current),
+            continue: proceed
+          }
+        );
+        if ((id === 'aiReadsText' || id === 'switchToAsk') && allow)
+          window.dispatchEvent(new Event('uuli-chat-models'));
         if (!result.recorded)
           toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
+        else if (result.continued === false)
+          toast('Choice saved. Send your request again to continue.');
       }
       if ((id || error) && !(await readAgain(target))) throw Error();
-      current = await get<PermissionState>('/api/settings/permissions');
+      current = await get<PermissionState>(
+        '/api/settings/permissions?chat=' + encodeURIComponent(target)
+      );
       error = '';
     } catch {
       error = 'Couldn’t confirm this choice. Check again before continuing.';
@@ -71,31 +95,46 @@
   </div>
 {:else}
   {#each visible as id (id)}
+    {@const grants = permissionGrants(id, current)}
+    {@const switching = id === 'switchToAsk'}
+    {@const combined = switching && grants.length > 1}
     <ActionCard
       busy={pending === 'refresh' || pending === id}
       icon={id === 'learnChats' ? 'memory' : 'key'}
-      label="Chat permission"
-      title={id === 'writingStudy'
-        ? 'Let your AI learn your writing style?'
-        : permissionLabels[id] + '?'}
+      label={switching ? 'Plan mode' : 'Chat permission'}
+      title={titleFor(id, grants)}
       meta={id === 'documents' && platform.os === 'linux'
         ? 'Read text in your selected folders, including PDFs with selectable text.'
         : scope[id]}
     >
-      <p class="text-small text-content-muted">
-        {#if id === 'writingStudy'}
-          Optional for future drafts. You can still save files without it.
-        {:else if id === 'learnChats'}
-          To keep an earlier message, choose <strong>Remember This</strong> beneath it.
-        {:else if id === 'aiSaves'}
-          Check “Allow changes” under Settings → AI providers → Profile access. Then ask your AI app
-          to save the thought again.
-        {:else}
-          Applies across chats.
-        {/if}
-      </p>
+      {#each grants.filter((key) => key !== id) as key}
+        <p class="text-small text-content-secondary">{scope[key]}</p>
+      {/each}
+      {#if !switching || combined}
+        <p class="text-small text-content-muted">
+          {#if id === 'writingStudy'}
+            Optional for future drafts. You can still save files without it.
+          {:else if id === 'learnChats'}
+            To keep an earlier message, choose <strong>Remember This</strong> beneath it.
+          {:else if id === 'aiSaves'}
+            Check “Allow changes” under Settings → AI providers → Profile access. Then ask your AI
+            app to save the thought again.
+          {:else}
+            {combined ? 'File permissions apply across chats.' : 'Applies across chats.'}
+          {/if}
+        </p>
+      {/if}
       <div class="action-footer">
-        {#if idle && canContinuePermission(id)}
+        {#if switching}
+          <Button
+            size="sm"
+            class="max-w-full whitespace-normal! h-auto! min-h-8 py-2"
+            disabled={busy || !idle}
+            onclick={() => void refresh(id, true, true)}
+          >
+            {combined ? 'Allow file changes & switch to Ask mode' : permissionChoices[id][0]}
+          </Button>
+        {:else if idle && canContinuePermission(id)}
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
             Allow &amp; continue
           </Button>

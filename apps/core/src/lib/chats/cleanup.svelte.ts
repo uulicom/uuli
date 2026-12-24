@@ -14,6 +14,7 @@ type Review = {
   action: 'Archive' | 'Delete';
   trees: Tree[];
   count: number;
+  workers: number;
   completed: number;
   resolve: (ok: boolean) => void;
 };
@@ -34,18 +35,24 @@ async function request(body: unknown) {
 }
 
 // Hold the original chat action until cleanup succeeds or the user chooses Keep.
-export async function reviewTrees(ids: string[], action: Review['action']): Promise<boolean> {
-  if (!ids.length) return true;
+export async function reviewTrees(
+  ids: string[],
+  action: Review['action'],
+  folder?: string
+): Promise<boolean> {
+  if (!ids.length && !folder) return true;
   if (cleanup.review || cleanup.busy) return false;
   cleanup.busy = true;
   cleanup.error = '';
   try {
-    const { trees }: { trees: Tree[] } = await request({ action: 'review-trees', ids });
-    if (!trees.length) return true;
+    const { trees, workers, count }: { trees: Tree[]; workers: number; count: number } =
+      await request({ action: 'review-trees', ids, folder, operation: action });
+    if (!trees.length && !workers) return true;
     return new Promise((resolve) => {
       cleanup.review = {
         action,
-        count: ids.length,
+        count,
+        workers,
         completed: 0,
         trees: trees.map((t) => ({ ...t, choice: 'keep' })),
         resolve

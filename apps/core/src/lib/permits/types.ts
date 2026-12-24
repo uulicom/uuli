@@ -88,6 +88,25 @@ export interface ProviderQuestion {
   multiple: boolean;
 }
 
+export interface OrchestrationReview {
+  action:
+    | 'grant_permissions'
+    | 'set_mode'
+    | 'advance_gate'
+    | 'swap_worker'
+    | 'retry'
+    | 'broadcast'
+    | 'stop';
+  runs: { id: string; title: string; workers: string[]; skip?: string }[];
+  mode?: string;
+  permissions?: Pick<WorkerPermissionProposal, 'autoSave' | 'commands' | 'commandPrefixes'>;
+  restart?: boolean;
+  stageRole?: 'all' | 'build';
+  reason?: string;
+  guidance?: string;
+  target?: string;
+}
+
 export interface PermitAsk {
   questions?: ProviderQuestion[];
   /** Display only. A reply needs a new turn in the original chat. */
@@ -111,6 +130,7 @@ export interface PermitAsk {
   connection?: { label: string; host: string; provider: 'Codex' | 'Claude' };
   setup?: ChatSetup;
   local?: {
+    orchestration?: OrchestrationReview;
     title: string;
     detail: string;
     credential?: import('../credentials.ts').CredentialPrompt;

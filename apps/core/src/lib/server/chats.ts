@@ -1,3 +1,5 @@
+import { deleteFamily } from './workflows/cascade.ts';
+import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
 import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
@@ -8,13 +10,10 @@ import {
   APPLY_DEFAULTS,
   chatDefaults,
   resolvedFolder,
-  connectorKey,
-  isolationKey,
   previousTreesKey,
-  treeKey,
-  projectKey
+  treeKey
 } from './folder-defaults.ts';
-import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
+import { chatTarget, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
 import { record, framesOf, scope, resume } from './diagnostics.ts';
@@ -206,10 +205,10 @@ export async function createChat(
     return db.transaction(async (tx) => {
       if (parent !== undefined) {
         const source = await tx.query(
-          'select id from chats where id=$1 and folder_id is not distinct from $2 for share',
+          'select id from chats where id=$1 and archived_at is null and folder_id is not distinct from $2 for share',
           [parent, folder ?? null]
         );
-        if (!source.rows.length) error(409, 'The parent chat moved or was deleted.');
+        if (!source.rows.length) error(409, 'The parent chat moved, was archived or was deleted.');
       }
       if (folder === undefined) return loose(tx);
       const result = await tx.query<Chat>(
@@ -319,6 +318,9 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
       !(
         await tx.query(
           `select 1 from chats c where id=$1 and not title_renamed
+       and coalesce(c.context,'') not like 'handoff:%'
+       and not exists (select 1 from chats child where child.context='handoff:'||c.id)
+       and not exists (select 1 from workflow_runs where parent_chat_id=c.id)
        and not exists (select 1 from chat_messages m where m.chat_id = c.id)
        and not exists (select 1 from unfinished u where u.chat_id = c.id)
        and not exists (select 1 from settings where key in ($2,$3)) for update`,
@@ -328,24 +330,9 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8)', [
-      chatChoiceKey(id),
-      projectKey(id),
-      isolationKey(id),
-      connectorKey(id),
-      previousTreesKey(id),
-      treeKey(id),
-      'github-watch:' + id,
-      'linked-pulls:' + id
-    ]);
-    await tx.query(
-      "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
-      ['chat:' + id]
-    );
-    await tx.query(`delete from chats where id = $1`, [id]);
-    return true;
+    return deleteFamily(tx, [id]);
   });
-  if (removed) await finishDeletedChats([id]);
+  if (removed) await finishDeletedChats(removed);
 }
 
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
@@ -403,8 +390,9 @@ export const chatsRunning = () => live.size > 0;
 
 // Run only after the delete commits. Stop answering normally keeps queued
 // messages, but deleting the chat must discard the entire queue.
-export async function finishDeletedChats(ids: readonly string[]) {
+export async function stopChatWork(ids: readonly string[]) {
   if (!ids.length) return;
+  revokeWorkerPermissions([...ids]);
   for (const id of ids) {
     const l = live.get(id);
     if (l) {
@@ -416,11 +404,17 @@ export async function finishDeletedChats(ids: readonly string[]) {
     clearOffers(id);
   }
   const stopped = stopSessions(new Set(ids));
+  await Promise.all(stopped.map((session) => stopPreview(session)));
+}
+
+export async function finishDeletedChats(ids: readonly string[]) {
+  if (!ids.length) return;
   await Promise.all([
+    stopChatWork(ids),
+    (await import('./workflows/input.ts')).restoreWorkflowInputs((await memory()).db),
     forgetDeveloperThreads(ids).catch(() => {}),
     removeChatTraces(ids),
-    ...ids.map(deleteChatMedia),
-    ...stopped.map((session) => stopPreview(session))
+    ...ids.map(deleteChatMedia)
   ]);
 }
 

@@ -51,6 +51,7 @@ test('handoff tools seal file passages and record only the gated result', async 
     'report_blocker',
     'propose_stage_complete',
     'reply_to_worker',
+    'manage_handoffs',
     'escalate_to_user'
   ] as const) {
     const exit = ('live:' + name) as Exit;

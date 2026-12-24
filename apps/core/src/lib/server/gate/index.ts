@@ -189,6 +189,7 @@ export const EXITS = {
   'live:report_blocker': ASKED,
   'live:propose_stage_complete': ASKED,
   'live:reply_to_worker': ASKED,
+  'live:manage_handoffs': ASKED,
   'live:escalate_to_user': ASKED,
   'live:start_chats': ASKED,
   'live:open_application': ASKED,

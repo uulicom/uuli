@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   offeredPermissions,
+  permissionGrants,
   permissionChoices,
   permissionIds,
   missingPermissions,
@@ -90,7 +91,7 @@ test('an explicit change to one permission posts only that Settings operation', 
 });
 
 test('each setting has a single action and a receipt, with prerequisites asked separately', () => {
-  assert.equal(permissionIds.length, 19);
+  assert.equal(permissionIds.length, 20);
   for (const id of permissionIds) {
     const [label, receipt] = permissionChoices[id];
     assert.ok(label && label !== 'Done');
@@ -104,4 +105,37 @@ test('each setting has a single action and a receipt, with prerequisites asked s
     ['liveWrites']
   );
   assert.deepEqual(offeredPermissions(['liveWrites'], { liveWrites: false }, []), []);
+});
+
+test('file and calendar cards disclose and require all missing prerequisites in one action', () => {
+  const state = {
+    liveReads: false,
+    liveWrites: false,
+    switchToAsk: false,
+    calendar: false,
+    liveCalendar: false
+  };
+  assert.deepEqual(offeredPermissions(['liveWrites', 'liveReads'], state, []), ['liveWrites']);
+  assert.deepEqual(permissionGrants('liveWrites', state), ['liveReads', 'liveWrites']);
+  assert.deepEqual(offeredPermissions(['liveCalendar', 'calendar'], state, []), ['liveCalendar']);
+  assert.deepEqual(permissionGrants('liveCalendar', state), [
+    'liveReads',
+    'calendar',
+    'liveCalendar'
+  ]);
+  assert.deepEqual(
+    permissionGrants('liveCalendar', { ...state, liveReads: true, liveCalendar: true }),
+    ['calendar']
+  );
+  assert.deepEqual(offeredPermissions(['switchToAsk'], state, ['liveReads']), []);
+  assert.deepEqual(offeredPermissions(['switchToAsk', 'liveReads'], state, ['switchToAsk']), []);
+  assert.deepEqual(offeredPermissions(['switchToAsk'], { switchToAsk: false }, []), []);
+  assert.deepEqual(offeredPermissions(['liveWrites', 'liveReads', 'switchToAsk'], state, []), [
+    'switchToAsk'
+  ]);
+  assert.deepEqual(permissionGrants('switchToAsk', state), [
+    'liveReads',
+    'liveWrites',
+    'switchToAsk'
+  ]);
 });

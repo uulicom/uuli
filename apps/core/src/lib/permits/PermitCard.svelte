@@ -4,6 +4,7 @@
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
   import CliSetup from './CliSetup.svelte';
   import CredentialForm from '../settings/CredentialForm.svelte';
+  import OrchestrationCard from './OrchestrationCard.svelte';
   import QuestionCard from './QuestionCard.svelte';
   import HandoffCard from './HandoffCard.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -123,7 +124,16 @@
   }
 </script>
 
-{#if ask.local?.credential}
+{#if ask.local?.orchestration}
+  <OrchestrationCard
+    review={ask.local.orchestration}
+    title={ask.local.title}
+    detail={ask.local.detail}
+    source={where ? ask.where : undefined}
+    {busy}
+    {reply}
+  />
+{:else if ask.local?.credential}
   {@const prompt = ask.local.credential}
   <ActionCard
     {busy}

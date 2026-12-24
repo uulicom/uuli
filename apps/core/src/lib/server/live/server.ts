@@ -137,6 +137,7 @@ export const TOOL_MS = {
   report_blocker: null,
   propose_stage_complete: null,
   reply_to_worker: null,
+  manage_handoffs: null,
   escalate_to_user: null,
   start_chats: null,
   open_application: 315_000,
@@ -798,7 +799,12 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
   );
 }
 
-function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]): McpServer {
+function buildServer(
+  turn: LiveTurn,
+  scope: string | null,
+  pending: LiveTool[],
+  management?: typeof import('../workflows/orchestrate.ts')
+): McpServer {
   const server = new McpServer(
     { name: LOCAL_SERVER, version: '0.0.1' },
     {
@@ -1225,6 +1231,18 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
             }
           })
       );
+  }
+  if (management && !worker) {
+    server.registerTool(
+      'manage_handoffs',
+      {
+        description:
+          'Only at the user’s request, manage this chat’s runs. Use handoff_status for IDs. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
+        inputSchema: management.manageSchema
+      },
+      (input) => answer(turn, 'manage_handoffs', () => management.manageHandoffs(turn, input))
+    );
+    turn.handoffParent = true;
   }
   if (turn.canStartChats) turn.handoffParent = true;
   if (turn.chat && (turn.canStartChats || turn.handoffParent) && !worker) {
@@ -1784,6 +1802,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'report_blocker',
             'propose_stage_complete',
             'reply_to_worker',
+            'manage_handoffs',
             'escalate_to_user',
             'start_chats',
             'open_application',
@@ -2713,7 +2732,18 @@ export async function handleLocalMcp(request: Request, remote = false): Promise<
         pending.push(name as LiveTool);
     };
   const group = new URL(request.url).searchParams.get('scope');
-  await buildServer(turn, group, pending).connect(transport);
+  let management: typeof import('../workflows/orchestrate.ts') | undefined;
+  if (
+    turn.chat &&
+    !turn.guest &&
+    group !== 'lookups' &&
+    !workflowWorkers.has(turn.chat) &&
+    (turn.canStartChats || turn.handoffParent)
+  ) {
+    const controls = await import('../workflows/orchestrate.ts');
+    if (await controls.ownsRuns(turn).catch(() => false)) management = controls;
+  }
+  await buildServer(turn, group, pending, management).connect(transport);
   const worker = turn.chat ? workflowWorkers.get(turn.chat) : undefined;
   const attribution = {
     chatId: turn.chat ?? undefined,

@@ -23,6 +23,20 @@ type Active = {
 };
 const active = new Map<string, Active>();
 
+// Only wake reviews that still belong to this live checkout. Each waiter
+// revalidates its own command or exact file proposal against the new scope.
+const pending = new Map<string, Set<() => void>>();
+export function onWorkerGrant(session: Session, wake: () => void) {
+  const waiting = pending.get(session.id) ?? new Set<() => void>();
+  pending.set(session.id, waiting);
+  waiting.add(wake);
+  if (activeWorkerGrant(session)) wake();
+  return () => {
+    waiting.delete(wake);
+    if (!waiting.size) pending.delete(session.id);
+  };
+}
+
 export function reviewWorkerPermissions(
   parent: string,
   folders: string[],
@@ -83,6 +97,7 @@ export function activateWorkerPermissions(
     },
     { once: true }
   );
+  pending.get(session.id)?.forEach((wake) => wake());
   return () => controller.abort();
 }
 

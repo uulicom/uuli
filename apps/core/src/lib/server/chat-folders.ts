@@ -1,27 +1,18 @@
+import { revokeWorkerPermissions } from './live/worker-grants.ts';
+import { chatFamily, deleteFamily, archiveFamily, restoreFamily } from './workflows/cascade.ts';
 import { githubKey } from './live/github-profile.ts';
 // Looking after many chats at once (select chats in the sidebar to delete,
 // archive or file them). A chat can be archived (tucked away, still found by search) and can sit
 // in one folder. Everything here takes many ids and says how many chats it changed, so the screen
 // can say the number it acted on.
 import { error } from '@sveltejs/kit';
-import {
-  APPLY_DEFAULTS,
-  chatDefaults,
-  checkDefaults,
-  folderKey,
-  connectorKey,
-  isolationKey,
-  previousTreesKey,
-  treeKey,
-  projectKey
-} from './folder-defaults.ts';
+import { APPLY_DEFAULTS, chatDefaults, checkDefaults, folderKey } from './folder-defaults.ts';
 import type { ChatChoice, FolderDefaults } from '../chats/models.ts';
 import { logFolderModes } from './approval-history.ts';
 import { sessionOf, setPreset, revokeMoved, revokeInherited } from './live/session.ts';
-import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import { finishDeletedChats, waiting } from './chats.ts';
+import { finishDeletedChats, stopChatWork, waiting } from './chats.ts';
 import { ACTIVE_MOVE, hasSeparateWorker, WORKER_MOVE } from '../chats/chat-move.ts';
 import { record } from './diagnostics.ts';
 
@@ -127,8 +118,7 @@ export async function renameFolder(id: string, name: unknown): Promise<boolean> 
 
 /**
  * Deletes a folder. Its chats go back to the main list, unless `chats` is 'delete': then the
- * chats the list shows under it are deleted with their messages. An archived chat that was in it
- * stays in the archive either way.
+ * visible chats go with their workers and messages. Unrelated archived chats stay in the archive.
  */
 export async function deleteFolder(
   id: string,
@@ -139,13 +129,14 @@ export async function deleteFolder(
   const done = await db.transaction(async (tx) => {
     if (opts.chats === 'delete') {
       const d = await tx.query<{ id: string }>(
-        `delete from chats where folder_id = $1 and archived_at is null returning id`,
+        'select id from chats where folder_id = $1 and archived_at is null for update',
         [id]
       );
-      gone.push(...d.rows.map((r) => r.id));
-      await tx.query(
-        "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
-        [gone.map((id) => 'chat:' + id)]
+      gone.push(
+        ...(await deleteFamily(
+          tx,
+          d.rows.map((r) => r.id)
+        ))
       );
     }
     const kept = await tx.query<{ archived_at: string | null }>(
@@ -158,20 +149,7 @@ export async function deleteFolder(
       [id]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [
-        folderKey(id),
-        githubKey(id),
-        ...gone.flatMap((id) => [
-          chatChoiceKey(id),
-          projectKey(id),
-          isolationKey(id),
-          connectorKey(id),
-          previousTreesKey(id),
-          treeKey(id),
-          'github-watch:' + id,
-          'linked-pulls:' + id
-        ])
-      ]
+      [folderKey(id), githubKey(id)]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
@@ -185,12 +163,14 @@ export async function archiveChats(ids: unknown): Promise<number> {
   const list = idsOf(ids);
   if (!list.length) return 0;
   const { db } = await memory();
-  const r = await db.query<{ id: string }>(
-    `update chats set archived_at = now() where id = any($1::text[]) and archived_at is null returning id`,
-    [list]
-  );
-  if (r.rows.length) await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
-  return r.rows.length;
+  const archived = await db.transaction((tx) => archiveFamily(tx, list));
+  if (archived.ids.length) {
+    // Invalidate grants issued by parent chats without discarding their own pending messages.
+    revokeWorkerPermissions(archived.ids);
+    await stopChatWork(archived.handoffs);
+    await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
+  }
+  return archived.ids.length;
 }
 
 /** Brings chats back from the archive, each to the folder it was in. Returns how many changed. */
@@ -198,12 +178,9 @@ export async function unarchiveChats(ids: unknown): Promise<number> {
   const list = idsOf(ids);
   if (!list.length) return 0;
   const { db } = await memory();
-  const r = await db.query<{ id: string }>(
-    `update chats set archived_at = null where id = any($1::text[]) and archived_at is not null returning id`,
-    [list]
-  );
-  if (r.rows.length) await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
-  return r.rows.length;
+  const count = await db.transaction((tx) => restoreFamily(tx, list));
+  if (count) await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
+  return count;
 }
 
 /**
@@ -247,16 +224,14 @@ export async function moveChats(
       error(409, WORKER_MOVE);
     }
     const moved = rows.map((c) => c.id);
+    const owned = await chatFamily(tx, moved, 'move');
     const family = await tx.query<{ id: string; context: string | null }>(
-      `with recursive family(id) as (
-         select id from chats where id=any($1::text[])
-         union
-         select c.id from chats c join family f on c.context='handoff:'||f.id
-       )
-       select id,context from chats where id in (select id from family)
-         and folder_id is distinct from $2 order by id for update`,
-      [moved, folder]
+      'select id,context from chats where id=any($1::text[]) and folder_id is distinct from $2 order by id for update',
+      [owned.ids, folder]
     );
+    // Moving an archived parent also brings back workers archived with it.
+    // Check ownership before moving anything across folder boundaries.
+    await restoreFamily(tx, moved);
     relocated.push(...family.rows.map((c) => c.id));
     if (relocated.length) {
       const active = await tx.query(
@@ -277,11 +252,7 @@ export async function moveChats(
       ]);
       await tx.query('update chats set folder_id=$2 where id=any($1::text[])', [relocated, folder]);
     }
-    // Only explicitly selected chats leave the archive or adopt new folder settings.
-    await tx.query(
-      'update chats set archived_at=null where id=any($1::text[]) and archived_at is not null',
-      [moved]
-    );
+    // Only explicitly selected chats adopt new folder settings.
     if (selected) {
       if (selected.choice) {
         const old = await tx.query<{ id: string; choice: ChatChoice | null }>(
@@ -311,7 +282,7 @@ export async function moveChats(
 }
 
 /**
- * Deletes exactly the chats named, with their messages, and the folders named. A chat left in a
+ * Deletes the chats named, with their workers and messages, and the folders named. A chat left in a
  * deleted folder goes back to the main list. Returns how many of each were deleted.
  */
 export async function deleteChats(
@@ -324,41 +295,18 @@ export async function deleteChats(
   const db = (await memory()).db;
   const deleted: string[] = [];
   const done = await db.transaction(async (tx) => {
-    // The messages go with their chat (`on delete cascade`), as they do for one chat.
-    const c = list.length
-      ? await tx.query<{ id: string }>(
-          `delete from chats where id = any($1::text[]) returning id`,
-          [list]
-        )
-      : { rows: [] };
-    deleted.push(...c.rows.map((r) => r.id));
-    await tx.query(
-      "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
-      [deleted.map((id) => 'chat:' + id)]
-    );
-    await tx.query('delete from settings where key=any($1::text[])', [
-      [
-        ...gone.map(folderKey),
-        ...gone.map(githubKey),
-        ...deleted.flatMap((id) => [
-          chatChoiceKey(id),
-          projectKey(id),
-          isolationKey(id),
-          connectorKey(id),
-          previousTreesKey(id),
-          treeKey(id),
-          'github-watch:' + id,
-          'linked-pulls:' + id
-        ])
-      ]
-    ]);
-    if (!gone.length) return { chats: c.rows.length, folders: 0 };
+    deleted.push(...(await deleteFamily(tx, list)));
+    if (gone.length)
+      await tx.query('delete from settings where key=any($1::text[])', [
+        [...gone.map(folderKey), ...gone.map(githubKey)]
+      ]);
+    if (!gone.length) return { chats: deleted.length, folders: 0 };
     await tx.query(`update chats set folder_id = null where folder_id = any($1::text[])`, [gone]);
     const f = await tx.query<{ id: string }>(
       `delete from chat_folders where id = any($1::text[]) returning id`,
       [gone]
     );
-    return { chats: c.rows.length, folders: f.rows.length };
+    return { chats: deleted.length, folders: f.rows.length };
   });
   if (done.folders) revokeMoved([], gone);
   await finishDeletedChats(deleted);

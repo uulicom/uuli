@@ -332,6 +332,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
   },
   'live:reply_to_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:manage_handoffs': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:escalate_to_user': {
     unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
   },

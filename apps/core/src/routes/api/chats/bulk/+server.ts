@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { chatFamily } from '#lib/server/workflows/cascade.ts';
 import { memory } from '@uuli/memory';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { BULK_MAX } from '#lib/server/chat-folders.ts';
@@ -17,6 +18,7 @@ export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
     mode?: unknown;
+    operation?: unknown;
     token?: unknown;
     open?: unknown;
     name?: unknown;
@@ -38,15 +40,41 @@ export async function POST({ request }) {
       if (body.ids.length > BULK_MAX || body.ids.some((id) => typeof id !== 'string'))
         error(400, 'Invalid chat list');
       const db = (await memory()).db;
+      const busy = (id: string) => waiting(id).thinking;
+      // A direct review in Settings concerns one checkout only. Expand the
+      // selection only for the corresponding chat action.
+      if (
+        body.action === 'review-trees' &&
+        (body.operation === 'Archive' || body.operation === 'Delete')
+      ) {
+        const roots =
+          typeof body.folder === 'string'
+            ? (
+                await db.query<{ id: string }>(
+                  'select id from chats where folder_id=$1 and archived_at is null',
+                  [body.folder]
+                )
+              ).rows.map((row) => row.id)
+            : body.ids;
+        const { ids, workers } = await chatFamily(
+          db,
+          roots,
+          body.operation === 'Archive' ? 'archive' : 'delete'
+        );
+        return json({
+          trees: await reviewChatTrees(ids, busy),
+          workers,
+          count: ids.length - workers
+        });
+      }
       const { rows } = await db.query<{ id: string }>(
         'select id from chats where id=any($1::text[])',
         [body.ids]
       );
-      const busy = (id: string) => waiting(id).thinking;
       if (body.action === 'review-trees')
         return json({
           trees: await reviewChatTrees(
-            rows.map((c) => c.id),
+            rows.map((row) => row.id),
             busy
           )
         });

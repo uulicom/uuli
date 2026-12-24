@@ -90,7 +90,8 @@ type Change = {
 // A chat picker changes only its own active task. The run picker can also change future steps.
 export async function setRunMode(
   input: unknown,
-  current?: { task: string; session?: string; profile: string }
+  current?: { task: string; session?: string; profile: string },
+  reviewed?: { parent: string; runs: Run[] }
 ) {
   const parsed = request.safeParse(input);
   if (!parsed.success) error(400);
@@ -98,24 +99,50 @@ export async function setRunMode(
   const { db } = await memory();
   const changes: Change[] = [];
   const { count, downloads } = await db.transaction(async (tx) => {
-    const runs = await tx.query<Run>(
-      `select * from workflow_runs
+    const runs = reviewed
+      ? await tx.query<Run>(
+          "select * from workflow_runs where parent_chat_id=$1 and id=any($2::text[]) and status not in ('completed','cancelled','failed') order by id for update",
+          [reviewed.parent, reviewed.runs.map((r) => r.id)]
+        )
+      : await tx.query<Run>(
+          `select * from workflow_runs
       where ${runId ? 'id' : 'batch_id'}=$1 and status not in ('completed','cancelled','failed')
       order by id for update`,
-      [runId ?? batchId]
-    );
+          [runId ?? batchId]
+        );
+    if (
+      reviewed &&
+      (runs.rows.length !== reviewed.runs.length ||
+        runs.rows.some(
+          (run) =>
+            !reviewed.runs.some(
+              (r) => r.id === run.id && r.version === run.version && run.folder_id === r.folder_id
+            )
+        ))
+    )
+      error(409);
     const access =
       (await tx.query<{ value: AccessChoice }>("select value from settings where key='access'"))
         .rows[0]?.value ?? null;
     let count = 0;
     for (const run of runs.rows) {
-      if (version !== undefined && run.version !== version) error(409);
+      if (!reviewed && version !== undefined && run.version !== version) error(409);
       const stage = run.stages[run.current_stage_index];
       if (!stage?.workers) error(409);
       const affected = run.stages
         .slice(run.current_stage_index)
         .filter((s) => (current ? s === stage : stageRole === 'all' || s.role === 'build'));
       if (!affected.length) continue;
+      if (
+        reviewed &&
+        faster(mode) &&
+        affected.some(
+          (step) =>
+            step.handoff?.developer?.isolated === false ||
+            !['new_worktree', 'shared_worktree'].includes(step.workspace.mode)
+        )
+      )
+        error(409);
       const tasks = (
         await tx.query<Task & { checkout?: string }>(
           `select *, workspace->>'checkout' as checkout from workflow_tasks where run_id=$1 and stage_id=$2
@@ -233,6 +260,8 @@ export async function setRunMode(
     await logApproval(chat, 'chat-mode', faster(mode) ? 'allowed' : 'revoked', 'chat');
     if (session && faster(mode)) await logPreset(chat, choice, downloads);
   }
-  await restoreWorkflowInputs(db, runId);
+  if (reviewed) {
+    for (const run of reviewed.runs) await restoreWorkflowInputs(db, run.id);
+  } else await restoreWorkflowInputs(db, runId);
   return { count };
 }
