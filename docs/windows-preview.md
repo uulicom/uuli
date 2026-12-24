@@ -1,10 +1,10 @@
 # Uuli for Windows
 
-Local builds are unsigned. The [desktop draft](desktop-drafts.md) supplies signed previews for install testing. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime and offline models.
+Local builds are unsigned. The [desktop draft](desktop-drafts.md) supplies signed previews for install testing. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime, setup narration and Parakeet V2 dictation.
 
 ## Try it
 
-Open **Uuli** from Start. The first launch unpacks no extra model downloads. Allow time for the server and local database to start. Keep Windows security controls enabled. If policy blocks unsigned software, use a reviewed signed build.
+Open **Uuli** from Start. First setup needs internet for local search. Uuli downloads about 85 MB for multilingual search from models.uuli.com and verifies the files before scanning. If setup is interrupted, reconnect and choose **Retry**, then **Get Started**. After the first download, the verified model works offline. Allow time for the server and local database to start. Keep Windows security controls enabled. If policy blocks unsigned software, use a reviewed signed build.
 
 1. Choose **Private** for a local reveal and search without an AI login. Fully connected includes saved chat notification previews by default. Select **Customize what Uuli touches** to review sources and folders. Start the scan with **Get Started** or **Save & Go**. Windows can redirect everyday folders to a host or file server. Those outside the profile start unchecked. Deep browser reads include address query values, which can contain private information. Leave **Note my day after the scan** off for a one-time read.
 2. Play or read the reveal. A quiet machine can produce a short one. Use **Ctrl+K** to search for a file you know was in a selected folder. Try adding, completing and undoing a task.
@@ -77,17 +77,20 @@ Staging alone works without private model assets. It builds Core, starts the bun
 
 ### Make the installer
 
+The draft workflow copies verified narration from the same run’s Mac build before signing the Windows installers. A local Windows stage has no setup clips. Copy the matching Mac build’s `apps/desktop/stage/server/setup-clips/` directory (including `clips.json`) outside the Windows stage and point `UULI_SETUP_CLIPS` at it before bundling. The command recreates the stage, copies the clips, then checks every required clip. To inspect only the native stage before adding clips, use `node apps/desktop/scripts/check-bundle.ts --windows --before-clips --server apps/desktop/stage/server`.
+
 The release fetch requires a GitHub CLI login with access to `uulicom/uuli-models`. Use a clean checkout where `packages/models/assets` is empty or absent. Keep existing models and profiles elsewhere. The second fetch supplies the Windows Pocket TTS binary, license and notices. A missing model may also require accepting Kyutai's terms. The private release already supplies the approved voice. Never substitute a test voice.
 
 ```powershell
 npm run fetch-shipping -w @uuli/models
 npm run fetch-voice -w @uuli/models -- --target win32-x64
+$env:UULI_SETUP_CLIPS = 'C:\UuliBuild\setup-clips'
 npm run bundle:windows -w @uuli/desktop
 $bundle = "apps\desktop\src-tauri\target\$target\release\bundle\nsis"
 Get-ChildItem $bundle -Filter '*-setup.exe' | Get-FileHash -Algorithm SHA256
 ```
 
-If the exact reviewed assets are already available locally, the bundle command can use them directly. It stages only the files in `windows-models.ts` and verifies their contents before the NSIS build. The preview uses the version in the Tauri config, not a release tag. The default package is large, about 1.1 GiB compressed. It includes local search, English and multilingual inference, reactions, dictation and the approved Uuli voice. The separate Pocket TTS program runs as x64 on both targets. Windows on Arm needs x64 emulation for that step. Core and the shell run natively on Arm64. Native Postgres, the optional Decima model and online runtime pack installation are outside this preview.
+If the exact reviewed assets are already available locally, the bundle command can use them directly. It stages only the files in `windows-models.ts` and verifies their contents before the NSIS build. The preview uses the version in the Tauri config, not a release tag. The optional English model, reactions, Whisper Base English and voice data download as needed. Only the versioned file request goes to models.uuli.com. The app checks the archive and each file against pinned SHA-256 values and reuses verified packs offline. The separate Pocket TTS program runs as x64 on both targets. Windows on Arm needs x64 emulation for that step. Core and the shell run natively on Arm64. Native Postgres and the optional Decima model are outside this preview.
 
 ```powershell
 node apps/desktop/scripts/check-bundle.ts --windows --server apps/desktop/stage/server
@@ -97,7 +100,7 @@ The check rejects missing or modified model files, extra model and voice files, 
 
 ## Release checks
 
-- [.github/workflows/windows.yml](../.github/workflows/windows.yml) exercises the public x64 build on Windows pull requests and manual runs. It uses fictional fixtures, no private downloads, no cloud identity and no publication step. Arm64 and full offline installers need separate verification.
+- [.github/workflows/windows.yml](../.github/workflows/windows.yml) exercises the public x64 build on Windows pull requests and manual runs. It uses fictional fixtures, no private downloads, no cloud identity and no publication step. Verify both signed installers separately. Try first setup offline, reconnect and retry, then restart offline and try a local search.
 - Verify an install on a clean Windows user, start from the Start menu and exercise the steps above. Test both architectures on their intended hardware, microphone permissions, a real provider profile, a read-only account, denial and revocation, paused tracking, an online-only OneDrive file and a locked file. Verify upgrade, uninstall and retention with a disposable profile first.
 - For a switch between x64 and Arm64, quit and uninstall the earlier preview through **Installed apps** before installing the other one. A silent, same-version cross-architecture install can leave old native libraries and web assets. The two installers use the same app identity and installation folder.
 - App files are in `%LOCALAPPDATA%\Uuli`, local memory and settings in `%APPDATA%\Uuli`, and the Core log in `%LOCALAPPDATA%\Uuli\Logs\core.log`. Treat all as private. Do not rely on uninstall to erase data or revoke remote accounts. Remove connections in the app first if that is your intention. This build does not have the Mac encrypted vault or automatic updater.

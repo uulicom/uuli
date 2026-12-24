@@ -21,8 +21,13 @@ function fixture(t: TestContext) {
   function make(text: string) {
     const data = Buffer.from(text);
     writeFileSync(join(home, path), data);
-    const bytes = execFileSync('/usr/bin/tar', ['-czf', '-', '-C', home, path], {
-      env: { COPYFILE_DISABLE: '1' }
+    const tar =
+      process.platform === 'win32'
+        ? join(process.env.SystemRoot!, 'System32/tar.exe')
+        : '/usr/bin/tar';
+    const bytes = execFileSync(tar, ['-czf', '-', '-C', home, path], {
+      env: { COPYFILE_DISABLE: '1' },
+      windowsHide: true
     });
     const search = { ...pin('search/v1.tar.gz', bytes), files: [pin(path, data)] };
     return { bytes, packs: { ...runtimePacks, search } };

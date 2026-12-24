@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   type Status = { ready: boolean; bytes: number; total: number };
   let download = $state<Status | null>(null);
   let failed = $state(false);
@@ -52,10 +53,22 @@
       Local search needs a download. Check your connection and available space.
       <button class="font-semibold underline" onclick={start}>Retry</button>
     {:else if download}
-      Preparing local search ({Math.floor(download.bytes / 1000000)} of {Math.ceil(
-        download.total / 1000000
-      )} MB). Voice controls download next in the background (320 MB). These downloads send no personal
-      content.
+      <div class="flex items-center justify-between gap-4 font-semibold">
+        {download.bytes >= download.total ? 'Verifying local search' : 'Downloading local search'}
+        <span class="text-content-muted tabular-nums">
+          {Math.round(download.bytes / 1000000)} of {Math.round(download.total / 1000000)} MB
+        </span>
+      </div>
+      <progress
+        class="my-2 block h-1.5 w-full accent-accent-label"
+        aria-label="Local search download"
+        value={download.bytes}
+        max={download.total}
+      ></progress>
+      {#if platform.macDesktop}
+        Voice controls download next in the background (320 MB).
+      {/if}
+      Your files stay on this computer.
     {/if}
   </aside>
 {/if}

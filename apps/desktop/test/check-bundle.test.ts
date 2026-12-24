@@ -67,16 +67,23 @@ test('Windows staging copies only reviewed engines, models and voices', () => {
   const pins = windowsModels();
   assert.ok(pins.has('pocket-tts/win32-x64/pocket-tts.exe'));
   assert.ok(pins.has('pocket-tts/voices/uuli.safetensors'));
+  assert.ok(!pins.has('pocket-tts/model/model.safetensors'));
+  assert.ok(pins.has('runtime-packs'));
+  assert.ok(![...pins.keys()].some((p) => p.startsWith('onnx-community/')));
   assert.ok(pins.has('dictation/parakeet-v2/encoder-model.int8.onnx'));
-  assert.ok(pins.has('Xenova/multilingual-e5-small/tokenizer.json'));
+  assert.ok(![...pins.keys()].some((p) => /^(Xenova|uuli)\//.test(p)));
   assert.ok(![...pins.keys()].some((p) => /decima|darwin|multilingual-e5-base/.test(p)));
   const engine = 'pocket-tts/win32-x64/pocket-tts.exe';
   put(MODELS + '/' + engine);
   put(MODELS + '/pocket-tts/voices/private.safetensors');
   put(MODELS + '/dictation/private.wav');
+  const whisper = 'onnx-community/whisper-base.en/onnx/encoder_model.onnx';
+  put(MODELS + '/' + whisper);
   const dest = join(work, 'models');
   stageWindowsModels(join(server, MODELS), dest);
   assert.ok(existsSync(join(dest, engine)));
+  assert.ok(existsSync(join(dest, 'runtime-packs')));
+  assert.ok(!existsSync(join(dest, whisper)));
   assert.ok(!existsSync(join(dest, 'pocket-tts/voices/private.safetensors')));
   assert.ok(!existsSync(join(dest, 'pocket-tts/darwin-arm64')));
   assert.ok(!existsSync(join(dest, 'dictation/private.wav')));
@@ -85,12 +92,29 @@ test('Windows staging copies only reviewed engines, models and voices', () => {
 test('Windows preflight rejects tampered, missing and extra files and a leaked key', async () => {
   put(MODELS + '/pocket-tts/win32-x64/pocket-tts.exe', 'different');
   put(MODELS + '/private.onnx');
+  put(MODELS + '/runtime-packs', 'bad stamp');
   put('test.key', '-----BEGIN PRIVATE KEY-----');
   const errors = await checkWindowsServer(server);
   assert.ok(errors.includes('Changed Windows model file: pocket-tts/win32-x64/pocket-tts.exe'));
   assert.ok(errors.includes('Missing Windows model file: dictation/parakeet-v2/vocab.txt'));
   assert.ok(errors.includes('Unexpected model file: private.onnx'));
+  assert.ok(errors.includes('Changed Windows model file: runtime-packs'));
   assert.ok(errors.includes('a key, certificate or keychain: test.key'));
+});
+
+test('Windows requires intact offline clips before signing and after installation', async () => {
+  const line = Object.values(SETUP_SCRIPT).flat()[0];
+  const id = createHash('sha256').update(line).digest('hex');
+  const checkClips = async () =>
+    (await checkWindowsServer(server)).filter((e) => /clip|audio/.test(e));
+  assert.deepEqual(await checkClips(), []);
+  put('setup-clips/' + id + '.m4a', 'tampered');
+  assert.ok((await checkClips()).includes('Missing or altered setup clip ' + id));
+  rmSync(join(server, 'setup-clips'), { recursive: true });
+  assert.ok((await checkClips()).includes('Missing setup clip manifest'));
+  assert.ok(
+    !(await checkWindowsServer(server, process.arch, true)).some((e) => e.includes('clip'))
+  );
 });
 
 test('a clean bundle passes', async () => {
