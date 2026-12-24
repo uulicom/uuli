@@ -9,6 +9,12 @@
 mod appearance;
 #[cfg(target_os = "macos")]
 mod artifact;
+#[cfg(windows)]
+#[path = "artifact_windows.rs"]
+mod artifact;
+#[cfg(target_os = "linux")]
+#[path = "artifact_linux.rs"]
+mod artifact;
 mod awake;
 #[cfg(any(test, not(target_os = "macos")))]
 mod desktop_frame;
@@ -249,6 +255,7 @@ fn main() {
         awake::awake_extend,
         awake::awake_update,
         awake::awake_stop,
+        artifact::artifact,
         startup::launch_update,
         startup::startup_export
     ]);
@@ -263,6 +270,7 @@ fn main() {
         awake::awake_stop,
         overlay::win32::paste_draft,
         appearance::set_appearance,
+        artifact::artifact,
         startup::launch_update,
         startup::startup_export
     ]);
