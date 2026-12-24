@@ -117,7 +117,7 @@
           <MissionControl
             {library}
             {folder}
-            startTask={platform.can('live-commands')
+            startTask={platform.worktreeHandoffs
               ? () => goto(agentsLink(folder, 'workflows', ''))
               : undefined}
             onWaiting={(n) => (active = n)}

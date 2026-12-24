@@ -5,6 +5,7 @@
 // a send or read a one-time code through Uuli's own pages. Each page holds a random cookie; one
 // first given while a command ran is never honoured, so a command cannot fetch one and use it.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { inside } from './scope.ts';
 import { createHash, randomBytes } from 'node:crypto';
 
 export const PAGE_COOKIE = 'uuli_page';
@@ -66,7 +67,7 @@ export const commandsRunning = (folder?: string): number => {
     guard.running +
     developerPreviews.size -
     [...previews.values(), ...developerPreviews.values()].filter(
-      (f) => f !== folder && !f.startsWith(folder + '/') && !folder.startsWith(f + '/')
+      (f) => !inside(folder, f) && !inside(f, folder)
     ).length
   );
 };

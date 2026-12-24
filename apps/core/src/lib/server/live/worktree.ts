@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { copyFile, mkdtemp, writeFile, readdir, lstat, rm } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
@@ -27,14 +27,18 @@ import {
   trashFiles,
   linuxWorktreeAvailable,
   linuxWorktreeCommand,
+  windowsWorktreeAvailable,
+  windowsWorktreeGit,
   os,
   machine
 } from '@uuli/platform';
 import { nativeEnvironment } from '../developer-env.ts';
+import { inside } from './scope.ts';
+import { gitFileName, gitLinkPath } from './worktree-paths.ts';
 import { validRef } from './repo.ts';
 import { previousTreesKey, treeKey, connectorKey, checkoutSettings } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
-import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
+import { boxMissing, SANDBOX_EXEC } from './box.ts';
 import { recordDone, recordStart, newId, steps } from './journal.ts';
 import { addable } from './write-scope.ts';
 import {
@@ -71,19 +75,35 @@ const directory = (path: string) =>
   lstatSync(path, { throwIfNoEntry: false })?.isDirectory() && realpathSync(path) === path;
 const location = () => join(realpathSync(readHome()!), 'Uuli Worktrees');
 
+function registrationValue(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.nlink !== 1 || info.size > 8192 || realpathSync(path) !== path)
+    return '';
+  return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
+}
+
+function markerTarget(marker: string) {
+  const value = registrationValue(marker);
+  return value.startsWith('gitdir: ') ? gitLinkPath(value.slice('gitdir: '.length)) : null;
+}
+
+function identifies(reg: string, marker: string, common: string) {
+  return (
+    dirname(reg) === join(common, 'worktrees') &&
+    directory(reg) &&
+    gitLinkPath(registrationValue(join(reg, 'gitdir'))) === marker &&
+    registrationValue(join(reg, 'commondir')).replaceAll(sep, '/') === '../..'
+  );
+}
+
 // The project selected in folder settings can itself be a linked checkout.
 export function commonDir(source: string) {
   const marker = join(source, '.git');
   if (directory(marker)) return marker;
-  if (!lstatSync(marker).isFile()) return null;
-  const common = gitFolderOf(source);
-  if (!common || basename(common) !== '.git' || !directory(common)) return null;
-  const reg = readFileSync(marker, 'utf8').trimEnd().slice('gitdir: '.length);
-  if (
-    dirname(reg) !== join(common, 'worktrees') ||
-    !directory(reg) ||
-    readFileSync(join(reg, 'gitdir'), 'utf8').trimEnd() !== marker
-  )
+  const reg = markerTarget(marker);
+  if (!reg) return null;
+  const common = dirname(dirname(reg));
+  if (basename(common) !== '.git' || !directory(common) || !identifies(reg, marker, common))
     return null;
   return common;
 }
@@ -156,18 +176,9 @@ export function linkedCheckout(tree: Worktree): { branch?: string } | false {
     )
       return false;
     const marker = join(folder, '.git');
-    if (!lstatSync(marker).isFile()) return false;
     const reg = join(tree.common, 'worktrees', basename(folder));
-    if (!directory(reg) || readFileSync(marker, 'utf8').trimEnd() !== 'gitdir: ' + reg)
-      return false;
-    const value = (name: string) => {
-      const path = join(reg, name);
-      const info = lstatSync(path);
-      if (!info.isFile() || info.size > 8192 || realpathSync(path) !== path) return '';
-      return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
-    };
-    if (value('gitdir') !== marker || realpathSync(join(reg, value('commondir'))) !== tree.common)
-      return false;
+    if (markerTarget(marker) !== reg || !identifies(reg, marker, tree.common)) return false;
+    const value = (name: string) => registrationValue(join(reg, name));
     const head = value('HEAD');
     const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
     if (branch) return { branch };
@@ -222,6 +233,7 @@ ${
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
 export function worktreeMissing() {
+  if (os === 'win32') return !windowsWorktreeAvailable();
   return os === 'linux' ? !linuxWorktreeAvailable() : !!boxMissing();
 }
 
@@ -269,6 +281,7 @@ async function git(
   scratch?: string,
   prefix?: number
 ) {
+  if (os === 'win32') return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix);
   const command =
     os === 'linux'
       ? linuxWorktreeCommand(tree, args, mode, scratch)
@@ -356,13 +369,7 @@ async function snapshotRepo(folder: string) {
   const { check, titlesOnlyAt } = await import('./scope.ts');
   if (titlesOnlyAt(folder, access) || titlesOnlyAt(dirname(common), access)) return;
   const allowed = (file: string) => {
-    if (
-      !file ||
-      /[\r\n\ufffd]/.test(file) ||
-      file.startsWith('/') ||
-      file.split('/').includes('..')
-    )
-      return false;
+    if (!gitFileName(file)) return false;
     const path = join(folder, file);
     const result = check(path, access);
     if (!result.ok || result.path !== path || titlesOnlyAt(path, access)) return false;
@@ -381,15 +388,20 @@ export async function snapshotWorktreeTree(folder: string) {
     const repo = await snapshotRepo(folder);
     if (!repo) return;
     const marker = join(folder, '.git');
-    const gitDir = directory(marker)
-      ? marker
-      : readFileSync(marker, 'utf8').trimEnd().slice('gitdir: '.length);
-    if (gitDir !== repo.tree.common && dirname(gitDir) !== join(repo.tree.common, 'worktrees'))
+    const gitDir = directory(marker) ? marker : markerTarget(marker);
+    if (!gitDir || (gitDir !== repo.tree.common && !identifies(gitDir, marker, repo.tree.common)))
       return;
     const index = join(gitDir, 'index');
-    if (!lstatSync(index).isFile() || realpathSync(index) !== index) return;
-    scratch = await mkdtemp(join(realpathSync(tmpdir()), 'uuli-tree-'));
-    await copyFile(index, join(scratch, 'index'));
+    const info = lstatSync(index, { throwIfNoEntry: false });
+    // An empty first commit can have no index yet.
+    if (!info ? os !== 'win32' : !info.isFile() || realpathSync(index) !== index) return;
+    scratch = await mkdtemp(
+      join(
+        process.platform === 'win32' ? realpathSync.native(tmpdir()) : realpathSync(tmpdir()),
+        'uuli-tree-'
+      )
+    );
+    if (info) await copyFile(index, join(scratch, 'index'));
     const options = [...checkoutArgs, '-c', 'core.splitIndex=false'];
     const snapshot = (...args: string[]) =>
       git(repo.tree, folder, [...options, ...args], 'snapshot', scratch);
@@ -467,7 +479,11 @@ export async function diffWorktreeTrees(
     // A file that replaced a directory would also select the old directory's private files.
     const selected = new Set(files);
     for (const path of paths) {
-      for (let parent = dirname(path); parent !== '.' && parent !== '/'; parent = dirname(parent)) {
+      for (
+        let parent = posix.dirname(path);
+        parent !== '.' && parent !== '/';
+        parent = posix.dirname(parent)
+      ) {
         if (selected.has(parent)) return;
       }
     }
@@ -495,7 +511,7 @@ export async function workflowChanges(tree: Worktree, path?: string) {
     return;
   const { check } = await import('./scope.ts');
   const allowed = (file: string) => {
-    if (!file || file.startsWith('/') || file.includes('..') || /[\r\n]/.test(file)) return false;
+    if (!gitFileName(file) || file.includes('..')) return false;
     const p = join(tree.folder, file);
     const result = check(p, access);
     return result.ok && result.path === p;
@@ -640,7 +656,8 @@ async function copySettings(chat: string, tree: Worktree, signal?: AbortSignal) 
   if (!plan) return true;
   if (tree.base === 'branch' && (!plan.baseBranch || tree.baseRef !== plan.baseBranch)) return true;
   const { files } = plan;
-  if (await unignoredPreviewFile(tree, files)) return false;
+  if (files.some((name) => !gitFileName(name)) || (await unignoredPreviewFile(tree, files)))
+    return false;
   const ignored = await git(tree, tree.source, ['check-ignore', '--', ...files], 'inspect');
   const matches = new Set(ignored?.trimEnd().split('\n'));
   if (files.some((name) => !matches.has(name))) return false;
@@ -655,7 +672,7 @@ async function copySettings(chat: string, tree: Worktree, signal?: AbortSignal) 
     return false;
   const copies = files.map((name) => {
     const { path, info } = fileAt(tree.source, name);
-    const parent = dirname(name);
+    const parent = posix.dirname(name);
     const target = join(tree.folder, name);
     if (
       (parent !== '.' && !setupDirectory(tree.folder, parent)) ||
@@ -811,12 +828,7 @@ async function create(
   if (!common || !addable(dirname(common), access).ok)
     return failure('Choose a Git checkout whose main project Uuli can access.');
   if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
-  if (
-    !directory(root) ||
-    source === root ||
-    root.startsWith(source + '/') ||
-    existsSync(join(root, '.git'))
-  )
+  if (!directory(root) || inside(source, root) || existsSync(join(root, '.git')))
     return failure(
       'Choose a project outside ~/Uuli Worktrees and check that folder is not a link or repository.'
     );
@@ -1073,12 +1085,7 @@ function orphaned(tree: Worktree) {
   )
     return false;
   const marker = join(tree.folder, '.git');
-  const info = lstatSync(marker);
-  return (
-    info.isFile() &&
-    info.size <= 8192 &&
-    readFileSync(marker, 'utf8').trimEnd() === 'gitdir: ' + registration(tree)
-  );
+  return markerTarget(marker) === registration(tree);
 }
 
 function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, orphan: boolean) {
@@ -1232,8 +1239,10 @@ export async function reviewRemoval(
     };
     // Status alone doesn't change when someone edits an already modified file.
     const changed = entries.map((e) => {
-      const path = join(tree.folder, e.slice(3));
-      if (!path.startsWith(tree.folder + '/') || !directory(dirname(path))) return null;
+      const file = e.slice(3).replace(/\/$/, '');
+      if (!gitFileName(file)) throw Error();
+      const path = join(tree.folder, file);
+      if (!inside(tree.folder, path) || !directory(dirname(path))) return null;
       return identity(path);
     });
     return reviewed(
@@ -1335,9 +1344,11 @@ export async function removeWorktree(
           !lstatSync(tree.folder, { throwIfNoEntry: false });
         if (!removed)
           return failure(
-            os === 'linux'
-              ? 'Uuli couldn’t move the worktree to Trash. Check the folder and its permissions.'
-              : 'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
+            os === 'win32'
+              ? 'Uuli couldn’t move the worktree to the Recycle Bin. Check the folder and its permissions.'
+              : os === 'linux'
+                ? 'Uuli couldn’t move the worktree to Trash. Check the folder and its permissions.'
+                : 'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
           );
       }
     } finally {
@@ -1377,7 +1388,10 @@ export async function removeWorktree(
     if (cleared === null)
       return {
         ok: true as const,
-        warning: 'The worktree is in Trash, but Git still lists it. The branch is safe.'
+        warning:
+          os === 'win32'
+            ? 'The worktree is in the Recycle Bin, but Git still lists it. The branch is safe.'
+            : 'The worktree is in Trash, but Git still lists it. The branch is safe.'
       };
     outcome = 'trashed';
     return { ok: true as const };

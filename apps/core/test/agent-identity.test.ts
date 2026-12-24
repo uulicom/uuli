@@ -13,8 +13,8 @@ const home = process.env.UULI_SCAN_HOME!;
 const bin = join(home, 'bin');
 const profileDir = join(home, '.codex');
 mkdirSync(bin);
-mkdirSync(profileDir);
-writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+mkdirSync(profileDir, { mode: 0o700 });
+writeFileSync(join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'), '', { mode: 0o700 });
 writeFileSync(join(profileDir, 'config.toml'), 'model = "example"');
 process.env.PATH = bin + delimiter + process.env.PATH;
 process.env.UULI_APP = '1';
@@ -108,7 +108,7 @@ const fake = fakeCli(async (run) => {
 useCliRunner(fake.runner);
 after(() => useCliRunner(null));
 
-test('avatar style stays opt-in and no agent context is accepted', () => {
+test('avatar style stays opt-in and private agent instructions are rejected', () => {
   const style = (style: string) =>
     identityPrompt(identityRequest.parse({ ...portrait, style })).system.join(' ');
   assert.match(style('uuli'), /clay/);
@@ -333,4 +333,22 @@ test('portrait accepts a current-turn Codex image without a temporary file', asy
   const response = await generate({ ...portrait, description: 'event portrait' });
   const bytes = Buffer.from(await response.arrayBuffer());
   assert.equal(PNG.sync.read(bytes).width, 256);
+});
+
+test('both portrait styles send only the current name and role as fenced character cues', async () => {
+  const agent = { name: 'Luis', role: 'Robotics engineer' };
+  for (const style of ['uuli', 'custom']) {
+    const input = { ...portrait, ...agent, style };
+    const { system, prompt } = identityPrompt(identityRequest.parse(input));
+    assert.deepEqual(prompt, [
+      { theirs: 'Agent name: Luis' },
+      { theirs: 'Role: Robotics engineer' },
+      { theirs: portrait.description }
+    ]);
+    assert.doesNotMatch(system.join(' '), /Luis|Robotics engineer/);
+    assert.equal(identityRequest.safeParse({ ...input, project: true }).success, false);
+    await generate(input);
+    assert.match(fake.runs.at(-1)!.input, /Agent name: Luis/);
+    assert.match(fake.runs.at(-1)!.input, /Role: Robotics engineer/);
+  }
 });

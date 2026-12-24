@@ -10,6 +10,7 @@ const SYSTEMS: Os[] = ['darwin', 'win32', 'linux'];
 const SHARED: FeatureId[] = [
   'tools',
   'git',
+  'git-worktrees',
   'agents',
   'browser',
   'files',
@@ -42,7 +43,6 @@ const ON_LINUX: FeatureId[] = [
   ...SHARED,
   'choose-folder',
   'defender',
-  'git-worktrees',
   'image-convert',
   'word-documents'
 ];

@@ -18,11 +18,11 @@
   const all = $derived(
     available.every((t) => t.choice === available[0]?.choice) ? available[0]?.choice : undefined
   );
-  const options = [
+  const options = $derived([
     ['keep', 'Keep'],
-    ['trash', 'Move to Trash'],
+    ['trash', 'Move to ' + platform.words.trash],
     ['permanent', 'Delete permanently']
-  ] as const;
+  ] as const);
 </script>
 
 {#snippet choices(value: Choice | undefined, pick: (choice: Choice) => void)}
@@ -156,7 +156,7 @@
         {#if removing}
           <p class:text-status-danger-label={permanent > 0}>
             {[
-              trash ? trash + ' to Trash' : '',
+              trash ? trash + ' to ' + platform.words.trash : '',
               permanent ? permanent + ' to delete permanently' : ''
             ]
               .filter(Boolean)

@@ -601,9 +601,10 @@
         {/each}
         <h3 class="font-semibold">Steps and permissions</h3>
         <p class="text-small text-content-secondary">
-          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{platform.os ===
-          'linux'
-            ? ' Linux workflows support Plan and Ask me. Shell commands and test runs are unavailable.'
+          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!platform.can(
+            'live-commands'
+          )
+            ? ' Workflows here support Plan and Ask me. Shell commands and test runs are unavailable.'
             : !library.canElevate
               ? ' Higher modes need Developer Mode for this isolated folder.'
               : ''}
@@ -711,7 +712,7 @@
           <span>
             Send these briefs and each step’s results to the listed profiles. Let the first agent
             compare parallel reviews and check questions against approved specs. Start isolated
-            worktrees and let later steps share them. Use the modes above.{#if platform.os !== 'linux'}
+            worktrees and let later steps share them. Use the modes above.{#if platform.can('live-commands')}
               Edits, Approve and Auto require an existing folder Developer Mode grant.{/if}
           </span>
         </label>

@@ -60,7 +60,7 @@
     value=""
     options={[
       { value: '', label, disabled: true },
-      ...modes.filter((m) => platform.os !== 'linux' || !faster(m.value))
+      ...modes.filter((m) => platform.can('live-commands') || !faster(m.value))
     ]}
     onchange={choose}
     disabled={busy}

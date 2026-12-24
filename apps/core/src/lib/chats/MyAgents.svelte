@@ -211,7 +211,7 @@
           />{/key}
       </div>
     {/if}
-    {#if platform.can('live-commands')}
+    {#if platform.worktreeHandoffs}
       <div class="mt-8 border-t border-border-subtle pt-6">
         <div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-display text-level-3 font-semibold">Work with a team</h2>

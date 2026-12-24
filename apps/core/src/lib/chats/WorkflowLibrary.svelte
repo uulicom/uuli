@@ -37,7 +37,7 @@
   let template = $state<WorkflowDefinition>();
   let draft = $state<Draft>();
   let updating = $state(false);
-  const runnable = $derived(platform.can('live-commands'));
+  const runnable = $derived(platform.worktreeHandoffs);
   let launching = $state(untrack(() => (runnable ? initial : undefined)));
   let prompt = $state('');
   let profile = $state(untrack(() => library.profiles[0]?.id ?? ''));

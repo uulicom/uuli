@@ -46,6 +46,7 @@ import {
   homeOnly,
   limitedToHome,
   windowsSample,
+  worktreeDesktop,
   isLiveScratchCopy,
   isScratchCopy,
   readHome
@@ -70,6 +71,7 @@ test('GET /api/platform answers what works on this computer, each feature with a
   assert.deepEqual(body, {
     ...capabilities(),
     macDesktop: false,
+    worktreeDesktop: false,
     linuxDesktop: false,
     voiceControl: false,
     interactiveSignIn: os === 'darwin'
@@ -1173,4 +1175,21 @@ test('Windows and Linux daily desktop Dev can sign in without enabling packaged 
       assert.equal(interactiveSignIn({ ...app, ...patch }, system, false, true), false);
     }
   }
+});
+
+test('Windows and Linux worktree UI requires the installed app or daily desktop', () => {
+  const app = { UULI_APP: '1', UULI_RESOURCES: 'resources', UULI_HOME: 'profile' };
+  const dev = { ...app, VITE_UULI_DESKTOP_DEV: 'daily' };
+  assert.ok(worktreeDesktop(app, 'linux', true, false));
+  assert.ok(worktreeDesktop(dev, 'linux', false, true));
+  assert.equal(worktreeDesktop({ ...dev, UULI_SANDBOX: '1' }, 'linux', false, true), false);
+  assert.ok(worktreeDesktop(app, 'win32', true, false));
+  assert.ok(worktreeDesktop(dev, 'win32', false, true));
+  for (const env of [
+    app,
+    { ...dev, UULI_SCAN_HOME: 'sample' },
+    { ...dev, UULI_SANDBOX: '1' },
+    { ...dev, VITE_UULI_DESKTOP_DEV: 'fresh' }
+  ])
+    assert.equal(worktreeDesktop(env, 'win32', false, true), false);
 });

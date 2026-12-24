@@ -7,6 +7,7 @@ import { asMac, reasonOff, shortcutFor, wordsFor, type Shortcut, type Words } fr
 
 type Desktop = Capabilities & {
   macDesktop: boolean;
+  worktreeDesktop?: boolean;
   voiceControl: boolean;
   interactiveSignIn: boolean;
   sample?: boolean;
@@ -33,6 +34,11 @@ async function read(fetcher: typeof fetch): Promise<void> {
 }
 
 export const platform = {
+  get worktreeHandoffs() {
+    return table?.os === 'win32' || table?.os === 'linux'
+      ? table.worktreeDesktop === true && !reasonOff(table, 'git-worktrees')
+      : !reasonOff(table, 'live-commands');
+  },
   get macDesktop() {
     return table?.macDesktop === true;
   },

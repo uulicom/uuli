@@ -38,7 +38,7 @@ export async function generateAvatar(
   description: string,
   style: string,
   signal: AbortSignal,
-  project = false
+  subject: { project: true } | { name: string; role: string }
 ) {
   const endpoint = '/api/agents/identity';
   const response = await fetch(endpoint, {
@@ -49,7 +49,9 @@ export async function generateAvatar(
       profile,
       description,
       style,
-      ...(project && { project })
+      ...('project' in subject
+        ? { project: true }
+        : { name: subject.name.trim() || undefined, role: subject.role.trim() || undefined })
     }),
     signal
   });

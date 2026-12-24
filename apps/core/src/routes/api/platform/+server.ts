@@ -4,6 +4,7 @@ import { json } from '@sveltejs/kit';
 import {
   interactiveSignIn,
   windowsSample,
+  worktreeDesktop,
   installedLinux,
   macDesktop,
   voiceControl
@@ -16,6 +17,7 @@ export function GET() {
     ...capabilities(),
     ...(windowsSample() ? { sample: true } : {}),
     macDesktop: macDesktop(),
+    worktreeDesktop: worktreeDesktop(),
     linuxDesktop,
     ...(linuxDesktop && process.env.UULI_NO_AUDIO_OUTPUT === '1' ? { audioOutput: false } : {}),
     voiceControl: voiceControl(),

@@ -1,3 +1,4 @@
+import { available } from '@uuli/platform';
 import type { AccessChoice, SpecialistTarget } from '@uuli/contract';
 import { memory, type Tx } from '@uuli/memory';
 import { z } from 'zod';
@@ -618,6 +619,10 @@ export async function manageHandoffs(turn: LiveTurn, input: unknown): Promise<Li
   if (!parsed.success || !turn.chat)
     return said('Check the action, scope, IDs and permissions. Use only safe command prefixes.');
   const i = parsed.data;
+  if (i.permissions?.commands && !available('live-commands'))
+    return said(
+      'Shell commands are unavailable on this computer. Request only the file permissions needed.'
+    );
   if (
     i.action === 'broadcast' &&
     (!i.because || !turn.typed.includes(i.because) || !foundIn(typedOf(turn.typed), i.because))

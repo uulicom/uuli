@@ -374,7 +374,7 @@
       <MarkCircle size={56} label="" />
       <h2 class="font-display font-semibold text-heading">No tasks yet</h2>
       <p class="text-content-secondary text-body max-w-sm">
-        {#if platform.can('live-commands')}
+        {#if platform.worktreeHandoffs}
           Start a task to follow each handoff and see when your team needs you.
         {:else}
           Workflow runs are unavailable on {platform.words.system}. To work with an agent,
