@@ -6,6 +6,7 @@ import {
   assetsFor,
   buildNotes,
   patchDraft,
+  refreshAssets,
   releasePlan
 } from '../scripts/mac-draft.mjs';
 
@@ -178,4 +179,59 @@ test('stop on permanent errors and fail closed after three malformed previews', 
     );
     assert.equal(attempts, count);
   }
+});
+
+test('refresh up to three assets at once, reuse successful uploads and write the feed last', async () => {
+  const done = ['existing'];
+  const assets = ['dmg', 'existing', 'archive', 'windows', 'linux', 'latest.json'];
+  const draft = () => ({ assets: done.map((name) => ({ name, state: 'uploaded' })) });
+  let active = 0,
+    peak = 0;
+  assert.equal(
+    await refreshAssets(assets, draft, async (file: string) => {
+      if (file === 'latest.json') assert.equal(active, 0);
+      peak = Math.max(++active, peak);
+      await new Promise((resolve) => setImmediate(resolve));
+      done.push(file);
+      active--;
+    }),
+    true
+  );
+  assert.equal(peak, 3);
+  assert.equal(done.at(-1), 'latest.json');
+  assert.deepEqual(done.sort(), [...assets].sort());
+});
+
+test('failed uploads drain before returning and never replace the feed', async () => {
+  const calls: string[] = [];
+  await assert.rejects(
+    refreshAssets(
+      ['a', 'b', 'c', 'd', 'latest.json'],
+      () => ({ assets: [] }),
+      async (file: string) => {
+        if (file === 'b') throw Error('upload failed');
+        await new Promise((resolve) => setImmediate(resolve));
+        calls.push(file);
+      }
+    ),
+    /upload failed/
+  );
+  assert.deepEqual(calls, ['a', 'c']);
+});
+
+test('stop before changing the feed on publication or missing uploads', async () => {
+  const calls: string[] = [];
+  const upload = async (file: string) => {
+    calls.push(file);
+  };
+  const assets = ['a', 'latest.json'];
+  assert.equal(
+    await refreshAssets(assets, () => (calls.length ? null : { assets: [] }), upload),
+    false
+  );
+  await assert.rejects(
+    refreshAssets(assets, () => ({ assets: [] }), upload),
+    /did not confirm/
+  );
+  assert.deepEqual(calls, ['a', 'a']);
 });

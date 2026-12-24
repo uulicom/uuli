@@ -1,7 +1,8 @@
 // Plan the patch from published Mac releases. Drafts never consume a version.
 import { draftAssets, managedDesktopAsset } from './desktop-draft.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 
 export function releasePlan(releases) {
@@ -150,6 +151,40 @@ export async function generateNotes(tag, sha, previousTag, request = api, wait =
   }
 }
 
+// Build-specific assets are independent. Recheck the draft before each write,
+// drain in-flight uploads on failure, and leave the stable feed for last.
+export async function refreshAssets(assets, stillDraft, upload) {
+  const files = assets.filter((file) => file !== 'latest.json');
+  const uploaded = (current, file) =>
+    current.assets.some((asset) => asset.name === file && asset.state === 'uploaded');
+  let stopped = false;
+  async function worker() {
+    try {
+      while (!stopped && files.length) {
+        const current = stillDraft();
+        if (!current) {
+          stopped = true;
+          return;
+        }
+        const file = files.shift();
+        if (!uploaded(current, file)) await upload(file);
+      }
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  }
+  const results = await Promise.allSettled([worker(), worker(), worker()]);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  if (stopped) return false;
+  const current = stillDraft();
+  if (!current) return false;
+  if (assets.some((file) => file !== 'latest.json' && !uploaded(current, file)))
+    throw Error('GitHub did not confirm all installer assets. Keeping the existing feed.');
+  await upload('latest.json');
+  return true;
+}
+
 async function attach() {
   const { version, tag, previous, draft } = plan();
   const sha = process.env.BUILD_SHA;
@@ -197,15 +232,11 @@ async function attach() {
       throw new Error('The installer draft changed during the build.');
     patchDraft(current, tag, current.target_commitish, current.body);
   }
-  for (const file of assets) {
-    const current = stillDraft();
-    if (!current) return;
-    if (
-      file === 'latest.json' ||
-      !current.assets.some((a) => a.name === file && a.state === 'uploaded')
-    )
-      gh(['release', 'upload', tag, 'dist/' + file, '--clobber']);
-  }
+  const run = promisify(execFile);
+  const refreshed = await refreshAssets(assets, stillDraft, (file) =>
+    run('gh', ['release', 'upload', tag, 'dist/' + file, '--clobber'])
+  );
+  if (!refreshed) return;
   const current = stillDraft();
   if (!current) return;
   patchDraft(current, tag, sha, buildNotes(current.body || '', notes));

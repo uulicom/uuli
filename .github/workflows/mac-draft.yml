@@ -95,23 +95,13 @@ jobs:
         with:
           path: packages/postgres/assets/darwin-arm64
           key: postgres-arm64-v1-${{ steps.tools.outputs.sdk }}-${{ hashFiles('packages/postgres/scripts/build-postgres.mjs', 'packages/postgres/src/locale.ts') }}
-      # Only main builds populate these caches. Keep the app, staged files,
-      # credentials and signing job out of both caches.
-      - name: Cache Cargo dependencies for the release target
-        if: vars.UULI_RELEASE_TELEMETRY != 'true'
+      # Cache only an empty project's dependencies. The real target directory
+      # can contain the scoped diagnostics token and must never enter this cache.
+      - name: Cache Mac release dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          key: rust-arm64-v1-${{ steps.tools.outputs.sdk }}-${{ steps.tools.outputs.rust }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            apps/desktop/src-tauri/target/release/build
-            apps/desktop/src-tauri/target/release/deps
-            apps/desktop/src-tauri/target/release/.fingerprint
-            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/build
-            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/deps
-            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/.fingerprint
-            !apps/desktop/src-tauri/target/**/uuli-*
+          key: mac-dependencies-v1-${{ steps.tools.outputs.sdk }}-${{ steps.tools.outputs.rust }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/scripts/mac-dependencies.sh', 'apps/desktop/package.json') }}
+          path: ${{ runner.temp }}/mac-dependencies/src-tauri/target
       - name: Install build tools
         run: |
           brew install ffmpeg
@@ -152,6 +142,9 @@ jobs:
           # The shell embeds the loading pages. The server and Node are
           # separate inputs to the later bundle step. Both must succeed.
           (
+            started=$SECONDS
+            bash apps/desktop/scripts/mac-dependencies.sh
+            echo "Preparing shell dependencies took $((SECONDS - started))s"
             started=$SECONDS
             if [[ "$WITH_TELEMETRY" == true ]]; then
               : "${SCOPED_TOKEN:?Missing diagnostics credential}" "${BUILD_ID:?Missing diagnostics build ID}"
@@ -222,7 +215,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/built/uuli-built.tar
           if-no-files-found: error
-          compression-level: 0
+          compression-level: 1
           retention-days: 1
 
   # Holds the signing secrets. It compiles nothing, runs no package's install script and runs
