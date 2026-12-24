@@ -38,6 +38,9 @@ sha2 = "=0.10.9"
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
+# The same WebView2 bindings Tauri uses. Isolated interactive HTML previews only.
+webview2-com = "=0.39.1"
+
 # The job object that ends Node with the shell, the console's Ctrl+C, and the panel's front
 # window, clipboard and keys (src/server/windows.rs, src/overlay/). The version Tauri already
 # builds.
