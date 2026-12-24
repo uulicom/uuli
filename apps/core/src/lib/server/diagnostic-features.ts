@@ -86,6 +86,7 @@ export const featureEvents = {
     reference: z.string().regex(/^[A-F0-9]{12}$/)
   }),
   'file.preview': z.strictObject({
+    reason: z.enum(['snapshot', 'render', 'revision']).optional(),
     kind: z.enum(['image', 'audio', 'video', 'pdf', 'html']),
     outcome: z.enum(['ready', 'unavailable'])
   }),
@@ -148,6 +149,22 @@ export const featureEvents = {
     chapters: count,
     observations: count,
     reason: z.enum(['generated', 'disabled', 'failed', 'limit', 'sign-in', 'timeout', 'unreadable'])
+  }),
+  'reveal.validation': z.strictObject({
+    stage: z.enum(['portrait', 'summary']),
+    outcome: z.enum(['empty', 'rejected', 'partial', 'filtered']),
+    proposed: count,
+    kept: count,
+    reasons: z.strictObject({
+      relationship: count,
+      person: count,
+      citation: count,
+      reused: count,
+      unsupported: count,
+      duplicate: count,
+      limit: count,
+      missing: count
+    })
   }),
   'reveal.failed': z.strictObject({ ms: count }),
   'update.phase': z.strictObject({

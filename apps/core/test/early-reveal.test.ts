@@ -86,3 +86,36 @@ test('Reveal progress accepts only structured answer fragments from Codex and Cl
   assert.equal(revealDelta({ event: { delta: { partial_json: delta } } }), delta);
   assert.equal(revealDelta({ event: { delta: { text: delta } } }), '');
 });
+
+test('interrupted summary requires every linked receipt and discards unfinished beats', async () => {
+  const { recoverSummary, compactSummary } = await import('#lib/server/think.ts');
+  const cut = json.slice(0, json.indexOf('"script"') + 12).replace('interests', 'making');
+  assert.equal(recoverSummary(cut)?.observations.length, 1);
+  assert.equal(recoverSummary(cut.replace('["o1"]', '["o1","missing"]')), null);
+  assert.equal(recoverSummary(cut.replace('"files"', '"arbitrary"')), null);
+  assert.equal(recoverSummary(cut.slice(0, cut.indexOf('Habit.'))), null);
+  const big = '## Tools\n' + '- a long line\n'.repeat(5000) + '## Music\n- Jazz';
+  const small = compactSummary(big);
+  assert.ok(small.length <= 12000);
+  assert.ok(small.endsWith('## Music\n- Jazz'));
+});
+test('a fresh story can still write after 90s, pings and whitespace cannot keep it alive', async (t) => {
+  const { storyWatch } = await import('#lib/server/reveal/request.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const watch = storyWatch(90_000);
+  t.mock.timers.tick(34_589);
+  watch.event({ event: { delta: { partial_json: '{"chapters":[' } } });
+  t.mock.timers.tick(65000);
+  assert.equal(watch.signal.aborted, false);
+  watch.event({ type: 'ping' });
+  watch.event({ event: { delta: { partial_json: '  ' } } });
+  t.mock.timers.tick(25000);
+  assert.equal(watch.expired(), true);
+  watch.close();
+  const ctrl = new AbortController();
+  const next = storyWatch(90000, ctrl.signal);
+  ctrl.abort();
+  assert.ok(next.signal.aborted);
+  assert.equal(next.expired(), false);
+  next.close();
+});

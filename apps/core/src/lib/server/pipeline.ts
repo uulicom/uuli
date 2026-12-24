@@ -368,7 +368,7 @@ async function execute(
 
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
-    let storyStarted: number | undefined;
+    let attemptedStory = false;
     let retrySummary = false;
     let claudeFailure: Reveal['claudeFailure'];
     let reasonForFallback: 'failed' | 'limit' | 'sign-in' | 'timeout' | 'unreadable' = 'failed';
@@ -423,7 +423,7 @@ async function execute(
           })
         ));
       if (study && (!packs.packs.length || !(await stillAllowed()))) return null;
-      storyStarted = Date.now();
+      attemptedStory = true;
       const w = await writeReveal(agent, packs, {
         study,
         onFailure,
@@ -753,11 +753,10 @@ async function execute(
     let showing = Promise.resolve();
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
-    // A valid response without usable claims may try the summary in the time left.
+    // Only an empty or rejected portrait gets one compact, independently timed summary.
     // Never send the larger request after a timeout or provider failure.
-    const remaining = STORY_MS - (storyStarted === undefined ? 0 : Date.now() - storyStarted);
     const agent =
-      (storyStarted !== undefined && (!retrySummary || remaining < 10_000)) ||
+      (attemptedStory && !retrySummary) ||
       (broad && revealAgent && !written && !(await stillAllowed()))
         ? null
         : revealAgent;
@@ -768,7 +767,8 @@ async function execute(
             'think.agent-reveal',
             () =>
               agentReveal(agent, summary, {
-                ms: remaining,
+                ms: STORY_MS,
+                compact: attemptedStory,
                 onFailure,
                 diagnostics,
                 withheld: findings.withheld,

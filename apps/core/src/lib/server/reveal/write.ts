@@ -1,5 +1,6 @@
 // One storyteller writes the whole arc. A separate reader checks direct messages
 // for explicit relationships. The broader reveal supplies investigated examples.
+import { completedItems, rejectionCounts, validation } from './recovery.ts';
 import { revealDelta, revealEffort, STORY_MS } from './request.ts';
 import { here } from '../words.ts';
 import { revealHelp } from '#lib/capabilities.ts';
@@ -346,6 +347,7 @@ export async function writeReveal(
   } = hooks.study?.evidence ?? writerEvidence(p);
   const today = todayLine(hooks.now ?? new Date());
   const calls: WriteCall[] = [];
+  let recovered = false;
   let openerAt: number | null = null;
   const chapterTimes: number[] = [];
 
@@ -382,6 +384,27 @@ export async function writeReveal(
       schema,
       effort: revealEffort(agent),
       ms: id === 'relationships' ? 45_000 : STORY_MS,
+      recoverReveal:
+        id === 'portrait'
+          ? () => {
+              const chapters = completedItems<ChapterOut>(
+                partial,
+                'chapters',
+                PORTRAIT_SCHEMA.properties.chapters.items
+              );
+              if (!chapters.length) return null;
+              // The intro and headline can refer to chapters that never arrived.
+              return {
+                chapters,
+                open: '',
+                lead: 0,
+                suggestions: [],
+                ask: '',
+                close: '',
+                headline: []
+              };
+            }
+          : undefined,
       onLine: (e) => {
         const delta = revealDelta(e);
         if (!delta) return;
@@ -392,6 +415,10 @@ export async function writeReveal(
     });
     call.doneAt = since();
     call.ok = r.ok;
+    if (!r.ok && r.partial) {
+      recovered = true;
+      return r.partial;
+    }
     if (!r.ok && id === 'portrait')
       hooks.onFailure?.(
         r.why === 'sign-in' ||
@@ -428,7 +455,10 @@ export async function writeReveal(
   const [written, rolesRead] = await Promise.all([portrait, readings]);
   const proposed = written?.chapters?.reduce((n, c) => n + c.truths.length, 0) ?? 0;
   if (!written?.chapters?.length) {
-    if (calls.find((c) => c.id === 'portrait')?.ok) hooks.onFailure?.('empty');
+    if (calls.find((c) => c.id === 'portrait')?.ok) {
+      validation('portrait', 0, 0, false);
+      hooks.onFailure?.('empty');
+    }
     return null;
   }
   if (openerAt === null) {
@@ -437,6 +467,7 @@ export async function writeReveal(
   }
   const ends = bookends(written, leads);
   const corroborated = hooks.study?.verify(written);
+  const reasons = rejectionCounts();
   const pr = checkClaims(
     {
       chapters: written.chapters,
@@ -448,7 +479,8 @@ export async function writeReveal(
     new Set(p.openTags ?? []),
     refs,
     corroborated,
-    persons
+    persons,
+    reasons
   );
   hooks.study?.removeHeadings(pr);
   const relations = checkRelations(rolesRead?.people, p.cites, p.heard ?? {}, hooks.diagnostics);
@@ -459,8 +491,15 @@ export async function writeReveal(
     proposedRoles: rolesRead?.people?.length ?? 0,
     acceptedRoles: relations.length
   });
+  validation(
+    'portrait',
+    proposed,
+    pr.chapters.reduce((n, c) => n + c.truths.length, 0),
+    recovered,
+    reasons
+  );
   if (!pr.chapters.length) {
-    hooks.onFailure?.('rejected');
+    hooks.onFailure?.(recovered ? 'timeout' : 'rejected');
     return null;
   }
   // The AI sees people as "contact N"; the user's own screen shows who each one is. The Mirror's
@@ -505,8 +544,12 @@ export function checkClaims(
   openTags: ReadonlySet<string> = new Set(),
   refs?: References,
   corroborated?: ReadonlySet<Truth>,
-  persons?: ReadonlyMap<number, string>
+  persons?: ReadonlyMap<number, string>,
+  reasons = rejectionCounts()
 ): PortraitOut {
+  const reject = (why: keyof typeof reasons) => {
+    reasons[why]++;
+  };
   const tagOf = (t: string) => t.replace(/[[\]\s]/g, '').toUpperCase();
   const onMoments = (t: Truth) =>
     !!t.about?.length && t.about.every((a) => momentTags.has(tagOf(a)));
@@ -538,8 +581,10 @@ export function checkClaims(
     const limit = corroborated && id !== 'mirror' ? 4 : TRUTHS_MOST;
     const truths: Truth[] = [];
     c.truths.forEach((t, i) => {
-      if (truths.length >= limit || (corroborated && placed.size >= STUDY_MAX_OBSERVATIONS)) return;
-      if (guessesRelationship(t.spoken) || guessesRelationship(t.question?.text ?? '')) return;
+      if (truths.length >= limit || (corroborated && placed.size >= STUDY_MAX_OBSERVATIONS))
+        return reject('limit');
+      if (guessesRelationship(t.spoken) || guessesRelationship(t.question?.text ?? ''))
+        return reject('relationship');
       const receipts = new Set(t.because.map((b) => b.ref));
       const corroborates = corroborated?.has(t);
       // A tag for a different conversation would attach the observation and
@@ -547,7 +592,7 @@ export function checkClaims(
       if (persons && t.about?.length) {
         const supported = new Set([...receipts].map((n) => persons.get(n ?? 0)));
         const about = t.about.filter((a) => !/^P\d+$/.test(tagOf(a)) || supported.has(tagOf(a)));
-        if (!about.length) return;
+        if (!about.length) return reject('person');
         if (about.length !== t.about.length) t = { ...t, about };
       }
       const citesMoment = (t.about ?? []).some((a) => momentTags.has(tagOf(a)));
@@ -556,11 +601,11 @@ export function checkClaims(
       let questionOnly = onMoments(t);
       if (refs) {
         for (const ref of receipts) {
-          if (ref === undefined || !refs.has(ref)) return;
+          if (ref === undefined || !refs.has(ref)) return reject('citation');
           if (refs.get(ref) === 'example') examples.push(ref);
           else if (refs.get(ref) === 'subject') recurring++;
         }
-        if (examples.some((ref) => usedExamples.has(ref))) return;
+        if (examples.some((ref) => usedExamples.has(ref))) return reject('reused');
         // A conversation heading and a quote from it do not corroborate one another.
         if (!receipts.size || (!recurring && examples.length)) questionOnly = true;
         if (
@@ -570,17 +615,18 @@ export function checkClaims(
             citesMoment ||
             t.rests_on?.some((key) => !solid.has(key)))
         )
-          return;
+          return reject('unsupported');
       }
-      if (questionOnly && !askOf(t)) return;
+      if (questionOnly && !askOf(t)) return reject('unsupported');
       const subject = normalized(t.subject ?? '');
-      if (subject && subjects.has(subject)) return;
+      if (subject && subjects.has(subject)) return reject('duplicate');
       if (corroborated) {
         const line = normalized(t.spoken);
-        if (!line || spoken.has(line) || !subject) return;
+        if (spoken.has(line)) return reject('duplicate');
+        if (!line || !subject) return reject('missing');
         if (id === 'mirror') {
           const link = [...receipts].sort().join(',');
-          if (mirrorLinks.has(link)) return;
+          if (mirrorLinks.has(link)) return reject('duplicate');
           mirrorLinks.add(link);
         }
         spoken.add(line);

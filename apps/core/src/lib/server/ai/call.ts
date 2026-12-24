@@ -1,3 +1,4 @@
+import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
@@ -248,6 +249,8 @@ export const LIVE_RULE = `${LOOKUP_RULE} Each line a read tool returns is number
 
 /** A request sealed by one gate: its purpose is the gate's exit, and its count is the gate's. */
 export interface AiRequest extends CallOptions {
+  /** Recover only schema-checked, complete Reveal fragments on interruption. */
+  recoverReveal?: () => unknown;
   system: SealedText<AiPurpose>;
   prompt: SealedText<AiPurpose>;
   /**
@@ -285,7 +288,7 @@ export type AiResult<T> =
       /** The tools its ledger row records, when the app's events were read. */
       toolsUsed?: ToolUse[] | null;
     }
-  | { ok: false; why: 'no-ledger' | AiFailure; ledgerId: string | null };
+  | { ok: false; why: 'no-ledger' | AiFailure; ledgerId: string | null; partial?: T };
 
 /**
  * How a call ended. `toolsUsed` is set only when the app's events were read; absent, the ledger
@@ -935,26 +938,41 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       ? AbortSignal.any([asked.signal ?? sharing, revoked.signal])
       : asked.signal;
     const releaseFiles = await live?.native?.linkFiles?.(requestSignal ?? sharing);
-    const result = await send<T>(
+    const watch =
+      asked.purpose === 'reveal' && req.recoverReveal && asked.onLine
+        ? storyWatch(asked.ms, requestSignal)
+        : undefined;
+    const sent = await send<T>(
       {
         ...asked,
+        ...(watch
+          ? {
+              ms: STORY_CEILING_MS,
+              onLine: (line: Record<string, unknown>) => {
+                watch.event(line);
+                asked.onLine?.(line);
+              }
+            }
+          : {}),
         model,
         bindInput,
         ask,
         workerTurn: !!workerTurn,
-        signal: requestSignal
+        signal: watch?.signal ?? requestSignal
       },
       system,
       schema,
       tools,
       clock
     ).finally(() => {
+      watch?.close();
       releaseFiles?.();
       monitor?.();
       if (live && live.ask === ask) delete live.ask;
       if (questionCall) closePermitCall(questionCall);
       asked.bindInput?.();
     });
+    const result: Sent<T> = watch?.expired() ? { ...sent, ok: false, why: 'timeout' } : sent;
     clock.sent = {
       tokens: result.tokens,
       inputTokens: result.inputTokens,
@@ -967,7 +985,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const localTimeout =
       !result.ok &&
       result.why === 'timeout' &&
-      (asked.purpose === 'web-search' || interactiveChat(asked));
+      (asked.purpose === 'web-search' || !!watch || interactiveChat(asked));
     // Saving the pointer requires a live grant. closeTurn invalidates it.
     if ((result.ok || clock.keepReadThread) && !requestSignal?.aborted)
       await live?.native?.thread?.finish().catch(() => {});
@@ -1069,15 +1087,31 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   }
   if (r.ledgerId === null) return { ok: false, why: r.why, ledgerId: null };
   const out = r.out;
-  if (!out.ok) return { ok: false, why: out.why, ledgerId: r.ledgerId };
+  const clean = (raw: T) => {
+    const swapped =
+      gate.standIns.size && !SWAPS_ITSELF.has(gate.exit)
+        ? mapStrings(raw, (t) => scrubTokens(gate.standIns.swap(t, ANYONE)))
+        : raw;
+    return live?.native?.trusted ? swapped : noDashIn(swapped);
+  };
+  if (!out.ok) {
+    const partial =
+      gate.exit === 'reveal' &&
+      !asked.signal?.aborted &&
+      (out.why === 'timeout' || out.why === 'unreadable')
+        ? req.recoverReveal?.()
+        : null;
+    return {
+      ok: false,
+      why: out.why,
+      ledgerId: r.ledgerId,
+      ...(partial ? { partial: clean(partial as T) } : {})
+    };
+  }
   const used = out.toolsUsed !== undefined ? { toolsUsed: out.toolsUsed } : {};
   // A held thing's stand-in comes back as neutral words, never a token, on every exit but the
   // chat's, which puts in the words its reader may see itself (docs/decisions/2026-12-07_held-never-missing.md).
-  const swapped =
-    gate.standIns.size && !SWAPS_ITSELF.has(gate.exit)
-      ? mapStrings(out.value, (t) => scrubTokens(gate.standIns.swap(t, ANYONE)))
-      : out.value;
-  const value = live?.native?.trusted ? swapped : noDashIn(swapped);
+  const value = clean(out.value);
   return { ok: true, value, tokens: out.tokens, ledgerId: r.ledgerId, ...used };
 }
 
