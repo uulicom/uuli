@@ -25,6 +25,10 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Test Windows sources, permissions, accounts and voice
+        # Use the runner scratch directory instead of a short 8.3 user profile alias.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           node --experimental-test-module-mocks --test --test-concurrency=2
           packages/platform/test/*.test.ts
@@ -33,7 +37,6 @@ jobs:
           apps/core/test/worktree-paths.test.ts
           apps/core/test/projects.test.ts
           apps/core/test/agent-identity.test.ts
-          apps/core/test/worktree-paths.test.ts
           apps/core/test/windows-reveal.test.ts
           apps/core/test/windows-diagnostics.test.ts
           apps/core/test/diagnostic-export.test.ts

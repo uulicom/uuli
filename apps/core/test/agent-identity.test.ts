@@ -14,7 +14,7 @@ const bin = join(home, 'bin');
 const profileDir = join(home, '.codex');
 mkdirSync(bin);
 mkdirSync(profileDir, { mode: 0o700 });
-writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+writeFileSync(join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'), '', { mode: 0o700 });
 writeFileSync(join(profileDir, 'config.toml'), 'model = "example"');
 process.env.PATH = bin + delimiter + process.env.PATH;
 process.env.UULI_APP = '1';

@@ -17,7 +17,7 @@ import { localGit } from '../src/actions/git-windows-local.ts';
 import type { GitMode } from '../src/actions/git-windows.ts';
 
 function fixture(t: TestContext, empty = false) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'uuli-git-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'uuli-git-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'A project');
   const common = join(source, '.git');
@@ -115,7 +115,7 @@ test('isolated Windows snapshots expose diffs and never change the live index', 
   const index = join(common, 'worktrees', branch.slice(5), 'index');
   const original = readFileSync(index);
   async function snapshot() {
-    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'uuli-tree-')));
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'uuli-tree-')));
     t.after(() => rmSync(scratch, { recursive: true, force: true }));
     writeFileSync(join(scratch, 'index'), original);
     const snap = (...args: string[]) =>

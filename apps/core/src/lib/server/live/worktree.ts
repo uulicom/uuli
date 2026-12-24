@@ -395,7 +395,12 @@ export async function snapshotWorktreeTree(folder: string) {
     const info = lstatSync(index, { throwIfNoEntry: false });
     // An empty first commit can have no index yet.
     if (!info ? os !== 'win32' : !info.isFile() || realpathSync(index) !== index) return;
-    scratch = await mkdtemp(join(realpathSync(tmpdir()), 'uuli-tree-'));
+    scratch = await mkdtemp(
+      join(
+        process.platform === 'win32' ? realpathSync.native(tmpdir()) : realpathSync(tmpdir()),
+        'uuli-tree-'
+      )
+    );
     if (info) await copyFile(index, join(scratch, 'index'));
     const options = [...checkoutArgs, '-c', 'core.splitIndex=false'];
     const snapshot = (...args: string[]) =>
