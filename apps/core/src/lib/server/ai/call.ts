@@ -1891,9 +1891,19 @@ async function send<T>(
           : stream && schema === null
             ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
             : (result as { result?: unknown } | null)?.result;
-      const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
+      const grokStop =
+        req.agent.cli === 'grok' &&
+        result?.is_error === true &&
+        (result.stop_reason === 'cancelled' ||
+          result.stop_reason === 'canceled' ||
+          result.stop_reason === 'permission_cancelled');
+      const answer: Answer<T> =
+        exited(out, req) ??
+        (grokStop
+          ? { ok: false, why: 'canceled' }
+          : claudeAnswer<T>(result, text, schema !== null));
       const issue =
-        !answer.ok && !out.timedOut
+        !answer.ok && !out.timedOut && !grokStop
           ? providerIssue(out, events, result, req.agent.cli === 'claude')
           : undefined;
       const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
