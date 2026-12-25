@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
-import { shipsWithPacks, stagesModelFile } from '../scripts/stage.ts';
+import { shipsWithPacks, stagesModelFile, stagesOcrFile } from '../scripts/stage.ts';
 import { stageWindowsModels, windowsModels } from '../scripts/windows-models.ts';
 import { NEEDED, checkApp, checkServer, checkWindowsServer } from '../scripts/check-bundle.ts';
 import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
@@ -307,4 +307,15 @@ test('voice intent downloads and local experiments stay out of the installer', a
 test('the preview inspector is required', async () => {
   rmSync(join(server, 'bin/uuli-preview-inspect'));
   assert.match((await check()).join(' '), /uuli-preview-inspect/);
+});
+
+test('portable OCR stages only the English fast data and the matching LSTM core', () => {
+  const lang = '@tesseract.js-data/eng';
+  assert.ok(stagesOcrFile(lang, '4.0.0_best_int'));
+  assert.ok(stagesOcrFile(lang, join('4.0.0_best_int', 'eng.traineddata.gz')));
+  assert.ok(!stagesOcrFile(lang, '4.0.0'));
+  assert.ok(stagesOcrFile('tesseract.js-core', 'LICENSE'));
+  assert.ok(stagesOcrFile('tesseract.js-core', 'tesseract-core-lstm.js'));
+  assert.ok(stagesOcrFile('tesseract.js-core', 'tesseract-core-lstm.wasm'));
+  assert.ok(!stagesOcrFile('tesseract.js-core', 'tesseract-core-lstm.wasm.js'));
 });

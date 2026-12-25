@@ -245,3 +245,35 @@ test(
     rmSync(join(dir, 'scans'), { recursive: true });
   }
 );
+
+test(
+  'local English OCR reads a picture and a scanned second page, respecting the scans switch',
+  { skip: process.platform === 'darwin' },
+  async (t) => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { windowsPdfPreview, linuxPdfPreview } = await import('@uuli/platform');
+    const original = await PDFDocument.create();
+    original.addPage().drawText('Winter Garden Family Picnic', { x: 45, y: 550, size: 32 });
+    const source = join(dir, 'source.pdf');
+    writeFileSync(source, await original.save());
+    const png = await (process.platform === 'win32' ? windowsPdfPreview : linuxPdfPreview)(source);
+    if (!png && process.platform === 'linux') return t.skip('No Poppler rasterizer on this host');
+    assert.ok(png);
+    const image = join(dir, "Picnic & 'friends'.png");
+    writeFileSync(image, png);
+    assert.match((await imageText(image, 'png'))?.text ?? '', /Winter Garden/);
+    const doc = await PDFDocument.create();
+    doc.addPage().drawText('This first page contains ordinary text.');
+    doc.addPage().drawImage(await doc.embedPng(png), { x: 0, y: 0, width: 595, height: 842 });
+    const scan = join(dir, 'scanned.pdf');
+    writeFileSync(scan, await doc.save());
+    assert.doesNotMatch(
+      (await extractText(scan, 'pdf', { scans: false }))?.text ?? '',
+      /Winter Garden/
+    );
+    const read = await extractText(scan, 'pdf');
+    assert.equal(read?.scanned, 1);
+    assert.match(read?.text ?? '', /Winter Garden/);
+    assert.equal((await readScan(scan, { pages: [2] }))?.pages[0]?.page, 2);
+  }
+);

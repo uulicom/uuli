@@ -2,7 +2,7 @@
 // Word, RTF, OpenDocument, Excel (.xlsx), Markdown and plain-text file in the picked folders.
 // Only when the user turned on the documents switch. The text goes into
 // `body`, which the pipeline guards before it keeps it as passages. A PDF page
-// with no text in it (a scan) is read by macOS's text recognition (`scan-text.ts`).
+// with no text in it (a scan) is read by local text recognition (`scan-text.ts`).
 import { open, readFile, stat } from 'node:fs/promises';
 import { available, os } from '@uuli/platform';
 import { run } from '../util/exec.ts';
@@ -80,7 +80,7 @@ export interface DocText {
   truncated?: boolean;
   text: string;
   pages?: number;
-  /** Pages whose words came from a scan, read by macOS's text recognition. */
+  /** Pages whose words came from a scan, read by local text recognition. */
   scanned?: number;
 }
 
@@ -140,7 +140,7 @@ function loadPdf(): Promise<PdfLoader> {
 
 /**
  * Text from the first pages of a PDF, stopping once the cap is reached. A page with next to no
- * text of its own is a scan: with `scans` on, macOS's text recognition reads it (at most
+ * text of its own is a scan: with `scans` on, local text recognition reads it (at most
  * `SCAN_PAGES` such pages), and its words take the page's place.
  */
 async function pdfText(path: string, scans: boolean, cap: number): Promise<DocText> {
@@ -226,7 +226,7 @@ export function readableImage(ext: string): boolean {
 }
 
 /**
- * The words in a photo of paper or any image, read by macOS's text recognition, or null when
+ * The words in a photo of paper or any image, read by local text recognition, or null when
  * there are none or this system cannot read them. Only when the user asks about the image.
  */
 export async function imageText(path: string, ext: string): Promise<DocText | null> {

@@ -1,6 +1,6 @@
 // A chat's documents: the AI writes Markdown and Uuli makes the file on this computer.
 // PDFKit lays out the PDF, using a system font for letters outside the standard set.
-// Linux writes Word, RTF and ODT from the parsed blocks. macOS uses textutil on HTML.
+// Windows and Linux write Word, RTF and ODT from the parsed blocks. macOS uses textutil on HTML.
 // The resulting document is never opened and no network is needed (rule 4).
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -540,7 +540,7 @@ export async function makeDocument(
       ok: false,
       message: 'Word, RTF and ODT export are unavailable on this computer. A PDF works here.'
     };
-  if (os === 'linux') {
+  if (os === 'linux' || os === 'win32') {
     try {
       const { officeDocument } = await import('./office.ts');
       return { ok: true, bytes: officeDocument(format, blocks), title };

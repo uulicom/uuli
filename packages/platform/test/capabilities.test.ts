@@ -37,15 +37,12 @@ const SHARED: FeatureId[] = [
   'add-to-calendar',
   'account-name',
   // Kyutai's Pocket TTS program is built for all three.
+  'scan-text',
+  'image-convert',
+  'word-documents',
   'uuli-voice'
 ];
-const ON_LINUX: FeatureId[] = [
-  ...SHARED,
-  'choose-folder',
-  'defender',
-  'image-convert',
-  'word-documents'
-];
+const ON_LINUX: FeatureId[] = [...SHARED, 'choose-folder', 'defender'];
 // Windows also has the readers that use its own stores (the registry, PowerShell) and the
 // actions built on its own APIs.
 const ON_WINDOWS: FeatureId[] = [

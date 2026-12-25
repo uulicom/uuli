@@ -249,7 +249,7 @@ export async function readFile(
       : []),
     ...(scanned
       ? [
-          "These words were read from a scan by the Mac's own text recognition: say so in the answer, and that a word or number may be misread."
+          'These words were read from a scan by local text recognition: say so in the answer, and that a word or number may be misread.'
         ]
       : []),
     ...(end < total

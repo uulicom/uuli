@@ -94,7 +94,20 @@ const SKIP = new Set(['onnxruntime-web', 'sharp']);
 const SKIP_SCOPES = ['@img/'];
 // Windows bindings and Linux's exclusive Trash rename use koffi. Leave
 // its unsigned native library out of the Mac app.
-if (process.platform === 'darwin') SKIP.add('koffi');
+if (process.platform === 'darwin') {
+  SKIP.add('koffi');
+  SKIP.add('tesseract.js-core');
+  SKIP.add('@tesseract.js-data/eng');
+}
+
+// Stage one offline LSTM engine and the small English recognition data only.
+export function stagesOcrFile(name: string, path: string) {
+  if (!path || /^(?:package.json|license.*|readme.*)$/i.test(path)) return true;
+  if (name === 'tesseract.js-core') return /^tesseract-core-lstm[.](?:js|wasm)$/.test(path);
+  if (name === '@tesseract.js-data/eng')
+    return path === '4.0.0_best_int' || path === join('4.0.0_best_int', 'eng.traineddata.gz');
+  return true;
+}
 
 // npm is a .cmd file on Windows, which only cmd.exe runs.
 const run = (cmd: string, args: string[], cwd = ROOT) =>
@@ -170,7 +183,9 @@ function copyDependencies(ws: Map<string, string>): Set<string> {
       recursive: true,
       // Nested node_modules come over one package at a time, as they are needed.
       filter: (src) =>
-        !relative(dir, src).split(sep).includes('node_modules') && !/\.(map|d\.[cm]?ts)$/.test(src)
+        stagesOcrFile(name, relative(dir, src)) &&
+        !relative(dir, src).split(sep).includes('node_modules') &&
+        !/\.(map|d\.[cm]?ts)$/.test(src)
     });
     enqueue(dir);
   }

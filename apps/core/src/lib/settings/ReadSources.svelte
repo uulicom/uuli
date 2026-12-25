@@ -121,8 +121,8 @@
 </div>
 <p class="text-content-muted text-small">{cannotSee(platform.words, mail)}</p>
 {#if platform.can('scan-text')}
-  <!-- macOS's own text recognition, through the bundled helper: nothing leaves (2026-12-08). -->
   <p class="text-content-muted text-small">
-    Reads text in scans and photos of documents, on this {platform.words.computer}.
+    Reads {platform.os === 'darwin' ? 'text' : 'English text'} in scans and photos of documents on this
+    {platform.words.computer}.
   </p>
 {/if}

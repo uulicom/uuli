@@ -1,4 +1,4 @@
-// Portable output for Linux. Walk the same parsed Markdown as PDF/HTML.
+// Portable output for Windows and Linux. Walk the same parsed Markdown as PDF/HTML.
 // Every user string becomes literal text. No fields, relationships to
 // external parts, executable content or imports of a user's office profile.
 import { strToU8, zipSync } from 'fflate';

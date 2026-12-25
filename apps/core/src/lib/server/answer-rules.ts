@@ -239,7 +239,7 @@ export function sourcesRule(
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.
-    !windows && !linux && on('files') && deep?.documents ? SCAN_RULE : '',
+    on('files') && deep?.documents ? SCAN_RULE : '',
     webSearch
       ? 'Use search_web when current or unfamiliar public information would help, such as an upcoming game. Link the source in your answer. Use local tools for personal information.'
       : '',

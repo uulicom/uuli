@@ -84,6 +84,7 @@ test('the available chat tools and instructions respect Windows even with a rest
     'read_file',
     'write_file',
     'make_document',
+    'convert_image',
     'make_spreadsheet',
     'combine_pdf',
     'search_messages',
@@ -94,7 +95,6 @@ test('the available chat tools and instructions respect Windows even with a rest
     'search_mail',
     'read_calendar',
     'add_event',
-    'convert_image',
     'run_command',
     'offer_work_session',
     'install_tool',
@@ -104,7 +104,9 @@ test('the available chat tools and instructions respect Windows even with a rest
     assert.ok(!names.includes(name), name);
   const rules = sourcesRule(access, here, false, turn.tools);
   assert.match(rules, /notification previews/);
-  assert.doesNotMatch(rules, /Apple Mail|this Mac|Start session|liveInstalls|text recognition/);
+  assert.doesNotMatch(rules, /Apple Mail|this Mac|Start session|liveInstalls/);
+  assert.match(rules, /text recognition/);
+  assert.match(listed.find((t) => t.name === 'make_document')!.description, /docx/);
   for (const tool of listed)
     assert.doesNotMatch(tool.description, /\bMac\b|Finder|macOS/, tool.name);
 });

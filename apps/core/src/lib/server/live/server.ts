@@ -235,7 +235,9 @@ export const HELD_CHANGE =
 const TOO_LONG = 'That took too long, so Uuli stopped. Try a smaller folder or fewer words.';
 
 const scanText =
-  ', and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan.';
+  os === 'darwin'
+    ? ', and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan.'
+    : ', and English text in scans and photos of paper (png, jpg, tiff), read locally. Says when more follows and when words came from a scan.';
 const networkRule = available('live-commands')
   ? 'Unless a separate approval explicitly permits a Mac command outside the sandbox, other network requests are limited to public page reads, approved service reads, and approved installs or downloads.'
   : 'Only use the network tools offered in this turn, within their permissions. Shell commands and software installs are unavailable.';
@@ -2336,7 +2338,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       'convert_image' satisfies LiveTool,
       {
         title: 'Convert, resize or crop an image',
-        description: `Makes an image from another: to another kind by the new path's extension (.jpg, .png, .heic, .tiff, .gif, .bmp), cut around its middle to crop_width × crop_height, resized to width and/or height, or to at most max pixels on its longest side. The new path may be the same file, kept first for Undo. ${where}`,
+        description: `Makes an image from another: to another kind by the new path's extension (.jpg, .png, .tiff, .bmp${os === 'darwin' ? ', .heic, .gif' : os === 'win32' ? ', .gif' : ''}), cut around its middle to crop_width × crop_height, resized to width and/or height, or to at most max pixels on its longest side. The new path may be the same file, kept first for Undo. ${where}`,
         inputSchema: {
           from: filePath(turn),
           to: filePath(turn),
