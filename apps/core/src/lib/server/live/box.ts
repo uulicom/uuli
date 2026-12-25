@@ -1,3 +1,4 @@
+import { desktopBoxAvailable, runDesktopBox } from './desktop-box.ts';
 import { previewProcess } from './preview-process.ts';
 import { captureSize } from '../credential-output.ts';
 // The box a work session's checks and commands run in: macOS's sandbox-exec with a profile made
@@ -496,6 +497,7 @@ export function pathPlaces(path: string, login: string): { runs: string[]; reads
 
 /** Why a box cannot run here, in Uuli's words, or null when it can. */
 export function boxMissing(): string | null {
+  if (desktopBoxAvailable()) return null;
   const off = unavailable('live-commands');
   if (off) return 'Work session checks and commands are unavailable on this computer.';
   if (!existsSync(SANDBOX_EXEC))
@@ -645,6 +647,7 @@ export async function runBoxed(opts: {
     why
   });
   if (missing) return none(missing);
+  if (process.platform !== 'darwin') return runDesktopBox(opts);
   const net = opts.net || null;
   if (net && !net.argv.length) return none('The download had no command, so nothing ran.');
   // A download cannot inherit the preview's wider access. Limit online services to

@@ -1,5 +1,7 @@
 # apps/desktop
 
+- `src-tauri/src/project_box.rs` handles the private `--uuli-project-box` launch before starting a UI. Windows uses a unique AppContainer with no network capabilities and a kill-on-close job. Linux requires Landlock ABI 6 and seccomp. Both receive disposable files and clean environment variables from Core. Fail closed on missing isolation. Never retry via an unrestricted shell.
+
 - `scripts/dev-all/CLAUDE.md`. How to update and verify Daily Dev across Mac and the Parallels guests.
 
 Uuli for the Mac. It also builds unsigned Windows x64 and Arm64 previews (`docs/decisions/2026-12-22_windows-preview.md`). A Tauri v2 shell in Rust that runs the core server

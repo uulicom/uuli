@@ -10,9 +10,13 @@ A chat's read and write tools: what the user's AI may read and change on this co
 
 - `mode.ts` binds the selected chat mode to a reviewed checkout and profile (`docs/decisions/2026-12-18_chat-modes.md`).
 
+## Windows and Linux isolated checks
+
+`desktop-box.ts` sends approved offline commands to a helper supplied by the desktop shell. Each check and preview starts with a disposable snapshot limited to 50,000 entries and 512 MiB. It skips dot files, protected key files, hard links and symlinks except local executable links inside `node_modules/.bin`. Named npm scripts run directly from the copied package manifest without install steps or lifecycle hooks. Unsupported network, identity, credential and file grants fail closed. `desktop-relay.ts` forwards a single reviewed Node HTTP preview port over stdio to a host-owned loopback listener. No other server protocol is guaranteed. See `test/desktop-box.test.ts`.
+
 ## Linux preview
 
-- `worktree.ts` validates the approved project, checkout and branch. The Linux platform adapter restricts the Git subprocesses. Check the project identity again when resuming or cleaning up. Allow inspected local changes, isolated checkout work and the existing review cards. Do not route Linux through the Mac command runner, developer grants, project servers, package installation or pull request publishing.
+- `worktree.ts` validates the approved project, checkout and branch. The Linux platform adapter restricts the Git subprocesses. Check the project identity again when resuming or cleaning up. Allow inspected local changes, isolated checkout work and the existing review cards. Do not route Linux through the Mac command runner, developer grants, Mac project servers, package installation or pull request publishing.
 - `office.ts` creates DOCX, ODT and RTF in process. PDF creation uses a known font from the platform and the first page is rendered through Poppler. Keep output behind the same file card and Undo flow. See `test/linux-office.test.ts` and `test/linux-worktree.test.ts`.
 
 ## Reads
