@@ -14,6 +14,66 @@ import {
 import WebSocket from 'ws';
 import { listenDirect, phonePort } from '../src/lib/server/remote/network.ts';
 import { partOf, uploads } from '../src/lib/server/remote/uploads.ts';
+import { installedRelay } from '../src/lib/server/remote/lifetime.ts';
+import { change, choice } from '../src/lib/server/remote/service.ts';
+
+test('direct setup accepts only Tailscale or Off, with no offline delivery', () => {
+  const choose = (mode: string, offlineDrops = false) =>
+    choice.safeParse({ action: 'configure', mode, offlineDrops }).success;
+  assert.ok(choose('direct'));
+  assert.ok(choose('off'));
+  assert.equal(choose('direct', true), false);
+  for (const mode of ['relay', 'prefer-direct', 'lan']) assert.equal(choose(mode), false);
+  assert.equal(choice.safeParse({ action: 'email', email: 'sample@example.test' }).success, false);
+});
+
+test('staging uses strict commands and refuses requests outside Mac daily Dev', async () => {
+  const stage = (command: unknown) => choice.safeParse({ action: 'staging', command }).success;
+  assert.ok(stage({ action: 'configure', mode: 'relay', offlineDrops: false }));
+  assert.ok(stage({ action: 'verify', email: 'sample@example.test', code: '012345' }));
+  assert.equal(stage({ action: 'verify', email: 'sample@example.test', code: '12345' }), false);
+  assert.equal(stage({ action: 'configure', mode: 'relay', offlineDrops: true }), false);
+  assert.equal(stage({ action: 'configure', mode: 'direct', offlineDrops: false }), false);
+  assert.equal(
+    stage({ action: 'email', email: 'sample@example.test', authUrl: 'https://example.test' }),
+    false
+  );
+  await assert.rejects(change({ action: 'staging', command: { action: 'status' } }));
+});
+
+test('only an installed desktop gets the production relay and ignores endpoint overrides', async () => {
+  const env = {
+    UULI_APP: '1',
+    UULI_RESOURCES: '/example',
+    UULI_AUTH_URL: 'https://auth-staging.uuli.com',
+    UULI_RELAY_URL: 'wss://relay-staging.uuli.com'
+  };
+  for (const os of ['darwin', 'win32', 'linux'] as const) {
+    assert.deepEqual(installedRelay(env, os, true), {
+      action: 'relay',
+      profile: 'phone-link-relay',
+      options: { authUrl: 'https://auth.uuli.com', relayUrl: 'wss://relay.uuli.com' }
+    });
+    assert.equal(installedRelay(env, os, false), undefined);
+    for (const override of [
+      { UULI_APP: '0' },
+      { UULI_RESOURCES: '' },
+      { UULI_SANDBOX: '1' },
+      { UULI_SCAN_HOME: '/tmp' },
+      { VITE_UULI_DESKTOP_DEV: 'daily' },
+      { VITE_UULI_DESKTOP_DEV: 'fresh' }
+    ])
+      assert.equal(installedRelay({ ...env, ...override }, os, true), undefined);
+  }
+  const relay = (command: unknown) => choice.safeParse({ action: 'relay', command }).success;
+  assert.ok(relay({ action: 'email', email: 'sample@example.test' }));
+  assert.ok(relay({ action: 'configure', mode: 'relay', offlineDrops: false }));
+  assert.equal(relay({ action: 'configure', mode: 'direct', offlineDrops: false }), false);
+  assert.equal(relay({ action: 'configure', mode: 'relay', offlineDrops: true }), false);
+  assert.equal(relay({ action: 'status', relayUrl: 'wss://example.test' }), false);
+  await assert.rejects(change({ action: 'relay', command: { action: 'status' } }));
+});
+
 test('Daily Dev and installed Uuli use separate direct endpoints', () => {
   assert.equal(phonePort(true), 4615);
   assert.equal(phonePort(false), 4614);

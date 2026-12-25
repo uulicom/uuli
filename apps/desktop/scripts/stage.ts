@@ -620,6 +620,44 @@ async function smoke(withPostgres: boolean): Promise<void> {
         const want = withPostgres ? 'postgres' : 'pglite';
         if (h.memory !== want) throw new Error(`Memory opened on ${h.memory}, not ${want}`);
         console.log(`Smoke: memory opened on ${h.memory}.`);
+
+        // Exercise both installed profiles without pairing, opening a listener or signing in.
+        const origin = `http://127.0.0.1:${port}`;
+        const remote = origin + '/api/remote';
+        if ((await fetch(remote)).status !== 401)
+          throw Error('Pairing status needs the window key');
+        for (const action of ['direct', 'relay']) {
+          const response = await fetch(
+            remote,
+            action === 'direct'
+              ? { headers }
+              : {
+                  method: 'POST',
+                  headers: {
+                    ...headers,
+                    origin,
+                    'content-type': 'application/json',
+                    'x-uuli-devices': '1'
+                  },
+                  body: JSON.stringify({ action, command: { action: 'status' } })
+                }
+          );
+          if (!response.ok) throw Error(`Installed ${action} status failed (${response.status})`);
+          const profile = (await response.json()) as Record<string, unknown>;
+          if (
+            profile.available !== true ||
+            profile.instance !== 'Uuli' ||
+            profile.relayKind !== 'relay' ||
+            profile.mode !== 'off' ||
+            profile.directAvailable ||
+            profile.signedIn ||
+            profile.relayOnline
+          )
+            throw Error(`Unexpected installed ${action} defaults`);
+        }
+        console.log(
+          'Smoke: direct and production relay pairing require the window key and start off.'
+        );
         if (process.platform === 'darwin') {
           const caps = (await fetch(`http://127.0.0.1:${port}/api/platform`, { headers }).then(
             (r) => r.json()

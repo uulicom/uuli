@@ -35,6 +35,9 @@ async function read(fetcher: typeof fetch): Promise<void> {
 }
 
 export const platform = {
+  get phoneDesktop() {
+    return table?.macDesktop === true || table?.worktreeDesktop === true;
+  },
   get worktreeHandoffs() {
     return table?.os === 'win32' || table?.os === 'linux'
       ? table.worktreeDesktop === true && !reasonOff(table, 'git-worktrees')

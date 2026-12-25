@@ -15,12 +15,15 @@ const { keychain } = await import('#lib/server/remote/storage.ts');
 const { desktopBridge, attachmentRequest, phonePictures } =
   await import('#lib/server/remote/bridge.ts');
 const { phoneLedger } = await import('#lib/server/remote/ledger.ts');
-const { developmentRelay } = await import('#lib/server/remote/lifetime.ts');
+const { developmentRelay, lifetime, relayLifetime, phoneSettings } =
+  await import('#lib/server/remote/lifetime.ts');
 const { createChat, getChat } = await import('#lib/server/chats.ts');
 const { listEvents } = await import('#lib/server/watch/list-events.ts');
 const { markPrivate } = await import('#lib/server/chat-privacy.ts');
 const { openPermitCall, askLocal, closePermitCall, permitAsks } =
   await import('#lib/server/ai/permits.ts');
+const { POST: privacy } = await import('../src/routes/api/private-mode/+server.ts');
+const { POST: configure, GET } = await import('../src/routes/api/remote/+server.ts');
 const { fakeCli } = await import('./fake-cli.ts');
 const { ownAxes } = await import('./fake-embed.ts');
 
@@ -32,6 +35,14 @@ const peer: Peer = {
 };
 const noWake = async () => {};
 const base = { sources: {}, folders: [], privateMode: false };
+const request = (body: unknown) => ({
+  request: new Request('http://localhost/api/remote', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+});
+
 test('credentials are profile-specific and replacing a multi-part key fails closed', async (t) => {
   const original = memorySecrets();
   let fail = false;
@@ -114,6 +125,38 @@ test('no transfer precedes its row or runs after privacy changes', async () => {
     })
   );
   assert.equal(sent, false);
+});
+
+test('the window alone changes pairing and a private session closes immediately', async () => {
+  const mem = await memory();
+  await mem.setSetting('access', base);
+  await mem.setSetting(phoneSettings, { mode: 'direct', offlineDrops: false });
+  for (const profile of ['phone-link-staging', 'phone-link-relay'])
+    await mem.setSetting(profile, { mode: 'relay', offlineDrops: true });
+  const bridge = desktopBridge(() => true, noWake);
+  let closed = false;
+  lifetime.shutdown = () => {
+    closed = true;
+    bridge.close();
+  };
+  await assert.rejects(configure(request({ action: 'offer' })), { status: 403 });
+  await assert.rejects(configure(request({ power: 'wake' })), { status: 403 });
+  const state = await GET();
+  assert.equal(state.headers.get('cache-control'), 'no-store');
+  assert.equal((await state.json()).available, false);
+  await privacy(request({ enterPrivate: true }));
+  assert.ok(closed);
+  const after = await (await GET()).json();
+  assert.equal(after.mode, 'off');
+  assert.equal(after.offlineDrops, false);
+  for (const profile of ['phone-link-staging', 'phone-link-relay'])
+    assert.deepEqual(await mem.getSetting(profile), { mode: 'off', offlineDrops: false });
+  await assert.rejects(bridge.action({ type: 'chats.list' }, [], () => {}, peer));
+  const next = desktopBridge(() => true, noWake);
+  await assert.rejects(next.action({ type: 'chats.list' }, [], () => {}, peer));
+  next.close();
+  await privacy(request({ leavePrivate: true }));
+  assert.equal((await (await GET()).json()).mode, 'off');
 });
 
 test('a phone sees one complete single-use permission, bound to its original chat', async (t) => {
@@ -447,6 +490,36 @@ test('single-agent handoffs retain their brief, and changed handoffs need a new 
   assert.match(await proposalReceipt(id), /cancelled/);
 });
 
+test('sleep invalidates outstanding work and wake leaves a disabled profile off', async () => {
+  const { power } = await import('#lib/server/remote/service.ts');
+  const mem = await memory();
+  await mem.setSetting('access', base);
+  await mem.setSetting(phoneSettings, { mode: 'off', offlineDrops: false });
+  const before = lifetime.epoch;
+  const relayBefore = relayLifetime.epoch;
+  let stageStopped = 0;
+  relayLifetime.shutdown = () => {
+    stageStopped++;
+  };
+  let stopped = 0;
+  lifetime.shutdown = () => {
+    stopped++;
+  };
+  power('sleep');
+  assert.equal(stopped, 1);
+  assert.equal(lifetime.epoch, before + 1);
+  assert.equal(relayLifetime.epoch, relayBefore + 1);
+  assert.equal(stageStopped, 1);
+  assert.ok(relayLifetime.sleeping);
+  assert.equal((await (await GET()).json()).paused, true);
+  power('wake');
+  assert.equal(relayLifetime.sleeping, false);
+  const status = await (await GET()).json();
+  assert.equal(status.paused, false);
+  assert.equal(status.mode, 'off');
+  assert.equal(status.relayOnline, false);
+  assert.equal(stopped, 1);
+});
 test('mobile capture, task editing, completion, reopening and day view use desktop records', async (t) => {
   const mem = await memory();
   await mem.setSetting('access', base);

@@ -48,6 +48,7 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `/api/dev/reset` requires explicit confirmation in desktop Dev. The supervisor restarts the core in the same window. The launcher clears that profile before opening storage or starting collection. See `docs/decisions/2026-12-22_dev-profile-reset.md`. A built app answers 404.
 - `/dev/reveal` (a fictional fixture) and `/dev/mcp-check` (a full MCP round trip that writes ledger rows) exist only in development.
 
+- `/api/remote` reads device status and takes pairing and connection choices from the signed-in window. See `lib/server/remote/CLAUDE.md`.
 - `/api/time` reads the system time zone for Home without opening memory. `lib/clock.svelte.ts` refreshes on return and at greeting boundaries.
 - `/api/keep-awake-defaults` reads and saves validated defaults. A live session belongs to the desktop process.
 - `/api/diagnostics` serves local usage totals and handles export and clear from the signed-in window. The voice and screen routes accept only closed categories. `/api/page-error` accepts only hashed application locations and the screen category.

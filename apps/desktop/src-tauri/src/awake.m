@@ -33,3 +33,13 @@ bool uuli_awake_battery(int *percent, bool *unplugged) {
         return false;
     }
 }
+
+#import <AppKit/NSWorkspace.h>
+
+void uuli_watch_phone_power(void (*callback)(bool)) {
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    [center addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:nil
+                    usingBlock:^(__unused NSNotification *event) { callback(true); }];
+    [center addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil
+                    usingBlock:^(__unused NSNotification *event) { callback(false); }];
+}

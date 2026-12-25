@@ -12,6 +12,8 @@
   import TaskSend from '#lib/ready/TaskSend.svelte';
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';
+  import ConnectMobileModal from '#lib/settings/ConnectMobileModal.svelte';
+  let linkPhone = $state(false);
   import { afterNavigate, goto } from '$app/navigation';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -65,7 +67,6 @@
   }
 
   $effect(() => pollWatch());
-  onMount(watchActivity);
   watchAwake();
 
   // Refresh the sidebar, Home and list as soon as sorting finishes. Poll as a fallback
@@ -76,9 +77,11 @@
       typeof EventSource === 'undefined' ? null : new EventSource('/api/keepers/events');
     const refresh = () => void refreshKept();
     if (events) events.onmessage = refresh;
+    const stopActivity = watchActivity(events);
     window.addEventListener('focus', refresh);
     return () => {
       clearInterval(t);
+      stopActivity();
       events?.close();
       window.removeEventListener('focus', refresh);
     };
@@ -121,6 +124,17 @@
   }
 
   function keys(e: KeyboardEvent) {
+    if (
+      platform.phoneDesktop &&
+      (platform.os === 'darwin' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+      e.shiftKey &&
+      !e.altKey &&
+      e.code === 'KeyL'
+    ) {
+      e.preventDefault();
+      if (!e.repeat && !document.querySelector('dialog[open]')) linkPhone = true;
+      return;
+    }
     // Command K's own Escape closes only Command K, which it marks by preventing the default.
     if (e.key === 'Escape' && menu && !e.defaultPrevented) {
       e.preventDefault();
@@ -145,6 +159,9 @@
 </script>
 
 <svelte:window onkeydown={keys} />
+{#if linkPhone}
+  <ConnectMobileModal close={() => (linkPhone = false)} />
+{/if}
 
 <a
   href="#screen"
