@@ -21,12 +21,14 @@ import { codexImages } from './codex-images.ts';
 import { mkdtemp, open, realpath, stat } from 'node:fs/promises';
 import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
 import { defaultProfileDir } from '@uuli/funnel';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { nativeEnvironment } from '../developer-env.ts';
+import { linuxClaude } from './claude-linux.ts';
+import { accountDesktop } from '../homes.ts';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
 
 // Only the fixed, prompt-free driver below can open the original profile for maintenance.
@@ -103,6 +105,7 @@ export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
 
 export interface CliRun {
   prewarm?: boolean;
+  warmSelection?: import('./claude-warm.ts').ClaudeSelection;
   native?: import('./native-work.ts').NativeWork;
   cli: AgentCli;
   agent: AgentChoice;
@@ -321,6 +324,33 @@ async function execute(run: CliRun): Promise<CliOut> {
       if (run.signal?.aborted)
         return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
     }
+    if (
+      (run.prewarm || run.warmSelection) &&
+      accountDesktop() &&
+      defaultClaudeChat(run, env) &&
+      ownProfileDir(join(homedir(), '.claude'))
+    ) {
+      const tool = findTool('claude', (env.PATH ?? '').split(delimiter));
+      if (tool && !tool.args.length) {
+        const binary = realpathSync(tool.file);
+        const { claudeChatIdentity } = await import('../agent-tools.ts');
+        if (run.prewarm) {
+          verifyClaude = await claudeChatIdentity(run.agent, run.signal);
+        } else if (run.warmSelection) {
+          const { preparedClaude } = await import('./claude-warm.ts');
+          const matched = preparedClaude(run.warmSelection, binary);
+          if (matched)
+            verifyClaude =
+              process.platform === 'win32'
+                ? matched
+                : await claudeChatIdentity(run.agent, run.signal);
+        }
+        if (run.signal?.aborted)
+          return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+        if (verifyClaude) return await runProcess(run, env, undefined, verifyClaude, binary);
+      }
+    }
+    if (run.prewarm && process.platform !== 'darwin') throw Error('No verified Claude startup.');
     return await runProcess(run, env, verified?.file, verifyClaude);
   } finally {
     verified?.release();
@@ -710,13 +740,18 @@ function runProcess(
   run: CliRun,
   env: NodeJS.ProcessEnv,
   verified?: string,
-  verifyClaude?: DriverHost['verifyClaude']
+  verifyClaude?: DriverHost['verifyClaude'],
+  guestClaude?: string
 ): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     let file: string = run.cli;
     let args = run.args;
-    let executable = file;
+    let executable = guestClaude ?? file;
     let prefix: string[] = [];
+    if (run.prewarm && process.platform === 'linux') {
+      if (!guestClaude || !verifyClaude) throw Error('Unverified Claude executable.');
+      ({ file, prefix } = linuxClaude(guestClaude, run.cwd, env));
+    }
     if (
       process.platform === 'darwin' &&
       run.cli !== 'grok' &&
@@ -820,6 +855,12 @@ function runProcess(
       }
     }
     function spawnCli(command: string[]) {
+      if (run.prewarm && process.platform === 'win32') throw Error('Only prepare the Windows SDK.');
+      if (guestClaude && !run.prewarm) {
+        const current = findTool('claude', (env.PATH ?? '').split(delimiter));
+        if (!current || current.args.length || realpathSync(current.file) !== guestClaude)
+          throw Error('Claude changed during startup.');
+      }
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       // A pooled ACP front outlives a turn. Give it a separate empty directory,
       // never a providerTemp with attachments or another turn's bearer files.
@@ -988,6 +1029,7 @@ async function runDriver(
       (await Promise.race([
         driver({
           ...options,
+          prepareClaudeAccountOnly: run.prewarm && process.platform === 'win32',
           checkCodexSignIn: run.cli === 'codex' && process.platform === 'linux',
           start,
           emit,

@@ -6,7 +6,7 @@ import type {
   SDKUserMessage,
   McpServerConfig
 } from '@anthropic-ai/claude-agent-sdk';
-import { installedMac } from '../homes.ts';
+import { installedMac, accountDesktop } from '../homes.ts';
 import type { AgentChoice } from '@uuli/contract';
 import type { DriverHost } from './chat-driver.ts';
 import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
@@ -16,7 +16,7 @@ import { LIVE_SERVER_MS } from '../agent-tools.ts';
 import { record } from '../diagnostics.ts';
 
 type ToolCheck = NonNullable<Options['canUseTool']>;
-type Selection = {
+export type ClaudeSelection = {
   chat: string;
   profile?: string;
   model?: string;
@@ -31,16 +31,17 @@ type Parked = {
   tool?: ToolCheck;
 };
 type Slot = {
-  selection: Selection;
+  selection: ClaudeSelection;
   stop: AbortController;
   timer: ReturnType<typeof setTimeout>;
   parked?: Parked;
+  checked?: Pick<Parked, 'binary' | 'check'>;
   child?: ReturnType<DriverHost['start']>;
   release?: () => void;
 };
 let idle: Slot | undefined;
 
-export function matchesClaude(a: Selection, b: Selection) {
+export function matchesClaude(a: ClaudeSelection, b: ClaudeSelection) {
   return (
     a.chat === b.chat &&
     a.profile === b.profile &&
@@ -73,15 +74,33 @@ function discard(slot: Slot) {
   slot.stop.abort();
 }
 
+// Windows can prepare the SDK and sign-in without starting an unsandboxed model
+// process. The requested turn must still match the executable and the SDK account.
+export function preparedClaude(selection: ClaudeSelection, executable: string) {
+  const slot = idle;
+  if (!slot || !matchesClaude(slot.selection, selection)) return;
+  const checked = slot.checked ?? slot.parked;
+  if (!checked) return;
+  if (slot.checked) discard(slot);
+  try {
+    if (fingerprint(executable) === checked.binary) return checked.check;
+  } catch {
+    // A removed or replaced CLI cannot inherit the previous sign-in check.
+  }
+  discard(slot);
+  return;
+}
+
 // One empty sandbox for the active composer. The server never receives keystrokes.
 export function warmClaude(
   agent: AgentChoice,
-  selection: Selection,
+  selection: ClaudeSelection,
   runCli: (run: CliRun) => Promise<CliOut>
 ) {
   if (
-    process.platform !== 'darwin' ||
-    (!installedMac() && (process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || import.meta.env?.PROD)) ||
+    (process.platform === 'darwin'
+      ? !installedMac() && (process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || import.meta.env?.PROD)
+      : !accountDesktop()) ||
     agent.cli !== 'claude' ||
     agent.profileDir !== selection.profile ||
     claudeSignIn(agent) ||
@@ -111,11 +130,16 @@ export function warmClaude(
       ENABLE_TOOL_SEARCH: 'true',
       CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(LIVE_SERVER_MS)
     },
-    driver: async ({ start, signal, executable, env, verifyClaude }) => {
+    driver: async ({ start, signal, executable, env, verifyClaude, prepareClaudeAccountOnly }) => {
       if (!verifyClaude || signal.aborted) return false;
       const binary = fingerprint(executable);
       const { prewarm } = await import('@anthropic-ai/claude-agent-sdk');
-      if (signal.aborted) return false;
+      if (signal.aborted || idle !== slot) return false;
+      if (prepareClaudeAccountOnly) {
+        slot.checked = { binary, check: verifyClaude };
+        record('claude.warm', { phase: 'ready', ms: Math.round(performance.now() - started) });
+        return true;
+      }
       const abortController = new AbortController();
       const cancel = () => abortController.abort();
       signal.addEventListener('abort', cancel, { once: true });
@@ -163,16 +187,18 @@ export function warmClaude(
   })
     .catch(() => {})
     .finally(() => {
+      releaseProviderTemp(cwd);
+      // Account-only preparation retains just a bounded check, no process or scratch files.
+      if (slot.checked) return;
       if (idle === slot)
         record('claude.warm', { phase: 'failed', ms: Math.round(performance.now() - started) });
       discard(slot);
-      releaseProviderTemp(cwd);
     });
 }
 
 // Never replay a prompt. Only the handshake may fall back to a cold launch.
 export async function claimClaude(
-  selection: Selection,
+  selection: ClaudeSelection,
   host: DriverHost,
   system: string,
   tool: ToolCheck,

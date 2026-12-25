@@ -180,6 +180,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
     signal.addEventListener('abort', cancel, { once: true });
     try {
       const lease =
+        process.platform === 'darwin' &&
         turn.warm &&
         verifyClaude &&
         !turn.settings &&

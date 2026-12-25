@@ -1770,6 +1770,20 @@ async function send<T>(
       const config = sdk
         ? flagValue(toolArgs(req.agent, tools, cwd, live, undefined, servers), '--mcp-config')
         : undefined;
+      const warm =
+        sdk &&
+        req.permit?.chat &&
+        (!native || nativeThread) &&
+        !pictured &&
+        !review &&
+        !tools &&
+        (!config || live)
+          ? {
+              chat: req.permit.chat,
+              profile: req.agent.profileDir,
+              servers: config ? JSON.parse(readFileSync(config, 'utf8')).mcpServers : undefined
+            }
+          : undefined;
       if (lease && config === join(cwd, 'mcp.json')) localConfig = config;
       const out =
         req.agent.cli === 'grok'
@@ -1785,6 +1799,16 @@ async function send<T>(
                 args: ['-p'],
                 input: req.prompt,
                 chatInput: { system, schema, model: req.model, effort: req.effort, config },
+                warmSelection:
+                  warm && !native && req.ask
+                    ? {
+                        chat: warm.chat,
+                        profile: warm.profile,
+                        model: req.model,
+                        effort: claudeEffort(req.effort),
+                        schema
+                      }
+                    : undefined,
                 images: req.pictures.map((p) => p.path),
                 cwd,
                 turnTime,
@@ -1804,21 +1828,7 @@ async function send<T>(
                   providerTools,
                   plan: observePlan(req.agent),
                   lease,
-                  warm:
-                    req.permit?.chat &&
-                    (!native || nativeThread) &&
-                    !pictured &&
-                    !review &&
-                    !tools &&
-                    (!config || live)
-                      ? {
-                          chat: req.permit.chat,
-                          profile: req.agent.profileDir,
-                          servers: config
-                            ? JSON.parse(readFileSync(config, 'utf8')).mcpServers
-                            : undefined
-                        }
-                      : undefined,
+                  warm,
                   native,
                   ask: req.ask,
                   bindInput: req.bindInput,

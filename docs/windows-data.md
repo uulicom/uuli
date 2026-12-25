@@ -55,7 +55,7 @@ On the installed Arm64 build, Claude Code, Codex and Antigravity each answered a
 
 After a separate failure in an agent conversation, we fixed cleanup of temporary folders locked by a Windows child process. We checked Mira in the desktop window again with all three real clients and confirmed that the replies survived a reload. A second Codex turn with text sharing enabled also used the earlier fictional exchange. See [Windows desktop checks](windows-qa.md) for the conditions and results. These turns used no real mailbox, team workspace or notifications.
 
-Grok Build 1.0.92 was also installed. Uuli's [Grok integration](decisions/2026-12-12_grok-build-can-ask-uuli-for-context.md) requires a strict sandbox. The [vendor documentation](https://docs.grok.com/build/features/sandbox) describes OS enforcement on macOS and Linux. We could not verify that boundary on Windows, so the Windows picker leaves Grok out.
+Grok Build 1.0.92 was also installed. Uuli's [Grok integration](decisions/2026-12-12_grok-build-can-ask-uuli-for-context.md) requires a strict sandbox. The [vendor documentation](https://docs.grok.com/build/features/sandbox) describes OS enforcement on macOS and Linux. On Windows 1.0.92, a disposable profile with no credentials and `--sandbox strict` produced a warning that the build has no sandbox enforcement for this platform. The Windows picker leaves Grok out until the CLI enforces isolation or a separate sandbox can broker its login and network access. The offline worktree sandbox cannot provide either.
 
 Uuli keeps the provider's own work sessions, desktop app control and repository commands off on Windows until they have equivalent isolation. The Mac encrypted profile vault, updater, voice pill and system OCR are also outside this build.
 

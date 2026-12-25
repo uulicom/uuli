@@ -785,7 +785,7 @@
   function prepareReply(event?: Event) {
     clearWarning();
     if (
-      !platform.macDesktop ||
+      !(platform.macDesktop || (platform.os !== 'darwin' && platform.interactiveSignIn)) ||
       currentAI !== 'claude' ||
       thinking ||
       !id ||

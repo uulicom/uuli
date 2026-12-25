@@ -1,4 +1,4 @@
-import { macDesktop } from '#lib/server/homes.ts';
+import { macDesktop, accountDesktop } from '#lib/server/homes.ts';
 import { csvBlocks } from '#lib/chats/csv.ts';
 import { saveChatCsv } from '#lib/server/drafts.ts';
 import { logApproval, restorePreviewDecisions } from '#lib/server/approval-history.ts';
@@ -123,7 +123,7 @@ export async function POST({ params, request }) {
     if (!result) error((await getChat(params.id)) ? 500 : 404);
     return json(withAnswerSets(params.id, result));
   }
-  if (macDesktop()) {
+  if (macDesktop() || accountDesktop()) {
     const action = request.headers.get('x-uuli-composer');
     if (action === 'warm') {
       const target = await chatTarget(params.id);
