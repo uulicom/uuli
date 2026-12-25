@@ -258,7 +258,12 @@ export default class UuliInk extends Extension {
         monitor.y + 48
       );
       s.grab = Main.pushModal(s.layer, { actionMode: Shell.ActionMode.SYSTEM_MODAL });
-      if (s.grab.get_seat_state() !== Clutter.GrabState.ALL) throw Error('No grab');
+      // Mutter 51 replaced per-seat grab state with revocable grabs.
+      const activeGrab =
+        typeof s.grab.get_seat_state === 'function'
+          ? s.grab.get_seat_state() === Clutter.GrabState.ALL
+          : s.grab.is_revoked() === false;
+      if (!activeGrab) throw Error('No grab');
       s.layer.grab_key_focus();
       this._expire(s, 90000);
       let active = null;
