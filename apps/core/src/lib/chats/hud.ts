@@ -2,6 +2,8 @@ import type { Line } from './thread.ts';
 import type { ChatActivity } from './progress.ts';
 import type { WorkSet } from './work.svelte.ts';
 import type { PermitAsk } from '../permits/types.ts';
+import { AI_NAME, signInMessage } from './progress.ts';
+import { claudeRecovery, isClaudeStop } from './claude-recovery.ts';
 import { chatStatus } from './activity.ts';
 import { readAsksIn } from './read-asks.ts';
 
@@ -12,6 +14,7 @@ export type HudChat = {
   status: 'running' | 'waiting' | 'blocked' | 'finished';
   reviews: number;
   workflow?: boolean;
+  blocker?: { key: string; title: string; help: string };
   revision?: number;
   work?: ChatActivity['workApproval'];
 };
@@ -42,7 +45,23 @@ export function reviewsIn(lines: Line[], live: WorkSet[] = []) {
   return { files, folders, notes, count: files.length + folders.length + notes.length };
 }
 
-// Only the sidebar's public title and counts cross between windows. No messages or approval codes.
+// Only fixed recovery copy crosses windows. Never send a provider error, profile or notice ID.
+function recovery(last: Line | undefined, label: string) {
+  const trail = last?.trail;
+  const used = trail?.steps?.find((step) => step.provider)?.provider;
+  const cli = trail?.signIn?.cli ?? (used && last?.text === signInMessage(used) ? used : undefined);
+  if (cli && Object.hasOwn(AI_NAME, cli))
+    return {
+      title: 'Sign in to ' + AI_NAME[cli],
+      help: 'Open the chat to reconnect and retry your request.'
+    };
+  if (trail?.claudeStop && isClaudeStop(trail.claudeStop)) return claudeRecovery[trail.claudeStop];
+  return {
+    title: label === 'Interrupted' ? 'Reply interrupted' : label,
+    help: 'Open the chat to see what happened and continue.'
+  };
+}
+
 export function hudChat(
   id: string,
   title: string,
@@ -53,7 +72,27 @@ export function hudChat(
   permit = false,
   pull?: import('./pull-status.ts').PullState
 ): HudChat | undefined {
-  const state = chatStatus(running, permit, unread, lines, active?.review, active?.blocked, pull);
+  const last = lines.at(-1);
+  // Reading a failed reply doesn't fix it. A retry or a new last line supersedes it.
+  const unresolved = !!(
+    last &&
+    !last.trail?.stopped &&
+    (last.failed ||
+      last.trail?.blocked ||
+      last.blocked ||
+      last.trail?.signIn ||
+      last.trail?.claudeStop)
+  );
+  const state =
+    chatStatus(
+      running,
+      permit,
+      unread || unresolved,
+      lines,
+      active?.review,
+      active?.blocked,
+      pull
+    ) ?? (unresolved ? { group: 'Needs you', label: 'Blocked' } : undefined);
   if (!state) return;
   const reviews =
     reviewsIn(lines).count + (active?.fileReviews ?? 0) + Number(!!active?.workApproval);
@@ -65,7 +104,25 @@ export function hudChat(
         : state.group === 'Finished'
           ? 'finished'
           : 'blocked';
-  return { id, title, status, reviews, revision: active?.fileRevision, work: active?.workApproval };
+  const blocked = status === 'blocked' || (unresolved && !running && !permit && !reviews);
+  const blocker = blocked
+    ? {
+        key: JSON.stringify([id, active?.started ?? last?.id, state.label, pull]),
+        ...recovery(
+          running || !unresolved ? undefined : last,
+          state.group === 'Needs you' ? state.label : 'Blocked'
+        )
+      }
+    : undefined;
+  return {
+    id,
+    title,
+    status: blocked ? 'blocked' : status,
+    ...(blocker && { blocker }),
+    reviews,
+    revision: active?.fileRevision,
+    work: active?.workApproval
+  };
 }
 
 // A worker question already has its own decision in the HUD. Keep the parent
@@ -107,6 +164,7 @@ export function hudCounts(rows: HudChat[], asks: Pick<PermitAsk, 'chat'>[]) {
   const pending = new Set(asks.flatMap((a) => (a.chat ? [a.chat] : [])));
   for (const row of rows) {
     counts.decisions += row.reviews;
+    if (row.blocker && !pending.has(row.id) && !row.reviews) counts.decisions++;
     if (pending.delete(row.id) || row.reviews) counts.waiting++;
     else if (row.status !== 'waiting') counts[row.status]++;
   }

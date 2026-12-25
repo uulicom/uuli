@@ -21,11 +21,17 @@
   onMount(followPermits);
   let hover = $state(false);
   let delay: ReturnType<typeof setTimeout>;
-  function enter() {
+  function stay() {
     clearTimeout(delay);
+  }
+  function enter() {
+    stay();
     if (!mode) hover = true;
   }
-  function leave() {
+  // GTK can send a transient exit as the native window grows around the mark.
+  // Movement anywhere in the new window cancels it, including the shadow inset.
+  function leave(event: MouseEvent) {
+    if (event.relatedTarget || mode || !hover) return;
     clearTimeout(delay);
     delay = setTimeout(() => (hover = false), 240);
   }
@@ -223,6 +229,12 @@
       if (Array.isArray(data?.rows)) rows = data.rows;
     };
     channel.postMessage('snapshot');
+    function update(e: Event) {
+      const refresh = (e as CustomEvent).detail;
+      if (refresh) channel.postMessage({ refresh });
+    }
+    window.addEventListener('uuli-review-updated', update);
+    window.addEventListener('uuli-permit-answered', update);
     function key(e: Event) {
       const action = (e as CustomEvent).detail;
       if (typeof action === 'number') {
@@ -246,6 +258,8 @@
     return () => {
       reset();
       clearTimeout(delay);
+      window.removeEventListener('uuli-review-updated', update);
+      window.removeEventListener('uuli-permit-answered', update);
       channel.close();
       window.removeEventListener('hud-key', key);
     };
@@ -253,41 +267,40 @@
 </script>
 
 <svelte:window
+  onmouseover={stay}
+  onmousemove={stay}
+  onmouseout={leave}
   onkeydown={(e) => {
     if (e.key === 'Escape') close();
   }}
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
 <main
+  class:linuxToolbar={platform.os === 'linux' && hover && !mode}
   class:expanded={!!mode}
   class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
   class:rest={!mode && !hover}
   class:notify={!mode && !hover && pending > 0}
   onpointerenter={enter}
-  onpointerleave={leave}
 >
   {#if !mode}
     {#if hover}
       <button
         title="Dictate"
         aria-label="Dictate"
-        class="bg-surface-inset"
+        class="round bg-surface-inset"
         onclick={() => voice('dictate')}
       >
-        <Icon name="mic" size={16} />
+        <Icon name="mic" size={17} />
       </button>
-      <button
-        title="Ask Uuli"
-        class="text-caption font-semibold text-content-muted"
-        onclick={() => open('ask')}
-      >
+      <button title="Ask Uuli" class="label text-small font-semibold" onclick={() => open('ask')}>
         Ask Uuli
       </button>
     {/if}
     <button
       class="mark cursor-grab"
       title="Point here to ask Uuli. Drag to move."
-      aria-label={pending ? pending + ' decisions waiting' : 'Uuli'}
+      aria-label={pending ? pending + (pending === 1 ? ' alert' : ' alerts') : 'Uuli'}
       onpointerdown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -306,26 +319,24 @@
       {#if pending && !hover}<UuliDraw loop width={48} /><small role="status">
           {pending > 99 ? '99+' : pending}
         </small>
-      {:else}<MarkCircle size={hover ? 26 : 32} label="Uuli" />{/if}
+      {:else}<MarkCircle size={hover ? 28 : 32} label="Uuli" />{/if}
     </button>
     {#if hover}
-      <button
-        title="Open Uuli"
-        class="text-caption text-accent-label font-semibold gap-1"
-        onclick={() => call('main')}
-      >
-        Open Uuli <Icon name="external" size={13} />
+      <button title="Open Uuli" class="label text-small font-semibold" onclick={() => call('main')}>
+        Open Uuli
       </button>
       <button
         title="Chat activity"
-        aria-label={'Notifications, ' + pending + ' waiting'}
-        class="text-accent-label gap-1"
+        aria-label={'Notifications, ' + pending + ' waiting, ' + counts.running + ' running'}
+        class="round bg-surface-inset"
+        class:counted={!!(pending || counts.running)}
         onclick={() => open('activity')}
       >
-        <Icon
-          name="bell"
-          size={17}
-        />{#if pending}{pending}{:else if counts.running}{counts.running}{/if}
+        <Icon name="bell" size={17} />
+        {#if pending || counts.running}
+          {@const total = pending || counts.running}
+          <small class="badge" class:running={!pending}>{total > 99 ? '99+' : total}</small>
+        {/if}
       </button>
     {/if}
   {:else}
@@ -343,7 +354,7 @@
           {close}
           openTarget={(chat, target) => call('chat', undefined, chat, target)}
         />
-        {#each rows as row (row.id)}
+        {#each rows.filter((row) => !row.blocker) as row (row.id)}
           <button
             class="w-full gap-2 py-2 text-start"
             onclick={async () => {
@@ -420,6 +431,9 @@
 </main>
 
 <style>
+  :global(html) {
+    color-scheme: normal !important;
+  }
   :global(html),
   :global(body) {
     background: transparent !important;
@@ -436,8 +450,55 @@
   }
   main:not(.rest):not(.expanded) {
     display: grid;
-    grid-template-columns: 42px 1fr 36px 1fr 42px;
-    justify-items: center;
+    grid-template-columns: 48px 1fr 32px 1fr 48px;
+    padding-inline: 4px;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  /* WebKitGTK can clear the transparent window but repaint only the changed
+     button. Vary an invisible layer to invalidate the entire toolbar on each
+     hover change, including direct jumps between nonadjacent buttons. */
+  .linuxToolbar {
+    background-image: linear-gradient(var(--paint-angle, 0deg), transparent, transparent);
+  }
+  .linuxToolbar:has(> button:nth-child(1):hover) {
+    --paint-angle: 1deg;
+  }
+  .linuxToolbar:has(> button:nth-child(2):hover) {
+    --paint-angle: 2deg;
+  }
+  .linuxToolbar:has(> button:nth-child(3):hover) {
+    --paint-angle: 3deg;
+  }
+  .linuxToolbar:has(> button:nth-child(4):hover) {
+    --paint-angle: 4deg;
+  }
+  .linuxToolbar:has(> button:nth-child(5):hover) {
+    --paint-angle: 5deg;
+  }
+  .round {
+    inline-size: 32px;
+    justify-self: center;
+    border-radius: 16px;
+  }
+  .counted {
+    inline-size: 100%;
+    gap: 2px;
+  }
+  .label {
+    border-radius: 16px;
+  }
+  .badge {
+    position: static;
+    min-inline-size: 15px;
+    padding-inline: 3px;
+    line-height: 15px;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .running {
+    background: var(--color-content-secondary);
   }
   main.rest {
     inline-size: 34px;

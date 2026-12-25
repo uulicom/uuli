@@ -26,14 +26,14 @@ test('count decisions separately from waiting chats and keep blocked and finishe
     waiting: 3,
     blocked: 1,
     finished: 1,
-    decisions: 7
+    decisions: 8
   });
   assert.deepEqual(hudCounts(rows, []), {
     running: 2,
     waiting: 1,
     blocked: 1,
     finished: 1,
-    decisions: 3
+    decisions: 4
   });
   assert.ok(!JSON.stringify(rows).includes(line.text));
 });
@@ -96,4 +96,43 @@ test('the main window only accepts known workflow destinations from the HUD', ()
     'activity:' + id + '&folder=unexpected'
   ])
     assert.equal(activityTarget(target), undefined);
+});
+
+test('a read sign-in failure stays actionable without exposing the notice or prompt', () => {
+  const trail = {
+    steps: [],
+    summary: '',
+    ms: 10,
+    signIn: { cli: 'claude' as const, id: 'private-login' }
+  };
+  const failure = { ...line, failed: true, trail };
+  const row = hudChat('a', 'Draft', false, false, [failure])!;
+  assert.equal(row.blocker?.title, 'Sign in to Claude');
+  assert.equal(hudCounts([row], []).decisions, 1);
+  assert.equal(hudCounts([row], [{ chat: 'a' }]).decisions, 1);
+  assert.doesNotMatch(JSON.stringify(row), /private-login|fictional private text/);
+  assert.equal(hudChat('a', 'Draft', true, false, [failure])?.blocker, undefined);
+  assert.equal(hudChat('a', 'Draft', false, false, [failure, line]), undefined);
+  assert.equal(
+    hudChat('a', 'Draft', false, false, [{ ...failure, trail: { ...trail, stopped: true } }]),
+    undefined
+  );
+});
+test('alerts distinguish separate failures, quota limits and PR blockers', () => {
+  const failed = {
+    ...line,
+    failed: true,
+    trail: { steps: [], summary: '', ms: 5, claudeStop: 'limit' as const }
+  };
+  const first = hudChat('a', 'Draft', false, false, [failed])!;
+  assert.match(first.blocker!.title, /usage limit/);
+  assert.notEqual(
+    first.blocker!.key,
+    hudChat('a', 'Draft', false, false, [{ ...failed, id: 'new' }])?.blocker?.key
+  );
+  assert.equal(
+    hudChat('a', 'Draft', false, false, [], null, false, 'failed')?.blocker?.title,
+    'Checks failed'
+  );
+  assert.equal(hudChat('a', 'Draft', false, false, [failed], null, true)?.blocker, undefined);
 });
