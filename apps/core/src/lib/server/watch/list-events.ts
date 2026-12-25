@@ -1,8 +1,12 @@
 // A wake-up only. No message, contact, id or list contents travel on this stream.
-const g = globalThis as unknown as { uuliListListeners?: Set<() => void> };
+const g = globalThis as unknown as { uuliListListeners?: Set<(event?: 'chat' | 'model') => void> };
 const listeners = (g.uuliListListeners ??= new Set());
 export function listUpdated() {
   for (const wake of listeners) wake();
+}
+// The desktop reads its own chat history. Never put phone data on the wake-up stream.
+export function chatUpdated(model = false) {
+  for (const wake of listeners) wake(model ? 'model' : 'chat');
 }
 export function listEvents(signal: AbortSignal) {
   const encoder = new TextEncoder();
@@ -16,7 +20,8 @@ export function listEvents(signal: AbortSignal) {
           stop();
         }
       };
-      const wake = () => write('data: refresh\n\n');
+      const wake = (event?: 'chat' | 'model') =>
+        write(event ? 'event: ' + event + '\ndata: refresh\n\n' : 'data: refresh\n\n');
       const ping = setInterval(() => write(': connected\n\n'), 25_000);
       stop = () => {
         clearInterval(ping);
