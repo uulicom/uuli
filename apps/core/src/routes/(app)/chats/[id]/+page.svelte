@@ -1735,14 +1735,14 @@
             </span>
           {/if}
         </h1>
-        {#if platform.macDesktop}
+        {#if platform.projectDesktop}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
                 chat={id}
                 session={work.view.session}
               />{/key}
           {/if}
-          <ChatResources chat={id} />
+          {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
         {/if}
         {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
               chat={id}

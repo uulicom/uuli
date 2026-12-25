@@ -1,3 +1,4 @@
+import { desktopBoxAvailable } from '#lib/server/live/desktop-box.ts';
 import { approvedRepoConfig } from '#lib/server/repo-config.ts';
 import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
@@ -30,6 +31,7 @@ import { addable } from '#lib/server/live/write-scope.ts';
 import { boxMissing } from '#lib/server/live/box.ts';
 import { addItem, newSet, saveSet, sessionFiles } from '#lib/server/live/changes.ts';
 import { commitFiles, COMMIT_WORDS } from '#lib/server/live/commit.ts';
+import { available } from '@uuli/platform';
 import { installsOn } from '#lib/server/live/installs.ts';
 import { shown } from '#lib/server/live/scope.ts';
 import {
@@ -91,8 +93,8 @@ async function viewOf(chat: string, ending = false, latest?: string) {
           : undefined,
       mode: choice?.mode,
       purpose: purposeOf(chat, path),
-      previews: macCommandsAvailable(),
-      downloads: installsOn(access),
+      previews: macCommandsAvailable() || desktopBoxAvailable(),
+      downloads: available('live-commands') && installsOn(access),
       path,
       requestId: workRequest(chat, 'start', path),
       answerId: offerAnswer(chat, path) === answerId ? answerId : undefined,
@@ -174,7 +176,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       commitsFine: session.commitsFine,
       // Package downloads in this session, and whether the switch allows them at all.
       fetchesFine: session.fetchesFine ?? null,
-      fetches: installsOn(access),
+      fetches: available('live-commands') && installsOn(access),
       commands: boxMissing() === null,
       branch: ready?.branch ?? '',
       files: ready?.files ?? [],
@@ -261,7 +263,11 @@ export async function POST({ params, request }) {
   }
   if (typeof body.previewOutput === 'string') {
     const current = sessionOf(params.id);
-    if (!macCommandsAvailable() || !current || current.id !== body.session)
+    if (
+      !(macCommandsAvailable() || desktopBoxAvailable()) ||
+      !current ||
+      current.id !== body.session
+    )
       return json({ ok: false });
     const { previewOutput } = await import('#lib/server/live/dev-server.ts');
     const result = previewOutput(
@@ -276,7 +282,7 @@ export async function POST({ params, request }) {
     return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }
   if (typeof body.previewNotice === 'string' || typeof body.restartPreview === 'string') {
-    if (!macCommandsAvailable()) return json({ ok: false });
+    if (!(macCommandsAvailable() || desktopBoxAvailable())) return json({ ok: false });
     const session = await effectiveSession(params.id);
     if (!session?.worktree || session.id !== body.session) return json({ ok: false });
     const { retryPreview, dismissPreview, restartFromLogs } =
@@ -325,7 +331,7 @@ export async function POST({ params, request }) {
     }
   }
   if (body.openPreview === true) {
-    if (!macCommandsAvailable()) return json({ ok: false });
+    if (!(macCommandsAvailable() || desktopBoxAvailable())) return json({ ok: false });
     const session = await effectiveSession(params.id);
     if (
       session?.worktree &&
@@ -352,7 +358,7 @@ export async function POST({ params, request }) {
           async () => {
             const current = await effectiveSession(params.id);
             return (
-              macCommandsAvailable() &&
+              (macCommandsAvailable() || desktopBoxAvailable()) &&
               current?.id === session.id &&
               current.folder === session.folder &&
               current.worktree?.source === session.worktree?.source &&
@@ -522,6 +528,7 @@ async function change(
     const auto = body.fileSaving === 'auto';
     const downloads =
       commands &&
+      available('live-commands') &&
       body.downloads === true &&
       installsOn(await mem.getSetting<AccessChoice>('access'));
     if (choice && faster(choice.mode) && body.mode === choice.mode) {
@@ -687,7 +694,11 @@ async function change(
       return { ok: false, message: 'Check the current session and command access.' };
     if (
       body.fetchesFine &&
-      (!access?.liveReads || !access.liveWrites || access.privateMode || !installsOn(access))
+      (!access?.liveReads ||
+        !access.liveWrites ||
+        access.privateMode ||
+        !available('live-commands') ||
+        !installsOn(access))
     )
       return {
         ok: false,

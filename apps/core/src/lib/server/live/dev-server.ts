@@ -1,3 +1,5 @@
+import { desktopPreviewOwned, desktopBoxAvailable } from './desktop-box.ts';
+import { request as httpRequest } from 'node:http';
 import { captureSize, credentialOutput } from '../credential-output.ts';
 import { onSessionChange } from './session-events.ts';
 import { logPassage, plainOutput, previewLog, withLogs } from './preview-log.ts';
@@ -416,6 +418,7 @@ export async function readyUrl(id: string, port: number) {
   if (s?.session !== id) return;
   if (!s?.group || s.controller.signal.aborted || s.exit) return;
   const owned = async () => {
+    if (process.platform !== 'darwin') return !!s.group && desktopPreviewOwned(s.group, s.port);
     const result = await listeners(s.port);
     if (!result.ok) return false;
     return (
@@ -429,24 +432,38 @@ export async function readyUrl(id: string, port: number) {
   const launch = localPreviewUrl(s.port, s.launchUrl);
   if (!url || !launch) return;
   // No proxy, credentials, response body or redirects. Check ownership again after probing.
-  const response = await run(
-    '/usr/bin/curl',
-    [
-      '-q',
-      '--noproxy',
-      '*',
-      '-s',
-      '--max-time',
-      '2',
-      '--head',
-      '--output',
-      '/dev/null',
-      '--write-out',
-      '%{http_code}',
-      url
-    ],
-    { timeoutMs: 3000 }
-  );
+  const response =
+    process.platform !== 'darwin'
+      ? await new Promise<{ ok: boolean; stdout: string }>((resolve) => {
+          const probe = httpRequest(
+            url,
+            { method: 'HEAD', agent: false, signal: AbortSignal.timeout(2000) },
+            (response) => {
+              response.destroy();
+              resolve({ ok: true, stdout: String(response.statusCode) });
+            }
+          );
+          probe.on('error', () => resolve({ ok: false, stdout: '' }));
+          probe.end();
+        })
+      : await run(
+          '/usr/bin/curl',
+          [
+            '-q',
+            '--noproxy',
+            '*',
+            '-s',
+            '--max-time',
+            '2',
+            '--head',
+            '--output',
+            '/dev/null',
+            '--write-out',
+            '%{http_code}',
+            url
+          ],
+          { timeoutMs: 3000 }
+        );
   if (
     response.ok &&
     /^[2-5]\d\d$/.test(response.stdout.trim()) &&
@@ -653,6 +670,7 @@ export function supervise(
   async function refresh() {
     if (!active(s)) return;
     try {
+      if (process.platform !== 'darwin') return;
       await discoverEndpoints(s, settings?.internet === true);
     } catch {
       controller.abort();
@@ -1070,6 +1088,19 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   let services = env?.launch.services ?? [
     { name: 'App', port, command: command!, files: [], credentials: [] }
   ];
+  if (
+    process.platform !== 'darwin' &&
+    (!desktopBoxAvailable() ||
+      env?.launch.trusted ||
+      env?.launch.install ||
+      services.some(
+        (s) => !s.port || s.internet || s.files.length || s.credentials.length || needsReview(s)
+      ))
+  ) {
+    return precondition(
+      'Use an explicit port and an offline service without setup, private files or credentials.'
+    );
+  }
   const target = env?.launch.target;
   const ports = [
     ...new Set([...services.map((s) => s.port), target].filter((v): v is number => !!v))
@@ -1134,7 +1165,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       if (existing && active(existing)) {
         if (!previous.some((s) => s.controller === existing.controller))
           return precondition(conflictMessage(p, profile));
-      } else if ((await listeners(p)).stdout.trim())
+      } else if (process.platform === 'darwin' && (await listeners(p)).stdout.trim())
         return precondition(conflictMessage(p, profile));
     }
     if (
@@ -1250,24 +1281,26 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                 : services.length > 1
                   ? 'Start these services?'
                   : 'Start a development server?',
-      (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
-        (protectedLaunch
-          ? (trusted
-              ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
-              : internet
-                ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
-                : '') +
-            (privateSettings
-              ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
-              : trusted
-                ? ''
-                : 'Commands can edit this worktree.') +
-            (dirty
-              ? ' Local changes or unknown Git status require a one-time decision.'
-              : turn.mode === 'auto' && !trust
-                ? ' This revision needs one-time review because its source could not be verified as internal.'
-                : '')
-          : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.'),
+      process.platform !== 'darwin'
+        ? 'Run offline in a temporary copy until stopped or the session ends. Changes to the copy are discarded. The preview will be available on this computer through a local port.'
+        : (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
+            (protectedLaunch
+              ? (trusted
+                  ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
+                  : internet
+                    ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
+                    : '') +
+                (privateSettings
+                  ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
+                  : trusted
+                    ? ''
+                    : 'Commands can edit this worktree.') +
+                (dirty
+                  ? ' Local changes or unknown Git status require a one-time decision.'
+                  : turn.mode === 'auto' && !trust
+                    ? ' This revision needs one-time review because its source could not be verified as internal.'
+                    : '')
+              : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.'),
       fields,
       cancel.signal
     );
@@ -1404,7 +1437,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       : [];
     for (const p of ports) {
       const existing = servers.get(p);
-      if ((existing && active(existing)) || (await listeners(p)).stdout.trim())
+      if (
+        (existing && active(existing)) ||
+        (process.platform === 'darwin' && (await listeners(p)).stdout.trim())
+      )
         return said(conflictMessage(p, profile));
       if (existing && servers.get(p) === existing) servers.delete(p);
     }

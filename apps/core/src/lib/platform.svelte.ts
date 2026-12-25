@@ -8,6 +8,7 @@ import { asMac, reasonOff, shortcutFor, wordsFor, type Shortcut, type Words } fr
 type Desktop = Capabilities & {
   macDesktop: boolean;
   worktreeDesktop?: boolean;
+  projectCommands?: boolean;
   voiceControl: boolean;
   interactiveSignIn: boolean;
   sample?: boolean;
@@ -38,6 +39,14 @@ export const platform = {
     return table?.os === 'win32' || table?.os === 'linux'
       ? table.worktreeDesktop === true && !reasonOff(table, 'git-worktrees')
       : !reasonOff(table, 'live-commands');
+  },
+  get projectDesktop() {
+    return table?.macDesktop === true || table?.worktreeDesktop === true;
+  },
+  get projectCommands() {
+    return table?.os === 'darwin'
+      ? !reasonOff(table, 'live-commands')
+      : table?.projectCommands === true;
   },
   get macDesktop() {
     return table?.macDesktop === true;

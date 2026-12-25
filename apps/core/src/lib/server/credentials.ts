@@ -1,4 +1,4 @@
-import { installedMac } from './homes.ts';
+import { installedMac, installedWindows, installedLinux } from './homes.ts';
 import { cliTarget } from '../credentials.ts';
 import { actionSpec, type ActionInput } from '../cli-actions.ts';
 import { privateVariable } from '../chats/development.ts';
@@ -26,7 +26,10 @@ import {
 
 const key = 'project-credentials-v1';
 const item = (id: string) => ({
-  service: installedMac() ? 'ai.uuli.project' : 'ai.uuli.project.dev',
+  service:
+    installedMac() || installedWindows() || installedLinux()
+      ? 'ai.uuli.project'
+      : 'ai.uuli.project.dev',
   account: id
 });
 // Preserve early Dev grants at exactly their original registry and package scopes.

@@ -166,7 +166,7 @@
   const topic = $derived(sectionFor(destination));
   const section = $derived(topic[0]);
   const direct = $derived(
-    findSettings(query, import.meta.env.DEV, platform.os, platform.macDesktop)
+    findSettings(query, import.meta.env.DEV, platform.os, platform.projectDesktop)
   );
   const searchText = $derived(query.trim());
   const useMeaning = $derived(
@@ -198,7 +198,7 @@
         if (response.ok) {
           const { ids }: { ids: string[] } = await response.json();
           rows = ids
-            .filter((id) => availableSetting(id, import.meta.env.DEV, os, platform.macDesktop))
+            .filter((id) => availableSetting(id, import.meta.env.DEV, os, platform.projectDesktop))
             .flatMap((id) => settingsFor(os).filter((row) => row.id === id));
         }
       } catch {
@@ -959,8 +959,8 @@
             {/if}
           </div>
         </section>
-        {#if platform.macDesktop}<DeveloperTools />{/if}
-        {#if platform.macDesktop}<div id="project-credentials" tabindex="-1">
+        {#if platform.projectDesktop}<DeveloperTools />{/if}
+        {#if platform.projectDesktop}<div id="project-credentials" tabindex="-1">
             <Credentials />
           </div>{/if}
         {#if platform.can('setup-permissions')}

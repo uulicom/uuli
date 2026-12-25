@@ -1,3 +1,4 @@
+import { desktopBoxAvailable } from './desktop-box.ts';
 import { memory } from '@uuli/memory';
 import {
   byService,
@@ -20,12 +21,15 @@ export async function linkPull(chat: string, pull: LinkedPull) {
   await (await memory()).mergeSetting(prefix + chat, { [pull.repo + '#' + pull.number]: pull });
 }
 export async function resources(): Promise<ChatResources> {
-  if (!macCommandsAvailable()) return { links: {}, servers: [] };
-  const { rows } = await (
-    await memory()
-  ).db.query<{ key: string; value: Record<string, LinkedPull> }>(
-    "select key,value from settings where key like 'linked-pulls:%'"
-  );
+  const mac = macCommandsAvailable();
+  if (!mac && !desktopBoxAvailable()) return { links: {}, servers: [] };
+  const { rows } = mac
+    ? await (
+        await memory()
+      ).db.query<{ key: string; value: Record<string, LinkedPull> }>(
+        "select key,value from settings where key like 'linked-pulls:%'"
+      )
+    : { rows: [] };
   return {
     links: Object.fromEntries(
       rows.map((r) => [r.key.slice(prefix.length), Object.values(r.value)])

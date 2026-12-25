@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '../platform.svelte.ts';
   import { privateVariable } from '../chats/development.ts';
   import { untrack } from 'svelte';
   import {
@@ -67,10 +68,14 @@
             ? variable.trim()
             : registryAddress(path))
   );
-  const types = (Object.keys(services) as Service[]).map((value) => ({
-    value,
-    label: services[value]
-  }));
+  const types = $derived(
+    (Object.keys(services) as Service[])
+      .filter((value) => platform.os === 'darwin' || value === 'api')
+      .map((value) => ({
+        value,
+        label: services[value]
+      }))
+  );
   const authOptions = ['Bearer', 'Token', 'X-API-Key'].map((value) => ({ value, label: value }));
   const sources = $derived([
     ...(prompt?.saved ?? []).map((r) => ({ value: r.id, label: r.label })),
@@ -266,7 +271,7 @@
   {/if}
   {#if reconnect}
     <p class="text-content-secondary">
-      This credential was temporary. Reconnect it to save it in Keychain.
+      This credential was temporary. Reconnect it to save it in the credential store.
       {#if reconnect.packageScopes}Only packages in {reconnect.packageScopes.join(' and ')} can use it.{/if}
     </p>
   {/if}
@@ -304,7 +309,8 @@
         </p>
       {/if}
       <p class="text-content-secondary text-caption flex items-center gap-2">
-        <Icon name="lock" size={15} />Uuli saves the token in Mac Keychain, outside chat.
+        <Icon name="lock" size={15} />Uuli saves the token in the system credential store, outside
+        chat.
       </p>
     {/if}
   {/if}
@@ -347,7 +353,7 @@
               : 'Allow in chat'
           : initial
             ? 'Save access'
-            : 'Save to Keychain'}
+            : 'Save to the credential store'}
     </Button>
   </div>
 </div>

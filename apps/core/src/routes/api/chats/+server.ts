@@ -16,7 +16,7 @@ const EMPTY_KEPT = '10 minutes';
  * only in the chat itself.
  */
 export async function GET(event?: { url: URL }) {
-  // Both readers return empty collections outside the Mac app. Keep the response shape stable.
+  // Guest desktops can have local previews without linked pull requests.
   if (event?.url.searchParams.has('pulls')) {
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
     if (event.url.searchParams.has('resources')) {

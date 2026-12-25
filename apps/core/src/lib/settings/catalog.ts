@@ -257,7 +257,7 @@ export const settings = [
     'developer-tools',
     'Developer tools',
     'Default terminal and code editor for chat worktrees.',
-    'default apps warp terminal iterm2 ghostty vs code cursor zed xcode'
+    'default apps warp terminal iterm2 ghostty vs code cursor zed xcode ptyxis konsole codium'
   ),
   entry('actions', 'files', 'Open files when I ask', 'Read files in a chat.', 'live reads'),
   entry(
@@ -271,7 +271,7 @@ export const settings = [
     'actions',
     'project-credentials',
     'Credentials',
-    'Manage tokens in Mac Keychain and folder access.',
+    'Manage tokens in the system credential store and control folder access.',
     'api service registry npm token cli'
   ),
   entry('actions', 'install', 'Install tools', 'Manage software installs from chat.', 'homebrew'),

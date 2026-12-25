@@ -1,3 +1,4 @@
+import { worktreeDesktop } from '#lib/server/homes.ts';
 import { cliTarget } from '../../credentials.ts';
 import { cliOverrides } from '../../credentials.ts';
 import type { Credential, CredentialChoice, CredentialPrompt, Service } from '../../credentials.ts';
@@ -60,7 +61,8 @@ export async function grantFor(
   if (service === 'preview') return null;
   const chat = turn.chat;
   const signal = service === 'cli' ? turn.write?.cliSignal : turn.write?.credentialSignal;
-  if (!chat || !signal || !macCommandsAvailable()) return null;
+  if (!chat || !signal || (!macCommandsAvailable() && !(service === 'api' && worktreeDesktop())))
+    return null;
   const original = await context(chat);
   if (!original) return null;
   const current = () => !signal.aborted && !turn.closed && !turn.signal.aborted;

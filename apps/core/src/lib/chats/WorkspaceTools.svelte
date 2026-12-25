@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '../platform.svelte.ts';
   import type { WorkSession } from './work.svelte.ts';
   import { onMount } from 'svelte';
   import { send } from '../api.ts';
@@ -17,9 +18,12 @@
   let { chat, session }: { chat: string; session: WorkSession } = $props();
   let open = $state({ terminal: false, editor: false, branch: false });
   let busy = $state(false);
-  onMount(loadDefaults);
+  onMount(() => {
+    loadDefaults();
+    if (platform.os !== 'darwin') discoverApps();
+  });
   const item = 'flex w-full min-h-9 px-2.5 gap-2.5 items-center rounded-8 hover:bg-surface-inset';
-  const branch = $derived(session.branch || session.folder.split('/').at(-1));
+  const branch = $derived(session.branch || session.folder.split(/[\\/]/).at(-1));
   async function copy(value: string | undefined, label: string) {
     open.branch = false;
     if (!value) return toast('Check the session’s file access.');
@@ -81,7 +85,7 @@
         <Icon name="copy" size={17} />Copy branch name
       </button>{/if}
     <button class={item} disabled={busy} onclick={() => launch('Finder')}>
-      <Icon name="folder" size={17} />Show in Finder
+      <Icon name="folder" size={17} />Show in {platform.words.fileManager}
     </button>
   </ToolbarMenu>
 </div>
@@ -89,7 +93,7 @@
 <div class="launchers flex items-center gap-1.5">
   {#each launchers as kind}
     {@const name = defaults[kind]}
-    {@const title = 'Open in ' + name}
+    {@const title = name ? 'Open in ' + name : 'No supported ' + kind + ' found'}
     {@const list = choices.apps?.[kind]}
     <div class="flex rounded-8 {open[kind] ? 'bg-accent-surface text-accent-label' : ''}">
       <button
@@ -98,7 +102,7 @@
         onpointerenter={discoverApps}
         onfocus={discoverApps}
         aria-label={title}
-        disabled={busy || !preferences.ready}
+        disabled={busy || !preferences.ready || !name}
         class="pressable grid size-8 place-items-center rounded-s-8 hover:bg-accent-surface hover:text-accent-label disabled:opacity-50"
         onclick={() => launch(name)}
       >

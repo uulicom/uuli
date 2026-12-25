@@ -37,9 +37,7 @@
   );
   let autoSave = $state(untrack(() => faster(offer.mode)));
   let commands = $state(
-    untrack(
-      () => platform.can('live-commands') && (offer.mode === 'approve' || offer.mode === 'auto')
-    )
+    untrack(() => platform.projectCommands && (offer.mode === 'approve' || offer.mode === 'auto'))
   );
   let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
   let details = $state(false);
@@ -171,7 +169,9 @@
     {#if checkout === 'current'}
       <p class="text-content-muted text-caption">
         Uuli can edit your uncommitted changes.{#if offer.previews}
-          Choose a new worktree for PR checkout or development servers.{/if}
+          Choose a new worktree for {platform.os === 'darwin'
+            ? 'PR checkout or development servers'
+            : 'development servers'}.{/if}
       </p>
     {/if}
     <label class="flex items-center gap-2">
@@ -189,7 +189,7 @@
         deletions still need approval.
       </p>
     {/if}
-    {#if platform.can('live-commands')}
+    {#if platform.projectCommands}
       <label class="flex items-center gap-2">
         <input
           type="checkbox"
@@ -197,7 +197,9 @@
           bind:checked={commands}
           disabled={busy}
         />
-        Allow checks and commands that can edit files
+        {platform.os === 'darwin'
+          ? 'Allow checks and commands that can edit files'
+          : 'Allow offline checks and commands in a temporary copy. Changes to the copy are discarded.'}
       </label>
       {#if offer.purpose && !commands}
         <p class="text-caption text-content-muted ms-6">

@@ -139,8 +139,8 @@
               modes: stageModes,
               developer,
               worktrees: ordered ? !developer : worktrees,
-              commands: platform.can('live-commands') && isolated && commands,
-              ...(platform.can('live-commands') &&
+              commands: platform.projectCommands && isolated && commands,
+              ...(platform.projectCommands &&
                 isolated &&
                 commands &&
                 !allChecks && { commandPrefixes: prefixes }),
@@ -596,9 +596,13 @@
               onchange={(value) => (autoSave = value)}
             />
           </div>
-          {#if platform.can('live-commands')}
+          {#if platform.projectCommands}
             <div class="flex items-center justify-between gap-3">
-              <span>Run sandboxed checks inside isolated worktrees</span>
+              <span>
+                {platform.os === 'darwin'
+                  ? 'Run sandboxed checks inside isolated worktrees'
+                  : 'Run offline checks in temporary copies of isolated worktrees'}
+              </span>
               <Toggle
                 label="Run sandboxed checks inside isolated worktrees"
                 disabled={!isolated}

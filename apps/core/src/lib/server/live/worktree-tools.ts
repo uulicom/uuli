@@ -22,7 +22,7 @@ import { appBundle } from '../../chats/worktree-apps.ts';
 export async function worktreeTool(tree: Worktree, tool: string) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (
-    !macCommandsAvailable() ||
+    (!macCommandsAvailable() && !worktreeDesktop()) ||
     !access?.liveReads ||
     !access.liveWrites ||
     access.privateMode ||
@@ -30,6 +30,11 @@ export async function worktreeTool(tree: Worktree, tool: string) {
     !linkedCheckout(tree)
   )
     return { ok: false };
+  if (os !== 'darwin') {
+    if (tool === 'Finder') return { ok: (await openItem(tree.folder)) === true };
+    const { openProjectApp } = await import('../project-apps.ts');
+    return { ok: await openProjectApp(tool, tree.folder) };
+  }
   const bundle = appBundle(tool);
   return {
     ok: !!bundle && (await openApp(bundle, pathToFileURL(tree.folder + '/').href)) === true

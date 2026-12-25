@@ -601,9 +601,7 @@
         {/each}
         <h3 class="font-semibold">Steps and permissions</h3>
         <p class="text-small text-content-secondary">
-          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!platform.can(
-            'live-commands'
-          )
+          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!platform.projectCommands
             ? ' Workflows here support Plan and Ask me. Shell commands and test runs are unavailable.'
             : !library.canElevate
               ? ' Higher modes need Developer Mode for this isolated folder.'

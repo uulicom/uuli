@@ -1,3 +1,4 @@
+import { platform } from '../platform.svelte.ts';
 import { get } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
 import { preferredApp, type Launcher, type appChoices } from './worktree-apps.ts';
@@ -22,6 +23,11 @@ function readDefaults(seed: Partial<Record<Launcher, string>> = {}) {
       // The initial choices still work when preferences cannot be saved.
     }
     if (!saved) complete = false;
+    if (platform.os !== 'darwin') {
+      const list = choices.apps?.[kind] ?? [];
+      defaults[kind] = saved && list.includes(saved) ? saved : (list[0] ?? '');
+      continue;
+    }
     defaults[kind] = preferredApp(kind, saved ?? seed[kind] ?? null);
   }
   return complete;
@@ -64,6 +70,7 @@ export function discoverApps() {
   pending = get<ReturnType<typeof appChoices>>('/api/platform/worktree-apps')
     .then((list) => {
       choices.apps = list;
+      if (platform.os !== 'darwin') readDefaults();
       checkedAt = Date.now();
     })
     .catch(() => {
