@@ -65,9 +65,12 @@ export const projectChange = z.discriminatedUnion('action', [
     switchToAsk: z.literal(true).optional()
   })
 ]);
-export async function registeredProject(value: string) {
+export async function projectAt(value: string) {
   const project = await (await memory()).getSetting<Project>(key(idOf(value)));
-  return project?.path === value;
+  return project?.path === value ? project : undefined;
+}
+export async function registeredProject(value: string) {
+  return !!(await projectAt(value));
 }
 export async function library() {
   const mem = await memory();
@@ -194,7 +197,12 @@ async function savePaths(paths: string[], access: AccessChoice | null, title?: s
   });
   return { id: items[0].id };
 }
-async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
+// Check before creating a directory for a chat, then check again under the link transaction.
+export async function checkNewProject(chat: string) {
+  const mem = await memory();
+  await mem.db.transaction((tx) => checkLink(tx, chat, null, false));
+}
+async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: boolean) {
   const current = (
     await tx.query<{ context: string | null; folder_id: string | null }>(
       'select context,folder_id from chats where id=$1 and archived_at is null for update',
@@ -234,18 +242,22 @@ async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = fal
     )
   ).rows[0]?.value;
   const resetMode = faster(choice?.mode);
+  if (resetMode && !switchToAsk) {
+    const problem = {
+      message:
+        'Switch this chat to Ask me before linking a project. This keeps existing approvals out of the new workspace.',
+      needsAskMode: true
+    };
+    error(409, problem);
+  }
+  return resetMode;
+}
+async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
+  const resetMode = await checkLink(tx, chat, p, switchToAsk);
   if (resetMode) {
-    if (!switchToAsk) {
-      const problem = {
-        message:
-          'Switch this chat to Ask me before linking a project. This keeps existing approvals out of the new workspace.',
-        needsAskMode: true
-      };
-      error(409, problem);
-    }
     await tx.query(
       "update settings set value=jsonb_set(value - 'autoProject', '{mode}', to_jsonb('ask'::text)) where key=$1",
-      [choiceKey]
+      [chatChoiceKey(chat)]
     );
   }
   await tx.query('delete from settings where key=any($1::text[])', [

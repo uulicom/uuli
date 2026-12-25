@@ -186,6 +186,16 @@ export async function chatPieces(most = 6): Promise<ChatPiece[]> {
   return r.rows;
 }
 
+const sidebar = globalThis as typeof globalThis & { uuliChatListListeners?: Set<() => void> };
+const chatListListeners = (sidebar.uuliChatListListeners ??= new Set<() => void>());
+export function watchChatList(listener: () => void) {
+  chatListListeners.add(listener);
+  return () => chatListListeners.delete(listener);
+}
+function chatListChanged() {
+  for (const listener of chatListListeners) listener();
+}
+
 export async function createChat(
   opts: {
     title?: string;
@@ -193,6 +203,15 @@ export async function createChat(
     folder?: string;
   },
   inheritChoice = true
+): Promise<Chat> {
+  const chat = await insertChat(opts, inheritChoice);
+  chatListChanged();
+  return chat;
+}
+
+async function insertChat(
+  opts: Parameters<typeof createChat>[0],
+  inheritChoice: boolean
 ): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
@@ -262,6 +281,7 @@ export async function chatFromScreen(turns: { question: string; answer: string }
       }
     }
   });
+  chatListChanged();
   return id;
 }
 
@@ -384,7 +404,16 @@ interface Live {
 }
 
 // On `globalThis`, so a module reload under `vite dev` finds the turns still running.
-const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> };
+type SavedReply = (chat: string, line: string) => void;
+const g = globalThis as typeof globalThis & {
+  uuliChatsLive?: Map<string, Live>;
+  uuliReplyListeners?: Set<SavedReply>;
+};
+const replies = (g.uuliReplyListeners ??= new Set<SavedReply>());
+export function watchSavedReplies(listener: SavedReply) {
+  replies.add(listener);
+  return () => replies.delete(listener);
+}
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
 
@@ -409,6 +438,7 @@ export async function stopChatWork(ids: readonly string[]) {
 
 export async function finishDeletedChats(ids: readonly string[]) {
   if (!ids.length) return;
+  chatListChanged();
   await Promise.all([
     stopChatWork(ids),
     (await import('./workflows/input.ts')).restoreWorkflowInputs((await memory()).db),
@@ -556,6 +586,7 @@ export async function say(
             : text
         )
       ]);
+    if (!messages.length) chatListChanged();
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
     void reactToLine(id, line, text);
     return new Promise<Said | null>((done) => {
@@ -1279,6 +1310,14 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           });
           l.stop = null;
         }
+        if (!stopped && !l.deleted && a && !a.failed)
+          for (const listener of replies) {
+            try {
+              listener(id, answerId);
+            } catch {
+              /* Delivery must never delay a turn. */
+            }
+          }
         answered.forEach((w) =>
           w.done({
             reply: r.rows[0],

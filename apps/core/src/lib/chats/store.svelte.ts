@@ -56,11 +56,15 @@ export const chats = $state<
 });
 
 // One snapshot for all running chats. The full progress stream stays in the open chat.
-export function watchActivity() {
+export function watchActivity(events: EventSource | null = null) {
   let busy = false;
+  let pending = false;
   const abort = new AbortController();
   const check = async () => {
-    if (busy) return;
+    if (busy) {
+      pending = true;
+      return;
+    }
     busy = true;
     try {
       const r = await fetch('/api/chats?activity', { signal: abort.signal });
@@ -82,8 +86,32 @@ export function watchActivity() {
       // A missed snapshot does not mean a run stopped.
     } finally {
       busy = false;
+      if (pending && !abort.signal.aborted) {
+        pending = false;
+        void check();
+      }
     }
   };
+  // A turn submitted elsewhere has no optimistic line in this window. Reading
+  // the saved thread also starts followAnswer for an open, previously idle chat.
+  function changed() {
+    if (chats.open) void refresh(chats, chats.open);
+    void loadChats().catch(() => {});
+    void check();
+  }
+  let interrupted = false;
+  function reconnect() {
+    if (interrupted) changed();
+    interrupted = false;
+  }
+  function lost() {
+    interrupted = true;
+  }
+  const modelChanged = () => window.dispatchEvent(new Event('uuli-chat-models'));
+  events?.addEventListener('model', modelChanged);
+  events?.addEventListener('chat', changed);
+  events?.addEventListener('error', lost);
+  events?.addEventListener('open', reconnect);
   void check();
   window.addEventListener('focus', check);
   const timer = setInterval(() => {
@@ -91,6 +119,10 @@ export function watchActivity() {
   }, 3000);
   return () => {
     abort.abort();
+    events?.removeEventListener('model', modelChanged);
+    events?.removeEventListener('chat', changed);
+    events?.removeEventListener('error', lost);
+    events?.removeEventListener('open', reconnect);
     clearInterval(timer);
     window.removeEventListener('focus', check);
   };
