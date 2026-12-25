@@ -258,8 +258,11 @@ impl Server {
         if let Some(v) = macos_version() {
             command.env("UULI_MACOS", v);
         }
-        #[cfg(target_os = "macos")]
+        command.env_remove("UULI_UPDATER");
         if !self.dev && crate::update::enabled() {
+            #[cfg(target_os = "linux")]
+            command.env("UULI_UPDATER", &self.version);
+            #[cfg(not(target_os = "linux"))]
             command.env(
                 "UULI_UPDATER",
                 serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
@@ -526,7 +529,6 @@ pub fn get(port: u16, path: &str) -> Option<(u16, String)> {
     request(port, request_head(port, path, key()))
 }
 
-#[cfg(target_os = "macos")]
 pub fn update_request(port: u16, body: &str) -> Option<(u16, String)> {
     let k = key()?;
     request(port,format!("POST /api/updates HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: uuli_key_{port}={k}\r\nX-Uuli-Shell: {k}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()))
@@ -727,8 +729,8 @@ fn diagnostics_drop_unknown_and_multiline_output() {
 }
 
 /// The core is gone during installation and after a panic. Leave one private marker for next launch.
-#[cfg(target_os = "macos")]
 fn pending(offsets: Option<&[u32]>) {
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let build = option_env!("UULI_BUILD_SHA")
         .or(option_env!("GITHUB_SHA"))
@@ -748,17 +750,14 @@ fn pending(offsets: Option<&[u32]>) {
         ),
     };
     let path = crate::env::log_file().with_file_name(format!("{event}.pending"));
-    if let Ok(mut file) = OpenOptions::new()
-        .mode(0o600)
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    if let Ok(mut file) = options.write(true).create_new(true).open(path) {
         let _ = writeln!(file, "{data}");
     }
 }
 
-#[cfg(target_os = "macos")]
 pub fn installer_failed() {
     pending(None);
 }

@@ -64,9 +64,14 @@ export async function collect(version, build, source, dest) {
 }
 
 if (import.meta.main) {
-  const { VERSION, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
+  const { VERSION, DESKTOP_BUILD, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
   if (process.argv[2] === 'version') setVersion(VERSION);
   else if (process.argv[2] === 'collect')
-    await collect(VERSION, GITHUB_RUN_ID + '-' + GITHUB_RUN_ATTEMPT, 'installers', 'dist');
+    await collect(
+      VERSION,
+      DESKTOP_BUILD ?? GITHUB_RUN_ID + '-' + GITHUB_RUN_ATTEMPT,
+      'installers',
+      'dist'
+    );
   else throw Error('Use version or collect');
 }

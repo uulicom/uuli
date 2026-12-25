@@ -14,13 +14,14 @@
 </script>
 
 <h2 class="text-heading font-semibold">Software updates</h2>
-{#if platform.os === 'linux'}<p class="text-small text-content-muted">
-    To update this preview, install a newer Uuli package for your Linux distribution.
-  </p>{:else if !v}
+{#if !v}
   <p class="text-small text-content-muted">Connecting to Uuli…</p>
 {:else if !v.current}
   <p class="text-small text-content-muted">
-    Updates are available in the installed Mac app. Open Uuli from Applications to check.
+    {#if platform.os === 'darwin'}Updates are available in the installed Mac app. Open Uuli from
+      Applications to check.
+    {:else}Open the installed copy of Uuli to check for updates. Preview and Dev builds stay
+      separate.{/if}
   </p>
 {:else}
   <div class="card divide-border-subtle divide-y text-small">
@@ -63,7 +64,9 @@
             {:else if v.phase === 'idle'}No checks yet this session.
             {:else if v.now}Uuli will restart as soon as active work finishes.
             {:else if v.scheduled !== null}Scheduled for {when(v.scheduled)}. Keep Uuli open.
-            {:else if v.phase === 'ready'}Installing restarts Uuli.
+            {:else if v.phase === 'ready'}{platform.os === 'linux'
+                ? 'Your system will ask for permission to install and restart Uuli.'
+                : 'Installing restarts Uuli.'}
               <a
                 class="underline"
                 href={'https://github.com/uulicom/uuli/releases/tag/v' + v.version}
@@ -90,15 +93,15 @@
             </Button>
           {:else}
             <div class="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                title={'When idle from ' + time(v.hour)}
-                disabled={updates.saving}
-                onclick={() => choose('tonight')}
-              >
-                Install tonight
-              </Button>
+              {#if platform.os !== 'linux'}<Button
+                  size="sm"
+                  variant="secondary"
+                  title={'When idle from ' + time(v.hour)}
+                  disabled={updates.saving}
+                  onclick={() => choose('tonight')}
+                >
+                  Install tonight
+                </Button>{/if}
               <Button size="sm" disabled={updates.saving} onclick={() => choose('now')}>
                 Install now
               </Button>
@@ -133,20 +136,20 @@
         />
       {/key}
     </div>
-    <div class="flex flex-wrap items-center justify-between gap-3 p-4">
-      <span>
-        <strong>Install tonight</strong><span class="text-content-muted block">
-          When you choose this option, Uuli waits up to two hours for work to finish. Keep Uuli
-          open.
+    {#if platform.os !== 'linux'}<div class="flex flex-wrap items-center justify-between gap-3 p-4">
+        <span>
+          <strong>Install tonight</strong><span class="text-content-muted block">
+            When you choose this option, Uuli waits up to two hours for work to finish. Keep Uuli
+            open.
+          </span>
         </span>
-      </span>
-      <Dropdown
-        label="Start time for Install tonight"
-        disabled={updates.saving || v.scheduled !== null}
-        value={v.hour}
-        options={Array.from({ length: 24 }, (_, value) => ({ value, label: time(value) }))}
-        onchange={(hour) => choose('preferences', v?.auto, hour)}
-      />
-    </div>
+        <Dropdown
+          label="Start time for Install tonight"
+          disabled={updates.saving || v.scheduled !== null}
+          value={v.hour}
+          options={Array.from({ length: 24 }, (_, value) => ({ value, label: time(value) }))}
+          onchange={(hour) => choose('preferences', v?.auto, hour)}
+        />
+      </div>{/if}
   </div>
 {/if}

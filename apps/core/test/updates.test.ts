@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MacUpdates } from '../src/lib/server/updates.ts';
+import { DesktopUpdates } from '../src/lib/server/updates.ts';
 
 const hour = 3600000;
 const evening = new Date(2026, 11, 12, 20).getTime();
 const two = new Date(2026, 11, 13, 2).getTime();
 const version = '0.0.2';
 const ready = () => {
-  const app = new MacUpdates('0.0.1');
+  const app = new DesktopUpdates('0.0.1');
   assert.deepEqual(app.report('idle', null, false, evening), { check: true });
   assert.deepEqual(app.report('downloading', version, false, evening), {});
   assert.deepEqual(app.report('ready', version, false, evening), {});
@@ -15,7 +15,7 @@ const ready = () => {
 };
 
 test('a release checks at startup and four hours later, even after failure', () => {
-  const app = new MacUpdates('0.0.1');
+  const app = new DesktopUpdates('0.0.1');
   assert.deepEqual(app.report('idle', null, false, evening), { check: true });
   assert.deepEqual(app.report('failed', null, false, evening + 1), {});
   assert.deepEqual(app.report('failed', null, false, evening + 4 * hour - 1), {});
@@ -26,12 +26,12 @@ test('a release checks at startup and four hours later, even after failure', () 
 });
 
 test('manual checks work with automatic checks off, but never in Dev', () => {
-  const app = new MacUpdates('0.0.1', { auto: false, hour: 3 });
+  const app = new DesktopUpdates('0.0.1', { auto: false, hour: 3 });
   assert.deepEqual(app.report('idle', null, false), {});
   assert.ok(app.choose('check', null));
   assert.deepEqual(app.report('idle', null, false), { check: true });
   assert.deepEqual(app.report('ready', version, false), {});
-  const dev = new MacUpdates('');
+  const dev = new DesktopUpdates('');
   assert.equal(dev.choose('check', null), false);
   assert.deepEqual(dev.report('idle', null, false), {});
 });
@@ -58,7 +58,7 @@ test('consent cannot transfer to a different version or launch', () => {
   assert.deepEqual(app.report('confirm', '0.0.3', false), {});
   assert.deepEqual(app.report('ready', '0.0.3', false, evening), {});
   assert.deepEqual(app.report('confirm', '0.0.3', false), {});
-  const restarted = new MacUpdates('0.0.1');
+  const restarted = new DesktopUpdates('0.0.1');
   assert.deepEqual(restarted.report('ready', version, false), {});
   assert.deepEqual(restarted.report('confirm', version, false), {});
 });
@@ -112,7 +112,7 @@ test('a download left in Settings checks again without a banner dismissal', () =
 });
 
 test('download status follows the transfer and clears on failure, retry and readiness', () => {
-  const app = new MacUpdates('0.0.1');
+  const app = new DesktopUpdates('0.0.1');
   app.report('idle', null, false, evening);
   const progress = { percent: 64, detail: '128.0 MB of 200.0 MB · 8.4 MB/s', note: '' };
   assert.deepEqual(app.report('downloading', version, false, evening, false, { progress }), {});
@@ -135,4 +135,18 @@ test('download status follows the transfer and clears on failure, retry and read
   assert.deepEqual(app.report('ready', version, false, evening), {});
   assert.equal(app.view.progress, undefined);
   assert.equal(app.view.phase, 'ready');
+});
+
+test('Linux keeps system approval interactive and still requires an idle app', () => {
+  const app = new DesktopUpdates('0.0.1', { auto: false, hour: 2 }, true);
+  assert.deepEqual(app.report('idle', null, false), {});
+  assert.equal(app.choose('check', null), true);
+  assert.deepEqual(app.report('idle', null, false), { check: true });
+  app.report('ready', version, false);
+  assert.equal(app.choose('tonight', version), false);
+  assert.equal(app.view.scheduled, null);
+  assert.equal(app.choose('now', version), true);
+  assert.deepEqual(app.report('ready', version, true), {});
+  assert.deepEqual(app.report('ready', version, false), { install: version });
+  assert.deepEqual(app.report('confirm', version, false), { install: version });
 });

@@ -20,13 +20,16 @@ function nextWindow(now: number, start: number) {
   return next > now ? next : atHour(addDays(day, 1), start).getTime();
 }
 
-export class MacUpdates {
+export class DesktopUpdates {
   view: UpdateView;
   private manual = false;
   private launchVersion: string | null = null;
   private nextCheck = 0;
 
-  constructor(current: string, prefs?: Preferences | null) {
+  private readonly interactive: boolean;
+
+  constructor(current: string, prefs?: Preferences | null, interactive = false) {
+    this.interactive = interactive;
     this.view = {
       current,
       auto: prefs?.auto ?? true,
@@ -53,6 +56,7 @@ export class MacUpdates {
     }
     if (v.phase !== 'ready' || !v.version || version !== v.version) return false;
     if (action !== 'now' && action !== 'tonight' && action !== 'later') return false;
+    if (action === 'tonight' && this.interactive) return false;
     v.now = action === 'now';
     v.scheduled = action === 'tonight' ? nextWindow(time, v.hour) : null;
     return true;

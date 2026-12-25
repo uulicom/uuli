@@ -200,13 +200,7 @@ pub fn launch_update(app: AppHandle, action: String, version: Option<String>) ->
         }
         return json!({"phase":"waiting","startup":status});
     }
-    #[cfg(target_os = "macos")]
     let mut state = crate::update::launch_update(action, version);
-    #[cfg(not(target_os = "macos"))]
-    let mut state = {
-        let _ = version;
-        json!({"phase":"waiting"})
-    };
     state["startup"] = status;
     state
 }
