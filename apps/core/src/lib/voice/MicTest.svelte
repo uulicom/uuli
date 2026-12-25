@@ -69,7 +69,9 @@
           : reason instanceof DOMException && reason.name === 'NotAllowedError'
             ? platform.os === 'win32'
               ? 'Allow microphone access for desktop apps in Windows Settings → Privacy & security → Microphone, then try again.'
-              : 'Allow Uuli under System Settings → Privacy & Security → Microphone, then try again.'
+              : platform.os === 'linux'
+                ? 'Check microphone access in your desktop settings and try again.'
+                : 'Allow Uuli under System Settings → Privacy & Security → Microphone, then try again.'
             : 'Couldn’t test this microphone. Check the input and try again.';
     }
   }

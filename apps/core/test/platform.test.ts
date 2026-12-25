@@ -1193,3 +1193,30 @@ test('Windows and Linux worktree UI requires the installed app or daily desktop'
   ])
     assert.equal(worktreeDesktop(env, 'win32', false, true), false);
 });
+
+test('installed chat efficiency and daily account access have independent boundaries', async () => {
+  const { optimizedChat, accountDesktop } = await import('../src/lib/server/homes.ts');
+  const app = { UULI_APP: '1', UULI_RESOURCES: 'resources', UULI_HOME: 'profile' };
+  for (const os of ['win32', 'linux'] as const) {
+    const daily = { ...app, VITE_UULI_DESKTOP_DEV: 'daily' };
+    assert.ok(optimizedChat(app, os, true));
+    assert.ok(optimizedChat(daily, os, false));
+    assert.ok(accountDesktop(app, os, true, false));
+    assert.ok(accountDesktop(daily, os, false, true));
+    assert.equal(
+      accountDesktop({ ...daily, VITE_UULI_DESKTOP_DEV: 'fresh' }, os, false, true),
+      false
+    );
+    assert.equal(accountDesktop(daily, os, true, false), false);
+    for (const patch of [
+      { UULI_SCAN_HOME: 'sample' },
+      { UULI_SANDBOX: '1' },
+      { UULI_RESOURCES: '' },
+      { UULI_APP: '' }
+    ]) {
+      assert.equal(optimizedChat({ ...app, ...patch }, os, true), false);
+      assert.equal(accountDesktop({ ...app, ...patch }, os, true, false), false);
+      assert.equal(accountDesktop({ ...daily, ...patch }, os, false, true), false);
+    }
+  }
+});

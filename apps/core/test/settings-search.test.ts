@@ -15,7 +15,7 @@ useThrowawayHome('settings-search', { closeMemory: true });
 test('Linux search matches in-chat dictation, manual updates and the available sources', () => {
   const first = (query: string) => findSettings(query, false, 'linux')[0];
   assert.equal(first('dictation').id, 'speech');
-  assert.equal(first('microphone').id, 'speech');
+  assert.equal(first('microphone').id, 'microphone');
   assert.equal(first('rpm').id, 'updates');
   assert.match(first('updates').about, /package/);
   assert.equal(first('installed apps').title, 'Installed apps');

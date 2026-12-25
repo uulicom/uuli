@@ -89,6 +89,17 @@ export function interactiveSignIn(
   );
 }
 
+// Account operations use the same desktop boundary as interactive sign-in on the guests.
+// Keep this independent of worktree and native command permissions.
+export function accountDesktop(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD,
+  development = import.meta.env?.DEV
+) {
+  return (os === 'win32' || os === 'linux') && realDesktop(env, production, development);
+}
+
 // Worktree support does not grant shell access or extend to sample profiles.
 export function worktreeDesktop(
   env = process.env,
@@ -111,8 +122,18 @@ export function macDesktop(env = process.env, os = process.platform) {
   );
 }
 
-export function optimizedChat() {
-  return installedMac() || desktopDev();
+// Prompt compaction and scoped thread reuse grant no native tool privileges.
+export function optimizedChat(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return (
+    desktopDev(env) ||
+    installedMac(env, os, production) ||
+    installedWindows(env, os, production) ||
+    installedLinux(env, os, production)
+  );
 }
 
 export function voiceControl() {

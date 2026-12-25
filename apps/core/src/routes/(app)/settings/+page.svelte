@@ -35,7 +35,7 @@
   import CollectionSettings from '#lib/settings/CollectionSettings.svelte';
   import Notices from '#lib/settings/Notices.svelte';
   import VoiceSettings from '#lib/settings/VoiceSettings.svelte';
-  import MicTest from '#lib/voice/MicTest.svelte';
+  import Microphone from '#lib/voice/Microphone.svelte';
   import DictationModels from '#lib/settings/DictationModels.svelte';
   import Vocabulary from '#lib/settings/Vocabulary.svelte';
   import Setup from '#lib/flow/Setup.svelte';
@@ -982,12 +982,11 @@
                 : 'Press Ctrl+Alt+U to open the floating panel. In supported apps, select text first to ask about it. You can review the selection before you send it.'
             )}
           </section>
+        {/if}
+        {#if platform.os !== 'darwin'}
           <section id="microphone" tabindex="-1" class="grid gap-3">
-            {@render heading(
-              'Test your microphone',
-              'Chats use your default Windows input. Choose it in Settings → System → Sound. This test shows the volume level without recording.'
-            )}
-            <div class="card p-4"><MicTest disabled={false} /></div>
+            {@render heading('Chat input', 'Test the volume level without saving audio.')}
+            <div class="card p-4"><Microphone chatOnly /></div>
           </section>
         {:else if platform.os === 'darwin'}
           <section id="pill" tabindex="-1" class="grid gap-3">

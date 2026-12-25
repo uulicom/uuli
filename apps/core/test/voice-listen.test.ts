@@ -472,3 +472,86 @@ test('a failed analyser releases the input immediately', async (t) => {
   controller.abort();
   assert.deepEqual(calls, ['request', 'release']);
 });
+
+for (const os of ['win32', 'linux'] as const)
+  test(
+    os + ' chat input is local, explicit and never falls back to the wrong microphone',
+    async (t) => {
+      const { webInputs, microphoneStream } = await import('../src/lib/voice/inputs.ts');
+      const { stub } = microphone(t);
+      setVoicePlatform(os);
+      t.after(() => setVoicePlatform('darwin'));
+      let saved = '',
+        opened = 0,
+        released = 0,
+        actual = 'usb',
+        hidden = true;
+      stub(globalThis, 'localStorage', {
+        getItem: () => saved,
+        setItem: (_: string, value: string) => (saved = value),
+        removeItem: () => (saved = '')
+      });
+      stub(navigator, 'mediaDevices', {
+        async enumerateDevices() {
+          return hidden
+            ? []
+            : ['default', 'usb', 'other'].map((deviceId) => ({
+                deviceId,
+                label: 'Desk mic',
+                kind: 'audioinput'
+              }));
+        },
+        async getUserMedia({ audio }: MediaStreamConstraints) {
+          opened++;
+          if (audio === true) hidden = false;
+          else assert.deepEqual(audio, { deviceId: { exact: 'usb' } });
+          return {
+            getTracks: () => [{ stop: () => released++ }],
+            getAudioTracks: () => [{ getSettings: () => ({ deviceId: actual }) }]
+          };
+        }
+      });
+      assert.equal((await webInputs()).needsAccess, true);
+      assert.equal(opened, 0);
+      assert.equal((await webInputs(undefined, true)).inputs.length, 2);
+      assert.equal(released, 1);
+      await webInputs('usb');
+      assert.equal(saved, 'usb');
+      assert.equal((await webInputs()).selected?.uid, 'usb');
+      const stream = await microphoneStream({}, () => false);
+      assert.ok(stream);
+      stream.getTracks()[0].stop();
+      actual = 'other';
+      await assert.rejects(
+        microphoneStream({}, () => false),
+        /identify/
+      );
+      assert.equal(await microphoneStream({}, () => true), null);
+      assert.equal(released, opened);
+      hidden = true;
+      await assert.rejects(webInputs('other'));
+      assert.equal(saved, 'usb');
+      await webInputs('');
+      assert.equal(saved, '');
+    }
+  );
+
+test('Linux lists inputs silently and requires a fresh press after the native permission dialog', async (t) => {
+  const { microphoneStream, webInputs } = await import('../src/lib/voice/inputs.ts');
+  const { stub, calls } = microphone(t);
+  setVoicePlatform('linux');
+  t.after(() => setVoicePlatform('darwin'));
+  let presses = 0;
+  stub(globalThis, '__TAURI_INTERNALS__', {
+    invoke: async () => ({ permission: ++presses === 1 ? 'ready' : 'allowed' })
+  });
+  stub(navigator.mediaDevices, 'enumerateDevices', async () => []);
+  await webInputs();
+  assert.equal(presses, 0);
+  await assert.rejects(webInputs(undefined, true), /again/);
+  assert.equal(calls.includes('request'), false);
+  const stream = await microphoneStream({}, () => false);
+  stream?.getTracks()[0].stop();
+  assert.equal(presses, 2);
+  assert.ok(calls.includes('release'));
+});

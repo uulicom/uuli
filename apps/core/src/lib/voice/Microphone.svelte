@@ -3,9 +3,10 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import MicTest from './MicTest.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { voiceInputs, selectedInput, type Inputs } from './inputs.ts';
+  import { MicrophoneError, voiceInputs, webInputs, selectedInput, type Inputs } from './inputs.ts';
 
-  let { onpick }: { onpick?: (name: string) => void } = $props();
+  let { onpick, chatOnly = false }: { chatOnly?: boolean; onpick?: (name: string) => void } =
+    $props();
   let devices = $state.raw<Inputs>();
   let selected = $derived(devices?.selected);
   let current = $derived(devices && selectedInput(devices));
@@ -18,12 +19,12 @@
   let saving = $state(false);
   let list: HTMLDivElement | undefined = $state();
   let revision = 0;
-  async function refresh(uid?: string) {
+  async function refresh(uid?: string, allow = false) {
     if (saving) return;
     const request = ++revision;
-    saving = uid !== undefined;
+    saving = allow || uid !== undefined;
     try {
-      const result = await voiceInputs(uid);
+      const result = await (allow ? webInputs(undefined, true) : voiceInputs(uid));
       if (!result || !Array.isArray(result.inputs)) throw new Error();
       if (revision !== request) return;
       const initial = !devices;
@@ -37,11 +38,13 @@
     } catch (reason) {
       if (revision !== request) return;
       error =
-        reason === 'disconnected'
-          ? 'That microphone disconnected. Choose another input.'
-          : saving
-            ? 'Could not save the microphone. Try again.'
-            : 'Could not list microphones.';
+        reason instanceof MicrophoneError
+          ? reason.message
+          : reason === 'disconnected'
+            ? 'That microphone disconnected. Choose another input.'
+            : saving
+              ? 'Could not save the microphone. Try again.'
+              : 'Could not list microphones.';
     } finally {
       if (revision === request) saving = false;
     }
@@ -68,15 +71,27 @@
     </div>
     {#if !onpick}
       <p class="text-content-muted text-small mt-0.5">
-        Used for Dictation, Ask Uuli and chats. Applies to your next recording.
+        {chatOnly
+          ? 'Choose an input for your next chat recording.'
+          : 'Used for Dictation, Ask Uuli and chats. Applies to your next recording.'}
       </p>
+    {/if}
+    {#if chatOnly && devices?.needsAccess}
+      <button
+        type="button"
+        disabled={saving}
+        class="text-accent-label text-small underline"
+        onclick={() => refresh(undefined, true)}
+      >
+        Allow microphone access to list inputs
+      </button>
     {/if}
     {#if error}
       <p class="text-status-danger-label text-small" role="alert">
         {error}
         <button type="button" class="underline" onclick={() => refresh()}>Refresh</button>
       </p>
-    {:else if devices && !current}
+    {:else if devices && !current && (!chatOnly || selected)}
       <p class="text-status-danger-label text-small" role="status">
         {selected
           ? selected.name + ' is disconnected. Choose another input or reconnect it.'
@@ -122,8 +137,8 @@
       ]}
       onchange={(uid) => void refresh(uid)}
     />
-    {#key current?.uid}
-      <MicTest disabled={saving || !current} />
+    {#key selected?.uid}
+      <MicTest disabled={saving || (!current && (!chatOnly || !!selected))} />
     {/key}
   {/if}
 </div>
