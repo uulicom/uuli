@@ -5,6 +5,8 @@ import {
   timeLeft,
   micMessage,
   micState,
+  micProgress,
+  recordingPayload,
   monoSamples,
   warpDictation
 } from '../src/routes/pill/voice.ts';
@@ -138,4 +140,28 @@ test('record a lone modifier on release and never fall back to it after another 
     r.record({ ...down, key: 'Control', code: 'ControlRight', ctrlKey: true });
     assert.equal(r.record(up), null);
   }
+});
+
+test('native retry status keeps callback timing separate from readiness', () => {
+  assert.deepEqual(micProgress(Uint8Array.of(8, 0x21, 0x2d, 1)), {
+    status: micState.retrying,
+    cause: 'retry-stalled',
+    attempt: 1,
+    partial: false,
+    firstFrame: 300
+  });
+  assert.equal(micProgress(Uint8Array.of(2)).firstFrame, undefined);
+  assert.equal(micProgress(Uint8Array.of(8, 0x10)).cause, 'retry-stopped');
+  assert.equal(micProgress(Uint8Array.of(8, 0x30)).cause, 'retry-silent');
+  assert.match(micMessage(micState.retrying, 'Uuli'), /reconnecting/);
+  assert.match(micMessage(micState.stalled, 'Uuli'), /stopped sending/);
+});
+
+test('partial microphone buffers are flagged for review and retain samples', async () => {
+  const bytes = new Uint8Array(Float32Array.of(16000, 0.25).buffer);
+  assert.equal(recordingPayload(bytes).partial, false);
+  const { partial, audio } = recordingPayload(Uint8Array.of(...bytes, micState.partial));
+  assert.equal(partial, true);
+  assert.deepEqual(await monoSamples(audio), Float32Array.of(0.25));
+  assert.equal(micProgress(Uint8Array.of(8, 0x18)).partial, true);
 });

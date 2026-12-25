@@ -50,6 +50,8 @@
     warpDictation,
     micMessage,
     micReason,
+    micProgress,
+    recordingPayload,
     micState,
     monoSamples,
     HOLD_SECONDS,
@@ -424,6 +426,9 @@
   /** The first time a picture would help: the ask waits on the user's yes or no. */
   let asking = $state<Mode | null>(null);
   let onceAnswer: ((yes: boolean) => void) | null = $state(null);
+  let reconnecting = $state(false);
+  let shortcutNotice = $state('');
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let starting = $state(false);
   let listening = $state(false);
   let hasSignal = $state(false);
@@ -1610,6 +1615,7 @@
 
   async function beginHold(h: Hold) {
     starting = true;
+    reconnecting = false;
     micPermission = false;
     settled = false;
     note = flash = '';
@@ -1627,34 +1633,77 @@
     });
     if (h.kind === 'dictation' && !warpDictation(h)) h.editor = captureEditor(h);
     const opened = performance.now();
+    let attempt = 0;
+    let retry = 0;
+    let sawFrame = false;
+    let everLive = false;
+    let waitingSince = opened;
     async function check() {
       if (h !== held || h.released) return;
-      const [status] = await nativeAudio(h, 'status');
+      const {
+        status,
+        cause,
+        firstFrame,
+        partial,
+        attempt: current
+      } = micProgress(await nativeAudio(h, 'status'));
       if (h !== held || h.released) return;
+      const changed = current !== attempt;
+      if (changed) {
+        attempt = current;
+        sawFrame = false;
+      }
+      const ms = performance.now() - opened;
+      if (firstFrame !== undefined && !sawFrame) {
+        sawFrame = true;
+        voiceState(h.trace, h.kind, 'first-frame', { ms: firstFrame });
+      }
+      const nextRetry = current + Number(status === micState.retrying);
+      if (cause && nextRetry > retry && nextRetry > 0) {
+        retry = nextRetry;
+        voiceState(h.trace, h.kind, cause, { ms });
+      }
+      reconnecting = status === micState.retrying || (status === micState.opening && current > 0);
       if (status === micState.permission && !micPermission)
         voiceState(h.trace, h.kind, 'permission');
+      if (micPermission) waitingSince = performance.now();
       micPermission = status === micState.permission;
       if (status === micState.live) {
-        voiceState(h.trace, h.kind, 'live', { ms: performance.now() - opened });
+        if (!everLive || starting || changed) {
+          if (current) voiceState(h.trace, h.kind, 'recovered', { ms });
+          voiceState(h.trace, h.kind, 'live', { ms });
+        }
+        everLive = true;
+        waitingSince = performance.now();
         starting = false;
         listening = hasSignal = true;
-        if (h.kind === 'agent' && h.target && !h.target.own) {
+        if (!h.draw && h.kind === 'agent' && h.target && !h.target.own) {
           h.draw = true;
           voiceState(h.trace, h.kind, 'drawing');
           void shell('pill_pick', { draw: true });
         }
+        meter = setTimeout(check, 250);
         return;
+      }
+      if (reconnecting) {
+        starting = true;
+        listening = false;
       }
       if (
         status === micState.interrupted ||
+        status === micState.stalled ||
         status === micState.disconnected ||
         status === micState.denied ||
         status === micState.unavailable ||
-        (!micPermission && performance.now() - opened > 10000)
+        (!micPermission && performance.now() - waitingSince > 10000)
       ) {
         voiceState(h.trace, h.kind, status === micState.opening ? 'timeout' : micReason(status), {
           ms: performance.now() - opened
         });
+        if (everLive || partial) {
+          void endHold(h, true);
+          return;
+        }
         cancelVoice();
         micError = micMessage(status === micState.opening ? micState.silent : status, appName);
         fail(micError);
@@ -1688,7 +1737,9 @@
         micError = micMessage(bytes[0], appName);
         return fail(micError);
       }
-      const samples = await monoSamples(bytes);
+      const { partial, audio } = recordingPayload(bytes);
+      if (partial) voiceState(h.trace, h.kind, 'partial');
+      const samples = await monoSamples(audio);
       decoded = true;
       if (h !== held) return;
       const speech = hasSpeech(samples);
@@ -1701,15 +1752,19 @@
         : '';
       if (h !== held) return;
       transcribing = false;
-      if (recover && words) {
-        // A timeout isn't a release. No automatic paste, app action or provider request.
+      if ((partial || recover) && words) {
+        // Never paste or act on incomplete speech.
         clearTimeout(timeout);
         void h.editor?.then(releaseEditor);
         held = null;
         transcript = words;
         micPermission = false;
         left = false;
-        return fail('Recording stopped at 10 minutes. Your transcript is ready to copy.');
+        return fail(
+          partial
+            ? 'Audio was interrupted. Review the transcript before copying.'
+            : 'Recording stopped at 10 minutes. Your transcript is ready to copy.'
+        );
       }
       await finishHold(h, words);
     } catch (error) {
@@ -1737,8 +1792,16 @@
       void endHold(h);
       return;
     }
-    if (held || recording || busy || picking || asking || onceAnswer || dragging || savingChat)
+    const trace = voiceID();
+    voiceState(trace, kind, 'shortcut');
+    clearTimeout(noticeTimer);
+    shortcutNotice = '';
+    if (held || recording || busy || picking || asking || onceAnswer || dragging || savingChat) {
+      voiceState(trace, kind, 'shortcut-busy');
+      shortcutNotice = transcribing ? 'Finishing transcription…' : 'HUD busy. Try again shortly.';
+      noticeTimer = setTimeout(() => (shortcutNotice = ''), 1600);
       return;
+    }
     notifications = false;
     compactReply = false;
     suggestion = null;
@@ -1749,6 +1812,7 @@
         regions.length ||
         (mode === 'compose' && (result || attachment) && !settled))
     ) {
+      voiceState(trace, kind, 'shortcut-busy');
       fail('Finish or clear the open request first.');
       return;
     }
@@ -1759,7 +1823,7 @@
     }
     dictationId = kind === 'dictation' ? id : null;
     const h: Hold = {
-      trace: voiceID(),
+      trace,
       id,
       kind,
       target,
@@ -2357,14 +2421,16 @@
       spoken.setEnabled(false);
       cancelVoice();
       clearTimeout(flashing);
+      clearTimeout(noticeTimer);
     };
   });
 
   const working = $derived.by(() => {
+    if (shortcutNotice) return shortcutNotice;
     if (held) {
       if (transcribing || held.released) return 'Transcribing…';
       if (micPermission) return 'Allow microphone access';
-      if (starting) return 'Opening microphone…';
+      if (starting) return reconnecting ? 'Reconnecting microphone…' : 'Opening microphone…';
       if (remaining <= 30) return 'Release to finish';
       return held.kind === 'agent' && held.draw
         ? 'Marks include whole windows'

@@ -243,3 +243,29 @@ test('pressure reports accept only known levels and export no request content', 
   assert.match(strFromU8(files['events.jsonl']), /"reason":"critical"/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
+
+test('shortcut and recovery events accept only closed reasons and timings', async () => {
+  const id = randomUUID();
+  const db = openHistory(join(root, 'mic-recovery'));
+  await withHistory(db, async () => {
+    for (const reason of [
+      'shortcut',
+      'shortcut-busy',
+      'first-frame',
+      'retry-stopped',
+      'retry-stalled',
+      'retry-silent',
+      'recovered',
+      'partial'
+    ]) {
+      const data = { mode: 'dictation', reason, ms: 220 };
+      assert.equal((await send(data, id)).status, 204);
+      assert.equal((await send({ ...data, device: privateText }, id)).status, 400);
+    }
+  });
+  const rows = db.read(0);
+  db.close();
+  assert.equal(rows.length, 8);
+  assert.equal(new Set(rows.map((r) => r.request)).size, 1);
+  assert.ok(!JSON.stringify(rows).includes(privateText));
+});
