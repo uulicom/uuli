@@ -430,13 +430,34 @@ mod tests {
         for path in [&cli, &login, &other] {
             fs::write(path, "fiction")?;
         }
-        let permissions = |path: &Path| -> io::Result<Vec<u8>> {
-            let output = Command::new(
-                Path::new(&env::var_os("SystemRoot").unwrap()).join("System32/icacls.exe"),
+        // Elevated Windows runners can assign new files to Administrators.
+        // Model the user-owned installation explicitly without relaxing owner().
+        let system32 = Path::new(&env::var_os("SystemRoot").unwrap()).join("System32");
+        let status = Command::new(system32.join("WindowsPowerShell/v1.0/powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(
+                r#"
+                $ErrorActionPreference = 'Stop'
+                $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                foreach ($file in $env:TEST_CLI, $env:TEST_LOGIN) {
+                    $acl = Get-Acl -LiteralPath $file
+                    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user) {
+                        $acl.SetOwner($user)
+                        Set-Acl -LiteralPath $file -AclObject $acl
+                    }
+                }
+            "#,
             )
-            .arg(path)
+            .env("TEST_CLI", &cli)
+            .env("TEST_LOGIN", &login)
             .creation_flags(CREATE_NO_WINDOW)
-            .output()?;
+            .status()?;
+        assert!(status.success(), "could not prepare user-owned fixtures");
+        let permissions = |path: &Path| -> io::Result<Vec<u8>> {
+            let output = Command::new(system32.join("icacls.exe"))
+                .arg(path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()?;
             assert!(output.status.success());
             Ok(output.stdout)
         };
