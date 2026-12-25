@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "awake",
+  "description": "Control one Keep Awake session from Uuli’s main window.",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": [
+    "allow-awake-status",
+    "allow-awake-start",
+    "allow-awake-extend",
+    "allow-awake-update",
+    "allow-awake-stop"
+  ]
+}

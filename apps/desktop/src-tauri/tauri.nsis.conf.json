@@ -5,6 +5,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "startup.nsh",
         "compression": "zlib"
       }
     }

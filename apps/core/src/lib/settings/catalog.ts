@@ -84,6 +84,20 @@ export const CATEGORY_WORDS: Record<string, string> = {
 export const settings = [
   entry(
     'overview',
+    'open-at-login',
+    'Open Uuli when I log in',
+    'Start Uuli when you sign in to this computer.',
+    'startup auto start autostart login launch'
+  ),
+  entry(
+    'overview',
+    'on-close',
+    'Keep Uuli running on close',
+    'Minimize Uuli to keep working in the background.',
+    'window quit exit ctrl q tray'
+  ),
+  entry(
+    'overview',
     'appearance',
     'Appearance',
     'Follow your system or choose light or dark mode.',
@@ -718,6 +732,11 @@ const linuxLabels: Record<string, Partial<Pick<Setting, 'title' | 'about' | 'ali
     about: 'Review source access, app activity and window titles.',
     aliases: 'system linux folders'
   },
+  microphone: {
+    title: 'Microphone',
+    about: 'Choose and test your chat input.',
+    aliases: 'mic audio volume'
+  },
   speech: {
     title: 'Voice and chat dictation',
     about: 'Choose how Uuli reads aloud and learn how to dictate in chat.',
@@ -773,8 +792,8 @@ const windowsSettings = settings.map((item) => {
       return entry(
         'voice',
         'microphone',
-        'Test your microphone',
-        'Check the default Windows audio input for chat.',
+        'Microphone',
+        'Choose and test your chat input.',
         'mic sound volume'
       );
     case 'pill':
@@ -820,6 +839,7 @@ export function availableSetting(
   os: string,
   macDesktop = !dev && os === 'darwin'
 ) {
+  if ((os === 'win32' || os === 'linux') && id === 'microphone') return true;
   if (
     os === 'linux' &&
     (['sort', 'install', 'events', 'pill', 'dictation-models', 'vocabulary'].includes(id) ||
@@ -829,8 +849,10 @@ export function availableSetting(
   )
     return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
+  if (id === 'open-at-login') return os === 'linux' || os === 'win32';
+  if (id === 'on-close') return os === 'linux';
   if (id === 'debug') return dev;
-  if (os === 'win32' && id === 'microphone') return true;
+
   if (
     os === 'win32' &&
     (macControls.has(id) ||

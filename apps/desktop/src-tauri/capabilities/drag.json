@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "drag",
-  "description": "Drag the Mac main window by its title bar or double-click its header to maximize or restore it. Set Uuli’s appearance, place isolated file previews and keep the Mac awake.",
+  "description": "Drag the Mac main window by its title bar or double-click its header to maximize or restore it. Set Uuli’s appearance and place isolated file previews.",
   "platforms": ["macOS"],
   "windows": ["main"],
   "local": false,
@@ -12,11 +12,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",
     "allow-set-appearance",
-    "allow-awake-status",
-    "allow-awake-start",
-    "allow-awake-extend",
-    "allow-awake-update",
-    "allow-awake-stop",
     "allow-artifact"
   ]
 }

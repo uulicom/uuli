@@ -1,25 +1,67 @@
 import type { Os } from '@uuli/platform';
 
-// A WebView2 window exposes Tauri just as WebKit does, but only the Mac
-// shell has the native microphone picker. Use the Windows default device.
-let nativePicker = true;
+// On Windows and Linux keep only the origin-scoped device ID in the local webview.
+const inputKey = 'uuli.chat-microphone';
+let voiceOS: Os = 'darwin';
 export function setVoicePlatform(os: Os) {
-  nativePicker = os === 'darwin';
+  voiceOS = os;
 }
 
 type Microphone = { uid: string; name: string };
 export type Inputs = {
   inputs: (Microphone & { system: boolean })[];
   selected: Microphone | null;
+  needsAccess?: boolean;
   // Linux asks on the first press. Recording needs a new press after the dialog.
   permission?: 'denied' | 'ready' | 'allowed';
 };
 
 type Bridge = { invoke(command: string, args: { uid?: string }): Promise<Inputs> };
 export function voiceInputs(uid?: string) {
-  if (!nativePicker) return;
+  if (voiceOS !== 'darwin') return webInputs(uid);
   const bridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
   return bridge?.invoke('voice_inputs', uid === undefined ? {} : { uid });
+}
+
+async function armLinuxInput() {
+  const bridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
+  if (!bridge) return;
+  const { permission } = await bridge.invoke('voice_inputs', {});
+  if (permission === 'ready')
+    throw new MicrophoneError('Press the button again to use the microphone.');
+  if (permission !== 'allowed') throw new MicrophoneError('Microphone access was not allowed.');
+}
+
+function savedDevice() {
+  return globalThis.localStorage?.getItem(inputKey) || '';
+}
+
+// Opening Settings never starts a microphone. Some webviews hide the device
+// list until the user has granted permission and a track is active.
+export async function webInputs(uid?: string, allow = false): Promise<Inputs> {
+  const media = navigator.mediaDevices;
+  if (allow && voiceOS === 'linux') await armLinuxInput();
+  const grant = allow ? await media.getUserMedia({ audio: true }) : undefined;
+  try {
+    const list = (await media.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+    const inputs = list
+      .filter((d) => d.deviceId && d.label && !['default', 'communications'].includes(d.deviceId))
+      .map((d) => ({ uid: d.deviceId, name: d.label, system: false }));
+    const id = uid ?? savedDevice();
+    const chosen = inputs.find((d) => d.uid === id);
+    if (uid !== undefined) {
+      if (uid && !chosen) throw 'disconnected';
+      if (uid) localStorage.setItem(inputKey, uid);
+      else localStorage.removeItem(inputKey);
+    }
+    return {
+      inputs,
+      selected: chosen ?? (id ? { uid: id, name: 'Saved microphone' } : null),
+      needsAccess: !inputs.length
+    };
+  } finally {
+    grant?.getTracks().forEach((track) => track.stop());
+  }
 }
 
 export function selectedInput({ inputs, selected }: Inputs) {
@@ -34,6 +76,13 @@ export async function microphoneStream(audio: MediaTrackConstraints, cancelled: 
   const media = navigator.mediaDevices;
   if (!media?.getUserMedia)
     throw new MicrophoneError('This computer cannot open a microphone in Uuli.');
+  if (voiceOS !== 'darwin') {
+    if (voiceOS === 'linux') await armLinuxInput();
+    if (cancelled()) return null;
+    const id = savedDevice();
+    if (!id) return media.getUserMedia({ audio });
+    return exactStream(media, audio, id, cancelled);
+  }
   const request = voiceInputs();
   if (!request) return media.getUserMedia({ audio });
   const devices = await request.catch(() => {
@@ -77,6 +126,16 @@ export async function microphoneStream(audio: MediaTrackConstraints, cancelled: 
   );
   if (matches.length !== 1) throw unavailable();
   const id = matches[0].deviceId;
+  return exactStream(media, audio, id, cancelled, selected.name);
+}
+
+async function exactStream(
+  media: MediaDevices,
+  audio: MediaTrackConstraints,
+  id: string,
+  cancelled: () => boolean,
+  macName?: string
+) {
   const stream = await media
     .getUserMedia({ audio: { ...audio, deviceId: { exact: id } } })
     .catch((error: unknown) => {
@@ -85,11 +144,17 @@ export async function microphoneStream(audio: MediaTrackConstraints, cancelled: 
         'Could not open the selected microphone. Reconnect it or choose another input.'
       );
     });
-  const track = stream.getAudioTracks()[0];
-  const actual = track?.getSettings().deviceId;
-  if (!track || (actual ? actual !== id : track.label !== selected.name)) {
+  if (cancelled()) {
     stream.getTracks().forEach((t) => t.stop());
-    throw unavailable();
+    return null;
+  }
+  const track = stream.getAudioTracks()[0];
+  const actual = track?.getSettings?.().deviceId;
+  if (!track || (actual ? actual !== id : !macName || track.label !== macName)) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw new MicrophoneError(
+      'Could not identify that microphone. Choose another input or System Default.'
+    );
   }
   return stream;
 }

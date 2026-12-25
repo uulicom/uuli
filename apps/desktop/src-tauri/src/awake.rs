@@ -5,7 +5,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 const WEEK: u64 = 7 * 24 * 60 * 60;
-const UNSUPPORTED: &str = "Keep Mac awake is only available on macOS";
 const INACTIVE: &str = "This session has ended.";
 
 #[cfg(target_os = "macos")]
@@ -42,18 +41,13 @@ mod power {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-mod power {
-    pub struct Assertion;
-    impl Assertion {
-        pub fn new(_: bool) -> Result<Self, &'static str> {
-            Err(super::UNSUPPORTED)
-        }
-    }
-    pub fn battery() -> Option<(u8, bool)> {
-        None
-    }
-}
+#[cfg(windows)]
+#[path = "awake_windows.rs"]
+mod power;
+
+#[cfg(target_os = "linux")]
+#[path = "awake_linux.rs"]
+mod power;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -174,7 +168,7 @@ impl Inner {
     fn status(&self, battery: Option<(u8, bool)>) -> AwakeStatus {
         let s = self.session.as_ref();
         AwakeStatus {
-            supported: cfg!(target_os = "macos"),
+            supported: true,
             active: s.is_some(),
             mode: s.map(|s| s.mode),
             started_at_ms: s.map(|s| s.start),
@@ -207,7 +201,7 @@ type Reply = Result<AwakeStatus, &'static str>;
 impl AwakeManager {
     pub fn new() -> Self {
         let watch = Arc::new(Watch::default());
-        if cfg!(target_os = "macos") {
+        {
             let w = watch.clone();
             std::thread::spawn(move || {
                 let mut state = w.inner.lock().unwrap();
@@ -246,9 +240,6 @@ impl AwakeManager {
         &self,
         f: impl FnOnce(&mut Inner, u64, Option<(u8, bool)>) -> Result<(), &'static str>,
     ) -> Reply {
-        if !cfg!(target_os = "macos") {
-            return Err(UNSUPPORTED);
-        }
         let mut state = self.0.inner.lock().unwrap();
         if state.shutdown {
             return Err(INACTIVE);
@@ -269,7 +260,7 @@ impl Drop for AwakeManager {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn awake_status(state: State<'_, AwakeManager>) -> AwakeStatus {
     let mut inner = state.0.inner.lock().unwrap();
     let battery = power::battery();
@@ -277,7 +268,7 @@ pub fn awake_status(state: State<'_, AwakeManager>) -> AwakeStatus {
     inner.status(battery)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn awake_start(
     state: State<'_, AwakeManager>,
     mode: AwakeMode,
@@ -303,7 +294,7 @@ pub fn awake_start(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn awake_extend(state: State<'_, AwakeManager>, seconds: u64) -> Reply {
     state.change(|inner, now, _| {
         let s = inner.session.as_mut().ok_or(INACTIVE)?;
@@ -313,7 +304,7 @@ pub fn awake_extend(state: State<'_, AwakeManager>, seconds: u64) -> Reply {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn awake_update(state: State<'_, AwakeManager>, options: Options) -> Reply {
     state.change(|inner, _, _| {
         options.validate()?;
@@ -327,7 +318,7 @@ pub fn awake_update(state: State<'_, AwakeManager>, options: Options) -> Reply {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn awake_stop(state: State<'_, AwakeManager>) -> Reply {
     state.change(|inner, _, _| {
         if inner.session.take().is_some() {

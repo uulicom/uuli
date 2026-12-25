@@ -612,7 +612,7 @@ test('a keyring outage keeps a saved connection retryable without replacing its 
   const { useSecretStore, memorySecrets } = await import('@uuli/platform');
   const { credentialStoreError } = await import('#lib/connections.ts');
   const homes = await import('#lib/server/homes.ts');
-  t.mock.module('#lib/server/homes.ts', { exports: { ...homes, installedLinux: () => true } });
+  t.mock.module('#lib/server/homes.ts', { exports: { ...homes, accountDesktop: () => true } });
   const { POST } = await import('../src/routes/api/connections/+server.ts');
   const post = (body: object) =>
     POST({

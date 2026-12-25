@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { dayOf } from '@uuli/contract';
   import { tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
@@ -27,7 +28,8 @@
   const status = $derived(awake.status);
   const end = $derived(status?.endsAtMs);
   const until = $derived(nextTime(time, now));
-  const title = $derived(status?.active ? 'Keeping Mac awake' : 'Keep Mac awake');
+  const computer = $derived(platform.words.computer);
+  const title = $derived(status?.active ? `Keeping ${computer} awake` : `Keep ${computer} awake`);
   const tip = $derived(
     !status?.active
       ? title
@@ -160,7 +162,7 @@
       <span>% on battery</span>
     </div>
     {#if noBattery}<p class="text-caption text-content-muted ps-6">
-        No battery detected on this Mac.
+        No battery detected on this {computer}.
       </p>{/if}
   </fieldset>
 {/snippet}
@@ -194,7 +196,7 @@
       bind:this={panel}
       tabindex="-1"
       role="dialog"
-      aria-label="Keep Mac awake"
+      aria-label={title}
       class="panel bg-surface-inset border-border-control shadow-3 text-content-primary text-small absolute bottom-full z-50 mb-1.5 w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-12 border p-3 outline-none"
       in:fly={{ y: 8, duration: ms(160) }}
       out:fade={{ duration: ms(100) }}
@@ -424,7 +426,11 @@
         </div>
       </details>
       <p class="text-content-muted text-caption mt-1">
-        Closing the lid or quitting Uuli lets your Mac sleep.
+        {#if platform.os === 'darwin'}
+          Closing the lid or quitting Uuli lets your Mac sleep.
+        {:else}
+          Quitting Uuli ends this session. Your power settings stay the same.
+        {/if}
       </p>
     </div>
   {/if}

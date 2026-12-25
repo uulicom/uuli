@@ -15,7 +15,7 @@ useThrowawayHome('settings-search', { closeMemory: true });
 test('Linux search matches in-chat dictation, signed updates and the available sources', () => {
   const first = (query: string) => findSettings(query, false, 'linux')[0];
   assert.equal(first('dictation').id, 'speech');
-  assert.equal(first('microphone').id, 'speech');
+  assert.equal(first('microphone').id, 'microphone');
   assert.equal(first('rpm').id, 'updates');
   assert.equal(findSettings('software updates', false, 'win32')[0].id, 'updates');
   assert.match(first('updates').about, /package/);
@@ -130,7 +130,12 @@ test('search finds individual settings and keeps their group context', () => {
 
 test('each public label leads back to its own control on the supported platform', () => {
   for (const row of settings) {
-    const os = row.id === 'window-titles' ? 'win32' : 'darwin';
+    const os =
+      row.id === 'on-close'
+        ? 'linux'
+        : ['window-titles', 'open-at-login'].includes(row.id)
+          ? 'win32'
+          : 'darwin';
     assert.equal(findSettings(row.title, row.id === 'debug', os)[0]?.id, row.id, row.title);
   }
   assert.equal(findSettings('window titles', false, 'darwin')[0]?.id, 'permission-accessibility');
@@ -244,4 +249,12 @@ test('related settings reuse a local index, ignore weak guesses and retry failed
   } finally {
     useEmbedder(null);
   }
+});
+
+test('desktop startup controls are discoverable only on the relevant platforms', () => {
+  for (const os of ['win32', 'linux']) {
+    assert.equal(findSettings('autostart', false, os)[0]?.id, 'open-at-login');
+    assert.equal(availableSetting('on-close', false, os), os === 'linux');
+  }
+  assert.equal(availableSetting('open-at-login', false, 'darwin'), false);
 });

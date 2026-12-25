@@ -81,6 +81,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "launch_update",
             "window_ready",
+            "desktop_startup",
             "startup_export",
             "awake_status",
             "awake_start",

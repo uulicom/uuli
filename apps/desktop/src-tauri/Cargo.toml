@@ -43,6 +43,8 @@ tauri-plugin-updater = "=2.14.1"
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
+# Current user's startup entry. Already locked for Windows.
+winreg = "=0.56.0"
 # Use Windows certificate trust without requiring clang to build ring on ARM64.
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 # The same WebView2 bindings Tauri uses. Isolated interactive HTML previews only.
@@ -59,6 +61,7 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_System_DataExchange",
   "Win32_System_JobObjects",
   "Win32_System_Memory",
+  "Win32_System_Power",
   "Win32_System_Ole",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
