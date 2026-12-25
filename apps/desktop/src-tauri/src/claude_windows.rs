@@ -9,19 +9,21 @@ use std::{
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
     process::{Command, Stdio},
-    ptr::{null, null_mut},
+    ptr::null_mut,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, LocalFree, HANDLE, WAIT_TIMEOUT},
     Security::{
         Authorization::{
-            BuildTrusteeWithSidW, GetSecurityInfo, SetEntriesInAclW, SetSecurityInfo,
-            EXPLICIT_ACCESS_W, GRANT_ACCESS, REVOKE_ACCESS, SE_FILE_OBJECT,
+            BuildTrusteeWithSidW, GetSecurityInfo, SetEntriesInAclW, EXPLICIT_ACCESS_W,
+            GRANT_ACCESS, REVOKE_ACCESS, SE_FILE_OBJECT,
         },
-        EqualSid, GetTokenInformation,
+        EqualSid, GetSecurityDescriptorControl, GetTokenInformation,
         Isolation::{DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
-        TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
-        TOKEN_USER,
+        SetKernelObjectSecurity, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PSID, SECURITY_DESCRIPTOR, SE_DACL_AUTO_INHERITED,
+        SE_DACL_AUTO_INHERIT_REQ, SE_DACL_DEFAULTED, SE_DACL_PRESENT, SE_DACL_PROTECTED,
+        TOKEN_QUERY, TOKEN_USER,
     },
     Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -74,6 +76,31 @@ fn owner(owner: PSID) -> io::Result<()> {
     Ok(())
 }
 
+// SetSecurityInfo can recompute inheritance from the parent directory, even
+// converting existing explicit ACEs to inherited ones. Submit just the DACL
+// directly to the pinned file with its original inheritance controls.
+unsafe fn set_acl(file: &File, acl: *mut ACL, control: u16) -> io::Result<()> {
+    let mut flags = SE_DACL_PRESENT | (control & (SE_DACL_PROTECTED | SE_DACL_DEFAULTED));
+    if control & SE_DACL_AUTO_INHERITED != 0 {
+        // Windows requires both bits to retain auto-inherited state.
+        flags |= SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ;
+    }
+    let mut security = SECURITY_DESCRIPTOR {
+        Revision: 1,
+        Control: flags,
+        Dacl: acl,
+        ..Default::default()
+    };
+    // SAFETY: caller keeps the ACL alive through this synchronous call.
+    unsafe {
+        check(SetKernelObjectSecurity(
+            file.as_raw_handle(),
+            DACL_SECURITY_INFORMATION,
+            std::ptr::from_mut(&mut security).cast(),
+        ))
+    }
+}
+
 // Change only the exact SID on a pinned, owned regular file. Never replace the
 // current ACL with a stale snapshot or apply a rule to a parent directory.
 fn update(file: &File, sid: PSID, access: u32) -> io::Result<()> {
@@ -98,6 +125,13 @@ fn update(file: &File, sid: PSID, access: u32) -> io::Result<()> {
             if previous.is_null() {
                 return Err(denied());
             }
+            let mut control = 0;
+            let mut revision = 0;
+            check(GetSecurityDescriptorControl(
+                descriptor,
+                &mut control,
+                &mut revision,
+            ))?;
             let mut grant = EXPLICIT_ACCESS_W {
                 grfAccessPermissions: access,
                 grfAccessMode: if access == 0 {
@@ -110,15 +144,7 @@ fn update(file: &File, sid: PSID, access: u32) -> io::Result<()> {
             BuildTrusteeWithSidW(&mut grant.Trustee, sid);
             let mut next = null_mut();
             status(SetEntriesInAclW(1, &grant, previous, &mut next))?;
-            let result = status(SetSecurityInfo(
-                handle,
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                next,
-                null(),
-            ));
+            let result = set_acl(file, next, control);
             LocalFree(next.cast());
             result
         })();
@@ -414,6 +440,44 @@ mod tests {
         assert!(!valid(&args));
     }
 
+    // A file can have explicit ACEs even when inheritance isn't protected.
+    // Recreate this layout without re-inheriting from the temporary directory.
+    fn fixture_control(path: &Path, clear_protection: bool) -> io::Result<u16> {
+        let file = pinned(path, false)?;
+        let mut acl = null_mut();
+        let mut descriptor = null_mut();
+        let mut control = 0;
+        let mut revision = 0;
+        // SAFETY: the file and returned descriptor stay live through set_acl.
+        unsafe {
+            status(GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut descriptor,
+            ))?;
+            let result = check(GetSecurityDescriptorControl(
+                descriptor,
+                &mut control,
+                &mut revision,
+            ))
+            .and_then(|()| {
+                if clear_protection && !acl.is_null() {
+                    set_acl(&file, acl, SE_DACL_AUTO_INHERITED)
+                } else {
+                    Ok(())
+                }
+            });
+            LocalFree(descriptor);
+            result?;
+        }
+        Ok(control)
+    }
+
     #[test]
     fn only_the_synthetic_login_and_cli_gain_temporary_access() -> io::Result<()> {
         use std::fs;
@@ -446,6 +510,12 @@ mod tests {
                         [IO.File]::SetAccessControl($file, $acl)
                     }
                 }
+                # Exercise inherited and protected (explicit) grants in the same lease.
+                foreach ($file in $env:TEST_CLI, $env:TEST_LOGIN) {
+                    $acl = [IO.File]::GetAccessControl($file)
+                    $acl.SetAccessRuleProtection(($file -eq $env:TEST_LOGIN), $true)
+                    [IO.File]::SetAccessControl($file, $acl)
+                }
             "#,
             )
             .env("TEST_CLI", &cli)
@@ -466,6 +536,15 @@ mod tests {
             permissions(&login)?,
             permissions(&other)?,
         ];
+        assert!(!original[1].windows(3).any(|s| s == b"(I)"));
+        let controls = || -> io::Result<[u16; 2]> {
+            Ok([
+                fixture_control(&cli, false)?,
+                fixture_control(&login, false)?,
+            ])
+        };
+        let initial = controls()?;
+        assert_ne!(initial[1] & SE_DACL_PROTECTED, 0);
         let profile = wide(&name);
         let mut sid = null_mut();
         // SAFETY: profile is a terminated, random name. No real profile is used.
@@ -481,6 +560,11 @@ mod tests {
         }
         assert_eq!(permissions(&cli)?, original[0]);
         assert_eq!(permissions(&login)?, original[1]);
+        assert_eq!(controls()?, initial);
+        fixture_control(&login, true)?;
+        let unprotected = controls()?;
+        assert_eq!(unprotected[1] & SE_DACL_PROTECTED, 0);
+        assert_eq!(permissions(&login)?, original[1]);
         // Simulate an interrupted lease and require recovery on next startup.
         let mut lease = Lease::acquire(&temp, sid, &profile)?;
         lease.sid = null_mut();
@@ -488,6 +572,7 @@ mod tests {
         drop(Lease::open(&temp)?);
         assert_eq!(permissions(&cli)?, original[0]);
         assert_eq!(permissions(&login)?, original[1]);
+        assert_eq!(controls()?, unprotected);
         fs::hard_link(&login, temp.join("other"))?;
         assert!(Lease::acquire(&temp, sid, &profile).is_err());
         assert_eq!(permissions(&cli)?, original[0]);
