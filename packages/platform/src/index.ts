@@ -86,3 +86,5 @@ export {
   startProjectBox,
   type ProjectProcess
 } from './project-apps.ts';
+
+export { directInterface } from './actions/tailscale.ts';
