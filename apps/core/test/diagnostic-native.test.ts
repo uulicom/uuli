@@ -269,3 +269,37 @@ test('shortcut and recovery events accept only closed reasons and timings', asyn
   assert.equal(new Set(rows.map((r) => r.request)).size, 1);
   assert.ok(!JSON.stringify(rows).includes(privateText));
 });
+
+test('desktop preferences keep executable paths and names out of local history and export', async () => {
+  const { POST } = await import('../src/routes/api/diagnostics/startup/+server.ts');
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'startup');
+  const db = openHistory(dir);
+  const submit = (data: unknown) =>
+    POST({
+      request: new Request('http://localhost/api/diagnostics/startup', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      })
+    } as Parameters<typeof POST>[0]);
+  await withHistory(db, async () => {
+    assert.equal(
+      (await submit({ action: 'login', outcome: 'failed', path: privateText })).status,
+      400
+    );
+    assert.equal((await submit({ action: privateText, outcome: 'saved' })).status, 400);
+    assert.equal((await submit({ action: 'background', outcome: 'saved' })).status, 204);
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.event),
+    ['desktop.startup']
+  );
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /desktop.startup/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
+});

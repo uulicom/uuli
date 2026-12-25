@@ -84,6 +84,20 @@ export const CATEGORY_WORDS: Record<string, string> = {
 export const settings = [
   entry(
     'overview',
+    'open-at-login',
+    'Open Uuli when I log in',
+    'Start Uuli when you sign in to this computer.',
+    'startup auto start autostart login launch'
+  ),
+  entry(
+    'overview',
+    'on-close',
+    'Keep Uuli running on close',
+    'Minimize Uuli to keep working in the background.',
+    'window quit exit ctrl q tray'
+  ),
+  entry(
+    'overview',
     'appearance',
     'Appearance',
     'Follow your system or choose light or dark mode.',
@@ -836,6 +850,8 @@ export function availableSetting(
   )
     return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
+  if (id === 'open-at-login') return os === 'linux' || os === 'win32';
+  if (id === 'on-close') return os === 'linux';
   if (id === 'debug') return dev;
 
   if (

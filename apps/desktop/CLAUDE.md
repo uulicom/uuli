@@ -13,7 +13,7 @@ in the Rust and is named below. The Linux preview builds native RPM and Debian
 packages on its target architecture (`npm run bundle:linux -w @uuli/desktop`).
 See [the Linux preview](../../docs/linux-preview.md) for prerequisites and smoke tests.
 It runs the server and Node from its private resources, uses the system keyring and
-keeps microphone permission in memory. Closing the main window exits. Wayland
+keeps microphone permission in memory. Closing the main window asks once whether to minimize or quit. Ctrl+Q quits even without a tray. Wayland
 has no global panel shortcut, and Linux never captures selections or pastes.
 
 ## Windows preview
@@ -136,8 +136,7 @@ Keep a clean checkout of `main` and fast-forward it from origin. Start each feat
      it reads "(allow it in System Settings, Login Items)" and stays checked,
      so a click turns it off; Uuli never opens System Settings. Outside
      Uuli.app, as in `npm run shell`, it reads "(in the installed app)" and
-     is disabled. Off the Mac there is no login item to register, so it
-     reads the same and is disabled.
+     is disabled. Windows and Linux instead offer an opt-in switch under Settings, Overview. See `src/lifecycle.rs` for the current-user login entry, the Linux close choice and the local quit shortcut. Dev never registers at login.
 8. Keeps the server's own origin in the main window and the panel. Other origins, `mailto:`,
    `tel:`, every `target="_blank"` and `window.open` go to the default
    browser, through the `open` crate (`/usr/bin/open` on the Mac,

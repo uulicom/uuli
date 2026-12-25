@@ -12,6 +12,7 @@ Open **Uuli** from Start. First setup needs internet for local search. Uuli down
 4. Select ordinary text in a desktop editor and press **Ctrl+Alt+U** to try the floating panel. Protected controls and apps that do not expose a selection may yield nothing. The panel does not send a message on your behalf.
 5. Test the Windows default microphone in Settings. For a real AI chat, leave Private mode and choose a supported CLI profile under **AI providers**. Install the provider's Windows CLI separately and restart Uuli if it was just installed. Check the profile, text sharing, file access and folder permissions before use.
 6. Closing the window keeps Uuli in the tray. Opening it again brings back the same instance. **Quit Uuli** in the tray stops the app and its local server.
+7. In the installed app, try **Settings → Overview → Open Uuli when I log in**. Cancel the prompt first and confirm the switch stays off. Approve it, check Startup apps in Windows Settings, and sign in again. Verify Uuli opens once. Turn it off and confirm the entry disappears. Windows can disable an entry separately.
 
 ## Team handoffs
 
