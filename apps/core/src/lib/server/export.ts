@@ -203,6 +203,8 @@ export async function restoreExport(
     if (k === 'access') {
       // An older export cannot silently reconnect an AI after the user chose Private.
       if ((await mem.getSetting<{ privateMode?: boolean }>('access'))?.privateMode) continue;
+      if ((v as { privateMode?: boolean })?.privateMode)
+        await (await import('./remote/lifetime.ts')).pausePhones();
       await mem.mergeSetting('access', v as Record<string, unknown>);
     } else await mem.setSetting(k, v);
   }

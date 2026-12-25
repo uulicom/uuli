@@ -131,7 +131,17 @@ const LIST_UNIT =
 const WRITE_UNIT =
   "a chat's write tools answer only while a chat call runs with writes on, at the AI's own choice; test/live-writes.test.ts reads each tool's ledger label and what it sent";
 
+const PHONE_UNIT = {
+  unitOnly:
+    'test/remote.test.ts checks phone transfers, approvals and privacy in an isolated profile.'
+};
+
 export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
+  'remote-account': PHONE_UNIT,
+  'remote-session': PHONE_UNIT,
+  'remote-blob': PHONE_UNIT,
+  'remote-frame': PHONE_UNIT,
+  'remote-push': PHONE_UNIT,
   chat: PLAIN_CHAT,
   panel: 'panel',
   look: {

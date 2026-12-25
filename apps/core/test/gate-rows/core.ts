@@ -104,6 +104,8 @@ const viaValue =
       | 'open-brain'
       | 'messages'
       | 'npm'
+      | 'relay.uuli.com'
+      | 'auth.uuli.com'
       | 'telemetry.uuli.com'
       | 'models.uuli.com'
       | 'homebrew'
@@ -184,6 +186,11 @@ export const BUILDERS = {
   roast: viaValue('roast', 'web:x.com'),
   'voice-list': viaValue('voice-list', 'elevenlabs'),
   // A package's name to its registry (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  'remote-account': viaValue('remote-account', 'auth.uuli.com'),
+  'remote-session': viaValue('remote-session', 'relay.uuli.com'),
+  'remote-frame': viaValue('remote-frame', 'relay.uuli.com'),
+  'remote-blob': viaValue('remote-blob', 'relay.uuli.com'),
+  'remote-push': viaValue('remote-push', 'relay.uuli.com'),
   telemetry: viaValue('telemetry', 'telemetry.uuli.com'),
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),

@@ -1,5 +1,7 @@
 # live
 
+- `calendar.ts` signals waiting cards after saving them. `../remote/calendar.ts` checks which complete add-event cards are still visible. Only one answer runs per card.
+
 Claude and Codex work sessions and persistent Codex chats can call `share_update` to post a milestone in its own thread and continue. The callback belongs to that turn and returns only an acknowledgement. See `docs/decisions/2026-12-17_chat-updates-stay-with-the-answer.md`.
 
 A chat's read and write tools: what the user's AI may read and change on this computer during one chat turn, through Uuli's own MCP endpoint (`/mcp/local`). Rulings: `docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md` (reads), `docs/decisions/2026-12-07_uuli-writes-on-the-mac.md` (writes, work sessions, commands, commits). Paths are from `apps/core/`.

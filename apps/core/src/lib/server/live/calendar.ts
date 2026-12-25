@@ -96,6 +96,12 @@ export interface CalendarChange {
 const KEEP_DAYS = 30;
 const journalPath = () => join(uuliHome(), 'changes', 'calendar.json');
 
+const offered = new Set<(id: string) => void>();
+export function watchCalendarOffers(listener: (id: string) => void) {
+  offered.add(listener);
+  return () => offered.delete(listener);
+}
+
 export function calendarChanges(): CalendarChange[] {
   const p = journalPath();
   if (!existsSync(p)) return [];
@@ -406,6 +412,7 @@ async function putCard(c: CalendarChange): Promise<void> {
     c.line,
     JSON.stringify([...rest, card])
   ]);
+  for (const listener of offered) listener(c.id);
 }
 
 async function dropCard(c: CalendarChange): Promise<void> {
@@ -420,6 +427,7 @@ async function dropCard(c: CalendarChange): Promise<void> {
     c.line,
     rest.length ? JSON.stringify(rest) : null
   ]);
+  for (const listener of offered) listener(c.id);
 }
 
 /** Why nothing changed; with the calendars there are, when the one named is not among them. */
@@ -515,10 +523,26 @@ export async function newChange(
   return { change: c };
 }
 
+// A phone and the window can press Yes on the same card in the same instant.
+const answering = new Set<string>();
+
 /** The Yes on a waiting card: the same change, run now. */
 export async function confirmChange(
   id: string,
   now = new Date()
+): Promise<{ ok: true; text: string } | { ok: false; why: string }> {
+  if (answering.has(id)) return { ok: false, why: 'That change is already being answered.' };
+  answering.add(id);
+  try {
+    return await finishChange(id, now);
+  } finally {
+    answering.delete(id);
+  }
+}
+
+async function finishChange(
+  id: string,
+  now: Date
 ): Promise<{ ok: true; text: string } | { ok: false; why: string }> {
   const c = changeOf(id);
   if (!c) return { ok: false, why: 'That change is no longer here.' };
@@ -597,6 +621,7 @@ async function itemsFollow(c: CalendarChange, now: Date): Promise<void> {
 
 /** Not now on a waiting card: nothing changes and the card goes. */
 export async function declineChange(id: string): Promise<boolean> {
+  if (answering.has(id)) return false;
   const c = changeOf(id);
   if (!c || c.state !== 'waiting') return false;
   c.state = 'declined';
