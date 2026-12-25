@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreHud } from '#lib/settings/hud.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import type { AccessChoice, Guardrail, Reveal, RunEvent } from '@uuli/contract';
   import { goto } from '$app/navigation';
@@ -435,6 +436,15 @@
   const arrive = { y: 10, duration: ms(280), delay: ms(70) };
 
   onMount(() => settle(300));
+  onMount(() => {
+    if (
+      import.meta.env.DEV &&
+      import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+      platform.os !== 'darwin' &&
+      !platform.sample
+    )
+      restoreHud();
+  });
 
   onMount(async () => {
     // An unfinished first reveal takes precedence over Home, but never an explicit destination.

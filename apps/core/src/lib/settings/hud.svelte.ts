@@ -5,6 +5,15 @@ const bridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNAL
 export const hud = $state({ enabled: true, keys: false, portal: false, busy: false, notice: '' });
 const stateKey = 'uuli.desktop.hud';
 let watching = false;
+
+// Daily Dev can reopen on the landing page even after the dashboard has
+// been used. Never create a first-run HUD or change a hidden preference here.
+export function restoreHud() {
+  if (!bridge) return;
+  const saved = localStorage.getItem(stateKey);
+  if (saved === 'visible' || saved === 'shortcut') void startHud();
+}
+
 export async function startHud(enabled?: boolean, keys?: boolean, setup = false) {
   if (!bridge || hud.busy) return;
   if (!watching) {
