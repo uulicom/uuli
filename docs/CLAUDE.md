@@ -11,3 +11,5 @@
 - `mac-releases.md`. Building the Mac installer on main, setting up the Apple identity and publishing a draft.
 
 - `sharing.md`. Generated sharing inventory for the privacy page.
+
+- `mobile.md`. Local pairing, tests and device checks for the phone companion.

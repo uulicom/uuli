@@ -1,4 +1,5 @@
 import { revokeWorkerPermissions } from '#lib/server/live/worker-grants.ts';
+import { pausePhones } from '#lib/server/remote/lifetime.ts';
 import { pauseTelemetry, reloadTelemetry } from '#lib/server/telemetry.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
@@ -12,6 +13,7 @@ export async function POST({ request }: { request: Request }) {
   if (body?.enterPrivate === true && body?.leavePrivate === undefined) {
     revokeWorkerPermissions();
     pauseTelemetry();
+    await pausePhones();
     await mem.mergeSetting('access', {
       privateMode: true,
       agent: null,

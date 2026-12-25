@@ -770,6 +770,55 @@
     };
   });
 
+  function visibleReply(node: HTMLElement, line: Line) {
+    if (
+      !import.meta.env.DEV ||
+      import.meta.env.VITE_UULI_DESKTOP_DEV !== 'daily' ||
+      !line.created_at ||
+      Date.now() - Date.parse(line.created_at) > 120000
+    )
+      return;
+    let visible = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    function finish() {
+      cancel();
+      observer.disconnect();
+      window.removeEventListener('focus', watch);
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', watch);
+    }
+    function watch() {
+      cancel();
+      if (!visible || document.hidden || !document.hasFocus()) return;
+      timer = setTimeout(() => {
+        if (!visible || !document.hasFocus() || document.hidden) return;
+        finish();
+        void fetch('/api/remote', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-uuli-devices': '1' },
+          body: JSON.stringify({ action: 'seen', replyId: line.id })
+        }).catch(() => {});
+      }, 900);
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        visible =
+          entry.isIntersecting &&
+          entry.intersectionRect.height >= Math.min(36, entry.boundingClientRect.height);
+        watch();
+      },
+      { threshold: [0, 0.01, 0.1, 0.5, 1] }
+    );
+    observer.observe(node);
+    window.addEventListener('focus', watch);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', watch);
+    return { destroy: finish };
+  }
   const dailyTiming = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily';
   function composerEvent(
     chatId: string,
@@ -2056,6 +2105,7 @@
                 {/if}
                 <article
                   class="group flex min-w-0 flex-col gap-3"
+                  use:visibleReply={l}
                   data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
                   aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}

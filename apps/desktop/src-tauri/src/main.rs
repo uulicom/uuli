@@ -28,6 +28,8 @@ mod overlay;
 #[cfg(target_os = "macos")]
 mod page_zoom;
 #[cfg(target_os = "macos")]
+mod phone_power;
+#[cfg(target_os = "macos")]
 mod pill;
 #[cfg(any(windows, target_os = "linux"))]
 mod project_box;
@@ -194,6 +196,14 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let Err(e) = page_zoom::install(&handle) {
                 say(&format!("could not add zoom controls: {e}"));
+            }
+            #[cfg(target_os = "macos")]
+            if std::env::var_os("UULI_SERVER_URL").is_none() {
+                if !desktop_dev(&handle) {
+                    phone_power::watch(env::port());
+                } else if !std::env::args_os().any(|arg| arg == "--fresh") {
+                    phone_power::watch(4610);
+                }
             }
             let quitting = handle.clone();
             server::on_quit_signal(move || quitting.exit(0));

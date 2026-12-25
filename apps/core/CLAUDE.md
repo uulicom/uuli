@@ -7,6 +7,8 @@ Uuli's app: one SvelteKit 3 server (adapter-node) on 127.0.0.1:4600 that serves 
 - The UI is a single-page app (`ssr = false`). Its design contract is `docs/design-2026-11-20.md`; tokens and recipes are in `src/app.css`, parts in `src/lib/ui/`.
 - Imports use `#lib/...` (package.json `imports`) and carry their extension (`#lib/api.ts`), or svelte-check fails.
 
+- The private desktop draft opens `src/lib/settings/ConnectMobileModal.svelte` with Command-Shift-L on Mac or Ctrl-Shift-L on Windows and Linux from the app layout. Home and Settings stay unchanged. See `src/lib/server/remote/CLAUDE.md`.
+
 ## Context files
 
 - `src/lib/server/CLAUDE.md`. The server side: the pipeline, the MCP server, corrections and Forget, abilities, your AI's tools, and the folders below it (the one AI path, the gate, recall, sources, processors, the watcher, app time, writing, Organize, the eval, the parts of the user's life).

@@ -27,12 +27,19 @@ import { connectionLifetime } from '#lib/server/connections/lifetime.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
+import { disconnectPhones, phoneSettings, relayTarget } from '#lib/server/remote/lifetime.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
-import { desktopDev, installedWindows, isScratchCopy, macDesktop } from '#lib/server/homes.ts';
+import {
+  desktopDev,
+  installedWindows,
+  isScratchCopy,
+  macDesktop,
+  worktreeDesktop
+} from '#lib/server/homes.ts';
 import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
@@ -46,7 +53,11 @@ if (desktopDev() || isScratchCopy()) {
     !process.env.UULI_SCAN_HOME;
   useSecretStore(
     memorySecrets(),
-    daily ? ['ai.uuli.project.dev', 'ai.uuli.connection'] : undefined
+    daily
+      ? ['ai.uuli.project.dev', 'ai.uuli.connection', 'ai.uuli.remote.dev']
+      : worktreeDesktop() && process.env.VITE_UULI_DESKTOP_DEV === 'daily'
+        ? ['ai.uuli.remote.dev']
+        : undefined
   );
 }
 
@@ -57,8 +68,13 @@ if (process.env.UULI_APP === '1') {
   if (!shell.uuliClosingHooks) {
     shell.uuliClosingHooks = true;
     let closing: Promise<unknown> | undefined;
-    const shutdownServices = () =>
-      (closing ??= Promise.allSettled([shutdownPreviews(), connectionLifetime.shutdown?.()]));
+    const shutdownServices = () => {
+      disconnectPhones();
+      return (closing ??= Promise.allSettled([
+        shutdownPreviews(),
+        connectionLifetime.shutdown?.()
+      ]));
+    };
     const quit = () => void shutdownServices().finally(() => process.exit(0));
     process.once('sveltekit:shutdown', quit);
     process.stdin.once('close', quit).resume();
@@ -201,6 +217,17 @@ if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
 // clocks stopped too: Settings needs it either way.
 void primeOwnSetup().catch((e: unknown) => console.error('uuli: startup failed'));
 startupStep('ready');
+if (process.env.UULI_APP === '1') {
+  void memory()
+    .then(async (mem) => {
+      const pref = await mem.getSetting<{ profile?: string }>(phoneSettings);
+      const relay =
+        relayTarget && (await mem.getSetting<{ profile?: string }>(relayTarget.profile));
+      if (pref?.profile || relay?.profile)
+        await (await import('#lib/server/remote/service.ts')).resumePhones();
+    })
+    .catch(() => record('phone.action', { operation: 'start', outcome: 'failed' }, 'warn'));
+}
 
 // A request path, exception or stack can contain personal data.
 export const handleError: HandleServerError = ({ kind, error }) => {
@@ -320,6 +347,17 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (mode === 'replace' && !busy) updateGate.restartingUntil = Date.now() + 5000;
       return new Response(busy ? 'busy' : 'idle', { headers: { 'cache-control': 'no-store' } });
     }
+  }
+  if (
+    !denied &&
+    event.url.pathname === '/api/remote' &&
+    event.request.method === 'POST' &&
+    fromShell(event.request)
+  ) {
+    const state = event.url.searchParams.get('power');
+    if (state !== 'sleep' && state !== 'wake') return new Response(null, { status: 400 });
+    (await import('#lib/server/remote/service.ts')).power(state);
+    return new Response(null, { status: 204 });
   }
   const refused = denied ?? whileCommandsRun(event);
   if (refused) {
