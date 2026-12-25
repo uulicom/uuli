@@ -389,6 +389,8 @@ test('a flyer can add exactly the Calendar event shown, with current switches an
   const item = (await ask({ type: 'permits.list' })).permits![0];
   assert.equal(item.chatId, chat);
   assert.match(item.detail, /Family.*Summer concert.*Starts: .*Ends: .*Meet by the oak/s);
+  // The calendar watcher checks visibility independently of permits.list.
+  await t.waitFor(() => assert.ok(notices.length), { interval: 5, timeout: 5000 });
   assert.deepEqual(notices, ['approval']);
   const action = {
     type: 'permits.decide',
