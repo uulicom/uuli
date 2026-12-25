@@ -24,7 +24,7 @@ import {
 } from '#lib/server/pill.ts';
 import { holdEditor, finishEditor } from '#lib/server/screen/editor.ts';
 import { copyDictation, pillInsert } from '#lib/server/overlay.ts';
-import { dropLook, typingAccess } from '#lib/server/screen/look.ts';
+import { hudLook, dropLook, typingAccess } from '#lib/server/screen/look.ts';
 
 /** "Let Uuli see the window when you ask": `on`, and `asked` false until the user answered once. */
 export async function GET() {
@@ -97,6 +97,8 @@ export async function POST({ request }) {
     bundle?: unknown;
     text?: unknown;
     marks?: unknown;
+    picture?: unknown;
+    windows?: unknown;
     chat?: unknown;
     exchange?: unknown;
     scrolled?: unknown;
@@ -231,6 +233,40 @@ export async function POST({ request }) {
     const names = requestedNames(question, body.names);
     if (!names.length) error(400);
     return json(await messageThreads(names, body.spoken === true));
+  }
+  if (body.action === 'hud-annotate') {
+    if (typeof body.instruction !== 'string' || !body.instruction.trim() || looks.length)
+      error(400);
+    if (!(await pillSees()).on)
+      return json({ error: 'Window capture is off. Turn it on to include a picture.' });
+    const group = body.windows ?? [{ picture: body.picture, marks: body.marks }];
+    if (!Array.isArray(group) || !group.length || group.length > MOST_LOOKS) error(400);
+    try {
+      for (const frame of group) {
+        const id = await hudLook(frame.picture, frame.marks, request.signal, looks.length);
+        if (!id) break;
+        looks.push(id);
+      }
+    } catch {
+      // Never record pixels or OCR errors.
+    }
+    const complete = looks.length === group.length && !request.signal.aborted;
+    if (!complete) for (const id of looks) dropLook(id);
+    record(
+      'pill.capture',
+      {
+        region: false,
+        annotated: group.some((frame) => Array.isArray(frame?.marks) && frame.marks.length > 0),
+        ms: elapsed(),
+        reason: complete ? 'ok' : 'failed'
+      },
+      complete ? 'info' : 'error'
+    );
+    if (!complete)
+      return json({
+        error: 'Uuli couldn’t check every picture for private text. Nothing was sent. Try again.'
+      });
+    body.action = 'annotate';
   }
   if (body.action === 'look') {
     const rect = rectOf(body.rect);

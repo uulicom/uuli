@@ -10,7 +10,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isSandboxed } from '@uuli/platform';
@@ -25,6 +25,7 @@ export interface ScreenLine {
 
 /** A picture taken and read, waiting for its answer. */
 export interface Look extends Shot {
+  hudPixels?: Buffer;
   // Local comparison only. Never include this in the picture sent to the AI.
   window?: { pid: number; id: number };
   strokes?: Strokes;
@@ -578,6 +579,44 @@ export async function takeLook(
   return look;
 }
 
+// Native HUD previews live in the webview. Register only on explicit Ask.
+// No raw pixels go to disk, and only the masked result can become a picture.
+export async function hudLook(picture: unknown, marks: unknown, signal: AbortSignal, slot = 0) {
+  if (!['win32', 'linux'].includes(process.platform) || isSandboxed() || isScratchCopy()) return;
+  const { width, height, rgba } = (picture ?? {}) as Record<string, unknown>;
+  if (
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    typeof rgba !== 'string' ||
+    rgba.length > 14_000_000
+  )
+    return;
+  const data = Buffer.from(rgba, 'base64');
+  const { windowPng, readWindow } = await import('./hud-picture.ts');
+  const at = clock.now();
+  const lines = await readWindow(windowPng(data, width, height), width, height);
+  if (signal.aborted || clock.now() - at >= LOOK_MS) return;
+  sweep(clock.now());
+  const look: Look = {
+    kind: 'window',
+    id: randomUUID(),
+    at,
+    dir: mkdtempSync(join(tmpdir(), LOOK_DIR)),
+    taken: '',
+    hudPixels: data,
+    origin: { x: 0, y: 0 },
+    size: { width, height },
+    pixels: { width, height },
+    lines
+  };
+  look.strokes = pictureStrokes(look, marks);
+  // The model returns picture indices. Use distinct, local-only origins when
+  // projecting them so identical window sizes never alias during replay.
+  look.origin.x = slot * 2048;
+  waitForAsk(look, LOOK_MS - (clock.now() - at));
+  return look.id;
+}
+
 function waitForAsk(look: Look, remaining: number) {
   looks.set(look.id, look);
   timers.set(
@@ -595,6 +634,15 @@ export async function finishLook(
   cover: Box[]
 ): Promise<{ path: string; bytes: number } | null> {
   const out = join(look.dir, 'sent.png');
+  if (look.hudPixels) {
+    const { windowPng } = await import('./hud-picture.ts');
+    const { width, height } = look.pixels;
+    const masked = windowPng(look.hudPixels, width, height, look.strokes, cover);
+    await writeFile(out, masked, { mode: 0o600, flag: 'wx' });
+    look.sent = look.pixels;
+    look.cover = cover;
+    return { path: out, bytes: masked.length };
+  }
   const r = await ask({
     do: 'finish',
     path: look.taken,

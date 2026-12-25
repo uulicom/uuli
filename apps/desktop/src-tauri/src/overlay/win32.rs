@@ -573,7 +573,7 @@ fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-fn process_of(window: HWND) -> u32 {
+pub(crate) fn process_of(window: HWND) -> u32 {
     if window.is_null() {
         return 0;
     }
@@ -591,7 +591,7 @@ fn class_of(window: HWND) -> String {
 }
 
 /// The full path of the program a process runs, when Windows lets the shell see it.
-fn program(pid: u32) -> Option<std::path::PathBuf> {
+pub(crate) fn program(pid: u32) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let process = Process::open(pid)?;
     let mut path = [0u16; 1024];
@@ -604,7 +604,7 @@ fn program(pid: u32) -> Option<std::path::PathBuf> {
 }
 
 /// Whether process `pid` runs as administrator. None when Windows does not say.
-fn elevated(pid: u32) -> Option<bool> {
+pub(crate) fn elevated(pid: u32) -> Option<bool> {
     token_elevated(Process::open(pid)?.0)
 }
 
