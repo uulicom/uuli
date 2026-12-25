@@ -10,13 +10,21 @@
   import { shell, inShell } from './shell.ts';
   import { hudEvent } from './notify.ts';
 
-  let { rows, close }: { rows: HudChat[]; close: () => void } = $props();
+  let {
+    rows,
+    close,
+    openTarget
+  }: {
+    rows: HudChat[];
+    close: () => void;
+    openTarget?: (chat: string, target: string) => Promise<boolean>;
+  } = $props();
   const workflows = $derived(rows.filter((r) => r.workflow));
   const reviewing = $derived(rows.filter((r) => r.reviews > Number(!!r.workflow)));
   onMount(() => hudEvent('shown'));
 
   async function open(id: string, target: string) {
-    if (!inShell()) {
+    if (!openTarget && !inShell()) {
       window.open(
         activityTarget(target) ?? '/chats/' + encodeURIComponent(id),
         '_blank',
@@ -25,7 +33,9 @@
       close();
       return;
     }
-    const shown = await shell<boolean>('pill_chat', { id, target });
+    const shown = openTarget
+      ? await openTarget(id, target)
+      : await shell<boolean>('pill_chat', { id, target });
     hudEvent(shown ? 'opened' : 'failed');
     if (shown) close();
     else toast('Couldn’t open the chat. Try again.');

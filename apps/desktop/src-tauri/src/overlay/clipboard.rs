@@ -127,6 +127,32 @@ impl Snapshot {
             eprintln!("uuli: the clipboard was busy; the panel could not put it back");
             return;
         };
+        if sequence() == since {
+            self.restore_open(&_open);
+        }
+    }
+
+    /// Write only if the saved clipboard is still current. On failure put it back
+    /// before releasing the lock, so a later user copy can never be overwritten.
+    pub fn put_dictation(&self, text: &str, since: u32) -> Option<u32> {
+        let units: Vec<u8> = text
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_ne_bytes)
+            .collect();
+        let clipboard = open()?;
+        // SAFETY: this thread holds the open clipboard.
+        if !self.complete || since == 0 || sequence() != since || unsafe { EmptyClipboard() } == 0 {
+            return None;
+        }
+        if !keep_private() || !set_memory(u32::from(CF_UNICODETEXT), &units) {
+            self.restore_open(&clipboard);
+            return None;
+        }
+        Some(sequence())
+    }
+
+    fn restore_open(&self, _clipboard: &Open) {
         // SAFETY: the clipboard is open.
         unsafe { EmptyClipboard() };
         if self.items.is_empty() {
@@ -257,15 +283,15 @@ fn set_memory(format: u32, bytes: &[u8]) -> bool {
 
 /// Marks what is on the open clipboard to stay out of clipboard history and off the cloud
 /// clipboard (Windows reads a DWORD 0 under each of these two names).
-fn keep_private() {
+fn keep_private() -> bool {
+    let mut private = true;
     for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // SAFETY: a NUL-terminated name.
         let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
-        if format != 0 {
-            set_memory(format, &0u32.to_ne_bytes());
-        }
+        private &= format != 0 && set_memory(format, &0u32.to_ne_bytes());
     }
+    private
 }
 
 #[cfg(test)]

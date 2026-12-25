@@ -6,5 +6,5 @@
   "platforms": ["linux", "windows"],
   "local": false,
   "remote": { "urls": ["http://127.0.0.1:*"] },
-  "permissions": ["allow-desktop-startup"]
+  "permissions": ["allow-desktop-startup", "allow-hud-settings"]
 }

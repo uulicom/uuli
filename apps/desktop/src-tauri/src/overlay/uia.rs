@@ -9,7 +9,11 @@ use super::win32::{host_of, in_window};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::Variant::{VariantClear, VT_BOOL};
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetElemsize,
+    SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayGetVartype,
+};
+use windows::Win32::System::Variant::{VariantClear, VT_BOOL, VT_I4};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
     IUIAutomationValuePattern, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
@@ -70,6 +74,47 @@ pub fn focused_control(pid: u32, window: usize) -> Option<Control> {
         let value = pattern(element, UIA_ValuePatternId);
         let text = pattern(element, UIA_TextPatternId);
         Some(control(element, value.as_ref(), text.as_ref()))
+    })
+}
+
+/// Identify a specific edit control without reading its value, selection or name.
+/// Multiple fields inside a browser can share the same foreground window and HWND.
+pub fn focused_editor(pid: u32, window: usize) -> Option<(Control, Vec<i32>)> {
+    with_focused(pid, window, |element| {
+        let value = pattern(element, UIA_ValuePatternId);
+        let text = pattern(element, UIA_TextPatternId);
+        let kind = control(element, value.as_ref(), text.as_ref());
+        // SAFETY: the element is live. The caller owns this returned array of runtime IDs.
+        let ids = unsafe { element.GetRuntimeId() }.ok()?;
+        if ids.is_null() {
+            return None;
+        }
+        // SAFETY: require one short array of 32-bit integers before copying each into an i32.
+        let result = (|| unsafe {
+            if SafeArrayGetDim(ids) != 1
+                || SafeArrayGetElemsize(ids) != 4
+                || SafeArrayGetVartype(ids).ok()? != VT_I4
+            {
+                return None;
+            }
+            let first = SafeArrayGetLBound(ids, 1).ok()?;
+            let last = SafeArrayGetUBound(ids, 1).ok()?;
+            if !(0..128).contains(&last.checked_sub(first)?) {
+                return None;
+            }
+            (first..=last)
+                .map(|index| {
+                    let mut part = 0i32;
+                    SafeArrayGetElement(ids, &index, std::ptr::addr_of_mut!(part).cast()).ok()?;
+                    Some(part)
+                })
+                .collect::<Option<Vec<_>>>()
+        })();
+        // SAFETY: release once on both validation failure and success.
+        unsafe {
+            let _ = SafeArrayDestroy(ids);
+        }
+        Some((kind, result?))
     })
 }
 

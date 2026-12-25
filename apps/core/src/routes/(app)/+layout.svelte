@@ -5,6 +5,10 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { restoreTyping } from '#lib/unfinished.svelte.ts';
   onMount(restoreTyping);
+  import { startHud } from '#lib/settings/hud.svelte.ts';
+  onMount(() => {
+    if (platform.os !== 'darwin' && !platform.sample) void startHud();
+  });
   import TaskSend from '#lib/ready/TaskSend.svelte';
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';

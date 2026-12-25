@@ -133,7 +133,7 @@ test('each public label leads back to its own control on the supported platform'
     const os =
       row.id === 'on-close'
         ? 'linux'
-        : ['window-titles', 'open-at-login'].includes(row.id)
+        : ['window-titles', 'open-at-login', 'floating-hud'].includes(row.id)
           ? 'win32'
           : 'darwin';
     assert.equal(findSettings(row.title, row.id === 'debug', os)[0]?.id, row.id, row.title);
@@ -257,4 +257,11 @@ test('desktop startup controls are discoverable only on the relevant platforms',
     assert.equal(availableSetting('on-close', false, os), os === 'linux');
   }
   assert.equal(availableSetting('open-at-login', false, 'darwin'), false);
+});
+
+test('desktop HUD has a searchable control outside the Mac pill settings', () => {
+  for (const os of ['win32', 'linux']) {
+    assert.equal(findSettings('Floating HUD', false, os)[0].id, 'floating-hud');
+  }
+  assert.equal(availableSetting('floating-hud', false, 'darwin'), false);
 });
