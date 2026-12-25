@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBui
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[path = "hud_frame.rs"]
-mod frame;
+pub(crate) mod frame;
 use frame::{Placement, Rect, Shape};
 
 static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::NEW);
@@ -113,24 +113,7 @@ fn resize(w: &WebviewWindow, shape: Shape, initial: bool) -> tauri::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        // Force GTK to update both bounds before asking the compositor to move.
-        let x = Some(tauri::PixelUnit::Physical(tauri::PhysicalUnit::new(
-            frame.width,
-        )));
-        let y = Some(tauri::PixelUnit::Physical(tauri::PhysicalUnit::new(
-            frame.height,
-        )));
-        w.set_size_constraints(tauri::WindowSizeConstraints {
-            min_width: x,
-            max_width: x,
-            min_height: y,
-            max_height: y,
-        })?;
-        w.set_size(tauri::PhysicalSize::new(
-            frame.width as u32,
-            frame.height as u32,
-        ))?;
-        w.set_position(tauri::PhysicalPosition::new(frame.x, frame.y))
+        crate::hud_linux::place(w, frame)
     }
 }
 
