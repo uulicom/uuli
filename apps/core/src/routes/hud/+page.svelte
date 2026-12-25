@@ -206,6 +206,7 @@
         void voice('dictate', true);
       if (action === 'ask' && mode === null) void open('ask');
     }
+    void call('ready');
     window.addEventListener('hud-key', key);
     return () => {
       reset();

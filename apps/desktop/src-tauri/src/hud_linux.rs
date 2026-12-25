@@ -12,6 +12,7 @@ pub fn configure(window: &WebviewWindow) {
     let _ = window.run_on_main_thread(move || {
         let Ok(native) = hud.gtk_window() else { return };
         native.set_focus_on_map(false);
+        native.set_accept_focus(true);
         native.set_skip_pager_hint(true);
         native.set_skip_taskbar_hint(true);
         native.set_keep_above(true);

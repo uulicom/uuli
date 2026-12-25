@@ -99,6 +99,19 @@ fn resize(w: &WebviewWindow, expanded: bool, initial: bool) -> tauri::Result<()>
             (by - new.height).clamp(top, (bottom - new.height).max(top)),
         ))?;
     }
+    // A non-resizable GTK window locks to the empty webview's 200px natural size.
+    // Update both bounds together so the compositor cannot lock the previous shape.
+    #[cfg(target_os = "linux")]
+    {
+        let x = Some(tauri::PixelUnit::Logical(tauri::LogicalUnit::new(width)));
+        let y = Some(tauri::PixelUnit::Logical(tauri::LogicalUnit::new(height)));
+        w.set_size_constraints(tauri::WindowSizeConstraints {
+            min_width: x,
+            max_width: x,
+            min_height: y,
+            max_height: y,
+        })?;
+    }
     w.set_size(size)
 }
 
@@ -115,7 +128,7 @@ fn create(app: &AppHandle) -> Result<(), ()> {
         .shadow(false)
         .skip_taskbar(true)
         .inner_size(168., 48.)
-        .resizable(false)
+        .resizable(cfg!(target_os = "linux"))
         .always_on_top(true)
         .on_navigation(move |url| {
             url.origin() == core.origin() && matches!(url.path(), "/hud" | "/sign-in")
@@ -211,15 +224,21 @@ pub async fn hud_action(
     #[cfg(not(windows))]
     let _ = id;
     match action.as_str() {
+        "ready" => {
+            #[cfg(windows)]
+            cancel(ACTIVE.load(Ordering::Acquire));
+            resize(&window, false, false).map_err(|_| ())
+        }
         "drag" => window.start_dragging().map_err(|_| ()),
         "expand" | "collapse" | "listen" => {
             let focus = action == "expand";
+            resize(&window, action != "collapse", false).map_err(|_| ())?;
             #[cfg(windows)]
             crate::hud_windows::focus(&window, focus)?;
             if focus {
                 window.set_focus().map_err(|_| ())?;
             }
-            resize(&window, action != "collapse", false).map_err(|_| ())
+            Ok(())
         }
         "main" | "chat" => {
             let main = app.get_webview_window(crate::MAIN).ok_or(())?;
