@@ -1,9 +1,10 @@
 // GTK controls the HUD window. On Wayland only the desktop can grant a global shortcut.
+use crate::hud::frame::Rect;
 use gio::{
     glib::{self, variant::ObjectPath, ToVariant, Variant},
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
-use gtk::prelude::GtkWindowExt;
+use gtk::prelude::{GtkWindowExt, WidgetExt};
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -17,7 +18,76 @@ pub fn configure(window: &WebviewWindow) {
         native.set_skip_taskbar_hint(true);
         native.set_keep_above(true);
         native.stick();
+        watch(&native);
     });
+}
+
+// The shell has one HUD. A later request supersedes the pending move, even if
+// GTK coalesces a notification, hover and expand into one allocation.
+thread_local! {
+    static PENDING: Cell<Option<Rect>> = const { Cell::new(None) };
+}
+
+fn watch(native: &gtk::ApplicationWindow) {
+    PENDING.set(None);
+    native.connect_size_allocate(|window, allocation| {
+        if let Some(frame) = PENDING.get() {
+            if (allocation.width(), allocation.height()) == (frame.width, frame.height) {
+                PENDING.set(None);
+                window.move_(frame.x, frame.y);
+                window.queue_draw();
+            }
+        }
+    });
+}
+
+fn logical(frame: Rect, scale: i32) -> Rect {
+    let scale = scale.max(1);
+    Rect {
+        x: frame.x.div_euclid(scale),
+        y: frame.y.div_euclid(scale),
+        width: (frame.width / scale).max(1),
+        height: (frame.height / scale).max(1),
+    }
+}
+
+fn position(native: &gtk::ApplicationWindow, physical: Rect) {
+    let frame = logical(physical, native.scale_factor());
+    let changed = native.size() != (frame.width, frame.height);
+    PENDING.set(changed.then_some(frame));
+
+    // A non-resizable GTK webview defaults to a 200px square. Set both bounds
+    // together and move only once the compositor knows the new size.
+    native.set_geometry_hints(
+        None::<&gtk::Widget>,
+        Some(&gtk::gdk::Geometry::new(
+            frame.width,
+            frame.height,
+            frame.width,
+            frame.height,
+            0,
+            0,
+            0,
+            0,
+            0.,
+            0.,
+            gtk::gdk::Gravity::NorthWest,
+        )),
+        gtk::gdk::WindowHints::MIN_SIZE | gtk::gdk::WindowHints::MAX_SIZE,
+    );
+    native.resize(frame.width, frame.height);
+    if !native.is_mapped() || !changed {
+        native.move_(frame.x, frame.y);
+    }
+}
+
+pub fn place(window: &WebviewWindow, frame: Rect) -> tauri::Result<()> {
+    let hud = window.clone();
+    window.run_on_main_thread(move || {
+        if let Ok(native) = hud.gtk_window() {
+            position(&native, frame);
+        }
+    })
 }
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -316,6 +386,26 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gtk_uses_logical_positions_and_sizes_on_scaled_displays() {
+        let frame = Rect {
+            x: -1279,
+            y: 840,
+            width: 80,
+            height: 80,
+        };
+        assert_eq!(logical(frame, 1), frame);
+        assert_eq!(
+            logical(frame, 2),
+            Rect {
+                x: -640,
+                y: 420,
+                width: 40,
+                height: 40
+            }
+        );
+    }
 
     #[test]
     fn portal_protocol_and_partial_grants() {
