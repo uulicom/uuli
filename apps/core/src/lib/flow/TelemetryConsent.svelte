@@ -32,19 +32,18 @@
     <Icon name="activity" size={23} />
   </div>
   <h2 bind:this={question} tabindex="-1" id="report-title" class="text-title font-semibold">
-    {daily ? 'Include this device in Uuli’s daily active count?' : 'Help us make Uuli better?'}
+    {daily ? 'Thanks for using Uuli!' : 'Help us make Uuli better?'}
   </h2>
   <div id="report-info" class="text-reading text-content-secondary mt-2 grid gap-3">
     {#if daily}
       <p>
-        This update adds an optional count of how many installations are used each day. It’s off
-        until you say yes.
+        Can we include this device in our daily count? It helps us estimate how many people use
+        Uuli.
       </p>
-      <p>
+      <p class="text-small">
         {daily === 'preview'
-          ? 'Dev records the day on this device only. Nothing is sent.'
-          : 'Uuli verifies its version, build and platform with telemetry.uuli.com to count daily use. No device ID or personal content is sent.'}
-        Counting pauses in Private mode.
+          ? 'In Dev, the count stays on this device.'
+          : 'Uuli sends no device ID or personal content.'}
       </p>
     {:else}
       <p>
