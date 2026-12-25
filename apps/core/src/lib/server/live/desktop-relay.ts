@@ -2,7 +2,7 @@
 // passes bytes for accepted connections over the disposable child's pipes.
 // The child cannot ask the relay to connect, pick a port or open another host.
 import { createServer, type Socket } from 'node:net';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ProjectProcess as ChildProcessWithoutNullStreams } from '@uuli/platform';
 import { randomInt } from 'node:crypto';
 
 const listeners = new Map<number, number>();

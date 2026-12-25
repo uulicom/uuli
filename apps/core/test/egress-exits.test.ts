@@ -308,6 +308,7 @@ describe('what may start a process or fetch', () => {
   const SQLITE = 'packages/platform/src/sqlite.ts';
   const TOOLS = 'packages/platform/src/tools.ts';
   const SUPERVISED = 'packages/platform/src/supervised.ts';
+  const PROJECT_APPS = 'packages/platform/src/project-apps.ts';
   const GROUPED = 'packages/platform/src/grouped.ts';
 
   /**
@@ -341,6 +342,8 @@ describe('what may start a process or fetch', () => {
       "starts a user's tool by name (`spawnTool`), finding a Windows `.cmd` shim: the AI runner and Connect",
     [SUPERVISED]:
       "starts a long-running helper under a watchdog that stops it when Uuli ends: Uuli's own Postgres",
+    [PROJECT_APPS]:
+      'Opens a known worktree destination on user click or enters the fixed desktop sandbox helper.',
     [GROUPED]:
       "runs one program in a process group of its own, ended whole at its time limit: a work session's check or command, in the box"
   };
@@ -397,6 +400,10 @@ describe('what may start a process or fetch', () => {
     [`${SQLITE}#inChild`]: 'this same Node, to run one SQLite query in a process of its own',
     [`${TOOLS}#spawnTool`]:
       "a user's tool by name: the AI runner's app and Connect's `mcp` commands",
+    [`${PROJECT_APPS}#openProjectApp`]:
+      'One installed terminal or editor from the platform allowlist with a validated worktree argument.',
+    [`${PROJECT_APPS}#startProjectBox`]:
+      'Only the trusted desktop helper with its fixed isolation switch. The script is data for the isolated child.',
     [`${GROUPED}#runGrouped`]:
       "the Mac's sandbox-exec for work sessions or the fixed interpreter for an approved skill script",
     'apps/core/src/lib/server/live/skill-run.ts#execute':
@@ -946,7 +953,7 @@ describe('what may start a process or fetch', () => {
     const files = spawns.map((s) => s.slice(0, s.lastIndexOf(':')));
     assert.deepEqual(
       files,
-      [GROUPED, SQLITE, SUPERVISED, TOOLS],
+      [GROUPED, PROJECT_APPS, SQLITE, SUPERVISED, TOOLS],
       `spawn is imported at:\n${spawns.join('\n')}`
     );
     // What ships: the app and the packages. The developer tools are read by the AI-app check below.

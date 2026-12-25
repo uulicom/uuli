@@ -79,3 +79,10 @@ export {
 export { speakToFile, systemVoices, type SystemVoice } from './actions/speech.ts';
 export { speakWithModel, type ModelSpeech } from './actions/voice-model.ts';
 export { isUnavailable, unavailable, type Unavailable } from './actions/unavailable.ts';
+
+export {
+  openProjectApp,
+  desktopChoices,
+  startProjectBox,
+  type ProjectProcess
+} from './project-apps.ts';

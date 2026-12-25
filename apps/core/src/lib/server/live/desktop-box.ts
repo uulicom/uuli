@@ -1,6 +1,6 @@
 // Guest checks run on disposable copies. The native launcher is the sole entry
 // point. The host never interprets the project's shell text.
-import { spawn } from 'node:child_process';
+import { startProjectBox } from '@uuli/platform';
 import { constants, existsSync } from 'node:fs';
 import {
   chmod,
@@ -226,11 +226,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     if (!Number.isFinite(ms) || ms <= 0 || opts.signal?.aborted)
       return failed('The work session ended.');
     const linux = process.platform === 'linux';
-    const child = spawn(
-      process.env.UULI_PROJECT_HELPER!,
-      ['--uuli-project-box', relative(folder, cwd) || '.', script],
-      { cwd: root, env, detached: linux, windowsHide: true, stdio: 'pipe' }
-    );
+    const child = startProjectBox(root, relative(folder, cwd) || '.', script, env);
     return await new Promise<BoxResult>((resolve) => {
       let timedOut = false,
         finished = false,

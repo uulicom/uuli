@@ -1,6 +1,7 @@
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
+  openProjectApp,
   openApp,
   openItem,
   os,
@@ -32,7 +33,7 @@ export async function worktreeTool(tree: Worktree, tool: string) {
     return { ok: false };
   if (os !== 'darwin') {
     if (tool === 'Finder') return { ok: (await openItem(tree.folder)) === true };
-    const { openProjectApp } = await import('../project-apps.ts');
+
     return { ok: await openProjectApp(tool, tree.folder) };
   }
   const bundle = appBundle(tool);

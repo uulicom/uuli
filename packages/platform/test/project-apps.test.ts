@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destinations, launchEnvironment, openProjectApp } from '../src/lib/server/project-apps.ts';
+import { destinations, launchEnvironment, openProjectApp } from '../src/project-apps.ts';
 
 test('desktop launchers keep the worktree in one argument and use fixed executables', async () => {
   const folder = '/home/me/Project A & B';

@@ -2,8 +2,8 @@
 // metadata supply executable paths, command lines, or environment variables.
 import { spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
-import { win32 } from 'node:path';
-import type { Launcher } from '../chats/worktree-apps.ts';
+import { isAbsolute, win32 } from 'node:path';
+type Launcher = 'terminal' | 'editor';
 
 type App = { kind: Launcher; name: string; file: string; args: (folder: string) => string[] };
 const editor = (name: string, file: string): App => ({
@@ -127,3 +127,24 @@ export async function openProjectApp(name: string, folder: string) {
     }
   });
 }
+
+// Only the native desktop executable supplied by the shell can enter the
+// isolated runner. Never treat the approved script as a host executable.
+export function startProjectBox(
+  root: string,
+  subdir: string,
+  script: string,
+  env: NodeJS.ProcessEnv
+) {
+  const helper = process.env.UULI_PROJECT_HELPER;
+  if (!helper || !isAbsolute(helper) || !['win32', 'linux'].includes(process.platform))
+    throw Error('No desktop helper');
+  return spawn(helper, ['--uuli-project-box', subdir, script], {
+    cwd: root,
+    env,
+    detached: process.platform === 'linux',
+    windowsHide: true,
+    stdio: 'pipe'
+  });
+}
+export type ProjectProcess = ReturnType<typeof startProjectBox>;
