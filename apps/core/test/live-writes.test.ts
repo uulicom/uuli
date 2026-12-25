@@ -2565,6 +2565,76 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('paired deletion reviews active and prior worktrees, rejects stale choices and keeps Git branches', async () => {
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat, getChat } = await import('../src/lib/server/chats.ts');
+    const { desktopBridge } = await import('../src/lib/server/remote/bridge.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const { id: chatId } = await createChat({ title: 'Backdrop' });
+    const peer = {
+      deviceId: crypto.randomUUID(),
+      label: 'Pocket',
+      identityPubKey: 'fixture',
+      dhPubKey: 'fixture'
+    };
+    const bridge = desktopBridge(
+      () => true,
+      async () => {}
+    );
+    const scope = { chatId, confirmedIds: [chatId] };
+    const review = async () =>
+      (await bridge.action({ type: 'chats.reviewDelete', ...scope }, [], () => {}, peer))
+        .deleteReview!;
+    const remove = (revision?: string, device = peer) =>
+      bridge.action(
+        {
+          type: 'chats.delete',
+          ...scope,
+          ...(revision
+            ? { cleanup: { revision, choices: ['permanent' as const, 'keep' as const] } }
+            : {})
+        },
+        [],
+        () => {},
+        device
+      );
+    const paths: string[] = [];
+    try {
+      for (let i = 0; i < 2; i++) {
+        const work = await beginWork(chatId, repo, 'head');
+        assert.ok(work.ok);
+        paths.push(work.session.folder);
+        if (!i) {
+          stopSession(chatId);
+          writeFileSync(join(paths[0], 'drawing.md'), 'first draft');
+        }
+      }
+      const first = await review();
+      assert.equal(first.trees.length, 2);
+      assert.ok(first.trees.some((t) => t.dirty));
+      assert.ok(first.trees.some((t) => t.active));
+      assert.ok(!JSON.stringify(first).includes(home));
+      await assert.rejects(remove());
+      await assert.rejects(remove(first.revision, { ...peer, deviceId: crypto.randomUUID() }));
+      writeFileSync(join(paths[0], 'drawing.md'), 'new drawing');
+      await assert.rejects(remove(first.revision));
+      assert.ok(await getChat(chatId));
+      assert.ok(paths.every((path) => existsSync(path)));
+      const fresh = await review();
+      const gone = paths.find((path) => path.endsWith('/' + fresh.trees[0].name))!;
+      assert.ok(gone);
+      assert.deepEqual((await remove(fresh.revision)).deletedChatIds, [chatId]);
+      assert.ok(!(await getChat(chatId)));
+      assert.ok(!existsSync(gone));
+      assert.ok(existsSync(paths.find((path) => path !== gone)!));
+      assert.ok(git('rev-parse', 'uuli/' + fresh.trees[0].name));
+    } finally {
+      bridge.close();
+      stopSession(chatId);
+      for (const path of paths) if (existsSync(path)) git('worktree', 'remove', '--force', path);
+    }
+  });
+
   test('archive and delete review each owned worktree, even after Stop, without granting a session', async () => {
     const { beginWork, cleanChatTree, reviewChatTrees } =
       await import('../src/lib/server/live/worktree.ts');

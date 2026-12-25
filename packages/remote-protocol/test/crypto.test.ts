@@ -148,6 +148,14 @@ test('phone features require a live session and preserve the selected chat setti
     { type: 'chats.send', text: 'Plan the rehearsal.', setup },
     { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
     { type: 'chats.create', setup },
+    { type: 'chats.reviewDelete', chatId, confirmedIds: [chatId] },
+    {
+      type: 'chats.delete',
+      chatId,
+      confirmedIds: [chatId],
+      cleanup: { revision: 'a'.repeat(64), choices: ['keep', 'trash', 'permanent'] }
+    },
+    { type: 'chats.delete', chatId, confirmedIds: [chatId] },
     { type: 'workspace.read', chatId, search: 'stage', offset: 2 },
     {
       type: 'workspace.change',

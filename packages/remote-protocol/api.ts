@@ -133,8 +133,20 @@ export type Permit = {
     choices: { label: string; description: string; recommended?: boolean }[];
   }[];
 };
+export type TreeChoice = 'keep' | 'trash' | 'permanent';
+export type DeleteReview = {
+  revision: string;
+  trees: { name: string; active: boolean; dirty?: boolean; orphan?: boolean; reason?: string }[];
+};
 export type Action =
   | { type: 'chats.list' }
+  | { type: 'chats.reviewDelete'; chatId: string; confirmedIds: string[] }
+  | {
+      type: 'chats.delete';
+      chatId: string;
+      confirmedIds: string[];
+      cleanup?: { revision: string; choices: TreeChoice[] };
+    }
   | { type: 'chats.read'; chatId: string }
   | { type: 'chats.send'; chatId?: string; text: string; setup?: NewChat }
   | { type: 'media.read'; chatId: string; mediaId: string; offset: number; page?: number }
@@ -187,6 +199,10 @@ export type Result = {
   runs?: PhoneRun[];
   saved?: 'created' | 'existing' | 'changed' | 'held';
   stopLine?: string;
+  canDeleteChats?: boolean;
+  deleteReview?: DeleteReview;
+  cleanupWarning?: string;
+  deletedChatIds?: string[];
   chats?: Chat[];
   messages?: Message[];
   chatId?: string;

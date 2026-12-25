@@ -6,6 +6,8 @@ import type { Action, IO, RemoteOptions } from '@uuli/remote-protocol';
 const operations = new Set<Action['type']>([
   'chats.list',
   'chats.read',
+  'chats.reviewDelete',
+  'chats.delete',
   'chats.send',
   'media.read',
   'options.read',
