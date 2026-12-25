@@ -29,6 +29,7 @@ type Parked = {
   binary: string;
   check: NonNullable<DriverHost['verifyClaude']>;
   tool?: ToolCheck;
+  windowsLoginCurrent?: () => boolean;
 };
 type Slot = {
   selection: ClaudeSelection;
@@ -74,8 +75,7 @@ function discard(slot: Slot) {
   slot.stop.abort();
 }
 
-// Windows can prepare the SDK and sign-in without starting an unsandboxed model
-// process. The requested turn must still match the executable and the SDK account.
+// The requested turn must match the executable and the verified SDK account.
 export function preparedClaude(selection: ClaudeSelection, executable: string) {
   const slot = idle;
   if (!slot || !matchesClaude(slot.selection, selection)) return;
@@ -130,7 +130,15 @@ export function warmClaude(
       ENABLE_TOOL_SEARCH: 'true',
       CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(LIVE_SERVER_MS)
     },
-    driver: async ({ start, signal, executable, env, verifyClaude, prepareClaudeAccountOnly }) => {
+    driver: async ({
+      start,
+      signal,
+      executable,
+      env,
+      verifyClaude,
+      prepareClaudeAccountOnly,
+      windowsLoginCurrent
+    }) => {
       if (!verifyClaude || signal.aborted) return false;
       const binary = fingerprint(executable);
       const { prewarm } = await import('@anthropic-ai/claude-agent-sdk');
@@ -146,7 +154,7 @@ export function warmClaude(
       let spare: SpareProcess | undefined;
       try {
         spare = await prewarm({
-          initializeTimeoutMs: 4000,
+          initializeTimeoutMs: windowsLoginCurrent ? 10000 : 4000,
           options: {
             cwd,
             env,
@@ -171,7 +179,7 @@ export function warmClaude(
           }
         });
         if (signal.aborted || idle !== slot) return false;
-        slot.parked = { spare, cwd, binary, check: verifyClaude };
+        slot.parked = { spare, cwd, binary, check: verifyClaude, windowsLoginCurrent };
         record('claude.warm', { phase: 'ready', ms: Math.round(performance.now() - started) });
         await new Promise<void>((resolve) => {
           slot.release = resolve;
@@ -218,7 +226,7 @@ export async function claimClaude(
     return;
   }
   clearTimeout(slot.timer);
-  slot.timer = setTimeout(() => discard(slot), 1500);
+  slot.timer = setTimeout(() => discard(slot), parked.windowsLoginCurrent ? 3500 : 1500);
   const started = performance.now();
   const gate = Promise.withResolvers<AsyncGenerator<SDKUserMessage> | undefined>();
   async function* messages() {
@@ -236,14 +244,31 @@ export async function claimClaude(
   };
   host.signal.addEventListener('abort', close, { once: true });
   try {
-    if (fingerprint(host.executable) !== parked.binary) throw Error();
+    if (fingerprint(host.executable) !== parked.binary || parked.windowsLoginCurrent?.() === false)
+      throw Error();
+    // Check the still-pinned account while Claude prepares the session.
+    const verified = parked.windowsLoginCurrent
+      ? parked.check(undefined, AbortSignal.any([host.signal, slot.stop.signal])).catch(() => false)
+      : undefined;
     stream = parked.spare.claim({
       prompt: messages(),
       options: { cwd: parked.cwd, appendSystemPrompt: system }
     });
     await parked.spare.claimed;
-    const { email } = await stream.accountInfo();
-    if (
+    const { email, apiProvider, subscriptionType } = await stream.accountInfo();
+    // The Windows spare can read its own login but not the account metadata
+    // in the user's settings. Ask the installed CLI to recheck that identity.
+    if (parked.windowsLoginCurrent) {
+      if (
+        host.verifyClaude !== parked.check ||
+        apiProvider !== 'firstParty' ||
+        !subscriptionType ||
+        !parked.windowsLoginCurrent() ||
+        (email && !(await parked.check(email, host.signal))) ||
+        !(await verified)
+      )
+        throw Error();
+    } else if (
       !email ||
       !(await parked.check(email, host.signal)) ||
       !(await host.verifyClaude(email, host.signal))
@@ -252,10 +277,18 @@ export async function claimClaude(
     if (servers) {
       if (Object.keys(servers).length !== 1 || servers['uuli-local']?.type !== 'http')
         throw Error();
-      const result = await stream.setMcpServers(servers);
+      const config = parked.windowsLoginCurrent
+        ? {
+            'uuli-local': await (
+              await import('./claude-windows.ts')
+            ).windowsLiveServer(servers['uuli-local'], host.signal)
+          }
+        : servers;
+      const result = await stream.setMcpServers(config);
       if (Object.keys(result.errors).length || !result.added.includes('uuli-local')) throw Error();
     }
-    if (host.signal.aborted || slot.stop.signal.aborted) throw Error();
+    if (host.signal.aborted || slot.stop.signal.aborted || parked.windowsLoginCurrent?.() === false)
+      throw Error();
     clearTimeout(slot.timer);
     parked.tool = tool;
     record('claude.warm', { phase: 'claimed', ms: Math.round(performance.now() - started) });

@@ -15,6 +15,22 @@ fn launch() -> io::Result<i32> {
     let Some(relative) = args.next() else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
+    #[cfg(windows)]
+    if relative == "--claude" || relative == "--claude-child" {
+        if !cfg!(debug_assertions) || env::var("VITE_UULI_DESKTOP_DEV").as_deref() != Ok("daily") {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if !root.file_name().is_some_and(|name| {
+            name.to_str()
+                .and_then(|name| name.strip_prefix("uuli-ai-"))
+                .is_some_and(|suffix| {
+                    suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
+        }) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        return platform::prepare(&root);
+    }
     let cwd = root.join("project").join(relative);
     let command = args.next().and_then(|s| s.into_string().ok());
     let Some(command) = command else {

@@ -27,6 +27,7 @@ import { defaultProfileDir } from '@uuli/funnel';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { nativeEnvironment } from '../developer-env.ts';
+import { windowsClaude } from './claude-windows.ts';
 import { linuxClaude } from './claude-linux.ts';
 import { accountDesktop } from '../homes.ts';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
@@ -748,6 +749,11 @@ function runProcess(
     let args = run.args;
     let executable = guestClaude ?? file;
     let prefix: string[] = [];
+    const windows =
+      run.prewarm && process.platform === 'win32' && guestClaude && verifyClaude
+        ? windowsClaude(guestClaude, run.cwd, env)
+        : undefined;
+    if (windows) ({ file, prefix } = windows);
     if (run.prewarm && process.platform === 'linux') {
       if (!guestClaude || !verifyClaude) throw Error('Unverified Claude executable.');
       ({ file, prefix } = linuxClaude(guestClaude, run.cwd, env));
@@ -855,7 +861,8 @@ function runProcess(
       }
     }
     function spawnCli(command: string[]) {
-      if (run.prewarm && process.platform === 'win32') throw Error('Only prepare the Windows SDK.');
+      if (run.prewarm && process.platform === 'win32' && !windows?.current())
+        throw Error('No verified Windows startup.');
       if (guestClaude && !run.prewarm) {
         const current = findTool('claude', (env.PATH ?? '').split(delimiter));
         if (!current || current.args.length || realpathSync(current.file) !== guestClaude)
@@ -885,7 +892,7 @@ function runProcess(
       void runDriver(
         run,
         run.driver,
-        { env, executable, verifyClaude },
+        { env, executable, verifyClaude, windowsLoginCurrent: windows?.current },
         (extra) => spawnCli(extra ?? args) as ReturnType<DriverHost['start']>
       ).then(resolve, reject);
       return;
@@ -970,7 +977,7 @@ function runProcess(
 async function runDriver(
   run: CliRun,
   driver: ChatDriver,
-  options: Pick<DriverHost, 'env' | 'executable' | 'verifyClaude'>,
+  options: Pick<DriverHost, 'env' | 'executable' | 'verifyClaude' | 'windowsLoginCurrent'>,
   launch: DriverHost['start']
 ): Promise<CliOut> {
   const lifetime = new AbortController();
@@ -1029,7 +1036,8 @@ async function runDriver(
       (await Promise.race([
         driver({
           ...options,
-          prepareClaudeAccountOnly: run.prewarm && process.platform === 'win32',
+          prepareClaudeAccountOnly:
+            run.prewarm && process.platform === 'win32' && !options.windowsLoginCurrent,
           checkCodexSignIn: run.cli === 'codex' && process.platform === 'linux',
           start,
           emit,

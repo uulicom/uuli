@@ -1,5 +1,6 @@
 # apps/desktop
 
+- `src-tauri/src/claude_windows.rs` isolates Claude startup in Windows Daily Dev. Temporary read access is limited to the pinned login and executable for one AppContainer. Keep project commands offline.
 - `src-tauri/src/project_box.rs` handles the private `--uuli-project-box` launch before starting a UI. Windows uses a unique AppContainer with no network capabilities and a kill-on-close job. Linux requires Landlock ABI 6 and seccomp. Both receive disposable files and clean environment variables from Core. Fail closed on missing isolation. Never retry via an unrestricted shell.
 
 - `scripts/dev-all/CLAUDE.md`. How to update and verify Daily Dev across Mac and the Parallels guests.
