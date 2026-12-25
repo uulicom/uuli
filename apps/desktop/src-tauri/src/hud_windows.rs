@@ -1,0 +1,261 @@
+//! Windows HUD. Passive shows and resizes leave the foreground window alone.
+//! Only an explicit request to type in the HUD enables activation.
+
+use crate::overlay::win32::{Editor, Foreground, PasteResult};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::WebviewWindow;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongW, IsWindowVisible, SetForegroundWindow, SetWindowLongW,
+    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
+};
+
+fn visibility(hwnd: HWND, visible: bool) -> Result<(), ()> {
+    let flags = SWP_NOMOVE
+        | SWP_NOSIZE
+        | SWP_NOACTIVATE
+        | SWP_FRAMECHANGED
+        | if visible {
+            SWP_SHOWWINDOW
+        } else {
+            SWP_HIDEWINDOW
+        };
+    // SAFETY: the caller supplies the HUD's HWND. No pointer arguments.
+    (unsafe { SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) } != 0)
+        .then_some(())
+        .ok_or(())
+}
+
+fn activation(hwnd: HWND, enabled: bool) -> Result<(), ()> {
+    // SAFETY: operate only on the extended style of our HUD, preserving all other bits.
+    unsafe {
+        let old = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next = if enabled {
+            old & !WS_EX_NOACTIVATE
+        } else {
+            old | WS_EX_NOACTIVATE
+        };
+        if old != next {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+        }
+        (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 == next)
+            .then_some(())
+            .ok_or(())
+    }
+}
+
+pub(crate) fn show(window: &WebviewWindow) -> Result<(), ()> {
+    let hwnd = window.hwnd().map_err(|_| ())?.0;
+    activation(hwnd, false)?;
+    visibility(hwnd, true)
+}
+
+pub(crate) fn hide(window: &WebviewWindow) -> Result<(), ()> {
+    let hwnd = window.hwnd().map_err(|_| ())?.0;
+    visibility(hwnd, false)
+}
+
+pub(crate) fn focus(window: &WebviewWindow, enabled: bool) -> Result<(), ()> {
+    let hwnd = window.hwnd().map_err(|_| ())?.0;
+    activation(hwnd, enabled)?;
+    // SAFETY: these calls accept the HUD's HWND and never target another app.
+    unsafe {
+        if enabled {
+            if IsWindowVisible(hwnd) == 0 || SetForegroundWindow(hwnd) == 0 {
+                activation(hwnd, false)?;
+                return Err(());
+            }
+        } else if GetForegroundWindow() == hwnd && IsWindowVisible(hwnd) != 0 {
+            // Let Windows choose the previous window. Never reactivate an old target.
+            visibility(hwnd, false)?;
+            visibility(hwnd, true)?;
+        }
+    }
+    Ok(())
+}
+
+const MAX_AGE: Duration = Duration::from_secs(10 * 60);
+
+struct Ticket {
+    id: u32,
+    start: Instant,
+    editor: Option<Result<Editor, PasteResult>>,
+    claimed: bool,
+}
+
+impl Ticket {
+    fn valid(&self, id: u32) -> bool {
+        self.id == id && self.start.elapsed() < MAX_AGE
+    }
+
+    fn claim(&mut self, id: u32) -> Result<Editor, PasteResult> {
+        if self.claimed || !self.valid(id) {
+            return Err(PasteResult::NoApp);
+        }
+        self.claimed = true;
+        self.editor.take().unwrap_or(Err(PasteResult::NoApp))
+    }
+}
+
+static ACTIVE: Mutex<Option<Ticket>> = Mutex::new(None);
+
+/// Run only on a native Dictation start. Never accept handles from the page.
+pub(crate) fn begin_dictation(id: u32) {
+    let start = Instant::now();
+    let foreground = Foreground::current();
+    let Ok(mut ticket) = ACTIVE.lock() else {
+        return;
+    };
+    *ticket = Some(Ticket {
+        id,
+        start,
+        editor: None,
+        claimed: false,
+    });
+    drop(ticket);
+    // UI Automation may wait on the other app. Do not delay microphone startup.
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = foreground
+            .ok_or(PasteResult::NoApp)
+            .and_then(Foreground::editor);
+        if let Ok(mut active) = ACTIVE.lock() {
+            if let Some(ticket) = active
+                .as_mut()
+                .filter(|t| !t.claimed && t.valid(id) && t.start == start)
+            {
+                ticket.editor = Some(target);
+            }
+        }
+    });
+}
+
+pub(crate) fn cancel_dictation(id: u32) {
+    if let Ok(mut active) = ACTIVE.lock() {
+        if active.as_ref().is_some_and(|t| t.id == id) {
+            *active = None;
+        }
+    }
+}
+
+fn deliver(id: u32, text: &str) -> PasteResult {
+    let (start, editor) = {
+        let Ok(mut active) = ACTIVE.lock() else {
+            return PasteResult::Failed;
+        };
+        let Some(ticket) = active.as_mut() else {
+            return PasteResult::NoApp;
+        };
+        (ticket.start, ticket.claim(id))
+    };
+    let editor = match editor {
+        Ok(editor) => editor,
+        Err(why) => return why,
+    };
+    if text.len() > 128 * 1024 || text.trim().is_empty() || text.contains('\0') {
+        return PasteResult::Failed;
+    }
+    editor.dictate(text, || {
+        ACTIVE.lock().is_ok_and(|active| {
+            active
+                .as_ref()
+                .is_some_and(|t| t.start == start && t.valid(id))
+        })
+    })
+}
+
+pub(crate) async fn paste_dictation(id: u32, text: String) -> &'static str {
+    tauri::async_runtime::spawn_blocking(move || deliver(id, &text))
+        .await
+        .map_or("failed", |result| result.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passive_popup_preserves_focus_and_existing_styles() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+
+        let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+        // SAFETY: a one-pixel test window outside the desktop, with no menu, parent or data.
+        // Only this test thread owns the window. It never requests activation.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                -32000,
+                -32000,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            activation(hwnd, false).unwrap();
+            visibility(hwnd, true).unwrap();
+            let styles = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            assert_ne!(styles & WS_EX_NOACTIVATE, 0);
+            assert_ne!(styles & WS_EX_TOOLWINDOW, 0);
+            assert_ne!(GetForegroundWindow(), hwnd);
+            visibility(hwnd, false).unwrap();
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            activation(hwnd, true).unwrap();
+            assert_eq!(
+                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE,
+                0
+            );
+            DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn only_the_matching_recording_can_claim_a_target_once() {
+        let mut ticket = Ticket {
+            id: 7,
+            start: Instant::now(),
+            claimed: false,
+            editor: Some(Err(PasteResult::Terminal)),
+        };
+        assert_eq!(ticket.claim(6), Err(PasteResult::NoApp));
+        assert_eq!(ticket.claim(7), Err(PasteResult::Terminal));
+        assert_eq!(ticket.claim(7), Err(PasteResult::NoApp));
+    }
+
+    #[test]
+    fn a_late_editor_reply_cannot_rearm_a_missed_paste() {
+        let mut ticket = Ticket {
+            id: 3,
+            start: Instant::now(),
+            editor: None,
+            claimed: false,
+        };
+        assert_eq!(ticket.claim(3), Err(PasteResult::NoApp));
+        ticket.editor = Some(Err(PasteResult::Denied));
+        assert_eq!(ticket.claim(3), Err(PasteResult::NoApp));
+    }
+
+    #[test]
+    fn stale_or_cancelled_requests_cannot_paste() {
+        let mut ticket = Ticket {
+            id: 8,
+            start: Instant::now() - MAX_AGE,
+            claimed: false,
+            editor: Some(Err(PasteResult::Denied)),
+        };
+        assert_eq!(ticket.claim(8), Err(PasteResult::NoApp));
+        *ACTIVE.lock().unwrap() = Some(ticket);
+        cancel_dictation(7);
+        assert!(ACTIVE.lock().unwrap().is_some());
+        cancel_dictation(8);
+        assert_eq!(deliver(8, "Example"), PasteResult::NoApp);
+    }
+}

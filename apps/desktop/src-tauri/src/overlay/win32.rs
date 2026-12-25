@@ -67,7 +67,7 @@ pub enum PasteResult {
 }
 
 impl PasteResult {
-    fn as_str(&self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &'static str {
         match self {
             PasteResult::Pasted => "pasted",
             PasteResult::NoApp => "no-app",
@@ -371,6 +371,114 @@ fn paste(text: &str) -> PasteResult {
     }
 }
 
+/// Only handles are recorded on the physical shortcut edge. UI Automation
+/// runs off the event thread and does not read the contents of the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Foreground {
+    window: usize,
+    pid: u32,
+    focus: usize,
+}
+
+impl Foreground {
+    pub(crate) fn current() -> Option<Self> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE, GUI_POPUPMENUMODE,
+            GUI_SYSTEMMENUMODE,
+        };
+        let mut gui = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: thread 0 requests the foreground thread. The buffer is sized above.
+        if unsafe { GetGUIThreadInfo(0, &mut gui) } == 0
+            || gui.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) != 0
+            || gui.hwndFocus.is_null()
+            || gui.hwndActive.is_null()
+            // SAFETY: no preconditions. During activation the calls can disagree.
+            || unsafe { GetForegroundWindow() } != gui.hwndActive
+        {
+            return None;
+        }
+        let pid = process_of(gui.hwndActive);
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        Some(Self {
+            window: gui.hwndActive as usize,
+            pid,
+            focus: gui.hwndFocus as usize,
+        })
+    }
+
+    pub(crate) fn editor(self) -> Result<Editor, PasteResult> {
+        if Self::current() != Some(self) {
+            return Err(PasteResult::NoApp);
+        }
+        if elevated(self.pid) != Some(false) {
+            return Err(PasteResult::Denied);
+        }
+        let class = class_of(self.window as HWND);
+        if class.is_empty() {
+            return Err(PasteResult::NotATextBox);
+        }
+        let (control, runtime_id) =
+            uia::focused_editor(self.pid, self.window).ok_or(PasteResult::NotATextBox)?;
+        may_press_keys_in(&class, Some(&control))?;
+        if Self::current() != Some(self) {
+            return Err(PasteResult::NoApp);
+        }
+        Ok(Editor {
+            foreground: self,
+            runtime_id,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Editor {
+    foreground: Foreground,
+    runtime_id: Vec<i32>,
+}
+
+impl Editor {
+    /// Dictation never restores or raises a target. If the user has changed
+    /// fields, leave the transcript in the HUD for manual copying.
+    pub(crate) fn dictate(&self, text: &str, current: impl Fn() -> bool) -> PasteResult {
+        let Ok(_one) = PASTING.try_lock() else {
+            return PasteResult::Failed;
+        };
+        if !current() || !keys_released() || self.foreground.editor().as_ref() != Ok(self) {
+            return PasteResult::NoApp;
+        }
+        let since = clipboard::sequence();
+        let Some(saved) = Snapshot::take() else {
+            return PasteResult::ClipboardKept;
+        };
+        if !current() || Foreground::current() != Some(self.foreground) {
+            return PasteResult::NoApp;
+        }
+        let Some(ours) = saved.put_dictation(&crlf(text), since) else {
+            return PasteResult::ClipboardKept;
+        };
+        let pressed = self.foreground.editor().as_ref() == Ok(self)
+            && current()
+            && modifiers_up()
+            && clipboard::sequence() == ours
+            && Foreground::current() == Some(self.foreground)
+            && press(VK_V);
+        if pressed {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        saved.restore_unless_changed(ours);
+        if pressed {
+            PasteResult::Pasted
+        } else {
+            PasteResult::Failed
+        }
+    }
+}
+
 /// Brings `window` to the front, restoring it first when minimised, and waits up to a second for
 /// Windows to make it the foreground window.
 fn bring_forward(window: HWND) -> bool {
@@ -441,12 +549,14 @@ fn press(key: VIRTUAL_KEY) -> bool {
 
 /// Waits up to a second for the person to let go of Shift, Ctrl, Alt and the Windows keys.
 fn keys_released() -> bool {
-    wait_for(Duration::from_secs(1), || {
-        [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-            .iter()
-            // SAFETY: no preconditions; the high bit is set while the key is down.
-            .all(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } >= 0)
-    })
+    wait_for(Duration::from_secs(1), modifiers_up)
+}
+
+fn modifiers_up() -> bool {
+    [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        // SAFETY: no preconditions; the high bit is set while the key is down.
+        .all(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } >= 0)
 }
 
 /// Checks `done` every 10 ms until it holds or `limit` passes.
@@ -547,6 +657,34 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictation_must_match_the_control_not_just_the_app_window() {
+        let frame = Foreground {
+            window: 4,
+            pid: 42,
+            focus: 5,
+        };
+        let editor = Editor {
+            foreground: frame,
+            runtime_id: vec![1, 2],
+        };
+        assert_ne!(
+            editor,
+            Editor {
+                foreground: frame,
+                runtime_id: vec![1, 3]
+            }
+        );
+        assert_ne!(
+            editor,
+            Editor {
+                foreground: Foreground { focus: 6, ..frame },
+                runtime_id: vec![1, 2]
+            }
+        );
+        assert_eq!(editor.dictate("Example", || false), PasteResult::NoApp);
+    }
 
     #[test]
     fn the_context_names_the_program_and_keeps_the_title_whole() {
@@ -918,6 +1056,11 @@ mod live {
         assert_eq!(focus.selection.as_deref(), Some("world"));
         assert_eq!(focus.field.as_deref(), Some("hello world"));
 
+        let foreground = Foreground::current().expect("the WPF box");
+        assert_eq!(foreground.window, target as usize);
+        let editor = foreground.editor().expect("the focused text box");
+        assert_eq!(foreground.editor(), Ok(editor));
+
         // Capture through Ctrl+C, and the clipboard put back.
         assert_eq!(copy_selection(target).as_deref(), Some("world"));
         assert_eq!(clipboard::text().as_deref(), Some(sentinel));
@@ -959,6 +1102,19 @@ mod live {
             after.field.as_deref().map(lf).as_deref(),
             Some("hello Hi Sam\nsecond line")
         );
+        assert_eq!(clipboard::text().as_deref(), Some(sentinel));
+
+        let editor = foreground.editor().expect("the original text box");
+        assert_eq!(
+            editor.dictate(" from a voice test", || true),
+            PasteResult::Pasted
+        );
+        let after = uia::focused(pid, target as usize, 64, 128).expect("focus");
+        assert!(after
+            .field
+            .as_deref()
+            .unwrap()
+            .ends_with(" from a voice test"));
         assert_eq!(clipboard::text().as_deref(), Some(sentinel));
     }
 }
