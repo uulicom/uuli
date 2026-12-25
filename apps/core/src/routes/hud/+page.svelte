@@ -2,14 +2,47 @@
   import { onMount, tick } from 'svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { HUD_CHANNEL, type HudChat } from '#lib/chats/hud.ts';
+  import Notifications from '../pill/Notifications.svelte';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
+  import { followPermits, permits } from '#lib/permits/permits.svelte.ts';
+  import { hudCounts, HUD_CHANNEL, type HudChat } from '#lib/chats/hud.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { Listener, SpeechModelError } from '#lib/voice/listen.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   type Mode = 'ask' | 'dictate' | 'activity';
   let mode = $state<Mode | null>(null);
   let rows = $state<HudChat[]>([]);
-  let pending = $derived(rows.filter((r) => r.status === 'waiting').length);
+  const counts = $derived(hudCounts(rows, permits.asks));
+  const pending = $derived(counts.decisions);
+  const border =
+    import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV
+      ? 'border-dev-profile'
+      : 'border-accent';
+  onMount(followPermits);
+  let hover = $state(false);
+  let delay: ReturnType<typeof setTimeout>;
+  function enter() {
+    clearTimeout(delay);
+    if (!mode) hover = true;
+  }
+  function leave() {
+    clearTimeout(delay);
+    delay = setTimeout(() => (hover = false), 240);
+  }
+  let press: { x: number; y: number } | undefined;
+  let dragged = false;
+  function move(e: PointerEvent) {
+    if (!press || !e.buttons || Math.hypot(e.screenX - press.x, e.screenY - press.y) < 5) return;
+    press = undefined;
+    dragged = true;
+    void call('drag');
+  }
+  const shape = $derived(mode ? null : hover ? 'hover' : pending ? 'notify' : 'collapse');
+  let ready = $state(false);
+  $effect(() => {
+    if (ready && shape) void call(shape);
+  });
+
   let phase = $state<'idle' | 'opening' | 'listening' | 'transcribing' | 'asking'>('idle');
   let text = $state('');
   let answer = $state('');
@@ -26,10 +59,10 @@
       };
     }
   ).__TAURI_INTERNALS__;
-  async function call(action: string, id?: number, text?: string) {
+  async function call(action: string, id?: number, text?: string, target?: string) {
     if (!bridge) return false;
     try {
-      await bridge.invoke('hud_action', { action, id, text });
+      await bridge.invoke('hud_action', { action, id, text, target });
       return true;
     } catch {
       return false;
@@ -54,8 +87,8 @@
   }
   function close() {
     reset();
+    hover = false;
     mode = null;
-    void call('collapse');
   }
   async function open(next: Mode) {
     if (phase !== 'idle') return;
@@ -206,10 +239,13 @@
         void voice('dictate', true);
       if (action === 'ask' && mode === null) void open('ask');
     }
-    void call('ready');
+    void call('ready').then(() => {
+      ready = true;
+    });
     window.addEventListener('hud-key', key);
     return () => {
       reset();
+      clearTimeout(delay);
       channel.close();
       window.removeEventListener('hud-key', key);
     };
@@ -222,33 +258,76 @@
   }}
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
-<main class:expanded={!!mode}>
+<main
+  class:expanded={!!mode}
+  class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
+  class:rest={!mode && !hover}
+  class:notify={!mode && !hover && pending > 0}
+  onpointerenter={enter}
+  onpointerleave={leave}
+>
   {#if !mode}
+    {#if hover}
+      <button
+        title="Dictate"
+        aria-label="Dictate"
+        class="bg-surface-inset"
+        onclick={() => voice('dictate')}
+      >
+        <Icon name="mic" size={16} />
+      </button>
+      <button
+        title="Ask Uuli"
+        class="text-caption font-semibold text-content-muted"
+        onclick={() => open('ask')}
+      >
+        Ask Uuli
+      </button>
+    {/if}
     <button
-      title="Move HUD"
-      aria-label="Move HUD"
-      class="cursor-grab"
-      onpointerdown={() => void call('drag')}
+      class="mark cursor-grab"
+      title="Point here to ask Uuli. Drag to move."
+      aria-label={pending ? pending + ' decisions waiting' : 'Uuli'}
+      onpointerdown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragged = false;
+        press = { x: e.screenX, y: e.screenY };
+      }}
+      onpointermove={move}
+      onpointerup={() => (press = undefined)}
+      onpointercancel={() => (press = undefined)}
+      onclick={() => {
+        if (dragged) return;
+        if (pending) void open('activity');
+        else void voice('ask');
+      }}
     >
-      <Icon name="grip" size={15} />
+      {#if pending && !hover}<UuliDraw loop width={48} /><small role="status">
+          {pending > 99 ? '99+' : pending}
+        </small>
+      {:else}<MarkCircle size={hover ? 26 : 32} label="Uuli" />{/if}
     </button>
-    <button title="Open Uuli" onclick={() => void call('main')}><MarkCircle size={30} /></button>
-    <button title="Ask Uuli" aria-label="Ask Uuli" onclick={() => open('ask')}>
-      <Icon name="chat" size={18} />
-    </button>
-    <button title="Dictate" aria-label="Dictate" onclick={() => voice('dictate')}>
-      <Icon name="mic" size={18} />
-    </button>
-    <button
-      class="relative"
-      title="Chat activity"
-      aria-label={'Chat activity, ' + pending + ' waiting'}
-      onclick={() => open('activity')}
-    >
-      <Icon name="activity" size={18} />{#if rows.length}<small>
-          {pending || rows.length}
-        </small>{/if}
-    </button>
+    {#if hover}
+      <button
+        title="Open Uuli"
+        class="text-caption text-accent-label font-semibold gap-1"
+        onclick={() => call('main')}
+      >
+        Open Uuli <Icon name="external" size={13} />
+      </button>
+      <button
+        title="Chat activity"
+        aria-label={'Notifications, ' + pending + ' waiting'}
+        class="text-accent-label gap-1"
+        onclick={() => open('activity')}
+      >
+        <Icon
+          name="bell"
+          size={17}
+        />{#if pending}{pending}{:else if counts.running}{counts.running}{/if}
+      </button>
+    {/if}
   {:else}
     <header class="flex items-center gap-2">
       <MarkCircle size={26} /><strong class="flex-1">
@@ -259,6 +338,11 @@
     </header>
     {#if mode === 'activity'}
       <div class="min-h-0 flex-1 overflow-auto">
+        <Notifications
+          {rows}
+          {close}
+          openTarget={(chat, target) => call('chat', undefined, chat, target)}
+        />
         {#each rows as row (row.id)}
           <button
             class="w-full gap-2 py-2 text-start"
@@ -271,7 +355,7 @@
               {row.status === 'waiting' ? 'Review' : row.status}
             </span>
           </button>
-        {:else}<p class="text-content-secondary mt-5 text-center">You’re all caught up.</p>{/each}
+        {/each}
       </div>
     {:else}
       {#if phase !== 'idle'}
@@ -345,10 +429,41 @@
     display: flex;
     align-items: center;
     justify-content: space-evenly;
-    block-size: 100%;
     border-radius: 24px;
-    background: var(--color-surface-card);
-    border: 1px solid var(--color-border-control);
+    border-width: 1px;
+    margin: 4px;
+    block-size: calc(100% - 8px);
+  }
+  main:not(.rest):not(.expanded) {
+    display: grid;
+    grid-template-columns: 42px 1fr 36px 1fr 42px;
+    justify-items: center;
+  }
+  main.rest {
+    inline-size: 34px;
+    block-size: 34px;
+    margin: 3px;
+    border-radius: 50%;
+  }
+  main.notify {
+    inline-size: 68px;
+    block-size: 68px;
+    margin: 6px;
+    border-width: 2px;
+  }
+  .mark {
+    position: relative;
+    border-radius: 50%;
+    touch-action: none;
+  }
+  .rest .mark {
+    inline-size: 100%;
+    block-size: 100%;
+  }
+  .mark:hover {
+    background: transparent;
+  }
+  main:not(.rest) {
     font-size: 14px;
   }
   main.expanded {

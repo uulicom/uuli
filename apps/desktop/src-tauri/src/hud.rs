@@ -216,6 +216,7 @@ pub async fn hud_action(
     action: String,
     id: Option<u32>,
     text: Option<String>,
+    target: Option<String>,
 ) -> Result<(), ()> {
     if !trusted(&window, HUD) {
         return Err(());
@@ -248,9 +249,17 @@ pub async fn hud_action(
                         s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
                     })
                     .ok_or(())?;
+                let target = target.as_deref().unwrap_or("review");
+                if target.len() > 160
+                    || !target
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+                {
+                    return Err(());
+                }
                 main.eval(format!(
                     "window.dispatchEvent(new CustomEvent('uuli-open-chat',{{detail:{}}}))",
-                    json!({"id":chat,"target":"review"})
+                    json!({"id":chat,"target":target})
                 ))
                 .map_err(|_| ())?;
             }
