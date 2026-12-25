@@ -1,4 +1,4 @@
-//! A Linux chat uses the system input. The first press asks for this
+//! Linux chat and Settings share the input gate. The first press asks for this
 //! session only. A fresh press after the dialog arms one WebKit request.
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -50,7 +50,11 @@ impl Gate {
             && page.scheme() == "http"
             && page.host_str() == Some("127.0.0.1")
             && page.origin() == self.core.origin()
-            && (page.path().starts_with("/chats/") || matches!(page.path(), "/agents" | "/agents/"))
+            && (page.path().starts_with("/chats/")
+                || matches!(
+                    page.path(),
+                    "/agents" | "/agents/" | "/settings" | "/settings/"
+                ))
     }
 
     fn press(&self, window: &WebviewWindow) -> &'static str {
@@ -127,16 +131,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_core_chat_or_agent_composer_in_main() {
+    fn only_the_current_core_composers_and_settings_in_main() {
         let home = Url::parse("http://127.0.0.1:4681").unwrap();
         let gate = Gate::new(&home);
         let chat = home.join("/chats/one?new").unwrap();
         assert!(gate.chat(MAIN, &chat));
         assert!(gate.chat(MAIN, &home.join("/agents").unwrap()));
+        assert!(gate.chat(MAIN, &home.join("/settings#microphone").unwrap()));
         assert!(!gate.chat("loading", &chat));
         for url in [
             "/",
             "/agents-extra",
+            "/settings-extra",
             "/api/chats/one",
             "http://127.0.0.1:4682/chats/one",
             "https://example.org/chats/one",
