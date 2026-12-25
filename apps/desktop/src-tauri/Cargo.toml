@@ -17,7 +17,6 @@ tauri-build = { version = "=2.7.4", features = [] }
 # this feature and `macOSPrivateApi` in tauri.conf.json. It does nothing off the Mac.
 tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "macos-private-api"] }
 # Authenticate the release, version and installer name with the same parser as Tauri.
-tauri-plugin-updater = "=2.14.1"
 base64 = "=0.23.1"
 minisign-verify = "=0.3.0"
 tempfile = "=3.27.0"
@@ -39,10 +38,13 @@ getrandom = "=0.3.4"
 sha2 = "=0.10.9"
 
 [target.'cfg(unix)'.dependencies]
+tauri-plugin-updater = "=2.14.1"
 # Signals to and from Node (src/server.rs).
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
+# Use Windows certificate trust without requiring clang to build ring on ARM64.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 # The same WebView2 bindings Tauri uses. Isolated interactive HTML previews only.
 webview2-com = "=0.39.1"
 
