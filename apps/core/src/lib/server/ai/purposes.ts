@@ -32,6 +32,11 @@ export const AI_PURPOSES = {
   'voice-list': { label: 'Listing your ElevenLabs voices', tools: false },
   // Not calls to an AI: a package's name to its registry, on the user's yes
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  'remote-account': { label: 'Managing your Uuli account and devices', tools: false },
+  'remote-session': { label: 'Opening a phone connection', tools: false },
+  'remote-frame': { label: 'Sending an encrypted phone update', tools: false },
+  'remote-blob': { label: 'Transferring an encrypted attachment', tools: false },
+  'remote-push': { label: 'Waking a paired phone', tools: false },
   telemetry: { label: 'Sharing optional diagnostics', tools: false },
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
@@ -62,6 +67,7 @@ export type AiPurpose = Exclude<
   | 'speech'
   | 'voice-list'
   | 'send'
+  | `remote-${string}`
   | 'telemetry'
   | 'provider-login'
   | 'install'
@@ -146,6 +152,9 @@ export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
   if (to === 'mcp') return profile ? 'To ' + profile : 'To an AI you connected';
+  if (to === 'phone-direct') return 'Directly to your phone';
+  if (to === 'relay.uuli.com') return 'Through Uuli Relay';
+  if (to === 'auth.uuli.com') return 'To Uuli accounts';
   if (to === 'Linear') return 'To Linear';
   if (to === 'open-brain') return 'To Supabase for Open Brain';
   if (to === 'elevenlabs') return 'To ElevenLabs';

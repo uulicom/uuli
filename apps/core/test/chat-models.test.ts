@@ -751,3 +751,176 @@ test('Grok shows the default model and ordered reasoning levels without a config
   assert.equal(providers.grok.contextWindow(inherited.model), 256000);
   assert.equal(providers.grok.contextWindow('unknown'), 128000);
 });
+
+test('a paired phone opens folder and loose chats, chooses a named agent and changes only that chat’s model', async (t) => {
+  const { desktopBridge } = await import('#lib/server/remote/bridge.ts');
+  const { startPhoneChat } = await import('#lib/server/remote/companion.ts');
+  const { getChat } = await import('#lib/server/chats.ts');
+  const { createFolder } = await import('#lib/server/chat-folders.ts');
+  const { markPrivate } = await import('#lib/server/chat-privacy.ts');
+  const bridge = desktopBridge(
+    () => true,
+    async () => {}
+  );
+  t.after(() => bridge.close());
+  const peer = {
+    deviceId: crypto.randomUUID(),
+    label: 'Phone',
+    identityPubKey: 'test',
+    dhPubKey: 'test'
+  };
+  const send = (a: import('@uuli/remote-protocol').Action) => bridge.action(a, [], () => {}, peer);
+  await mem.setSetting('access', access);
+  const folder = (await createFolder('Mobile artwork'))!;
+  const { options } = await send({ type: 'options.read' });
+  assert.ok(options);
+  assert.ok(options.folders.some((f) => f.id === folder.id));
+  assert.ok(!JSON.stringify(options).includes(home));
+  assert.ok(!JSON.stringify(options).includes('fixture'));
+  const agent = options.agents.find((a) => a.id === 'builtin-pm')!;
+  assert.ok(agent);
+  const id = await startPhoneChat({ agent: agent.id, folder: folder.id }, () => true);
+  const opened = await getChat(id);
+  assert.equal(opened?.chat.context, 'agent:' + agent.id);
+  assert.equal(agent.icon, 'portrait:pm');
+  assert.equal(
+    (await send({ type: 'chats.list' })).chats?.find((c) => c.chatId === id)?.agent,
+    agent.id
+  );
+  assert.equal((await send({ type: 'chats.read', chatId: id })).agent, agent.id);
+  assert.equal(opened?.chat.folder_id, folder.id);
+  const loose = await startPhoneChat({}, () => true);
+  assert.equal((await getChat(loose))!.chat.folder_id, null);
+  const codex = options.profiles.find((p) => p.provider === 'Codex')!;
+  const choice = { profile: codex.id, model: 'example', effort: 'medium' };
+  await send({ type: 'models.set', chatId: id, choice });
+  assert.deepEqual((await send({ type: 'options.read', chatId: id })).options?.choice, choice);
+  assert.equal(await mem.getSetting(chatChoiceKey(loose)), null);
+  await assert.rejects(
+    send({ type: 'models.set', chatId: id, choice: { ...choice, model: 'unknown' } })
+  );
+  await assert.rejects(
+    send({ type: 'models.set', chatId: id, choice: { ...choice, mode: 'auto' } as typeof choice })
+  );
+  await assert.rejects(startPhoneChat({ agent: 'not-available' }, () => true));
+  await assert.rejects(startPhoneChat({ folder: crypto.randomUUID() }, () => true));
+  await markPrivate(id, true);
+  await assert.rejects(send({ type: 'models.set', chatId: id, choice: null }));
+  await assert.rejects(send({ type: 'options.read', chatId: id }));
+  const { PNG } = await import('pngjs');
+  const { normalizeAvatar } = await import('#lib/server/workflows/identity.ts');
+  const png = new PNG({ width: 256, height: 256 });
+  png.data.fill(200);
+  const avatar = normalizeAvatar(PNG.sync.write(png).toString('base64'))!;
+  await mem.db.query(
+    "insert into agents(id,name,slug,role,scope,icon,summary,instructions,target) values('mobile-fern','Fern','mobile-fern','custom','global',$1,'Researcher','Read the notes',$2)",
+    [avatar.icon, JSON.stringify({ profileId: codex.id, cli: 'codex', mode: 'plan' })]
+  );
+  await mem.setSetting('agent-' + avatar.icon, avatar.png);
+  const request = { type: 'agents.portrait' as const, id: 'mobile-fern', icon: avatar.icon };
+  const image = (await send(request)).portrait!;
+  assert.equal(PNG.sync.read(Buffer.from(image, 'base64')).width, 128);
+  await assert.rejects(send({ ...request, id: agent.id }));
+  await assert.rejects(send({ ...request, icon: 'avatar:' + 'a'.repeat(64) }));
+  await mem.db.query("update agents set deleted_at=now() where id='mobile-fern'");
+  await assert.rejects(send(request));
+});
+
+test('phone mode reviews follow the active provider and project and never carry faster modes into a new project', async (t) => {
+  const { desktopBridge } = await import('#lib/server/remote/bridge.ts');
+  const { projectKey, treeKey } = await import('#lib/server/folder-defaults.ts');
+  const { markPrivate } = await import('#lib/server/chat-privacy.ts');
+  const { available } = await import('@uuli/platform');
+  const { existsSync } = await import('node:fs');
+  await mem.setSetting('access', access);
+  const bridge = desktopBridge(
+    () => true,
+    async () => {}
+  );
+  t.after(() => bridge.close());
+  const peer = {
+    deviceId: crypto.randomUUID(),
+    label: 'Phone',
+    identityPubKey: 'test',
+    dhPubKey: 'test'
+  };
+  const send = (a: import('@uuli/remote-protocol').Action) => bridge.action(a, [], () => {}, peer);
+  const options = (await send({ type: 'options.read' })).options!;
+  const choice = {
+    profile: options.profiles.find((p) => p.provider === 'Codex')!.id,
+    model: 'example',
+    effort: 'medium'
+  };
+  const chatId = (await send({ type: 'chats.create', setup: { agent: 'builtin-pm', choice } }))
+    .chatId!;
+  const get = async () => (await send({ type: 'workspace.read', chatId })).workspace!;
+  const change = (revision: string, change: import('@uuli/remote-protocol').WorkspaceChange) =>
+    send({ type: 'workspace.change', chatId, revision, change });
+  let view = await get();
+  assert.deepEqual(
+    view.modes,
+    available('live-commands') ? ['plan', 'ask', 'edits', 'approve', 'auto'] : ['plan', 'ask']
+  );
+  for (const mode of view.modes) {
+    view = (await change(view.revision, { action: 'mode', mode })).workspace!;
+    assert.equal(view.mode, mode);
+    assert.deepEqual((await send({ type: 'options.read', chatId })).options?.choice, choice);
+    assert.equal((await mem.getSetting<{ mode: string }>(chatChoiceKey(chatId)))?.mode, mode);
+  }
+  const create = { action: 'create' as const, name: 'Stage notes' };
+  if (available('live-commands')) {
+    assert.match((await change(view.revision, create)).issue!, /Ask me/);
+    assert.ok(!existsSync(join(home, 'Uuli', 'Projects', 'stage-notes')));
+  } else assert.ok((await change(view.revision, { action: 'mode', mode: 'auto' })).issue);
+  const previous = view.revision;
+  view = (await change(view.revision, { action: 'mode', mode: 'plan' })).workspace!;
+  assert.ok((await change(previous, create)).issue);
+  await mem.setSetting(treeKey(chatId), { path: 'tree' });
+  assert.match((await change(view.revision, create)).issue!, /worktree/);
+  assert.ok(!existsSync(join(home, 'Uuli', 'Projects', 'stage-notes')));
+  await mem.setSetting(treeKey(chatId), null);
+  view = (await change((await get()).revision, { action: 'mode', mode: 'ask' })).workspace!;
+  const before = view.revision;
+  view = (await change(before, create)).workspace!;
+  assert.equal(view.project?.name, create.name);
+  assert.equal(await mem.getSetting(projectKey(chatId)), '~/Uuli/Projects/stage-notes');
+  assert.equal(
+    (await send({ type: 'options.read', chatId })).options?.settings?.project?.id,
+    view.project?.id
+  );
+  assert.ok(!JSON.stringify(view).includes('~/Uuli'));
+  assert.ok(!JSON.stringify(view).includes(home));
+  assert.ok((await change(before, { action: 'mode', mode: 'auto' })).issue);
+  assert.match((await change(view.revision, create)).issue!, /exists/);
+  const id = view.project!.id;
+  const second = (await send({ type: 'chats.create', setup: {} })).chatId!;
+  const list = (await send({ type: 'workspace.read', chatId: second, search: 'STAGE' })).workspace!;
+  assert.ok(list.projects.some((p) => p.id === id));
+  const link = { action: 'link' as const, id };
+  assert.ok(
+    (
+      await send({
+        type: 'workspace.change',
+        chatId: second,
+        revision: view.revision,
+        change: link
+      })
+    ).issue
+  );
+  assert.equal(
+    (
+      await send({
+        type: 'workspace.change',
+        chatId: second,
+        revision: list.revision,
+        change: link
+      })
+    ).workspace?.project?.id,
+    id
+  );
+  await assert.rejects(change(view.revision, { ...link, id: '/tmp' }));
+  await assert.rejects(change(view.revision, { ...create, path: '/tmp' } as typeof create));
+  await markPrivate(chatId, true);
+  await assert.rejects(get());
+  await assert.rejects(change(view.revision, link));
+});

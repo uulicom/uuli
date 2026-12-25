@@ -2,6 +2,11 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { EXITS } from '../apps/core/src/lib/server/gate/index.ts';
 import { purposeLabel } from '../apps/core/src/lib/server/ai/purposes.ts';
 const destinations = {
+  'remote-session': 'Uuli Relay or your phone directly',
+  'remote-frame': 'Your paired phone',
+  'remote-blob': 'Uuli Relay or your phone directly',
+  'remote-account': 'Uuli accounts',
+  'remote-push': 'Uuli Relay and the phone’s push service',
   telemetry: 'telemetry.uuli.com (optional)',
   speech: 'ElevenLabs',
   'voice-list': 'ElevenLabs',
@@ -16,6 +21,13 @@ const destinations = {
   fetch: 'Package registry, git host, Hugging Face or models.uuli.com',
   page: 'Page host'
 };
+const phoneLimits = {
+  'remote-session': 'Account routing, device identifiers and public keys',
+  'remote-frame': 'Encrypted messages, status and approval cards',
+  'remote-blob': 'Encrypted attachment transfers and deletion requests',
+  'remote-account': 'Sign-in details, device identifiers and public keys',
+  'remote-push': 'A wake signal with the device identifier and alert type'
+};
 const lines = [
   '# Sharing inventory',
   '',
@@ -25,11 +37,12 @@ const lines = [
 for (const [key, p] of Object.entries(EXITS).sort(([a], [b]) => (a < b ? -1 : 1))) {
   const to = destinations[key] ?? (key.startsWith('mcp:') ? 'Connected AI' : 'Selected AI');
   const limits = [
-    key === 'telemetry'
-      ? 'Validated diagnostic events and release details only'
-      : p.carries === 'own'
-        ? 'Request or action only'
-        : 'Context allowed',
+    phoneLimits[key] ??
+      (key === 'telemetry'
+        ? 'Validated diagnostic events and release details only'
+        : p.carries === 'own'
+          ? 'Request or action only'
+          : 'Context allowed'),
     p.carries === 'data' && p.passages !== 'own' ? 'Can include passages by others' : '',
     p.theirs === 'fence' ? 'Marks quoted material' : '',
     p.calendar ? 'Calendar titles with permission' : '',

@@ -6,6 +6,8 @@ The server side: it reads the Mac, keeps memory and sends anything that leaves. 
 
 - `projects.ts` indexes explicit local working paths using chat and folder settings. Linking never grants Developer Mode. `project-discovery.ts` uses permitted AI session metadata. `repo-config.ts` reviews repository commands and files by revision and keeps approved values separate from permissions.
 
+- `remote/CLAUDE.md`. Pairing a phone, keeping device trust and handling its requests.
+
 - `connections/CLAUDE.md`. Account storage, transports and folder access.
 
 - `workflows/CLAUDE.md`. Portable agents, approved handoffs and run history.
@@ -152,7 +154,7 @@ Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
 ## Chat profiles and models
 
-- `chat-models.ts` reads the profile defaults, supported model options and saved choices for `/api/chat-models`. `chat-context.ts` carries one answer's selected login through the gate and its tools. See `docs/decisions/2026-12-17_a-chat-can-choose-its-own-ai.md`.
+- `chat-models.ts` reads the profile defaults, supported model options and saved choices for `/api/chat-models`. `chat-model-change.ts` applies the same scope checks, session presets and approval history to desktop and paired chat mode changes. `chat-context.ts` carries one answer's selected login through the gate and its tools. See `docs/decisions/2026-12-17_a-chat-can-choose-its-own-ai.md`.
 
 ## Your AI's tools (`agent-tools.ts`)
 
@@ -185,5 +187,3 @@ The AI app's own setup (same decision doc): `AccessChoice.agentOwnSetup` (absent
 - **Whose home a copy reads** (`homes.ts`, `docs/decisions/2026-11-19_a-scratch-copy-reads-no-real-home.md`): the app (`UULI_APP=1`) and the owner's dev server read the real home; `UULI_SCAN_HOME` a synthetic one; any copy on its own `UULI_HOME` reads none (Photos, scan, watcher), so scratch copies never show real data. A sandbox reads none, even as the app, unless `UULI_SCAN_HOME` names one. Every reader of the home goes through `readHome`, so `homes.ts` is the server's only call to `homedir()`. `test/sandbox.test.ts`'s readers row checks each. A scratch copy also never sends, pastes or reads the Mac's apps, system or any folder outside its home (`isScratchCopy`, `homeOnly`; `docs/decisions/2026-12-06_a-scratch-copy-never-acts-on-this-mac.md`). Outside a sandbox (`isLiveScratchCopy`) it runs on the developer's AI login, so its Claude calls load no user settings and none of the login's tools or connectors, the AI is told the login is not the user's and the user's own name, the reveal's name comes only from their git identity, and Full Disk Access is never asked (`docs/decisions/2026-12-06_a-scratch-copy-runs-on-a-login-that-is-not-theirs.md`, `docs/decisions/2026-12-08_a-scratch-copy-offers-none-of-the-login-and-names-its-person.md`).
 
 - `approval-history.ts` records the outcome of live permission cards and direct review actions in `approval_history`. See `docs/decisions/2026-12-18_local-approval-history.md`.
-
-- `remote/CLAUDE.md`. Device transports and trust storage.
