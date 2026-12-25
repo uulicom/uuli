@@ -13,6 +13,7 @@ use crate::MAIN;
 struct Consent {
     accepted: bool,
     pressed: Option<Instant>,
+    caller: String,
 }
 
 impl Consent {
@@ -46,15 +47,16 @@ impl Gate {
     }
 
     fn chat(&self, label: &str, page: &Url) -> bool {
-        label == MAIN
-            && page.scheme() == "http"
+        page.scheme() == "http"
             && page.host_str() == Some("127.0.0.1")
             && page.origin() == self.core.origin()
-            && (page.path().starts_with("/chats/")
-                || matches!(
-                    page.path(),
-                    "/agents" | "/agents/" | "/settings" | "/settings/"
-                ))
+            && ((label == "hud" && page.path() == "/hud")
+                || (label == MAIN
+                    && (page.path().starts_with("/chats/")
+                        || matches!(
+                            page.path(),
+                            "/agents" | "/agents/" | "/settings" | "/settings/"
+                        ))))
     }
 
     fn press(&self, window: &WebviewWindow) -> &'static str {
@@ -70,6 +72,7 @@ impl Gate {
             return "denied";
         };
         if consent.accepted {
+            consent.caller = window.label().to_owned();
             consent.pressed = Some(Instant::now());
             return "allowed";
         }
@@ -100,7 +103,7 @@ pub fn permission(view: Webview, kind: PermissionKind) -> PermissionResponse {
             let allowed = gate
                 .consent
                 .try_lock()
-                .is_ok_and(|mut c| c.take(Instant::now()));
+                .is_ok_and(|mut c| c.caller == view.label() && c.take(Instant::now()));
             if allowed && view.url().is_ok_and(|url| gate.chat(view.label(), &url)) {
                 PermissionResponse::Allow
             } else {
@@ -122,6 +125,7 @@ mod tests {
         let now = Instant::now();
         *gate.consent.lock().unwrap() = Consent {
             accepted: true,
+            caller: MAIN.to_owned(),
             pressed: Some(now),
         };
         gate.clear_press();
@@ -136,6 +140,11 @@ mod tests {
         let gate = Gate::new(&home);
         let chat = home.join("/chats/one?new").unwrap();
         assert!(gate.chat(MAIN, &chat));
+        let hud = home.join("/hud").unwrap();
+        assert!(gate.chat("hud", &hud));
+        assert!(!gate.chat(MAIN, &hud));
+        assert!(!gate.chat("hud", &chat));
+        assert!(!gate.chat("hud", &Url::parse("http://127.0.0.1:4682/hud").unwrap()));
         assert!(gate.chat(MAIN, &home.join("/agents").unwrap()));
         assert!(gate.chat(MAIN, &home.join("/settings#microphone").unwrap()));
         assert!(!gate.chat("loading", &chat));

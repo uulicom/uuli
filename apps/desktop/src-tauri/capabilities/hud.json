@@ -1,0 +1,9 @@
+{
+  "identifier": "hud",
+  "description": "Only the local desktop HUD can resize itself, open a chat and deliver a completed dictation.",
+  "windows": ["hud"],
+  "platforms": ["linux", "windows"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-hud-action"]
+}

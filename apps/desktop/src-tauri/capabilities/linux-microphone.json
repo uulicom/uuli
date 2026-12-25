@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "linux-microphone",
-  "description": "Ask for microphone access from a chat in the Linux main window.",
-  "windows": ["main"],
+  "description": "Ask for microphone access from the focused Linux composer or HUD.",
+  "windows": ["main", "hud"],
   "platforms": ["linux"],
   "local": false,
   "remote": { "urls": ["http://127.0.0.1:*"] },

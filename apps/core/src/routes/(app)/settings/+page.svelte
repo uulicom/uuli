@@ -48,6 +48,7 @@
   import Credentials from '#lib/settings/Credentials.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
   import LiveCalendar from '#lib/settings/LiveCalendar.svelte';
+  import FloatingHud from '#lib/settings/FloatingHud.svelte';
   import HeadsUpDisplay from '#lib/settings/HeadsUpDisplay.svelte';
   import PillSees from '#lib/settings/PillSees.svelte';
   import AnswersWith from '#lib/settings/AnswersWith.svelte';
@@ -973,6 +974,7 @@
           </section>
         {/if}
       {:else if section === 'voice'}
+        {#if platform.os !== 'darwin' && !platform.sample}<FloatingHud />{/if}
         {#if platform.os === 'win32'}
           <section id="pill" tabindex="-1" class="grid gap-3">
             {@render heading(
@@ -985,7 +987,7 @@
         {/if}
         {#if platform.os !== 'darwin'}
           <section id="microphone" tabindex="-1" class="grid gap-3">
-            {@render heading('Chat input', 'Test the volume level without saving audio.')}
+            {@render heading('Chat and HUD input', 'Test the volume level without saving audio.')}
             <div class="card p-4"><Microphone chatOnly /></div>
           </section>
         {:else if platform.os === 'darwin'}

@@ -195,3 +195,21 @@ test('desktop startup controls are limited to the Windows and Linux main window'
   assert.equal(grants[0].local, false);
   assert.deepEqual(grants[0].remote.urls, ['http://127.0.0.1:*']);
 });
+
+test('HUD operations and settings stay on separate local desktop windows', () => {
+  const folder = new URL('../src-tauri/capabilities/', import.meta.url);
+  const grants = readdirSync(folder)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => JSON.parse(readFileSync(new URL(file, folder), 'utf8')));
+  for (const [action, label] of [
+    ['allow-hud-action', 'hud'],
+    ['allow-hud-settings', 'main']
+  ]) {
+    const matches = grants.filter((c) => c.permissions.includes(action));
+    assert.equal(matches.length, 1);
+    assert.deepEqual(matches[0].windows, [label]);
+    assert.deepEqual(matches[0].platforms, ['linux', 'windows']);
+    assert.equal(matches[0].local, false);
+    assert.deepEqual(matches[0].remote.urls, ['http://127.0.0.1:*']);
+  }
+});

@@ -73,7 +73,7 @@
     if (
       !import.meta.env.DEV ||
       devProfile !== 'daily' ||
-      ['/pill', '/panel'].includes(location.pathname)
+      ['/pill', '/panel', '/hud'].includes(location.pathname)
     )
       return;
     const url = '/api/health?dev-build';
@@ -203,7 +203,7 @@
   {/if}
   {#if platform.sample}
     <div class="dev-flag">Garden club sample · Cleared on close</div>
-  {:else if devProfile && page.url.pathname !== '/pill'}
+  {:else if devProfile && !['/pill', '/hud'].includes(page.url.pathname)}
     <div class="dev-flag" class:identified={!!buildId} bind:this={flag}>
       {#if buildId}
         <span class="truncate">Uuli Dev · {build}</span>

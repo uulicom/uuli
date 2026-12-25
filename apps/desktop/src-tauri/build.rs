@@ -91,6 +91,8 @@ fn main() {
             "set_appearance",
             "artifact",
             "paste_draft",
+            "hud_settings",
+            "hud_action",
             "pill_settings",
             "pill_open",
             "pill_chat",

@@ -198,7 +198,7 @@ export class Listener {
   }
 
   /** Stop, and return the final transcript. Throws when the core refuses. */
-  async stop(): Promise<string> {
+  async stop(dictation = false): Promise<string> {
     this.preview?.cancel();
     const rec = this.recorder;
     if (!rec) return '';
@@ -232,7 +232,7 @@ export class Listener {
       voiceState(this.trace, this.mode, speech ? 'captured' : 'no-speech', {
         signal: signalBand(samples)
       });
-    return speech ? transcribe(samples, { trace: this.trace }) : '';
+    return speech ? transcribe(samples, { dictation, trace: this.trace }) : '';
   }
 }
 

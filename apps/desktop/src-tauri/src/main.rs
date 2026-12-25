@@ -19,6 +19,12 @@ mod awake;
 #[cfg(any(test, not(target_os = "macos")))]
 mod desktop_frame;
 mod env;
+#[cfg(any(target_os = "linux", windows))]
+mod hud;
+#[cfg(target_os = "linux")]
+mod hud_linux;
+#[cfg(windows)]
+mod hud_windows;
 #[cfg(any(test, windows, target_os = "linux"))]
 mod lifecycle;
 mod menu;
@@ -259,6 +265,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         renderer::window_ready,
         lifecycle::desktop_startup,
+        hud::hud_settings,
+        hud::hud_action,
         microphone::voice_inputs,
         awake::awake_status,
         awake::awake_start,
@@ -279,6 +287,8 @@ fn main() {
         awake::awake_update,
         awake::awake_stop,
         lifecycle::desktop_startup,
+        hud::hud_settings,
+        hud::hud_action,
         overlay::win32::paste_draft,
         appearance::set_appearance,
         artifact::artifact,
@@ -398,6 +408,8 @@ fn start(app: &AppHandle) {
                     ),
                 }
                 overlay::set_server(&url);
+                #[cfg(any(target_os = "linux", windows))]
+                hud::set_server(&url);
                 open_main(app, &url);
                 #[cfg(target_os = "macos")]
                 pill::open(app, &url, None);
@@ -552,6 +564,8 @@ fn start(app: &AppHandle) {
         return startup_error(app, Issue::Launch, "Uuli built a bad URL for its server.");
     };
     overlay::set_server(&url);
+    #[cfg(any(target_os = "linux", windows))]
+    hud::set_server(&url);
     say(&format!(
         "starting the core on {url}, log in {}",
         server.log.display()

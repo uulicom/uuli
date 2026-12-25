@@ -83,6 +83,13 @@ export const CATEGORY_WORDS: Record<string, string> = {
 
 export const settings = [
   entry(
+    'voice',
+    'floating-hud',
+    'Floating HUD',
+    'Ask Uuli, dictate and see chat activity over other windows.',
+    'floating pill shortcut'
+  ),
+  entry(
     'overview',
     'open-at-login',
     'Open Uuli when I log in',
@@ -849,7 +856,7 @@ export function availableSetting(
   )
     return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
-  if (id === 'open-at-login') return os === 'linux' || os === 'win32';
+  if (id === 'floating-hud' || id === 'open-at-login') return os === 'linux' || os === 'win32';
   if (id === 'on-close') return os === 'linux';
   if (id === 'debug') return dev;
 
