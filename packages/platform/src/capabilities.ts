@@ -54,9 +54,8 @@ const NAMED = {
   'document-rtf': { label: 'Text of RTF documents', on: EVERYWHERE },
   'document-opendocument': { label: 'Text of OpenDocument files', on: EVERYWHERE },
   'document-sheet': { label: 'Text of Excel workbooks (.xlsx)', on: EVERYWHERE },
-  // Words in a scan or a photo of paper, by macOS's own text recognition (Vision) through the
-  // bundled helper `uuli-read-scan` (2026-12-08). Elsewhere a scanned page reads as no text.
-  'scan-text': { label: 'Text in scans and photos of documents', on: MAC },
+  // Mac uses Vision. Windows and Linux ship offline English recognition.
+  'scan-text': { label: 'Text in scans and photos of documents', on: EVERYWHERE },
   // Spotlight on the Mac; on Windows the Mark of the Web (`downloads.ts`) and the Windows Search
   // index (`media.ts`). Linux keeps neither.
   'file-details': { label: 'Photo, video and download details', on: MAC_AND_WINDOWS },
@@ -104,9 +103,9 @@ const NAMED = {
   'live-commands': { label: "Running a repo's checks and commands in a box", on: MAC },
   // A chat's Word, RTF and ODT documents are made by macOS's textutil (2026-12-07); a PDF or a web
   // page is made in Uuli itself, everywhere.
-  'word-documents': { label: 'Making Word, RTF and ODT documents', on: ['darwin', 'linux'] },
+  'word-documents': { label: 'Making Word, RTF and ODT documents', on: EVERYWHERE },
   // A chat's image changes (convert, resize, crop) are made by macOS's sips (2026-12-07).
-  'image-convert': { label: 'Converting, resizing and cropping images', on: ['darwin', 'linux'] },
+  'image-convert': { label: 'Converting, resizing and cropping images', on: EVERYWHERE },
   // Uuli's own Postgres beside the app (2026-12-04): built for Apple silicon Macs only so far;
   // elsewhere memory stays in PGlite.
   'postgres-native': { label: 'Your memory in its own Postgres', on: MAC }

@@ -10,6 +10,12 @@ Version 2.0 text is in LICENSE.
 Models
 ======
 
+Tesseract OCR for Windows and Linux
+  Tesseract.js-core LSTM engine and English trained data, Apache License 2.0.
+  https://github.com/naptha/tesseract.js-core
+  https://github.com/tesseract-ocr/tessdata_fast
+  Data packaged by @tesseract.js-data/eng (MIT), https://github.com/naptha/tessdata
+
 bge-small-en-v1.5 (Xenova/bge-small-en-v1.5, ONNX conversion of BAAI/bge-small-en-v1.5)
   Copyright (c) 2022 staoxiao. Beijing Academy of Artificial Intelligence (BAAI).
   MIT License. licenses/MIT-bge-small-en-v1.5.txt

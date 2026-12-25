@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
-import { run, unavailable, linuxImage, os } from '@uuli/platform';
+import { run, unavailable, linuxImage, windowsImage, os } from '@uuli/platform';
 
 /** The largest file a kit tool reads or makes. */
 export const KIT_MAX_BYTES = 100 * 1024 * 1024;
@@ -217,10 +217,17 @@ export async function convertImage(from: string, format: string, ask: ImageAsk):
   const dir = mkdtempSync(join(tmpdir(), 'uuli-image-'));
   try {
     const out = join(dir, `out.${format === 'jpeg' ? 'jpg' : format}`);
-    if (os === 'linux') {
-      if (!['jpeg', 'png', 'bmp', 'tiff'].includes(format))
-        return { ok: false, message: 'Choose JPEG, PNG, BMP or TIFF for image output on Linux.' };
-      const converted = await linuxImage(from, out, format, ask).catch(() => null);
+    if (os === 'linux' || os === 'win32') {
+      if (!['jpeg', 'png', 'bmp', 'tiff'].includes(format) && !(os === 'win32' && format === 'gif'))
+        return {
+          ok: false,
+          message:
+            os === 'linux'
+              ? 'Choose JPEG, PNG, BMP or TIFF for image output on Linux.'
+              : 'Choose JPEG, PNG, GIF, BMP or TIFF for image output on Windows.'
+        };
+      const convert = os === 'win32' ? windowsImage : linuxImage;
+      const converted = await convert(from, out, format, ask).catch(() => null);
       return converted
         ? { ok: true, ...converted }
         : {

@@ -344,9 +344,11 @@ describe('what each screen says on each computer', () => {
     );
     assert.match(linux, /the text of documents/);
     assert.match(linux, /isolated worktree/);
+    assert.match(linux, /text recognition on this computer/);
+    assert.doesNotMatch(sourcesRule({ sources: { files: true } }, w), /text recognition/);
     assert.doesNotMatch(
       linux,
-      /Apple Mail|Mac\b|request_mac_command|Homebrew|recognition|read their calendar|search their messages|search their mail|app activity|type to their AI/
+      /Apple Mail|Mac\b|request_mac_command|Homebrew|read their calendar|search their messages|search their mail|app activity|type to their AI/
     );
     assert.doesNotMatch(
       sourcesRule({ sources: {} }, w),

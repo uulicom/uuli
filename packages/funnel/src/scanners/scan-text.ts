@@ -1,4 +1,4 @@
-// Words in a scan or a photo of paper, read on this Mac by macOS's own text recognition (Vision)
+// Windows and Linux use the local OCR worker below. Mac uses Vision
 // through the helper `uuli-read-scan` (apps/desktop/helpers/read-scan.swift). Offline: nothing
 // leaves the Mac. Used for a PDF page with no text in it (the documents reader) and for an image
 // the user asks about (a chat's read_file). At most `SCAN_PAGES` pages and `SCAN_MS` per file.
@@ -12,10 +12,12 @@
 // read again; the text is guarded where it is used, like any document text.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
+import { createRequire } from 'node:module';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { available, dataDir } from '@uuli/platform';
+import { os, available, dataDir } from '@uuli/platform';
 import { run } from '../util/exec.ts';
 
 /** The most pages of one file read from a scan. */
@@ -23,7 +25,14 @@ export const SCAN_PAGES = 20;
 /** The most time one file's scan may take. */
 export const SCAN_MS = 30_000;
 /** Images whose words Uuli reads when the user asks about one. */
-export const SCAN_IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'heic', 'heif', 'tif', 'tiff']);
+export const SCAN_IMAGE_EXT = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  ...(os === 'darwin' ? ['heic', 'heif'] : []),
+  'tif',
+  'tiff'
+]);
 /** A PDF page with fewer letters and digits than this has no text layer worth the name. */
 export const BARE_PAGE_CHARS = 20;
 /** How many files are read at once: Vision uses the whole Neural Engine for one. */
@@ -101,7 +110,7 @@ async function buildHelper(): Promise<string | null> {
  * this checkout's source. Null off the Mac, or with no copy and no swiftc.
  */
 export async function scanHelper(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  if (!available('scan-text')) return null;
+  if (os !== 'darwin' || !available('scan-text')) return null;
   if (env.UULI_SCAN_HELPER) return existsSync(env.UULI_SCAN_HELPER) ? env.UULI_SCAN_HELPER : null;
   // Daily and Fresh Dev point UULI_RESOURCES at the checkout, which has no staged server.
   const dev = env.VITE_UULI_DESKTOP_DEV === 'daily' || env.VITE_UULI_DESKTOP_DEV === 'fresh';
@@ -157,6 +166,48 @@ function parse(raw: string): ScanRead | null {
 // ---------------------------------------------------------------------------------------------
 // Reading
 
+// A worker sees only the checked byte snapshot, never the original path.
+// Bound rasterization and recognition together and discard timed-out results.
+async function portableScan(bytes: Buffer, pages?: number[]): Promise<ScanRead | null> {
+  const file = join(
+    dirname(createRequire(import.meta.url).resolve('@uuli/funnel')),
+    'scanners',
+    'scan-worker.mjs'
+  );
+  const dir = await mkdtemp(join(tmpdir(), 'uuli-ocr-'));
+  try {
+    const worker = new Worker(file, {
+      workerData: { bytes, dir, pages, maxPages: SCAN_PAGES },
+      resourceLimits: { maxOldGenerationSizeMb: 256 }
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<ScanRead | null>((resolve) => {
+        let result: ScanRead | null = null;
+        timer = setTimeout(
+          () => resolve(result?.pages.length ? { ...result, stopped: 'time' } : null),
+          SCAN_MS
+        );
+        worker.on('message', (message) => {
+          if (message.failed) resolve(null);
+          else if (message.kind)
+            result = { kind: message.kind, pageCount: message.pageCount, pages: [] };
+          else if (result && message.page) result.pages.push(message);
+          else if (result && message.done)
+            resolve(message.limited ? { ...result, stopped: 'pages' } : result);
+        });
+        worker.once('error', () => resolve(null));
+        worker.once('exit', () => resolve(null));
+      });
+    } finally {
+      clearTimeout(timer);
+      await worker.terminate();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
 let running = 0;
 const waiting: (() => void)[] = [];
 async function turn<T>(fn: () => Promise<T>): Promise<T> {
@@ -172,7 +223,7 @@ async function turn<T>(fn: () => Promise<T>): Promise<T> {
 
 /**
  * The words in a scanned PDF's pages (`pages`, 1 first; else its first pages) or in an image,
- * read on this Mac. Null when this Mac cannot read scans or the file cannot be read. A read that
+ * read on this device. Null when this device cannot read scans or the file cannot be read. A read that
  * hit the time cap is not kept, so the next asks again.
  */
 export async function readScan(
@@ -180,13 +231,21 @@ export async function readScan(
   opts: { pages?: number[]; languages?: string[]; env?: NodeJS.ProcessEnv } = {}
 ): Promise<ScanRead | null> {
   const env = opts.env ?? process.env;
-  const bin = await scanHelper(env);
-  if (!bin) return null;
+  const bin = os === 'darwin' ? await scanHelper(env) : null;
+  if (!available('scan-text') || (os === 'darwin' && !bin)) return null;
   const pages = opts.pages?.slice(0, SCAN_PAGES);
   if (pages && !pages.length) return null;
+  const limit = 50 * 1024 * 1024;
+  if (!bin) {
+    const file = await stat(path).catch(() => null);
+    if (!file?.isFile() || file.size < 5 || file.size > limit) return null;
+  }
   const bytes = await readFile(path).catch(() => null);
-  if (!bytes) return null;
-  const kept = join(keptDir(env), `${keptKey(bytes, pages, opts.languages)}.json`);
+  if (!bytes || (!bin && (bytes.length < 5 || bytes.length > limit))) return null;
+  const kept = join(
+    keptDir(env),
+    `${bin ? '' : 'eng-v1-'}${keptKey(bytes, pages, opts.languages)}.json`
+  );
   const hit = await readFile(kept, 'utf8').catch(() => null);
   if (hit) {
     const read = parse(hit);
@@ -199,19 +258,20 @@ export async function readScan(
     ...(pages ? { pages } : {}),
     ...(opts.languages?.length ? { languages: opts.languages } : {})
   };
-  const r = await turn(() =>
-    run(bin, [], {
+  const read = await turn(async () => {
+    if (!bin) return portableScan(bytes, pages).catch(() => null);
+    const r = await run(bin, [], {
       input: JSON.stringify(request),
       // The helper stops itself at the cap; this is for one that hangs.
       timeoutMs: SCAN_MS + 5_000,
       maxBuffer: 16 * 1024 * 1024
-    })
-  );
-  const read = parse(r.stdout.trim());
+    });
+    return parse(r.stdout.trim());
+  });
   if (!read) return null;
   if (read.stopped !== 'time') {
-    await mkdir(dirname(kept), { recursive: true }).catch(() => {});
-    await writeFile(kept, JSON.stringify({ ok: true, ...read })).catch(() => {});
+    await mkdir(dirname(kept), { recursive: true, mode: 0o700 }).catch(() => {});
+    await writeFile(kept, JSON.stringify({ ok: true, ...read }), { mode: 0o600 }).catch(() => {});
   }
   return read;
 }
