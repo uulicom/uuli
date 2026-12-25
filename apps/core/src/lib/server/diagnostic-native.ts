@@ -3,6 +3,10 @@ import { modes, signals, states } from '../voice/diagnostics.ts';
 
 const ms = z.int().nonnegative();
 export const nativeEvents = {
+  'desktop.startup': z.strictObject({
+    action: z.enum(['login', 'background', 'read']),
+    outcome: z.enum(['saved', 'cancelled', 'failed'])
+  }),
   'voice.state': z.strictObject({
     mode: z.enum(modes),
     reason: z.enum(states),

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DesktopStartup from './DesktopStartup.svelte';
   import { onMount } from 'svelte';
   import { get, READ_FAILED } from '#lib/api.ts';
   import { watch } from '#lib/shell/watch.svelte.ts';
@@ -114,6 +115,9 @@
     bind:value={() => appearance.choice, chooseAppearance}
   />
 </section>
+{#if platform.os !== 'darwin' && !platform.sample}
+  <DesktopStartup />
+{/if}
 <section>
   {@render group('Make Uuli yours', 'memory', 'Memory & writing')}
   <div

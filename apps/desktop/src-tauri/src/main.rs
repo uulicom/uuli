@@ -19,6 +19,8 @@ mod awake;
 #[cfg(any(test, not(target_os = "macos")))]
 mod desktop_frame;
 mod env;
+#[cfg(any(test, windows, target_os = "linux"))]
+mod lifecycle;
 mod menu;
 #[cfg(target_os = "linux")]
 mod microphone;
@@ -234,11 +236,10 @@ fn main() {
                 }
                 if window.label() == MAIN {
                     api.prevent_close();
-                    // GNOME may not offer a tray to reopen a hidden app.
-                    if desktop_dev(window.app_handle())
-                        || windows_sample()
-                        || cfg!(target_os = "linux")
-                    {
+                    #[cfg(target_os = "linux")]
+                    lifecycle::close(window.app_handle());
+                    #[cfg(not(target_os = "linux"))]
+                    if desktop_dev(window.app_handle()) || windows_sample() {
                         window.app_handle().exit(0);
                     } else {
                         let _ = window.hide();
@@ -249,6 +250,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         renderer::window_ready,
+        lifecycle::desktop_startup,
         microphone::voice_inputs,
         awake::awake_status,
         awake::awake_start,
@@ -268,6 +270,7 @@ fn main() {
         awake::awake_extend,
         awake::awake_update,
         awake::awake_stop,
+        lifecycle::desktop_startup,
         overlay::win32::paste_draft,
         appearance::set_appearance,
         artifact::artifact,
@@ -739,7 +742,10 @@ fn open_main(app: &AppHandle, url: &Url) {
             }
             install_window_controls(&window);
             #[cfg(target_os = "linux")]
-            renderer::watch(&window, url);
+            {
+                lifecycle::install_quit(&window);
+                renderer::watch(&window, url);
+            }
             #[cfg(target_os = "macos")]
             window_frame::show(&window, false);
             // The core can answer before the UI draws. Keep the progress

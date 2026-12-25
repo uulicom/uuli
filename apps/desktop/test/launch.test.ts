@@ -176,3 +176,16 @@ test('only the bundled loading page can request a startup export', () => {
   assert.equal(grants[0].local, true);
   assert.equal(grants[0].remote, undefined);
 });
+
+test('desktop startup controls are limited to the Windows and Linux main window', () => {
+  const folder = new URL('../src-tauri/capabilities/', import.meta.url);
+  const grants = readdirSync(folder)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => JSON.parse(readFileSync(new URL(file, folder), 'utf8')))
+    .filter((capability) => capability.permissions.includes('allow-desktop-startup'));
+  assert.equal(grants.length, 1);
+  assert.deepEqual(grants[0].windows, ['main']);
+  assert.deepEqual(grants[0].platforms, ['linux', 'windows']);
+  assert.equal(grants[0].local, false);
+  assert.deepEqual(grants[0].remote.urls, ['http://127.0.0.1:*']);
+});

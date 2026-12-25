@@ -38,6 +38,8 @@ sha2 = "=0.10.9"
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
+# Current user's startup entry. Already locked for Windows.
+winreg = "=0.56.0"
 # The same WebView2 bindings Tauri uses. Isolated interactive HTML previews only.
 webview2-com = "=0.39.1"
 
