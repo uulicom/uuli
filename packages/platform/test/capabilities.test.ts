@@ -36,6 +36,7 @@ const SHARED: FeatureId[] = [
   'show-in-folder',
   'add-to-calendar',
   'account-name',
+  'phone-direct',
   // Kyutai's Pocket TTS program is built for all three.
   'scan-text',
   'image-convert',

@@ -60,6 +60,23 @@ const releaseFields = {
     .nullable()
 };
 export const events = {
+  'phone.action': z.strictObject({
+    operation: z.enum([
+      'start',
+      'pause',
+      'pair',
+      'revoke',
+      'session',
+      'account',
+      'blob',
+      'push',
+      'frame',
+      'request',
+      'approval',
+      'chat'
+    ]),
+    outcome: z.enum(['ok', 'blocked', 'failed'])
+  }),
   'connection.action': z.strictObject({
     operation: z.enum([
       'create',

@@ -23,6 +23,7 @@ To make a feature work on Windows: add `'win32'` to its row in the same change a
 
 ## Public API (`src/index.ts`)
 
+- `directInterface(allowLan)` in `src/actions/tailscale.ts` checks Tailscale status against addresses on this computer and can select a private LAN address.
 - `os`, `machine`, `osOf(platform)`, `machineOf(os)`, `osName(os)`: the system, decided once at start.
 - `dataDir(name, where?)`, `logsDir(where?)`: the folders below. `where` takes `{ os, env, home }`, so tests can ask for another system.
 - `userFolder(kind, where?)`, `UserFolderKind`: where an everyday folder really is (`desktop`, `documents`, `downloads`, `pictures`, `music`, `videos`, `screenshots`). See "Everyday folders" below.

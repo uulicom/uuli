@@ -92,6 +92,7 @@ const NAMED = {
   'organize-trash': { label: 'Moving files to the Trash', on: EVERYWHERE },
   'organize-in-use': { label: 'Checking a file is not open or locked', on: EVERYWHERE },
   'account-name': { label: "Your name from this computer's account", on: EVERYWHERE },
+  'phone-direct': { label: 'Direct phone connections', on: EVERYWHERE },
   'choose-folder': { label: 'Choosing a project folder', on: EVERYWHERE },
   'show-in-folder': { label: 'Showing a file in its folder', on: EVERYWHERE },
   'open-item': { label: 'Opening a file or link', on: EVERYWHERE },
