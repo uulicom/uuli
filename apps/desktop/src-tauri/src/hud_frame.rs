@@ -7,6 +7,7 @@ pub enum Shape {
     Notify,
     Hover,
     Panel,
+    Canvas,
 }
 
 impl Shape {
@@ -16,6 +17,7 @@ impl Shape {
             Self::Notify => (80., 80.),
             Self::Hover => (320., 48.),
             Self::Panel => (420., 460.),
+            Self::Canvas => (1200., 880.),
         }
     }
 }
@@ -103,7 +105,7 @@ mod tests {
                 let original = SCREEN.frame(anchor, Compact, scale);
                 let rest = placement.next(SCREEN, scale, Compact, Some(original));
                 assert_eq!(rest.center(), anchor);
-                for shape in [Hover, Notify, Panel, Panel, Notify, Hover, Compact] {
+                for shape in [Hover, Notify, Panel, Canvas, Panel, Notify, Hover, Compact] {
                     let frame = placement.next(SCREEN, scale, shape, None);
                     assert!(frame.x >= SCREEN.x && frame.y >= SCREEN.y);
                     assert!(frame.x + frame.width <= SCREEN.x + SCREEN.width);

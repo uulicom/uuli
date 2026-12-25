@@ -4,11 +4,84 @@ use gio::{
     glib::{self, variant::ObjectPath, ToVariant, Variant},
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
-use gtk::prelude::{GtkWindowExt, WidgetExt};
+use gtk::prelude::{Cast, GtkWindowExt, ObjectExt, WidgetExt};
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
+#[path = "hud_linux_input.rs"]
+mod input;
+
+// Only the HUD webview uses this state, on the GTK thread.
+thread_local! {
+    static INPUT: Cell<input::Panel> = Cell::new(input::Panel::default());
+}
+
+fn activate(view: &webkit2gtk::WebView, timestamp: u32) {
+    let Some(native) = view
+        .toplevel()
+        .and_then(|w| w.downcast::<gtk::ApplicationWindow>().ok())
+    else {
+        return;
+    };
+    // GTK tracks the focused widget separately from the compositor's active
+    // window. Ask for both, using the actual click time when we have one.
+    native.present_with_time(timestamp);
+    view.grab_focus();
+    view.queue_draw();
+}
+
+pub fn interactive(window: &WebviewWindow, active: bool) -> tauri::Result<()> {
+    window.with_webview(move |host| {
+        let mut panel = INPUT.get();
+        let time = panel.change(active);
+        INPUT.set(panel);
+        if let Some(timestamp) = time {
+            activate(&host.inner(), timestamp);
+        }
+    })
+}
+
+fn watch_webview(view: &webkit2gtk::WebView) {
+    INPUT.set(input::Panel::default());
+    view.connect_button_press_event(|view, event| {
+        if event.button() == 1 {
+            let mut panel = INPUT.get();
+            let activate_now = panel.press(event.time());
+            INPUT.set(panel);
+            if activate_now && !view.has_focus() {
+                activate(view, event.time());
+            }
+        }
+        glib::Propagation::Proceed
+    });
+
+    // A transparent WebKitGTK view on Fedora can lose everything outside the
+    // caret or canvas damage rectangle. Request one full paint after a partial
+    // paint, even when GTK clips that second frame too.
+    let recovery = Cell::new(false);
+    view.connect_draw(move |view, cr| {
+        let clipped = cr.clip_extents().is_ok_and(|(x, y, right, bottom)| {
+            x > 0.
+                || y > 0.
+                || right < f64::from(view.allocated_width())
+                || bottom < f64::from(view.allocated_height())
+        });
+        let redraw = INPUT.get().repaint(clipped, recovery.get());
+        recovery.set(redraw);
+        if redraw {
+            let weak = view.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(view) = weak.upgrade() {
+                    view.queue_draw();
+                }
+            });
+        }
+        glib::Propagation::Proceed
+    });
+}
+
 pub fn configure(window: &WebviewWindow) {
+    let _ = window.with_webview(|host| watch_webview(&host.inner()));
     let hud = window.clone();
     let _ = window.run_on_main_thread(move || {
         let Ok(native) = hud.gtk_window() else { return };

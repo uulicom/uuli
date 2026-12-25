@@ -57,10 +57,19 @@ async function scan() {
     if (api.Init('/', 'eng', 1) !== 0) throw Error();
     parentPort.postMessage({ kind: pdf ? 'pdf' : 'image', pageCount: count });
     for (const number of selected) {
-      const png = doc ? await render(doc, number) : await picture();
+      const png = workerData.windowPng ? bytes : doc ? await render(doc, number) : await picture();
       if (!png) throw Error();
       engine.FS.writeFile('/input', png);
       if (api.SetImageFile(1, 0) !== 0) throw Error();
+      if (workerData.windowPng) {
+        // Screen redaction needs line locations, not just plain text.
+        api.SetPageSegMode(11);
+        if (api.Recognize(null) !== 0) throw Error();
+        const tsv = api.GetTSVText(0);
+        if (typeof tsv !== 'string' || tsv.length > 1000000) throw Error();
+        parentPort.postMessage({ tsv });
+        return;
+      }
       const text = api.GetUTF8Text();
       api.Clear();
       engine.FS.unlink('/input');

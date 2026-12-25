@@ -9,6 +9,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[path = "hud_frame.rs"]
 pub(crate) mod frame;
+#[path = "hud_picture.rs"]
+mod picture;
 use frame::{Placement, Rect, Shape};
 
 static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::NEW);
@@ -220,13 +222,24 @@ pub async fn hud_action(
     id: Option<u32>,
     text: Option<String>,
     target: Option<String>,
-) -> Result<(), ()> {
+) -> Result<Value, ()> {
     if !trusted(&window, HUD) {
         return Err(());
+    }
+    if action == "supports-ink" {
+        return Ok(json!(cfg!(windows) || cfg!(debug_assertions)));
     }
     let app = window.app_handle();
     #[cfg(not(windows))]
     let _ = id;
+    if matches!(
+        action.as_str(),
+        "mark" | "replay" | "clear-ink" | "windows" | "capture"
+    ) {
+        return tauri::async_runtime::spawn_blocking(move || picture::request(&action, target))
+            .await
+            .map_err(|_| ())?;
+    }
     match action.as_str() {
         "ready" => {
             #[cfg(windows)]
@@ -238,9 +251,10 @@ pub async fn hud_action(
             PLACEMENT.lock().map_err(|_| ())?.dragging = true;
             Ok(())
         }
-        "expand" | "collapse" | "listen" | "hover" | "notify" => {
-            let focus = action == "expand";
+        "canvas" | "expand" | "collapse" | "listen" | "hover" | "notify" => {
+            let focus = matches!(action.as_str(), "expand" | "canvas");
             let shape = match action.as_str() {
+                "canvas" => Shape::Canvas,
                 "collapse" => Shape::Compact,
                 "notify" => Shape::Notify,
                 "hover" => Shape::Hover,
@@ -249,6 +263,9 @@ pub async fn hud_action(
             resize(&window, shape, false).map_err(|_| ())?;
             #[cfg(windows)]
             crate::hud_windows::focus(&window, focus)?;
+            #[cfg(target_os = "linux")]
+            crate::hud_linux::interactive(&window, focus).map_err(|_| ())?;
+            #[cfg(windows)]
             if focus {
                 window.set_focus().map_err(|_| ())?;
             }
@@ -294,4 +311,5 @@ pub async fn hud_action(
         }
         _ => Err(()),
     }
+    .map(|()| Value::Null)
 }

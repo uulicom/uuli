@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { forWindow, raster } from './ink.ts';
+  import WindowPicture from './WindowPicture.svelte';
+  import type { Annotation } from '#lib/screen/annotations.ts';
+  import type { Strokes } from '#lib/screen/geometry.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Notifications from '../pill/Notifications.svelte';
@@ -61,7 +65,7 @@
   const bridge = (
     globalThis as {
       __TAURI_INTERNALS__?: {
-        invoke(command: string, args: Record<string, unknown>): Promise<void>;
+        invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
       };
     }
   ).__TAURI_INTERNALS__;
@@ -74,12 +78,143 @@
       return false;
     }
   }
+  type Choice = { key: string; app: string; title: string };
+  let choices = $state<Choice[] | null>(null);
+  type Frame = {
+    picture: { width: number; height: number; rgba: string };
+    key: string;
+    app: string;
+    marks: Strokes;
+  };
+  let frames = $state.raw<Frame[]>([]);
+  let drawing = $state(false);
+  let supportsInk = $state(false);
+  let consent = $state(false);
+  let loading = $state(false);
+  let picture = $state.raw<{ width: number; height: number; rgba: string } | undefined>();
+  let annotations = $state.raw<Annotation[]>([]);
+  let marks = $state<Strokes>([]);
+  let expiry: ReturnType<typeof setTimeout>;
+  function clearPicture() {
+    clearTimeout(expiry);
+    if (frames.length) void call('clear-ink');
+    frames = [];
+    drawing = false;
+    picture = undefined;
+    marks = [];
+    annotations = [];
+    choices = null;
+    consent = false;
+    loading = false;
+  }
+  function removePicture() {
+    clearPicture();
+    void call('expand');
+  }
+  async function selectWindow(enable = false, choice?: Choice, draw = false) {
+    if (loading || !bridge || phase !== 'idle') return;
+    const id = serial;
+    drawing = draw;
+    note = '';
+    loading = true;
+    try {
+      const permission = await fetch(
+        '/api/pill',
+        enable
+          ? {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ on: true })
+            }
+          : { cache: 'no-store' }
+      );
+      const allowed = await permission.json();
+      if (id !== serial) return;
+      if (!permission.ok || allowed.error) throw Error();
+      if (!(enable ? allowed.ok : allowed.on)) {
+        consent = true;
+        choices = null;
+        return;
+      }
+      consent = false;
+      if (draw) {
+        await call('collapse');
+        try {
+          const result = (await bridge.invoke('hud_action', { action: 'mark' })) as Frame[];
+          if (id !== serial) return;
+          if (!Array.isArray(result) || result.length > 6) throw Error();
+          if (!result.length) return;
+          frames = result;
+          clearTimeout(expiry);
+          expiry = setTimeout(() => {
+            if (frames === result) {
+              removePicture();
+              note = 'Pictures expired. Draw again.';
+            }
+          }, 300000);
+        } catch {
+          if (id === serial)
+            note =
+              platform.os === 'linux'
+                ? 'Drawing needs the Uuli GNOME extension and eligible windows. You can also choose an X11 window.'
+                : 'Couldn’t capture the marked windows. Try again with up to six visible apps.';
+        } finally {
+          if (id === serial) await call('expand');
+        }
+        return;
+      }
+      if (!choice) {
+        const rows = await bridge.invoke('hud_action', { action: 'windows' });
+        if (id === serial && Array.isArray(rows)) {
+          choices = rows;
+          clearTimeout(expiry);
+          expiry = setTimeout(() => {
+            if (choices) {
+              choices = null;
+              note = 'Window list expired. Choose Window to refresh.';
+            }
+          }, 60000);
+        }
+        return;
+      }
+      const shot = (await Promise.race([
+        bridge.invoke('hud_action', { action: 'capture', target: choice.key }),
+        new Promise((_, reject) => setTimeout(() => reject(Error()), 12000))
+      ])) as typeof picture;
+      if (id !== serial) return;
+      if (!shot?.rgba) throw Error();
+      choices = null;
+      clearTimeout(expiry);
+      picture = shot;
+      expiry = setTimeout(() => {
+        if (picture === shot) {
+          removePicture();
+          note = 'Picture expired. Choose a window again.';
+        }
+      }, 300000);
+      await call('canvas');
+      await tick();
+      input?.focus();
+    } catch {
+      if (id === serial) {
+        choices = null;
+        note = 'Couldn’t capture that window. Make sure it’s visible and choose again.';
+      }
+    } finally {
+      if (id === serial) {
+        loading = false;
+        await tick();
+        input?.focus();
+      }
+    }
+  }
   let ticket: number | undefined;
   function release() {
     if (ticket) void call('cancel', ticket);
     ticket = undefined;
   }
   function reset() {
+    clearPicture();
     clearTimeout(timeout);
     request?.abort();
     listener?.cancel();
@@ -105,30 +240,70 @@
     if (next === 'ask') input?.focus();
   }
   async function ask() {
-    if (!text.trim() || phase !== 'idle') return;
+    if (!text.trim() || loading || phase !== 'idle') return;
     const id = serial;
     request = new AbortController();
     phase = 'asking';
     note = '';
     answer = '';
     try {
-      const r = await fetch('/api/overlay', {
+      const group = frames;
+      const r = await fetch(picture || group.length ? '/api/pill' : '/api/overlay', {
         method: 'POST',
         signal: request.signal,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'ask', context: {}, instruction: text.trim() })
+        body: JSON.stringify(
+          group.length
+            ? {
+                action: 'hud-annotate',
+                windows: group.map(({ picture, marks }) => ({ picture, marks })),
+                instruction: text.trim()
+              }
+            : picture
+              ? { action: 'hud-annotate', picture, marks, instruction: text.trim() }
+              : { action: 'ask', context: {}, instruction: text.trim() }
+        )
       });
       const body = await r.json();
       if (id !== serial) return;
       if (!r.ok || !body.text) note = body.error || 'Uuli couldn’t answer. Try again.';
       else {
+        if (picture) {
+          annotations = body.annotations ?? [];
+          if (!annotations.length) removePicture();
+        }
+        if (body.exchange)
+          void fetch('/api/pill', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'forget-screen', exchange: body.exchange })
+          }).catch(() => {});
         answer = body.text;
         note = body.note || '';
+        if (group.length && frames === group) {
+          for (const [i, frame] of group.entries()) {
+            if (id !== serial || frames !== group) break;
+            const local = forWindow(body.annotations ?? [], i);
+            if (!local.length) continue;
+            const shapes = platform.os === 'win32' ? raster(frame.picture, local) : local;
+            if (
+              !(await call(
+                'replay',
+                undefined,
+                undefined,
+                JSON.stringify({ key: frame.key, shapes })
+              ))
+            )
+              note = 'The window changed or is unavailable. Marks were hidden.';
+          }
+        }
       }
     } catch {
       if (id === serial) note = 'Uuli couldn’t answer. Try again.';
     } finally {
-      if (id === serial) phase = 'idle';
+      if (id === serial) {
+        phase = 'idle';
+      }
     }
   }
   async function voice(kind: 'ask' | 'dictate', key = false) {
@@ -136,7 +311,7 @@
       await finish();
       return;
     }
-    if (phase !== 'idle') return;
+    if (phase !== 'idle' || loading || consent || choices) return;
     if (kind === 'dictate' && mode !== null && text.trim()) {
       note = 'Copy or close this draft before dictating again.';
       return;
@@ -150,7 +325,7 @@
     const recording = new Listener(platform.os);
     listener = recording;
     try {
-      await call(auto ? 'listen' : 'expand');
+      await call(picture ? 'canvas' : auto ? 'listen' : 'expand');
       if (id !== serial) return;
       timeout = setTimeout(() => {
         if (id !== serial) return;
@@ -251,6 +426,10 @@
         void voice('dictate', true);
       if (action === 'ask' && mode === null) void open('ask');
     }
+    void bridge
+      ?.invoke('hud_action', { action: 'supports-ink' })
+      .then((value) => (supportsInk = value === true))
+      .catch(() => {});
     void call('ready').then(() => {
       ready = true;
     });
@@ -369,7 +548,67 @@
         {/each}
       </div>
     {:else}
-      {#if phase !== 'idle'}
+      {#if frames.length && phase === 'idle'}
+        <div class="flex items-center gap-2 text-small">
+          <span class="min-w-0 flex-1 truncate">
+            {frames.length}
+            {frames.length === 1 ? 'window' : 'windows'} · {frames.map((f) => f.app).join(', ')}
+          </span>
+          <button onclick={removePicture}>{answer ? 'Clear marks' : 'Remove'}</button>
+        </div>
+        {#if !answer}<p class="text-small text-content-secondary">
+            Ask sends each full marked window, including covered areas.
+          </p>{/if}
+      {/if}
+      {#if picture && phase === 'idle'}
+        <WindowPicture
+          {picture}
+          bind:marks
+          {annotations}
+          readonly={!!answer}
+          remove={removePicture}
+        />
+      {/if}
+      {#if loading}
+        <p role="status" class="grid flex-1 place-items-center">Checking window access…</p>
+      {:else if consent}
+        <div class="flex flex-1 flex-col justify-center gap-3">
+          <strong>Let Uuli see a window when you ask?</strong>
+          <p>
+            {supportsInk
+              ? 'Draw over up to six windows or choose one picture.'
+              : 'Choose a window to share.'} Ask sends your marks and each full window to your AI, including
+            covered areas. Hide private details first.
+          </p>
+          <p class="text-small text-content-secondary">Turn this off anytime in Voice settings.</p>
+          <button
+            class="bg-accent-surface text-accent-label"
+            onclick={() => selectWindow(true, undefined, drawing)}
+          >
+            {drawing ? 'Turn on and draw' : 'Turn on and choose a window'}
+          </button>
+          <button onclick={() => (consent = false)}>Not now</button>
+        </div>
+      {:else if choices}
+        <strong>Choose a window</strong>
+        <p class="text-small text-content-secondary">
+          {platform.os === 'linux'
+            ? 'Only visible X11 windows with a verified app are listed. Native Wayland windows aren’t available here.'
+            : 'Select a visible app. Protected windows are excluded.'}
+        </p>
+        <div class="min-h-0 flex-1 overflow-auto">
+          {#each choices as choice (choice.key)}
+            <button
+              class="w-full flex-col items-start! px-3 py-2 text-start"
+              onclick={() => selectWindow(false, choice)}
+            >
+              <strong class="w-full truncate">{choice.title}</strong>
+              <span class="w-full truncate text-small text-content-secondary">{choice.app}</span>
+            </button>
+          {:else}<p>No eligible windows found.</p>{/each}
+        </div>
+        <button onclick={() => (choices = null)}>Back to question</button>
+      {:else if phase !== 'idle'}
         <div role="status" class="grid flex-1 place-items-center text-accent-label">
           {phase === 'opening'
             ? 'Starting microphone…'
@@ -383,6 +622,7 @@
         <div class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap select-text">{answer}</div>
       {:else}
         <textarea
+          class:short={!!picture}
           class="min-h-0 flex-1 resize-none rounded-xl bg-surface-inset p-3"
           bind:this={input}
           bind:value={text}
@@ -397,32 +637,50 @@
             }
           }}></textarea>
       {/if}
-      <footer class="flex items-center gap-2">
-        {#if phase === 'idle' || phase === 'listening'}<button
-            class="gap-1 px-2"
-            onclick={() => voice(mode === 'ask' ? 'ask' : 'dictate')}
-          >
-            <Icon name={phase === 'listening' ? 'stop' : 'mic'} size={17} />{phase === 'listening'
-              ? 'Finish'
-              : 'Speak'}
-          </button>{/if}
-        {#if phase === 'idle' && (answer || text.trim())}<button class="gap-1 px-2" onclick={copy}>
-            <Icon name="copy" size={15} />Copy
-          </button>{/if}
-        {#if mode === 'ask' && phase === 'idle'}<button
-            class="ms-auto bg-accent-surface px-4 text-accent-label"
-            disabled={!text.trim()}
-            onclick={() => {
-              if (answer) {
-                text = '';
-                answer = '';
-                note = '';
-              } else void ask();
-            }}
-          >
-            {answer ? 'New question' : 'Ask'}
-          </button>{/if}
-      </footer>
+      {#if !choices && !consent && !loading}
+        <footer class="flex items-center gap-2">
+          {#if mode === 'ask' && !answer && phase === 'idle' && !picture && !frames.length}
+            {#if supportsInk}<button onclick={() => selectWindow(false, undefined, true)}>
+                Draw
+              </button>{/if}
+            <button class="gap-1 px-2" onclick={() => selectWindow()}>
+              <Icon name="camera" size={16} />Window
+            </button>
+          {/if}
+          {#if phase === 'idle' || phase === 'listening'}<button
+              class="gap-1 px-2"
+              onclick={() => voice(mode === 'ask' ? 'ask' : 'dictate')}
+            >
+              <Icon name={phase === 'listening' ? 'stop' : 'mic'} size={17} />{phase === 'listening'
+                ? 'Finish'
+                : 'Speak'}
+            </button>{/if}
+          {#if phase === 'idle' && (answer || text.trim())}<button
+              class="gap-1 px-1"
+              onclick={copy}
+            >
+              <Icon name="copy" size={15} /><span
+                class={mode === 'ask' && !answer ? 'sr-only' : ''}
+              >
+                Copy
+              </span>
+            </button>{/if}
+          {#if mode === 'ask' && phase === 'idle'}<button
+              class="ms-auto bg-accent-surface px-4 text-accent-label"
+              disabled={!text.trim()}
+              onclick={() => {
+                if (answer) {
+                  removePicture();
+                  text = '';
+                  answer = '';
+                  note = '';
+                } else void ask();
+              }}
+            >
+              {answer ? 'New question' : 'Ask'}
+            </button>{/if}
+        </footer>
+      {/if}
     {/if}
     {#if note}<p role="status" class="text-small text-content-secondary max-h-16 overflow-auto">
         {note}
@@ -526,6 +784,9 @@
   }
   main:not(.rest) {
     font-size: 14px;
+  }
+  textarea.short {
+    flex: 0 0 74px;
   }
   main.expanded {
     flex-direction: column;

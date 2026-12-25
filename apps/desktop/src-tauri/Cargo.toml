@@ -56,10 +56,13 @@ webview2-com = "=0.39.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
+  "Win32_System_LibraryLoader",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Isolation",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_Xps",
   "Win32_System_Console",
   "Win32_System_DataExchange",
   "Win32_System_JobObjects",
@@ -82,6 +85,8 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Read only a chosen X11 window pixmap and verify the owning process via XRes.
+x11rb = { version = "=0.13.2", features = ["composite", "res"] }
 # Use the same rustix as tempfile for Linux package seals.
 rustix = { version = "=1.1.6", features = ["fs"] }
 # Tauri's GTK window and its image loader for the native print controls.

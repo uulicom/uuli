@@ -1,0 +1,7 @@
+{
+  "uuid": "uuli-window-ink@uuli.com",
+  "name": "Uuli Window Ink (Dev)",
+  "description": "Draw across windows and show answers in place. Only Uuli Dev can request a drawing. Press Enter to include each marked window in full, or Escape to cancel.",
+  "shell-version": ["46", "51"],
+  "version": 1
+}

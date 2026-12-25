@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { READ_FAILED, send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -37,6 +38,12 @@
     <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
       {#if failed}
         {READ_FAILED}
+      {:else if platform.os !== 'darwin'}
+        Choose a window or draw across up to six windows. Ask sends your marks and each full window
+        to your AI, including covered areas. Hide private details first. Uuli reads English text
+        locally.
+        {#if platform.os === 'linux'}Drawing requires the Uuli Dev GNOME extension. The window
+          picker supports X11 apps.{/if}
       {:else}
         When you ask from the pill, Uuli uses the front window. Drawing instead includes each full
         window you touch, even parts behind another window. Hide private details before asking. Uuli

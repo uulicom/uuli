@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PillSees from './PillSees.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { hud, startHud } from './hud.svelte.ts';
@@ -22,6 +23,7 @@
       />
     </div>
     {#if hud.enabled}
+      <PillSees />
       <div class="flex items-center gap-4 p-4">
         {#if hud.portal}
           <div class="min-w-0 flex-1">
