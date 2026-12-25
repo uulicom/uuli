@@ -3,6 +3,16 @@
 export const modes = ['agent', 'dictation', 'pill', 'chat', 'voice', 'setup'] as const;
 export const signals = ['silent', 'quiet', 'normal', 'high'] as const;
 export const states = [
+  'shortcut',
+  'shortcut-busy',
+  'first-frame',
+  'retry-stopped',
+  'retry-stalled',
+  'retry-silent',
+  'recovered',
+  'retrying',
+  'partial',
+  'stalled',
   'opening',
   'permission',
   'live',

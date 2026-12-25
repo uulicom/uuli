@@ -41,8 +41,31 @@ export const micState = {
   unavailable: 4,
   silent: 5,
   disconnected: 6,
-  interrupted: 7
+  interrupted: 7,
+  retrying: 8,
+  partial: 9,
+  stalled: 10
 } as const;
+// Mac status contains no samples. Latency is offset by one to reserve zero
+// for "no frames yet". A short response can also come from an older shell.
+export function micProgress(bytes: Uint8Array) {
+  const flags = bytes[1] ?? 0;
+  const latency = (bytes[2] ?? 0) | ((bytes[3] ?? 0) << 8);
+  return {
+    status: bytes[0] ?? micState.unavailable,
+    attempt: flags & 7,
+    partial: !!(flags & 8),
+    cause: ([undefined, 'retry-stopped', 'retry-stalled', 'retry-silent'] as const)[flags >> 4],
+    firstFrame: latency ? latency - 1 : undefined
+  };
+}
+
+// Only the native recorder can append a Partial byte after the PCM words.
+export function recordingPayload(bytes: Uint8Array) {
+  const partial = bytes.length >= 9 && bytes.length % 4 === 1 && bytes.at(-1) === micState.partial;
+  return { partial, audio: partial ? bytes.subarray(0, -1) : bytes };
+}
+
 export function micReason(status: number) {
   return (
     (Object.keys(micState) as (keyof typeof micState)[]).find((key) => micState[key] === status) ??
@@ -58,6 +81,10 @@ export function micMessage(status: number, app: string) {
       return 'Turn on ' + app + ' in System Settings under Privacy & Security, Microphone.';
     case micState.opening:
       return 'The microphone was still opening. Hold the shortcut again and speak after the higher note.';
+    case micState.stalled:
+      return 'The microphone stopped sending audio. Check your input and try again.';
+    case micState.retrying:
+      return 'Still reconnecting. Hold the shortcut until you hear the higher note.';
     case micState.interrupted:
       return 'Microphone startup was interrupted. Hold the shortcut again and wait for the higher note.';
     case micState.disconnected:

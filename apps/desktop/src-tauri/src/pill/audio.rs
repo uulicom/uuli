@@ -264,24 +264,24 @@ pub fn pill_audio(id: u32, action: String) -> Result<Response, &'static str> {
             "status" if press.started => {
                 drop(press);
                 let state = uuli_mic_read(id, std::ptr::null_mut(), copy_bytes);
-                data.push(state as u8);
+                data.extend_from_slice(&state.to_le_bytes());
             }
-            // Recover text without authorizing any action while the key is still down.
-            "recover" if press.started => {
-                press.cancel(id);
-                uuli_mic_end(id, false);
-                drop(press);
-                let state = uuli_mic_read(id, std::ptr::from_mut(&mut data).cast(), copy_bytes);
-                if data.is_empty() {
-                    data.push(state as u8);
+            "finish" | "recover"
+                if press.started && (action == "recover" || press.mode.is_none()) =>
+            {
+                let recover = action == "recover";
+                if recover {
+                    press.cancel(id);
+                    uuli_mic_end(id, false);
                 }
-            }
-            "finish" if press.started && press.mode.is_none() => {
                 drop(press);
                 let state = uuli_mic_read(id, std::ptr::from_mut(&mut data).cast(), copy_bytes);
-                if data.is_empty() {
+                // PCM has a whole number of Float32 words. A trailing Partial
+                // byte marks a gap and prevents delivery, even on late key-up.
+                const PARTIAL: i32 = 9;
+                if data.is_empty() || state == PARTIAL {
                     data.push(state as u8);
-                } else {
+                } else if !recover {
                     let mut current = PRESS.lock().map_err(|_| "busy")?;
                     if current.id == id {
                         let keys = super::native::key_presses();

@@ -6,6 +6,7 @@
 #import <assert.h>
 
 static unsigned starts, stops, readyNotes;
+static BOOL failStart;
 static dispatch_block_t timer;
 static void schedule(dispatch_time_t when, dispatch_queue_t queue, dispatch_block_t block) {
     if (queue == dispatch_get_main_queue()) {
@@ -42,6 +43,7 @@ static void schedule(dispatch_time_t when, dispatch_queue_t queue, dispatch_bloc
 }
 - (BOOL)startAndReturnError:(NSError **)error {
     starts++;
+    if (failStart) return NO;
     self.running = YES;
     return YES;
 }
@@ -93,6 +95,8 @@ int main(void) {
           buffer.floatChannelData[0][0] = 0.25f;
           first.engine.running = NO;
           tick();
+          assert(starts == 1 && clip.state == Retrying);
+          tick();
           assert(starts == 2 && stops == 1 && clip.token == 1 && clip != first);
           AVAudioTime *when = [AVAudioTime timeWithSampleTime:0 atRate:48000];
           stale(buffer, when);
@@ -101,9 +105,25 @@ int main(void) {
           assert(readyNotes == 1 && clip.state == Live && clip.audio.length == 2 * sizeof(float));
           clip.engine.running = NO;
           tick();
-          assert(!timer && starts == 2 && clip.state == Live);
+          assert(timer && starts == 2 && clip.state == Retrying && clip.partial);
+          tick();
+          assert(clip.state == Opening && clip.partial && starts == 3);
+          clip.engine.tap(buffer, when);
+          assert(clip.state == Live && clip.audio.length == 3 * sizeof(float));
+          atomic_store(&held, 0);
+          tick();
+          assert(!timer);
+        });
+        size_t partial = 0;
+        assert(uuli_mic_read(1, &partial, copied) == Partial && partial == 3 * sizeof(float));
+        assert(uuli_mic_read(1, &partial, copied) == Unavailable);
+        dispatch_sync(work(), ^{
+          AVAudioTime *when = [AVAudioTime timeWithSampleTime:0 atRate:48000];
 
           begin(2);
+          AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc]
+              initWithPCMFormat:[clip.engine outputFormatForBus:0] frameCapacity:1];
+          buffer.frameLength = 1;
           clip.engine.running = NO;
           uuli_mic_end(2, true);
           tick();
@@ -115,40 +135,61 @@ int main(void) {
           tick();
           assert(!timer && starts == 1);
 
+          failStart = YES;
+          begin(4);
+          tick();
+          assert(clip.state == Retrying);
+          failStart = NO;
+          tick();
+          assert(starts == 2 && clip.engine.running);
+          atomic_store(&held, 0);
+          tick();
+          assert(!timer);
+
           begin(5);
-          for (int i = 0; i < 3; i++) {
+          for (int i = 0; i <= StartupRetries; i++) {
               clip.engine.running = NO;
               tick();
+              if (i < StartupRetries) tick();
           }
-          assert(!timer && starts == 3 && stops == 3 && !readyNotes);
+          assert(!timer && starts == StartupRetries + 1 && stops == starts && !readyNotes);
           assert(clip.state == Interrupted && Interrupted == 7 && !clip.engine);
 
-          // An engine that never calls the tap and one that delivers only zeros
-          // each get one fresh start. A noise gate can still open on later speech.
-          for (int frames = 0; frames <= 1; frames++) {
-              begin(6 + frames);
-              buffer.floatChannelData[0][0] = 0;
-              if (frames)
-                  clip.engine.tap(buffer, when);
-              for (int i = 0; i < StartupChecks - 1; i++)
-                  tick();
-              assert(starts == 1);
-              tick();
-              assert(starts == 2 && stops == 1 && !readyNotes);
-              for (int i = 0; i < 2 * StartupChecks; i++)
-                  tick();
-              assert(starts == 2 && clip.state == Opening);
-              buffer.floatChannelData[0][0] = 0.25f;
+          // A running engine with no callbacks is bounded, even after reopening.
+          begin(6);
+          while (timer && starts <= StartupRetries + 1) tick();
+          assert(!timer && starts == StartupRetries + 1 && clip.state == Stalled);
+
+          // Continuous zero frames can be a noise gate. Allow late speech.
+          begin(7);
+          buffer.floatChannelData[0][0] = 0;
+          for (int i = 0; i < StartupChecks; i++) {
               clip.engine.tap(buffer, when);
               tick();
-              assert(readyNotes == 1 && clip.state == Live && !timer);
           }
+          assert(clip.state == Retrying && clip.cause == 3);
+          tick();
+          for (int i = 0; i < 2 * StartupChecks; i++) {
+              clip.engine.tap(buffer, when);
+              tick();
+          }
+          assert(starts == 2 && clip.state == Opening);
+          buffer.floatChannelData[0][0] = 0.25f;
+          clip.engine.tap(buffer, when);
+          tick();
+          assert(readyNotes == 1 && clip.state == Live && timer);
+          for (int i = 0; i < StartupChecks; i++) tick();
+          assert(clip.partial && clip.state == Retrying && clip.cause == 2);
+          atomic_store(&held, 0);
+          tick();
+          assert(starts == 2 && !timer);
 
           begin(8);
           buffer.floatChannelData[0][0] = 0.0000001f;
-          clip.engine.tap(buffer, when);
-          for (int i = 0; i < 2 * StartupChecks; i++)
+          for (int i = 0; i < 2 * StartupChecks; i++) {
+              clip.engine.tap(buffer, when);
               tick();
+          }
           assert(starts == 1 && clip.state == Opening && !readyNotes);
           atomic_store(&held, 0);
           tick();
@@ -161,8 +202,11 @@ int main(void) {
           buffer.floatChannelData[0][0] = .25f;
           clip.engine.tap(buffer, when);
           tick();
-          assert(clip.state == Live && !timer);
+          assert(clip.state == Live && timer);
+          dispatch_block_t pending = timer;
+          timer = nil;
           expireRecording(9);
+          pending();
           assert(!atomic_load(&held) && !clip.engine && timer);
         });
         size_t length = 0;
