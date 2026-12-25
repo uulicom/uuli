@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const read = (path) => readFileSync(path, 'utf8').trim();
-const publicKey = () =>
+export const publicKey = () =>
   JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).plugins.updater.pubkey;
 const decode = (text) => Buffer.from(text, 'base64');
 const decoded = (text) => decode(text).toString('utf8').trim().split('\n');
@@ -62,24 +62,27 @@ export async function verifyUpdate(file, version, signature, key) {
     throw Error('Invalid updater signature');
 }
 
+export function sign(file, version) {
+  if (!process.env.TAURI_SIGNING_PRIVATE_KEY || !process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+    throw Error('Set the Uuli updater signing secrets in release');
+  execFileSync(
+    process.execPath,
+    [
+      'node_modules/@tauri-apps/cli/tauri.js',
+      'signer',
+      'sign',
+      '--app-version',
+      version,
+      resolve(file)
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit'] }
+  );
+  return read(file + '.sig');
+}
 if (import.meta.main) {
   const [mode, file, version] = process.argv.slice(2);
-  if (mode === 'sign') {
-    if (!process.env.TAURI_SIGNING_PRIVATE_KEY || !process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
-      throw Error('Set the Uuli updater signing secrets in release');
-    execFileSync(
-      process.execPath,
-      [
-        'node_modules/@tauri-apps/cli/tauri.js',
-        'signer',
-        'sign',
-        '--app-version',
-        version,
-        resolve(file)
-      ],
-      { stdio: ['ignore', 'ignore', 'inherit'] }
-    );
-  } else if (mode !== 'verify') throw Error('Expected sign or verify');
+  if (mode === 'sign') sign(file, version);
+  else if (mode !== 'verify') throw Error('Expected sign or verify');
   const signature = read(file + '.sig');
   const latest = manifest(version, basename(file), signature);
   await verifyUpdate(file, version, signature, publicKey());

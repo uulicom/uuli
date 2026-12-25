@@ -724,8 +724,8 @@ const linuxLabels: Record<string, Partial<Pick<Setting, 'title' | 'about' | 'ali
     aliases: 'tts audio sound microphone voice input speech recognition transcription'
   },
   updates: {
-    about: 'Update Uuli with a newer package for your Linux distribution.',
-    aliases: 'install download upgrade version about rpm deb'
+    about: 'Check for a signed package and approve the update on your system.',
+    aliases: 'automatic check now install download upgrade version about rpm deb'
   }
 };
 const linuxSettings = settings.map((item) => ({ ...item, ...linuxLabels[item.id] }));
@@ -811,7 +811,6 @@ const macControls = new Set([
   'permissions',
   'dictation-models',
   'vocabulary',
-  'updates',
   'due'
 ]);
 

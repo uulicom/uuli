@@ -1,9 +1,10 @@
-//! Only the installed Mac app checks for releases. Only the shell sees the
+//! Only an installed desktop app checks for releases. Only the shell sees the
 //! signed package. The core can request a check or approve that exact version.
 use crate::{env, server};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,10 +13,46 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 static START: Once = Once::new();
 
+fn target() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    return Some("darwin-aarch64");
+    #[cfg(windows)]
+    return match std::env::consts::ARCH {
+        "x86_64" => Some("windows-x86_64-nsis"),
+        "aarch64" => Some("windows-aarch64-nsis"),
+        _ => None,
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::utils::{config::BundleType, platform::bundle_type};
+        match (bundle_type()?, std::env::consts::ARCH) {
+            (BundleType::Deb, "x86_64") => Some("linux-x86_64-deb"),
+            (BundleType::Deb, "aarch64") => Some("linux-aarch64-deb"),
+            (BundleType::Rpm, "x86_64") => Some("linux-x86_64-rpm"),
+            (BundleType::Rpm, "aarch64") => Some("linux-aarch64-rpm"),
+            _ => None,
+        }
+    }
+}
+
 pub fn enabled() -> bool {
-    !cfg!(debug_assertions)
-        && std::env::current_exe()
-            .is_ok_and(|exe| exe.ends_with("Contents/MacOS/uuli") && !exe.starts_with("/Volumes"))
+    if cfg!(debug_assertions)
+        || crate::windows_sample()
+        || target().is_none()
+        || std::env::var_os("UULI_SANDBOX").is_some()
+    {
+        return false;
+    }
+    std::env::current_exe().is_ok_and(|exe| {
+        #[cfg(target_os = "macos")]
+        return exe.ends_with("Contents/MacOS/uuli") && !exe.starts_with("/Volumes");
+        #[cfg(windows)]
+        return exe
+            .file_name()
+            .is_some_and(|f| f.eq_ignore_ascii_case("uuli.exe"));
+        #[cfg(target_os = "linux")]
+        return exe == Path::new("/usr/bin/uuli");
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, serde::Serialize)]
@@ -109,7 +146,7 @@ const CHECK_FAILED: &str = "Uuli couldn’t check for updates. Try again later."
 const NETWORK_FAILED: &str =
     "Uuli couldn’t download the update. Check your connection and try again.";
 const VERIFY_FAILED: &str = "Uuli couldn’t verify the update. Nothing was installed.";
-const SAVE_FAILED: &str = "Uuli couldn’t save the update. Check the available space on your Mac.";
+const SAVE_FAILED: &str = "Uuli couldn’t save the update. Check the available disk space.";
 
 struct Launch {
     transfer: Option<Transfer>,
@@ -136,7 +173,7 @@ impl Launch {
 
     fn status(&self) -> Value {
         let progress = self.progress();
-        json!({"phase":self.phase,"version":self.version,"progress":progress,"failure":self.failure})
+        json!({"systemApproval":cfg!(target_os = "linux"),"phase":self.phase,"version":self.version,"progress":progress,"failure":self.failure})
     }
 
     fn offer(&mut self, version: &str) {
@@ -257,18 +294,52 @@ fn tell(port: u16, phase: &str, version: Option<&str>, launch: bool) -> Option<V
     serde_json::from_str(&answer).ok()
 }
 
-fn package_url(version: &str, url: &str) -> bool {
-    let Some(build)=url.strip_prefix(&format!("https://github.com/uulicom/uuli/releases/download/v{version}/Uuli-{version}-macOS-arm64-"))
-        .and_then(|f|f.strip_suffix(".app.tar.gz")) else{return false};
+// Pin the complete GitHub path and require the signed filename too. A release contains
+// multiple valid signatures for the same version, but only one is for this package.
+fn package_url(target: &str, version: &str, url: &str) -> bool {
+    let (prefix, suffix) = match target {
+        "darwin-aarch64" => (format!("Uuli-{version}-macOS-arm64-"), ".app.tar.gz"),
+        "windows-x86_64-nsis" => (format!("Uuli_{version}_x64-setup-"), ".exe"),
+        "windows-aarch64-nsis" => (format!("Uuli_{version}_arm64-setup-"), ".exe"),
+        "linux-x86_64-deb" => (format!("Uuli_{version}_amd64-"), ".deb"),
+        "linux-aarch64-deb" => (format!("Uuli_{version}_arm64-"), ".deb"),
+        "linux-x86_64-rpm" => (format!("Uuli-{version}-1.x86_64-"), ".rpm"),
+        "linux-aarch64-rpm" => (format!("Uuli-{version}-1.aarch64-"), ".rpm"),
+        _ => return false,
+    };
+    let Some(build) = url
+        .strip_prefix(&format!(
+            "https://github.com/uulicom/uuli/releases/download/v{version}/{prefix}"
+        ))
+        .and_then(|f| f.strip_suffix(suffix))
+    else {
+        return false;
+    };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     build
         .split_once('-')
         .is_some_and(|(run, attempt)| digits(run) && digits(attempt))
 }
 
+fn matches_file(signature: &str, url: &str, version: &str) -> bool {
+    let Some(name) = url.rsplit('/').next() else {
+        return false;
+    };
+    STANDARD
+        .decode(signature)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|s| minisign_verify::Signature::decode(&s).ok())
+        .is_some_and(|s| {
+            s.trusted_comment()
+                .ends_with(&format!("\tfile:{name}\tversion:{version}"))
+        })
+}
+
 fn check(app: &AppHandle) -> Result<Option<Update>, String> {
     let updater = app
         .updater_builder()
+        .target(target().ok_or("unknown package")?)
         .timeout(Duration::from_secs(5))
         .version_comparator(|current, release| {
             release.version.pre.is_empty()
@@ -279,7 +350,15 @@ fn check(app: &AppHandle) -> Result<Option<Update>, String> {
         .map_err(|e| e.to_string())?;
     let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())?;
     if let Some(update) = &found {
-        if !package_url(&update.version, update.download_url.as_str()) {
+        if !package_url(
+            &update.target,
+            &update.version,
+            update.download_url.as_str(),
+        ) || !matches_file(
+            &update.signature,
+            update.download_url.as_str(),
+            &update.version,
+        ) {
             return Err("unexpected release URL".into());
         }
     }
@@ -289,7 +368,13 @@ fn check(app: &AppHandle) -> Result<Option<Update>, String> {
 // Keep one archive on disk rather than holding the bundled models in memory while the user waits.
 // A cache hit must pass verification against the newly fetched manifest, including its version.
 fn cached(update: &Update, path: &Path) -> Option<Vec<u8>> {
-    let bytes = fs::read(path).ok()?;
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(1 << 31).read_to_end(&mut bytes).ok()?;
     update.verify(&bytes).ok()?;
     Some(bytes)
 }
@@ -355,18 +440,92 @@ fn download(update: &Update, path: &Path) -> Result<(), &'static str> {
     if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
         t.finishing = Some("Saving the update…");
     }
-    let temp = path.with_extension("part");
-    fs::write(&temp, bytes)
-        .and_then(|()| fs::rename(&temp, path))
-        .map_err(|_| {
-            let _ = fs::remove_file(&temp);
-            SAVE_FAILED
-        })
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or(SAVE_FAILED)?)
+        .map_err(|_| SAVE_FAILED)?;
+    temp.write_all(&bytes).map_err(|_| SAVE_FAILED)?;
+    temp.persist(path).map_err(|_| SAVE_FAILED)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+use cached as install_package;
+
+// Linux needs a pathname for system approval. Seal a disk-backed cache copy in an
+// anonymous file, then compare the sealed contents with the verified bytes. Drop the
+// large buffer first so the installer never needs two packages' worth of memory.
+#[cfg(target_os = "linux")]
+fn install_package(update: &Update, path: &Path) -> Option<fs::File> {
+    use sha2::{Digest, Sha256};
+    let bytes = cached(update, path)?;
+    let size = bytes.len() as u64;
+    let digest = Sha256::digest(&bytes);
+    drop(bytes);
+    sealed_file(path, size, digest.into())
+}
+
+#[cfg(target_os = "linux")]
+fn sealed_file(path: &Path, size: u64, expected: [u8; 32]) -> Option<fs::File> {
+    use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
+    use sha2::{Digest, Sha256};
+    use std::io::{copy, Read, Seek};
+    let mut package = fs::File::from(
+        memfd_create(
+            "uuli-update",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )
+        .ok()?,
+    );
+    let input = fs::File::open(path).ok()?;
+    if !input.metadata().ok()?.is_file()
+        || copy(&mut input.take(size + 1), &mut package).ok()? != size
+    {
+        return None;
+    }
+    fcntl_add_seals(
+        &package,
+        SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE | SealFlags::SEAL,
+    )
+    .ok()?;
+    package.rewind().ok()?;
+    let mut digest = Sha256::new();
+    copy(&mut package, &mut digest).ok()?;
+    let actual: [u8; 32] = digest.finalize().into();
+    (actual == expected).then_some(package)
+}
+
+// Only the system dialog may ask for authorization. Never retry cancellation with sudo.
+#[cfg(target_os = "linux")]
+fn install(update: &Update, package: &fs::File) -> Result<(), ()> {
+    use std::os::fd::AsRawFd;
+    let (installer, option) = match update.target.as_str() {
+        "linux-aarch64-deb" | "linux-x86_64-deb" => ("/usr/bin/dpkg", "-i"),
+        "linux-aarch64-rpm" | "linux-x86_64-rpm" => ("/usr/bin/rpm", "-U"),
+        _ => return Err(()),
+    };
+    let path = format!("/proc/{}/fd/{}", std::process::id(), package.as_raw_fd());
+    let status = std::process::Command::new("/usr/bin/pkexec")
+        .args(["--disable-internal-agent", installer, option])
+        .arg(path)
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|_| ())?;
+    status.success().then_some(()).ok_or(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn install(update: &Update, bytes: &[u8]) -> Result<(), ()> {
+    update.install(bytes).map_err(|_| ())
 }
 
 fn run(app: AppHandle, port: u16) {
     let log = env::log_file();
-    let path: PathBuf = env::uuli_home().join("mac-update.tar.gz");
+    let path = env::uuli_home().join(if cfg!(target_os = "macos") {
+        "mac-update.tar.gz"
+    } else {
+        "desktop-update.bin"
+    });
     let mut ready: Option<Update> = None;
     let mut phase = "idle";
     loop {
@@ -401,7 +560,17 @@ fn run(app: AppHandle, port: u16) {
             }
             if let Some(update) = &ready {
                 if reply["install"].as_str() == Some(update.version.as_str()) {
-                    let Some(bytes) = cached(update, &path) else {
+                    // NSIS can close other running copies by filename, including Dev.
+                    #[cfg(windows)]
+                    if server::port_taken(4610) || server::port_taken(4611) {
+                        let mut state = LAUNCH.lock().unwrap();
+                        state.failure = Some("Close Uuli Dev and try the update again.");
+                        state.finish();
+                        ready = None;
+                        phase = "failed";
+                        continue;
+                    }
+                    let Some(package) = install_package(update, &path) else {
                         let mut state = LAUNCH.lock().unwrap();
                         state.failure = Some(VERIFY_FAILED);
                         state.finish();
@@ -415,8 +584,10 @@ fn run(app: AppHandle, port: u16) {
                     {
                         server::note(&log, "installing update");
                         server::stop();
-                        // Tauri verifies the signature once more before touching the bundle.
-                        match update.install(&bytes) {
+                        // Windows exits inside the installer. Discard its verified cache first.
+                        #[cfg(windows)]
+                        let _ = fs::remove_file(&path);
+                        match install(update, &package) {
                             Ok(()) => {
                                 let _ = fs::remove_file(&path);
                             }
@@ -518,18 +689,83 @@ mod tests {
         assert_eq!(launch.phase, Phase::Open);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_installation_keeps_only_the_verified_bytes_during_approval() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cached");
+        fs::write(&path, b"validated").unwrap();
+        let digest = Sha256::digest(b"validated").into();
+        assert!(sealed_file(&path, 8, digest).is_none());
+        let mut file = sealed_file(&path, 9, digest).unwrap();
+        assert!(file.write_all(b"!").is_err());
+        assert!(file.set_len(1).is_err());
+        fs::write(&path, b"malicious").unwrap();
+        assert!(sealed_file(&path, 9, digest).is_none());
+        let actual = fs::read(format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            file.as_raw_fd()
+        ))
+        .unwrap();
+        assert_eq!(actual, b"validated");
+    }
+
+    #[test]
+    fn expected_file_and_version_must_match_the_signature_metadata() {
+        let name = "Uuli_1.0.2_x64-setup-12-3.exe";
+        let url = format!("https://github.com/uulicom/uuli/releases/download/v1.0.2/{name}");
+        let mut packet = [0u8; 74];
+        packet[..2].copy_from_slice(b"ED");
+        let signature = STANDARD.encode(format!(
+            "untrusted comment: sample\n{}\ntrusted comment: timestamp:0\tfile:{name}\tversion:1.0.2\n{}",
+            STANDARD.encode(packet),
+            STANDARD.encode([0u8; 64])
+        ));
+        assert!(matches_file(&signature, &url, "1.0.2"));
+        assert!(!matches_file(&signature, &url, "1.0.3"));
+        assert!(!matches_file(
+            &signature,
+            &url.replace("x64", "arm64"),
+            "1.0.2"
+        ));
+    }
+
+    #[test]
+    fn each_installer_is_exclusive_to_its_target() {
+        let files = [
+            ("windows-x86_64-nsis", "Uuli_1.0.2_x64-setup-12-3.exe"),
+            ("windows-aarch64-nsis", "Uuli_1.0.2_arm64-setup-12-3.exe"),
+            ("linux-x86_64-deb", "Uuli_1.0.2_amd64-12-3.deb"),
+            ("linux-aarch64-deb", "Uuli_1.0.2_arm64-12-3.deb"),
+            ("linux-x86_64-rpm", "Uuli-1.0.2-1.x86_64-12-3.rpm"),
+            ("linux-aarch64-rpm", "Uuli-1.0.2-1.aarch64-12-3.rpm"),
+        ];
+        for (expected, name) in files {
+            let url = format!("https://github.com/uulicom/uuli/releases/download/v1.0.2/{name}");
+            for (target, _) in files {
+                assert_eq!(package_url(target, "1.0.2", &url), expected == target);
+            }
+            assert!(!package_url(expected, "1.0.2", &format!("{url}?extra")));
+            assert!(!matches_file("", &url, "1.0.2"));
+        }
+    }
+
     #[test]
     fn restricts_updates_to_the_right_release_and_architecture() {
         let url="https://github.com/uulicom/uuli/releases/download/v1.0.2/Uuli-1.0.2-macOS-arm64-123-2.app.tar.gz";
-        assert!(package_url("1.0.2", url));
-        assert!(!package_url("1.0.1", url));
+        assert!(package_url("darwin-aarch64", "1.0.2", url));
+        assert!(!package_url("darwin-aarch64", "1.0.1", url));
         for changed in [
             url.replace("github.com", "example.org"),
             url.replace("arm64", "x64"),
             url.replace("123-2", "../other"),
             url.replace("123-2", "1-2-3"),
         ] {
-            assert!(!package_url("1.0.2", &changed));
+            assert!(!package_url("darwin-aarch64", "1.0.2", &changed));
         }
         assert!(!enabled());
     }

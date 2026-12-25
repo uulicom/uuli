@@ -2,21 +2,22 @@ import { record } from '#lib/server/diagnostics.ts';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { memory } from '@uuli/memory';
-import { MacUpdates, updateGate, type Preferences } from '#lib/server/updates.ts';
+import { DesktopUpdates, updateGate, type Preferences } from '#lib/server/updates.ts';
 import { fromShell } from '#lib/server/sign-in.ts';
 import { chatsRunning } from '#lib/server/chats.ts';
 import { sendsPending } from '#lib/server/ready/index.ts';
 import { revealBusy } from '#lib/server/pipeline.ts';
 import { commandsRunning } from '#lib/server/live/guard.ts';
 
-const setting = 'mac-updates';
-let controller: Promise<MacUpdates> | undefined;
+const setting = process.platform === 'darwin' ? 'mac-updates' : 'desktop-updates';
+let controller: Promise<DesktopUpdates> | undefined;
 function updates() {
   const version = process.env.UULI_UPDATER ?? '';
   return (controller ??= (async () =>
-    new MacUpdates(
+    new DesktopUpdates(
       version,
-      version ? await (await memory()).getSetting<Preferences>(setting) : null
+      version ? await (await memory()).getSetting<Preferences>(setting) : null,
+      process.platform === 'linux'
     ))().catch((e) => {
     controller = undefined;
     throw e;

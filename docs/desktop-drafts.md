@@ -2,7 +2,17 @@
 
 Open **Actions → Desktop installer draft** on `main`. The [workflow](../.github/workflows/mac-draft.yml) uses the Mac release plan for the commit and patch version. A maintainer can also choose **Run workflow** on main. Allow the entire run to finish before downloading from **Releases → Draft**. Only a human maintainer publishes. Do not publish a partially uploaded draft.
 
-When the repository variable `UULI_DESKTOP_DRAFTS` is `true`, the draft requires the notarized Mac app, two signed Windows installers and four Linux packages. With the variable off, the next successful Mac draft refresh removes previous generated Windows and Linux assets to avoid mixing commits. The Mac update feed is unchanged. GitHub Actions artifacts in a public repository can be downloaded by signed-in GitHub users. Keep private profiles and credentials out of all build inputs.
+When the repository variable `UULI_DESKTOP_DRAFTS` is `true`, the draft requires the notarized Mac app, two signed Windows installers and four Linux packages. With the variable off, the next successful Mac draft refresh removes previous generated Windows and Linux assets to avoid mixing commits. The update feed keeps the Mac entry and only includes the six additional installers on a combined draft. GitHub Actions artifacts in a public repository can be downloaded by signed-in GitHub users. Keep private profiles and credentials out of all build inputs.
+
+## Verify the desktop update feed
+
+The main-only `release` environment uses the same updater key as the Mac. The Windows Authenticode signature remains in place. The updater checks a separate signature for each installer, including its filename and version. Linux packages still lack a distribution signature. Keep the system’s normal package policies in place.
+
+Check the signatures in `latest.json` and all checksums before publication. A draft cannot trigger the public updater. For an upgrade test, use a previous updater-enabled build and a newer public release on a disposable profile. Older releases without this support need one manual installation first. Dev and the Windows sample stay out of this flow.
+
+- Check that **Open Uuli** defers the splash offer and **Software updates** shows the same transfer. Start a chat before choosing **Install now** and verify that the restart waits until idle.
+- On Windows, quit Dev first, then verify that NSIS reopens the installed app with the same profile.
+- On Linux, cancel the system prompt once and check that Uuli reopens on the old version. Retry and approve. Verify the installed version with `dpkg-query -W uuli` or `rpm -q uuli`. Linux does not schedule an unattended install.
 
 ## Configure Windows signing
 

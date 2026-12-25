@@ -121,7 +121,9 @@
         checking: ['Checking for updates…', 'You can open Uuli while we check.'],
         offer: [
           `Uuli ${version} is available`,
-          'Install and restart, or open Uuli and update later in Settings.'
+          state.systemApproval
+            ? 'Your system will ask for permission to install. You can also update later in Settings.'
+            : 'Install and restart, or open Uuli and update later in Settings.'
         ],
         downloading: [
           `Downloading Uuli ${version}…`,

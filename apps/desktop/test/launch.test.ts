@@ -43,7 +43,12 @@ test('the splash offers only the announced version and lets me leave during down
         choices.push(action);
         phase = action === 'install' ? 'downloading' : 'open';
       }
-      return { phase, progress, version: phase === 'checking' ? '' : '1.2.3' };
+      return {
+        phase,
+        progress,
+        systemApproval: true,
+        version: phase === 'checking' ? '' : '1.2.3'
+      };
     }
   };
   runInNewContext(readFileSync(new URL('../loading/launch.js', import.meta.url), 'utf8'), {
@@ -63,6 +68,7 @@ test('the splash offers only the announced version and lets me leave during down
   await poll!();
   assert.match(elements.title.textContent, /1[.]2[.]3/);
   assert.equal(elements.install.hidden, false);
+  assert.match(elements.detail.textContent, /ask for permission/);
   assert.deepEqual(choices, []);
   assert.equal(elements.transfer.hidden, false);
   assert.equal(elements.arc.attrs.get('stroke-dashoffset'), '36');

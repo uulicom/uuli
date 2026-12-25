@@ -1035,9 +1035,9 @@
               on Linux.
             </p>{/if}
         </section>
-        {#if platform.os === 'darwin'}<section id="updates" tabindex="-1" class="grid gap-3">
-            <Updates />
-          </section>{/if}
+        <section id="updates" tabindex="-1" class="grid gap-3">
+          <Updates />
+        </section>
         <div id="reactions" tabindex="-1"><Reactions /></div>
       {:else if section === 'privacy'}
         <section

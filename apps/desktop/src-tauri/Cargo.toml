@@ -16,6 +16,11 @@ tauri-build = { version = "=2.7.4", features = [] }
 # macos-private-api: the pill's window is see-through (src/pill.rs), which Tauri offers only with
 # this feature and `macOSPrivateApi` in tauri.conf.json. It does nothing off the Mac.
 tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "macos-private-api"] }
+# Authenticate the release, version and installer name with the same parser as Tauri.
+tauri-plugin-updater = "=2.14.1"
+base64 = "=0.23.1"
+minisign-verify = "=0.3.0"
+tempfile = "=3.27.0"
 tauri-plugin-dialog = "=2.8.4"
 # Control Option U opens the floating panel over any app (src/overlay.rs).
 tauri-plugin-global-shortcut = "=2.4.1"
@@ -68,6 +73,8 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Use the same rustix as tempfile for Linux package seals.
+rustix = { version = "=1.1.6", features = ["fs"] }
 # Tauri's GTK window and its image loader for the native print controls.
 gtk = "=0.18.2"
 # Use the session bus directly for silent reminders. Already built by GTK.
@@ -82,7 +89,6 @@ tauri-plugin-single-instance = "=2.5.5"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "=0.6.2"
 security-framework = "=3.7.0"
-tauri-plugin-updater = "=2.14.1"
 # The centred window buttons and the instant zoom (src/window_controls.rs).
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", features = ["NSGeometry", "NSArray", "NSDictionary", "NSString", "NSValue"] }

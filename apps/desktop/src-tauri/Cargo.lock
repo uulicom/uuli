@@ -4685,17 +4685,20 @@ dependencies = [
 name = "uuli"
 version = "0.0.1"
 dependencies = [
+ "base64 0.23.1",
  "block2",
  "cc",
  "getrandom 0.3.4",
  "gio",
  "gtk",
  "libc",
+ "minisign-verify",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-service-management",
  "open",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
@@ -4707,6 +4710,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "webkit2gtk",
  "webview2-com",
  "windows",

@@ -35,7 +35,6 @@ mod server;
 mod startup;
 mod telemetry;
 use startup::{Issue, Step};
-#[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
 mod vault;
@@ -310,7 +309,6 @@ fn main() {
         pill::stage_done
     ]);
     // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.
-    #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,
@@ -549,7 +547,6 @@ fn start(app: &AppHandle) {
     // The menu's lines start once the core first answers, so the first ask
     // finds it awake.
     let on_ready = || {
-        #[cfg(target_os = "macos")]
         if !dev && update::enabled() {
             let url = url.clone();
             update::watch(app.clone(), port, move |app| {
@@ -557,6 +554,7 @@ fn start(app: &AppHandle) {
                     return;
                 }
                 open_main(&app, &url);
+                #[cfg(target_os = "macos")]
                 pill::open(&app, &url, None);
                 menu::start(app, port);
             });

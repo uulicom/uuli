@@ -97,8 +97,10 @@ export function consumeNative() {
       },
       'error'
     );
-  if (process.env.VITE_UULI_DESKTOP_DEV || process.platform !== 'darwin') return;
+  if (process.env.VITE_UULI_DESKTOP_DEV) return;
   for (const name of ['shell.panic', 'update.installFailed'] as const) {
+    if (process.platform !== 'darwin' && (name === 'shell.panic' || !process.env.UULI_UPDATER))
+      continue;
     const file = join(logsDir(), name + '.pending');
     void (async () => {
       const info = await lstat(file);

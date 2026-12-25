@@ -797,14 +797,58 @@ jobs:
             node apps/desktop/scripts/native-symbols.ts "$env:LOCALAPPDATA\Uuli\uuli.exe" (Get-Content -Raw $latest.FullName)
           }
 
+  # The release key never reaches a builder, installer or job with repository writes.
+  sign-desktop-updates:
+    needs: [plan, native, windows-sign]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.desktop == 'true'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      DESKTOP_BUILD: ${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      build: ${{ steps.collect.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: desktop-installer-*
+          merge-multiple: true
+          path: installers
+      - name: Validate package names and install the locked signer
+        id: collect
+        run: |
+          node apps/desktop/scripts/desktop-draft.mjs collect
+          echo "build=$DESKTOP_BUILD" >> "$GITHUB_OUTPUT"
+          npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
+      - name: Sign exact installer filenames and versions
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node apps/desktop/scripts/desktop-update.mjs sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-update-signatures
+          path: desktop-signatures.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
   draft:
-    needs: [plan, sign, verify, native, windows-sign, windows-install]
+    needs: [plan, sign, verify, native, windows-sign, windows-install, sign-desktop-updates]
     # Ad-hoc installers stay in temporary CI artifacts.
     if: >-
       !cancelled() && needs.verify.result == 'success' && needs.sign.result == 'success' &&
       needs.sign.outputs.signing == 'notarized' &&
       (needs.plan.outputs.desktop == 'false' ||
-       (needs.native.result == 'success' && needs.windows-sign.result == 'success' && needs.windows-install.result == 'success'))
+       (needs.native.result == 'success' && needs.windows-sign.result == 'success' && needs.windows-install.result == 'success' && needs.sign-desktop-updates.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -831,14 +875,28 @@ jobs:
           pattern: desktop-installer-*
           merge-multiple: true
           path: installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.plan.outputs.desktop == 'true'
+        with:
+          name: desktop-update-signatures
       - name: Require both architectures and checksum the six desktop installers
         if: needs.plan.outputs.desktop == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          DESKTOP_BUILD: ${{ needs.sign-desktop-updates.outputs.build }}
         run: |
           node apps/desktop/scripts/desktop-draft.mjs collect
-          (cd dist && sha256sum --check SHA256SUMS-desktop-*.txt)
-          echo "DESKTOP_BUILD=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          node apps/desktop/scripts/desktop-update.mjs verify
+          # Only latest.json changed after verifying the original Mac checksums.
+          (
+            cd dist
+            sums=(SHA256SUMS-[0-9]*.txt)
+            test "${#sums[@]}" = 1
+            sed -i '/  latest\.json$/d' "${sums[0]}"
+            sha256sum latest.json >> "${sums[0]}"
+            sha256sum --check SHA256SUMS-*.txt
+          )
+          echo "DESKTOP_BUILD=$DESKTOP_BUILD" >> "$GITHUB_ENV"
           printf '\nWindows preview (x64 and Arm64) signed with Azure Artifact Signing. Linux preview (x86-64 and ARM64) includes unsigned Debian and RPM packages. Check the desktop SHA-256 list before installing.\n' >> dist/notes.md
       - id: attach
         env:
