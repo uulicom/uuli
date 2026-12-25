@@ -567,7 +567,10 @@ describe('package downloads in a work session', () => {
       'go mod download': 'proxy.golang.org',
       'git fetch origin': 'git',
       'git pull': 'git',
-      'git clone https://example.invalid/made-up/kestrel.git': 'git'
+      'git clone https://example.invalid/made-up/kestrel.git': 'git',
+      'git fetch --prune --tags origin': 'git',
+      'git pull --ff-only': 'git',
+      'git clone --depth=1 -b main https://example.invalid/made-up/kestrel.git kestrel': 'git'
     };
     for (const [command, registry] of Object.entries(yes))
       assert.equal(fetchOf(command)?.registry, registry, command);
@@ -588,6 +591,18 @@ describe('package downloads in a work session', () => {
       'git clone ssh://example.invalid/x.git',
       'git clone ext::sh -c touch% /tmp/x',
       'git fetch --upload-pack=touch',
+      // Git takes a value stuck to a short flag and any unique start of a long one: only its
+      // listed flags, written exactly, are a download.
+      'git clone -ccore.hooksPath=hk https://example.invalid/made-up/kestrel.git sub',
+      'git clone --te=tpl https://example.invalid/made-up/kestrel.git',
+      'git clone --conf=core.hooksPath=hk https://example.invalid/made-up/kestrel.git',
+      'git clone --separate-git=elsewhere https://example.invalid/made-up/kestrel.git',
+      'git clone --recurse-submodules https://example.invalid/made-up/kestrel.git',
+      'git fetch --upload-pa=touch origin',
+      'git fetch -qv origin',
+      'git fetch -- origin',
+      'git pull --strategy=ours',
+      'git pull --depth=1x',
       // A build script would run with the internet; and scripts stay off.
       'cargo build --release',
       'npm install --ignore-scripts=false',
@@ -612,6 +627,14 @@ describe('package downloads in a work session', () => {
       'pnpm',
       'install',
       '--ignore-scripts'
+    ]);
+    // Git runs with hooks off, set before its own words.
+    assert.deepEqual(fetchOf('git pull --ff-only')?.argv, [
+      'git',
+      '-c',
+      'core.hooksPath=/dev/null',
+      'pull',
+      '--ff-only'
     ]);
     assert.deepEqual(fetchOf('npm ci')?.hosts, ['registry.npmjs.org:443']);
     assert.deepEqual(fetchOf('uv sync')?.hosts, ['pypi.org:443', 'files.pythonhosted.org:443']);
@@ -650,7 +673,11 @@ describe('package downloads in a work session', () => {
     ]);
     try {
       assert.deepEqual(await fetchGate('git fetch origin', fine, ACCESS), {
-        net: { kind: 'git', hosts: ['example.invalid:443'], argv: ['git', 'fetch', 'origin'] }
+        net: {
+          kind: 'git',
+          hosts: ['example.invalid:443'],
+          argv: ['git', '-c', 'core.hooksPath=/dev/null', 'fetch', 'origin']
+        }
       });
       assert.match(
         JSON.stringify(await fetchGate('git fetch upstream', fine, ACCESS)),
@@ -672,7 +699,13 @@ describe('package downloads in a work session', () => {
           net: {
             kind: 'clone',
             hosts: ['example.invalid:443'],
-            argv: ['git', 'clone', 'https://example.invalid/made-up/osprey.git']
+            argv: [
+              'git',
+              '-c',
+              'core.hooksPath=/dev/null',
+              'clone',
+              'https://example.invalid/made-up/osprey.git'
+            ]
           }
         }
       );

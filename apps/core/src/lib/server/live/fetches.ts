@@ -50,6 +50,77 @@ const named = (rest: string[]) => rest.filter((w) => !flag(w));
 const plain = (rest: string[]) =>
   rest.every((w) => !STEER.test(w) && !w.includes('://') && !/^(git\+|file:|link:)/.test(w));
 
+/**
+ * Git's flags for a download, each written exactly as here. Git also takes a value stuck to a short
+ * flag (`-ccore.hooksPath=x`) and any unique start of a long one (`--te=x` for `--template`), so a
+ * list of flags to refuse never ends: a flag that is not listed here is refused. None of these
+ * names a program, a config key, a template or another folder for the repo.
+ */
+const GIT_FETCH_FLAGS = [
+  '--all',
+  '--prune',
+  '-p',
+  '--prune-tags',
+  '--tags',
+  '-t',
+  '--no-tags',
+  '--force',
+  '--unshallow',
+  '--update-shallow',
+  '--dry-run',
+  '--atomic',
+  '--no-recurse-submodules',
+  '--quiet',
+  '-q',
+  '--verbose',
+  '-v',
+  '--progress'
+];
+type GitFetch = 'fetch' | 'pull' | 'clone';
+const GIT_FLAGS: Record<GitFetch, Set<string>> = {
+  fetch: new Set(GIT_FETCH_FLAGS),
+  pull: new Set([
+    ...GIT_FETCH_FLAGS,
+    '--ff-only',
+    '--ff',
+    '--no-ff',
+    '--rebase',
+    '-r',
+    '--no-rebase',
+    '--autostash',
+    '--no-autostash',
+    '--squash',
+    '--no-commit',
+    '--no-edit',
+    '--stat',
+    '--no-stat',
+    '--allow-unrelated-histories'
+  ]),
+  clone: new Set([
+    '--single-branch',
+    '--no-single-branch',
+    '--no-tags',
+    '--no-checkout',
+    '-n',
+    '--sparse',
+    '--branch',
+    '-b',
+    '--quiet',
+    '-q',
+    '--verbose',
+    '-v',
+    '--progress'
+  ])
+};
+/** Git's flags that carry a value, as `--depth=1`, with the only values each may carry. */
+const GIT_VALUED: Record<GitFetch, RegExp> = {
+  fetch: /^--(depth|deepen|jobs)=\d{1,9}$|^--filter=(blob:none|tree:0)$/,
+  pull: /^--(depth|deepen|jobs)=\d{1,9}$/,
+  clone: /^--(depth|jobs)=\d{1,9}$|^--filter=(blob:none|tree:0)$|^--branch=[A-Za-z0-9._/-]+$/
+};
+/** Before git's own words: no hook runs in a download, whatever the repo's config or folder holds. */
+const GIT_HOOKS_OFF = ['-c', 'core.hooksPath=/dev/null'];
+
 const at443 = (hosts: string[]) => hosts.map((h) => `${h}:443`);
 
 /** Each registry's hosts, on https. */
@@ -66,7 +137,7 @@ const YARN_HOSTS = at443(['registry.yarnpkg.com', 'repo.yarnpkg.com']);
  * The fetch a command is, or null. Only these, each as one plain command: npm, pnpm, yarn or bun
  * install, ci or add (scripts off); pip install -r with a virtual environment's own pip in the
  * folder, or uv sync (wheels only, nothing built); cargo fetch; go mod download; git fetch, pull or
- * clone (https only). Anything else, a second command (`;`, `&&`, a pipe) or a shell sign, is not
+ * clone (https only, its listed flags only, hooks off). Anything else, a second command (`;`, `&&`, a pipe) or a shell sign, is not
  * a fetch and stays on localhost. `cargo build` is not one: a build script would run with the
  * internet. `cargo fetch` first, then a build offline.
  */
@@ -116,7 +187,13 @@ export function fetchOf(command: string): Fetch | null {
   }
   if (tool === 'git' && (sub === 'fetch' || sub === 'pull' || sub === 'clone')) {
     const urls = rest.filter((w) => w.includes('://'));
-    if (!plain(rest.filter((w) => !urls.includes(w)))) return null;
+    const others = rest.filter((w) => !urls.includes(w));
+    if (!plain(others)) return null;
+    // Only git's listed flags, each written exactly: no short flag with a value stuck to it, no
+    // shortened long flag, no `--`.
+    const flags = GIT_FLAGS[sub];
+    const valued = GIT_VALUED[sub];
+    if (others.some((w) => flag(w) && !flags.has(w) && !valued.test(w))) return null;
     if (urls.some((w) => !/^https:\/\/[\w.-]+(:\d+)?\//.test(w))) return null;
     if (rest.some((w) => /^(ext|file|ssh|fd)::?/.test(w))) return null;
     if (sub === 'clone' && urls.length !== 1) return null;
@@ -125,7 +202,7 @@ export function fetchOf(command: string): Fetch | null {
       registry: 'git',
       names: [],
       kind: sub === 'clone' ? 'clone' : 'git',
-      argv: [tool, sub, ...rest],
+      argv: [tool, ...GIT_HOOKS_OFF, sub, ...rest],
       hosts: [],
       urls,
       remote: sub === 'clone' || urls.length ? null : (bare[0] ?? null)
