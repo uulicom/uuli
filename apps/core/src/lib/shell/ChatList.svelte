@@ -25,9 +25,8 @@
     runBadge,
     type SidebarRun
   } from '#lib/chats/sidebar-runs.ts';
-  import { watchRuns, runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
-  import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
-  $effect(watchPulls);
+  import { runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { pulls, resources } from '#lib/chats/pulls.svelte.ts';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { goto } from '$app/navigation';
@@ -52,15 +51,7 @@
     unarchiveChats,
     type ChatFolder
   } from '#lib/chats/folders.svelte.ts';
-  import {
-    chats,
-    loadChats,
-    readAgain,
-    startChat,
-    updateReads,
-    type ChatRow
-  } from '#lib/chats/store.svelte.ts';
-  import { HUD_CHANNEL, hudChat, hudWorkflowParents } from '#lib/chats/hud.ts';
+  import { chats, startChat, updateReads, type ChatRow } from '#lib/chats/store.svelte.ts';
   import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -105,7 +96,6 @@
   });
 
   $effect(() => {
-    void loadChats();
     void loadFolders();
   });
 
@@ -218,62 +208,10 @@
       ])
     );
   });
-  // Publish on change and when the pill starts after the dashboard.
-  import { workflowReviews } from '#lib/chats/store.svelte.ts';
-  const workerIds = $derived(
-    chats.list
-      .filter((c) => c.context?.startsWith('handoff:'))
-      .map((c) => c.id)
-      .join(',')
-  );
-  $effect(() => {
-    void workerIds;
-    return watchRuns(page.params.id ?? '');
-  });
   const pendingWorkers = $derived(new Set(permits.asks.map((a) => a.chat)));
   const selectedRun = $derived(
     runForChat(page.params.id ?? '')?.id ?? page.url.searchParams.get('run')
   );
-  const hudRows = $derived.by(() => {
-    const reviews = hudWorkflowParents(workflowReviews.parents, permits.asks, runsByParent);
-    const pending = new Set(permits.asks.map((a) => a.chat));
-    return current.flatMap(({ id, title }) => {
-      const row = hudChat(
-        id,
-        title,
-        !!chats.thinking[id],
-        !!chats.unread[id],
-        chats.lines[id],
-        chats.active[id],
-        pending.has(id) || reviews.has(id),
-        pulls.rows[id]?.state
-      );
-      if (row && reviews.has(id)) {
-        row.reviews++;
-        row.workflow = true;
-      }
-      return row ? [row] : [];
-    });
-  });
-  $effect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel(HUD_CHANNEL);
-    const publish = () => channel.postMessage({ rows: hudRows });
-    channel.onmessage = ({ data }) => {
-      if (data === 'snapshot') publish();
-      if (data?.refresh && current.some((c) => c.id === data.refresh)) {
-        void readAgain(data.refresh);
-        window.dispatchEvent(new Event('uuli-download-access'));
-        window.dispatchEvent(new Event('uuli-page-access'));
-      }
-    };
-    $effect(() => publish());
-    return () => {
-      channel.postMessage({ rows: [] });
-      channel.close();
-    };
-  });
-
   let runsTab = $state(false);
   let access = $state<string>();
   const expanded = new SvelteSet<string>();

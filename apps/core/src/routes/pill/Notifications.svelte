@@ -4,7 +4,7 @@
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { toasts, toast } from '#lib/ui/toast.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import { activityTarget, type HudChat } from '#lib/chats/hud.ts';
+  import { HUD_CHANNEL, activityTarget, type HudChat } from '#lib/chats/hud.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import HudReviews from './HudReviews.svelte';
   import { shell, inShell } from './shell.ts';
@@ -19,6 +19,16 @@
     close: () => void;
     openTarget?: (chat: string, target: string) => Promise<boolean>;
   } = $props();
+  const blockers = $derived(
+    rows.filter(
+      (row) => row.blocker && !row.reviews && !permits.asks.some((ask) => ask.chat === row.id)
+    )
+  );
+  function dismiss(key: string) {
+    const channel = new BroadcastChannel(HUD_CHANNEL);
+    channel.postMessage({ dismiss: key });
+    channel.close();
+  }
   const workflows = $derived(rows.filter((r) => r.workflow));
   const reviewing = $derived(rows.filter((r) => r.reviews > Number(!!r.workflow)));
   onMount(() => hudEvent('shown'));
@@ -107,9 +117,31 @@
       <HudReviews {row} />
     </div>
   {/each}
-  {#if !workflows.length && !reviewing.length && !permits.asks.length}
+  {#each blockers as row (row.id)}
+    {@const issue = row.blocker}
+    {#if issue}
+      <div class="decision">
+        {@render source(row.title || 'Requesting chat', row.id, 'review')}
+        <div class="flex items-start gap-2 p-3">
+          <Icon name="alert" size={16} class="shrink-0 text-status-caution-label" />
+          <div class="min-w-0 flex-1">
+            <strong>{issue.title}</strong>
+            <p class="text-content-secondary mt-1">{issue.help}</p>
+          </div>
+          <button
+            class="text-caption text-content-secondary hover:text-content-primary"
+            aria-label={'Dismiss alert · ' + row.title}
+            onclick={() => dismiss(issue.key)}
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    {/if}
+  {/each}
+  {#if !blockers.length && !workflows.length && !reviewing.length && !permits.asks.length}
     <p class="text-content-secondary flex items-center justify-center gap-2 py-6" role="status">
-      <Icon name="check" class="text-status-success-label" size={17} /> No decisions waiting
+      <Icon name="check" class="text-status-success-label" size={17} /> Nothing needs your attention
     </p>
   {/if}
   {#each toasts.list as t (t.id)}

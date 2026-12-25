@@ -26,6 +26,7 @@
   import { palette } from '#lib/shell/palette.svelte.ts';
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
   import WorktreeCleanup from '#lib/chats/WorktreeCleanup.svelte';
+  import HudActivity from '#lib/shell/HudActivity.svelte';
   import Sidebar from '#lib/shell/Sidebar.svelte';
   import { watchAwake } from '#lib/shell/awake.svelte.ts';
   import { pollWatch } from '#lib/shell/watch.svelte.ts';
@@ -218,6 +219,7 @@
 {/if}
 <WorktreeCleanup />
 <Palette />
+<HudActivity />
 <PermitLayer />
 <Toasts />
 <TaskSend />
