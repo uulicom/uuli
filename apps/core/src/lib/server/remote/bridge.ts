@@ -12,6 +12,7 @@ import { chatTarget } from '../chat-models.ts';
 import { markedPrivate, shownChats, type TitledChat } from '../chat-privacy.ts';
 import {
   createChat,
+  deleteChat,
   getChat,
   listChats,
   say,
@@ -30,6 +31,9 @@ import { changeOf, confirmChange, declineChange, watchCalendarOffers } from '../
 import { calendarOffers, matches } from './calendar.ts';
 import { companionActions, setupSchema, companion, startPhoneChat, folders } from './companion.ts';
 import { mediaForChat, mediaChunk } from './media.ts';
+import { chatFamily } from '../workflows/cascade.ts';
+import { logApproval } from '../approval-history.ts';
+import { finishWorkRequest, workRequest } from '../live/work-wait.ts';
 import { assertActive } from './ledger.ts';
 import { mobileAlerts, type AlertTransport } from './alerts.ts';
 import { reviewCard, answerReview } from './reviews.ts';
@@ -60,6 +64,22 @@ const request = z.discriminatedUnion('type', [
     page: z.number().int().min(1).max(1000).optional()
   }),
   z.strictObject({ type: z.literal('chats.list') }),
+  z.strictObject({
+    type: z.literal('chats.reviewDelete'),
+    chatId,
+    confirmedIds: z.array(chatId).min(1).max(256)
+  }),
+  z.strictObject({
+    type: z.literal('chats.delete'),
+    cleanup: z
+      .strictObject({
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        choices: z.array(z.enum(['keep', 'trash', 'permanent'])).max(256)
+      })
+      .optional(),
+    chatId,
+    confirmedIds: z.array(chatId).min(1).max(256)
+  }),
   z.strictObject({ type: z.literal('chats.read'), chatId }),
   z.strictObject({
     type: z.literal('chats.send'),
@@ -622,7 +642,112 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         sidebars.set(peer.deviceId, sub);
         const list = await chatList();
         if (!sub.last) sub.last = listKey(list);
-        return { ...list, liveApprovals: true, ...(alerts ? { alerts: true } : {}) };
+        return {
+          ...list,
+          canDeleteChats: true,
+          liveApprovals: true,
+          ...(alerts ? { alerts: true } : {})
+        };
+      }
+      case 'chats.reviewDelete':
+      case 'chats.delete': {
+        const confirmed = new Set(action.confirmedIds);
+        const listed = new Set((await chatList()).chats.map((c) => c.chatId));
+        if (
+          !confirmed.has(action.chatId) ||
+          confirmed.size !== action.confirmedIds.length ||
+          action.confirmedIds.some((id) => !listed.has(id))
+        )
+          throw Error();
+        const rootId = action.chatId;
+        const db = (await memory()).db;
+        const busy = (id: string) => waiting(id).thinking;
+        async function checkSelection() {
+          const { ids } = await chatFamily(db, [rootId], 'delete');
+          if (
+            ids.length !== confirmed.size ||
+            ids.some((id) => !confirmed.has(id) || busy(id)) ||
+            (await visible(ids)).size !== ids.length
+          )
+            throw Error();
+          await assertActive(() => ready(peer));
+        }
+        await checkSelection();
+        const { reviewChatTrees, cleanChatTree } = await import('../live/worktree.ts');
+        const trees = await reviewChatTrees(action.confirmedIds, busy);
+        if (trees.length > 256) throw Error();
+        // Bind choices to the ordered desktop review. No paths or cleanup tokens leave this host.
+        const revision = createHash('sha256')
+          .update(JSON.stringify([peer.deviceId, action.chatId, action.confirmedIds, trees]))
+          .digest('hex');
+        if (action.type === 'chats.reviewDelete')
+          return {
+            deleteReview: {
+              revision,
+              trees: trees.map((t) => ({
+                name: t.name,
+                active: t.active,
+                ...('reason' in t ? { reason: t.reason } : { dirty: t.dirty, orphan: t.orphan })
+              }))
+            }
+          };
+        const cleanup = action.cleanup;
+        // Older clients may delete ordinary chats, but must never skip a worktree review.
+        if (!cleanup && trees.length) throw Error();
+        let cleanupWarning: string | undefined;
+        if (cleanup) {
+          if (
+            cleanup.revision !== revision ||
+            cleanup.choices.length !== trees.length ||
+            trees.some((t, i) => 'reason' in t && cleanup.choices[i] !== 'keep')
+          )
+            throw Error();
+          for (const [i, t] of trees.entries()) {
+            const mode = cleanup.choices[i];
+            if (mode === 'keep' || 'reason' in t) continue;
+            await checkSelection();
+            const result = await cleanChatTree(
+              t.chats,
+              t.name,
+              mode,
+              mode === 'trash' ? t.token : t.deleteToken,
+              (id) => busy(id) || !ready(peer)
+            );
+            if (!result.ok) throw Error();
+            for (const { chat, id } of result.sessions) {
+              finishWorkRequest(chat, workRequest(chat, 'commands', id), null);
+              await logApproval(chat, 'work-session', 'revoked', 'session');
+            }
+            for (const id of t.chats)
+              await logApproval(
+                id,
+                mode === 'trash' ? 'trash-worktree' : 'delete-worktree',
+                'allowed',
+                'once'
+              );
+            if (result.warning) cleanupWarning = result.warning;
+          }
+        }
+        await assertActive(() => ready(peer));
+        await deleteChat(action.chatId, {
+          async check(tx, ids) {
+            if (ids.length !== confirmed.size || ids.some((id) => !confirmed.has(id)))
+              throw Error();
+            const { rows } = await tx.query<TitledChat>(
+              'select id,title_private from chats where archived_at is null and id=any($1::text[])',
+              [ids]
+            );
+            if (
+              rows.length !== ids.length ||
+              (await markedPrivate(rows, tx)).size ||
+              ids.some((id) => waiting(id).thinking) ||
+              !ready(peer)
+            )
+              throw Error();
+          }
+        });
+        chatUpdated();
+        return { deletedChatIds: action.confirmedIds, cleanupWarning };
       }
       case 'chats.read': {
         const found = await getChat(action.chatId);

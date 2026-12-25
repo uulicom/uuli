@@ -328,7 +328,10 @@ async function loadChat(
  * transaction its learned lines' receipts name the chat by a day, so no copy of its title is left;
  * then its debug traces go, which hold its words (`chat/debug.ts`).
  */
-export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {}) {
+export async function deleteChat(
+  id: string,
+  opts: { onlyEmpty?: boolean; check?: Parameters<typeof deleteFamily>[2] } = {}
+) {
   const db = (await memory()).db;
   const nameByDate = await nameChatByDate(id);
   const removed = await db.transaction(async (tx) => {
@@ -350,7 +353,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    return deleteFamily(tx, [id]);
+    return deleteFamily(tx, [id], opts.check);
   });
   if (removed) await finishDeletedChats(removed);
 }

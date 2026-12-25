@@ -404,6 +404,28 @@ export function verifyRequest(
     case 'permits.decide':
       check(id(a.chatId) && id(a.approvalId) && (a.decision === 'allow' || a.decision === 'deny'));
       break;
+    case 'chats.reviewDelete':
+    case 'chats.delete':
+      if (a.type === 'chats.delete' && a.cleanup !== undefined)
+        check(
+          !!a.cleanup &&
+            typeof a.cleanup.revision === 'string' &&
+            /^[a-f0-9]{64}$/.test(a.cleanup.revision) &&
+            Array.isArray(a.cleanup.choices) &&
+            a.cleanup.choices.length <= 256 &&
+            a.cleanup.choices.every(
+              (choice) => choice === 'keep' || choice === 'trash' || choice === 'permanent'
+            )
+        );
+      check(
+        id(a.chatId) &&
+          Array.isArray(a.confirmedIds) &&
+          a.confirmedIds.length <= 256 &&
+          a.confirmedIds.includes(a.chatId) &&
+          a.confirmedIds.every(id) &&
+          new Set(a.confirmedIds).size === a.confirmedIds.length
+      );
+      break;
     case 'chats.read':
     case 'cancel_turn':
       check(id(a.chatId));

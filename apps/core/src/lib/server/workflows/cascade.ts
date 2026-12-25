@@ -53,9 +53,15 @@ async function cancelOwned(tx: Tx, ids: string[]) {
   return rows;
 }
 
-export async function deleteFamily(tx: Tx, roots: string[]) {
+export async function deleteFamily(
+  tx: Tx,
+  roots: string[],
+  check?: (tx: Tx, ids: string[]) => Promise<void>
+) {
   if (!roots.length) return [];
   const { ids } = await chatFamily(tx, roots, 'delete', true);
+  // Review the locked family before cancelling work or removing any records.
+  await check?.(tx, ids);
   if (!ids.length) return [];
   await cancelOwned(tx, ids);
   await tx.query(

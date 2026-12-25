@@ -6,6 +6,7 @@
 - `bridge.ts` accepts the shared client's verified requests. Chat, attachment and permission handling stay in the usual desktop paths.
 - Chat lists include folder nesting. Link a handoff to its parent only when both are visible in the same folder and fit in the response.
 - Accepting and finishing a phone turn wake the desktop over its local event stream. The phone gets a stop handle, distinct user-facing updates, approval cards when needed and a completion signal. It reads the saved reply when finished.
+- Chat deletion reviews the full visible family, defaults each worktree to Keep and rechecks the desktop snapshot before cleanup. Use only the live paired connection. Do not send checkout paths or cleanup tokens.
 - `companion.ts` resolves folders, named agents and chat model choices against desktop data. Custom portraits are requested by agent and current icon. Check both before sending a thumbnail. The same module serves Your Day, tasks and notes.
 - `workspace.ts` binds a mode review to the current provider, project and session. It lists registered projects by ID and name, preflights creation and sends links through the normal desktop checks. Keep these requests live-only.
 - `media.ts` serves bounded chunks from visible chat attachments and generated files on request. Recheck the file and chat on each read.

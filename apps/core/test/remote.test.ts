@@ -984,3 +984,35 @@ test('chat creation reaches other phones on both transports and never sends priv
   await new Promise((r) => setTimeout(r, 200));
   assert.ok(phones.every((p) => p.events.length === 0));
 });
+
+test('phone deletion requires the exact visible family and stops at the confirmed chat', async (t) => {
+  await (await memory()).setSetting('access', base);
+  const bridge = desktopBridge(() => true, noWake);
+  t.after(() => bridge.close());
+  const parent = await createChat({ title: 'Festival' });
+  const child = await createChat({ title: 'Tickets', context: 'handoff:' + parent.id });
+  const other = await createChat({ title: 'Unrelated' });
+  const remove = (confirmedIds: string[]) =>
+    bridge.action({ type: 'chats.delete', chatId: parent.id, confirmedIds }, [], () => {}, peer);
+  const ids = [parent.id, child.id];
+  await assert.rejects(remove([parent.id]));
+  await assert.rejects(remove([...ids, other.id]));
+  await markPrivate(child.id, true);
+  await assert.rejects(remove(ids));
+  assert.ok(await getChat(parent.id));
+  assert.ok(await getChat(child.id));
+  await markPrivate(child.id, false);
+  const events: Progress[] = [];
+  assert.ok(
+    (await bridge.action({ type: 'chats.list' }, [], (p) => events.push(p), peer)).canDeleteChats
+  );
+  assert.deepEqual((await remove(ids)).deletedChatIds, ids);
+  assert.ok(!(await getChat(parent.id)));
+  assert.ok(!(await getChat(child.id)));
+  assert.ok(await getChat(other.id));
+  await assert.rejects(remove(ids));
+  for (let i = 0; i < 150 && !events.length; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(
+    events.some((e) => e.chatList && !e.chatList.chats.some((c) => ids.includes(c.chatId)))
+  );
+});
