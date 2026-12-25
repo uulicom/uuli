@@ -2,14 +2,16 @@
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    OnceLock,
+    Mutex, OnceLock,
 };
-use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+#[path = "hud_frame.rs"]
+mod frame;
+use frame::{Placement, Rect, Shape};
+
+static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::NEW);
 const HUD: &str = "hud";
 const DICTATE: &str = "Control+Alt+KeyD";
 static CORE: OnceLock<Url> = OnceLock::new();
@@ -75,49 +77,67 @@ pub fn portal_status(app: &AppHandle, status: &'static str) {
     }
 }
 
-fn resize(w: &WebviewWindow, expanded: bool, initial: bool) -> tauri::Result<()> {
-    let width = if expanded { 380.0 } else { 168.0 };
-    let height = if expanded { 324.0 } else { 48.0 };
-    let size = LogicalSize::new(width, height);
-    if let Some(m) = w.current_monitor()?.or(w.primary_monitor()?) {
-        let area = m.work_area();
-        let scale = m.scale_factor();
-        let new = size.to_physical::<i32>(scale);
-        let left = area.position.x;
-        let top = area.position.y;
-        let right = left + area.size.width as i32;
-        let bottom = top + area.size.height as i32;
-        let (cx, by) = if initial {
-            ((left + right) / 2, bottom - (22.0 * scale) as i32)
-        } else {
-            let pos = w.outer_position()?;
-            let old = w.outer_size()?;
-            (pos.x + old.width as i32 / 2, pos.y + old.height as i32)
-        };
-        w.set_position(PhysicalPosition::new(
-            (cx - new.width / 2).clamp(left, (right - new.width).max(left)),
-            (by - new.height).clamp(top, (bottom - new.height).max(top)),
-        ))?;
+fn resize(w: &WebviewWindow, shape: Shape, initial: bool) -> tauri::Result<()> {
+    let Some(monitor) = w.current_monitor()?.or(w.primary_monitor()?) else {
+        let (width, height) = shape.logical();
+        return w.set_size(tauri::LogicalSize::new(width, height));
+    };
+    let area = monitor.work_area();
+    let screen = Rect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width as i32,
+        height: area.size.height as i32,
+    };
+    let scale = monitor.scale_factor();
+    let mut placement = PLACEMENT.lock().unwrap_or_else(|e| e.into_inner());
+    if initial {
+        *placement = Placement::NEW;
     }
-    // A non-resizable GTK window locks to the empty webview's 200px natural size.
-    // Update both bounds together so the compositor cannot lock the previous shape.
+    let moved = if placement.dragging {
+        let pos = w.outer_position()?;
+        let old = w.outer_size()?;
+        Some(Rect {
+            x: pos.x,
+            y: pos.y,
+            width: old.width as i32,
+            height: old.height as i32,
+        })
+    } else {
+        None
+    };
+    let frame = placement.next(screen, scale, shape, moved);
+    #[cfg(windows)]
+    {
+        crate::hud_windows::place(w, frame.x, frame.y, frame.width, frame.height)
+    }
     #[cfg(target_os = "linux")]
     {
-        let x = Some(tauri::PixelUnit::Logical(tauri::LogicalUnit::new(width)));
-        let y = Some(tauri::PixelUnit::Logical(tauri::LogicalUnit::new(height)));
+        // Force GTK to update both bounds before asking the compositor to move.
+        let x = Some(tauri::PixelUnit::Physical(tauri::PhysicalUnit::new(
+            frame.width,
+        )));
+        let y = Some(tauri::PixelUnit::Physical(tauri::PhysicalUnit::new(
+            frame.height,
+        )));
         w.set_size_constraints(tauri::WindowSizeConstraints {
             min_width: x,
             max_width: x,
             min_height: y,
             max_height: y,
         })?;
+        w.set_size(tauri::PhysicalSize::new(
+            frame.width as u32,
+            frame.height as u32,
+        ))?;
+        w.set_position(tauri::PhysicalPosition::new(frame.x, frame.y))
     }
-    w.set_size(size)
 }
 
 fn create(app: &AppHandle) -> Result<(), ()> {
     let core = CORE.get().ok_or(())?;
     let url = crate::server::sign_in(core, "/hud", None);
+    let (width, height) = Shape::Compact.logical();
     let builder = WebviewWindowBuilder::new(app, HUD, WebviewUrl::External(url))
         .title("Uuli HUD")
         .visible(false)
@@ -127,7 +147,7 @@ fn create(app: &AppHandle) -> Result<(), ()> {
         .transparent(true)
         .shadow(false)
         .skip_taskbar(true)
-        .inner_size(168., 48.)
+        .inner_size(width, height)
         .resizable(cfg!(target_os = "linux"))
         .always_on_top(true)
         .on_navigation(move |url| {
@@ -139,7 +159,7 @@ fn create(app: &AppHandle) -> Result<(), ()> {
     let w = builder.build().map_err(|_| ())?;
     #[cfg(target_os = "linux")]
     crate::hud_linux::configure(&w);
-    let _ = resize(&w, false, true);
+    let _ = resize(&w, Shape::Compact, true);
     #[cfg(windows)]
     let result = crate::hud_windows::show(&w);
     #[cfg(target_os = "linux")]
@@ -228,12 +248,22 @@ pub async fn hud_action(
         "ready" => {
             #[cfg(windows)]
             cancel(ACTIVE.load(Ordering::Acquire));
-            resize(&window, false, false).map_err(|_| ())
+            resize(&window, Shape::Compact, false).map_err(|_| ())
         }
-        "drag" => window.start_dragging().map_err(|_| ()),
-        "expand" | "collapse" | "listen" => {
+        "drag" => {
+            window.start_dragging().map_err(|_| ())?;
+            PLACEMENT.lock().map_err(|_| ())?.dragging = true;
+            Ok(())
+        }
+        "expand" | "collapse" | "listen" | "hover" | "notify" => {
             let focus = action == "expand";
-            resize(&window, action != "collapse", false).map_err(|_| ())?;
+            let shape = match action.as_str() {
+                "collapse" => Shape::Compact,
+                "notify" => Shape::Notify,
+                "hover" => Shape::Hover,
+                _ => Shape::Panel,
+            };
+            resize(&window, shape, false).map_err(|_| ())?;
             #[cfg(windows)]
             crate::hud_windows::focus(&window, focus)?;
             if focus {

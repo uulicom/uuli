@@ -9,8 +9,36 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongW, IsWindowVisible, SetForegroundWindow, SetWindowLongW,
     SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
 };
+
+/// Apply one physical rectangle. Separate window moves and resizes can
+/// shift the anchor when switching between monitors or opening near an edge.
+pub(crate) fn place(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> tauri::Result<()> {
+    let hwnd = window.hwnd()?.0;
+    // SAFETY: the HUD owns this HWND. SWP_NOZORDER ignores the second handle.
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
 
 fn visibility(hwnd: HWND, visible: bool) -> Result<(), ()> {
     let flags = SWP_NOMOVE
