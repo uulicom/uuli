@@ -9,3 +9,5 @@ The workspaces the app builds on. Each is `@uuli/<folder>`.
 - `topics/CLAUDE.md`. The topic engine: its API and the clustering method (average linkage over every close pair, then merges).
 - `models/CLAUDE.md`. The local models, where the weights live in development and in the app, and fetching them.
 - `platform/CLAUDE.md`. What differs by operating system: folders, PATH, tools, SQLite, and the capability map of what works where.
+
+- `remote-protocol/CLAUDE.md`. Shared encrypted phone protocol and transport client.

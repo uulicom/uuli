@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { answer, initiate, offer, scan } from '../handshake.ts';
+import {
+  b64,
+  box,
+  DAY,
+  decryptFile,
+  encryptFile,
+  FILE_LIMIT,
+  FRAME_LIMIT,
+  generate,
+  identity,
+  publicDh,
+  readFrame,
+  session,
+  sign,
+  TTL,
+  unbox,
+  verify,
+  verifyRequest,
+  type Request
+} from '../crypto.ts';
+
+const phoneKeys = generate(),
+  macKeys = generate();
+const phone = identity(phoneKeys, crypto.randomUUID(), 'Phone');
+const mac = identity(macKeys, crypto.randomUUID(), 'Desktop');
+function handshake() {
+  const start = initiate(phoneKeys, phone, mac);
+  const end = answer(macKeys, mac, phone.deviceId, start.hello, phone);
+  return [start.finish(end.reply).channel, end.channel] as const;
+}
+
+test('native signing, directional keys and AEAD use the same bytes', () => {
+  const signingKey = b64(new Uint8Array(32).fill(1)),
+    dhKey = b64(new Uint8Array(32).fill(2));
+  const sessionId = b64(new Uint8Array(32).fill(3));
+  const message = { text: 'hello' };
+  const signed = sign({ signingKey, dhKey }, 'action', message);
+  assert.equal(
+    signed.signature,
+    'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
+  );
+  const channel = session('phone', 'desktop', signingKey, publicDh(dhKey), sessionId, true);
+  const frame = channel.encrypt(message);
+  assert.equal(frame.ciphertext, 'kx8W5OcB6UDwwFcymomd-A');
+  assert.equal(frame.tag, 'aXl6PsDwz7sTzqjPh4GmpA');
+});
+test('a box is for one desktop and one claimed sender', () => {
+  const message = { text: 'unpublished flyer' };
+  const frame = box(phone.deviceId, mac, message);
+  assert.deepEqual(unbox(macKeys, frame), message);
+  assert.throws(() => unbox(phoneKeys, frame));
+  assert.throws(() => unbox(macKeys, { ...frame, fromDeviceId: crypto.randomUUID() }));
+  assert.ok(!JSON.stringify(frame).includes(message.text));
+});
+test('handshake binds both identity keys and ephemeral keys, rotates on reconnect and rejects reordered frames', () => {
+  const [source, dest] = handshake(),
+    [next, other] = handshake();
+  assert.notEqual(source.id, next.id);
+  const first = source.encrypt('one'),
+    second = source.encrypt('two');
+  assert.deepEqual(readFrame(JSON.stringify(first)), first);
+  assert.throws(() => readFrame('x'.repeat(FRAME_LIMIT + 1)));
+  assert.throws(() => source.encrypt('x'.repeat(FRAME_LIMIT)));
+  assert.throws(() => dest.decrypt(second));
+  assert.throws(() => dest.decrypt({ ...first, tag: second.tag }));
+  assert.throws(() => dest.decrypt({ ...first, ciphertext: second.ciphertext }));
+  assert.throws(() => dest.decrypt({ ...first, fromDeviceId: mac.deviceId }));
+  assert.throws(() => other.decrypt(first));
+  assert.equal(dest.decrypt(first), 'one');
+  assert.throws(() => dest.decrypt(first));
+  assert.equal(dest.decrypt(second), 'two');
+  assert.equal(source.decrypt(dest.encrypt('ok')), 'ok');
+  source.close();
+  assert.throws(() => source.encrypt('later'));
+  const bad = initiate(generate(), phone, mac);
+  assert.throws(() => answer(macKeys, mac, phone.deviceId, bad.hello, phone));
+  const qr = offer(macKeys, mac, 'account');
+  assert.throws(() => scan(qr.qr, 'other'));
+  const attempt = initiate(phoneKeys, phone, mac, scan(qr.qr, 'account').nonce);
+  assert.throws(() => answer(macKeys, mac, phone.deviceId, attempt.hello, undefined));
+  assert.throws(() =>
+    answer(macKeys, mac, phone.deviceId, attempt.hello, undefined, { ...qr, expiresAt: 0 })
+  );
+  const ok = answer(macKeys, mac, phone.deviceId, attempt.hello, undefined, qr);
+  assert.throws(() => bad.finish(ok.reply));
+  assert.equal(attempt.finish(ok.reply).channel.id, ok.channel.id);
+});
+test('every field of a permit is signed. Offline boxes accept only chat', () => {
+  const channel = crypto.randomUUID(),
+    now = Date.now();
+  const action: Request['action'] = {
+    type: 'permits.decide',
+    approvalId: 'card',
+    chatId: 'chat',
+    decision: 'deny'
+  };
+  const request: Request = {
+    channel,
+    from: phone.deviceId,
+    to: mac.deviceId,
+    nonce: crypto.randomUUID(),
+    issuedAt: now,
+    expiresAt: now + TTL,
+    action,
+    attachments: []
+  };
+  const signed = sign(phoneKeys, 'action', request);
+  const check = (s: typeof signed, t = now) => verifyRequest(s, phone, mac.deviceId, channel, t);
+  assert.deepEqual(check(signed), request);
+  assert.throws(() => check({ ...signed, payload: signed.payload.replace('deny', 'allow') }));
+  assert.throws(() => verify(mac, 'action', signed));
+  assert.throws(() => verifyRequest(signed, phone, mac.deviceId, 'other'));
+  assert.throws(() => check(signed, now + TTL));
+  assert.throws(() => check(signed, now - TTL - 1));
+  assert.throws(() => check(sign(phoneKeys, 'action', { ...request, expiresAt: now + TTL + 1 })));
+  const offline = sign(phoneKeys, 'action', {
+    ...request,
+    channel: 'offline',
+    expiresAt: now + DAY
+  });
+  assert.throws(() => verifyRequest(offline, phone, mac.deviceId, 'offline'));
+});
+
+// Exercise the same action boundary as a paired client, with invented requests only.
+function readAction(action: unknown, channel = 'live') {
+  const now = Date.now();
+  const signed = sign(phoneKeys, 'action', {
+    channel,
+    from: phone.deviceId,
+    to: mac.deviceId,
+    nonce: crypto.randomUUID(),
+    issuedAt: now,
+    expiresAt: now + TTL,
+    attachments: [],
+    action
+  });
+  return verifyRequest(signed, phone, mac.deviceId, channel, now).action;
+}
+test('phone features require a live session and preserve the selected chat settings', () => {
+  const chatId = crypto.randomUUID();
+  const choice = { profile: 'studio', model: 'small', effort: 'medium' };
+  const setup = { folder: crypto.randomUUID(), agent: 'builtin-pm', task: 'task-1', choice };
+  const id = 'task-1';
+  const actions: Request['action'][] = [
+    { type: 'chats.send', text: 'Plan the rehearsal.', setup },
+    { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
+    { type: 'chats.create', setup },
+    { type: 'workspace.read', chatId, search: 'stage', offset: 2 },
+    {
+      type: 'workspace.change',
+      chatId,
+      revision: 'c'.repeat(64),
+      change: { action: 'mode', mode: 'auto' }
+    },
+    {
+      type: 'workspace.change',
+      chatId,
+      revision: 'd'.repeat(64),
+      change: { action: 'link', id: 'a'.repeat(64) }
+    },
+    {
+      type: 'workspace.change',
+      chatId,
+      revision: 'e'.repeat(64),
+      change: { action: 'create', name: 'Score' }
+    },
+    { type: 'options.read' },
+    { type: 'options.read', chatId },
+    { type: 'agents.portrait', id: 'fern', icon: 'avatar:' + 'e'.repeat(64) },
+    { type: 'models.set', chatId, choice },
+    { type: 'models.set', chatId, choice: null },
+    { type: 'day.read' },
+    { type: 'day.read', day: '2027-03-04' },
+    { type: 'day.pause', minutes: 15 },
+    { type: 'day.pause', minutes: 0 },
+    { type: 'tasks.board' },
+    { type: 'tasks.detail', id },
+    { type: 'tasks.change', id, change: { action: 'due', date: '2027-03-04' } },
+    { type: 'tasks.change', id, change: { action: 'due', date: null } },
+    { type: 'tasks.change', id, change: { action: 'note', text: 'Check the sound system.' } },
+    { type: 'tasks.change', id, change: { action: 'priority', priority: -1 } },
+    { type: 'capture', kind: 'note', text: 'Check the rehearsal room.' },
+    { type: 'capture', kind: 'task', text: 'Print flyers.', due: '2027-03-04' }
+  ];
+  for (const action of ['commit', 'dismiss', 'done', 'reopen', 'yours'] as const)
+    actions.push({ type: 'tasks.change', id, change: { action } });
+  for (const action of actions) {
+    assert.deepEqual(readAction(action), action, action.type);
+    assert.throws(() => readAction(action, 'offline'), action.type);
+  }
+  const plain = { type: 'chats.send', text: 'Remember the rehearsal.' };
+  assert.deepEqual(readAction(plain, 'offline'), plain);
+});
+
+test('invalid app actions are refused before dispatch', () => {
+  const chatId = crypto.randomUUID();
+  const choice = { profile: 'studio', model: '', effort: '' };
+  const send = { type: 'chats.send', text: 'Plan the rehearsal.' };
+  const media = { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 0 };
+  const model = { type: 'models.set', chatId };
+  const task = { type: 'tasks.change', id: 'task-1' };
+  const invalid = [
+    { ...send, chatId, setup: { choice } },
+    { ...send, setup: { folder: '' } },
+    { ...send, setup: { agent: 42 } },
+    { ...send, setup: { task: '' } },
+    { ...send, setup: { choice: {} } },
+    { ...media, offset: -1 },
+    { ...media, offset: 0.5 },
+    { ...media, offset: 256 * 1024 * 1024 + 1 },
+    { ...media, page: 0 },
+    { ...media, page: 1001 },
+    { ...media, mediaId: '' },
+    { type: 'options.read', chatId: '' },
+    { type: 'agents.portrait', id: 'fern', icon: '../a.png' },
+    model,
+    { ...model, choice: { ...choice, profile: '' } },
+    { ...model, choice: { ...choice, model: 'x'.repeat(301) } },
+    { ...model, choice: { ...choice, effort: 'x'.repeat(65) } },
+    { type: 'day.read', day: 'next Tuesday' },
+    { type: 'day.pause', minutes: -1 },
+    { type: 'tasks.detail', id: '' },
+    { ...task, change: { action: 'remove' } },
+    { ...task, change: { action: 'note', text: 'x'.repeat(2001) } },
+    { ...task, change: { action: 'due', date: 'soon' } },
+    { ...task, change: { action: 'priority', priority: 2 } },
+    { type: 'capture', kind: 'note', text: 'Idea', due: '2027-03-04' },
+    { type: 'capture', kind: 'task', text: 'x'.repeat(281) },
+    { type: 'capture', kind: 'unknown', text: 'Idea' }
+  ];
+  for (const action of invalid) assert.throws(() => readAction(action), JSON.stringify(action));
+});
+test('file hash, size, authentication tag, nonce and key all have to match', () => {
+  const media = {
+    filename: 'test.png',
+    mimeType: 'image/png',
+    bytes: new Uint8Array(1000).fill(3)
+  };
+  const { manifest, data } = encryptFile(media),
+    other = encryptFile(media);
+  const pointer = { ...manifest, blobId: crypto.randomUUID() };
+  assert.notDeepEqual(other.data, data);
+  assert.deepEqual(decryptFile(pointer, data), media);
+  assert.throws(() => decryptFile({ ...pointer, nonce: other.manifest.nonce }, data));
+  assert.throws(() => decryptFile({ ...pointer, fileKey: other.manifest.fileKey }, data));
+  assert.throws(() => decryptFile({ ...pointer, sizeBytes: 999 }, data));
+  assert.throws(() => decryptFile({ ...pointer, filename: '../path' }, data));
+  data[0] ^= 1;
+  assert.throws(() => decryptFile(pointer, data));
+  assert.throws(() => encryptFile({ ...media, bytes: new Uint8Array(FILE_LIMIT + 1) }));
+});

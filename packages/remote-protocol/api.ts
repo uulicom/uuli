@@ -1,0 +1,261 @@
+// Shared boundary between the native transport, desktop and phone.
+export type Mode = 'off' | 'relay' | 'prefer-direct' | 'direct';
+export type Transport = 'relay' | 'direct';
+export type Direct = { url: string; pin: string }; // https://host:port and base64url SHA-256 of DER
+export type Peer = {
+  deviceId: string;
+  label: string;
+  identityPubKey: string;
+  dhPubKey: string;
+  direct?: Direct;
+};
+export type Status = {
+  deviceId: string;
+  signedIn: boolean;
+  mode: Mode;
+  relayOnline: boolean;
+  peers: (Peer & { connected: boolean; transport?: Transport; lastSeenAt?: number })[];
+  pending?: { label: string; code: string; deviceId: string };
+  error?: string;
+};
+export type Media = { filename: string; mimeType: string; bytes: Uint8Array };
+export type UploadPart = { id: string; offset: number; total: number };
+export type UploadProgress = (received: number, total: number) => void;
+export class UploadInterrupted extends Error {}
+export type Chat = {
+  chatId: string;
+  title: string;
+  folder?: string;
+  agent?: string;
+  parentChatId?: string;
+};
+export type PhoneMedia = { id: string; name: string; mime: string; size?: number };
+export type AlertMode = 'off' | 'decisions' | 'grouped' | 'all';
+export type AlertRoute = { handle: string; group: string; quiet: boolean };
+export type Message = {
+  replyId?: string;
+  role: 'user' | 'assistant';
+  agent?: string | null;
+  text: string;
+  media?: PhoneMedia[];
+  updates?: string[];
+};
+export type Folder = { id: string; name: string; parent?: string };
+export type PickModel = { profile: string; model: string; effort: string };
+export type NewChat = { folder?: string; agent?: string; choice?: PickModel; task?: string };
+export type PhoneAgent = {
+  id: string;
+  name: string;
+  icon: string;
+  summary: string;
+  folder?: string;
+  choice: PickModel;
+};
+export type PhoneProfile = {
+  id: string;
+  name: string;
+  provider: string;
+  limited?: boolean;
+  needsLogin?: boolean;
+  model: string;
+  effort: string;
+  models: { id: string; label?: string; efforts: string[]; defaultEffort: string }[];
+};
+export type PhoneMode = 'plan' | 'ask' | 'edits' | 'approve' | 'auto';
+export type PhoneProject = { id: string; name: string; code: boolean };
+export type ChatSettings = { mode: PhoneMode; project?: PhoneProject };
+export type PhoneWorkspace = ChatSettings & {
+  revision: string;
+  provider: string;
+  modes: PhoneMode[];
+  scope: { session?: string; project?: string; direct?: boolean; downloads: boolean };
+  projects: PhoneProject[];
+  more: boolean;
+};
+export type WorkspaceChange =
+  | { action: 'mode'; mode: PhoneMode }
+  | { action: 'link'; id: string }
+  | { action: 'create'; name: string };
+export type PhoneOptions = {
+  canCreateChat?: boolean;
+  settings?: ChatSettings;
+  profiles: PhoneProfile[];
+  primary: string;
+  choice?: PickModel;
+  agents: PhoneAgent[];
+  folders: Folder[];
+};
+export type PhoneRun = {
+  chatId: string;
+  title: string;
+  status: string;
+  stage?: string;
+  agent?: string;
+};
+export type PhoneTask = {
+  id: string;
+  title: string;
+  group: 'requests' | 'today' | 'upcoming' | 'waiting' | 'completed';
+  priority: number;
+  due?: string;
+  who?: string;
+  unsure?: boolean;
+  dismissed?: boolean;
+};
+export type PhoneDay = {
+  day: string;
+  today: string;
+  now: string;
+  zone: string;
+  moments: { at: string; title: string; source: string; event: boolean; minutes?: number }[];
+  attention: PhoneTask[];
+  watching: boolean;
+  paused: boolean;
+};
+export type TaskChange =
+  | { action: 'commit' | 'dismiss' | 'done' | 'reopen' | 'yours' }
+  | { action: 'due'; date: string | null }
+  | { action: 'priority'; priority: -1 | 0 | 1 }
+  | { action: 'note'; text: string };
+export type Permit = {
+  approvalId: string;
+  chatId: string;
+  title: string;
+  detail: string;
+  review?: 'desktop';
+  fields?: { name: string; value: string }[];
+  choices?: { label: string; confirm?: string }[];
+  decline?: string;
+  questions?: {
+    question: string;
+    detail?: string;
+    multiple: boolean;
+    choices: { label: string; description: string; recommended?: boolean }[];
+  }[];
+};
+export type Action =
+  | { type: 'chats.list' }
+  | { type: 'chats.read'; chatId: string }
+  | { type: 'chats.send'; chatId?: string; text: string; setup?: NewChat }
+  | { type: 'media.read'; chatId: string; mediaId: string; offset: number; page?: number }
+  | { type: 'chats.create'; setup: NewChat }
+  | { type: 'workspace.read'; chatId: string; search?: string; offset?: number }
+  | { type: 'workspace.change'; chatId: string; revision: string; change: WorkspaceChange }
+  | { type: 'options.read'; chatId?: string }
+  | { type: 'agents.portrait'; id: string; icon: string }
+  | { type: 'models.set'; chatId: string; choice: PickModel | null }
+  | { type: 'day.read'; day?: string }
+  | { type: 'day.pause'; minutes: 15 | 30 | 60 | 0 }
+  | { type: 'tasks.board' }
+  | { type: 'tasks.detail'; id: string }
+  | { type: 'tasks.change'; id: string; change: TaskChange }
+  | { type: 'capture'; kind: 'task' | 'note'; text: string; due?: string }
+  | { type: 'alerts.set'; mode: AlertMode }
+  | { type: 'alerts.open'; handle: string }
+  | { type: 'alerts.seen'; item: string }
+  | { type: 'permits.list'; watch?: true }
+  | {
+      type: 'permits.decide';
+      approvalId: string;
+      chatId: string;
+      decision: 'allow' | 'deny';
+      choice?: number;
+      confirmed?: true;
+      replies?: string[][];
+    }
+  | { type: 'cancel_turn'; chatId: string; stopLine?: string }
+  | { type: 'workflows.status' }
+  | { type: 'tasks.list' }
+  | { type: 'revoke_device' };
+export type Result = {
+  alerts?: boolean;
+  alertItem?: string;
+  liveApprovals?: true;
+  workspace?: PhoneWorkspace;
+  issue?: string;
+  portrait?: string;
+  agent?: string;
+  chunk?: string;
+  size?: number;
+  pages?: number;
+  options?: PhoneOptions;
+  folders?: Folder[];
+  day?: PhoneDay;
+  board?: PhoneTask[];
+  notes?: string[];
+  related?: Chat[];
+  runs?: PhoneRun[];
+  saved?: 'created' | 'existing' | 'changed' | 'held';
+  stopLine?: string;
+  chats?: Chat[];
+  messages?: Message[];
+  chatId?: string;
+  permits?: Permit[];
+  tasks?: string[];
+  workflows?: string[];
+  queueDepth?: number;
+  queued?: boolean;
+};
+export type Progress = {
+  chatList?: { chats: Chat[]; folders: Folder[] };
+  queueDepth?: number;
+  updates?: string[];
+  stopLine?: string;
+  done?: boolean;
+  chatId: string;
+  text?: string;
+  step?: string;
+  permit?: Permit;
+  // Full, current inbox for clients that opted in, including removals.
+  permits?: Permit[];
+}; // text is accumulated
+export type Socket = {
+  blobToken?: string;
+  bindUploads?(peer: Peer): void;
+  takeBlob?(blobId: string): Uint8Array;
+  send(data: string): void;
+  close(): void;
+};
+export type Handlers = { message(data: string): void; closed(): void };
+// Report an explicit 401 separately from a temporary loss of connectivity.
+export class SignInRequired extends Error {}
+export type IO = {
+  request(
+    url: string,
+    options: { method: string; token?: string; body?: Uint8Array; pin?: string; part?: UploadPart }
+  ): Promise<Uint8Array>; // throw on non-2xx. Content-Type JSON except PUT octet stream
+  connect(
+    url: string,
+    options: { token?: string; pin?: string },
+    handlers: Handlers
+  ): Promise<Socket>;
+};
+export type RemoteOptions = {
+  kind: 'mobile' | 'desktop';
+  label: string;
+  io: IO;
+  mode: Mode;
+  relayUrl?: string;
+  authUrl?: string;
+  load(): Promise<string | null>;
+  save(state: string): Promise<void>; // OS secure storage
+  changed(status: Status): void;
+  progress?(p: Progress): void;
+  active?(): boolean;
+  action?(
+    action: Action,
+    files: Media[],
+    progress: (p: Progress) => void,
+    peer: Peer
+  ): Promise<Result>;
+  // called before any outgoing HTTP, WS open or WS frame. Throw to deny.
+  record?<T>(
+    event: 'session' | 'frame' | 'blob' | 'push' | 'account',
+    bytes: number,
+    via: Transport,
+    send: () => Promise<T>
+  ): Promise<T>;
+  generateIdentity?(): Promise<{ signingKey: string; dhKey: string }>;
+  direct?: Direct;
+  offlineDrops?: boolean;
+};

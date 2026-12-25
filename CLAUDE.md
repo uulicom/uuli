@@ -7,6 +7,7 @@ This file carries the hard rules, the layout, the commands and the context files
 ## Hard rules
 
 1. **Everything stays on the Mac.** Memory, moments, raw items, passages and the writing corpus never leave as a whole. Only these exits send anything, each for that one call, through its gate (rule 3), recorded first in Settings, "What left this Mac" (counts, never words). No rule keeps anything from the user's own AI: their rules are topics it leaves out of what it writes for the people each rule names (rule 3). Each named file in `docs/decisions/` holds that exit's full terms. Everything found in what Uuli keeps (passages, messages, mail, files, memory lines) goes only fenced and labelled with who wrote it, the user's own words included; only the user's live question goes unfenced. Names inside stay as written (`2026-12-05_names-stay-in-their-words.md`), and where an exit names people by role, a name is swapped only where it is written exactly as stored (`2026-12-09_everything-found-is-fenced-and-names-match-as-written.md`).
+   - On linking a phone, sign-in and routing details, encrypted messages and files for the paired device and optional wake notifications. See `docs/decisions/2026-12-23_link-a-phone.md`.
    - Optional diagnostics go to telemetry.uuli.com only with the person’s permission. Slowdown reports need their own switch. Private mode pauses sharing. Record the release check and upload separately before sending. See `2026-12-22_opt-in-diagnostics-telemetry.md`.
    - A checked managed preview report and screenshot to the chat's AI, with full text on and nothing withheld (`docs/decisions/2026-12-22_managed-preview-visual-inspection.md`).
    - Approved MCP accounts and their service requests in installed Uuli and daily Dev, including setup and folder permissions (`docs/decisions/2026-12-22_mcp-accounts.md`).
@@ -83,6 +84,7 @@ apps/
               src/lib/server/abilities/: what Uuli does on its own, on a clock (none ships today; Home's marks are the list order's).
   desktop/    The shell: Tauri v2, runs core on a bundled Node, builds Uuli.app; also runs on Windows.
 packages/
+  remote-protocol/   Device pairing, signed requests, encrypted files and transport selection.
   contract/   The types every part builds against.
   funnel/     Scanners (layers 0 and 1), guardrails, fingerprints and change detection.
   memory/     Postgres + pgvector (Uuli's own, or PGlite): an event log, the truth layer's claims and calendar ahead, nodes, edges, meaning search, graph walks, settings, reveals.

@@ -1,0 +1,421 @@
+import { ed25519, x25519 } from '@noble/curves/ed25519.js';
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { concatBytes, randomBytes } from '@noble/hashes/utils.js';
+import type { Action, Media, Peer } from './api.ts';
+
+export type Keys = { signingKey: string; dhKey: string };
+export type Frame = {
+  fromDeviceId: string;
+  toDeviceId: string;
+  seq: number;
+  ciphertext: string;
+  tag: string;
+};
+export type Manifest = Omit<Media, 'bytes'> & {
+  blobId: string;
+  fileKey: string;
+  nonce: string;
+  sha256: string;
+  sizeBytes: number;
+};
+export type Signed = { payload: string; signature: string };
+export const FRAME_LIMIT = 256 * 1024;
+export const FILE_LIMIT = 25 * 1024 * 1024;
+export const TTL = 120_000;
+export const DAY = 86400_000;
+export const encode = (value: string) => new TextEncoder().encode(value);
+export const decode = (bytes: Uint8Array) =>
+  new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+export const json = (value: unknown) => encode(JSON.stringify(value));
+export const digest = (bytes: Uint8Array) => b64(sha256(bytes));
+export const random = (length = 32) => b64(randomBytes(length));
+export const generate = (): Keys => ({ signingKey: random(), dhKey: random() });
+export function check(value: unknown): asserts value {
+  if (!value) throw new Error('Invalid remote request.');
+}
+export function uuid(value: unknown): asserts value is string {
+  check(typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value));
+}
+export function b64(input: Uint8Array) {
+  let out = '';
+  for (let i = 0; i < input.length; i += 0x4000)
+    out += String.fromCharCode(...input.subarray(i, i + 0x4000));
+  return btoa(out).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+export function bytes(value: string, size?: number) {
+  check(typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value));
+  const decoded = Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
+    c.charCodeAt(0)
+  );
+  check((size === undefined || decoded.length === size) && b64(decoded) === value);
+  return decoded;
+}
+export function identity(keys: Keys, deviceId: string, label: string): Peer {
+  return {
+    deviceId,
+    label,
+    identityPubKey: b64(ed25519.getPublicKey(bytes(keys.signingKey, 32))),
+    dhPubKey: publicDh(keys.dhKey)
+  };
+}
+export const publicDh = (key: string) => b64(x25519.getPublicKey(bytes(key, 32)));
+export function samePeer(a: Peer, b: Peer) {
+  return (
+    a.deviceId === b.deviceId && a.identityPubKey === b.identityPubKey && a.dhPubKey === b.dhPubKey
+  );
+}
+export function validatePeer(p: Peer) {
+  uuid(p.deviceId);
+  bytes(p.identityPubKey, 32);
+  bytes(p.dhPubKey, 32);
+  check(typeof p.label === 'string' && p.label.length > 0 && p.label.length <= 80);
+  if (p.direct !== undefined) {
+    const url = new URL(p.direct.url);
+    check(url.protocol === 'https:' && url.origin === p.direct.url);
+    bytes(p.direct.pin, 32);
+  }
+}
+export function sign(keys: Keys, domain: string, data: unknown): Signed {
+  const payload = JSON.stringify(data);
+  return {
+    payload,
+    signature: b64(ed25519.sign(json(['uuli/1', domain, payload]), bytes(keys.signingKey, 32)))
+  };
+}
+export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
+  check(
+    typeof signed.payload === 'string' &&
+      ed25519.verify(
+        bytes(signed.signature, 64),
+        json(['uuli/1', domain, signed.payload]),
+        bytes(peer.identityPubKey, 32),
+        { zip215: false }
+      )
+  );
+  return JSON.parse(signed.payload);
+}
+
+function header(from: string, to: string, seq: number) {
+  return json(['uuli/1', from, to, seq]);
+}
+function nonce(seq: number) {
+  const n = new Uint8Array(24);
+  new DataView(n.buffer).setBigUint64(16, BigInt(seq));
+  return n;
+}
+export function readFrame(raw: string): Frame {
+  check(raw.length <= FRAME_LIMIT && encode(raw).length <= FRAME_LIMIT);
+  const f: Frame = JSON.parse(raw);
+  uuid(f.fromDeviceId);
+  uuid(f.toDeviceId);
+  check(f.fromDeviceId !== f.toDeviceId && Number.isSafeInteger(f.seq) && f.seq >= 0);
+  bytes(f.tag, 16);
+  check(typeof f.ciphertext === 'string' && f.ciphertext.length > 0);
+  return f;
+}
+function frame(fromDeviceId: string, toDeviceId: string, seq: number, sealed: Uint8Array): Frame {
+  const f = {
+    fromDeviceId,
+    toDeviceId,
+    seq,
+    ciphertext: b64(sealed.subarray(0, -16)),
+    tag: b64(sealed.subarray(-16))
+  };
+  check(json(f).length <= FRAME_LIMIT);
+  return f;
+}
+function derive(secret: string, pub: string, salt: Uint8Array, info: string, len: number) {
+  const shared = x25519.getSharedSecret(bytes(secret, 32), bytes(pub, 32));
+  try {
+    return hkdf(sha256, shared, salt, encode(info), len);
+  } finally {
+    shared.fill(0);
+  }
+}
+// Sequence zero is a one-use box. Its ephemeral public key prefixes the ciphertext.
+export function box(from: string, to: Peer, value: unknown): Frame {
+  const key = random(),
+    pub = bytes(publicDh(key)),
+    aad = header(from, to.deviceId, 0);
+  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/1', 32);
+  try {
+    return frame(
+      from,
+      to.deviceId,
+      0,
+      concatBytes(pub, xchacha20poly1305(k, nonce(0), aad).encrypt(json(value)))
+    );
+  } finally {
+    k.fill(0);
+  }
+}
+export function unbox<T>(keys: Keys, f: Frame): T {
+  check(f.seq === 0);
+  const data = bytes(f.ciphertext),
+    pub = data.subarray(0, 32),
+    aad = header(f.fromDeviceId, f.toDeviceId, 0);
+  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/1', 32);
+  try {
+    return JSON.parse(
+      decode(
+        xchacha20poly1305(k, nonce(0), aad).decrypt(
+          concatBytes(data.subarray(32), bytes(f.tag, 16))
+        )
+      )
+    );
+  } finally {
+    k.fill(0);
+  }
+}
+
+export function session(
+  from: string,
+  to: string,
+  secret: string,
+  ephemeral: string,
+  transcript: string,
+  mobile: boolean
+) {
+  const material = derive(secret, ephemeral, bytes(transcript, 32), 'uuli/session/1', 64);
+  const sendKey = material.subarray(mobile ? 0 : 32, mobile ? 32 : 64);
+  const receiveKey = material.subarray(mobile ? 32 : 0, mobile ? 64 : 32);
+  let sent = 0,
+    received = 0,
+    closed = false;
+  return {
+    id: transcript,
+    close() {
+      closed = true;
+      material.fill(0);
+    },
+    encrypt(value: unknown) {
+      check(!closed && sent < Number.MAX_SAFE_INTEGER);
+      const data = json(value);
+      check(data.length <= 196000);
+      const seq = ++sent;
+      return frame(
+        from,
+        to,
+        seq,
+        xchacha20poly1305(sendKey, nonce(seq), header(from, to, seq)).encrypt(data)
+      );
+    },
+    decrypt<T>(f: Frame): T {
+      check(!closed && f.fromDeviceId === to && f.toDeviceId === from && f.seq === received + 1);
+      const decrypted = xchacha20poly1305(
+        receiveKey,
+        nonce(f.seq),
+        header(to, from, f.seq)
+      ).decrypt(concatBytes(bytes(f.ciphertext), bytes(f.tag, 16)));
+      received = f.seq;
+      return JSON.parse(decode(decrypted));
+    }
+  };
+}
+export type Session = ReturnType<typeof session>;
+
+export function sas(transcript: string, reveal: string) {
+  const sum = sha256(json(['uuli/pair/1', transcript, reveal]));
+  return String(new DataView(sum.buffer, sum.byteOffset).getUint32(0) % 1_000_000).padStart(6, '0');
+}
+export function encryptFile(file: Media) {
+  check(file.bytes.length > 0 && file.bytes.length <= FILE_LIMIT);
+  const k = randomBytes(32),
+    n = randomBytes(24),
+    data = xchacha20poly1305(k, n).encrypt(file.bytes);
+  const manifest = {
+    fileKey: b64(k),
+    nonce: b64(n),
+    sha256: digest(data),
+    sizeBytes: file.bytes.length,
+    filename: file.filename,
+    mimeType: file.mimeType
+  };
+  k.fill(0);
+  return { data, manifest };
+}
+export function validateManifest(m: Manifest) {
+  uuid(m.blobId);
+  bytes(m.fileKey, 32);
+  bytes(m.nonce, 24);
+  bytes(m.sha256, 32);
+  check(Number.isSafeInteger(m.sizeBytes) && m.sizeBytes > 0 && m.sizeBytes <= FILE_LIMIT);
+  check(
+    typeof m.filename === 'string' &&
+      m.filename.length > 0 &&
+      m.filename.length <= 255 &&
+      !/[\\/\x00-\x1f]/.test(m.filename)
+  );
+  check(typeof m.mimeType === 'string' && m.mimeType.length <= 100);
+}
+export function decryptFile(m: Manifest, data: Uint8Array): Media {
+  validateManifest(m);
+  check(data.length === m.sizeBytes + 16 && digest(data) === m.sha256);
+  const key = bytes(m.fileKey);
+  try {
+    return {
+      filename: m.filename,
+      mimeType: m.mimeType,
+      bytes: xchacha20poly1305(key, bytes(m.nonce)).decrypt(data)
+    };
+  } finally {
+    key.fill(0);
+  }
+}
+export type Request = {
+  channel: string;
+  from: string;
+  to: string;
+  nonce: string;
+  issuedAt: number;
+  expiresAt: number;
+  action: Action;
+  attachments: Manifest[];
+};
+export function verifyRequest(
+  signed: Signed,
+  peer: Peer,
+  to: string,
+  channel: string,
+  now = Date.now()
+) {
+  const r = verify<Request>(peer, 'action', signed),
+    drop = channel === 'offline';
+  check(r.channel === channel && r.from === peer.deviceId && r.to === to);
+  uuid(r.nonce);
+  check(
+    Number.isSafeInteger(r.issuedAt) &&
+      Number.isSafeInteger(r.expiresAt) &&
+      r.issuedAt <= now + TTL &&
+      r.expiresAt > now &&
+      r.expiresAt > r.issuedAt &&
+      r.expiresAt - r.issuedAt <= (drop ? DAY : TTL)
+  );
+  check(Array.isArray(r.attachments) && r.attachments.length <= 6);
+  for (const m of r.attachments) validateManifest(m);
+  const a = r.action;
+  check(a.type === 'chats.send' || (!drop && !r.attachments.length));
+  const id = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 256;
+  const model = (m: import('./api.ts').PickModel) =>
+    !!m &&
+    id(m.profile) &&
+    typeof m.model === 'string' &&
+    m.model.length <= 300 &&
+    typeof m.effort === 'string' &&
+    m.effort.length <= 64;
+  const day = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  switch (a.type) {
+    case 'chats.create':
+    case 'chats.send':
+      if (a.setup !== undefined) {
+        check(
+          !drop &&
+            (a.type === 'chats.create' || a.chatId === undefined) &&
+            !!a.setup &&
+            typeof a.setup === 'object'
+        );
+        for (const field of [a.setup.agent, a.setup.folder, a.setup.task])
+          check(field === undefined || id(field));
+        if (a.setup.choice !== undefined) check(model(a.setup.choice));
+      }
+      if (a.type === 'chats.create') {
+        check(!!a.setup);
+        break;
+      }
+      check(
+        typeof a.text === 'string' &&
+          a.text.length <= 64000 &&
+          (a.chatId === undefined || id(a.chatId))
+      );
+      break;
+    case 'media.read':
+      check(
+        id(a.chatId) &&
+          id(a.mediaId) &&
+          Number.isSafeInteger(a.offset) &&
+          a.offset >= 0 &&
+          a.offset <= 256 * 1024 * 1024 &&
+          (a.page === undefined || (Number.isSafeInteger(a.page) && a.page >= 1 && a.page <= 1000))
+      );
+      break;
+    case 'agents.portrait':
+      check(id(a.id) && typeof a.icon === 'string' && /^avatar:[a-f0-9]{64}$/.test(a.icon));
+      break;
+    case 'options.read':
+      check(a.chatId === undefined || id(a.chatId));
+      break;
+    case 'workspace.read':
+      check(
+        id(a.chatId) &&
+          (a.search === undefined || (typeof a.search === 'string' && a.search.length <= 80)) &&
+          (a.offset === undefined || (Number.isSafeInteger(a.offset) && a.offset >= 0))
+      );
+      break;
+    case 'workspace.change': {
+      const c = a.change;
+      check(
+        id(a.chatId) && typeof a.revision === 'string' && /^[a-f0-9]{64}$/.test(a.revision) && !!c
+      );
+      check(
+        (c.action === 'mode' && ['plan', 'ask', 'edits', 'approve', 'auto'].includes(c.mode)) ||
+          (c.action === 'link' && typeof c.id === 'string' && /^[0-9a-f]{64}$/.test(c.id)) ||
+          (c.action === 'create' && id(c.name) && c.name.length <= 80)
+      );
+      break;
+    }
+    case 'models.set':
+      check(id(a.chatId) && (a.choice === null || model(a.choice)));
+      break;
+    case 'tasks.detail':
+      check(id(a.id));
+      break;
+    case 'tasks.change': {
+      const c = a.change;
+      check(
+        id(a.id) &&
+          !!c &&
+          ['done', 'dismiss', 'commit', 'reopen', 'yours', 'note', 'priority', 'due'].includes(
+            c.action
+          )
+      );
+      if (c.action === 'note') check(typeof c.text === 'string' && c.text.length <= 2000);
+      if (c.action === 'due') check(c.date === null || day(c.date));
+      if (c.action === 'priority') check([-1, 0, 1].includes(c.priority));
+      break;
+    }
+    case 'capture':
+      check(
+        ['note', 'task'].includes(a.kind) &&
+          typeof a.text === 'string' &&
+          a.text.length <= 280 &&
+          (a.due === undefined || (a.kind === 'task' && day(a.due)))
+      );
+      break;
+    case 'day.read':
+      check(a.day === undefined || day(a.day));
+      break;
+    case 'day.pause':
+      check([0, 15, 30, 60].includes(a.minutes));
+      break;
+    case 'tasks.board':
+      break;
+    case 'permits.decide':
+      check(id(a.chatId) && id(a.approvalId) && (a.decision === 'allow' || a.decision === 'deny'));
+      break;
+    case 'chats.read':
+    case 'cancel_turn':
+      check(id(a.chatId));
+      break;
+    case 'chats.list':
+    case 'permits.list':
+    case 'tasks.list':
+    case 'workflows.status':
+    case 'revoke_device':
+      break;
+    default:
+      throw new Error('Unknown remote action.');
+  }
+  return r;
+}
