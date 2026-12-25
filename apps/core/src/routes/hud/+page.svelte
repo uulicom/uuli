@@ -455,6 +455,8 @@
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
 <main
+  class:linuxEditor={platform.os === 'linux' && !!mode}
+  style:--paint-angle={platform.os === 'linux' && mode ? `${text.length % 360}deg` : undefined}
   class:linuxToolbar={platform.os === 'linux' && hover && !mode}
   class:expanded={!!mode}
   class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
@@ -714,8 +716,9 @@
     white-space: nowrap;
   }
   /* WebKitGTK can clear the transparent window but repaint only the changed
-     button. Vary an invisible layer to invalidate the entire toolbar on each
-     hover change, including direct jumps between nonadjacent buttons. */
+     button or typed character. Vary an invisible layer to repaint the full
+     panel on edits and on jumps between nonadjacent toolbar buttons. */
+  .linuxEditor,
   .linuxToolbar {
     background-image: linear-gradient(var(--paint-angle, 0deg), transparent, transparent);
   }

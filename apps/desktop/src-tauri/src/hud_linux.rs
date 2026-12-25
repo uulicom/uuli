@@ -43,6 +43,19 @@ pub fn interactive(window: &WebviewWindow, active: bool) -> tauri::Result<()> {
 
 fn watch_webview(view: &webkit2gtk::WebView) {
     INPUT.set(input::Panel::default());
+    // Fedora WebKitGTK clears the transparent panel on every caret blink.
+    // Override GTK only in this process while the HUD owns keyboard focus.
+    // Reset on blur so other Uuli windows inherit the desktop preference.
+    view.connect_has_focus_notify(|view| {
+        use gtk::prelude::GtkSettingsExt;
+        if let Some(settings) = gtk::Settings::default() {
+            if view.has_focus() {
+                settings.set_gtk_cursor_blink(false);
+            } else {
+                settings.reset_property("gtk-cursor-blink");
+            }
+        }
+    });
     view.connect_button_press_event(|view, event| {
         if event.button() == 1 {
             let mut panel = INPUT.get();
