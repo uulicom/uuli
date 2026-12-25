@@ -1,3 +1,4 @@
+import { desktopBoxAvailable } from '../live/desktop-box.ts';
 import { available } from '@uuli/platform';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
@@ -44,7 +45,7 @@ export function reviewWorkerPermissions(
   { autoSave, commands, commandPrefixes }: ChatSelection,
   reviewed = false
 ): WorkerPermissions | undefined {
-  if (!available('live-commands')) {
+  if (!available('live-commands') && !desktopBoxAvailable()) {
     commands = false;
     commandPrefixes = undefined;
   }

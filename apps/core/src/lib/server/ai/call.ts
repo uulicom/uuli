@@ -520,7 +520,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     asked.system,
     live?.switches
       ? process.platform === 'win32'
-        ? 'Use available file, page and document tools for requested work. A tool may ask for permission. Shell commands, work sessions and tool installation are unavailable on Windows.'
+        ? 'Use available file, page and document tools for requested work. A tool may ask for permission. Use only offered session tools for commands and tests. Tool installation is unavailable.'
         : 'For requested file reads, page reads, edits, documents, work session offers and installs, call the matching available tool directly even when its setting is off. It asks for each missing permission inline. Wait for the result and continue the task. Never offer an answered switch again or ask the user for another message. Only suggest a permission below the answer when the tool is unavailable.'
       : '',
     !restricted &&

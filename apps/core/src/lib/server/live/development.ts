@@ -1,3 +1,4 @@
+import { desktopBoxAvailable } from './desktop-box.ts';
 import {
   existsSync,
   closeSync,
@@ -323,7 +324,8 @@ export async function projectOptions(
 // A change of source, folder or credential invalidates pending approval.
 export async function developmentFor(session: Session, name?: string, draft?: Launch) {
   const tree = session.worktree;
-  if (!tree || !macCommandsAvailable()) return;
+  const guest = desktopBoxAvailable();
+  if (!tree || (!macCommandsAvailable() && !guest) || (guest && draft)) return;
   const mem = await memory();
   const project = await mem.getSetting<string>(projectKey(session.chat));
   if (!project) return;
@@ -367,6 +369,15 @@ export async function developmentFor(session: Session, name?: string, draft?: La
       ? launches[0]
       : launches.find((l) => l.name.toLowerCase() === name.toLowerCase());
   if (!launch) return;
+  // No authority for trusted setup, networking or file/secret injection on guests.
+  if (
+    guest &&
+    (launch.trusted ||
+      launch.install ||
+      (launch.browser && launch.browser !== 'Default') ||
+      launch.services.some((s) => !s.port || s.internet || s.files.length || s.credentials.length))
+  )
+    return;
   return {
     launch,
     draft,

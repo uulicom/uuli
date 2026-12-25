@@ -72,6 +72,7 @@ test('GET /api/platform answers what works on this computer, each feature with a
     ...capabilities(),
     macDesktop: false,
     worktreeDesktop: false,
+    projectCommands: false,
     linuxDesktop: false,
     voiceControl: false,
     interactiveSignIn: os === 'darwin'

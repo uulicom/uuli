@@ -27,7 +27,7 @@
       {#each launchers as kind}
         {@const label = kind === 'terminal' ? 'Terminal' : 'Code editor'}
         {@const list = choices.apps?.[kind] ?? []}
-        {@const saved = defaults[kind]}
+        {@const saved = defaults[kind] || (choices.apps ? 'None found' : 'Checking…')}
         {@const options = list.map((value) => ({ value, label: value }))}
         <div class="flex flex-1 basis-60 items-center gap-2">
           <Icon name={kind === 'terminal' ? 'terminal' : 'code'} class="text-content-secondary" />
@@ -41,7 +41,10 @@
               : [
                   {
                     value: saved,
-                    label: choices.apps && saved !== 'Finder' ? saved + ' (missing)' : saved,
+                    label:
+                      choices.apps && defaults[kind] && saved !== 'Finder'
+                        ? saved + ' (missing)'
+                        : saved,
                     disabled: true
                   },
                   ...options

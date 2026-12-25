@@ -29,6 +29,8 @@ mod overlay;
 mod page_zoom;
 #[cfg(target_os = "macos")]
 mod pill;
+#[cfg(any(windows, target_os = "linux"))]
+mod project_box;
 #[cfg(target_os = "linux")]
 mod renderer;
 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -131,6 +133,13 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--uuli-project-box")
+    {
+        project_box::enter();
+    }
     #[cfg(target_os = "linux")]
     renderer::prepare();
     #[cfg(all(target_os = "macos", debug_assertions))]

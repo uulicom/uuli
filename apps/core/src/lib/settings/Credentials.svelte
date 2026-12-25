@@ -42,7 +42,7 @@
   }
   async function remove(id: string) {
     if (!(await update({ remove: true, id }).catch(() => false)))
-      error = 'Could not confirm removal from Keychain. Try again.';
+      error = 'Could not confirm removal from the credential store. Try again.';
   }
 </script>
 
@@ -62,8 +62,8 @@
       </Button>
     </div>
     <p class="text-small text-content-secondary">
-      Keep tokens in Mac Keychain. A folder can share access with its subfolders. A closer folder’s
-      settings take priority.
+      Keep tokens in the system credential store. A folder can share access with its subfolders. A
+      closer folder’s settings take priority.
     </p>
     <div class="card divide-y divide-border-subtle">
       {#if editing === 'new'}<div class="p-4">
@@ -137,8 +137,8 @@
             />
           {:else if removing === row.id}
             <p class="text-small">
-              Remove this token from Uuli’s Keychain and stop future access? The token stays valid
-              with the provider.
+              Remove this token from the credential store and stop future access? The token stays
+              valid with the provider.
             </p>
             <div class="flex gap-2 justify-end">
               <Button size="sm" variant="quiet" onclick={() => (removing = '')}>

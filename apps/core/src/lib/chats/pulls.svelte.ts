@@ -21,7 +21,7 @@ export async function refresh() {
   }
 }
 export function watchPulls() {
-  if (!platform.macDesktop) return;
+  if (!platform.macDesktop && !platform.projectCommands) return;
   const check = () => void refresh().catch(() => {});
   check();
   const timer = setInterval(check, 5000);

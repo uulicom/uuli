@@ -1,3 +1,4 @@
+import { desktopBoxAvailable } from './desktop-box.ts';
 import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
 import { appCommand, previewCommand } from './preview-intent.ts';
@@ -103,7 +104,13 @@ function requested(turn: LiveTurn, action: Action) {
 export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind']) {
   const w = turn.write;
   const s = w?.session;
-  if (!s || !w.macCommand || w.chat !== turn.chat || !macCommandsAvailable()) return false;
+  if (
+    !s ||
+    !w.macCommand ||
+    w.chat !== turn.chat ||
+    (!macCommandsAvailable() && (!desktopBoxAvailable() || !!automatic))
+  )
+    return false;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (
     !access?.liveReads ||

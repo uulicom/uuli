@@ -1,3 +1,4 @@
+import { worktreeDesktop } from '#lib/server/homes.ts';
 import { githubKey, validLogin, withGithubLogin } from '#lib/server/live/github-profile.ts';
 import { githubLedger } from '#lib/server/live/pull-watch.ts';
 import { logins, signedInUser } from '#lib/server/live/github.ts';
@@ -16,7 +17,7 @@ import { services } from '#lib/credentials.ts';
 import { memory } from '@uuli/memory';
 import { shownChats, type TitledChat } from '#lib/server/chat-privacy.ts';
 export async function GET({ url }: { url: URL }) {
-  if (!macCommandsAvailable()) error(404);
+  if (!macCommandsAvailable() && !worktreeDesktop()) error(404);
   return json(
     {
       rows: await credentials(),
@@ -44,11 +45,19 @@ export async function GET({ url }: { url: URL }) {
   );
 }
 export async function POST({ request }) {
-  if (!macCommandsAvailable()) error(404);
+  if (!macCommandsAvailable() && !worktreeDesktop()) error(404);
   if (!request.headers.get('content-type')?.startsWith('application/json')) error(400);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') error(400);
   try {
+    if (
+      !macCommandsAvailable() &&
+      (body.github ||
+        body.cliVariables ||
+        body.cliAction ||
+        (body.remove !== true && body.service !== 'api'))
+    )
+      error(400);
     if (body.github === 'list' || body.github === 'select') {
       const { folder, login } = body;
       if (typeof folder !== 'string' || !(await listFolders()).some((f) => f.id === folder))

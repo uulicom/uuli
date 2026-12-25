@@ -427,8 +427,9 @@ export function enableCredentialRequests(
     work.session?.connectors === false
   )
     return;
-  work.cliSignal = AbortSignal.any([workSignal, turn.signal]);
-  if (providerTools && work.canPreview) work.credentialSignal = work.cliSignal;
+  const signal = AbortSignal.any([workSignal, turn.signal]);
+  if (os === 'darwin') work.cliSignal = signal;
+  if (providerTools && work.canPreview) work.credentialSignal = signal;
 }
 
 export function closeChatTurns(chat: string) {

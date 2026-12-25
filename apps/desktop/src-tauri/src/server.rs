@@ -275,6 +275,8 @@ impl Server {
         if crate::renderer::no_audio_output() {
             command.env("UULI_NO_AUDIO_OUTPUT", "1");
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        command.env("UULI_PROJECT_HELPER", std::env::current_exe()?);
         let entry = if self.dev {
             command.env("UULI_NO_WATCH", "1").env(
                 "VITE_UULI_DESKTOP_DEV",
