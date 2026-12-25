@@ -2,6 +2,7 @@ import { readFileSync, existsSync, mkdirSync, realpathSync, rmSync } from 'node:
 import { pathToFileURL } from 'node:url';
 import { writeFileSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { parseArgs } from 'node:util';
 import { home, operate, save, stop } from './state.mjs';
@@ -15,6 +16,7 @@ const { values: args } = parseArgs({
     only: { type: 'string' },
     focus: { type: 'string' },
     retry: { type: 'string' },
+    'after-turn': { type: 'string' },
     include: { type: 'string', multiple: true },
     overlay: { type: 'string' },
     'overlay-list': { type: 'string' },
@@ -55,8 +57,35 @@ try {
         list ? readFileSync(list, 'utf8').trim().split('\n') : []
       );
   const { id, overlay } = record;
+  const from = args['after-turn'];
+  let perform = (action) => action();
+  if (from !== undefined) {
+    if (
+      !process.send ||
+      !args.retry ||
+      Object.keys(args).length !== 2 ||
+      overlay ||
+      !record.assets.linux
+    )
+      throw Error('Queue a reviewed plan with scripts/dev-update.mjs.');
+    const { requireBaseline, whenIdle } = await import('../../../../scripts/dev-update.mjs');
+    requireBaseline(
+      from,
+      read(join(home, 'active.json')),
+      read(join(home, 'last.json')),
+      read(join(home, 'report.json'))
+    );
+    if (snapshot(root, []).id !== id) throw Error('The checkout changed after review.');
+    perform = whenIdle;
+  }
   console.log('Dev', id, overlay ? '(Linux overlay ' + overlay + ')' : '');
   if (!args.focus) save(join(home, 'last.json'), { id });
+  if (from !== undefined) {
+    process.send({ id });
+    process.disconnect();
+    await sleep(10000);
+    if (snapshot(root, []).id !== id) throw Error('The checkout changed after queueing.');
+  }
   if (!args['snapshot-only']) {
     const updates = await Promise.all(
       targets.map(async (name) => {
@@ -65,10 +94,9 @@ try {
         let result,
           ok = false;
         try {
-          result =
-            name === 'Mac'
-              ? await mac(record, log)
-              : await guest(name, record, !!args.focus, log, args.sidebar);
+          result = await perform(() =>
+            name === 'Mac' ? mac(record, log) : guest(name, record, !!args.focus, log, args.sidebar)
+          );
           ok = true;
         } catch (e) {
           result = e.message;
