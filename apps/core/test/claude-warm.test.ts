@@ -189,3 +189,153 @@ print('isolated')`;
     assert.equal(result.stdout.trim(), 'isolated');
   }
 );
+
+test('Windows preparation accepts only the native user install and a local desktop helper', async () => {
+  const { windowsPaths } = await import('#lib/server/ai/claude-windows.ts');
+  const home = String.raw`C:\Users\Fiction`;
+  const exe = home + String.raw`\.local\bin\claude.exe`;
+  const helper = String.raw`C:\Program Files\Uuli\Uuli.exe`;
+  assert.equal(
+    windowsPaths(home, exe, helper)?.login,
+    home + String.raw`\.claude\.credentials.json`
+  );
+  assert.equal(windowsPaths(home, exe, undefined), undefined);
+  assert.equal(windowsPaths(home, exe, 'Uuli.exe'), undefined);
+  assert.equal(windowsPaths(home, exe + '.cmd', helper), undefined);
+  assert.equal(windowsPaths(home, exe.replace('Fiction', 'Other'), helper), undefined);
+  assert.equal(windowsPaths(String.raw`\\server\folder`, exe, helper), undefined);
+});
+
+test('Windows SDK forwards just turn tools through the bearer gate and aborts on close', async (t) => {
+  const { windowsLiveServer } = await import('#lib/server/ai/claude-windows.ts');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const url = 'http://127.0.0.1:12345/mcp/local';
+  const auth = 'Bearer fictional';
+  const headers = { Authorization: auth };
+  const stop = new AbortController();
+  const calls: string[] = [];
+  t.mock.module('#lib/server/live/server.ts', {
+    namedExports: {
+      handleLocalMcp: async (req: Request) => {
+        assert.equal(req.headers.get('authorization'), auth);
+        assert.equal(req.url, url);
+        const { method, id } = await req.json();
+        calls.push(method);
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          result:
+            method === 'tools/list'
+              ? { tools: [{ name: 'fiction', inputSchema: { type: 'object' } }] }
+              : { content: [{ type: 'text', text: 'allowed' }] }
+        });
+      }
+    }
+  });
+  await assert.rejects(windowsLiveServer({ type: 'http', url, headers: {} }, stop.signal));
+  await assert.rejects(
+    windowsLiveServer({ type: 'http', url: 'http://localhost:12345/other', headers }, stop.signal)
+  );
+  const server = await windowsLiveServer({ type: 'http', url, headers }, stop.signal);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'fixture', version: '1' });
+  try {
+    await server.instance.connect(serverSide);
+    await client.connect(clientSide);
+    const tools = await client.listTools();
+    assert.equal(tools.tools[0].name, 'fiction');
+    assert.deepEqual((await client.callTool({ name: 'fiction', arguments: {} })).content, [
+      { type: 'text', text: 'allowed' }
+    ]);
+    stop.abort();
+    await assert.rejects(client.listTools());
+    assert.deepEqual(calls, ['tools/list', 'tools/call']);
+  } finally {
+    await client.close();
+    await server.instance.close();
+  }
+});
+
+test('a Windows spare rechecks the login before a claim, even when the SDK omits email', async (t) => {
+  let ready = Promise.withResolvers<void>();
+  let good = true;
+  let unchanged = true;
+  let checks = 0;
+  let sent = 0;
+  let provider = 'firstParty';
+  const host: DriverHost = {
+    executable: process.execPath,
+    env: {},
+    signal: new AbortController().signal,
+    start: () => {
+      throw Error('unexpected process');
+    },
+    emit: () => {},
+    verifyClaude: async (email) => {
+      assert.equal(email, undefined);
+      checks++;
+      return good;
+    }
+  };
+  t.mock.module('@anthropic-ai/claude-agent-sdk', {
+    exports: {
+      prewarm: async () => {
+        ready.resolve();
+        return {
+          close: () => {},
+          claimed: Promise.resolve(),
+          claim: ({ prompt }: { prompt: AsyncGenerator<SDKUserMessage> }) => {
+            void (async () => {
+              for await (const _ of prompt) sent++;
+            })();
+            return {
+              accountInfo: async () => ({ apiProvider: provider, subscriptionType: 'Claude Max' }),
+              close: () => {}
+            };
+          }
+        };
+      }
+    }
+  });
+  async function attempt() {
+    ready = Promise.withResolvers<void>();
+    warmClaude({ cli: 'claude' }, choice, async (run) => {
+      await run.driver!({ ...host, signal: run.signal!, windowsLoginCurrent: () => unchanged });
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    });
+    await ready.promise;
+    await new Promise<void>((r) => setImmediate(r));
+    return claimClaude(
+      choice,
+      host,
+      '',
+      async () => ({ behavior: 'deny' as const, message: 'test' }),
+      undefined
+    );
+  }
+  unchanged = false;
+  assert.equal(await attempt(), undefined);
+  unchanged = true;
+  provider = 'gateway';
+  assert.equal(await attempt(), undefined);
+  assert.equal(checks, 1);
+  provider = 'firstParty';
+  good = false;
+  assert.equal(await attempt(), undefined);
+  good = true;
+  const lease = await attempt();
+  assert.ok(lease);
+  assert.equal(checks, 3);
+  assert.equal(sent, 0);
+  lease.close();
+});
+
+test('Windows native preparation is restricted to Daily Dev', async () => {
+  const { windowsSpareAvailable } = await import('#lib/server/ai/claude-windows.ts');
+  const daily = { VITE_UULI_DESKTOP_DEV: 'daily' };
+  assert.equal(windowsSpareAvailable(daily, false), true);
+  assert.equal(windowsSpareAvailable(daily, true), false);
+  assert.equal(windowsSpareAvailable({ VITE_UULI_DESKTOP_DEV: 'fresh' }, false), false);
+  assert.equal(windowsSpareAvailable({}, false), false);
+});

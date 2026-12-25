@@ -121,6 +121,14 @@ function notStarted(file: string, args: string[]): ChildProcess {
  */
 export function spawnTool(name: string, args: string[], opts: SpawnOptions = {}): ChildProcess {
   if (os !== 'win32') return spawn(name, args, opts);
+  // Only the shell's native prewarm helper can start a Windows Claude spare.
+  if (
+    name === process.env.UULI_PROJECT_HELPER &&
+    win32.isAbsolute(name) &&
+    args[0] === '--uuli-project-box' &&
+    args[1] === '--claude'
+  )
+    return spawn(name, args, { ...opts, windowsHide: true });
   // Uuli's own stdio bridge is launched by this exact Node binary. Do not
   // resolve another node.exe on PATH or accept any other absolute command.
   if (name === process.execPath)

@@ -1,5 +1,7 @@
-//! A new, capability-free AppContainer SID for each private
-//! copy. The child joins a kill-on-close job at creation, before its first instruction.
+//! Each project AppContainer is offline. A verified Claude process
+//! gets only the outgoing Internet client capability. The child joins a kill-on-close job at creation, before its first instruction.
+#[path = "claude_windows.rs"]
+mod claude;
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -11,8 +13,10 @@ use windows_sys::Win32::{
     },
     Security::{
         Authorization::ConvertSidToStringSidW,
+        CreateWellKnownSid,
         Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
-        SECURITY_CAPABILITIES,
+        WinCapabilityInternetClientSid, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE,
+        SID_AND_ATTRIBUTES,
     },
     System::{
         Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
@@ -63,9 +67,24 @@ fn set_limit<T>(job: HANDLE, class: JOBOBJECTINFOCLASS, value: &T) -> io::Result
 // This is a single-use helper. All handles (including the job) and the SID
 // belong to this process and are released at exit, including on cancellation.
 pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
+    launch(root, cwd, Some(command))
+}
+
+pub fn prepare(root: &Path) -> io::Result<i32> {
+    if std::env::args_os().nth(2).is_some_and(|s| s == "--claude") {
+        return claude::supervise();
+    }
+    launch(root, root, None)
+}
+
+fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| io::ErrorKind::Other)?;
-    let name = wide(&format!("Uuli.Run.{:032x}", u128::from_be_bytes(nonce)));
+    let purpose = if command.is_none() { "Claude" } else { "Run" };
+    let name = wide(&format!(
+        "Uuli.{purpose}.{:032x}",
+        u128::from_be_bytes(nonce)
+    ));
     struct Profile(Vec<u16>);
     impl Drop for Profile {
         fn drop(&mut self) {
@@ -77,14 +96,32 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
     let _profile;
     let mut capabilities = SECURITY_CAPABILITIES::default();
     let mut string = null_mut();
+    let mut internet = [0u32; 17];
+    let mut client = SID_AND_ATTRIBUTES::default();
+    if command.is_none() {
+        let mut size = SECURITY_MAX_SID_SIZE;
+        // SAFETY: internet holds a full SID until after CreateProcessW.
+        unsafe {
+            check(CreateWellKnownSid(
+                WinCapabilityInternetClientSid,
+                null_mut(),
+                internet.as_mut_ptr().cast(),
+                &mut size,
+            ))?;
+        }
+        client.Sid = internet.as_mut_ptr().cast();
+        client.Attributes = 4; // SE_GROUP_ENABLED
+        capabilities.Capabilities = &mut client;
+        capabilities.CapabilityCount = 1;
+    }
     // SAFETY: profile creation returns a new SID and conversion gives a NUL-terminated string.
     let sid = unsafe {
         if CreateAppContainerProfile(
             name.as_ptr(),
             name.as_ptr(),
             name.as_ptr(),
-            null(),
-            0,
+            capabilities.Capabilities,
+            capabilities.CapabilityCount,
             &mut capabilities.AppContainerSid,
         ) < 0
         {
@@ -103,8 +140,7 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
     };
     let system = std::env::var("SystemRoot").map_err(|_| io::ErrorKind::NotFound)?;
     let system32 = Path::new(&system).join("System32");
-    // Only the newly copied tree gets the ephemeral SID. No user profile,
-    // project ACL, firewall exception, loopback exemption or account is created.
+    // Grant writable access only to scratch. Projects never get access to a login.
     let acl = Command::new(system32.join("icacls.exe"))
         .arg(root)
         .args(["/grant", &format!("*{sid}:(OI)(CI)M"), "/L", "/Q"])
@@ -115,13 +151,36 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
     if !acl.success() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let cmd = wide(
-        system32
-            .join("cmd.exe")
-            .to_str()
-            .ok_or(io::ErrorKind::InvalidInput)?,
-    );
-    let mut line = wide(&format!(r#"cmd.exe /D /S /C "{command}""#));
+    let owner;
+    let _lease;
+    let (cmd, mut line) = if let Some(command) = command {
+        owner = None;
+        let cmd = wide(
+            system32
+                .join("cmd.exe")
+                .to_str()
+                .ok_or(io::ErrorKind::InvalidInput)?,
+        );
+        (cmd, wide(&format!(r#"cmd.exe /D /S /C "{command}""#)))
+    } else {
+        owner = Some(claude::Owner::open()?);
+        let home = claude::home()?;
+        let claimed = std::env::args_os()
+            .nth(4)
+            .map(std::path::PathBuf::from)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        if claimed != home
+            || std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from)
+                != Some(home.join(".claude"))
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let file = home.join(".local/bin/claude.exe");
+        let cmd = wide(file.to_str().ok_or(io::ErrorKind::InvalidInput)?);
+        let line = claude::arguments()?;
+        _lease = claude::Lease::acquire(&home, capabilities.AppContainerSid, &_profile.0)?;
+        (cmd, line)
+    };
     let dir = wide(cwd.to_str().ok_or(io::ErrorKind::InvalidInput)?);
     // SAFETY: input and output buffers have the exact API layouts. Only the
     // three standard pipes are inheritable. No access token is reused.
@@ -192,7 +251,13 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
         loop {
             match WaitForSingleObject(child.hProcess, 100) {
                 WAIT_OBJECT_0 => break,
-                WAIT_TIMEOUT if root.join("active").is_file() => continue,
+                WAIT_TIMEOUT
+                    if owner
+                        .as_ref()
+                        .map_or_else(|| root.join("active").is_file(), claude::Owner::alive) =>
+                {
+                    continue
+                }
                 WAIT_TIMEOUT => {
                     TerminateJobObject(job, 1);
                     WaitForSingleObject(child.hProcess, 2000);
