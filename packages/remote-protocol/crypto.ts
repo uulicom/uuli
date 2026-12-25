@@ -1,5 +1,5 @@
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
-import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { concatBytes, randomBytes } from '@noble/hashes/utils.js';
@@ -81,7 +81,7 @@ export function sign(keys: Keys, domain: string, data: unknown): Signed {
   const payload = JSON.stringify(data);
   return {
     payload,
-    signature: b64(ed25519.sign(json(['uuli/1', domain, payload]), bytes(keys.signingKey, 32)))
+    signature: b64(ed25519.sign(json(['uuli/2', domain, payload]), bytes(keys.signingKey, 32)))
   };
 }
 export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
@@ -89,7 +89,7 @@ export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
     typeof signed.payload === 'string' &&
       ed25519.verify(
         bytes(signed.signature, 64),
-        json(['uuli/1', domain, signed.payload]),
+        json(['uuli/2', domain, signed.payload]),
         bytes(peer.identityPubKey, 32),
         { zip215: false }
       )
@@ -98,11 +98,13 @@ export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
 }
 
 function header(from: string, to: string, seq: number) {
-  return json(['uuli/1', from, to, seq]);
+  return json(['uuli/2', from, to, seq]);
 }
+// RFC 8439. Each direction has a fresh key per session. Frames count from one.
+// Zero is reserved for one-use keys (a new ephemeral box or a single file).
 function nonce(seq: number) {
-  const n = new Uint8Array(24);
-  new DataView(n.buffer).setBigUint64(16, BigInt(seq));
+  const n = new Uint8Array(12);
+  new DataView(n.buffer).setBigUint64(4, BigInt(seq), false);
   return n;
 }
 export function readFrame(raw: string): Frame {
@@ -139,13 +141,13 @@ export function box(from: string, to: Peer, value: unknown): Frame {
   const key = random(),
     pub = bytes(publicDh(key)),
     aad = header(from, to.deviceId, 0);
-  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/1', 32);
+  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/2', 32);
   try {
     return frame(
       from,
       to.deviceId,
       0,
-      concatBytes(pub, xchacha20poly1305(k, nonce(0), aad).encrypt(json(value)))
+      concatBytes(pub, chacha20poly1305(k, nonce(0), aad).encrypt(json(value)))
     );
   } finally {
     k.fill(0);
@@ -156,13 +158,11 @@ export function unbox<T>(keys: Keys, f: Frame): T {
   const data = bytes(f.ciphertext),
     pub = data.subarray(0, 32),
     aad = header(f.fromDeviceId, f.toDeviceId, 0);
-  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/1', 32);
+  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/2', 32);
   try {
     return JSON.parse(
       decode(
-        xchacha20poly1305(k, nonce(0), aad).decrypt(
-          concatBytes(data.subarray(32), bytes(f.tag, 16))
-        )
+        chacha20poly1305(k, nonce(0), aad).decrypt(concatBytes(data.subarray(32), bytes(f.tag, 16)))
       )
     );
   } finally {
@@ -178,7 +178,7 @@ export function session(
   transcript: string,
   mobile: boolean
 ) {
-  const material = derive(secret, ephemeral, bytes(transcript, 32), 'uuli/session/1', 64);
+  const material = derive(secret, ephemeral, bytes(transcript, 32), 'uuli/session/2', 64);
   const sendKey = material.subarray(mobile ? 0 : 32, mobile ? 32 : 64);
   const receiveKey = material.subarray(mobile ? 32 : 0, mobile ? 64 : 32);
   let sent = 0,
@@ -199,16 +199,14 @@ export function session(
         from,
         to,
         seq,
-        xchacha20poly1305(sendKey, nonce(seq), header(from, to, seq)).encrypt(data)
+        chacha20poly1305(sendKey, nonce(seq), header(from, to, seq)).encrypt(data)
       );
     },
     decrypt<T>(f: Frame): T {
       check(!closed && f.fromDeviceId === to && f.toDeviceId === from && f.seq === received + 1);
-      const decrypted = xchacha20poly1305(
-        receiveKey,
-        nonce(f.seq),
-        header(to, from, f.seq)
-      ).decrypt(concatBytes(bytes(f.ciphertext), bytes(f.tag, 16)));
+      const decrypted = chacha20poly1305(receiveKey, nonce(f.seq), header(to, from, f.seq)).decrypt(
+        concatBytes(bytes(f.ciphertext), bytes(f.tag, 16))
+      );
       received = f.seq;
       return JSON.parse(decode(decrypted));
     }
@@ -217,14 +215,14 @@ export function session(
 export type Session = ReturnType<typeof session>;
 
 export function sas(transcript: string, reveal: string) {
-  const sum = sha256(json(['uuli/pair/1', transcript, reveal]));
+  const sum = sha256(json(['uuli/pair/2', transcript, reveal]));
   return String(new DataView(sum.buffer, sum.byteOffset).getUint32(0) % 1_000_000).padStart(6, '0');
 }
 export function encryptFile(file: Media) {
   check(file.bytes.length > 0 && file.bytes.length <= FILE_LIMIT);
   const k = randomBytes(32),
-    n = randomBytes(24),
-    data = xchacha20poly1305(k, n).encrypt(file.bytes);
+    n = nonce(0),
+    data = chacha20poly1305(k, n).encrypt(file.bytes);
   const manifest = {
     fileKey: b64(k),
     nonce: b64(n),
@@ -239,7 +237,7 @@ export function encryptFile(file: Media) {
 export function validateManifest(m: Manifest) {
   uuid(m.blobId);
   bytes(m.fileKey, 32);
-  bytes(m.nonce, 24);
+  check(m.nonce === b64(nonce(0)));
   bytes(m.sha256, 32);
   check(Number.isSafeInteger(m.sizeBytes) && m.sizeBytes > 0 && m.sizeBytes <= FILE_LIMIT);
   check(
@@ -258,7 +256,7 @@ export function decryptFile(m: Manifest, data: Uint8Array): Media {
     return {
       filename: m.filename,
       mimeType: m.mimeType,
-      bytes: xchacha20poly1305(key, bytes(m.nonce)).decrypt(data)
+      bytes: chacha20poly1305(key, bytes(m.nonce)).decrypt(data)
     };
   } finally {
     key.fill(0);

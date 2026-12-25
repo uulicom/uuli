@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createDecipheriv } from 'node:crypto';
 import { test } from 'node:test';
 import { answer, initiate, offer, scan } from '../handshake.ts';
 import {
@@ -40,12 +41,20 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
   const signed = sign({ signingKey, dhKey }, 'action', message);
   assert.equal(
     signed.signature,
-    'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
+    'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
+  );
+  // The v1 signing domain must not be accepted with an existing device identity.
+  assert.throws(() =>
+    verify(identity({ signingKey, dhKey }, crypto.randomUUID(), 'Test'), 'action', {
+      ...signed,
+      signature:
+        'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
+    })
   );
   const channel = session('phone', 'desktop', signingKey, publicDh(dhKey), sessionId, true);
   const frame = channel.encrypt(message);
-  assert.equal(frame.ciphertext, 'kx8W5OcB6UDwwFcymomd-A');
-  assert.equal(frame.tag, 'aXl6PsDwz7sTzqjPh4GmpA');
+  assert.equal(frame.ciphertext, 'MUmBEfcyyHob2sybHuQZQw');
+  assert.equal(frame.tag, 'pWruh4Pya48cdKKdrkVfEg');
 });
 test('a box is for one desktop and one claimed sender', () => {
   const message = { text: 'unpublished flyer' };
@@ -252,11 +261,35 @@ test('file hash, size, authentication tag, nonce and key all have to match', () 
   const pointer = { ...manifest, blobId: crypto.randomUUID() };
   assert.notDeepEqual(other.data, data);
   assert.deepEqual(decryptFile(pointer, data), media);
-  assert.throws(() => decryptFile({ ...pointer, nonce: other.manifest.nonce }, data));
+  assert.notEqual(pointer.fileKey, other.manifest.fileKey);
+  assert.equal(pointer.nonce, b64(new Uint8Array(12)));
+  for (const invalid of [new Uint8Array(24), new Uint8Array(12).fill(1)]) {
+    assert.throws(() => decryptFile({ ...pointer, nonce: b64(invalid) }, data));
+  }
   assert.throws(() => decryptFile({ ...pointer, fileKey: other.manifest.fileKey }, data));
   assert.throws(() => decryptFile({ ...pointer, sizeBytes: 999 }, data));
   assert.throws(() => decryptFile({ ...pointer, filename: '../path' }, data));
   data[0] ^= 1;
   assert.throws(() => decryptFile(pointer, data));
   assert.throws(() => encryptFile({ ...media, bytes: new Uint8Array(FILE_LIMIT + 1) }));
+});
+
+test('v2 attachments interoperate with the platform RFC 8439 implementation', () => {
+  const original = new TextEncoder().encode('Synthetic attachment');
+  const { manifest, data } = encryptFile({
+    filename: 'sample.txt',
+    mimeType: 'text/plain',
+    bytes: original
+  });
+  const decipher = createDecipheriv(
+    'chacha20-poly1305',
+    Buffer.from(manifest.fileKey, 'base64url'),
+    Buffer.from(manifest.nonce, 'base64url'),
+    { authTagLength: 16 }
+  );
+  decipher.setAuthTag(data.subarray(-16));
+  assert.deepEqual(
+    Buffer.concat([decipher.update(data.subarray(0, -16)), decipher.final()]),
+    Buffer.from(original)
+  );
 });
