@@ -1,0 +1,8 @@
+# Remote protocol
+
+`api.ts` is the native transport and app boundary. `crypto.ts` handles signed JSON, X25519 boxes, session keys and encrypted media. `client.ts` owns pairing and sessions. `relay.ts` holds the account and blob HTTP calls.
+
+Run `npm test -w @uuli/remote-protocol`. Keep the Rust interoperability vectors in step with any wire change. See the [phone decision](../../docs/decisions/2026-12-23_link-a-phone.md).
+
+- `test/CLAUDE.md`. Wire, session, signature and transport tests.
+  A direct desktop can advertise upload parts in its ready packet. Use a pinned PUT with a 48 KiB encrypted range and an upload ID. Only the last range may be shorter. Keep the same ciphertext and upload ID until completion and count only confirmed bytes. Never automatically replay a chat.
