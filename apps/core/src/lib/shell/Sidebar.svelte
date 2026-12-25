@@ -305,7 +305,7 @@
       </DropdownMenu.Root>
       <div class="flex-1"></div>
     </Breather>
-    {#if platform.os === 'darwin'}<div class="relative z-40"><KeepAwake /></div>{/if}
+    <div class="relative z-40"><KeepAwake /></div>
     {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
   {#if here('/projects')}<ProjectsSidebar />{:else}<ChatList {faces} hereMark={here_mark} />{/if}

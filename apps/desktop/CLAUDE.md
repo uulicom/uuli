@@ -24,9 +24,9 @@ See `docs/desktop-drafts.md` for Azure signing on main and Linux draft packages.
 
 `scripts/windows-ui.mjs` runs that sample in the packaged Windows shell and attaches only to its temporary WebView2 profile. Playwright Core is a development dependency. See `docs/windows-qa.md` for coverage and remaining checks.
 
-## Keep Mac awake
+## Keep Awake
 
-The Mac main window alone can start and change an idle sleep assertion (`src-tauri/src/awake.rs`, `src-tauri/src/awake.m`). The native watchdog checks time and battery even when the window is hidden. Quitting releases the assertion. No helper runs and no power settings change.
+Only the main window can start and change an idle sleep assertion (`src-tauri/capabilities/awake.json`, `src-tauri/src/awake.rs`). The adapters use IOKit on Mac, a Windows power request handle or a dedicated session bus connection to GNOME on Fedora and Ubuntu. The native watchdog checks time and battery even when the window is hidden. Quitting releases the assertion. No helper runs and no power settings change.
 
 ## Memory on a Mac
 

@@ -33,7 +33,7 @@ function accept(next: AwakeStatus) {
   const previous = awake.status;
   if (previous?.active && !next.active && next.endedReason === 'battery') {
     toast(
-      'Keep Mac awake ended because battery reached ' +
+      'Keep Awake ended because the battery reached ' +
         (next.batteryPercent ?? previous.minBatteryPercent) +
         '%.'
     );
@@ -63,7 +63,7 @@ async function command(name: string, args?: Record<string, unknown>) {
     return true;
   } catch (err) {
     failed = true;
-    toast(typeof err === 'string' ? err : 'Couldn’t update Keep Mac awake.');
+    toast(typeof err === 'string' ? err : 'Couldn’t update Keep Awake.');
     return false;
   } finally {
     awake.busy = false;
