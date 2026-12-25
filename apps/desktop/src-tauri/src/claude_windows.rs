@@ -440,10 +440,10 @@ mod tests {
                 $ErrorActionPreference = 'Stop'
                 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
                 foreach ($file in $env:TEST_CLI, $env:TEST_LOGIN) {
-                    $acl = Get-Acl -LiteralPath $file
+                    $acl = [IO.File]::GetAccessControl($file)
                     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user) {
                         $acl.SetOwner($user)
-                        Set-Acl -LiteralPath $file -AclObject $acl
+                        [IO.File]::SetAccessControl($file, $acl)
                     }
                 }
             "#,
