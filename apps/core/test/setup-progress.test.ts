@@ -38,6 +38,7 @@ const sharing: SetupDraft = {
   answer: { yes: true },
   pending: {
     agent: { cli: 'claude', profileDir: '/fiction/blue' },
+    pillSees: false,
     folders: ['/fiction/art'],
     sources: { messages: true, calendar: false, files: true },
     deep: {

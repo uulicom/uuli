@@ -1,4 +1,4 @@
-// Opt-in GNOME Shell experiment for Daily Dev. No file outputs, clipboard,
+// Optional GNOME Shell integration. No file outputs, clipboard,
 // global keybinding, arbitrary capture commands, or whole-display capture.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -20,7 +20,7 @@ const xml = `<node><interface name="ai.uuli.WindowInk">
  <method name="Clear"/>
 </interface></node>`;
 
-function authorized(invocation) {
+function authorized(invocation, uuid) {
   const bus = invocation.get_connection();
   const [pid] = bus
     .call_sync(
@@ -36,6 +36,21 @@ function authorized(invocation) {
     )
     .deepUnpack();
   const exe = GLib.file_read_link('/proc/' + pid + '/exe');
+  if (uuid === 'window-ink@uuli.com') {
+    if (exe !== '/usr/bin/uuli') throw Error('Installed Uuli only');
+    const info = Gio.File.new_for_path(exe).query_info(
+      'unix::uid,unix::mode',
+      Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+      null
+    );
+    if (
+      info.get_attribute_uint32('unix::uid') !== 0 ||
+      info.get_attribute_uint32('unix::mode') & 0o022
+    )
+      throw Error('Untrusted installation');
+    return pid;
+  }
+  if (uuid !== 'uuli-window-ink@uuli.com') throw Error('Invalid extension');
   const root = GLib.get_home_dir() + '/.uuli-dev-all/bin/';
   if (!exe.startsWith(root) || !/^([a-f0-9]{8}-[a-f0-9]{10})\/uuli$/.test(exe.slice(root.length)))
     throw Error('Dev only');
@@ -189,7 +204,10 @@ async function picture(target, paths) {
 export default class UuliInk extends Extension {
   enable() {
     this._api = Gio.DBusExportedObject.wrapJSObject(xml, this);
-    this._api.export(Gio.DBus.session, '/ai/uuli/WindowInk');
+    this._api.export(
+      Gio.DBus.session,
+      this.uuid === 'window-ink@uuli.com' ? '/ai/uuli/WindowInkRelease' : '/ai/uuli/WindowInk'
+    );
   }
 
   disable() {
@@ -252,7 +270,7 @@ export default class UuliInk extends Extension {
   FrontAsync(_args, request) {
     let session;
     try {
-      const pid = authorized(request);
+      const pid = authorized(request, this.uuid);
       if (this._session?.request) throw Error('Busy');
       this._clear();
       const front = foreground(stack(pid), global.display.focus_window?.get_compositor_private());
@@ -291,7 +309,7 @@ export default class UuliInk extends Extension {
         !s.token ||
         s.token !== token ||
         s.sender !== request.get_sender() ||
-        authorized(request) !== s.pid
+        authorized(request, this.uuid) !== s.pid
       )
         throw Error('Unknown foreground request');
       s.token = null;
@@ -318,7 +336,7 @@ export default class UuliInk extends Extension {
   MarkAsync(_args, request) {
     let pid;
     try {
-      pid = authorized(request);
+      pid = authorized(request, this.uuid);
     } catch {
       refuse(request);
       return;
@@ -413,7 +431,7 @@ export default class UuliInk extends Extension {
         s.selected.set(data.key, { target, width: data.width, height: data.height });
       }
       check(s);
-      if (authorized(s.request) !== s.pid) throw Error('Expired caller');
+      if (authorized(s.request, this.uuid) !== s.pid) throw Error('Expired caller');
       s.request.return_value(new GLib.Variant('(saay)', [JSON.stringify(rows), frames]));
       s.request = null;
       this._expire(s, 120000);
@@ -429,7 +447,7 @@ export default class UuliInk extends Extension {
         !s ||
         s.request ||
         s.sender !== request.get_sender() ||
-        authorized(request) !== s.pid ||
+        authorized(request, this.uuid) !== s.pid ||
         !s.selected.has(key) ||
         data.length > 655360
       )
@@ -476,7 +494,7 @@ export default class UuliInk extends Extension {
 
   ClearAsync(_args, request) {
     try {
-      authorized(request);
+      authorized(request, this.uuid);
       if (this._session?.sender === request.get_sender()) this._clear();
       request.return_value(null);
     } catch {

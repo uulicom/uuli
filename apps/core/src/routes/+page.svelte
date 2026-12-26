@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WindowInk from '#lib/settings/WindowInk.svelte';
   import { restoreHud } from '#lib/settings/hud.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import type { AccessChoice, Guardrail, Reveal, RunEvent } from '@uuli/contract';
@@ -527,6 +528,7 @@
         {
           ...choice,
           aiReadsText: false,
+          pillSees: false,
           aiSaves: false,
           liveCalendar: false,
           liveReads: false,
@@ -698,6 +700,9 @@
     <footer
       class="mt-2 max-w-[38rem] space-y-1 border-t border-border-subtle pt-3 text-content-secondary"
     >
+      {#if platform.os === 'linux' && mode === 'connected' && choice.pillSees && picks?.text}
+        <WindowInk />
+      {/if}
       <p class="text-small text-content-secondary text-pretty">
         {setupFooter(choice, picks, w.system)}
       </p>

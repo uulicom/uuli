@@ -50,6 +50,7 @@ test('choose updates by content and restart for deletions, not just extensions',
     ['apps/core/src/hooks.server.ts', 'core'],
     ['apps/core/vite.config.ts', 'core'],
     ['apps/desktop/src-tauri/src/main.rs', 'native'],
+    ['apps/desktop/gnome/uuli-window-ink@uuli.com/extension.js', 'native'],
     ['apps/desktop/helpers/screen.swift', 'native']
   ]) {
     const prev = make(path);

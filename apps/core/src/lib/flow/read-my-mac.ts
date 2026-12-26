@@ -16,7 +16,8 @@ export const PRIVACY_MODES = [
     benefit: 'Uuli finds context for you. Fewer follow-ups can save time and tokens.',
     detail: 'Your AI writes your reveal and answers using the sources you approve.',
     example: '“You promised the team a revised deck by noon. The review is at 2 pm on Friday.”',
-    shared: 'Your request, names, relevant passages and files you ask it to read.'
+    shared:
+      'Your request, names, relevant passages and files you ask it to read. HUD questions can include the front window.'
   },
   {
     id: 'balanced',
@@ -111,6 +112,7 @@ export function quickChoice({
     ...(privateMode ? { privateMode: true } : {}),
     deep,
     agentTools: mode ? text && (saved?.agentTools ?? fresh) : !!agent && !!saved?.agentTools,
+    pillSees: saved?.pillSees ?? (fresh && text ? true : undefined),
     aiReadsText: mode ? text : saved?.aiReadsText,
     aiSaves: mode ? false : saved?.aiSaves,
     liveReads: mode ? reads : saved?.liveReads,
@@ -277,6 +279,7 @@ export function withConnected(
   return {
     ...choice,
     aiReadsText: picks.text,
+    pillSees: picks.text ? choice.pillSees : false,
     liveReads: picks.text && picks.files,
     liveWrites: picks.text && picks.files && choice.liveWrites === true,
     liveCalendar: picks.text && choice.deep?.calendar === true && choice.liveCalendar === true,
@@ -337,6 +340,12 @@ export function firstChoice(
 
 // The short footer describes this setup. The expandable disclosure below it
 // spells out the individual kinds of data and what the selected AI receives.
+function windowDisclosure(choice: AccessChoice, ai: string) {
+  return choice.pillSees
+    ? ` When you ask from the HUD, ${ai} can receive a screenshot of the entire front window, including covered areas.`
+    : '';
+}
+
 export function setupFooter(
   choice: AccessChoice,
   picks: ConnectedPicks | undefined,
@@ -372,7 +381,8 @@ export function setupFooter(
     `Your index stays on your ${device}. Sharing diagnostics with Uuli is optional. ` +
     `To answer your questions and keep your tasks current, Uuli indexes your ${list(sources)} locally. ` +
     `When you ask for help${sort ? ' or sort new messages' : ''}, ${ai} only receives ${list(share)} needed for that request` +
-    (actions.length ? `, and only ${list(actions, 'or')} with your approval.` : '.')
+    (actions.length ? `, and only ${list(actions, 'or')} with your approval.` : '.') +
+    windowDisclosure(choice, ai)
   );
 }
 
@@ -430,7 +440,8 @@ export function setupDisclosure(
         ? ' It also reads new chat alerts to sort them.'
         : ' It also reads new messages to sort them.'
       : '') +
-    (tools.length ? ' With your approval, it can ' + listed(tools) + '.' : '')
+    (tools.length ? ' With your approval, it can ' + listed(tools) + '.' : '') +
+    windowDisclosure(choice, ai)
   );
 }
 

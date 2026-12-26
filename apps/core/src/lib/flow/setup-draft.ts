@@ -33,6 +33,7 @@ const choice = z.object({
   agentTools: flag.optional(),
   aiReadsText: flag.optional(),
   aiSaves: flag.optional(),
+  pillSees: flag.optional(),
   liveReads: flag.optional(),
   liveWrites: flag.optional(),
   liveCalendar: flag.optional(),

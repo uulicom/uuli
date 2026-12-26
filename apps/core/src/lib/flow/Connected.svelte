@@ -25,7 +25,7 @@
     ai: string;
     shareNames: boolean;
     saved?: ConnectedPicks;
-    ontool: (key: 'liveWrites' | 'liveCalendar' | 'agentTools', on: boolean) => void;
+    ontool: (key: 'liveWrites' | 'liveCalendar' | 'agentTools' | 'pillSees', on: boolean) => void;
     onchange: (picks: ConnectedPicks) => void;
   } = $props();
 
@@ -100,6 +100,13 @@
       title: 'Change calendar events',
       detail: 'Removing an event always needs your approval.',
       visible: !!choice.deep?.calendar && platform.can('calendar')
+    },
+    {
+      key: 'pillSees',
+      title: 'Let Uuli see the window when you ask',
+      detail:
+        'HUD questions can send your AI a screenshot of the entire front window, including covered areas.',
+      visible: true
     },
     {
       key: 'agentTools',

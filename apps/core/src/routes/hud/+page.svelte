@@ -623,8 +623,11 @@
               {#if front === 'off'}
                 Window sharing is off. Choose Window to turn it on.
               {:else if platform.os === 'linux'}
-                No window attached. On Wayland, automatic capture needs the Uuli GNOME extension.
-                Choose Window for X11 apps.
+                {#if supportsInk}
+                  No window attached. Reopen Ask over the app or draw on it.
+                {:else}
+                  Set up Window Ink in Voice &amp; desktop, or choose Window for X11 apps.
+                {/if}
               {:else}
                 No window attached. Choose Window or reopen Ask over the app.
               {/if}
