@@ -119,3 +119,25 @@ test('one missing, moved, replaced or protected target invalidates a multi-windo
   for (const change of [{ identity: 'different tab' }, { actor: 3 }, { blocked: true }])
     assert.throws(() => replayStack(targets, [editor, { ...browser, ...change }]));
 });
+
+import { monitorTiles } from './geometry.js';
+test('monitor fallback includes only visible app pixels on the chosen display', () => {
+  const display = { x: -200, y: 0, width: 200, height: 100 };
+  const browser = { x: -300, y: -40, width: 600, height: 200 };
+  const panel = { x: -180, y: 20, width: 70, height: 40 };
+  const password = { x: -160, y: 5, width: 100, height: 50, blocked: true };
+  const hidden = { ...browser };
+  const windows = [{ ...display, x: 0 }, password, panel, browser, hidden];
+  const tiles = monitorTiles(display, windows);
+  assert.deepEqual([...tiles.keys()], [panel, browser]);
+  for (let x = -200; x < 0; x++)
+    for (let y = 0; y < 100; y++) {
+      const contains = (r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+      const w = windows.find(contains);
+      assert.deepEqual(
+        [...tiles].flatMap(([app, rs]) => rs.filter(contains).map(() => app)),
+        w.blocked ? [] : [w]
+      );
+    }
+  assert.throws(() => monitorTiles(display, [{ ...display, blocked: true }, browser]));
+});

@@ -65,8 +65,9 @@
       {:else}
         <p>
           Window Ink runs inside GNOME Shell and can see your desktop. When you ask from the HUD,
-          Uuli can share the full front window or windows you mark with your AI. You can skip this
-          and set it up later in Voice &amp; desktop.
+          Uuli can share the full front window or windows you mark with your AI. Without a focused
+          app, it shares visible apps on the current screen. You can skip this and set it up later
+          in Voice &amp; desktop.
         </p>
       {/if}
     </div>

@@ -1,5 +1,5 @@
 // Optional GNOME Shell integration. No file outputs, clipboard,
-// global keybinding, arbitrary capture commands, or whole-display capture.
+// global keybinding, arbitrary capture commands, or unfiltered stage capture.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -9,7 +9,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { foreground, unchangedFront, splitInk, replayStack, stackChanged } from './geometry.js';
+import { monitorTiles, unchangedFront, splitInk, replayStack, stackChanged } from './geometry.js';
 import { paintAnswer, paintInk } from './paint.js';
 
 const xml = `<node><interface name="ai.uuli.WindowInk">
@@ -116,6 +116,7 @@ function stack(pid) {
         actor,
         identity,
         blocked,
+        desktop: w.get_window_type() === Meta.WindowType.DESKTOP,
         hud: title === 'Uuli HUD'
       };
     });
@@ -123,6 +124,18 @@ function stack(pid) {
 
 function check(session) {
   const fresh = stack(session.pid);
+  if (session.screen) {
+    const current = Main.layoutManager.monitors[session.screen.index];
+    if (
+      !current ||
+      ['x', 'y', 'width', 'height'].some((k) => current[k] !== session.screen[k]) ||
+      global.workspace_manager.get_active_workspace() !== session.workspace ||
+      stackChanged(session.pinned, screenWindows(fresh, session.pid, session.screen))
+    )
+      throw Error('Screen changed');
+    session.replayWindows = fresh.filter((w) => w.hud && w.owner === session.pid);
+    return;
+  }
   if (session.front)
     unchangedFront(
       session.front,
@@ -140,7 +153,7 @@ function check(session) {
   if (changed) session.layer?.queue_repaint();
 }
 
-async function picture(target, paths) {
+async function readActor(target) {
   const { actor } = target;
   if (
     !actor?.visible ||
@@ -168,6 +181,74 @@ async function picture(target, paths) {
     stream
   );
   stream.close(null);
+  return source;
+}
+
+function screenWindows(windows, pid, m) {
+  return windows.filter(
+    (w) =>
+      !(w.owner === pid && w.hud) &&
+      w.x < m.x + m.width &&
+      w.y < m.y + m.height &&
+      w.x + w.width > m.x &&
+      w.y + w.height > m.y
+  );
+}
+
+async function monitorPicture(s) {
+  const m = s.screen;
+  const tiles = monitorTiles(m, s.pinned);
+  const scale = Math.min(1, 1152 / Math.max(m.width, m.height));
+  const width = Math.floor(m.width * scale),
+    height = Math.floor(m.height * scale);
+  if (width < 16 || height < 16) throw Error('Invalid screen');
+  const pixels = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8, width, height);
+  pixels.fill(0xffffffff);
+  const visible = [];
+  for (const [target, regions] of tiles) {
+    check(s);
+    const source = await readActor(target);
+    check(s);
+    const a = target.actor;
+    for (const r of regions) {
+      // Round inward, and crop before resampling so edge interpolation
+      // can't pick up a pixel behind a protected window.
+      const left = Math.max(r.x, a.x),
+        top = Math.max(r.y, a.y);
+      const right = Math.min(r.x + r.width, a.x + a.width),
+        bottom = Math.min(r.y + r.height, a.y + a.height);
+      const x = Math.ceil(((left - m.x) * width) / m.width),
+        y = Math.ceil(((top - m.y) * height) / m.height);
+      const w = Math.floor(((right - m.x) * width) / m.width) - x,
+        h = Math.floor(((bottom - m.y) * height) / m.height) - y;
+      const sx = Math.ceil(((left - a.x) * source.width) / a.width),
+        sy = Math.ceil(((top - a.y) * source.height) / a.height);
+      const sw = Math.floor(((right - a.x) * source.width) / a.width) - sx,
+        sh = Math.floor(((bottom - a.y) * source.height) / a.height) - sy;
+      if (Math.min(w, h, sw, sh) < 1) continue;
+      const crop = source.new_subpixbuf(sx, sy, sw, sh);
+      crop.composite(pixels, x, y, w, h, x, y, w / sw, h / sh, GdkPixbuf.InterpType.BILINEAR, 255);
+      visible.push(r);
+    }
+  }
+  const [first] = tiles.keys();
+  return {
+    pixels: pixels.get_pixels(),
+    data: {
+      key: GLib.uuid_string_random(),
+      app: first.program,
+      pid: first.owner,
+      width,
+      height,
+      marks: []
+    },
+    visible
+  };
+}
+
+async function picture(target, paths) {
+  const { actor } = target;
+  const source = await readActor(target);
   const scale = Math.min(1, 1152 / Math.max(source.width, source.height));
   const small = source.scale_simple(
     Math.round(source.width * scale),
@@ -268,12 +349,28 @@ export default class UuliInk extends Extension {
       const pid = authorized(request, this.uuid);
       if (this._session?.request) throw Error('Busy');
       this._clear();
-      const front = foreground(stack(pid), global.display.focus_window?.get_compositor_private());
+      const windows = stack(pid);
+      const focus = global.display.focus_window?.get_compositor_private();
+      const active = windows.find((w) => w.actor === focus);
+      // A protected foreground app must not cause a broader capture.
+      const fallback = !focus || active?.desktop || active?.owner === pid;
+      let screen, pinned;
+      if (fallback) {
+        const index = global.display.get_current_monitor();
+        const { x, y, width, height } = Main.layoutManager.monitors[index];
+        screen = { index, x, y, width, height };
+        pinned = screenWindows(windows, pid, screen);
+        monitorTiles(screen, pinned);
+      } else if (!active || active.blocked) throw Error('Unavailable');
+      const front = screen ? { ...screen, actor: screen } : active;
       session = {
         pid,
         front,
+        screen,
+        pinned,
+        workspace: global.workspace_manager.get_active_workspace(),
         sender: request.get_sender(),
-        token: GLib.uuid_string_random(),
+        token: (screen ? 'screen:' : '') + GLib.uuid_string_random(),
         selected: new Map()
       };
       this._session = session;
@@ -283,7 +380,7 @@ export default class UuliInk extends Extension {
         const w = global.display.focus_window;
         if (!w || this._session !== session) return;
         if (
-          w.get_compositor_private() !== front.actor &&
+          w.get_compositor_private() !== focus &&
           !(w.get_pid() === pid && w.get_title() === 'Uuli HUD')
         )
           this._clear();
@@ -315,12 +412,14 @@ export default class UuliInk extends Extension {
     s.request = request;
     try {
       s.windows = stack(s.pid);
-      const target = unchangedFront(
-        s.front,
-        s.windows,
-        global.display.focus_window?.get_compositor_private(),
-        s.pid
-      );
+      const target = s.screen
+        ? s.front
+        : unchangedFront(
+            s.front,
+            s.windows,
+            global.display.focus_window?.get_compositor_private(),
+            s.pid
+          );
       this._expire(s, 10000);
       this._finish(s, new Map([[target, []]]));
     } catch {
@@ -419,11 +518,13 @@ export default class UuliInk extends Extension {
         frames = [];
       for (const [target, paths] of hits) {
         check(s);
-        const { pixels, data } = await picture(target, paths);
+        const { pixels, data, visible } = s.screen
+          ? await monitorPicture(s)
+          : await picture(target, paths);
         if (s !== this._session) return;
         rows.push(data);
         frames.push(pixels);
-        s.selected.set(data.key, { target, width: data.width, height: data.height });
+        s.selected.set(data.key, { target, visible, width: data.width, height: data.height });
       }
       check(s);
       if (authorized(s.request, this.uuid) !== s.pid) throw Error('Expired caller');

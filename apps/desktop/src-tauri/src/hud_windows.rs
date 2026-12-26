@@ -109,6 +109,10 @@ static HUD: AtomicUsize = AtomicUsize::new(0);
 static PREVIOUS: AtomicUsize = AtomicUsize::new(0);
 static FOCUS_EPOCH: AtomicUsize = AtomicUsize::new(0);
 
+pub(crate) fn is_hud(handle: usize) -> bool {
+    handle != 0 && handle == HUD.load(Ordering::SeqCst)
+}
+
 pub(crate) fn focus_epoch() -> usize {
     FOCUS_EPOCH.load(Ordering::SeqCst)
 }

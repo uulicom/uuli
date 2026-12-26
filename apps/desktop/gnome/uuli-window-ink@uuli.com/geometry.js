@@ -83,3 +83,37 @@ export function stackChanged(before, after) {
     after.some((w, i) => w.actor !== before[i].actor || w.identity !== before[i].identity)
   );
 }
+
+// A screen is composed from visible app surfaces only. Never read the stage
+// (notifications, lock screen, other monitors) or sample behind a blocker.
+export function monitorTiles(screen, windows) {
+  if (windows.length > 128 || screen.width < 16 || screen.height < 16)
+    throw Error('Invalid screen');
+  let remaining = [screen];
+  const tiles = new Map();
+  for (const w of windows) {
+    const next = [];
+    for (const r of remaining) {
+      const x = Math.max(r.x, w.x),
+        y = Math.max(r.y, w.y);
+      const right = Math.min(r.x + r.width, w.x + w.width);
+      const bottom = Math.min(r.y + r.height, w.y + w.height);
+      if (right <= x || bottom <= y) {
+        next.push(r);
+        continue;
+      }
+      if (!w.blocked) {
+        if (!tiles.has(w)) tiles.set(w, []);
+        tiles.get(w).push({ x, y, width: right - x, height: bottom - y });
+      }
+      if (r.y < y) next.push({ ...r, height: y - r.y });
+      if (bottom < r.y + r.height) next.push({ ...r, y: bottom, height: r.y + r.height - bottom });
+      if (r.x < x) next.push({ x: r.x, y, width: x - r.x, height: bottom - y });
+      if (right < r.x + r.width)
+        next.push({ x: right, y, width: r.x + r.width - right, height: bottom - y });
+    }
+    remaining = next;
+  }
+  if (!tiles.size) throw Error('No visible apps');
+  return tiles;
+}

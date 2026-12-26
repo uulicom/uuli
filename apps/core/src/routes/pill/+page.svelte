@@ -80,7 +80,14 @@
   let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
-  type Target = { pid: number; token: number; movable?: boolean; bounds?: Annotation['bounds'] };
+  type Monitor = { stamp: number; x: number; y: number; width: number; height: number };
+  type Target = {
+    monitor?: Monitor;
+    pid: number;
+    token: number;
+    movable?: boolean;
+    bounds?: Annotation['bounds'];
+  };
   function placed(marks: Annotation[], target: Target) {
     const b = target.bounds;
     return b ? marks.map((mark) => moveMark(mark, b[0], b[1])) : marks;
@@ -166,6 +173,29 @@
     else void spoken.play(script);
   }
 
+  async function monitorFor(f: Front | null) {
+    return shell<Monitor>('pill_drawing_target', { pid: f?.pid ?? 0, monitor: true });
+  }
+  let monitorPin = $state<Promise<Monitor | null> | null>(null);
+  let screenLabel = $state(false);
+  $effect(() => {
+    const f = front;
+    screenLabel = false;
+    if (!open) {
+      monitorPin = null;
+      return;
+    }
+    const pin = monitorFor(f);
+    monitorPin = pin;
+    let live = true;
+    void pin.then((m) => {
+      if (live) screenLabel = !!m;
+    });
+    return () => {
+      live = false;
+    };
+  });
+
   async function captureTarget(pid?: number): Promise<Target | null> {
     if (!pid) return null;
     const token = await shell<number | DrawingError>('pill_drawing_target', { pid });
@@ -177,6 +207,11 @@
     refresh = false
   ): Promise<DrawingError | null> {
     if (!target) return 'drawing-unavailable';
+    if (target.monitor) {
+      if ((front?.pid ?? 0) !== target.pid) return 'drawing-window';
+      const current = await monitorFor(front);
+      return current && current.stamp === target.monitor.stamp ? null : 'drawing-frame';
+    }
     if (front?.pid !== target.pid) return 'drawing-window';
     const result = await shell<
       number | DrawingError | { token: number; bounds: Annotation['bounds'] }
@@ -935,13 +970,20 @@
       steps = [];
       retained = 0;
     }
-    const target = previous
-      ? candidate
-      : regions.length
-        ? regionTarget
-        : withWindow || marks.length
-          ? await captureTarget(noted.pid)
-          : null;
+    const monitor =
+      withWindow && !markedRequest && !previous && (m === 'agent' || m === 'annotate')
+        ? await (monitorPin ?? monitorFor(front))
+        : null;
+    if (!current()) return;
+    const target: Target | null = monitor
+      ? { pid: front?.pid ?? 0, token: monitor.stamp, monitor }
+      : previous
+        ? candidate
+        : regions.length
+          ? regionTarget
+          : withWindow || marks.length
+            ? await captureTarget(noted.pid)
+            : null;
     if (!current()) return;
     let looks = regions.map((r) => r.id);
     let saw = regions.length
@@ -949,8 +991,32 @@
         ? 'the window you marked'
         : `the ${regions.length} windows you marked`
       : '';
-    if (!looks.length && (withWindow || marks.length) && seen.pid) {
-      const got = await post<LookAnswer>({ action: 'look', context: seen, marks }, trace);
+    if (!looks.length && (withWindow || marks.length) && (seen.pid || monitor)) {
+      let got: LookAnswer | null;
+      if (monitor) {
+        const changed = await drawingMismatch(target);
+        if (!current()) return;
+        if (changed) return fail('The screen changed. Open Ask again.');
+        await shell('pill_cloak', { on: true });
+        try {
+          if (!current()) return;
+          await new Promise((r) => setTimeout(r, 60));
+          if (!current()) return;
+          got = await post<LookAnswer>({ action: 'look', context: seen, rect: monitor }, trace);
+          if (!current()) return void (got?.look && forget(pictures(got).map((r) => r.id)));
+        } finally {
+          await shell('pill_cloak', { on: false });
+        }
+        if (!current()) return void (got?.look && forget(pictures(got).map((r) => r.id)));
+        if (got?.look) {
+          const moved = await drawingMismatch(target);
+          if (!current()) return void forget(pictures(got).map((r) => r.id));
+          if (moved) {
+            void forget(pictures(got).map((r) => r.id));
+            return fail('The screen changed. Nothing was sent.');
+          }
+        }
+      } else got = await post<LookAnswer>({ action: 'look', context: seen, marks }, trace);
       // Cleared meanwhile: the look is taken back and nothing is asked.
       if (!current()) return void (got?.look && forget(pictures(got).map((r) => r.id)));
       if (got?.need === 'switch') {
@@ -967,7 +1033,9 @@
           ? looks.length === 1
             ? 'the window you marked'
             : `the ${looks.length} windows you marked`
-          : `the ${seen.app ?? 'app'} window`;
+          : monitor
+            ? 'the current screen'
+            : `the ${seen.app ?? 'app'} window`;
       } else return lookFailed(got, m);
     }
     busy = 'thinking';
@@ -3120,18 +3188,24 @@
         {#if spoken.error}<p class="text-small text-content-secondary" role="status">
             {spoken.error}
           </p>{/if}
-        {#if app && !compactReply}
+        {#if (app || screenLabel) && !compactReply}
           <div class="flex min-w-0 items-center gap-3 px-0.5">
             <Toggle
               checked={withWindow && !regions.length}
               disabled={!!regions.length || !!asking || !!onceAnswer}
-              label="Include current window"
+              label={screenLabel ? 'Include current screen' : 'Include current window'}
               onchange={(checked) => (withWindow = checked)}
             />
             <div class="min-w-0 flex-1" title={windowTitle || app}>
-              <div class="text-small text-content-primary font-medium">Current window</div>
+              <div class="text-small text-content-primary font-medium">
+                {screenLabel ? 'Current screen' : 'Current window'}
+              </div>
               <div class="text-caption text-content-secondary truncate">
-                {regions.length ? 'Using marked windows only' : windowTitle || app}
+                {regions.length
+                  ? 'Using marked windows only'
+                  : screenLabel
+                    ? 'Ask shares this display with your AI'
+                    : windowTitle || app}
               </div>
             </div>
             {#if regions.length < MOST_REGIONS && !asking && !onceAnswer && !recording}
@@ -3175,10 +3249,10 @@
               Let Uuli see the window when you ask?
             </p>
             <p class="text-small text-content-secondary">
-              Uuli uses the front window unless you draw. Drawing includes each full window you
-              touch, even parts behind another window. Hide private details first. Uuli sends each
-              picture to your AI once, then discards it. Screen answers stay here until you continue
-              in chat. Tasks that need tools use a chat.
+              Uuli uses the front window or, when none is focused, the current screen. Drawing
+              includes each full window you touch, even parts behind another window. Hide private
+              details first. Uuli sends each picture to your AI once, then discards it. Screen
+              answers stay here until you continue in chat. Tasks that need tools use a chat.
             </p>
             <div class="flex gap-1.5">
               <Button size="sm" onclick={() => (onceAnswer ? onceAnswer(true) : void decide(true))}>

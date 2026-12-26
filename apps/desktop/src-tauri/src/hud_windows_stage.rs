@@ -252,7 +252,7 @@ impl Layer {
     }
 }
 
-fn monitor() -> Result<Rect, ()> {
+pub(super) fn monitor() -> Result<Rect, ()> {
     let mut point = POINT::default();
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -268,6 +268,22 @@ fn monitor() -> Result<Rect, ()> {
     }
     let r = info.rcMonitor;
     Ok(Rect(r.left, r.top, r.right, r.bottom))
+}
+
+pub(super) fn monitor_present(frame: Rect) -> bool {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let point = POINT {
+        x: frame.0,
+        y: frame.1,
+    };
+    // SAFETY: query the original display, independent of later pointer movement.
+    if unsafe { GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &mut info) } == 0 {
+        return false;
+    }
+    super::rect(info.rcMonitor) == frame
 }
 
 // Dedicated thread. No hooks, global shortcuts or synthetic input.

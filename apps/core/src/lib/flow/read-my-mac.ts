@@ -17,7 +17,7 @@ export const PRIVACY_MODES = [
     detail: 'Your AI writes your reveal and answers using the sources you approve.',
     example: '“You promised the team a revised deck by noon. The review is at 2 pm on Friday.”',
     shared:
-      'Your request, names, relevant passages and files you ask it to read. HUD questions can include the front window.'
+      'Your request, names, relevant passages and files you ask it to read. HUD questions can include the front window or, when none is focused, the current screen.'
   },
   {
     id: 'balanced',
@@ -342,7 +342,7 @@ export function firstChoice(
 // spells out the individual kinds of data and what the selected AI receives.
 function windowDisclosure(choice: AccessChoice, ai: string) {
   return choice.pillSees
-    ? ` When you ask from the HUD, ${ai} can receive a screenshot of the entire front window, including covered areas.`
+    ? ` When you ask from the HUD, ${ai} can receive a screenshot of the entire front window, including covered areas, or the current screen when no window is focused.`
     : '';
 }
 

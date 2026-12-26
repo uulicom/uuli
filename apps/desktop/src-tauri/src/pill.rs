@@ -430,7 +430,7 @@ fn tick(app: &AppHandle) {
         }
         let front = native::front();
         if let Some((pid, since, frame)) = s.annotation {
-            if front.as_ref().map(|f| f.pid) != Some(pid)
+            if front.as_ref().map_or(0, |f| f.pid) != pid
                 || since.elapsed().as_secs() >= 120
                 || !screens.iter().any(|screen| screen.frame == frame)
                 || s.scrolled
@@ -1153,7 +1153,7 @@ pub fn pill_annotate(
         };
         if !matches!(s.mode, Mode::Rest)
             || !(s.shown || s.temporary)
-            || native::front().map(|f| f.pid) != Some(pid)
+            || native::front().map_or(0, |f| f.pid) != pid
         {
             clear_annotation(app, mtm, s);
             tell(app, PILL, "ink(false)");
@@ -1802,7 +1802,23 @@ pub fn pill_drawing_target(
     expected: Option<i32>,
     refresh: Option<bool>,
     movable: Option<bool>,
+    monitor: Option<bool>,
 ) -> Value {
+    if monitor == Some(true) {
+        let Some(display) = state().as_ref().map(|s| s.display) else {
+            return Value::Null;
+        };
+        extern "C" {
+            fn uuli_monitor_target(pid: i32, display: u32, bounds: *mut f64) -> u32;
+        }
+        let mut bounds = [0.; 4];
+        // SAFETY: title.m writes four doubles and retains no pointer.
+        let stamp = unsafe { uuli_monitor_target(pid, display, bounds.as_mut_ptr()) };
+        if stamp == 0 {
+            return Value::Null;
+        }
+        return json!({"stamp":stamp,"x":bounds[0],"y":bounds[1],"width":bounds[2],"height":bounds[3]});
+    }
     if pid <= 0
         || pid == std::process::id() as i32
         || state()
