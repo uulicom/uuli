@@ -1,4 +1,4 @@
-import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
+import * as etsi from './etsi.ts';
 import {
   bytes,
   check,
@@ -21,12 +21,13 @@ type Offer = { peer: Peer; accountId?: string; nonce: string; expiresAt: number 
 type Hello = {
   peer: Peer;
   to: string;
-  xwing: string;
+  suite: string;
+  etsiKey: string;
   commit: string;
   expiresAt: number;
   invite?: string;
 };
-type Reply = { peer: Peer; to: string; hello: string; encapsulation: string };
+type Reply = { suite: string; peer: Peer; to: string; hello: string; encapsulation: string };
 export function offer(keys: Keys, peer: Peer, accountId?: string) {
   const value: Offer = { peer, accountId, nonce: random(), expiresAt: Date.now() + TTL };
   return { ...value, qr: JSON.stringify(sign(keys, 'offer', value)) };
@@ -45,12 +46,13 @@ export function scan(qr: string, accountId?: string) {
 
 // Commit before the desktop chooses its ephemeral key. Reveal only after its signed reply.
 export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
-  const { secretKey, publicKey } = xwing.keygen(),
+  const { secretKey, publicKey } = etsi.keygen(),
     reveal = random();
   const payload: Hello = {
     peer: me,
     to: peer.deviceId,
-    xwing: b64(publicKey),
+    suite: etsi.suite,
+    etsiKey: b64(publicKey),
     commit: digest(encode(reveal)),
     expiresAt: Date.now() + TTL,
     invite
@@ -67,14 +69,19 @@ export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
     finish(signed: Signed) {
       const reply = verify<Reply>(peer, 'reply', signed);
       check(
-        samePeer(reply.peer, peer) &&
+        reply.suite === etsi.suite &&
+          samePeer(reply.peer, peer) &&
           reply.to === me.deviceId &&
           reply.hello === digest(json(hello)) &&
           Date.now() < payload.expiresAt
       );
       validatePeer(reply.peer);
-      const shared = xwing.decapsulate(bytes(reply.encapsulation, 1120), secretKey);
-      secretKey.fill(0);
+      let shared;
+      try {
+        shared = etsi.decapsulate(bytes(reply.encapsulation, 1120), secretKey, 'session');
+      } finally {
+        secretKey.fill(0);
+      }
       return {
         peer: reply.peer,
         channel: session(me.deviceId, peer.deviceId, shared, digest(json([hello, signed])), true)
@@ -101,8 +108,10 @@ export function answer(
     check(invitation && Date.now() < invitation.expiresAt);
     check(message.invite === invitation.nonce || message.invite === 'directory');
   }
-  const { cipherText, sharedSecret } = xwing.encapsulate(bytes(message.xwing, 1216));
+  check(message.suite === etsi.suite);
+  const { cipherText, sharedSecret } = etsi.encapsulate(bytes(message.etsiKey, 1216), 'session');
   const reply = sign(keys, 'reply', {
+    suite: etsi.suite,
     peer: me,
     to: from,
     hello: digest(json(hello)),

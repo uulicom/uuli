@@ -1,4 +1,4 @@
-import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
+import * as etsi from './etsi.ts';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -174,7 +174,7 @@ export function unbox<T>(keys: Keys, f: Frame): T {
 // Offline messages have a separate recipient KEM key learned inside a live
 // session. Never put message text or attachment manifests into a bootstrap box.
 export function sealDrop(from: string, to: string, publicKey: string, value: Signed) {
-  const { cipherText, sharedSecret } = xwing.encapsulate(bytes(publicKey, 1216));
+  const { cipherText, sharedSecret } = etsi.encapsulate(bytes(publicKey, 1216), 'drop');
   const aad = header(from, to, 0);
   const key = hkdf(
     sha256,
@@ -200,7 +200,7 @@ export function openDrop(secret: string, f: Frame): Signed {
   const data = bytes(f.ciphertext),
     ct = data.subarray(0, 1120);
   const aad = header(f.fromDeviceId, f.toDeviceId, 0);
-  const shared = xwing.decapsulate(ct, bytes(secret, 32));
+  const shared = etsi.decapsulate(ct, bytes(secret, etsi.seedSize), 'drop');
   const key = hkdf(sha256, shared, sha256(concatBytes(ct, aad)), encode('uuli/drop/3'), 32);
   shared.fill(0);
   try {
@@ -223,7 +223,13 @@ export function session(
   mobile: boolean
 ) {
   check(shared.length === 32);
-  const material = hkdf(sha256, shared, bytes(transcript, 32), encode('uuli/session/3/xwing'), 64);
+  const material = hkdf(
+    sha256,
+    shared,
+    bytes(transcript, 32),
+    encode('uuli/session/3/etsi-cat'),
+    64
+  );
   shared.fill(0);
   const sendKey = material.subarray(mobile ? 0 : 32, mobile ? 32 : 64);
   const receiveKey = material.subarray(mobile ? 32 : 0, mobile ? 64 : 32);

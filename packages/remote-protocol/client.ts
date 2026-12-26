@@ -1,4 +1,4 @@
-import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
+import * as etsi from './etsi.ts';
 import {
   box,
   b64,
@@ -155,8 +155,8 @@ export class RemoteClient {
           receipts: {}
         };
     uuid(this.state.id);
-    if (!this.mobile && this.options.offlineDrops && !this.state.offlineSeed) {
-      this.state.offlineSeed = random();
+    if (!this.mobile && this.options.offlineDrops && !this.state.etsiOfflineSeed) {
+      this.state.etsiOfflineSeed = random(etsi.seedSize);
       await this.save();
     } else if (!saved) await this.save();
     this.relay = new Relay(this.options, this.state, this.active, this.save);
@@ -463,7 +463,7 @@ export class RemoteClient {
       return;
     }
     const link = this.channels.get(deviceId)?.link;
-    if (this.state.offlineKeys) delete this.state.offlineKeys[deviceId];
+    if (this.state.etsiOfflineKeys) delete this.state.etsiOfflineKeys[deviceId];
     this.discard(deviceId);
     this.forget(deviceId);
     this.state.peers = this.state.peers.filter((p) => p.deviceId !== deviceId);
@@ -674,14 +674,14 @@ export class RemoteClient {
     const known = this.peer(id);
     if (
       !known ||
-      (this.mobile && this.state.offlineKeys?.[id] !== trial.offlineKey) ||
+      (this.mobile && this.state.etsiOfflineKeys?.[id] !== trial.offlineKey) ||
       known.direct?.url !== peer.direct?.url ||
       known.direct?.pin !== peer.direct?.pin
     ) {
       check(known || !this.pairingFull);
       if (this.mobile) {
-        if (trial.offlineKey) (this.state.offlineKeys ??= {})[id] = trial.offlineKey;
-        else if (this.state.offlineKeys) delete this.state.offlineKeys[id];
+        if (trial.offlineKey) (this.state.etsiOfflineKeys ??= {})[id] = trial.offlineKey;
+        else if (this.state.etsiOfflineKeys) delete this.state.etsiOfflineKeys[id];
       }
       this.state.peers = this.state.peers.filter((p) => p.deviceId !== id).concat(peer);
       try {
@@ -706,8 +706,8 @@ export class RemoteClient {
       await this.transmit(trial, {
         type: 'ready',
         offlineKey:
-          this.options.offlineDrops && this.state.offlineSeed
-            ? b64(xwing.getPublicKey(bytes(this.state.offlineSeed, 32)))
+          this.options.offlineDrops && this.state.etsiOfflineSeed
+            ? b64(etsi.getPublicKey(bytes(this.state.etsiOfflineSeed, etsi.seedSize)))
             : undefined,
         grant: socket.blobToken,
         parts: socket.bindUploads ? true : undefined
@@ -852,7 +852,7 @@ export class RemoteClient {
     check(
       peer && this.relay.enabled && action.type === 'chats.send' && !this.channels.has(deviceId)
     );
-    const offlineKey = this.state.offlineKeys?.[deviceId];
+    const offlineKey = this.state.etsiOfflineKeys?.[deviceId];
     check(offlineKey);
     const { signed } = await this.request(peer, action, files);
     await this.relay.api('drops', sealDrop(this.state.id, peer.deviceId, offlineKey, signed));
@@ -869,9 +869,9 @@ export class RemoteClient {
         const f = readFrame(JSON.stringify(drop.frame)),
           peer = this.peer(f.fromDeviceId);
         check(peer && f.toDeviceId === this.state.id);
-        check(this.state.offlineSeed);
+        check(this.state.etsiOfflineSeed);
         const r = verifyRequest(
-          openDrop(this.state.offlineSeed, f),
+          openDrop(this.state.etsiOfflineSeed, f),
           peer,
           this.state.id,
           'offline'
