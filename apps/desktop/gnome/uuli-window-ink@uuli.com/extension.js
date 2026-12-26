@@ -9,7 +9,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { foreground, unchangedFront, splitInk } from './geometry.js';
+import { foreground, unchangedFront, splitInk, replayStack, stackChanged } from './geometry.js';
 import { paintAnswer, paintInk } from './paint.js';
 
 const xml = `<node><interface name="ai.uuli.WindowInk">
@@ -130,19 +130,14 @@ function check(session) {
       global.display.focus_window?.get_compositor_private(),
       session.pid
     );
-  // The HUD reopens after marking. Keep it as an occluder for answer
-  // painting but allow its size to change after every capture was validated.
-  const relevant = (list) => (session.request ? list : list.filter((w) => w.owner !== session.pid));
-  const before = relevant(session.windows);
-  const after = relevant(fresh);
-  if (
-    before.length !== after.length ||
-    after.some((w, i) => w.identity !== before[i].identity || w.actor !== before[i].actor)
-  )
-    throw Error('Window changed');
-  if (!session.request) {
-    session.replayWindows = fresh.map((w) => before.find((old) => old.actor === w.actor) ?? w);
+  if (session.request) {
+    if (stackChanged(session.windows, fresh)) throw Error('Window changed');
+    return;
   }
+  const next = replayStack(session.selected, fresh);
+  const changed = stackChanged(session.replayWindows, next);
+  session.replayWindows = next;
+  if (changed) session.layer?.queue_repaint();
 }
 
 async function picture(target, paths) {
@@ -434,6 +429,7 @@ export default class UuliInk extends Extension {
       if (authorized(s.request, this.uuid) !== s.pid) throw Error('Expired caller');
       s.request.return_value(new GLib.Variant('(saay)', [JSON.stringify(rows), frames]));
       s.request = null;
+      s.windows = null;
       this._expire(s, 120000);
     } catch {
       if (this._session === s) this._clear();

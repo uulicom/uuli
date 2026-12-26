@@ -4,7 +4,8 @@ use gio::{
     glib::{self, variant::ObjectPath, ToVariant, Variant},
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
-use gtk::prelude::{Cast, GtkWindowExt, ObjectExt, WidgetExt};
+use gtk::cairo;
+use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -52,19 +53,6 @@ pub fn interactive(window: &WebviewWindow, active: bool) -> tauri::Result<()> {
 
 fn watch_webview(view: &webkit2gtk::WebView) {
     INPUT.set(input::Panel::default());
-    // Fedora WebKitGTK clears the transparent panel on every caret blink.
-    // Override GTK only in this process while the HUD owns keyboard focus.
-    // Reset on blur so other Uuli windows inherit the desktop preference.
-    view.connect_has_focus_notify(|view| {
-        use gtk::prelude::GtkSettingsExt;
-        if let Some(settings) = gtk::Settings::default() {
-            if view.has_focus() {
-                settings.set_gtk_cursor_blink(false);
-            } else {
-                settings.reset_property("gtk-cursor-blink");
-            }
-        }
-    });
     view.connect_button_press_event(|view, event| {
         if event.button() == 1 {
             let mut panel = INPUT.get();
@@ -76,30 +64,39 @@ fn watch_webview(view: &webkit2gtk::WebView) {
         }
         glib::Propagation::Proceed
     });
+}
 
-    // A transparent WebKitGTK view on Fedora can lose everything outside the
-    // caret or canvas damage rectangle. Request one full paint after a partial
-    // paint, even when GTK clips that second frame too.
-    let recovery = Cell::new(false);
-    view.connect_draw(move |view, cr| {
-        let clipped = cr.clip_extents().is_ok_and(|(x, y, right, bottom)| {
-            x > 0.
-                || y > 0.
-                || right < f64::from(view.allocated_width())
-                || bottom < f64::from(view.allocated_height())
-        });
-        let redraw = INPUT.get().repaint(clipped, recovery.get());
-        recovery.set(redraw);
-        if redraw {
-            let weak = view.downgrade();
-            glib::idle_add_local_once(move || {
-                if let Some(view) = weak.upgrade() {
-                    view.queue_draw();
-                }
-            });
+// Tao clears a transparent backing surface before WebKit paints, even for
+// tiny updates like a blinking caret. Keep the backing opaque and cut the
+// frame to match the HUD's CSS, including the click-through corners.
+fn hud_region(w: i32, h: i32) -> cairo::Region {
+    let (pad, r) = match (w, h) {
+        (40, 40) => (3, 17),
+        (80, 80) => (6, 34),
+        (320, 48) => (4, 20),
+        _ => (4, 18),
+    };
+    let region = cairo::Region::create();
+    let radius = r.min((w.min(h) / 2 - pad).max(0));
+    if w <= 2 * pad || h <= 2 * pad {
+        return region;
+    }
+    if h > 2 * (pad + radius) {
+        let _ = region.union_rectangle(&cairo::RectangleInt::new(
+            pad,
+            pad + radius,
+            w - 2 * pad,
+            h - 2 * (pad + radius),
+        ));
+    }
+    for row in 0..radius {
+        let dy = f64::from(radius - row) - 0.5;
+        let x = pad + radius - (f64::from(radius * radius) - dy * dy).sqrt().round() as i32;
+        for y in [pad + row, h - pad - row - 1] {
+            let _ = region.union_rectangle(&cairo::RectangleInt::new(x, y, w - 2 * x, 1));
         }
-        glib::Propagation::Proceed
-    });
+    }
+    region
 }
 
 pub fn configure(window: &WebviewWindow) {
@@ -125,7 +122,15 @@ thread_local! {
 
 fn watch(native: &gtk::ApplicationWindow) {
     PENDING.set(None);
-    native.connect_size_allocate(|window, allocation| {
+    let shaped = Cell::new((0, 0));
+    native.connect_size_allocate(move |window, allocation| {
+        let size = (allocation.width(), allocation.height());
+        if window.is_realized()
+            && shaped.replace(size) != size
+            && window.display().supports_shapes()
+        {
+            window.shape_combine_region(Some(&hud_region(size.0, size.1)));
+        }
         if let Some(frame) = PENDING.get() {
             if (allocation.width(), allocation.height()) == (frame.width, frame.height) {
                 PENDING.set(None);
@@ -481,6 +486,18 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_corners_but_keep_the_whole_hud_center() {
+        for (w, h) in [(40, 40), (80, 80), (320, 48), (420, 460), (1200, 880)] {
+            let region = hud_region(w, h);
+            assert!(!region.contains_point(0, 0));
+            assert!(!region.contains_point(w - 1, h - 1));
+            for y in 6..h - 6 {
+                assert!(region.contains_point(w / 2, y));
+            }
+        }
+    }
 
     #[test]
     fn gtk_uses_logical_positions_and_sizes_on_scaled_displays() {

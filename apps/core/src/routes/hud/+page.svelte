@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { forWindow, raster } from './ink.ts';
-  import { pinFront, pinSelected, includeFront, needsWindowChoice, type Front } from './front.ts';
+  import {
+    pinFront,
+    pinSelected,
+    includeFront,
+    needsWindowChoice,
+    replayHint,
+    type Front
+  } from './front.ts';
   import WindowPicture from './WindowPicture.svelte';
   import type { Annotation } from '#lib/screen/annotations.ts';
   import type { Strokes } from '#lib/screen/geometry.ts';
@@ -36,7 +43,7 @@
   // GTK can send a transient exit as the native window grows around the mark.
   // Movement anywhere in the new window cancels it, including the shadow inset.
   function leave(event: MouseEvent) {
-    if (event.relatedTarget || mode || !hover) return;
+    if (event.relatedTarget || mode || loading || !hover) return;
     clearTimeout(delay);
     delay = setTimeout(() => (hover = false), 240);
   }
@@ -91,6 +98,7 @@
   async function prepareFront(id: number) {
     if (!bridge) return;
     loading = true;
+    stay();
     const target = await pinFront(bridge.invoke.bind(bridge), () => id === serial);
     if (id === serial) {
       front = target;
@@ -99,7 +107,8 @@
   }
   let frames = $state.raw<Frame[]>([]);
   let drawing = $state(false);
-  let supportsInk = $state(false);
+  let inkStatus = $state('');
+  const supportsInk = $derived(inkStatus === 'ready' || inkStatus === 'updating');
   let consent = $state(false);
   let loading = $state(false);
   let picture = $state.raw<{ width: number; height: number; rgba: string } | undefined>();
@@ -334,15 +343,13 @@
             const local = forWindow(body.annotations ?? [], i);
             if (!local.length) continue;
             const shapes = platform.os === 'win32' ? raster(frame.picture, local) : local;
-            if (
-              !(await call(
-                'replay',
-                undefined,
-                undefined,
-                JSON.stringify({ key: frame.key, shapes })
-              ))
-            )
-              note = 'The window changed or is unavailable. Marks were hidden.';
+            const shown = await call(
+              'replay',
+              undefined,
+              undefined,
+              JSON.stringify({ key: frame.key, shapes })
+            );
+            if (!shown && id === serial && frames === group) note = replayHint(inkStatus);
           }
         }
       }
@@ -486,8 +493,10 @@
       if (action === 'ask' && mode === null) void open('ask');
     }
     void bridge
-      ?.invoke('hud_action', { action: 'supports-ink' })
-      .then((value) => (supportsInk = value === true))
+      ?.invoke('hud_action', { action: 'ink-status' })
+      .then((value) => {
+        if (typeof value === 'string') inkStatus = value;
+      })
       .catch(() => {});
     void call('ready').then(() => {
       ready = true;
@@ -518,9 +527,7 @@
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
 <main
-  class:linuxEditor={platform.os === 'linux' && !!mode}
-  style:--paint-angle={platform.os === 'linux' && mode ? `${text.length % 360}deg` : undefined}
-  class:linuxToolbar={platform.os === 'linux' && hover && !mode}
+  class:linuxHud={platform.os === 'linux'}
   class:expanded={!!mode}
   class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
   class:rest={!mode && !hover}
@@ -799,6 +806,12 @@
     background: transparent !important;
     overflow: hidden;
   }
+  :global(body:has(main.linuxHud)) {
+    background: var(--color-surface-card) !important;
+  }
+  :global(body:has(main.linuxHud.rest)) {
+    background: var(--color-ink-900) !important;
+  }
   main {
     display: flex;
     align-items: center;
@@ -814,28 +827,6 @@
     padding-inline: 4px;
     gap: 2px;
     white-space: nowrap;
-  }
-  /* WebKitGTK can clear the transparent window but repaint only the changed
-     button or typed character. Vary an invisible layer to repaint the full
-     panel on edits and on jumps between nonadjacent toolbar buttons. */
-  .linuxEditor,
-  .linuxToolbar {
-    background-image: linear-gradient(var(--paint-angle, 0deg), transparent, transparent);
-  }
-  .linuxToolbar:has(> button:nth-child(1):hover) {
-    --paint-angle: 1deg;
-  }
-  .linuxToolbar:has(> button:nth-child(2):hover) {
-    --paint-angle: 2deg;
-  }
-  .linuxToolbar:has(> button:nth-child(3):hover) {
-    --paint-angle: 3deg;
-  }
-  .linuxToolbar:has(> button:nth-child(4):hover) {
-    --paint-angle: 4deg;
-  }
-  .linuxToolbar:has(> button:nth-child(5):hover) {
-    --paint-angle: 5deg;
   }
   .round {
     inline-size: 32px;

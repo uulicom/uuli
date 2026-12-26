@@ -130,9 +130,9 @@ fn create(app: &AppHandle) -> Result<(), ()> {
         .title("Uuli HUD")
         .visible(false)
         .focused(false)
-        .focusable(!cfg!(windows))
+        .focusable(false)
         .decorations(false)
-        .transparent(true)
+        .transparent(cfg!(windows))
         .shadow(false)
         .skip_taskbar(true)
         .inner_size(width, height)
@@ -241,17 +241,13 @@ pub async fn hud_action(
     if !trusted(&window, HUD) {
         return Err(());
     }
-    if action == "supports-ink" {
+    if action == "ink-status" {
         #[cfg(windows)]
-        return Ok(json!(true));
+        return Ok(json!("ready"));
         #[cfg(target_os = "linux")]
-        return tauri::async_runtime::spawn_blocking(|| {
-            let running = gnome_setup::run("check")
-                .is_ok_and(|state| matches!(state.as_str(), Some("ready" | "updating")));
-            Ok(json!(running))
-        })
-        .await
-        .map_err(|_| ())?;
+        return tauri::async_runtime::spawn_blocking(|| gnome_setup::run("check"))
+            .await
+            .map_err(|_| ())?;
     }
     let app = window.app_handle();
     #[cfg(not(windows))]

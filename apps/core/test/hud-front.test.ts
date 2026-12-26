@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { includeFront, pinFront, pinSelected, needsWindowChoice } from '../src/routes/hud/front.ts';
+import {
+  includeFront,
+  pinFront,
+  pinSelected,
+  needsWindowChoice,
+  replayHint
+} from '../src/routes/hud/front.ts';
 
 test('Ask remembers a reference, then captures exactly one window with no drawing', async (t) => {
   const actions: unknown[] = [];
@@ -74,4 +80,12 @@ test('missing context requires an explicit text-only choice before sending', () 
   }
   assert.equal(needsWindowChoice('omit', false), false);
   assert.equal(needsWindowChoice({ key: 'verified' }, false), false);
+});
+
+test('failed replay distinguishes pending GNOME upgrades and changed windows', () => {
+  assert.match(replayHint('updating'), /log out and back in/);
+  assert.match(replayHint('restart'), /log out and back in/);
+  assert.match(replayHint('repair'), /Repair Window Ink/);
+  assert.match(replayHint('ready'), /same window/);
+  assert.match(replayHint(''), /same window/);
 });

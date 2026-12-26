@@ -38,3 +38,11 @@ export async function includeFront(invoke: Invoke, key: string, current: () => b
     throw Error();
   return group;
 }
+
+export function replayHint(ink: string) {
+  if (ink === 'updating' || ink === 'restart')
+    return 'Marks unavailable. Save your work, then log out and back in to load Window Ink.';
+  if (ink === 'repair')
+    return 'Marks unavailable. Repair Window Ink in Settings → Voice & desktop.';
+  return 'Couldn’t place marks. Reopen Ask Uuli over the same window and keep it in place.';
+}

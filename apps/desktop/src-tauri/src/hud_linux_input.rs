@@ -24,10 +24,6 @@ impl Panel {
             time.filter(|_| active)
         }
     }
-
-    pub(super) fn repaint(self, clipped: bool, recovery: bool) -> bool {
-        self.active && clipped && !recovery
-    }
 }
 
 #[cfg(test)]
@@ -46,17 +42,5 @@ mod tests {
         assert!(panel.press(464));
         assert_eq!(panel.change(false), None);
         assert_eq!(panel.change(true), Some(0));
-    }
-
-    #[test]
-    fn partial_paint_recovers_once_only_in_the_open_panel() {
-        let mut panel = Panel::default();
-        assert!(!panel.repaint(true, false));
-        panel.change(true);
-        assert!(!panel.repaint(false, false));
-        assert!(panel.repaint(true, false));
-        assert!(!panel.repaint(true, true));
-        panel.change(false);
-        assert!(!panel.repaint(true, false));
     }
 }
