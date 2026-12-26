@@ -1,5 +1,5 @@
 // A reference to the window before the HUD takes focus. No pixels until Ask.
-export type Front = 'off' | 'unavailable' | 'omit' | { key: string; app?: string };
+export type Front = 'off' | 'unavailable' | 'omit' | { key: string; app?: string; screen?: true };
 type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 
 // A missing picture must never implicitly turn Enter into a text-only send.
@@ -18,7 +18,8 @@ export async function pinFront(invoke: Invoke, current: () => boolean): Promise<
     if (!(await allowed())) return 'off';
     if (!current()) return 'unavailable';
     const key = await invoke('hud_action', { action: 'front' });
-    if (typeof key === 'string' && key) return { key };
+    if (typeof key === 'string' && key)
+      return key.startsWith('screen:') ? { key, screen: true } : { key };
   } catch {
     // Never choose a different window behind an inaccessible one.
   }

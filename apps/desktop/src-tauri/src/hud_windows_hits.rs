@@ -162,3 +162,72 @@ mod tests {
         assert!(select(&stack, &line).is_err());
     }
 }
+
+// Divide one monitor into non-overlapping rectangles in stacking order.
+// Unidentified and protected windows consume space but contribute no pixels.
+pub fn tiles(screen: Rect, windows: &[Window]) -> Result<Vec<(usize, Vec<Rect>)>, ()> {
+    let mut free = vec![screen];
+    let mut out = vec![];
+    if windows.len() > 128 {
+        return Err(());
+    }
+    for (idx, w) in windows.iter().enumerate() {
+        let mut next = vec![];
+        let mut regions = vec![];
+        for r in free {
+            let Some(a) = r.inside(w.visible) else {
+                next.push(r);
+                continue;
+            };
+            if !w.protected && w.id.is_some() {
+                regions.push(a);
+            }
+            next.extend(
+                [
+                    Rect(r.0, r.1, r.2, a.1),
+                    Rect(r.0, a.3, r.2, r.3),
+                    Rect(r.0, a.1, a.0, a.3),
+                    Rect(a.2, a.1, r.2, a.3),
+                ]
+                .into_iter()
+                .filter(|p| p.2 > p.0 && p.3 > p.1),
+            );
+        }
+        free = next;
+        if !regions.is_empty() {
+            out.push((idx, regions));
+        }
+    }
+    if out.is_empty() {
+        return Err(());
+    }
+    Ok(out)
+}
+
+#[test]
+fn current_screen_never_sees_under_a_blocker_or_across_displays() {
+    let display = Rect(-200, 0, 0, 100);
+    let win = |frame, id| Window {
+        frame,
+        visible: frame,
+        handle: 1,
+        id,
+        protected: false,
+    };
+    let windows = [
+        win(Rect(0, 0, 50, 50), Some([0; 32])),
+        win(Rect(-150, 0, -100, 50), None),
+        win(Rect(-300, 0, 100, 100), Some([1; 32])),
+    ];
+    let selected = tiles(display, &windows).unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].0, 2);
+    let mut area = 0;
+    for r in &selected[0].1 {
+        assert_eq!(r.inside(display), Some(*r));
+        assert!(r.inside(windows[1].visible).is_none());
+        area += r.width() * r.height();
+    }
+    assert_eq!(area, 17500);
+    assert!(tiles(display, &windows[..2]).is_err());
+}

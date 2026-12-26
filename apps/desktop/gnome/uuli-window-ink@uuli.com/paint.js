@@ -96,6 +96,10 @@ export function paintAnswer(ctx, row, windows) {
   ctx.save();
   ctx.rectangle(target.x, target.y, target.width, target.height);
   ctx.clip();
+  if (row.visible) {
+    for (const r of row.visible) ctx.rectangle(r.x, r.y, r.width, r.height);
+    ctx.clip();
+  }
   // Hide the portion now covered by each window in front of this one.
   for (const front of windows) {
     if (front === target) break;

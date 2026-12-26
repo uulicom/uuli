@@ -192,3 +192,35 @@ int uuli_drawing_target(pid_t pid, int expected, double *frame) {
         }
     }
 }
+
+// Only the current display, only when there's no external window target.
+// Return bounds and a layout stamp, never a list of apps or their titles.
+uint32_t uuli_monitor_target(pid_t pid, uint32_t display, double *bounds) {
+    @autoreleasepool {
+        NSRunningApplication *active = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (IsSecureEventInputEnabled() || active.processIdentifier != pid) return 0;
+        if (!display || !CGDisplayIsActive(display)) display = CGMainDisplayID();
+        CGRect frame = CGDisplayBounds(display);
+        if (CGRectIsEmpty(frame)) return 0;
+        NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        if (!list) return 0;
+        NSMutableString *signature = [NSMutableString stringWithFormat:@"%u:%@", display, NSStringFromRect(frame)];
+        for (NSDictionary *w in list) {
+            if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+            // A visible external window, even one too small to capture, has priority.
+            // Do not broaden the request if its individual capture subsequently fails.
+            if (pid && pid != getpid() && [w[(id)kCGWindowOwnerPID] intValue] == pid) return 0;
+            CGRect r;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) return 0;
+            if (CGRectIntersectsRect(frame, r))
+                [signature appendFormat:@"|%@:%@:%@:%@", w[(id)kCGWindowOwnerPID],
+                    w[(id)kCGWindowNumber], NSStringFromRect(r), w[(id)kCGWindowName] ?: @""];
+        }
+        bounds[0] = frame.origin.x; bounds[1] = frame.origin.y;
+        bounds[2] = frame.size.width; bounds[3] = frame.size.height;
+        uint32_t stamp = 0;
+        [fingerprint(signature) getBytes:&stamp length:sizeof(stamp)];
+        return stamp ?: 1;
+    }
+}

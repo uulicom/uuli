@@ -165,15 +165,19 @@ fn ink_call(action: &str, args: Option<&Variant>, reply: &str) -> Result<Variant
     .map_err(|_| ())
 }
 
+fn valid_pin(token: &str) -> bool {
+    token.strip_prefix("screen:").unwrap_or(token).len() == 36
+}
+
 pub(super) fn front() -> Result<Value, ()> {
     let result = ink_call("Front", None, "(s)")?;
     let key = result.child_value(0);
-    let token = key.str().filter(|s| s.len() == 36).ok_or(())?;
+    let token = key.str().filter(|s| valid_pin(s)).ok_or(())?;
     Ok(Value::String(token.to_owned()))
 }
 
 pub(super) fn include_front(token: &str) -> Result<Value, ()> {
-    if token.len() != 36 {
+    if !valid_pin(token) {
         return Err(());
     }
     let args = (token,).to_variant();

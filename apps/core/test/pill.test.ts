@@ -23,6 +23,7 @@ const {
   SET_UP_FIRST
 } = await import('../src/lib/server/pill.ts');
 const {
+  screenHelperTimeout,
   useLookRunner,
   useLookClock,
   getLook,
@@ -1696,5 +1697,13 @@ test('local speech starts on a whole first line and needs the same final line an
     if (reason === 'closed') forgetSpeech('two');
     assert.equal(takeSpeech('two', reason === 'private' ? 'One private item.' : line), undefined);
     assert.equal(takeSpeech('two', line), undefined);
+  }
+});
+
+test('only picture capture waits for a cold Vision start', () => {
+  for (const operation of ['window', 'region'])
+    assert.equal(screenHelperTimeout(operation), 45_000);
+  for (const operation of ['windows', 'status', 'targets', 'finish', undefined]) {
+    assert.equal(screenHelperTimeout(operation), 20_000);
   }
 });

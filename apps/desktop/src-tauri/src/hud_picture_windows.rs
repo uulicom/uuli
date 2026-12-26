@@ -1,7 +1,7 @@
 //! Print only the chosen window to an owned bitmap. Do not fall back to
 //! copying the desktop when Windows refuses a protected or accelerated view.
 use super::{allowed, valid_size, Target};
-use crate::hud_windows::{focus_epoch, still_front};
+use crate::hud_windows::{focus_epoch, is_hud, still_front};
 use crate::overlay::win32::{elevated, process_of, program};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
@@ -250,6 +250,7 @@ fn stack() -> Result<Vec<Window>, ()> {
 struct Anchor {
     key: String,
     window: Window,
+    screen: Option<Vec<Window>>,
     size: (usize, usize),
     when: Instant,
     shown: Option<usize>,
@@ -265,6 +266,7 @@ struct Front {
     picked: bool,
     when: Instant,
     window: Window,
+    screen: Option<Vec<Window>>,
 }
 static FRONT: Mutex<Option<Front>> = Mutex::new(None);
 
@@ -281,8 +283,40 @@ pub(super) fn front() -> Result<Value, ()> {
     let epoch = focus_epoch();
     // SAFETY: GetForegroundWindow has no arguments or side effects.
     let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_null() {
-        return Err(());
+    // SAFETY: read the shell handle without changing focus.
+    let shell = unsafe { GetShellWindow() };
+    if hwnd.is_null()
+        || process_of(hwnd) == std::process::id()
+        || hwnd == shell
+        || (!shell.is_null()
+            && process_of(hwnd) == process_of(shell)
+            && matches!(
+                class_name(hwnd).as_str(),
+                "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ))
+    {
+        let frame = stage::monitor()?;
+        if !valid_size(frame.width() as usize, frame.height() as usize) {
+            return Err(());
+        }
+        let windows = screen_stack(frame)?;
+        hits::tiles(frame, &windows)?;
+        let token = format!("screen:{}", nonce()?);
+        *pending = Some(Front {
+            token: token.clone(),
+            epoch,
+            picked: false,
+            when: Instant::now(),
+            screen: Some(windows),
+            window: Window {
+                handle: hwnd as usize,
+                id: None,
+                frame,
+                visible: frame,
+                protected: false,
+            },
+        });
+        return Ok(Value::String(token));
     }
     let target = identify(hwnd).ok_or(())?;
     pin(&mut pending, &target, epoch, false)
@@ -314,6 +348,7 @@ fn pin(
         epoch,
         picked,
         when: Instant::now(),
+        screen: None,
         window: Window {
             handle: target.handle,
             id: Some(super::fingerprint(target)),
@@ -330,16 +365,90 @@ pub(super) fn include_front(token: &str) -> Result<Value, ()> {
     if front.token != token
         || front.when.elapsed() >= Duration::from_secs(300)
         || front.epoch != focus_epoch()
-        || (!front.picked && !still_front(front.window.handle, front.epoch))
+        || (front.screen.is_none()
+            && !front.picked
+            && !still_front(front.window.handle, front.epoch))
     {
         return Err(());
     }
     clear()?;
     ANCHORS.lock().map_err(|_| ())?.clear();
+    if let Some(windows) = front.screen {
+        return capture_screen(front.window, windows, front.epoch);
+    }
     let hit = (front.window, vec![]);
     capture_group(&[hit], (!front.picked).then_some(front.epoch), |_| {
         (focus_epoch() == front.epoch).then_some(()).ok_or(())
     })
+}
+
+fn screen_stack(frame: Rect) -> Result<Vec<Window>, ()> {
+    if !stage::monitor_present(frame) {
+        return Err(());
+    }
+    let mut windows = stack()?;
+    windows.retain(|w| {
+        w.visible.inside(frame).is_some()
+            && !is_hud(w.handle)
+            && !(process_of(w.handle as HWND) == std::process::id()
+                && class_name(w.handle as HWND) == "UuliHudWindowInk")
+    });
+    Ok(windows)
+}
+
+fn capture_screen(window: Window, windows: Vec<Window>, epoch: usize) -> Result<Value, ()> {
+    let r = window.frame;
+    let verify = || {
+        // SAFETY: check the HUD or original shell still owns focus.
+        let current = unsafe { GetForegroundWindow() } as usize;
+        if (!is_hud(current) && current != window.handle)
+            || epoch != focus_epoch()
+            || screen_stack(r)? != windows
+        {
+            return Err(());
+        }
+        Ok(())
+    };
+    verify()?;
+    let width = r.width() as usize;
+    let height = r.height() as usize;
+    let mut pixels = vec![255; width * height * 4];
+    for (index, regions) in hits::tiles(r, &windows)? {
+        let w = &windows[index];
+        let target = identify(w.handle as HWND).ok_or(())?;
+        if Some(super::fingerprint(&target)) != w.id {
+            return Err(());
+        }
+        let (sw, sh, source) = capture(&target)?;
+        if sw != w.frame.width() as usize || sh != w.frame.height() as usize {
+            return Err(());
+        }
+        for part in regions {
+            for y in part.1..part.3 {
+                let from = 4 * ((y - w.frame.1) as usize * sw + (part.0 - w.frame.0) as usize);
+                let to = 4 * ((y - r.1) as usize * width + (part.0 - r.0) as usize);
+                let len = 4 * part.width() as usize;
+                pixels[to..to + len].copy_from_slice(&source[from..from + len]);
+            }
+        }
+    }
+    verify()?;
+    let picture = super::picture(width, height, pixels)?;
+    let key = nonce()?;
+    let size = (
+        picture["width"].as_u64().ok_or(())? as usize,
+        picture["height"].as_u64().ok_or(())? as usize,
+    );
+    *ANCHORS.lock().map_err(|_| ())? = vec![Anchor {
+        key: key.clone(),
+        window,
+        screen: Some(windows),
+        size,
+        when: Instant::now(),
+        shown: None,
+        front_epoch: Some(epoch),
+    }];
+    Ok(json!([{"picture":picture,"marks":[],"app":"Current screen","key":key}]))
 }
 
 pub(super) fn mark() -> Result<Value, ()> {
@@ -408,6 +517,7 @@ fn capture_group(
         anchors.push(Anchor {
             key,
             window: window.clone(),
+            screen: None,
             size: (w, h),
             when: Instant::now(),
             shown: None,
@@ -426,6 +536,12 @@ pub(super) fn clear() -> Result<(), ()> {
 
 fn visible_region(anchor: &Anchor) -> Result<Vec<Rect>, ()> {
     let t = &anchor.window;
+    if let Some(windows) = &anchor.screen {
+        if anchor.front_epoch != Some(focus_epoch()) || &screen_stack(t.frame)? != windows {
+            return Err(());
+        }
+        return Ok(vec![]);
+    }
     let hwnd = t.handle as HWND;
     if anchor
         .front_epoch
@@ -494,6 +610,23 @@ fn display(
                 | channel(rgba[i + 2]);
         }
     }
+    if let Some(windows) = &anchor.screen {
+        let mut visible = vec![false; width * height];
+        for (_, regions) in hits::tiles(r, windows)? {
+            for part in regions {
+                for y in part.1..part.3 {
+                    let row = (y - r.1) as usize * width;
+                    visible[row + (part.0 - r.0) as usize..row + (part.2 - r.0) as usize]
+                        .fill(true);
+                }
+            }
+        }
+        for (pixel, show) in pixels.iter_mut().zip(visible) {
+            if !show {
+                *pixel = 0;
+            }
+        }
+    }
     for mask in &covered {
         for y in mask.1..mask.3 {
             let row = (y - r.1) as usize * width;
@@ -548,7 +681,7 @@ pub(super) fn replay(key: &str, shapes: &Value) -> Result<(), ()> {
     drop(anchors);
     // Only a single whole window can be translated. Resize or relative
     // movement within a group invalidates its original placement.
-    if single {
+    if single && anchor.screen.is_none() {
         let (frame, visible) = geometry(anchor.window.handle as HWND).ok_or(())?;
         if frame.width() != anchor.window.frame.width()
             || frame.height() != anchor.window.frame.height()

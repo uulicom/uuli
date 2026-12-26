@@ -41,15 +41,15 @@
       {:else if platform.os !== 'darwin'}
         Ask Uuli includes the front window. You can leave it out, choose another window or draw
         across up to six windows. Ask sends your marks and each full window to your AI, including
-        covered areas. Hide private details first. Uuli reads English text locally.
-        {#if platform.os === 'linux'}Automatic capture and drawing require the Uuli GNOME extension.
-          The window picker supports X11 apps.{/if}
+        covered areas. Hide private details first. Uuli reads English text locally. Without a
+        focused app, Ask shares visible apps on the current screen. {#if platform.os === 'linux'}Automatic
+          capture and drawing require the Uuli GNOME extension. The window picker supports X11 apps.{/if}
       {:else}
-        When you ask from the pill, Uuli uses the front window. Drawing instead includes each full
-        window you touch, even parts behind another window. Hide private details before asking. Uuli
-        skips known password apps and sends each picture to your AI once, then discards it. Chat
-        uses a description and keeps your request and answer. macOS asks for Screen Recording the
-        first time.
+        When you ask from the pill, Uuli uses the front window or, when none is focused, the current
+        screen. Drawing instead includes each full window you touch, even parts behind another
+        window. Hide private details before asking. Uuli skips known password apps and sends each
+        picture to your AI once, then discards it. Chat uses a description and keeps your request
+        and answer. macOS asks for Screen Recording the first time.
       {/if}
     </div>
   </div>

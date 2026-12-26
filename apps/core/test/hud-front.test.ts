@@ -89,3 +89,18 @@ test('failed replay distinguishes pending GNOME upgrades and changed windows', (
   assert.match(replayHint('ready'), /same window/);
   assert.match(replayHint(''), /same window/);
 });
+
+test('a GNOME monitor pin is disclosed before asking and still requires sharing at send time', async (t) => {
+  let on = true;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ on }));
+  const key = 'screen:123';
+  const calls: unknown[] = [];
+  const invoke = async (_: string, args: Record<string, unknown>) => {
+    calls.push(args);
+    return key;
+  };
+  assert.deepEqual(await pinFront(invoke, () => true), { key, screen: true });
+  on = false;
+  await assert.rejects(includeFront(invoke, key, () => true));
+  assert.deepEqual(calls, [{ action: 'front' }]);
+});

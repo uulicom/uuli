@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { composing, insertEmoji } from './input.ts';
   import { forWindow, raster } from './ink.ts';
   import {
     pinFront,
@@ -294,6 +295,7 @@
             () => id === serial
           );
           if (id !== serial) return;
+          if (front.screen) captured[0].app = 'Current screen';
           frames = captured;
           front = 'omit';
         } catch {
@@ -522,7 +524,7 @@
   onmousemove={stay}
   onmouseout={leave}
   onkeydown={(e) => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape' && !composing(e)) close();
   }}
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
@@ -623,7 +625,10 @@
       {#if mode === 'ask' && phase === 'idle' && !picture && !frames.length && !answer && !choices && !consent && !loading}
         <div class="flex items-center gap-2 text-small text-content-secondary">
           {#if typeof front === 'object'}
-            <span class="flex-1">Ask sends the full {front.app || 'front'} window to your AI.</span>
+            <span class="flex-1">
+              {#if front.screen}Current screen · Ask shares visible apps with your AI.{:else}Ask
+                sends the full {front.app || 'front'} window to your AI.{/if}
+            </span>
             <button onclick={() => (front = 'omit')}>Remove</button>
           {:else if front === 'off' || front === 'unavailable'}
             <span class="flex-1">
@@ -631,12 +636,12 @@
                 Window sharing is off. Choose Window to turn it on.
               {:else if platform.os === 'linux'}
                 {#if supportsInk}
-                  No window attached. Reopen Ask over the app or draw on it.
+                  No shareable view. Draw on an app or choose Window.
                 {:else}
                   Set up Window Ink in Voice &amp; desktop, or choose Window for X11 apps.
                 {/if}
               {:else}
-                No window attached. Choose Window or reopen Ask over the app.
+                No shareable view. Draw on an app or choose Window.
               {/if}
             </span>
             <button
@@ -655,8 +660,11 @@
       {#if frames.length && phase === 'idle'}
         <div class="flex items-center gap-2 text-small">
           <span class="min-w-0 flex-1 truncate">
-            {frames.length}
-            {frames.length === 1 ? 'window' : 'windows'} · {frames.map((f) => f.app).join(', ')}
+            {#if frames[0]?.app === 'Current screen'}Current screen{:else}
+              {frames.length}
+              {frames.length === 1 ? 'window' : 'windows'} · {frames
+                .map((f) => f.app)
+                .join(', ')}{/if}
           </span>
           <button onclick={removePicture}>{answer ? 'Clear marks' : 'Remove'}</button>
         </div>
@@ -682,7 +690,8 @@
             {supportsInk
               ? 'Draw over up to six windows or choose one picture.'
               : 'Choose a window to share.'} Ask sends your marks and each full window to your AI, including
-            covered areas. Hide private details first.
+            covered areas. Without a focused app, Ask shares visible apps on this screen. Hide private
+            details first.
           </p>
           <p class="text-small text-content-secondary">Turn this off anytime in Voice settings.</p>
           <button
@@ -735,7 +744,8 @@
             ? 'Type or speak your question'
             : 'Press the microphone to dictate'}
           onkeydown={(e) => {
-            if (mode === 'ask' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            if (platform.os === 'linux') insertEmoji(e.currentTarget, e);
+            if (mode === 'ask' && e.key === 'Enter' && !e.shiftKey && !composing(e)) {
               e.preventDefault();
               void ask();
             }
@@ -775,10 +785,7 @@
                 (!text.trim() || needsWindowChoice(front, !!picture || !!frames.length))}
               onclick={() => {
                 if (answer) {
-                  removePicture();
-                  text = '';
-                  answer = '';
-                  note = '';
+                  void open('ask');
                 } else void ask();
               }}
             >
