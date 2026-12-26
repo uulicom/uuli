@@ -58,7 +58,11 @@ export const SENT_LONG_SIDE = 1568;
 const LOOK_MS = 5 * 60_000;
 /** The most looks waiting at once; an older one gives way. */
 const MOST_LOOKS = 6;
-const HELPER_MS = 20_000;
+// Vision can spend over 20 seconds compiling shaders on the first full-resolution
+// picture. Keep the shorter deadline for permission checks and other operations.
+export function screenHelperTimeout(operation: unknown) {
+  return operation === 'window' || operation === 'region' ? 45_000 : 20_000;
+}
 
 type Answer = Record<string, unknown>;
 type Runner = (req: Answer) => Promise<Answer>;
@@ -149,7 +153,8 @@ export async function startEditor(timeout = 180_000) {
 /** A single request on stdin, with one answer. */
 function runHelper(bin: string, req: Answer): Promise<Answer> {
   return new Promise((done) => {
-    const child = execFile(bin, [], { timeout: HELPER_MS, maxBuffer: 8 << 20 }, (err, stdout) => {
+    const timeout = screenHelperTimeout(req.do);
+    const child = execFile(bin, [], { timeout, maxBuffer: 8 << 20 }, (err, stdout) => {
       try {
         done(JSON.parse(String(stdout).trim()) as Answer);
       } catch {
