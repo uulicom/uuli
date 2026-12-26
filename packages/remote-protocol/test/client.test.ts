@@ -296,3 +296,130 @@ test('revoking while off removes trust first and retries relay cleanup after rec
   assert.equal(attempts, 2);
   assert.deepEqual(JSON.parse(state).pendingRevocations, []);
 });
+
+test('renewal rotates the token without replacing the socket or rewriting offline preferences', async (t) => {
+  const now = 1900000000000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  for (const kind of ['mobile', 'desktop'] as const) {
+    const id = crypto.randomUUID(),
+      socketId = crypto.randomUUID();
+    const credentials = {
+      kind,
+      deviceId: id,
+      userId: crypto.randomUUID(),
+      accessToken: 'initial',
+      refreshToken: 'first',
+      expiresAt: Date.now() + 900_000
+    };
+    const state = { id, keys: generate(), credentials, peers: [], receipts: {} };
+    const calls: string[] = [];
+    let opens = 0,
+      closes = 0;
+    const client = new RemoteClient({
+      ...options(kind),
+      mode: 'relay',
+      load: async () => JSON.stringify(state),
+      io: {
+        async connect(_, { token }, handlers) {
+          opens++;
+          assert.equal(token, 'initial');
+          handlers.message(
+            JSON.stringify({
+              type: 'lease',
+              socketId,
+              expiresAt: credentials.expiresAt,
+              offline: false
+            })
+          );
+          return {
+            send() {
+              assert.fail('no credentials over the socket');
+            },
+            close() {
+              closes++;
+            }
+          };
+        },
+        async request(url, { token, body }) {
+          const endpoint = new URL(url).pathname;
+          calls.push(endpoint);
+          const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+          const expiresAt = Date.now() + 900_000;
+          if (endpoint === '/v1/auth/refresh') {
+            assert.equal(token, undefined);
+            return encode({ ...credentials, accessToken: 'new', refreshToken: 'next', expiresAt });
+          }
+          assert.equal(endpoint, '/v1/renew');
+          assert.equal(token, 'new');
+          assert.deepEqual(JSON.parse(new TextDecoder().decode(body)), { socketId });
+          return encode({ expiresAt, offline: false });
+        }
+      }
+    });
+    await client.start();
+    for (let i = 1; i <= 2; i++) {
+      t.mock.timers.tick(875_000);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(calls.length, i * 2);
+      assert.deepEqual(calls.slice(-2), ['/v1/auth/refresh', '/v1/renew']);
+      assert.equal(opens, 1);
+      assert.equal(closes, 0);
+      assert.equal(client.status().relayOnline, true);
+    }
+    client.stop();
+    t.mock.timers.tick(900_000);
+    assert.equal(calls.length, 4);
+    assert.equal(closes, 1);
+  }
+});
+
+test('legacy relays and unconfirmed offline preferences reconcile once without extending a stale lease', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1900000000000 });
+  for (const legacy of [true, false]) {
+    const id = crypto.randomUUID();
+    const credentials = {
+      kind: 'desktop',
+      deviceId: id,
+      userId: crypto.randomUUID(),
+      accessToken: 'first',
+      refreshToken: 'original',
+      expiresAt: Date.now() + 900_000
+    };
+    const state = { id, keys: generate(), credentials, peers: [], receipts: {} };
+    const paths: string[] = [];
+    const client = new RemoteClient({
+      ...options('desktop'),
+      mode: 'relay',
+      load: async () => JSON.stringify(state),
+      io: {
+        async connect(_, __, handlers) {
+          if (!legacy)
+            handlers.message(
+              JSON.stringify({
+                type: 'lease',
+                socketId: crypto.randomUUID(),
+                expiresAt: credentials.expiresAt
+              })
+            );
+          return { send() {}, close() {} };
+        },
+        async request(url, init) {
+          paths.push(new URL(url).pathname);
+          if (url.endsWith('/refresh')) throw new SignInRequired();
+          assert.deepEqual(JSON.parse(new TextDecoder().decode(init.body)), { enabled: false });
+          return new TextEncoder().encode('{"ok":true}');
+        }
+      }
+    });
+    await client.start();
+    t.mock.timers.tick(500);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(paths, ['/v1/offline']);
+    t.mock.timers.tick(900_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(client.status().signedIn, legacy);
+    assert.equal(client.status().relayOnline, legacy);
+    assert.equal(paths.length, legacy ? 1 : 2);
+    client.stop();
+  }
+});
