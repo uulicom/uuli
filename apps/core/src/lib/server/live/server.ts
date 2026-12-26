@@ -1093,6 +1093,13 @@ function buildServer(
         };
         const reply = await answer(turn, 'report_handoff', async () => {
           if (!current()) return said(ENDED);
+          if (
+            (report.outcome === 'completed' || report.outcome === 'findings') &&
+            (worker.unanswered || worker.pendingInput?.())
+          )
+            return said(
+              'Input is still needed. Do not hand off incomplete work. Wait for the user or report a blocker.'
+            );
           const ids = report.findings?.map((f) => f.id) ?? [];
           if (ids.length !== new Set(ids).size || (report.outcome === 'findings' && !ids.length))
             return said(

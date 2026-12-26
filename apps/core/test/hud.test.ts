@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityTarget, hudChat, hudCounts, reviewsIn } from '../src/lib/chats/hud.ts';
+import {
+  activityTarget,
+  hudChat,
+  hudCounts,
+  reviewsIn,
+  workerRound,
+  hudLines
+} from '../src/lib/chats/hud.ts';
 import type { Line } from '../src/lib/chats/thread.ts';
 import type { WorkSet } from '../src/lib/chats/work.svelte.ts';
 
@@ -77,6 +84,33 @@ test('only outstanding actions, once each, survive a file handoff', () => {
   );
   const row = hudChat('a', 'Private chat', false, false, lines)!;
   assert.equal(row.reviews, 3);
+  const brief = (taskId: string): Line => ({
+    ...line,
+    trail: {
+      steps: [],
+      summary: '',
+      ms: 0,
+      handoff: {
+        direction: 'incoming',
+        runId: 'run',
+        taskId,
+        stageId: 'stage',
+        stageName: 'Build',
+        attempt: 1,
+        toAgent: { id: 'a', name: 'Builder', icon: '' }
+      }
+    }
+  });
+  assert.equal(reviewsIn(hudLines([brief('1'), ...lines, brief('1')], 'open')).count, 2);
+  assert.equal(reviewsIn(hudLines([brief('1'), ...lines, brief('2')], 'open')).count, 0);
+  assert.equal(
+    hudChat('a', 'Builder', false, false, lines, undefined, false, undefined, 'closed'),
+    undefined
+  );
+  assert.equal(
+    hudChat('a', 'Builder', false, false, lines, undefined, false, undefined, 'open')?.reviews,
+    3
+  );
   assert.equal(row.status, 'waiting');
   assert.ok(!JSON.stringify(row).includes('fictional'));
   assert.equal(reviewsIn([], [{ ...set, asks: [{ path: 'x', shown: 'x' }] }]).count, 1);
@@ -135,4 +169,49 @@ test('alerts distinguish separate failures, quota limits and PR blockers', () =>
     'Checks failed'
   );
   assert.equal(hudChat('a', 'Draft', false, false, [failed], null, true)?.blocker, undefined);
+});
+
+test('a completed worker stops asking while a sibling or a new direct reply can still need input', () => {
+  const run = {
+    runstate: 'running' as const,
+    stages: [
+      {
+        name: 'Work',
+        agent: 'a',
+        children: ['a', 'b'],
+        attempts: [
+          { taskId: '1', attempt: 1, child: 'a', agent: 'a', status: 'completed' as const },
+          { taskId: '2', attempt: 1, child: 'b', agent: 'b', status: 'waiting_user' as const }
+        ]
+      }
+    ]
+  };
+  const old = { ...line, noted: [{ id: 'n', text: 'old', waiting: true }] };
+  const closed = workerRound('a', run);
+  const open = workerRound('b', run);
+  assert.equal(closed, 'closed');
+  assert.equal(open, 'open');
+  assert.equal(
+    hudChat('a', 'A', false, false, [old], undefined, false, undefined, closed),
+    undefined
+  );
+  assert.equal(
+    hudChat('a', 'A', false, true, [old], undefined, false, undefined, closed)?.status,
+    'finished'
+  );
+  assert.equal(
+    hudChat('b', 'B', false, false, [old], undefined, false, undefined, open)?.reviews,
+    1
+  );
+  assert.equal(workerRound('b', { ...run, runstate: 'cancelled' }), 'closed');
+  assert.equal(reviewsIn(hudLines([old, { ...line, role: 'you' }, old], closed)).count, 1);
+  assert.equal(
+    reviewsIn(
+      hudLines(
+        [old, { ...line, trail: { internalPrompt: true, steps: [], ms: 0, summary: '' } }, old],
+        open
+      )
+    ).count,
+    1
+  );
 });

@@ -1,4 +1,4 @@
-import { restoreWorkflowInputs } from './input.ts';
+import { restoreWorkflowInputs, stageFileInputPending } from './input.ts';
 import { sendHandoff, face } from './cards.ts';
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
@@ -457,6 +457,7 @@ export async function decide(
     if (assigned.some((w) => !w)) return false;
     if (action === 'advance') {
       if (run.status === 'needs_user' && nextStage && stage.interaction !== 'collaborate') {
+        if (await stageFileInputPending(tx, run)) return false;
         const accepted = await tx.query(
           `update workflow_tasks set status='completed' where run_id=$1 and stage_id=$2
            and status='waiting_user' and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2) returning id`,

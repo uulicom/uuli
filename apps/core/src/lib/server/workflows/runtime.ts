@@ -1,5 +1,13 @@
+import { watchDecisions } from '../decision-time.ts';
+import { readAsksIn } from '../../chats/read-asks.ts';
 import { admitted, admissions, cancelTasks, type Admission } from './cancellation.ts';
-import { recordInput, restoreWorkflowInputs, type InputReply } from './input.ts';
+import {
+  fileInputPending,
+  stageFileInputPending,
+  recordInput,
+  restoreWorkflowInputs,
+  type InputReply
+} from './input.ts';
 import { chatProjectMatches } from './chains.ts';
 import { checkLabel } from '../../chats/workflow-checks.ts';
 import { receiveHandoff } from './cards.ts';
@@ -469,6 +477,7 @@ async function execute(worker: Worker) {
   const mem = await memory();
   let child = task.child_chat_id;
   let started = false;
+  let unwatch: (() => void) | undefined;
   let releaseGrant: (() => void) | undefined;
   let reason = 'Check that AI sharing and file reads and writes are enabled.';
   try {
@@ -811,6 +820,17 @@ async function execute(worker: Worker) {
         stage.permissions,
         worker.controller.signal
       );
+    // A report can race another MCP call. Check again after the provider
+    // exits, before accepting a proposal, advancing, or releasing the checkout.
+    let decisions = 0;
+    unwatch = watchDecisions(id, () => {
+      decisions++;
+      return () => {
+        decisions--;
+      };
+    });
+    const pendingFiles = () => fileInputPending(id, task.id, session?.id);
+    worker.pendingInput = () => decisions > 0 || pendingFiles();
     const answer = await workflowUsage.run(usage, () =>
       say(id, trigger, {
         internalPrompt: true,
@@ -843,7 +863,22 @@ async function execute(worker: Worker) {
       result.outcome = 'blocked';
       result.summary = worker.blocked;
     }
-    if (worker.proposal) {
+    const files = pendingFiles();
+    const pending =
+      files ||
+      decisions > 0 ||
+      worker.unanswered ||
+      readAsksIn(answer?.reply.trail).some((ask) => !ask.answer) ||
+      answer?.reply.noted?.some((note) => note.waiting);
+    if (pending && result.outcome !== 'blocked' && result.outcome !== 'failed') {
+      result.outcome = 'blocked';
+      result.summary = files
+        ? 'Review the pending file changes in the worker chat before retrying this step.'
+        : 'The worker ended before receiving your input. Retry this step to finish the work. Any action needs fresh approval.';
+      result.guidance = 'How should this worker continue?';
+      delete result.options;
+    }
+    if (worker.proposal && !pending) {
       result.summary = worker.proposal.artifactContent;
       await event(mem.db, run.id, 'proposal', worker.proposal, task.id);
     }
@@ -936,6 +971,7 @@ async function execute(worker: Worker) {
         'interrupted'
       );
   } finally {
+    unwatch?.();
     worker.releaseGrant?.();
     releaseGrant?.();
     admitted(task.id, false);
@@ -1152,6 +1188,7 @@ export async function resume(
       !['needs_user', 'interrupted', 'paused_quota', 'aligning'].includes(run.status)
     )
       return false;
+    if (await stageFileInputPending(tx, run, reply?.task)) return false;
     if (switchTo) {
       if (run.status !== 'paused_quota') return false;
       const task = (
