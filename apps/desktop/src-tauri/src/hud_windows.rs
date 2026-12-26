@@ -2,14 +2,19 @@
 //! Only an explicit request to type in the HUD enables activation.
 
 use crate::overlay::win32::{Editor, Foreground, PasteResult};
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
 use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongW, IsWindowVisible, SetForegroundWindow, SetWindowLongW,
-    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
+    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_MOUSEACTIVATE,
+    WM_NCDESTROY, WS_EX_NOACTIVATE,
 };
 
 /// Apply one physical rectangle. Separate window moves and resizes can
@@ -56,6 +61,30 @@ fn visibility(hwnd: HWND, visible: bool) -> Result<(), ()> {
         .ok_or(())
 }
 
+// Keep the toolbar click, but don't let it activate the WebView host before
+// Ask has pinned the external window. The expanded editor can still take focus.
+unsafe extern "system" fn toolbar_proc(
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: subclass installed and removed on this window's UI thread.
+    unsafe {
+        if message == WM_MOUSEACTIVATE
+            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE != 0
+        {
+            return MA_NOACTIVATE as LRESULT;
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(toolbar_proc), id);
+        }
+        DefSubclassProc(hwnd, message, w, l)
+    }
+}
+
 fn activation(hwnd: HWND, enabled: bool) -> Result<(), ()> {
     // SAFETY: operate only on the extended style of our HUD, preserving all other bits.
     unsafe {
@@ -74,9 +103,71 @@ fn activation(hwnd: HWND, enabled: bool) -> Result<(), ()> {
     }
 }
 
+// A front-window Ask may transfer focus once, from the original app to this
+// exact HUD. Any subsequent focus loss invalidates the captured context.
+static HUD: AtomicUsize = AtomicUsize::new(0);
+static PREVIOUS: AtomicUsize = AtomicUsize::new(0);
+static FOCUS_EPOCH: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn focus_epoch() -> usize {
+    FOCUS_EPOCH.load(Ordering::SeqCst)
+}
+
+pub(crate) fn still_front(target: usize, epoch: usize) -> bool {
+    // SAFETY: read only the current handle. Never activate another app.
+    let current = unsafe { GetForegroundWindow() } as usize;
+    matches_foreground(
+        target,
+        epoch,
+        current,
+        HUD.load(Ordering::SeqCst),
+        PREVIOUS.load(Ordering::SeqCst),
+        focus_epoch(),
+    )
+}
+
+fn matches_foreground(
+    target: usize,
+    epoch: usize,
+    current: usize,
+    hud: usize,
+    previous: usize,
+    now: usize,
+) -> bool {
+    current != 0
+        && target != 0
+        && epoch == now
+        && (current == target || (current == hud && previous == target))
+}
+
 pub(crate) fn show(window: &WebviewWindow) -> Result<(), ()> {
     let hwnd = window.hwnd().map_err(|_| ())?.0;
     activation(hwnd, false)?;
+    let handle = hwnd as usize;
+    let host = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if host.hwnd().is_ok_and(|h| h.0 as usize == handle) {
+                // SAFETY: only subclass our own live HUD. No pointers to borrowed data.
+                unsafe {
+                    SetWindowSubclass(handle as HWND, Some(toolbar_proc), 1, 0);
+                }
+            }
+        })
+        .map_err(|_| ())?;
+    HUD.store(handle, Ordering::SeqCst);
+    PREVIOUS.store(0, Ordering::SeqCst);
+    FOCUS_EPOCH.fetch_add(1, Ordering::SeqCst);
+    window.on_window_event(move |event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed
+        ) && HUD.load(Ordering::SeqCst) == handle
+        {
+            FOCUS_EPOCH.fetch_add(1, Ordering::SeqCst);
+            PREVIOUS.store(0, Ordering::SeqCst);
+        }
+    });
     visibility(hwnd, true)
 }
 
@@ -91,6 +182,10 @@ pub(crate) fn focus(window: &WebviewWindow, enabled: bool) -> Result<(), ()> {
     // SAFETY: these calls accept the HUD's HWND and never target another app.
     unsafe {
         if enabled {
+            let previous = GetForegroundWindow();
+            if previous != hwnd {
+                PREVIOUS.store(previous as usize, Ordering::SeqCst);
+            }
             if IsWindowVisible(hwnd) == 0 || SetForegroundWindow(hwnd) == 0 {
                 activation(hwnd, false)?;
                 return Err(());
@@ -204,6 +299,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_original_window_or_its_hud_can_finish_an_ask() {
+        let accepts =
+            |current, previous, epoch| matches_foreground(10, 1, current, 20, previous, epoch);
+        assert!(accepts(10, 0, 1));
+        assert!(accepts(20, 10, 1));
+        assert!(!accepts(0, 10, 1));
+        assert!(!accepts(30, 10, 1));
+        assert!(!accepts(20, 30, 1));
+        assert!(!accepts(20, 10, 2));
+        assert!(!accepts(10, 10, 2));
+    }
+
+    #[test]
     fn passive_popup_preserves_focus_and_existing_styles() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
@@ -228,7 +336,17 @@ mod tests {
                 std::ptr::null(),
             );
             assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(toolbar_proc), 1, 0), 0);
             activation(hwnd, false).unwrap();
+            assert_eq!(
+                windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    hwnd,
+                    WM_MOUSEACTIVATE,
+                    hwnd as usize,
+                    1
+                ),
+                MA_NOACTIVATE as isize
+            );
             visibility(hwnd, true).unwrap();
             let styles = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             assert_ne!(styles & WS_EX_NOACTIVATE, 0);

@@ -9,10 +9,12 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { splitInk } from './geometry.js';
+import { foreground, unchangedFront, splitInk } from './geometry.js';
 import { paintAnswer, paintInk } from './paint.js';
 
 const xml = `<node><interface name="ai.uuli.WindowInk">
+ <method name="Front"><arg direction="out" type="s"/></method>
+ <method name="IncludeFront"><arg direction="in" type="s"/><arg direction="out" type="s"/><arg direction="out" type="aay"/></method>
  <method name="Mark"><arg direction="out" type="s"/><arg direction="out" type="aay"/></method>
  <method name="Replay"><arg direction="in" type="s"/><arg direction="in" type="s"/></method>
  <method name="Clear"/>
@@ -89,12 +91,30 @@ function stack(pid) {
         bounds,
         blocked
       ]);
-      return { x, y, width, height, owner, program, actor, identity, blocked };
+      return {
+        x,
+        y,
+        width,
+        height,
+        owner,
+        program,
+        actor,
+        identity,
+        blocked,
+        hud: title === 'Uuli HUD'
+      };
     });
 }
 
 function check(session) {
   const fresh = stack(session.pid);
+  if (session.front)
+    unchangedFront(
+      session.front,
+      fresh,
+      global.display.focus_window?.get_compositor_private(),
+      session.pid
+    );
   // The HUD reopens after marking. Keep it as an occluder for answer
   // painting but allow its size to change after every capture was validated.
   const relevant = (list) => (session.request ? list : list.filter((w) => w.owner !== session.pid));
@@ -193,6 +213,7 @@ export default class UuliInk extends Extension {
     this._session = null;
     if (s.timer) GLib.Source.remove(s.timer);
     if (s.listener) global.stage.disconnect(s.listener);
+    if (s.focusListener) global.display.disconnect(s.focusListener);
     this._endDrawing(s);
     if (s.request) refuse(s.request);
   }
@@ -225,6 +246,73 @@ export default class UuliInk extends Extension {
         ctx.$dispose();
       }
     });
+  }
+
+  // This only reserves a target. Neither a title nor any pixels leave Shell.
+  FrontAsync(_args, request) {
+    let session;
+    try {
+      const pid = authorized(request);
+      if (this._session?.request) throw Error('Busy');
+      this._clear();
+      const front = foreground(stack(pid), global.display.focus_window?.get_compositor_private());
+      session = {
+        pid,
+        front,
+        sender: request.get_sender(),
+        token: GLib.uuid_string_random(),
+        selected: new Map()
+      };
+      this._session = session;
+      // A switch to another app invalidates the request even if the user
+      // comes back before submitting. Ignore transient null focus until submit.
+      session.focusListener = global.display.connect('notify::focus-window', () => {
+        const w = global.display.focus_window;
+        if (!w || this._session !== session) return;
+        if (
+          w.get_compositor_private() !== front.actor &&
+          !(w.get_pid() === pid && w.get_title() === 'Uuli HUD')
+        )
+          this._clear();
+      });
+      this._expire(session, 300000);
+      request.return_value(new GLib.Variant('(s)', [session.token]));
+    } catch {
+      if (session && session === this._session) this._clear();
+      refuse(request);
+    }
+  }
+
+  IncludeFrontAsync([token], request) {
+    const s = this._session;
+    try {
+      if (
+        !s?.front ||
+        !s.token ||
+        s.token !== token ||
+        s.sender !== request.get_sender() ||
+        authorized(request) !== s.pid
+      )
+        throw Error('Unknown foreground request');
+      s.token = null;
+    } catch {
+      refuse(request);
+      return;
+    }
+    s.request = request;
+    try {
+      s.windows = stack(s.pid);
+      const target = unchangedFront(
+        s.front,
+        s.windows,
+        global.display.focus_window?.get_compositor_private(),
+        s.pid
+      );
+      this._expire(s, 10000);
+      this._finish(s, new Map([[target, []]]));
+    } catch {
+      this._clear();
+    }
   }
 
   MarkAsync(_args, request) {
@@ -309,11 +397,11 @@ export default class UuliInk extends Extension {
     }
   }
 
-  async _finish(s) {
+  async _finish(s, frontHit) {
     try {
       this._endDrawing(s);
       check(s);
-      const hits = splitInk(s.windows, s.paths);
+      const hits = frontHit ?? splitInk(s.windows, s.paths);
       const rows = [],
         frames = [];
       for (const [target, paths] of hits) {

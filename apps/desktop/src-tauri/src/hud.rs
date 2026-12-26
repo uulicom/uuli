@@ -234,7 +234,14 @@ pub async fn hud_action(
     let _ = id;
     if matches!(
         action.as_str(),
-        "mark" | "replay" | "clear-ink" | "windows" | "capture"
+        "front"
+            | "pin-window"
+            | "include-front"
+            | "mark"
+            | "replay"
+            | "clear-ink"
+            | "windows"
+            | "capture"
     ) {
         return tauri::async_runtime::spawn_blocking(move || picture::request(&action, target))
             .await

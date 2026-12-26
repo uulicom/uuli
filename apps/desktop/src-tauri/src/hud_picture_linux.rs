@@ -131,7 +131,8 @@ pub(super) fn capture(t: &Target) -> Result<(usize, usize, Vec<u8>), ()> {
 
 // Daily Dev's optional GNOME extension owns the grab, hit testing, window
 // identities and answer lifetime. This endpoint cannot request arbitrary
-// windows. Shell only returns pixels after drawing and pressing Enter.
+// windows. The foreground token holds no pixels. Never guess the front
+// window from XWayland metadata, which omits native Wayland windows.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use gio::{
     glib::{variant::ToVariant, Variant, VariantTy},
@@ -152,14 +153,41 @@ fn ink_call(action: &str, args: Option<&Variant>, reply: &str) -> Result<Variant
         args,
         Some(VariantTy::new(reply).map_err(|_| ())?),
         DBusCallFlags::NO_AUTO_START,
-        if action == "Mark" { 100_000 } else { 2_000 },
+        match action {
+            "Mark" => 100_000,
+            "IncludeFront" => 12_000,
+            _ => 2_000,
+        },
         Cancellable::NONE,
     )
     .map_err(|_| ())
 }
 
+pub(super) fn front() -> Result<Value, ()> {
+    let result = ink_call("Front", None, "(s)")?;
+    let key = result.child_value(0);
+    let token = key.str().filter(|s| s.len() == 36).ok_or(())?;
+    Ok(Value::String(token.to_owned()))
+}
+
+pub(super) fn include_front(token: &str) -> Result<Value, ()> {
+    if token.len() != 36 {
+        return Err(());
+    }
+    let args = (token,).to_variant();
+    let group = decode_group(ink_call("IncludeFront", Some(&args), "(saay)")?)?;
+    if group.as_array().ok_or(())?.len() != 1 || !group[0]["marks"].as_array().ok_or(())?.is_empty()
+    {
+        return Err(());
+    }
+    Ok(group)
+}
+
 pub(super) fn mark() -> Result<Value, ()> {
-    let result = ink_call("Mark", None, "(saay)")?;
+    decode_group(ink_call("Mark", None, "(saay)")?)
+}
+
+fn decode_group(result: Variant) -> Result<Value, ()> {
     let rows = result.child_value(0);
     let raw = rows.str().ok_or(())?;
     if raw.len() > 8_000_000 {

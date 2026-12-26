@@ -36,7 +36,16 @@ export function screenLines(tsv: string, width: number, height: number): ScreenL
     } else {
       if (!line) throw Error();
       const b = line.box;
-      if (x < b.x || y < b.y || x + w > b.x + b.width || y + h > b.y + b.height) throw Error();
+      // Tesseract can extend a word beyond its reported line. Both boxes
+      // passed image bounds checks above. Mask their union, never clip a word.
+      const left = Math.min(b.x, x);
+      const top = Math.min(b.y, y);
+      line.box = {
+        x: left,
+        y: top,
+        width: Math.max(b.x + b.width, x + w) - left,
+        height: Math.max(b.y + b.height, y + h) - top
+      };
       line.text = [line.text, fields.slice(11).join(' ')].join(' ').trim();
     }
   }

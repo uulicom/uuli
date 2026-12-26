@@ -80,6 +80,8 @@ pub(super) fn request(action: &str, token: Option<String>) -> Result<Value, ()> 
     let _busy = BUSY.try_lock().map_err(|_| ())?;
     let old = PICKS.lock().map_err(|_| ())?.take();
     match action {
+        "front" => return native::front(),
+        "include-front" => return native::include_front(token.as_deref().ok_or(())?),
         "mark" => return native::mark(),
         "clear-ink" => return native::clear().map(|_| Value::Null),
         "replay" => {
@@ -119,6 +121,13 @@ pub(super) fn request(action: &str, token: Option<String>) -> Result<Value, ()> 
         .into_iter()
         .find(|t| allowed(t) && fingerprint(t) == expected)
         .ok_or(())?;
+    #[cfg(windows)]
+    if action == "pin-window" {
+        return native::pin_selected(&target);
+    }
+    if action != "capture" {
+        return Err(());
+    }
     let (width, height, bytes) = native::capture(&target)?;
     encode(width, height, bytes, 1568.)
 }

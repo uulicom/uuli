@@ -1,6 +1,7 @@
 //! Print only the chosen window to an owned bitmap. Do not fall back to
 //! copying the desktop when Windows refuses a protected or accelerated view.
 use super::{allowed, valid_size, Target};
+use crate::hud_windows::{focus_epoch, still_front};
 use crate::overlay::win32::{elevated, process_of, program};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
@@ -252,12 +253,97 @@ struct Anchor {
     size: (usize, usize),
     when: Instant,
     shown: Option<usize>,
+    front_epoch: Option<usize>,
 }
 
 static ANCHORS: Mutex<Vec<Anchor>> = Mutex::new(Vec::new());
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 
+struct Front {
+    token: String,
+    epoch: usize,
+    picked: bool,
+    when: Instant,
+    window: Window,
+}
+static FRONT: Mutex<Option<Front>> = Mutex::new(None);
+
+fn nonce() -> Result<String, ()> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| ())?;
+    Ok(STANDARD.encode(bytes))
+}
+
+// Pin identity before the HUD takes focus. Keep no title or pixels.
+pub(super) fn front() -> Result<Value, ()> {
+    let mut pending = FRONT.lock().map_err(|_| ())?;
+    *pending = None;
+    let epoch = focus_epoch();
+    // SAFETY: GetForegroundWindow has no arguments or side effects.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return Err(());
+    }
+    let target = identify(hwnd).ok_or(())?;
+    pin(&mut pending, &target, epoch, false)
+}
+
+// The picker has already verified the one-use choice against a fresh enumeration.
+// Keep only its identity and geometry until Ask, even for a background window.
+pub(super) fn pin_selected(target: &Target) -> Result<Value, ()> {
+    let mut pending = FRONT.lock().map_err(|_| ())?;
+    *pending = None;
+    pin(&mut pending, target, focus_epoch(), true)
+}
+
+fn pin(
+    pending: &mut Option<Front>,
+    target: &Target,
+    epoch: usize,
+    picked: bool,
+) -> Result<Value, ()> {
+    let (frame, visible) = geometry(target.handle as HWND).ok_or(())?;
+    if !valid_size(frame.width() as usize, frame.height() as usize)
+        || (!picked && !still_front(target.handle, epoch))
+    {
+        return Err(());
+    }
+    let token = nonce()?;
+    *pending = Some(Front {
+        token: token.clone(),
+        epoch,
+        picked,
+        when: Instant::now(),
+        window: Window {
+            handle: target.handle,
+            id: Some(super::fingerprint(target)),
+            frame,
+            visible,
+            protected: false,
+        },
+    });
+    Ok(Value::String(token))
+}
+
+pub(super) fn include_front(token: &str) -> Result<Value, ()> {
+    let front = FRONT.lock().map_err(|_| ())?.take().ok_or(())?;
+    if front.token != token
+        || front.when.elapsed() >= Duration::from_secs(300)
+        || front.epoch != focus_epoch()
+        || (!front.picked && !still_front(front.window.handle, front.epoch))
+    {
+        return Err(());
+    }
+    clear()?;
+    ANCHORS.lock().map_err(|_| ())?.clear();
+    let hit = (front.window, vec![]);
+    capture_group(&[hit], (!front.picked).then_some(front.epoch), |_| {
+        (focus_epoch() == front.epoch).then_some(()).ok_or(())
+    })
+}
+
 pub(super) fn mark() -> Result<Value, ()> {
+    *FRONT.lock().map_err(|_| ())? = None;
     clear()?;
     ANCHORS.lock().map_err(|_| ())?.clear();
     let before = stack()?;
@@ -269,14 +355,30 @@ pub(super) fn mark() -> Result<Value, ()> {
     if hits::select(&stack()?, &paths)? != hits {
         return Err(());
     }
+    capture_group(&hits, None, |expected| {
+        if hits::select(&stack()?, &paths)? != expected {
+            return Err(());
+        }
+        Ok(())
+    })
+}
+
+fn capture_group(
+    hits: &[(Window, hits::Ink)],
+    front_epoch: Option<usize>,
+    verify: impl FnOnce(&[(Window, hits::Ink)]) -> Result<(), ()>,
+) -> Result<Value, ()> {
     let mut pictures = vec![];
     let mut anchors = vec![];
-    for (window, ink) in &hits {
+    for (window, ink) in hits {
         let hwnd = window.handle as HWND;
         let target = identify(hwnd).ok_or(())?;
         if Some(super::fingerprint(&target)) != window.id
             || geometry(hwnd) != Some((window.frame, window.visible))
         {
+            return Err(());
+        }
+        if front_epoch.is_some_and(|epoch| !still_front(window.handle, epoch)) {
             return Err(());
         }
         let (width, height, bytes) = capture(&target)?;
@@ -293,9 +395,15 @@ pub(super) fn mark() -> Result<Value, ()> {
             p[1] = ((p[1] - window.frame.1 as f64) * h as f64 / height as f64)
                 .clamp(0., (h - 1) as f64);
         }
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| ())?;
-        let key = STANDARD.encode(nonce);
+        if let Some(epoch) = front_epoch {
+            if !still_front(window.handle, epoch)
+                || identify(hwnd).as_ref() != Some(&target)
+                || geometry(hwnd) != Some((window.frame, window.visible))
+            {
+                return Err(());
+            }
+        }
+        let key = nonce()?;
         pictures.push(json!({"picture":picture,"marks":marks,"key":key,"app":target.program}));
         anchors.push(Anchor {
             key,
@@ -303,11 +411,10 @@ pub(super) fn mark() -> Result<Value, ()> {
             size: (w, h),
             when: Instant::now(),
             shown: None,
+            front_epoch,
         });
     }
-    if hits::select(&stack()?, &paths)? != hits {
-        return Err(());
-    }
+    verify(hits)?;
     *ANCHORS.lock().map_err(|_| ())? = anchors;
     Ok(Value::Array(pictures))
 }
@@ -320,7 +427,10 @@ pub(super) fn clear() -> Result<(), ()> {
 fn visible_region(anchor: &Anchor) -> Result<Vec<Rect>, ()> {
     let t = &anchor.window;
     let hwnd = t.handle as HWND;
-    if Some(super::fingerprint(&identify(hwnd).ok_or(())?)) != t.id
+    if anchor
+        .front_epoch
+        .is_some_and(|epoch| !still_front(t.handle, epoch))
+        || Some(super::fingerprint(&identify(hwnd).ok_or(())?)) != t.id
         || geometry(hwnd) != Some((t.frame, t.visible))
     {
         return Err(());
