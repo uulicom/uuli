@@ -80,3 +80,36 @@ export function keychain(kind: 'state' | 'tls', profile: string) {
     }
   };
 }
+
+// Dev APNs addresses belong to one pairing. Never persist Live Activity tokens.
+export function pushKeychain(profile: string) {
+  const prefix = 'push.' + z.uuid().parse(profile) + '.';
+  const key = (id: string) => ({
+    service: 'ai.uuli.remote.dev',
+    account: prefix + z.uuid().parse(id)
+  });
+  return {
+    read(id: string) {
+      return exclusive(async () => {
+        const value = await readSecret(key(id), { strict: true });
+        if (value !== null && typeof value !== 'string') throw Error();
+        return value;
+      });
+    },
+    write(id: string, value?: string) {
+      return exclusive(async () => {
+        const entry = key(id);
+        if (value === undefined) {
+          if (
+            (await deleteSecret(entry)) !== true &&
+            (await readSecret(entry, { strict: true })) !== null
+          )
+            throw Error();
+        } else if (
+          (await saveSecret({ ...entry, label: 'Uuli Dev phone notifications' }, value)) !== true
+        )
+          throw Error();
+      });
+    }
+  };
+}

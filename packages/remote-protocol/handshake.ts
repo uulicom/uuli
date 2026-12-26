@@ -1,10 +1,11 @@
+import * as etsi from './etsi.ts';
 import {
   bytes,
   check,
   digest,
   encode,
   json,
-  publicDh,
+  b64,
   random,
   samePeer,
   session,
@@ -20,12 +21,13 @@ type Offer = { peer: Peer; accountId?: string; nonce: string; expiresAt: number 
 type Hello = {
   peer: Peer;
   to: string;
-  ephemeral: string;
+  suite: string;
+  etsiKey: string;
   commit: string;
   expiresAt: number;
   invite?: string;
 };
-type Reply = { peer: Peer; to: string; hello: string; ephemeral: string };
+type Reply = { suite: string; peer: Peer; to: string; hello: string; encapsulation: string };
 export function offer(keys: Keys, peer: Peer, accountId?: string) {
   const value: Offer = { peer, accountId, nonce: random(), expiresAt: Date.now() + TTL };
   return { ...value, qr: JSON.stringify(sign(keys, 'offer', value)) };
@@ -44,12 +46,13 @@ export function scan(qr: string, accountId?: string) {
 
 // Commit before the desktop chooses its ephemeral key. Reveal only after its signed reply.
 export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
-  const secret = random(),
+  const { secretKey, publicKey } = etsi.keygen(),
     reveal = random();
   const payload: Hello = {
     peer: me,
     to: peer.deviceId,
-    ephemeral: publicDh(secret),
+    suite: etsi.suite,
+    etsiKey: b64(publicKey),
     commit: digest(encode(reveal)),
     expiresAt: Date.now() + TTL,
     invite
@@ -60,25 +63,28 @@ export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
     hello,
     expiresAt: payload.expiresAt,
     reveal,
+    destroy() {
+      secretKey.fill(0);
+    },
     finish(signed: Signed) {
       const reply = verify<Reply>(peer, 'reply', signed);
       check(
-        samePeer(reply.peer, peer) &&
+        reply.suite === etsi.suite &&
+          samePeer(reply.peer, peer) &&
           reply.to === me.deviceId &&
           reply.hello === digest(json(hello)) &&
           Date.now() < payload.expiresAt
       );
       validatePeer(reply.peer);
+      let shared;
+      try {
+        shared = etsi.decapsulate(bytes(reply.encapsulation, 1120), secretKey, 'session');
+      } finally {
+        secretKey.fill(0);
+      }
       return {
         peer: reply.peer,
-        channel: session(
-          me.deviceId,
-          peer.deviceId,
-          secret,
-          reply.ephemeral,
-          digest(json([hello, signed])),
-          true
-        )
+        channel: session(me.deviceId, peer.deviceId, shared, digest(json([hello, signed])), true)
       };
     }
   };
@@ -102,20 +108,15 @@ export function answer(
     check(invitation && Date.now() < invitation.expiresAt);
     check(message.invite === invitation.nonce || message.invite === 'directory');
   }
-  const secret = random();
+  check(message.suite === etsi.suite);
+  const { cipherText, sharedSecret } = etsi.encapsulate(bytes(message.etsiKey, 1216), 'session');
   const reply = sign(keys, 'reply', {
+    suite: etsi.suite,
     peer: me,
     to: from,
     hello: digest(json(hello)),
-    ephemeral: publicDh(secret)
+    encapsulation: b64(cipherText)
   } satisfies Reply);
-  const channel = session(
-    me.deviceId,
-    from,
-    secret,
-    message.ephemeral,
-    digest(json([hello, reply])),
-    false
-  );
+  const channel = session(me.deviceId, from, sharedSecret, digest(json([hello, reply])), false);
   return { peer, reply, channel, commit: message.commit, expiresAt: message.expiresAt };
 }

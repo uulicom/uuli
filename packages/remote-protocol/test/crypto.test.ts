@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { createDecipheriv } from 'node:crypto';
+import * as etsi from '../etsi.ts';
+import {
+  createDecipheriv,
+  createPublicKey,
+  generateKeyPairSync,
+  createHash,
+  hkdfSync,
+  diffieHellman,
+  encapsulate
+} from 'node:crypto';
 import { test } from 'node:test';
 import { answer, initiate, offer, scan } from '../handshake.ts';
 import {
@@ -12,7 +21,7 @@ import {
   FRAME_LIMIT,
   generate,
   identity,
-  publicDh,
+  bytes,
   readFrame,
   session,
   sign,
@@ -41,7 +50,15 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
   const signed = sign({ signingKey, dhKey }, 'action', message);
   assert.equal(
     signed.signature,
-    'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
+    'l_PtOlYde2CGJxMPadRYZEhoiqp56tAc_5-_oLN1NHOt3kuN0jWXYFXB91hQ06vuPS90_rjWqlqY6ZDTKHRBAw'
+  );
+  // The v2 signing domain must not be accepted after an in-place upgrade.
+  assert.throws(() =>
+    verify(identity({ signingKey, dhKey }, crypto.randomUUID(), 'Test'), 'action', {
+      ...signed,
+      signature:
+        'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
+    })
   );
   // The v1 signing domain must not be accepted with an existing device identity.
   assert.throws(() =>
@@ -51,10 +68,10 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
         'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
     })
   );
-  const channel = session('phone', 'desktop', signingKey, publicDh(dhKey), sessionId, true);
+  const channel = session('phone', 'desktop', bytes(signingKey), sessionId, true);
   const frame = channel.encrypt(message);
-  assert.equal(frame.ciphertext, 'MUmBEfcyyHob2sybHuQZQw');
-  assert.equal(frame.tag, 'pWruh4Pya48cdKKdrkVfEg');
+  assert.equal(frame.ciphertext, 'HpDLgRstfNOTb9oCaGdw_Q');
+  assert.equal(frame.tag, 'xn4urSBtU-Kb6zV4ZTxrdg');
 });
 test('a box is for one desktop and one claimed sender', () => {
   const message = { text: 'unpublished flyer' };
@@ -154,6 +171,19 @@ test('phone features require a live session and preserve the selected chat setti
   const setup = { folder: crypto.randomUUID(), agent: 'builtin-pm', task: 'task-1', choice };
   const id = 'task-1';
   const actions: Request['action'][] = [
+    { type: 'alerts.set', mode: 'grouped', sandboxToken: 'ab'.repeat(32) },
+    {
+      type: 'alerts.set',
+      mode: 'grouped',
+      sandboxToken: 'ab'.repeat(32),
+      previewKey: 'cd'.repeat(32)
+    },
+    { type: 'alerts.set', mode: 'off' },
+    { type: 'alerts.activity', token: 'ab'.repeat(64), chatId },
+    { type: 'alerts.open', handle: crypto.randomUUID() },
+    { type: 'alerts.seen', item: chatId },
+    { type: 'alerts.seen', item: 'A'.repeat(43) },
+    { type: 'alerts.test' },
     { type: 'chats.send', text: 'Plan the rehearsal.', setup },
     { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
     { type: 'chats.create', setup },
@@ -220,6 +250,15 @@ test('invalid app actions are refused before dispatch', () => {
   const model = { type: 'models.set', chatId };
   const task = { type: 'tasks.change', id: 'task-1' };
   const invalid = [
+    { type: 'alerts.set', mode: 'other' },
+    { type: 'alerts.set', mode: 'off', sandboxToken: 'ab'.repeat(32) },
+    { type: 'alerts.set', mode: 'all', sandboxToken: 'short' },
+    { type: 'alerts.set', mode: 'all', previewKey: 'cd'.repeat(32) },
+    { type: 'alerts.activity', token: 'ab'.repeat(513) },
+    { type: 'alerts.activity', token: 'ab'.repeat(32), chatId: 'bad' },
+    { type: 'alerts.open', handle: 'invalid' },
+    { type: 'alerts.seen', item: 42 },
+    { type: 'alerts.test', extra: true },
     { ...send, chatId, setup: { choice } },
     { ...send, setup: { folder: '' } },
     { ...send, setup: { agent: 42 } },
@@ -274,7 +313,7 @@ test('file hash, size, authentication tag, nonce and key all have to match', () 
   assert.throws(() => encryptFile({ ...media, bytes: new Uint8Array(FILE_LIMIT + 1) }));
 });
 
-test('v2 attachments interoperate with the platform RFC 8439 implementation', () => {
+test('v3 attachments interoperate with the platform RFC 8439 implementation', () => {
   const original = new TextEncoder().encode('Synthetic attachment');
   const { manifest, data } = encryptFile({
     filename: 'sample.txt',
@@ -292,4 +331,78 @@ test('v2 attachments interoperate with the platform RFC 8439 implementation', ()
     Buffer.concat([decipher.update(data.subarray(0, -16)), decipher.final()]),
     Buffer.from(original)
   );
+});
+
+test('v3 carries a fresh ETSI hybrid public key and a signed encapsulation on each connection', () => {
+  const a = initiate(phoneKeys, phone, mac),
+    b = initiate(phoneKeys, phone, mac);
+  const hello = JSON.parse(a.hello.payload);
+  assert.equal(bytes(hello.etsiKey).length, 1216);
+  assert.notEqual(hello.etsiKey, JSON.parse(b.hello.payload).etsiKey);
+  const response = answer(macKeys, mac, phone.deviceId, a.hello, phone);
+  assert.equal(bytes(JSON.parse(response.reply.payload).encapsulation).length, 1120);
+  assert.throws(() => b.finish(response.reply));
+  const mobile = a.finish(response.reply).channel;
+  assert.deepEqual(response.channel.decrypt(mobile.encrypt({ ok: true })), { ok: true });
+  mobile.close();
+  response.channel.close();
+  b.destroy();
+});
+
+test('ETSI CatKDF agrees with an independent OpenSSL responder', () => {
+  const a = etsi.keygen();
+  const raw = (prefix: string, data: Uint8Array) =>
+    createPublicKey({
+      type: 'spki',
+      format: 'der',
+      key: Buffer.concat([Buffer.from(prefix, 'hex'), data])
+    });
+  const x = generateKeyPairSync('x25519');
+  const ec = diffieHellman({
+    privateKey: x.privateKey,
+    publicKey: raw('302a300506032b656e032100', a.publicKey.slice(0, 32))
+  });
+  const kem = encapsulate(
+    raw('308204b2300b0609608648016503040402038204a100', a.publicKey.slice(32))
+  );
+  const reply = Buffer.concat([
+    x.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32),
+    kem.ciphertext
+  ]);
+  for (const use of ['session', 'drop'] as const) {
+    const hash = createHash('sha256');
+    const info = Buffer.from(
+      'uuli/3/' + use + '/ETSI-103744-1.2.2-CatKDF-HKDF-SHA256-X25519-MLKEM768'
+    );
+    for (const item of [info, a.publicKey, reply]) {
+      const n = Buffer.alloc(4);
+      n.writeUInt32BE(item.length);
+      hash.update(n).update(item);
+    }
+    const expected = hkdfSync(
+      'sha256',
+      Buffer.concat([ec, kem.sharedKey]),
+      Buffer.alloc(32),
+      hash.digest(),
+      32
+    );
+    assert.deepEqual(etsi.decapsulate(reply, a.secretKey, use), new Uint8Array(expected));
+  }
+});
+
+test('reject incompatible signed suites and malformed shares', () => {
+  const a = initiate(phoneKeys, phone, mac);
+  const payload = JSON.parse(a.hello.payload);
+  const incompatible = sign(phoneKeys, 'hello', { ...payload, suite: 'unknown' });
+  assert.throws(() => answer(macKeys, mac, phone.deviceId, incompatible, phone));
+  const response = answer(macKeys, mac, phone.deviceId, a.hello, phone);
+  assert.throws(() =>
+    a.finish(sign(macKeys, 'reply', { ...JSON.parse(response.reply.payload), suite: undefined }))
+  );
+  const ma = bytes(payload.etsiKey);
+  assert.throws(() => etsi.encapsulate(ma.slice(1), 'session'));
+  ma.fill(0, 0, 32);
+  assert.throws(() => etsi.encapsulate(ma, 'session'));
+  assert.throws(() => etsi.decapsulate(new Uint8Array(1120), new Uint8Array(96), 'session'));
+  a.destroy();
 });

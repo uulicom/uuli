@@ -16,7 +16,19 @@ type Kind = 'approval' | 'reply';
 type Item = { chatId: string; item: string; kind: Kind };
 export type AlertTransport = {
   peers: () => Peer[];
-  send: (id: string, kind: Kind, route: AlertRoute) => Promise<void>;
+  trace?: (id: string, label: string) => void;
+  sandbox?: {
+    test: (id: string) => Promise<void>;
+    register: (id: string, token?: string, previewKey?: string) => Promise<void>;
+    track: (id: string, token: string) => void;
+    update: (id: string, approvals: number | null) => Promise<void>;
+  };
+  send: (
+    id: string,
+    kind: Kind,
+    route: AlertRoute,
+    preview?: () => Promise<{ title: string; body: string } | undefined>
+  ) => Promise<void>;
 };
 
 export function mobileAlerts(
@@ -24,7 +36,7 @@ export function mobileAlerts(
   ready: (p?: Peer) => boolean,
   visible: (ids: string[]) => Promise<Set<string>>,
   cards: () => Promise<Permit[]>,
-  delay = { decision: 5000, reply: 20000, workers: 60000 }
+  delay = { decision: 2000, reply: 3000, workers: 15000 }
 ) {
   const pending = new Map<
     string,
@@ -65,8 +77,12 @@ export function mobileAlerts(
   }
   const eligible = (mode: AlertMode, kind: Kind) =>
     mode !== 'off' && (kind === 'approval' || mode !== 'decisions');
-  async function valid(event: Item) {
-    if (seen.has(event.item) || !(await visible([event.chatId])).has(event.chatId)) return false;
+  // A different paired phone seeing the event is not a read on this device.
+  function read(id: string, item: string) {
+    return seen.has(item) || seen.has(id + ':' + item);
+  }
+  async function valid(event: Item, id: string) {
+    if (read(id, event.item) || !(await visible([event.chatId])).has(event.chatId)) return false;
     if (event.kind === 'approval')
       return (await cards()).some((c) => c.chatId === event.chatId && c.approvalId === event.item);
     const { rows } = await (
@@ -84,13 +100,23 @@ export function mobileAlerts(
     // Prefer a parent summary. Fall back to the newest unread worker result.
     let event: Item | undefined;
     for (const entry of events.slice().reverse())
-      if (await valid(entry)) {
+      if (await valid(entry, id)) {
         event = entry;
         break;
       }
-    if (!event || (await mode(peer)) !== expected) return;
+    if (!event || (await mode(peer)) !== expected) {
+      transport.trace?.(
+        id,
+        events.some((e) => seen.has(e.item))
+          ? 'suppressed: desktop read'
+          : events.some((e) => read(id, e.item))
+            ? 'suppressed: phone read'
+            : 'no longer eligible'
+      );
+      return;
+    }
     await assertActive(() => active(peer));
-    if (seen.has(event.item) || modes.get(id) !== expected) return;
+    if (read(id, event.item) || modes.get(id) !== expected) return;
     const now = Date.now(),
       handle = randomUUID();
     const group = groups.get(thread) ?? { group: randomUUID(), sounded: 0, expires: 0 };
@@ -101,7 +127,43 @@ export function mobileAlerts(
     routes.set(handle, { ...event, device: id, expires: now + 86400000 });
     if (routes.size > 1024) routes.delete(routes.keys().next().value!);
     try {
-      await transport.send(id, event.kind, { handle, quiet, group: group.group });
+      const selected = event;
+      await transport.send(id, event.kind, { handle, quiet, group: group.group }, async () => {
+        const { rows } = await (
+          await memory()
+        ).db.query<{ name: string | null; text: string | null }>(
+          `select a.name, left(m.text, 500) as text from chats c
+           left join agents a on c.context = 'agent:' || a.id::text and a.deleted_at is null
+           left join chat_messages m on m.chat_id=c.id and m.id::text=$2 and m.role='uuli' and not m.failed
+           where c.id=$1 and c.archived_at is null`,
+          [selected.chatId, selected.item]
+        );
+        if (!rows.length) return;
+        const approval = selected.kind === 'approval';
+        const card = approval
+          ? (await cards()).find(
+              (c) => c.approvalId === selected.item && c.chatId === selected.chatId
+            )
+          : undefined;
+        const raw = approval ? card?.questions?.[0]?.question || card?.title : rows[0].text;
+        if (!raw || /password|api[_ -]?key|bearer |secret|token|https?:|[a-z0-9_-]{32}/i.test(raw))
+          return;
+        const clean = (s: string, n: number) =>
+          Array.from(
+            s
+              .replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ')
+              .replace(/[*#]/g, '')
+              .trim()
+          )
+            .slice(0, n)
+            .join('');
+        const body = clean(raw.split('`')[0], 135);
+        if (!body) return;
+        return {
+          title: clean(rows[0].name || 'Uuli', 24) + (approval ? ' needs your input' : ' replied'),
+          body
+        };
+      });
       record('phone.action', { operation: 'push', outcome: 'ok' });
     } catch {
       routes.delete(handle);
@@ -111,7 +173,13 @@ export function mobileAlerts(
   }
   async function schedule(peer: Peer, event: Item) {
     const choice = await mode(peer);
-    if (!eligible(choice, event.kind) || !active(peer)) return;
+    if (!eligible(choice, event.kind) || !active(peer)) {
+      transport.trace?.(
+        peer.deviceId,
+        event.kind + ' skipped: ' + (active(peer) ? 'preference' : 'inactive')
+      );
+      return;
+    }
     const { rows } = await (
       await memory()
     ).db.query<{ context: string | null }>(
@@ -132,6 +200,7 @@ export function mobileAlerts(
     drop(key);
     const ms =
       event.kind === 'approval' ? delay.decision : grouped && parent ? delay.workers : delay.reply;
+    transport.trace?.(peer.deviceId, event.kind + ' queued ' + ms + 'ms');
     const timer = setTimeout(() => {
       pending.delete(key);
       void deliver(peer, events, thread, choice).catch(failure);
@@ -164,16 +233,21 @@ export function mobileAlerts(
       const id = peer.deviceId;
       prune();
       if (action.type === 'alerts.set') {
+        if (action.previewKey && !action.sandboxToken) throw Error();
+        if (action.sandboxToken && (!transport.sandbox || action.mode === 'off')) throw Error();
         const mem = await memory();
         await assertActive(() => active(peer));
         await mem.setSetting(name(id), action.mode);
         if (!active(peer)) throw Error();
         if (action.mode !== modes.get(id)) clear(id);
+        if (action.mode === 'off') modes.set(id, 'off');
+        await transport.sandbox?.register(id, action.sandboxToken, action.previewKey);
+        if (!active(peer)) throw Error();
         modes.set(id, action.mode);
         return {};
       }
       if (action.type === 'alerts.seen') {
-        markSeen(action.item);
+        markSeen(id + ':' + action.item);
         return {};
       }
       const route = routes.get(action.handle);
@@ -184,6 +258,7 @@ export function mobileAlerts(
       return { chatId: route.chatId, alertItem: route.item };
     },
     forget(id: string) {
+      void transport.sandbox?.register(id).catch(failure);
       clear(id);
       modes.set(id, 'off');
       void memory()

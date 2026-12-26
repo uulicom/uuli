@@ -1,5 +1,11 @@
 import { memory } from '@uuli/memory';
-import { installedLinux, installedMac, installedWindows, macDesktop } from '../homes.ts';
+import {
+  installedLinux,
+  installedMac,
+  installedWindows,
+  macDesktop,
+  worktreeDesktop
+} from '../homes.ts';
 import { record } from '../diagnostics.ts';
 
 export function developmentRelay(env: NodeJS.ProcessEnv) {
@@ -43,9 +49,18 @@ export function installedRelay(
   };
 }
 
+export function dailyRelay(
+  env = process.env,
+  os = process.platform,
+  development = import.meta.env?.DEV
+) {
+  return (
+    development === true && (macDesktop(env, os) || worktreeDesktop(env, os, false, development))
+  );
+}
 export const relayTarget =
   installedRelay() ??
-  (import.meta.env?.DEV && macDesktop() && phoneSettings === 'phone-link'
+  (dailyRelay() && phoneSettings === 'phone-link'
     ? {
         action: 'staging' as const,
         profile: 'phone-link-staging',
