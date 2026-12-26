@@ -1018,3 +1018,59 @@ test('phone deletion requires the exact visible family and stops at the confirme
     events.some((e) => e.chatList && !e.chatList.chats.some((c) => ids.includes(c.chatId)))
   );
 });
+
+test('phone resumes only its visible list and thread, with legacy and lost-base fallback', async (t) => {
+  const { revision, restore } = await import('@uuli/remote-protocol');
+  const db = (await memory()).db;
+  await (await memory()).setSetting('access', base);
+  const bridge = desktopBridge(() => true, noWake);
+  t.after(() => bridge.close());
+  const events: Progress[] = [];
+  const ask = (a: Action, who = peer) => bridge.action(a, [], (p) => events.push(p), who);
+  const chat = await createChat({ title: 'Rehearsal notes' });
+  for (let i = 0; i < 6; i++) await createChat({ title: 'Practice ' + i });
+  const original = await ask({ type: 'chats.list' });
+  assert.ok(original.incrementalChats && original.chats && original.folders);
+  const known = { chats: revision(original.chats), folders: revision(original.folders) };
+  const request: Action = { type: 'chats.list', known };
+  bridge.unsubscribe(peer.deviceId);
+  const reply = await ask(request);
+  assert.deepEqual(reply.listDelta, {
+    chats: { base: known.chats },
+    folders: { base: known.folders }
+  });
+  assert.equal(reply.chats, undefined);
+  assert.ok((await ask(request, { ...peer, deviceId: crypto.randomUUID() })).chats);
+  const worker = await createChat({ title: 'New worker', context: 'handoff:' + chat.id });
+  for (let i = 0; i < 100 && !events.some((e) => e.listDelta); i++)
+    await new Promise((r) => setTimeout(r, 10));
+  const delta = events.find((e) => e.listDelta)?.listDelta;
+  assert.ok(delta);
+  const updated = restore(original.chats, delta.chats)!;
+  assert.ok(updated.some((row) => row.chatId === worker.id));
+  assert.deepEqual((await ask(request)).chats, updated);
+  const insert = (text: string) =>
+    db.query("insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)", [
+      crypto.randomUUID(),
+      chat.id,
+      text
+    ]);
+  await insert('Rehearsal details '.repeat(40));
+  const read: Action = { type: 'chats.read', chatId: chat.id };
+  const initial = (await ask(read)).messages!;
+  await insert('Start at seven.');
+  const result = await ask({ ...read, known: revision(initial) });
+  assert.ok(result.messageDelta);
+  assert.doesNotMatch(JSON.stringify(result), /Rehearsal details/);
+  assert.deepEqual(restore(initial, result.messageDelta), (await ask(read)).messages);
+  await markPrivate(chat.id, true);
+  await assert.rejects(ask({ ...read, known: revision(initial) }));
+  const visible = await ask({ type: 'chats.list', known: { ...known, chats: revision(updated) } });
+  assert.ok(!JSON.stringify(visible).includes(chat.id));
+  const remaining = visible.chats ?? restore(updated, visible.listDelta!.chats)!;
+  assert.ok(!remaining.some((row) => row.chatId === chat.id || row.parentChatId === chat.id));
+  bridge.forget(peer.deviceId);
+  assert.ok(
+    (await ask({ type: 'chats.list', known: { ...known, chats: revision(remaining) } })).chats
+  );
+});

@@ -58,7 +58,7 @@ export const desktopIO: IO = {
     if (!token) throw Error('Sign in to connect');
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url, {
-        headers: { Authorization: 'Bearer ' + token },
+        headers: { Authorization: 'Bearer ' + token, 'X-Uuli-Lease': '1' },
         perMessageDeflate: false,
         maxPayload: FRAME_LIMIT,
         followRedirects: false,

@@ -6,3 +6,5 @@ Run `npm test -w @uuli/remote-protocol`. Keep the Rust interoperability vectors 
 
 - `test/CLAUDE.md`. Wire, session, signature and transport tests.
   A direct desktop can advertise upload parts in its ready packet. Use a pinned PUT with a 48 KiB encrypted range and an upload ID. Only the last range may be shorter. Keep the same ciphertext and upload ID until completion and count only confirmed bytes. Never automatically replay a chat.
+
+`sync.ts` computes and validates changes to a paired phone's visible chats. Keep revisions inside the encrypted application messages.

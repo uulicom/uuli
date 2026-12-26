@@ -37,7 +37,17 @@ import type {
   Transport
 } from './api.ts';
 
-type Link = { via: Transport; socket: Socket; outgoing: Promise<void>; closed: boolean };
+type Lease = { socketId: string; expiresAt: number; offline?: boolean };
+type Link = {
+  lease?: Lease;
+  renewal?: ReturnType<typeof setTimeout>;
+  fallback?: ReturnType<typeof setTimeout>;
+  synced?: boolean;
+  via: Transport;
+  socket: Socket;
+  outgoing: Promise<void>;
+  closed: boolean;
+};
 type Channel = { channel: Session; peer: Peer; link: Link; grant?: string; parts?: boolean };
 type Trial = Channel & { hello?: string; commit?: string; expiresAt: number; code?: string };
 type Packet =
@@ -182,6 +192,8 @@ export class RemoteClient {
   private close(link: Link) {
     if (link.closed) return;
     link.closed = true;
+    clearTimeout(link.renewal);
+    clearTimeout(link.fallback);
     this.links.delete(link);
     if (link === this.online) this.online = undefined;
     for (const [id, c] of this.channels) if (c.link === link) this.forget(id);
@@ -212,6 +224,20 @@ export class RemoteClient {
           try {
             if (link.via === 'relay' && raw.length <= 128) {
               const hint = JSON.parse(raw);
+              if (hint.type === 'lease' && !link.lease) {
+                uuid(hint.socketId);
+                check(
+                  Number.isSafeInteger(hint.expiresAt) &&
+                    hint.expiresAt === this.state.credentials?.expiresAt
+                );
+                link.lease = {
+                  socketId: hint.socketId,
+                  expiresAt: hint.expiresAt,
+                  offline: typeof hint.offline === 'boolean' ? hint.offline : undefined
+                };
+                if (link === this.online) this.watchLease(link, link.lease);
+                return;
+              }
               if (hint.type === 'offline') {
                 const id = hint.deviceId;
                 uuid(id);
@@ -278,25 +304,62 @@ export class RemoteClient {
     this.failures = 0;
     return link;
   }
+  private reconcile(link: Link, offline?: boolean) {
+    if (this.mobile || link.synced || link.closed || this.online !== link || !this.active()) return;
+    link.synced = true;
+    void this.syncRevocations().catch(() => {
+      if (this.online !== link) return;
+      this.fault = 'Phone access was removed locally. Relay revocation is pending.';
+      this.notify();
+    });
+    void this.syncDrops(offline).catch(() => {
+      if (this.online !== link) return;
+      this.fault = 'Could not sync offline messages.';
+      this.notify();
+    });
+  }
+  private watchLease(link: Link, lease: Lease) {
+    clearTimeout(link.fallback);
+    this.reconcile(link, lease.offline);
+    // Use the normal refresh path inside its 30-second window. The hub still enforces expiry.
+    link.renewal = setTimeout(
+      () => {
+        if (!this.active() || this.online !== link || link.closed) return;
+        void this.renew(link, lease).catch(() => {
+          if (this.online === link) this.close(link);
+        });
+      },
+      Math.max(0, lease.expiresAt - Date.now() - 25000)
+    );
+  }
+  private async renew(link: Link, lease: Lease) {
+    const { expiresAt, offline } = await this.relay.api<{ expiresAt: number; offline?: boolean }>(
+      'renew',
+      {
+        socketId: lease.socketId
+      }
+    );
+    if (!this.active() || link.closed || this.online !== link) return;
+    check(expiresAt === this.state.credentials?.expiresAt && expiresAt > lease.expiresAt);
+    lease.expiresAt = expiresAt;
+    lease.offline = offline;
+    link.synced = false;
+    this.watchLease(link, lease);
+  }
   private async connectRelay() {
     if (this.online) return this.online;
     this.connecting ??= this.connect('relay')
       .then(async (link) => {
         this.online = link;
+        if (link.lease) this.watchLease(link, link.lease);
+        // Older relays send no lease. Keep their initial preference sync and expiry reconnect.
+        else if (!this.mobile) link.fallback = setTimeout(() => this.reconcile(link), 250);
         this.notify();
         if (!this.mobile) {
-          void this.syncRevocations().catch(() => {
-            this.fault = 'Phone access was removed locally. Relay revocation is pending.';
-            this.notify();
-          });
           for (const peer of this.state.peers) {
             const signed = sign(this.state.keys, 'online', { to: peer.deviceId, at: Date.now() });
             await this.write(link, box(this.state.id, peer, { type: 'online', signed }));
           }
-          void this.syncDrops().catch(() => {
-            this.fault = 'Could not sync offline messages.';
-            this.notify();
-          });
         }
         return link;
       })
@@ -756,9 +819,9 @@ export class RemoteClient {
     await this.relay.api('drops', box(this.state.id, peer, signed));
     return { queued: true };
   }
-  private async syncDrops() {
+  private async syncDrops(offline?: boolean) {
     const enabled = this.options.offlineDrops === true;
-    await this.relay.api('offline', { enabled });
+    if (offline !== enabled) await this.relay.api('offline', { enabled });
     if (!enabled) return;
     const { drops } = await this.relay.api<{ drops: { dropId: string; frame: Frame }[] }>('drops');
     for (const drop of drops.slice(0, 10)) {
