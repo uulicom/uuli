@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { forWindow, raster } from './ink.ts';
-  import { pinFront, pinSelected, includeFront, type Front } from './front.ts';
+  import { pinFront, pinSelected, includeFront, needsWindowChoice, type Front } from './front.ts';
   import WindowPicture from './WindowPicture.svelte';
   import type { Annotation } from '#lib/screen/annotations.ts';
   import type { Strokes } from '#lib/screen/geometry.ts';
@@ -87,7 +87,7 @@
     app: string;
     marks: Strokes;
   };
-  let front = $state<Front>('omit');
+  let front = $state<Front>('unavailable');
   async function prepareFront(id: number) {
     if (!bridge) return;
     loading = true;
@@ -109,7 +109,7 @@
   function clearPicture() {
     clearTimeout(expiry);
     if (frames.length) void call('clear-ink');
-    front = 'omit';
+    front = 'unavailable';
     frames = [];
     drawing = false;
     picture = undefined;
@@ -266,8 +266,8 @@
   async function ask() {
     if (!text.trim() || loading || phase !== 'idle') return;
     const id = serial;
-    if (mode === 'ask' && !picture && !frames.length && front === 'unavailable') {
-      note = 'Choose a window or ask without one.';
+    if (mode === 'ask' && needsWindowChoice(front, !!picture || !!frames.length)) {
+      note = 'Choose Window or Text only before sending.';
       return;
     }
     request = new AbortController();
@@ -618,8 +618,17 @@
           {#if typeof front === 'object'}
             <span class="flex-1">Ask sends the full {front.app || 'front'} window to your AI.</span>
             <button onclick={() => (front = 'omit')}>Remove</button>
-          {:else if front === 'unavailable'}
-            <span class="flex-1">Front window unavailable. Choose Window below.</span>
+          {:else if front === 'off' || front === 'unavailable'}
+            <span class="flex-1">
+              {#if front === 'off'}
+                Window sharing is off. Choose Window to turn it on.
+              {:else if platform.os === 'linux'}
+                No window attached. On Wayland, automatic capture needs the Uuli GNOME extension.
+                Choose Window for X11 apps.
+              {:else}
+                No window attached. Choose Window or reopen Ask over the app.
+              {/if}
+            </span>
             <button
               onclick={() => {
                 front = 'omit';
@@ -628,8 +637,6 @@
             >
               Text only
             </button>
-          {:else if front === 'off'}
-            <span>Window sharing is off. Choose Window to turn it on.</span>
           {:else}
             <span>Text only</span>
           {/if}
@@ -754,7 +761,8 @@
             </button>{/if}
           {#if mode === 'ask' && phase === 'idle'}<button
               class="ms-auto bg-accent-surface px-4 text-accent-label"
-              disabled={!text.trim() || (!picture && !frames.length && front === 'unavailable')}
+              disabled={!answer &&
+                (!text.trim() || needsWindowChoice(front, !!picture || !!frames.length))}
               onclick={() => {
                 if (answer) {
                   removePicture();
@@ -766,7 +774,7 @@
             >
               {answer
                 ? 'New question'
-                : !picture && !frames.length && front === 'off'
+                : !picture && !frames.length && front === 'omit'
                   ? 'Ask text only'
                   : 'Ask'}
             </button>{/if}

@@ -2,6 +2,11 @@
 export type Front = 'off' | 'unavailable' | 'omit' | { key: string; app?: string };
 type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 
+// A missing picture must never implicitly turn Enter into a text-only send.
+export function needsWindowChoice(front: Front, attached: boolean) {
+  return !attached && (front === 'off' || front === 'unavailable');
+}
+
 async function allowed() {
   const r = await fetch('/api/pill', { cache: 'no-store' });
   if (!r.ok) throw Error();

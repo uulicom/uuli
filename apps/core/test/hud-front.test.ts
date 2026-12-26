@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { includeFront, pinFront, pinSelected } from '../src/routes/hud/front.ts';
+import { includeFront, pinFront, pinSelected, needsWindowChoice } from '../src/routes/hud/front.ts';
 
 test('Ask remembers a reference, then captures exactly one window with no drawing', async (t) => {
   const actions: unknown[] = [];
@@ -65,4 +65,13 @@ test('a Windows picker selection pins the chosen app without opening the screens
   assert.deepEqual(await includeFront(invoke, target.key, () => true), [frame]);
   assert.deepEqual(actions[1], { action: 'include-front', target: 'selected' });
   await assert.rejects(pinSelected(async () => null, choice));
+});
+
+test('missing context requires an explicit text-only choice before sending', () => {
+  for (const front of ['off', 'unavailable'] as const) {
+    assert.equal(needsWindowChoice(front, false), true);
+    assert.equal(needsWindowChoice(front, true), false);
+  }
+  assert.equal(needsWindowChoice('omit', false), false);
+  assert.equal(needsWindowChoice({ key: 'verified' }, false), false);
 });
