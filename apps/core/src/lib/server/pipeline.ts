@@ -300,6 +300,7 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
           privateMode: true,
           agent: undefined,
           aiReadsText: false,
+          pillSees: false,
           aiSaves: false,
           agentTools: false,
           agentOwnSetup: false,

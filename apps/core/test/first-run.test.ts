@@ -296,6 +296,7 @@ describe('readsLine', () => {
       assert.equal(!!c.agent, mode !== 'private');
       assert.equal(c.privateMode === true, mode === 'private');
       assert.equal(c.aiReadsText, mode === 'connected');
+      assert.equal(c.pillSees, mode === 'connected' ? true : undefined);
       assert.equal(c.liveReads, mode === 'connected');
       assert.equal(c.liveWrites, mode === 'connected');
       assert.equal(c.liveCalendar, false, 'respects a declined calendar');
@@ -656,6 +657,23 @@ test('Fully connected previews every supported tool and preserves custom exclusi
   assert.equal(canStart(none), true);
 });
 
+test('HUD window sharing respects customization and existing profiles', async () => {
+  const { firstChoice, connectedPicks, withConnected, setupFooter, NONE_CONNECTED } =
+    await import('../src/lib/flow/read-my-mac.ts');
+  const opts = { data: DATA, mode: 'connected' as const, can: MAC, agentKey: 'codex|/demo' };
+  const fresh = firstChoice(opts);
+  const picks = connectedPicks(fresh);
+  const off = { ...fresh, pillSees: false };
+  assert.equal(withConnected(fresh, picks, new Date()).pillSees, true);
+  assert.equal(withConnected(off, picks, new Date()).pillSees, false);
+  assert.equal(withConnected(fresh, NONE_CONNECTED, new Date()).pillSees, false);
+  assert.doesNotMatch(setupFooter(off, picks, 'Windows'), /front window/);
+  for (const pillSees of [undefined, false, true]) {
+    const saved = { ...fresh, pillSees };
+    assert.equal(firstChoice({ ...opts, data: { ...DATA, saved } }).pillSees, pillSees);
+  }
+});
+
 test('the onboarding footer names this computer, the selected AI and only enabled sources and actions', async () => {
   const { firstChoice, connectedPicks, setupFooter } =
     await import('../src/lib/flow/read-my-mac.ts');
@@ -663,7 +681,7 @@ test('the onboarding footer names this computer, the selected AI and only enable
   const mac = firstChoice(opts);
   assert.equal(
     setupFooter(mac, connectedPicks(mac), 'macOS'),
-    'Your index stays on your Mac. Sharing diagnostics with Uuli is optional. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval.'
+    'Your index stays on your Mac. Sharing diagnostics with Uuli is optional. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval. When you ask from the HUD, Codex can receive a screenshot of the entire front window, including covered areas.'
   );
   const picks = connectedPicks(mac);
   let pending = mac;

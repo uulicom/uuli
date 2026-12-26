@@ -129,7 +129,7 @@ pub(super) fn capture(t: &Target) -> Result<(usize, usize, Vec<u8>), ()> {
     read(t).map_err(|_| ())
 }
 
-// Daily Dev's optional GNOME extension owns the grab, hit testing, window
+// The optional GNOME extension owns the grab, hit testing, window
 // identities and answer lifetime. This endpoint cannot request arbitrary
 // windows. The foreground token holds no pixels. Never guess the front
 // window from XWayland metadata, which omits native Wayland windows.
@@ -141,13 +141,15 @@ use gio::{
 use serde_json::{json, Value};
 
 fn ink_call(action: &str, args: Option<&Variant>, reply: &str) -> Result<Variant, ()> {
-    if !cfg!(debug_assertions) {
-        return Err(());
-    }
+    let path = if cfg!(debug_assertions) {
+        "/ai/uuli/WindowInk"
+    } else {
+        "/ai/uuli/WindowInkRelease"
+    };
     let bus = gio::bus_get_sync(BusType::Session, Cancellable::NONE).map_err(|_| ())?;
     bus.call_sync(
         Some("org.gnome.Shell"),
-        "/ai/uuli/WindowInk",
+        path,
         "ai.uuli.WindowInk",
         action,
         args,

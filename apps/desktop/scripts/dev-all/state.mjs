@@ -103,6 +103,7 @@ export function classify(prev, next) {
     changed.some(
       (p) =>
         p.startsWith('apps/desktop/src-tauri/') ||
+        p.startsWith('apps/desktop/gnome/') ||
         p.startsWith('apps/desktop/helpers/') ||
         p.endsWith('/install-dev.mjs')
     )

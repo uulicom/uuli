@@ -9,6 +9,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[path = "hud_frame.rs"]
 pub(crate) mod frame;
+#[cfg(target_os = "linux")]
+#[path = "gnome_setup.rs"]
+mod gnome_setup;
 #[path = "hud_picture.rs"]
 mod picture;
 use frame::{Placement, Rect, Shape};
@@ -184,9 +187,21 @@ pub async fn hud_settings(
     enabled: bool,
     keys: bool,
     setup: bool,
+    ink: Option<String>,
 ) -> Result<Value, ()> {
     if !trusted(&window, crate::MAIN) || crate::windows_sample() {
         return Err(());
+    }
+    if let Some(action) = ink {
+        #[cfg(target_os = "linux")]
+        return tauri::async_runtime::spawn_blocking(move || gnome_setup::run(&action))
+            .await
+            .map_err(|_| ())?;
+        #[cfg(windows)]
+        {
+            let _ = action;
+            return Err(());
+        }
     }
     let app = window.app_handle();
     let current = app.get_webview_window(HUD);
@@ -227,7 +242,16 @@ pub async fn hud_action(
         return Err(());
     }
     if action == "supports-ink" {
-        return Ok(json!(cfg!(windows) || cfg!(debug_assertions)));
+        #[cfg(windows)]
+        return Ok(json!(true));
+        #[cfg(target_os = "linux")]
+        return tauri::async_runtime::spawn_blocking(|| {
+            let running = gnome_setup::run("check")
+                .is_ok_and(|state| matches!(state.as_str(), Some("ready" | "updating")));
+            Ok(json!(running))
+        })
+        .await
+        .map_err(|_| ())?;
     }
     let app = window.app_handle();
     #[cfg(not(windows))]

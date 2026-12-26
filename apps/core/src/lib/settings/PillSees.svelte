@@ -2,13 +2,13 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { READ_FAILED, send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import WindowInk from './WindowInk.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { runSave } from '#lib/ui/undo.ts';
 
   /**
    * "Let Uuli see the window when you ask": an ask from the pill takes one picture of the window
-   * in front, or of each full window the user marked. Off until they turn it on, here or
-   * the first time the pill asks.
+   * in front, or of each full window the user marked. Included in Fully connected, or enabled here or from the HUD.
    * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
    */
   let checked = $state(false);
@@ -42,8 +42,8 @@
         Ask Uuli includes the front window. You can leave it out, choose another window or draw
         across up to six windows. Ask sends your marks and each full window to your AI, including
         covered areas. Hide private details first. Uuli reads English text locally.
-        {#if platform.os === 'linux'}Automatic capture and drawing require the Uuli Dev GNOME
-          extension. The window picker supports X11 apps.{/if}
+        {#if platform.os === 'linux'}Automatic capture and drawing require the Uuli GNOME extension.
+          The window picker supports X11 apps.{/if}
       {:else}
         When you ask from the pill, Uuli uses the front window. Drawing instead includes each full
         window you touch, even parts behind another window. Hide private details before asking. Uuli
@@ -60,3 +60,7 @@
     onchange={changed}
   />
 </div>
+
+{#if checked && platform.os === 'linux'}
+  <div class="p-3"><WindowInk /></div>
+{/if}

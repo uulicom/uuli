@@ -126,3 +126,19 @@ npm run bundle:linux -w @uuli/desktop
 The bundle script runs a staged server smoke test, verifies the model inventory and pinned hashes, normalizes staged file permissions and builds [RPM](https://v2.tauri.app/distribute/rpm/) and [Debian](https://v2.tauri.app/distribute/debian/) packages. For a single format append `-- rpm` or `-- deb`. With the default Cargo target directory, look in `apps/desktop/src-tauri/target/release/bundle/{rpm,deb}`. Use `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml` and the workspace tests before handing off a build. Exercise the packaged desktop as a normal user with an isolated home and session bus. An unpacked binary tests startup but does not test package installation.
 
 Windows has a separate NSIS build, `npm run bundle:windows -w @uuli/desktop`, on a Windows x64 builder. That target produces the Windows setup executable. The Linux target does not build or publish Windows artifacts.
+
+## Ask Uuli on GNOME
+
+The Debian and RPM apps embed Window Ink. Fully connected offers **Install & enable** on
+GNOME Shell 46 and 51. Installing is optional. From Settings, open Voice & desktop,
+turn on window sharing and choose Install & enable. No administrator password or download
+is needed for the extension. If prompted, save work, log out and sign back in. Check for
+“Window Ink is ready” in the same settings. A disabled or outdated copy can be enabled
+or repaired there. Global extension policy stays unchanged.
+
+The extension runs in GNOME Shell with desktop access. On Ask, your AI can receive the
+entire front window or up to six marked windows, including covered areas. Hide private
+information first. Turn sharing off in Uuli, or disable Window Ink in GNOME Extensions.
+The installed extension accepts only the system-installed /usr/bin/uuli. Daily Dev has
+a separate extension and D-Bus endpoint. On other desktops or unsupported GNOME versions,
+use Window for eligible X11 apps or choose Text only. Native Wayland windows need Window Ink.
