@@ -105,7 +105,7 @@
       key: 'pillSees',
       title: 'Let Uuli see the window when you ask',
       detail:
-        'HUD questions can send your AI a screenshot of the entire front window, including covered areas.',
+        'HUD questions can send your AI a screenshot of the entire front window, including covered areas. Text masking is optional in HUD settings.',
       visible: true
     },
     {

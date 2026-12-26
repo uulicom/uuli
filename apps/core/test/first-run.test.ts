@@ -296,6 +296,7 @@ describe('readsLine', () => {
       assert.equal(!!c.agent, mode !== 'private');
       assert.equal(c.privateMode === true, mode === 'private');
       assert.equal(c.aiReadsText, mode === 'connected');
+      assert.equal(c.pillMaskText, mode !== 'connected');
       assert.equal(c.pillSees, mode === 'connected' ? true : undefined);
       assert.equal(c.liveReads, mode === 'connected');
       assert.equal(c.liveWrites, mode === 'connected');
@@ -681,7 +682,7 @@ test('the onboarding footer names this computer, the selected AI and only enable
   const mac = firstChoice(opts);
   assert.equal(
     setupFooter(mac, connectedPicks(mac), 'macOS'),
-    'Your index stays on your Mac. Sharing diagnostics with Uuli is optional. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval. When you ask from the HUD, Codex can receive a screenshot of the entire front window, including covered areas, or the current screen when no window is focused.'
+    'Your index stays on your Mac. Sharing diagnostics with Uuli is optional. To answer your questions and keep your tasks current, Uuli indexes your apps, documents, browser history, messages, mail, calendar, and AI chats locally. When you ask for help or sort new messages, Codex only receives the relevant context, names, and files needed for that request, and only edits files, updates your calendar, or uses connected tools with your approval. When you ask from the HUD, Codex can receive a screenshot of the entire front window, including covered areas, or the current screen when no window is focused. Text is shared as shown unless you turn on masking in HUD settings.'
   );
   const picks = connectedPicks(mac);
   let pending = mac;

@@ -205,6 +205,8 @@ test('a reveal preserves settings-only choices without restoring a removed agent
   const prefs = {
     liveCalendar: false,
     pillSees: true,
+    pillMaskText: false,
+    pillWarmText: false,
     liveInstalls: false,
     agentOwnSetup: true,
     writeDefaults: false,

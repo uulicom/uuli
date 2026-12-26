@@ -303,3 +303,27 @@ test('desktop preferences keep executable paths and names out of local history a
   assert.match(strFromU8(files['events.jsonl']), /desktop.startup/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
+
+test('Vision diagnostics store and export only the warmup outcome and time', async () => {
+  const { record } = await import('#lib/server/diagnostics.ts');
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const db = openHistory(join(root, 'vision'));
+  try {
+    withHistory(db, () => {
+      record('pill.vision', { reason: 'ready', ms: 123 });
+      const invalid = { reason: 'failed' as const, ms: 55, text: privateText };
+      record('pill.vision', invalid);
+    });
+    const events = db.read(0).filter((r) => r.event === 'pill.vision');
+    assert.equal(events.length, 1);
+    assert.ok(!JSON.stringify(events).includes(privateText));
+    const report = await bundle(db, { action: 'export', range: 'day' });
+    assert.ok(report);
+    const files = unzipSync(report.bytes);
+    assert.match(strFromU8(files['events.jsonl']), /pill\.vision/);
+    for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
+  } finally {
+    db.close();
+  }
+});

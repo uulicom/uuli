@@ -673,7 +673,7 @@ export const settings = [
     'see-window',
     'Let Uuli see the window when you ask',
     'Share a window with Uuli for a question.',
-    'screenshot screen capture',
+    'screenshot screen capture mask hide sensitive text privacy OCR warm up recognition',
     'pill'
   ),
   entry(

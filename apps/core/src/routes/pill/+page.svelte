@@ -2378,6 +2378,7 @@
     void fetch('/api/pill')
       .then((r) => r.json())
       .then((s) => {
+        if (s.on && inShell()) void post({ action: 'prepare-vision' });
         if (s.asked && !s.on && !open && !held) withWindow = false;
       })
       .catch(() => {});

@@ -8,6 +8,7 @@
 //
 // One JSON request on stdin, one JSON answer on stdout. Places and sizes are in points from the
 // top left of the main screen; boxes are in the picture's own pixels from its top left.
+//   { "do": "warm" }                        { ok, skipped? }: synthetic text only, no screen access
 //   { "do": "status" }                      { ok, allowed }
 //   { "do": "typing-access" }               { ok, allowed }: Accessibility, without touching any app
 //   { "do": "ask" }                         { ok, allowed }: macOS shows its own prompt, once
@@ -162,13 +163,16 @@ func save(_ image: CGImage, to path: String) -> Bool {
 }
 
 /// The words in the picture, a line each, top first, with where each line is.
-func read(_ image: CGImage) -> [[String: Any]] {
+func read(_ image: CGImage, required: Bool = false) -> [[String: Any]] {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = false
   request.automaticallyDetectsLanguage = true
   let handler = VNImageRequestHandler(cgImage: image, options: [:])
-  guard (try? handler.perform([request])) != nil, let found = request.results else { return [] }
+  guard (try? handler.perform([request])) != nil, let found = request.results else {
+    if required { fail("failed", "text recognition failed") }
+    return []
+  }
   let w = Double(image.width)
   let h = Double(image.height)
   let lines = found.compactMap { o -> (String, CGRect)? in
@@ -199,7 +203,7 @@ func read(_ image: CGImage) -> [[String: Any]] {
 
 func look(
   kind: String, origin: CGPoint, size: CGSize, args: [String], path: String, windowID: Int = 0,
-  windows: () -> [[String: Any]]
+  skipText: Bool, windows: () -> [[String: Any]]
 ) -> Never {
   guard CGPreflightScreenCaptureAccess() else {
     // Asks once; macOS shows its prompt and the person turns Uuli on in System Settings.
@@ -216,7 +220,7 @@ func look(
     "origin": ["x": origin.x, "y": origin.y],
     "size": ["width": size.width, "height": size.height],
     "pixels": ["width": image.width, "height": image.height],
-    "lines": read(image),
+    "lines": skipText ? [] : read(image, required: true),
   ])
 }
 
@@ -801,7 +805,35 @@ func chatWindow() -> Never {
   out(["ok": true])
 }
 
+// Run in a disposable process so the app never has to retain the model or pixels.
+// Exercise both recognition and detection. A blank canvas can skip recognition.
+func warmVision() -> Never {
+  var pressure: Int32 = 0
+  var size = MemoryLayout.size(ofValue: pressure)
+  let watch = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
+  watch.setEventHandler { _exit(0) }
+  watch.resume()
+  guard sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, nil, 0) == 0,
+    pressure == 1
+  else { out(["ok": false, "skipped": true]) }
+  guard let canvas = CGContext(
+    data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { fail("failed") }
+  canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+  canvas.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+  NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+  ("ORCHARD 42" as NSString).draw(
+    at: CGPoint(x: 64, y: 90),
+    withAttributes: [.font: NSFont.boldSystemFont(ofSize: 24), .foregroundColor: NSColor.black])
+  guard let image = canvas.makeImage() else { fail("failed") }
+  let recognized = withExtendedLifetime(watch) { !read(image).isEmpty }
+  out(["ok": recognized])
+}
+
 switch what {
+case "warm":
+  warmVision()
 case "chat-window":
   chatWindow()
 case "dictate", "form":
@@ -858,7 +890,7 @@ case "window":
   look(
     kind: "window", origin: w.bounds.origin, size: w.bounds.size, args: ["-l", String(w.id)],
     path: path, windowID: wanted == nil || frontWindow(of: pid)?.id == w.id ? Int(w.id) : 0,
-    windows: {
+    skipText: req["skipText"] as? Bool == true, windows: {
       if let wanted, frontWindow(of: pid, matching: wanted)?.bounds != w.bounds {
         fail("no-window")
       }
@@ -879,7 +911,7 @@ case "region":
     kind: "region", origin: rect.origin, size: rect.size,
     args: [
       "-R", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))",
-    ], path: path, windows: { apps(in: rect) })
+    ], path: path, skipText: req["skipText"] as? Bool == true, windows: { apps(in: rect) })
 case "finish", "crop":
   guard let path = req["path"] as? String, let to = req["out"] as? String,
     let image = load(path)

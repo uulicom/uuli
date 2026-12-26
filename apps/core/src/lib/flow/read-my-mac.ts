@@ -112,6 +112,8 @@ export function quickChoice({
     ...(privateMode ? { privateMode: true } : {}),
     deep,
     agentTools: mode ? text && (saved?.agentTools ?? fresh) : !!agent && !!saved?.agentTools,
+    pillMaskText: privateMode || mode === 'balanced' || (saved?.pillMaskText ?? !fresh),
+    pillWarmText: saved?.pillWarmText,
     pillSees: saved?.pillSees ?? (fresh && text ? true : undefined),
     aiReadsText: mode ? text : saved?.aiReadsText,
     aiSaves: mode ? false : saved?.aiSaves,
@@ -342,7 +344,7 @@ export function firstChoice(
 // spells out the individual kinds of data and what the selected AI receives.
 function windowDisclosure(choice: AccessChoice, ai: string) {
   return choice.pillSees
-    ? ` When you ask from the HUD, ${ai} can receive a screenshot of the entire front window, including covered areas, or the current screen when no window is focused.`
+    ? ` When you ask from the HUD, ${ai} can receive a screenshot of the entire front window, including covered areas, or the current screen when no window is focused.${choice.pillMaskText === false ? ' Text is shared as shown unless you turn on masking in HUD settings.' : ''}`
     : '';
 }
 
