@@ -13,7 +13,7 @@ import {
   previousTreesKey,
   treeKey
 } from './folder-defaults.ts';
-import { chatTarget, type ChatTarget } from './chat-models.ts';
+import { chatChoiceKey, chatTarget, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
 import { record, framesOf, scope, resume } from './diagnostics.ts';
@@ -255,7 +255,10 @@ async function insertChat(
 
 // Continue a screen conversation without replaying its questions or running tools.
 // Screen-derived answers count as other people's words on every subsequent turn.
-export async function chatFromScreen(turns: { question: string; answer: string }[]) {
+export async function chatFromScreen(
+  turns: { question: string; answer: string }[],
+  profile?: string
+) {
   const db = (await memory()).db;
   const id = randomUUID();
   await db.transaction(async (tx) => {
@@ -263,6 +266,11 @@ export async function chatFromScreen(turns: { question: string; answer: string }
       id,
       titleOf(turns[0].question)
     ]);
+    if (profile)
+      await tx.query('insert into settings (key, value) values ($1, $2::jsonb)', [
+        chatChoiceKey(id),
+        JSON.stringify({ profile })
+      ]);
     let line = 0;
     for (const turn of turns) {
       for (const role of ['you', 'uuli']) {

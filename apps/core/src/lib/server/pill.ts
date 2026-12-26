@@ -1,3 +1,6 @@
+import { askTarget, bindAskChat } from './ask-provider.ts';
+import { chatAccess, currentTarget, withChatTarget } from './chat-context.ts';
+import { idOf } from './chat-models.ts';
 // The pill over other apps: one look at the front window or each marked window.
 // docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
 //
@@ -167,7 +170,12 @@ export async function pillLook(
 
 // Choose a review surface from the live request alone. No page, memory,
 // field labels or tools can steer this choice or supply a recipient.
-export async function pillPresentation(
+export async function pillPresentation(...args: Parameters<typeof classify>) {
+  const target = await askTarget().catch(() => undefined);
+  if (!target) return 'agent' as const;
+  return withChatTarget(target, () => classify(...args));
+}
+async function classify(
   instruction: string,
   ids: string[],
   allowCompose = false,
@@ -185,7 +193,7 @@ export async function pillPresentation(
   if (!question || (!ids.length && !allowCompose) || ids.length > MOST_LOOKS) return 'agent';
   const looks = ids.map((id) => getLook(id));
   if (looks.some((look) => !look)) return 'agent';
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (!access?.agent || (ids.length && !access.pillSees) || !(await fullTextAllowed(access)))
     return 'agent';
   const onScreen = ids.length > 0;
@@ -211,7 +219,8 @@ export async function pillPresentation(
     signal,
     agent: access.agent,
     pieces: 0,
-    effort: 'low',
+    effort: currentTarget()?.effort,
+    model: currentTarget()?.model,
     ms: 15000,
     schema: {
       type: 'object',
@@ -251,6 +260,7 @@ export async function pillPresentation(
 type ScreenTurn = { question: string; answer: string; narration?: string };
 type Drawing = { id: number; mark: Annotation };
 type Exchange = {
+  profile: string;
   turns: ScreenTurn[];
   view?: string;
   drawings: Drawing[];
@@ -330,7 +340,8 @@ export async function continueScreen(id: string) {
   const { chatFromScreen } = await import('./chats.ts');
   // Repeated clicks or a lost response must never duplicate the chat.
   entry.chat ??= chatFromScreen(
-    entry.turns.map(({ question, answer }) => ({ question, answer }))
+    entry.turns.map(({ question, answer }) => ({ question, answer })),
+    entry.profile
   ).catch((error) => {
     entry.chat = undefined;
     throw error;
@@ -340,6 +351,17 @@ export async function continueScreen(id: string) {
 
 /** An ask from the pill, with the looks it took. Each look is used once and removed. */
 export async function pillAsk(
+  ...args: Parameters<typeof answerPill>
+): ReturnType<typeof answerPill> {
+  const target = await askTarget().catch(() => undefined);
+  if (!target) {
+    for (const id of args[3]) dropLook(id);
+    return { error: 'Choose a connected AI in Heads-up display settings and try again.' };
+  }
+  return withChatTarget(target, () => answerPill(...args));
+}
+
+async function answerPill(
   mode: 'draft' | 'explain' | 'ask' | 'agent' | 'form' | 'annotate' | 'screen' | 'compose',
   ctx: PillContext,
   instruction: string | undefined,
@@ -393,6 +415,9 @@ export async function pillAsk(
           return { error: 'Ask again with a fresh picture.' };
         const view = screenView(ctx.pid, looks);
         const entry = mode === 'annotate' && previous && view ? exchanges.get(previous) : undefined;
+        const profile = idOf(currentTarget()!.agent);
+        if (entry && entry.profile !== profile)
+          return { error: 'Your Ask Uuli provider changed. Start a new question.' };
         const prior =
           entry && !entry.chat && entry.view === view
             ? scrolled
@@ -443,7 +468,7 @@ export async function pillAsk(
             narration: answer.speech
           }
         ].slice(-12);
-        const exchange = rememberScreen({ view, turns, drawings, next });
+        const exchange = rememberScreen({ profile, view, turns, drawings, next });
         early?.confirm(exchange, steps?.[0]?.speech);
         return {
           ...answer,
@@ -484,6 +509,8 @@ export async function pillAsk(
         }
       }
       if (!chat) return { error: 'Start a new chat and try again.' };
+      if (!(await bindAskChat(chat, idOf(currentTarget()!.agent))))
+        return { error: 'The chat no longer matches your Ask Uuli profile. Start a new question.' };
       let screenContext: string | undefined;
       let drawings: Annotation[] | undefined;
       if (looks.length) {
@@ -506,7 +533,12 @@ export async function pillAsk(
         looks.length = 0;
       }
       const { say } = await import('./chats.ts');
-      const said = await say(chat, question, { screenContext, spoken, signal });
+      const said = await say(chat, question, {
+        target: currentTarget(),
+        screenContext,
+        spoken,
+        signal
+      });
       return said
         ? {
             ...(said.speech ? { speech: said.speech } : {}),
