@@ -8,11 +8,13 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongW, IsWindowVisible, SetForegroundWindow, SetWindowLongW,
-    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
+    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_MOUSEACTIVATE,
+    WM_NCDESTROY, WS_EX_NOACTIVATE,
 };
 
 /// Apply one physical rectangle. Separate window moves and resizes can
@@ -57,6 +59,30 @@ fn visibility(hwnd: HWND, visible: bool) -> Result<(), ()> {
     (unsafe { SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) } != 0)
         .then_some(())
         .ok_or(())
+}
+
+// Keep the toolbar click, but don't let it activate the WebView host before
+// Ask has pinned the external window. The expanded editor can still take focus.
+unsafe extern "system" fn toolbar_proc(
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: subclass installed and removed on this window's UI thread.
+    unsafe {
+        if message == WM_MOUSEACTIVATE
+            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE != 0
+        {
+            return MA_NOACTIVATE as LRESULT;
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(toolbar_proc), id);
+        }
+        DefSubclassProc(hwnd, message, w, l)
+    }
 }
 
 fn activation(hwnd: HWND, enabled: bool) -> Result<(), ()> {
@@ -118,6 +144,17 @@ pub(crate) fn show(window: &WebviewWindow) -> Result<(), ()> {
     let hwnd = window.hwnd().map_err(|_| ())?.0;
     activation(hwnd, false)?;
     let handle = hwnd as usize;
+    let host = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if host.hwnd().is_ok_and(|h| h.0 as usize == handle) {
+                // SAFETY: only subclass our own live HUD. No pointers to borrowed data.
+                unsafe {
+                    SetWindowSubclass(handle as HWND, Some(toolbar_proc), 1, 0);
+                }
+            }
+        })
+        .map_err(|_| ())?;
     HUD.store(handle, Ordering::SeqCst);
     PREVIOUS.store(0, Ordering::SeqCst);
     FOCUS_EPOCH.fetch_add(1, Ordering::SeqCst);
@@ -299,7 +336,17 @@ mod tests {
                 std::ptr::null(),
             );
             assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(toolbar_proc), 1, 0), 0);
             activation(hwnd, false).unwrap();
+            assert_eq!(
+                windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    hwnd,
+                    WM_MOUSEACTIVATE,
+                    hwnd as usize,
+                    1
+                ),
+                MA_NOACTIVATE as isize
+            );
             visibility(hwnd, true).unwrap();
             let styles = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             assert_ne!(styles & WS_EX_NOACTIVATE, 0);

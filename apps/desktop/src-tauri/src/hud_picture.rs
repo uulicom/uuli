@@ -121,6 +121,13 @@ pub(super) fn request(action: &str, token: Option<String>) -> Result<Value, ()> 
         .into_iter()
         .find(|t| allowed(t) && fingerprint(t) == expected)
         .ok_or(())?;
+    #[cfg(windows)]
+    if action == "pin-window" {
+        return native::pin_selected(&target);
+    }
+    if action != "capture" {
+        return Err(());
+    }
     let (width, height, bytes) = native::capture(&target)?;
     encode(width, height, bytes, 1568.)
 }

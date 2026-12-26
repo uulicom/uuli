@@ -1,5 +1,5 @@
 // A reference to the window before the HUD takes focus. No pixels until Ask.
-export type Front = 'off' | 'unavailable' | 'omit' | { key: string };
+export type Front = 'off' | 'unavailable' | 'omit' | { key: string; app?: string };
 type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 
 async function allowed() {
@@ -18,6 +18,12 @@ export async function pinFront(invoke: Invoke, current: () => boolean): Promise<
     // Never choose a different window behind an inaccessible one.
   }
   return 'unavailable';
+}
+
+export async function pinSelected(invoke: Invoke, choice: { key: string; app: string }) {
+  const key = await invoke('hud_action', { action: 'pin-window', target: choice.key });
+  if (typeof key !== 'string' || !key) throw Error();
+  return { key, app: choice.app };
 }
 
 export async function includeFront(invoke: Invoke, key: string, current: () => boolean) {

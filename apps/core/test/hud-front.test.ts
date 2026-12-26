@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { includeFront, pinFront } from '../src/routes/hud/front.ts';
+import { includeFront, pinFront, pinSelected } from '../src/routes/hud/front.ts';
 
 test('Ask remembers a reference, then captures exactly one window with no drawing', async (t) => {
   const actions: unknown[] = [];
@@ -48,4 +48,21 @@ test('unavailable and ambiguous captures are never treated as text questions', a
       )
     );
   }
+});
+
+test('a Windows picker selection pins the chosen app without opening the screenshot canvas', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ on: true }));
+  const actions: unknown[] = [];
+  const frame = { key: 'overlay', picture: { rgba: 'pixels' }, marks: [] };
+  const invoke = async (_: string, args: Record<string, unknown>) => {
+    actions.push(args);
+    return args.action === 'pin-window' ? 'selected' : [frame];
+  };
+  const choice = { key: 'once', app: 'Gallery' };
+  const target = await pinSelected(invoke, choice);
+  assert.deepEqual(target, { key: 'selected', app: 'Gallery' });
+  assert.deepEqual(actions, [{ action: 'pin-window', target: 'once' }]);
+  assert.deepEqual(await includeFront(invoke, target.key, () => true), [frame]);
+  assert.deepEqual(actions[1], { action: 'include-front', target: 'selected' });
+  await assert.rejects(pinSelected(async () => null, choice));
 });

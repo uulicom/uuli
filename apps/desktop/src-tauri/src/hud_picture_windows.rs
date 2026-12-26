@@ -262,6 +262,7 @@ static GENERATION: AtomicUsize = AtomicUsize::new(0);
 struct Front {
     token: String,
     epoch: usize,
+    picked: bool,
     when: Instant,
     window: Window,
 }
@@ -284,9 +285,26 @@ pub(super) fn front() -> Result<Value, ()> {
         return Err(());
     }
     let target = identify(hwnd).ok_or(())?;
-    let (frame, visible) = geometry(hwnd).ok_or(())?;
+    pin(&mut pending, &target, epoch, false)
+}
+
+// The picker has already verified the one-use choice against a fresh enumeration.
+// Keep only its identity and geometry until Ask, even for a background window.
+pub(super) fn pin_selected(target: &Target) -> Result<Value, ()> {
+    let mut pending = FRONT.lock().map_err(|_| ())?;
+    *pending = None;
+    pin(&mut pending, target, focus_epoch(), true)
+}
+
+fn pin(
+    pending: &mut Option<Front>,
+    target: &Target,
+    epoch: usize,
+    picked: bool,
+) -> Result<Value, ()> {
+    let (frame, visible) = geometry(target.handle as HWND).ok_or(())?;
     if !valid_size(frame.width() as usize, frame.height() as usize)
-        || !still_front(target.handle, epoch)
+        || (!picked && !still_front(target.handle, epoch))
     {
         return Err(());
     }
@@ -294,10 +312,11 @@ pub(super) fn front() -> Result<Value, ()> {
     *pending = Some(Front {
         token: token.clone(),
         epoch,
+        picked,
         when: Instant::now(),
         window: Window {
             handle: target.handle,
-            id: Some(super::fingerprint(&target)),
+            id: Some(super::fingerprint(target)),
             frame,
             visible,
             protected: false,
@@ -310,14 +329,17 @@ pub(super) fn include_front(token: &str) -> Result<Value, ()> {
     let front = FRONT.lock().map_err(|_| ())?.take().ok_or(())?;
     if front.token != token
         || front.when.elapsed() >= Duration::from_secs(300)
-        || !still_front(front.window.handle, front.epoch)
+        || front.epoch != focus_epoch()
+        || (!front.picked && !still_front(front.window.handle, front.epoch))
     {
         return Err(());
     }
     clear()?;
     ANCHORS.lock().map_err(|_| ())?.clear();
     let hit = (front.window, vec![]);
-    capture_group(&[hit], Some(front.epoch), |_| Ok(()))
+    capture_group(&[hit], (!front.picked).then_some(front.epoch), |_| {
+        (focus_epoch() == front.epoch).then_some(()).ok_or(())
+    })
 }
 
 pub(super) fn mark() -> Result<Value, ()> {

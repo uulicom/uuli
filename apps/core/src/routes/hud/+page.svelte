@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { forWindow, raster } from './ink.ts';
-  import { pinFront, includeFront, type Front } from './front.ts';
+  import { pinFront, pinSelected, includeFront, type Front } from './front.ts';
   import WindowPicture from './WindowPicture.svelte';
   import type { Annotation } from '#lib/screen/annotations.ts';
   import type { Strokes } from '#lib/screen/geometry.ts';
@@ -187,6 +187,15 @@
             }
           }, 60000);
         }
+        return;
+      }
+      if (platform.os === 'win32') {
+        front = 'unavailable';
+        const selected = await pinSelected(bridge.invoke.bind(bridge), choice);
+        if (id !== serial) return;
+        clearTimeout(expiry);
+        choices = null;
+        front = selected;
         return;
       }
       const shot = (await Promise.race([
@@ -496,6 +505,10 @@
 </script>
 
 <svelte:window
+  onpointerdown={(event) => {
+    // Keep WebView2 from focusing a toolbar button before the native pin.
+    if (!mode && platform.os === 'win32' && event.button === 0) event.preventDefault();
+  }}
   onmouseover={stay}
   onmousemove={stay}
   onmouseout={leave}
@@ -603,7 +616,7 @@
       {#if mode === 'ask' && phase === 'idle' && !picture && !frames.length && !answer && !choices && !consent && !loading}
         <div class="flex items-center gap-2 text-small text-content-secondary">
           {#if typeof front === 'object'}
-            <span class="flex-1">Ask sends the full front window to your AI.</span>
+            <span class="flex-1">Ask sends the full {front.app || 'front'} window to your AI.</span>
             <button onclick={() => (front = 'omit')}>Remove</button>
           {:else if front === 'unavailable'}
             <span class="flex-1">Front window unavailable. Choose Window below.</span>
