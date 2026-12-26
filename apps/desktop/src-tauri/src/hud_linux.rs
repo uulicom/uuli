@@ -4,8 +4,8 @@ use gio::{
     glib::{self, variant::ObjectPath, ToVariant, Variant},
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
+use gtk::cairo;
 use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
-use gtk::{cairo, gdk};
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -53,12 +53,6 @@ pub fn interactive(window: &WebviewWindow, active: bool) -> tauri::Result<()> {
 
 fn watch_webview(view: &webkit2gtk::WebView) {
     INPUT.set(input::Panel::default());
-    // Only the small, transparent HUD needs software compositing. Keep the
-    // main app and its media views on their usual acceleration policy.
-    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-    if let Some(settings) = WebViewExt::settings(view) {
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-    }
     view.connect_button_press_event(|view, event| {
         if event.button() == 1 {
             let mut panel = INPUT.get();
@@ -72,45 +66,37 @@ fn watch_webview(view: &webkit2gtk::WebView) {
     });
 }
 
-// A transparent surface can lose everything outside WebKit's damage region.
-// Expand damage before GTK clears the frame. Scheduling another draw after
-// the partial paint leaves a blank panel on screen between those frames.
-fn full_frame(region: &cairo::Region, width: i32, height: i32) {
-    if width > 0 && height > 0 {
-        let _ = region.union_rectangle(&cairo::RectangleInt::new(0, 0, width, height));
+// Tao clears a transparent backing surface before WebKit paints, even for
+// tiny updates like a blinking caret. Keep the backing opaque and cut the
+// frame to match the HUD's CSS, including the click-through corners.
+fn hud_region(w: i32, h: i32) -> cairo::Region {
+    let (pad, r) = match (w, h) {
+        (40, 40) => (3, 17),
+        (80, 80) => (6, 34),
+        (320, 48) => (4, 20),
+        _ => (4, 18),
+    };
+    let region = cairo::Region::create();
+    let radius = r.min((w.min(h) / 2 - pad).max(0));
+    if w <= 2 * pad || h <= 2 * pad {
+        return region;
     }
-}
-
-unsafe extern "C" fn invalidate_hud(
-    window: *mut gdk::ffi::GdkWindow,
-    damage: *mut cairo::ffi::cairo_region_t,
-) {
-    if window.is_null() || damage.is_null() {
-        return;
+    if h > 2 * (pad + radius) {
+        let _ = region.union_rectangle(&cairo::RectangleInt::new(
+            pad,
+            pad + radius,
+            w - 2 * pad,
+            h - 2 * (pad + radius),
+        ));
     }
-    // SAFETY: GDK supplies the live window and mutable region for this callback.
-    // Neither reference escapes, and we never invalidate recursively.
-    unsafe {
-        full_frame(
-            &cairo::Region::from_raw_borrow(damage),
-            gdk::ffi::gdk_window_get_width(window),
-            gdk::ffi::gdk_window_get_height(window),
-        );
-    }
-}
-
-fn install_damage_handler(native: &gtk::ApplicationWindow) {
-    use glib::translate::ToGlibPtr;
-    if let Some(window) = native.window() {
-        // SAFETY: only the HUD's GDK window and its children. The callback
-        // has no captured state and the handler dies with the window.
-        unsafe {
-            gdk::ffi::gdk_window_set_invalidate_handler(
-                window.to_glib_none().0,
-                Some(invalidate_hud),
-            );
+    for row in 0..radius {
+        let dy = f64::from(radius - row) - 0.5;
+        let x = pad + radius - (f64::from(radius * radius) - dy * dy).sqrt().round() as i32;
+        for y in [pad + row, h - pad - row - 1] {
+            let _ = region.union_rectangle(&cairo::RectangleInt::new(x, y, w - 2 * x, 1));
         }
     }
+    region
 }
 
 pub fn configure(window: &WebviewWindow) {
@@ -136,9 +122,15 @@ thread_local! {
 
 fn watch(native: &gtk::ApplicationWindow) {
     PENDING.set(None);
-    native.connect_realize(install_damage_handler);
-    install_damage_handler(native);
-    native.connect_size_allocate(|window, allocation| {
+    let shaped = Cell::new((0, 0));
+    native.connect_size_allocate(move |window, allocation| {
+        let size = (allocation.width(), allocation.height());
+        if window.is_realized()
+            && shaped.replace(size) != size
+            && window.display().supports_shapes()
+        {
+            window.shape_combine_region(Some(&hud_region(size.0, size.1)));
+        }
         if let Some(frame) = PENDING.get() {
             if (allocation.width(), allocation.height()) == (frame.width, frame.height) {
                 PENDING.set(None);
@@ -496,12 +488,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn caret_and_hover_damage_include_the_rest_of_the_hud_in_the_same_paint() {
-        for (w, h) in [(40, 40), (320, 48), (420, 460), (1200, 880)] {
-            let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(5, 5, 1, 16));
-            full_frame(&region, w, h);
-            assert_eq!(region.num_rectangles(), 1);
-            assert_eq!(region.rectangle(0), cairo::RectangleInt::new(0, 0, w, h));
+    fn clip_corners_but_keep_the_whole_hud_center() {
+        for (w, h) in [(40, 40), (80, 80), (320, 48), (420, 460), (1200, 880)] {
+            let region = hud_region(w, h);
+            assert!(!region.contains_point(0, 0));
+            assert!(!region.contains_point(w - 1, h - 1));
+            for y in 6..h - 6 {
+                assert!(region.contains_point(w / 2, y));
+            }
         }
     }
 

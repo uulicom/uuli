@@ -527,6 +527,7 @@
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
 <main
+  class:linuxHud={platform.os === 'linux'}
   class:expanded={!!mode}
   class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
   class:rest={!mode && !hover}
@@ -804,6 +805,12 @@
   :global(body) {
     background: transparent !important;
     overflow: hidden;
+  }
+  :global(body:has(main.linuxHud)) {
+    background: var(--color-surface-card) !important;
+  }
+  :global(body:has(main.linuxHud.rest)) {
+    background: var(--color-ink-900) !important;
   }
   main {
     display: flex;
