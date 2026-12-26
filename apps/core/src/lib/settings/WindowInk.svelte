@@ -43,6 +43,8 @@
       <strong class="text-content-primary">Draw on windows</strong>
       {#if status === 'ready'}
         <p>Window Ink is ready. Ask Uuli can mark answers directly on your windows.</p>
+      {:else if status === 'updating'}
+        <p>Window Ink is running. Log out and back in when convenient to finish updating it.</p>
       {:else if status === 'restart'}
         <p>
           Save your work, then log out and back in to load Window Ink. You can keep using Uuli in

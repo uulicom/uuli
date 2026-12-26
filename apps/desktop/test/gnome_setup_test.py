@@ -31,6 +31,12 @@ class ExtensionTest(unittest.TestCase):
         self.assertTrue(setup.matches(self.folder, self.files))
         self.assertEqual(unrelated.read_text(), "untouched")
 
+    def test_live_version_and_methods(self):
+        self.assertEqual(setup.running_state({}, 2, False), "restart")
+        self.assertEqual(setup.running_state({"version": 2}, 2, False), "restart")
+        self.assertEqual(setup.running_state({"version": 1}, 2, True), "updating")
+        self.assertEqual(setup.running_state({"version": 2.0}, 2, True), "ready")
+
     def test_refuse_symlinks(self):
         self.folder.mkdir(parents=True)
         (self.folder / "metadata.json").symlink_to(self.base / "outside")

@@ -246,7 +246,9 @@ pub async fn hud_action(
         return Ok(json!(true));
         #[cfg(target_os = "linux")]
         return tauri::async_runtime::spawn_blocking(|| {
-            Ok(json!(gnome_setup::run("check") == Ok(json!("ready"))))
+            let running = gnome_setup::run("check")
+                .is_ok_and(|state| matches!(state.as_str(), Some("ready" | "updating")));
+            Ok(json!(running))
         })
         .await
         .map_err(|_| ())?;

@@ -46,6 +46,13 @@ def install_files(folder, files):
             os.replace(Path(tmp) / name, folder / name)
 
 
+def running_state(info, expected, methods):
+    # Replacing the files does not replace a running GNOME Shell module.
+    if not methods:
+        return "restart"
+    return "ready" if info.get("version") == expected else "updating"
+
+
 def setup(bundle, install):
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -75,13 +82,18 @@ def setup(bundle, install):
     def enabled():
         return (uuid in settings.get_strv("enabled-extensions") and
                 uuid not in settings.get_strv("disabled-extensions"))
-    def active():
+    def running():
         try:
             path = "/ai/uuli/WindowInk" + ("" if uuid == "uuli-window-ink@uuli.com" else "Release")
             xml = call("org.gnome.Shell", path, "org.freedesktop.DBus.Introspectable", "Introspect")
-            return all('method name="' + m + '"' in xml for m in ("Front","IncludeFront","Mark","Replay","Clear"))
+            info = call("org.gnome.Shell.Extensions", "/org/gnome/Shell/Extensions",
+                        "org.gnome.Shell.Extensions", "GetExtensionInfo",
+                        GLib.Variant("(s)", (uuid,)))
+            methods = all('method name="' + m + '"' in xml
+                          for m in ("Front", "IncludeFront", "Mark", "Replay", "Clear"))
+            return running_state(info, meta["version"], methods)
         except GLib.Error:
-            return False
+            return "restart"
 
     current = matches(folder, files)
     if not install:
@@ -89,7 +101,7 @@ def setup(bundle, install):
             return "repair" if folder.exists() else "missing"
         if not enabled():
             return "disabled"
-        return "ready" if active() else "restart"
+        return running()
 
     keys = ["disabled-extensions", "enabled-extensions"]
     if not all(settings.is_writable(key) for key in keys):
@@ -110,7 +122,7 @@ def setup(bundle, install):
     Gio.Settings.sync()
     if not enabled():
         return "blocked"
-    return "ready" if active() else "restart"
+    return running()
 
 
 if __name__ == "__main__":
