@@ -288,6 +288,8 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
     connectedChosen: choice.connectedChosen ?? saved?.connectedChosen,
     liveInstalls: saved?.liveInstalls ?? choice.liveInstalls,
     liveCalendar: saved?.liveCalendar ?? choice.liveCalendar,
+    pillMaskText: privateMode || (saved?.pillMaskText ?? choice.pillMaskText ?? true),
+    pillWarmText: saved?.pillWarmText ?? choice.pillWarmText,
     pillSees: saved?.pillSees ?? choice.pillSees,
     agentOwnSetup: saved?.agentOwnSetup ?? choice.agentOwnSetup,
     autoCreateFiles: saved?.autoCreateFiles,

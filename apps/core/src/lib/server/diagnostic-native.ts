@@ -27,6 +27,10 @@ export const nativeEvents = {
     ms,
     reason: z.enum(['empty', 'skipped', 'unavailable', 'local', 'elevenlabs', 'failed'])
   }),
+  'pill.vision': z.strictObject({
+    reason: z.enum(['ready', 'skipped', 'failed']),
+    ms
+  }),
   'pill.capture': z.strictObject({
     region: z.boolean(),
     annotated: z.boolean(),

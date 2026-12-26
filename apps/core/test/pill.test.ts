@@ -18,12 +18,15 @@ const {
   pillLook,
   neverLooksAt,
   setPillSees,
+  pillSees,
+  setPicturePrivacy,
   NO_PASSWORD_APPS,
   REGION_HAS_PASSWORD_APP,
   SET_UP_FIRST
 } = await import('../src/lib/server/pill.ts');
 const {
   screenHelperTimeout,
+  visionWarmup,
   useLookRunner,
   useLookClock,
   getLook,
@@ -1700,10 +1703,63 @@ test('local speech starts on a whole first line and needs the same final line an
   }
 });
 
-test('only picture capture waits for a cold Vision start', () => {
-  for (const operation of ['window', 'region'])
+test('only picture capture and warmup wait for a cold Vision start', () => {
+  for (const operation of ['window', 'region', 'warm'])
     assert.equal(screenHelperTimeout(operation), 45_000);
   for (const operation of ['windows', 'status', 'targets', 'finish', undefined]) {
     assert.equal(screenHelperTimeout(operation), 20_000);
   }
+});
+
+test('Vision warms only once and yields to capture, memory pressure or opt-out', async () => {
+  for (const interrupt of ['stop', 'capture'] as const) {
+    const vision = visionWarmup();
+    let runs = 0;
+    const run = (signal: AbortSignal) => {
+      runs++;
+      return new Promise<{ ok: boolean }>((resolve) => {
+        signal.addEventListener('abort', () => resolve({ ok: false }), { once: true });
+      });
+    };
+    const pending = vision.start(run);
+    assert.equal(await vision.start(run), undefined);
+    vision[interrupt]();
+    assert.equal(await pending, 'skipped');
+    assert.equal(await vision.start(run), undefined);
+    assert.equal(runs, 1);
+  }
+});
+
+test('warmup never follows a user capture and failures stay optional', async () => {
+  const taken = visionWarmup();
+  taken.capture();
+  assert.equal(await taken.start(async () => ({ ok: true })), undefined);
+  assert.equal(await visionWarmup().start(async () => ({ ok: true })), 'ready');
+  assert.equal(await visionWarmup().start(async () => ({ skipped: true })), 'skipped');
+  assert.equal(
+    await visionWarmup().start(async () => {
+      throw Error();
+    }),
+    'failed'
+  );
+});
+
+test('older profiles mask by default and only explicit opt-out skips recognition', async () => {
+  const { mem } = await setUp();
+  assert.equal((await pillSees()).mask, true);
+  assert.equal((await pillSees()).warm, false);
+  const asked = helper();
+  assert.equal(await setPicturePrivacy('mask', false), true);
+  assert.equal(await setPicturePrivacy('warm', true), false);
+  const pic = await pillLook(NOTES);
+  assert.ok('look' in pic);
+  assert.equal(pic.look.lines, 0);
+  assert.ok(asked.some((r) => r.do === 'window' && r.skipText === true));
+  await setPicturePrivacy('mask', true);
+  assert.equal((await pillSees()).warm, false);
+  const blocked = await pillAsk('ask', NOTES, 'Describe', [pic.look.id]);
+  assert.ok('error' in blocked);
+  await mem.mergeSetting('access', { privateMode: true, pillMaskText: false });
+  assert.equal((await pillSees()).mask, true);
+  assert.equal((await pillSees()).on, false);
 });

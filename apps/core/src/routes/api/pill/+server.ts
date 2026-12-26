@@ -18,13 +18,20 @@ import {
   pillLook,
   pillPresentation,
   pillSees,
+  setPicturePrivacy,
   setPillSees,
   SET_UP_FIRST,
   type PillContext
 } from '#lib/server/pill.ts';
 import { holdEditor, finishEditor } from '#lib/server/screen/editor.ts';
 import { copyDictation, pillInsert } from '#lib/server/overlay.ts';
-import { hudLook, dropLook, typingAccess } from '#lib/server/screen/look.ts';
+import {
+  hudLook,
+  dropLook,
+  typingAccess,
+  prepareVision,
+  stopVisionWarmup
+} from '#lib/server/screen/look.ts';
 
 /** "Let Uuli see the window when you ask": `on`, and `asked` false until the user answered once. */
 export async function GET() {
@@ -86,6 +93,8 @@ export async function POST({ request }) {
     );
   }
   const body = (await request.json()) as {
+    key?: unknown;
+    enabled?: unknown;
     on?: unknown;
     action?: unknown;
     pressure?: unknown;
@@ -106,8 +115,32 @@ export async function POST({ request }) {
     editor?: unknown;
     values?: unknown;
   };
+  function warmVision() {
+    void prepareVision().then((reason) => {
+      if (reason)
+        record('pill.vision', { reason, ms: elapsed() }, reason === 'failed' ? 'warn' : 'info');
+    });
+  }
+  async function syncVision() {
+    const { on, mask, warm } = await pillSees();
+    if (on && mask && warm) warmVision();
+    else stopVisionWarmup();
+  }
+  if (body.action === 'picture-privacy') {
+    if ((body.key !== 'mask' && body.key !== 'warm') || typeof body.enabled !== 'boolean')
+      error(400);
+    if (!(await setPicturePrivacy(body.key, body.enabled)))
+      return json({ ok: false, error: 'Check your HUD settings and try again.' });
+    await syncVision();
+    return json({ ok: true });
+  }
+  if (body.action === 'prepare-vision') {
+    await syncVision();
+    return json({ ok: true });
+  }
   if (typeof body.on === 'boolean') {
     if (!(await setPillSees(body.on))) return json({ ok: false, error: SET_UP_FIRST });
+    await syncVision();
     return json({ ok: true });
   }
   const context = body.context ?? {};
@@ -128,6 +161,7 @@ export async function POST({ request }) {
     const { pressure } = body;
     if (pressure !== 'normal' && pressure !== 'warning' && pressure !== 'critical')
       error(400, 'Invalid memory pressure');
+    if (pressure !== 'normal') stopVisionWarmup();
     setMemoryPressure(pressure);
     record('voice.model', { reason: pressure, ms: elapsed() });
     return json({ ok: true });
@@ -237,13 +271,13 @@ export async function POST({ request }) {
   if (body.action === 'hud-annotate') {
     if (typeof body.instruction !== 'string' || !body.instruction.trim() || looks.length)
       error(400);
-    if (!(await pillSees()).on)
-      return json({ error: 'Window capture is off. Turn it on to include a picture.' });
+    const { on, mask } = await pillSees();
+    if (!on) return json({ error: 'Window capture is off. Turn it on to include a picture.' });
     const group = body.windows ?? [{ picture: body.picture, marks: body.marks }];
     if (!Array.isArray(group) || !group.length || group.length > MOST_LOOKS) error(400);
     try {
       for (const frame of group) {
-        const id = await hudLook(frame.picture, frame.marks, request.signal, looks.length);
+        const id = await hudLook(frame.picture, frame.marks, request.signal, looks.length, mask);
         if (!id) break;
         looks.push(id);
       }
@@ -264,7 +298,9 @@ export async function POST({ request }) {
     );
     if (!complete)
       return json({
-        error: 'Uuli couldn’t check every picture for private text. Nothing was sent. Try again.'
+        error: !mask
+          ? 'Uuli couldn’t prepare the picture. Nothing was sent. Try again.'
+          : 'Uuli couldn’t check every picture for private text. Nothing was sent. Try again.'
       });
     body.action = 'annotate';
   }

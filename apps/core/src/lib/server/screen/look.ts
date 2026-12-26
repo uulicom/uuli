@@ -32,6 +32,7 @@ export interface Look extends Shot {
   /** Reuse exactly the same redactions for the user's attachment preview. */
   cover?: Box[];
   id: string;
+  skippedText?: boolean;
   lines: ScreenLine[];
   /** The picture as taken. Never sent: `finishLook` makes the one that is. */
   taken: string;
@@ -61,7 +62,7 @@ const MOST_LOOKS = 6;
 // Vision can spend over 20 seconds compiling shaders on the first full-resolution
 // picture. Keep the shorter deadline for permission checks and other operations.
 export function screenHelperTimeout(operation: unknown) {
-  return operation === 'window' || operation === 'region' ? 45_000 : 20_000;
+  return operation === 'window' || operation === 'region' || operation === 'warm' ? 45_000 : 20_000;
 }
 
 type Answer = Record<string, unknown>;
@@ -151,10 +152,10 @@ export async function startEditor(timeout = 180_000) {
 }
 
 /** A single request on stdin, with one answer. */
-function runHelper(bin: string, req: Answer): Promise<Answer> {
+function runHelper(bin: string, req: Answer, signal?: AbortSignal): Promise<Answer> {
   return new Promise((done) => {
     const timeout = screenHelperTimeout(req.do);
-    const child = execFile(bin, [], { timeout, maxBuffer: 8 << 20 }, (err, stdout) => {
+    const child = execFile(bin, [], { timeout, signal, maxBuffer: 8 << 20 }, (err, stdout) => {
       try {
         done(JSON.parse(String(stdout).trim()) as Answer);
       } catch {
@@ -162,6 +163,50 @@ function runHelper(bin: string, req: Answer): Promise<Answer> {
       }
     });
     child.stdin?.end(JSON.stringify(req));
+  });
+}
+
+// One background attempt per core process. A real capture takes priority even
+// when the helper is still being located. Never wait for warmup in the Ask path.
+export function visionWarmup() {
+  let used = false;
+  let active: AbortController | undefined;
+  function stop() {
+    active?.abort();
+  }
+  return {
+    stop,
+    capture() {
+      used = true;
+      stop();
+    },
+    async start(run: (signal: AbortSignal) => Promise<Answer>) {
+      if (used) return;
+      used = true;
+      const job = new AbortController();
+      active = job;
+      try {
+        const result = await run(job.signal);
+        if (job.signal.aborted || result.skipped) return 'skipped';
+        return result.ok === true ? 'ready' : 'failed';
+      } catch {
+        return job.signal.aborted ? 'skipped' : 'failed';
+      } finally {
+        active = undefined;
+      }
+    }
+  };
+}
+
+const vision = visionWarmup();
+export const stopVisionWarmup = vision.stop;
+
+export async function prepareVision() {
+  if (process.platform !== 'darwin' || isSandboxed() || isScratchCopy() || standIn) return;
+  return vision.start(async (signal) => {
+    const bin = await screenHelper();
+    if (!bin || signal.aborted) return { skipped: true };
+    return runHelper(bin, { do: 'warm' }, signal);
   });
 }
 
@@ -458,7 +503,8 @@ export async function markedWindows(
   marks: unknown[],
   never: (app: OnScreen) => boolean,
   limit: number,
-  rect?: Box
+  rect?: Box,
+  mask = true
 ): Promise<Look[] | NoLook | 'outside' | 'limit'> {
   async function resolveMarks(): Promise<Map<Target, Strokes> | NoLook> {
     const r = await ask({ do: 'targets' });
@@ -489,7 +535,7 @@ export async function markedWindows(
     const before = await check();
     if (before) return before;
     for (const [{ pid, windowID, bounds }, paths] of hits) {
-      const got = await takeLook({ pid, windowID, bounds }, never);
+      const got = await takeLook({ pid, windowID, bounds }, never, undefined, mask);
       if (typeof got === 'string') return got;
       pending.push(got);
       if (
@@ -540,9 +586,11 @@ const whyNot = (r: Answer): NoLook =>
 export async function takeLook(
   target: LookTarget,
   never: (app: OnScreen) => boolean,
-  now = clock.now()
+  now = clock.now(),
+  mask = true
 ): Promise<Look | NoLook> {
   sweep(now);
+  if (mask) vision.capture();
   const place = target;
   const before = await ask({ do: 'windows', ...place });
   if (before.ok !== true) return whyNot(before);
@@ -551,7 +599,12 @@ export async function takeLook(
   if (there.some(never)) return 'blocked';
   const dir = mkdtempSync(join(tmpdir(), LOOK_DIR));
   const taken = join(dir, 'taken.png');
-  const r = await ask({ do: 'pid' in target ? 'window' : 'region', ...place, out: taken });
+  const r = await ask({
+    do: 'pid' in target ? 'window' : 'region',
+    ...place,
+    out: taken,
+    ...(mask ? {} : { skipText: true })
+  });
   const origin = boxOf({ ...(r.origin as object), width: 0, height: 0 });
   const size = sizeOf(r.size);
   const pixels = sizeOf(r.pixels);
@@ -561,7 +614,7 @@ export async function takeLook(
     if (r.ok !== true) return whyNot(r);
     return pictured?.some(never) ? 'blocked' : 'failed';
   }
-  const lines = (Array.isArray(r.lines) ? r.lines : []).flatMap((l: unknown) => {
+  const lines = (mask && Array.isArray(r.lines) ? r.lines : []).flatMap((l: unknown) => {
     const o = (l ?? {}) as Record<string, unknown>;
     const box = boxOf(o.box);
     return typeof o.text === 'string' && o.text.trim() && box ? [{ text: o.text, box }] : [];
@@ -576,6 +629,7 @@ export async function takeLook(
     size,
     pixels,
     lines,
+    skippedText: !mask,
     taken,
     dir,
     at: now
@@ -585,8 +639,14 @@ export async function takeLook(
 }
 
 // Native HUD previews live in the webview. Register only on explicit Ask.
-// No raw pixels go to disk, and only the masked result can become a picture.
-export async function hudLook(picture: unknown, marks: unknown, signal: AbortSignal, slot = 0) {
+// No raw pixels go to disk, and only the prepared result can become a picture.
+export async function hudLook(
+  picture: unknown,
+  marks: unknown,
+  signal: AbortSignal,
+  slot = 0,
+  mask = true
+) {
   if (!['win32', 'linux'].includes(process.platform) || isSandboxed() || isScratchCopy()) return;
   const { width, height, rgba } = (picture ?? {}) as Record<string, unknown>;
   if (
@@ -599,7 +659,12 @@ export async function hudLook(picture: unknown, marks: unknown, signal: AbortSig
   const data = Buffer.from(rgba, 'base64');
   const { windowPng, readWindow } = await import('./hud-picture.ts');
   const at = clock.now();
-  const lines = await readWindow(windowPng(data, width, height), width, height);
+  if (
+    ![width, height].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 1568) ||
+    data.length !== width * height * 4
+  )
+    return;
+  const lines = mask ? await readWindow(windowPng(data, width, height), width, height) : [];
   if (signal.aborted || clock.now() - at >= LOOK_MS) return;
   sweep(clock.now());
   const look: Look = {
@@ -609,6 +674,7 @@ export async function hudLook(picture: unknown, marks: unknown, signal: AbortSig
     dir: mkdtempSync(join(tmpdir(), LOOK_DIR)),
     taken: '',
     hudPixels: data,
+    skippedText: !mask,
     origin: { x: 0, y: 0 },
     size: { width, height },
     pixels: { width, height },

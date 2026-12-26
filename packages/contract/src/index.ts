@@ -128,6 +128,9 @@ export interface AccessChoice {
    * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
    */
   pillSees?: boolean;
+  /** Ask Uuli screenshots. Missing on older profiles means protected. */
+  pillMaskText?: boolean;
+  pillWarmText?: boolean;
   /**
    * The write folders. Until `writeDefaults` is true, Documents, Desktop and Downloads are added to
    * them when the list is read; the first change to the list saves it whole, defaults included.

@@ -25,6 +25,8 @@ export async function POST({ request }: { request: Request }) {
       liveWrites: false,
       liveInstalls: false,
       liveCalendar: false,
+      pillMaskText: true,
+      pillWarmText: false,
       pillSees: false
     });
     await clearPreviews();

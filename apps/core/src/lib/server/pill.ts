@@ -65,9 +65,29 @@ export const REGION_HAS_PASSWORD_APP =
   'A password app or System Settings has a window in that part of the screen, so Uuli took no picture. Close or move that window, then mark the region again.';
 
 /** Whether the switch is on, and whether the user was ever asked. */
-export async function pillSees(): Promise<{ on: boolean; asked: boolean }> {
+export async function pillSees() {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  return { on: access?.pillSees === true, asked: access?.pillSees !== undefined };
+  const mask = !!access?.privateMode || access?.pillMaskText !== false;
+  return {
+    on: access?.pillSees === true && !access.privateMode,
+    asked: access?.pillSees !== undefined,
+    mask,
+    warm: mask && access?.pillWarmText === true
+  };
+}
+
+export async function setPicturePrivacy(key: 'mask' | 'warm', enabled: boolean) {
+  if (!(await setUp())) return false;
+  const settings = await pillSees();
+  if (!settings.on || (key === 'warm' && (!settings.mask || process.platform !== 'darwin')))
+    return false;
+  await (
+    await memory()
+  ).mergeSetting(
+    'access',
+    key === 'mask' ? { pillMaskText: enabled, pillWarmText: false } : { pillWarmText: enabled }
+  );
+  return true;
 }
 
 /** Shown when the pill is asked to look before the first run's access screen was answered. */
@@ -110,12 +130,19 @@ export async function pillLook(
   | { error: string; reason?: NoLook }
 > {
   if (!(await setUp())) return { error: SET_UP_FIRST };
-  if (!(await pillSees()).on) return { need: 'switch' };
+  const { on, mask } = await pillSees();
+  if (!on) return { need: 'switch' };
   // Over such an app the pill looks at nothing. A region may also hold another app's window:
   // `takeLook` judges every app with a window in the look's place.
   if (neverPictured({ bundle: ctx.bundle, app: ctx.app })) return { error: NO_PASSWORD_APPS };
   if (Array.isArray(marks) && marks.length) {
-    const shots = await markedWindows(marks, neverPictured, Math.min(limit, MOST_LOOKS), rect);
+    const shots = await markedWindows(
+      marks,
+      neverPictured,
+      Math.min(limit, MOST_LOOKS),
+      rect,
+      mask
+    );
     if (shots === 'blocked') return { error: REGION_HAS_PASSWORD_APP };
     if (shots === 'outside')
       return {
@@ -127,7 +154,12 @@ export async function pillLook(
     return { look: asPillLook(shots[0]), additional: shots.slice(1).map(asPillLook) };
   }
   if (!rect && !ctx.pid) return { error: WHY['no-window'] };
-  const got = await takeLook(rect ? { rect } : { pid: ctx.pid as number }, neverPictured);
+  const got = await takeLook(
+    rect ? { rect } : { pid: ctx.pid as number },
+    neverPictured,
+    undefined,
+    mask
+  );
   if (got === 'blocked') return { error: rect ? REGION_HAS_PASSWORD_APP : NO_PASSWORD_APPS };
   if (typeof got === 'string') return { error: WHY[got], reason: got };
   return { look: asPillLook(got) };

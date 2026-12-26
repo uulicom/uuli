@@ -34,6 +34,8 @@ const choice = z.object({
   aiReadsText: flag.optional(),
   aiSaves: flag.optional(),
   pillSees: flag.optional(),
+  pillMaskText: flag.optional(),
+  pillWarmText: flag.optional(),
   liveReads: flag.optional(),
   liveWrites: flag.optional(),
   liveCalendar: flag.optional(),
