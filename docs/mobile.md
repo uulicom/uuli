@@ -2,6 +2,12 @@
 
 This desktop draft has no invitation in Home or Settings. Pairing is off by default. The phone build is separate and stays private. Only a human maintainer can publish a desktop release.
 
+## Protocol compatibility
+
+Update both endpoints together. Protocol v2 uses [RFC 8439 ChaCha20-Poly1305](https://www.rfc-editor.org/rfc/rfc8439#section-2.8) for sessions, one-use envelopes and attachments. The signature context, key derivation labels, frame headers and pairing verification bind the new version. Device identity keys and the outer relay routing API stay unchanged. A v1 peer cannot establish a v2 session. There is no cipher fallback.
+
+Each session direction has its own key and increasing counter. Each envelope and attachment gets a fresh single-use key. A retried upload reuses the already encrypted bytes. Finish transfers before upgrading. Check the chat before resending anything interrupted. For an unchanged application ID and profile, verify an existing trusted device reconnects after updating both sides.
+
 ## Test Dev first
 
 1. Run Uuli Dev and Tailscale inside the same operating system. A Windows or Linux virtual machine needs its own Tailscale connection. Leave the host and guest awake.
