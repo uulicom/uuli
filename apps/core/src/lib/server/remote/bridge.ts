@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { z } from 'zod';
+import { changes, fingerprints } from '@uuli/remote-protocol';
 import type { Action, Media, Message, Peer, Permit, Progress, Result } from '@uuli/remote-protocol';
 import type { PermitAsk } from '../../permits/types.ts';
 import { archivedFamilies } from '../../chats/chat-move.ts';
@@ -41,6 +42,7 @@ import { reviewCard, answerReview } from './reviews.ts';
 // Leave room for the signed envelope and base64url encoding. Never cut a permission card.
 const MAX_REPLY = 112 * 1024;
 const chatId = z.uuid();
+const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
   ...companionActions,
   z.strictObject({
@@ -63,7 +65,10 @@ const request = z.discriminatedUnion('type', [
       .max(256 * 1024 * 1024),
     page: z.number().int().min(1).max(1000).optional()
   }),
-  z.strictObject({ type: z.literal('chats.list') }),
+  z.strictObject({
+    type: z.literal('chats.list'),
+    known: z.strictObject({ chats: revision, folders: revision }).optional()
+  }),
   z.strictObject({
     type: z.literal('chats.reviewDelete'),
     chatId,
@@ -80,7 +85,7 @@ const request = z.discriminatedUnion('type', [
     chatId,
     confirmedIds: z.array(chatId).min(1).max(256)
   }),
-  z.strictObject({ type: z.literal('chats.read'), chatId }),
+  z.strictObject({ type: z.literal('chats.read'), chatId, known: revision.optional() }),
   z.strictObject({
     type: z.literal('chats.send'),
     chatId: chatId.optional(),
@@ -394,8 +399,17 @@ async function chatList() {
   return { chats, folders: available };
 }
 
-function listKey(list: Awaited<ReturnType<typeof chatList>>) {
-  return createHash('sha256').update(JSON.stringify(list)).digest('hex');
+type ChatList = Awaited<ReturnType<typeof chatList>>;
+function listKeys(list: ChatList) {
+  return { chats: fingerprints(list.chats), folders: fingerprints(list.folders) };
+}
+type ListKeys = ReturnType<typeof listKeys>;
+function listChanges(previous: ListKeys, next: ListKeys, list: ChatList) {
+  const delta = {
+    chats: changes(previous.chats, next.chats, list.chats),
+    folders: changes(previous.folders, next.folders, list.folders)
+  };
+  return length({ listDelta: delta }) < length(list) ? delta : undefined;
 }
 
 export function desktopBridge(active: Access, wake: Wake, transport?: AlertTransport) {
@@ -408,7 +422,13 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
     ? mobileAlerts(transport, ready, visible, () => availableCards(true))
     : undefined;
   // One filtered snapshot per burst, shared by the phones on this transport.
-  const sidebars = new Map<string, { peer: Peer; progress: Stream; last: string }>();
+  const sidebars = new Map<
+    string,
+    { peer: Peer; progress: Stream; incremental: boolean; last?: ListKeys }
+  >();
+  // Keep at most one list and one thread per paired phone across reconnects.
+  const lists = new Map<string, ListKeys>();
+  const threads = new Map<string, { id: string; messages: ReturnType<typeof fingerprints> }>();
   let listTimer: ReturnType<typeof setTimeout> | undefined;
   let listVersion = 0;
   const offList = watchChatList(() => {
@@ -420,11 +440,20 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         const list = await chatList();
         if (closed || version !== listVersion) return;
         await assertActive(ready);
-        const next = listKey(list);
+        const next = listKeys(list);
         for (const sub of sidebars.values()) {
-          if (version !== listVersion || !ready(sub.peer) || sub.last === next) continue;
+          if (version !== listVersion || !ready(sub.peer)) continue;
+          const previous = sub.last;
+          if (
+            previous &&
+            previous.chats.revision === next.chats.revision &&
+            previous.folders.revision === next.folders.revision
+          )
+            continue;
+          const listDelta = sub.incremental && previous && listChanges(previous, next, list);
           sub.last = next;
-          sub.progress({ chatId: '', chatList: list });
+          lists.set(sub.peer.deviceId, next);
+          sub.progress({ chatId: '', ...(listDelta ? { listDelta } : { chatList: list }) });
         }
       } catch {
         if (!closed) record('phone.action', { operation: 'request', outcome: 'blocked' }, 'warn');
@@ -501,6 +530,8 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
   }
   function forget(device: string) {
     disconnect(device);
+    lists.delete(device);
+    threads.delete(device);
     alerts?.forget(device);
     for (const turn of turns.get(device) ?? []) turn.abort();
     turns.delete(device);
@@ -638,12 +669,28 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         if (!alerts) throw Error();
         return alerts.action(peer, action);
       case 'chats.list': {
-        const sub = { peer, progress, last: '' };
+        const previous = lists.get(peer.deviceId);
+        const sub = {
+          peer,
+          progress,
+          incremental: !!action.known,
+          last: undefined as ListKeys | undefined
+        };
         sidebars.set(peer.deviceId, sub);
         const list = await chatList();
-        if (!sub.last) sub.last = listKey(list);
+        const next = listKeys(list);
+        if (!sub.last && sidebars.get(peer.deviceId) === sub && ready(peer)) {
+          sub.last = next;
+          lists.set(peer.deviceId, next);
+        }
+        const listDelta =
+          previous &&
+          previous.chats.revision === action.known?.chats &&
+          previous.folders.revision === action.known.folders &&
+          listChanges(previous, next, list);
         return {
-          ...list,
+          ...(listDelta ? { listDelta } : list),
+          incrementalChats: true,
           canDeleteChats: true,
           liveApprovals: true,
           ...(alerts ? { alerts: true } : {})
@@ -774,6 +821,15 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
           ...(alerts && role === 'uuli' ? { replyId: id } : {}),
           text: text.length > 18000 ? text.slice(0, 18000) + '…' : text
         }));
+        await assertActive(() => ready(peer));
+        const rows = within(messages.reverse()).reverse();
+        const next = fingerprints(rows);
+        const previous = threads.get(peer.deviceId);
+        threads.set(peer.deviceId, { id: action.chatId, messages: next });
+        const delta =
+          previous?.id === action.chatId &&
+          previous.messages.revision === action.known &&
+          changes(previous.messages, next, rows);
         const queued = subscribe(peer, action.chatId, progress);
         const agent = found.chat.context?.startsWith('agent:')
           ? found.chat.context.slice(6)
@@ -781,7 +837,9 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         return {
           chatId: action.chatId,
           ...(agent ? { agent } : {}),
-          messages: within(messages.reverse()).reverse(),
+          ...(delta && length({ messageDelta: delta }) < length({ messages: rows })
+            ? { messageDelta: delta }
+            : { messages: rows }),
           ...(queued ? { queueDepth: waiting(action.chatId).queued.length } : {}),
           queued
         };
@@ -883,6 +941,8 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
       offList();
       clearTimeout(listTimer);
       sidebars.clear();
+      lists.clear();
+      threads.clear();
       alerts?.close();
       inboxes.clear();
       for (const device of watching.keys()) unsubscribe(device);

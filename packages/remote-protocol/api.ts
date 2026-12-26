@@ -138,8 +138,10 @@ export type DeleteReview = {
   revision: string;
   trees: { name: string; active: boolean; dirty?: boolean; orphan?: boolean; reason?: string }[];
 };
+export type RowDelta<T> = { base: string; revision?: string; rows?: (number | T)[] };
+export type ListDelta = { chats: RowDelta<Chat>; folders: RowDelta<Folder> };
 export type Action =
-  | { type: 'chats.list' }
+  | { type: 'chats.list'; known?: { chats: string; folders: string } }
   | { type: 'chats.reviewDelete'; chatId: string; confirmedIds: string[] }
   | {
       type: 'chats.delete';
@@ -147,7 +149,7 @@ export type Action =
       confirmedIds: string[];
       cleanup?: { revision: string; choices: TreeChoice[] };
     }
-  | { type: 'chats.read'; chatId: string }
+  | { type: 'chats.read'; chatId: string; known?: string }
   | { type: 'chats.send'; chatId?: string; text: string; setup?: NewChat }
   | { type: 'media.read'; chatId: string; mediaId: string; offset: number; page?: number }
   | { type: 'chats.create'; setup: NewChat }
@@ -180,6 +182,9 @@ export type Action =
   | { type: 'tasks.list' }
   | { type: 'revoke_device' };
 export type Result = {
+  incrementalChats?: true;
+  listDelta?: ListDelta;
+  messageDelta?: RowDelta<Message>;
   alerts?: boolean;
   alertItem?: string;
   liveApprovals?: true;
@@ -213,6 +218,7 @@ export type Result = {
   queued?: boolean;
 };
 export type Progress = {
+  listDelta?: ListDelta;
   chatList?: { chats: Chat[]; folders: Folder[] };
   queueDepth?: number;
   updates?: string[];
