@@ -34,6 +34,8 @@ type Credentials = {
   kind: string;
 };
 export type Stored = {
+  offlineSeed?: string;
+  offlineKeys?: Record<string, string>;
   id: string;
   keys: Keys;
   credentials?: Credentials;

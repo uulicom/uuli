@@ -12,7 +12,7 @@ import {
   FRAME_LIMIT,
   generate,
   identity,
-  publicDh,
+  bytes,
   readFrame,
   session,
   sign,
@@ -41,7 +41,15 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
   const signed = sign({ signingKey, dhKey }, 'action', message);
   assert.equal(
     signed.signature,
-    'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
+    'l_PtOlYde2CGJxMPadRYZEhoiqp56tAc_5-_oLN1NHOt3kuN0jWXYFXB91hQ06vuPS90_rjWqlqY6ZDTKHRBAw'
+  );
+  // The v2 signing domain must not be accepted after an in-place upgrade.
+  assert.throws(() =>
+    verify(identity({ signingKey, dhKey }, crypto.randomUUID(), 'Test'), 'action', {
+      ...signed,
+      signature:
+        'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
+    })
   );
   // The v1 signing domain must not be accepted with an existing device identity.
   assert.throws(() =>
@@ -51,10 +59,10 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
         'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
     })
   );
-  const channel = session('phone', 'desktop', signingKey, publicDh(dhKey), sessionId, true);
+  const channel = session('phone', 'desktop', bytes(signingKey), sessionId, true);
   const frame = channel.encrypt(message);
-  assert.equal(frame.ciphertext, 'MUmBEfcyyHob2sybHuQZQw');
-  assert.equal(frame.tag, 'pWruh4Pya48cdKKdrkVfEg');
+  assert.equal(frame.ciphertext, 'bdN22vtiXtK9C5tDZ0HESQ');
+  assert.equal(frame.tag, 'ZTp8oweExZNOuoQMFLcmFg');
 });
 test('a box is for one desktop and one claimed sender', () => {
   const message = { text: 'unpublished flyer' };
@@ -154,6 +162,19 @@ test('phone features require a live session and preserve the selected chat setti
   const setup = { folder: crypto.randomUUID(), agent: 'builtin-pm', task: 'task-1', choice };
   const id = 'task-1';
   const actions: Request['action'][] = [
+    { type: 'alerts.set', mode: 'grouped', sandboxToken: 'ab'.repeat(32) },
+    {
+      type: 'alerts.set',
+      mode: 'grouped',
+      sandboxToken: 'ab'.repeat(32),
+      previewKey: 'cd'.repeat(32)
+    },
+    { type: 'alerts.set', mode: 'off' },
+    { type: 'alerts.activity', token: 'ab'.repeat(64), chatId },
+    { type: 'alerts.open', handle: crypto.randomUUID() },
+    { type: 'alerts.seen', item: chatId },
+    { type: 'alerts.seen', item: 'A'.repeat(43) },
+    { type: 'alerts.test' },
     { type: 'chats.send', text: 'Plan the rehearsal.', setup },
     { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
     { type: 'chats.create', setup },
@@ -220,6 +241,15 @@ test('invalid app actions are refused before dispatch', () => {
   const model = { type: 'models.set', chatId };
   const task = { type: 'tasks.change', id: 'task-1' };
   const invalid = [
+    { type: 'alerts.set', mode: 'other' },
+    { type: 'alerts.set', mode: 'off', sandboxToken: 'ab'.repeat(32) },
+    { type: 'alerts.set', mode: 'all', sandboxToken: 'short' },
+    { type: 'alerts.set', mode: 'all', previewKey: 'cd'.repeat(32) },
+    { type: 'alerts.activity', token: 'ab'.repeat(513) },
+    { type: 'alerts.activity', token: 'ab'.repeat(32), chatId: 'bad' },
+    { type: 'alerts.open', handle: 'invalid' },
+    { type: 'alerts.seen', item: 42 },
+    { type: 'alerts.test', extra: true },
     { ...send, chatId, setup: { choice } },
     { ...send, setup: { folder: '' } },
     { ...send, setup: { agent: 42 } },
@@ -274,7 +304,7 @@ test('file hash, size, authentication tag, nonce and key all have to match', () 
   assert.throws(() => encryptFile({ ...media, bytes: new Uint8Array(FILE_LIMIT + 1) }));
 });
 
-test('v2 attachments interoperate with the platform RFC 8439 implementation', () => {
+test('v3 attachments interoperate with the platform RFC 8439 implementation', () => {
   const original = new TextEncoder().encode('Synthetic attachment');
   const { manifest, data } = encryptFile({
     filename: 'sample.txt',
@@ -292,4 +322,20 @@ test('v2 attachments interoperate with the platform RFC 8439 implementation', ()
     Buffer.concat([decipher.update(data.subarray(0, -16)), decipher.final()]),
     Buffer.from(original)
   );
+});
+
+test('v3 carries a fresh X-Wing public key and a signed encapsulation on each connection', () => {
+  const a = initiate(phoneKeys, phone, mac),
+    b = initiate(phoneKeys, phone, mac);
+  const hello = JSON.parse(a.hello.payload);
+  assert.equal(bytes(hello.xwing).length, 1216);
+  assert.notEqual(hello.xwing, JSON.parse(b.hello.payload).xwing);
+  const response = answer(macKeys, mac, phone.deviceId, a.hello, phone);
+  assert.equal(bytes(JSON.parse(response.reply.payload).encapsulation).length, 1120);
+  assert.throws(() => b.finish(response.reply));
+  const mobile = a.finish(response.reply).channel;
+  assert.deepEqual(response.channel.decrypt(mobile.encrypt({ ok: true })), { ok: true });
+  mobile.close();
+  response.channel.close();
+  b.destroy();
 });

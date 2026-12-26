@@ -19,7 +19,12 @@ function checkDestination(url: string, websocket: boolean) {
 }
 export const desktopIO: IO = {
   async request(url, { method, token, body }) {
-    checkDestination(url, false);
+    const sandboxPush =
+      import.meta.env?.DEV &&
+      !isSandboxed() &&
+      method === 'POST' &&
+      url === 'https://uuli-push-dev.uuli.workers.dev/v1/status';
+    if (!sandboxPush) checkDestination(url, false);
     const response = await fetch(url, {
       method,
       redirect: 'error',
@@ -33,7 +38,8 @@ export const desktopIO: IO = {
       body: body ? Uint8Array.from(body) : undefined,
       signal: AbortSignal.timeout(30000)
     });
-    if (!response.ok || !response.body) {
+    if (sandboxPush && response.status === 204) return new Uint8Array();
+    if (sandboxPush || !response.ok || !response.body) {
       await response.body?.cancel();
       if (response.status === 401) throw new SignInRequired();
       throw Error('Phone service unavailable ' + response.status);

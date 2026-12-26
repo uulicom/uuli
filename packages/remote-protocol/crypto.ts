@@ -1,3 +1,4 @@
+import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -81,7 +82,7 @@ export function sign(keys: Keys, domain: string, data: unknown): Signed {
   const payload = JSON.stringify(data);
   return {
     payload,
-    signature: b64(ed25519.sign(json(['uuli/2', domain, payload]), bytes(keys.signingKey, 32)))
+    signature: b64(ed25519.sign(json(['uuli/3', domain, payload]), bytes(keys.signingKey, 32)))
   };
 }
 export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
@@ -89,7 +90,7 @@ export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
     typeof signed.payload === 'string' &&
       ed25519.verify(
         bytes(signed.signature, 64),
-        json(['uuli/2', domain, signed.payload]),
+        json(['uuli/3', domain, signed.payload]),
         bytes(peer.identityPubKey, 32),
         { zip215: false }
       )
@@ -98,7 +99,7 @@ export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
 }
 
 function header(from: string, to: string, seq: number) {
-  return json(['uuli/2', from, to, seq]);
+  return json(['uuli/3', from, to, seq]);
 }
 // RFC 8439. Each direction has a fresh key per session. Frames count from one.
 // Zero is reserved for one-use keys (a new ephemeral box or a single file).
@@ -141,7 +142,7 @@ export function box(from: string, to: Peer, value: unknown): Frame {
   const key = random(),
     pub = bytes(publicDh(key)),
     aad = header(from, to.deviceId, 0);
-  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/2', 32);
+  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/3', 32);
   try {
     return frame(
       from,
@@ -158,7 +159,7 @@ export function unbox<T>(keys: Keys, f: Frame): T {
   const data = bytes(f.ciphertext),
     pub = data.subarray(0, 32),
     aad = header(f.fromDeviceId, f.toDeviceId, 0);
-  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/2', 32);
+  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/3', 32);
   try {
     return JSON.parse(
       decode(
@@ -170,15 +171,60 @@ export function unbox<T>(keys: Keys, f: Frame): T {
   }
 }
 
+// Offline messages have a separate recipient KEM key learned inside a live
+// session. Never put message text or attachment manifests into a bootstrap box.
+export function sealDrop(from: string, to: string, publicKey: string, value: Signed) {
+  const { cipherText, sharedSecret } = xwing.encapsulate(bytes(publicKey, 1216));
+  const aad = header(from, to, 0);
+  const key = hkdf(
+    sha256,
+    sharedSecret,
+    sha256(concatBytes(cipherText, aad)),
+    encode('uuli/drop/3'),
+    32
+  );
+  sharedSecret.fill(0);
+  try {
+    return frame(
+      from,
+      to,
+      0,
+      concatBytes(cipherText, chacha20poly1305(key, nonce(0), aad).encrypt(json(value)))
+    );
+  } finally {
+    key.fill(0);
+  }
+}
+export function openDrop(secret: string, f: Frame): Signed {
+  check(f.seq === 0);
+  const data = bytes(f.ciphertext),
+    ct = data.subarray(0, 1120);
+  const aad = header(f.fromDeviceId, f.toDeviceId, 0);
+  const shared = xwing.decapsulate(ct, bytes(secret, 32));
+  const key = hkdf(sha256, shared, sha256(concatBytes(ct, aad)), encode('uuli/drop/3'), 32);
+  shared.fill(0);
+  try {
+    return JSON.parse(
+      decode(
+        chacha20poly1305(key, nonce(0), aad).decrypt(
+          concatBytes(data.subarray(1120), bytes(f.tag, 16))
+        )
+      )
+    );
+  } finally {
+    key.fill(0);
+  }
+}
 export function session(
   from: string,
   to: string,
-  secret: string,
-  ephemeral: string,
+  shared: Uint8Array,
   transcript: string,
   mobile: boolean
 ) {
-  const material = derive(secret, ephemeral, bytes(transcript, 32), 'uuli/session/2', 64);
+  check(shared.length === 32);
+  const material = hkdf(sha256, shared, bytes(transcript, 32), encode('uuli/session/3/xwing'), 64);
+  shared.fill(0);
   const sendKey = material.subarray(mobile ? 0 : 32, mobile ? 32 : 64);
   const receiveKey = material.subarray(mobile ? 32 : 0, mobile ? 64 : 32);
   let sent = 0,
@@ -215,7 +261,7 @@ export function session(
 export type Session = ReturnType<typeof session>;
 
 export function sas(transcript: string, reveal: string) {
-  const sum = sha256(json(['uuli/pair/2', transcript, reveal]));
+  const sum = sha256(json(['uuli/pair/3', transcript, reveal]));
   return String(new DataView(sum.buffer, sum.byteOffset).getUint32(0) % 1_000_000).padStart(6, '0');
 }
 export function encryptFile(file: Media) {
@@ -304,7 +350,38 @@ export function verifyRequest(
     typeof m.effort === 'string' &&
     m.effort.length <= 64;
   const day = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const pushToken = (value: unknown) =>
+    typeof value === 'string' && /^(?:[0-9a-f]{2}){32,512}$/.test(value);
+  const fields = (...allowed: string[]) =>
+    check(Object.keys(a).every((k) => k === 'type' || allowed.includes(k)));
   switch (a.type) {
+    case 'alerts.set':
+      fields('mode', 'sandboxToken', 'previewKey');
+      if (a.previewKey !== undefined)
+        check(
+          !!a.sandboxToken &&
+            typeof a.previewKey === 'string' &&
+            /^[0-9a-f]{64}$/.test(a.previewKey)
+        );
+      check(['off', 'decisions', 'grouped', 'all'].includes(a.mode));
+      if (a.sandboxToken !== undefined) check(a.mode !== 'off' && pushToken(a.sandboxToken));
+      break;
+    case 'alerts.activity':
+      fields('token', 'chatId');
+      check(pushToken(a.token));
+      if (a.chatId !== undefined) uuid(a.chatId);
+      break;
+    case 'alerts.test':
+      fields();
+      break;
+    case 'alerts.open':
+      fields('handle');
+      uuid(a.handle);
+      break;
+    case 'alerts.seen':
+      fields('item');
+      if (typeof a.item !== 'string' || !/^[\w-]{43}$/.test(a.item)) uuid(a.item);
+      break;
     case 'chats.create':
     case 'chats.send':
       if (a.setup !== undefined) {
@@ -435,6 +512,7 @@ export function verifyRequest(
     case 'revoke_device':
       break;
     default:
+      a satisfies never;
       throw new Error('Unknown remote action.');
   }
   return r;

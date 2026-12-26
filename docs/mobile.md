@@ -4,7 +4,11 @@ This desktop draft has no invitation in Home or Settings. Pairing is off by defa
 
 ## Protocol compatibility
 
-Update both endpoints together. Protocol v2 uses [RFC 8439 ChaCha20-Poly1305](https://www.rfc-editor.org/rfc/rfc8439#section-2.8) for sessions, one-use envelopes and attachments. The signature context, key derivation labels, frame headers and pairing verification bind the new version. Device identity keys and the outer relay routing API stay unchanged. A v1 peer cannot establish a v2 session. There is no cipher fallback.
+Update both endpoints together. Protocol v3 uses [RFC 8439 ChaCha20-Poly1305](https://www.rfc-editor.org/rfc/rfc8439#section-2.8) for sessions, one-use envelopes and attachments. The signature context, key derivation labels, frame headers and pairing verification bind the new version. Device identity keys and the outer relay routing API stay unchanged. A v1 or v2 peer cannot establish a v3 session. There is no cipher fallback.
+
+The phone generates a fresh [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) key pair for every connection. The desktop encapsulates to it. The signed transcript includes the X25519 and ML-KEM-768 exchange, and HKDF-SHA-256 binds both directional keys to that transcript. X-Wing is an Internet-Draft. The device signatures are still Ed25519. The initial routing envelopes use classical X25519 and carry handshake details only. Keep offline delivery off in desktop profiles. The isolated offline tests use a separate hybrid recipient key learned inside an authenticated session.
+
+A desktop profile accepts ten phones. At capacity it stops issuing invitations and displays an unlink option. Confirm a trusted phone still reconnects and removing one test phone restores the pairing action.
 
 Each session direction has its own key and increasing counter. Each envelope and attachment gets a fresh single-use key. A retried upload reuses the already encrypted bytes. Finish transfers before upgrading. Check the chat before resending anything interrupted. For an unchanged application ID and profile, verify an existing trusted device reconnects after updating both sides.
 
@@ -34,7 +38,7 @@ Tap Link project. Search for a registered project or choose New project. In an a
 
 ## Test the staging relay
 
-On Mac daily Dev press Command-Shift-L and select Staging. Use the same email in Uuli Stage on the phone and on the desktop. Request and enter a separate code on each device. Scan the desktop QR code, then compare and confirm the pairing digits on the Mac. Leave the Mac awake. The original Tailscale pairings have separate keys and stay available. Turn off staging in its own tab or enter Private Mode to turn off both.
+In daily Dev press Command-Shift-L on Mac or Ctrl-Shift-L on Windows or Linux. Select Staging. Use the same email in Uuli Dev on the phone and on the desktop. Request and enter a separate code on each device. Scan the desktop QR code, then compare and confirm the pairing digits on the computer. Leave the computer awake. The original Tailscale pairings have separate keys and stay available. Turn off staging in its own tab or enter Private Mode to turn off both.
 
 Run `./scripts/relay-tail.command` from the checkout on your Mac to watch new staging traffic. Open the phone app or send a message. Arrows show traffic into and out of this Mac. Byte counts are WebSocket payload or HTTP body sizes. The indented lines describe local actions. A completed request measures desktop handling time. A sent frame means the Mac handed it to the socket. An entire turn can span several requests and updates.
 

@@ -23,6 +23,8 @@ const operations = new Set<Action['type']>([
   'tasks.change',
   'capture',
   'alerts.set',
+  'alerts.activity',
+  'alerts.test',
   'alerts.seen',
   'alerts.open',
   'permits.list',
@@ -37,7 +39,8 @@ const operations = new Set<Action['type']>([
 export function relayTail(
   io: IO,
   action: RemoteOptions['action'],
-  directory = join(logsDir(), '..', 'Uuli Dev', 'Diagnostics')
+  directory = join(logsDir(), '..', 'Uuli Dev', 'Diagnostics'),
+  channel = 'Relay'
 ) {
   const pipe = join(directory, 'relay-tail.pipe');
   function emit(label: string, amount = '') {
@@ -62,6 +65,11 @@ export function relayTail(
     }
   }
 
+  const phones = new Map<string, number>();
+  function trace(id: string, label: string) {
+    if (!phones.has(id)) phones.set(id, phones.size + 1);
+    emit(channel + ' #' + phones.get(id) + '  ' + label);
+  }
   const observed: IO = {
     async connect(url, options, handlers) {
       emit('    Relay connecting');
@@ -117,13 +125,14 @@ export function relayTail(
     (async (request, files, progress, peer) => {
       const name = operations.has(request.type) ? request.type : 'unknown request';
       const start = performance.now();
-      emit('    Phone  ' + name);
+      const log = (label: string) => trace(peer.deviceId, label);
+      log('Phone  ' + name);
       try {
         const result = await action(
           request,
           files,
           (update) => {
-            emit(
+            log(
               update.done
                 ? '    Turn finished'
                 : update.permits
@@ -140,12 +149,12 @@ export function relayTail(
           },
           peer
         );
-        emit('    Done   ' + name, Math.round(performance.now() - start) + ' ms');
+        log('Done   ' + name + ' ' + Math.round(performance.now() - start) + ' ms');
         return result;
       } catch (error) {
-        emit('    Failed ' + name);
+        log('Failed ' + name);
         throw error;
       }
     });
-  return { io: observed, action: dispatch };
+  return { io: observed, action: dispatch, trace };
 }

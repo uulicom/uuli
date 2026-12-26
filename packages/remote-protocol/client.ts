@@ -1,5 +1,10 @@
+import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
 import {
   box,
+  b64,
+  random,
+  openDrop,
+  sealDrop,
   bytes,
   check,
   DAY,
@@ -49,10 +54,16 @@ type Link = {
   closed: boolean;
 };
 type Channel = { channel: Session; peer: Peer; link: Link; grant?: string; parts?: boolean };
-type Trial = Channel & { hello?: string; commit?: string; expiresAt: number; code?: string };
+type Trial = Channel & {
+  offlineKey?: string;
+  hello?: string;
+  commit?: string;
+  expiresAt: number;
+  code?: string;
+};
 type Packet =
   | { type: 'proof'; reveal: string }
-  | { type: 'ready'; grant?: string; parts?: boolean }
+  | { type: 'ready'; offlineKey?: string; grant?: string; parts?: boolean }
   | { type: 'request'; signed: Signed }
   | { type: 'progress'; progress: Progress }
   | { type: 'response'; nonce: string; result?: Result };
@@ -144,7 +155,10 @@ export class RemoteClient {
           receipts: {}
         };
     uuid(this.state.id);
-    if (!saved) await this.save();
+    if (!this.mobile && this.options.offlineDrops && !this.state.offlineSeed) {
+      this.state.offlineSeed = random();
+      await this.save();
+    } else if (!saved) await this.save();
     this.relay = new Relay(this.options, this.state, this.active, this.save);
     this.running = true;
     this.notify();
@@ -156,6 +170,7 @@ export class RemoteClient {
     clearTimeout(this.reconnect);
     clearTimeout(this.expiry);
     for (const link of this.links) this.close(link);
+    for (const offer of this.offers.values()) offer.destroy();
     this.offers.clear();
     for (const trial of this.trials.values()) trial.channel.close();
     this.trials.clear();
@@ -198,7 +213,7 @@ export class RemoteClient {
     if (link === this.online) this.online = undefined;
     for (const [id, c] of this.channels) if (c.link === link) this.forget(id);
     for (const [id, c] of this.trials) if (c.link === link) this.discard(id);
-    for (const [id, c] of this.offers) if (c.link === link) this.offers.delete(id);
+    for (const [id, c] of this.offers) if (c.link === link) this.discard(id);
     link.socket?.close();
     this.notify();
     this.schedule();
@@ -214,6 +229,7 @@ export class RemoteClient {
   private discard(id: string) {
     this.trials.get(id)?.channel.close();
     this.trials.delete(id);
+    this.offers.get(id)?.destroy();
     this.offers.delete(id);
   }
   private handlers(link: Link): Handlers {
@@ -447,6 +463,7 @@ export class RemoteClient {
       return;
     }
     const link = this.channels.get(deviceId)?.link;
+    if (this.state.offlineKeys) delete this.state.offlineKeys[deviceId];
     this.discard(deviceId);
     this.forget(deviceId);
     this.state.peers = this.state.peers.filter((p) => p.deviceId !== deviceId);
@@ -467,10 +484,15 @@ export class RemoteClient {
     await this.save();
     await this.syncRevocations();
   }
+  readonly pairingLimit = 10;
+  get pairingFull() {
+    return this.state.peers.length >= this.pairingLimit;
+  }
   offer() {
     check(
       this.active() &&
         !this.mobile &&
+        !this.pairingFull &&
         (this.options.mode === 'direct' ? this.options.direct : this.state.credentials)
     );
     this.reject();
@@ -552,7 +574,9 @@ export class RemoteClient {
       if (existing && existing.link === link && existing.hello === signed.signature) return;
       if (!known)
         check(
-          this.invitation && ![...this.trials.values()].some((t) => !this.peer(t.peer.deviceId))
+          !this.pairingFull &&
+            this.invitation &&
+            ![...this.trials.values()].some((t) => !this.peer(t.peer.deviceId))
         );
       const response = answer(this.state.keys, this.me, id, signed, known, this.invitation);
       this.discard(id);
@@ -589,6 +613,10 @@ export class RemoteClient {
       const packet = trial.channel.decrypt<Packet>(f);
       if (this.mobile) {
         check(packet.type === 'ready');
+        if (packet.offlineKey !== undefined) {
+          bytes(packet.offlineKey, 1216);
+          trial.offlineKey = packet.offlineKey;
+        }
         if (link.via === 'direct') {
           check(packet.grant);
           bytes(packet.grant, 32);
@@ -646,10 +674,15 @@ export class RemoteClient {
     const known = this.peer(id);
     if (
       !known ||
+      (this.mobile && this.state.offlineKeys?.[id] !== trial.offlineKey) ||
       known.direct?.url !== peer.direct?.url ||
       known.direct?.pin !== peer.direct?.pin
     ) {
-      check(known || this.state.peers.length < 10);
+      check(known || !this.pairingFull);
+      if (this.mobile) {
+        if (trial.offlineKey) (this.state.offlineKeys ??= {})[id] = trial.offlineKey;
+        else if (this.state.offlineKeys) delete this.state.offlineKeys[id];
+      }
       this.state.peers = this.state.peers.filter((p) => p.deviceId !== id).concat(peer);
       try {
         await this.save();
@@ -672,6 +705,10 @@ export class RemoteClient {
       if (trial.link.via === 'direct') socket.bindUploads?.(trial.peer);
       await this.transmit(trial, {
         type: 'ready',
+        offlineKey:
+          this.options.offlineDrops && this.state.offlineSeed
+            ? b64(xwing.getPublicKey(bytes(this.state.offlineSeed, 32)))
+            : undefined,
         grant: socket.blobToken,
         parts: socket.bindUploads ? true : undefined
       });
@@ -815,8 +852,10 @@ export class RemoteClient {
     check(
       peer && this.relay.enabled && action.type === 'chats.send' && !this.channels.has(deviceId)
     );
+    const offlineKey = this.state.offlineKeys?.[deviceId];
+    check(offlineKey);
     const { signed } = await this.request(peer, action, files);
-    await this.relay.api('drops', box(this.state.id, peer, signed));
+    await this.relay.api('drops', sealDrop(this.state.id, peer.deviceId, offlineKey, signed));
     return { queued: true };
   }
   private async syncDrops(offline?: boolean) {
@@ -830,7 +869,13 @@ export class RemoteClient {
         const f = readFrame(JSON.stringify(drop.frame)),
           peer = this.peer(f.fromDeviceId);
         check(peer && f.toDeviceId === this.state.id);
-        const r = verifyRequest(unbox(this.state.keys, f), peer, this.state.id, 'offline');
+        check(this.state.offlineSeed);
+        const r = verifyRequest(
+          openDrop(this.state.offlineSeed, f),
+          peer,
+          this.state.id,
+          'offline'
+        );
         const receipts = this.state.receipts;
         for (const [id, until] of Object.entries(receipts))
           if (until <= Date.now()) delete receipts[id];

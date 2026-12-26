@@ -1,3 +1,6 @@
+import { readSecret } from '../secrets.ts';
+import { devPush } from './dev-push.ts';
+import type { AlertTransport } from './alerts.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import type { Direct, Peer, RemoteClient, Status } from '@uuli/remote-protocol';
@@ -15,7 +18,7 @@ import {
   stopConnection,
   phoneSettings as directSettings
 } from './lifetime.ts';
-import { keychain } from './storage.ts';
+import { keychain, pushKeychain } from './storage.ts';
 
 const permission = z.enum(['relay', 'prefer-direct', 'direct', 'off']);
 const preferences = z.object({
@@ -122,11 +125,23 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       const [{ RemoteClient }, { desktopIO, listenDirect }, tail] = await Promise.all([
         import('@uuli/remote-protocol'),
         import('./network.ts'),
-        import.meta.env?.DEV && hosted && relayTarget?.action === 'staging'
+        import.meta.env?.DEV &&
+        desktopDev() &&
+        process.platform === 'darwin' &&
+        (!hosted || relayTarget?.action === 'staging')
           ? import('./relay-tail.ts')
           : undefined
       ]);
       await assertActive(active);
+      const monitor = tail?.relayTail(
+        desktopIO,
+        (...args) => {
+          if (!bridge) throw Error();
+          return bridge.action(...args);
+        },
+        undefined,
+        hosted ? 'Relay' : 'Tailscale'
+      );
       const { profile } = prefs;
       const identity = keychain('state', profile);
       const certificate = keychain('tls', profile);
@@ -158,10 +173,8 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
             ));
       blocked.clear();
       for (const id of prefs.revoking) blocked.add(id);
-      if (prefs.mode !== 'off')
-        bridge = desktopBridge(
-          (peer) => paired(peer) && (!peer || !blocked.has(peer.deviceId)),
-          async () => {},
+      if (prefs.mode !== 'off') {
+        const fallback: AlertTransport | undefined =
           hosted && relayTarget?.action === 'staging' && prefs.mode === 'relay'
             ? {
                 peers: () => client?.status().peers.filter((p) => !blocked.has(p.deviceId)) ?? [],
@@ -170,16 +183,48 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
                   await client.wake(id, kind, route);
                 }
               }
-            : undefined
+            : undefined;
+        const sender =
+          import.meta.env?.DEV && desktopDev() && (!hosted || fallback)
+            ? await readSecret({ service: 'ai.uuli.remote.dev', account: 'sandbox-push' }).catch(
+                () => null
+              )
+            : undefined;
+        const pushLedger = phoneLedger(() => active() && prefs.mode !== 'off', { devPush: true });
+        const alerts =
+          typeof sender === 'string' && /^[a-f0-9]{64}$/.test(sender)
+            ? devPush(
+                () =>
+                  client?.status().peers.filter((p) => paired(p) && !blocked.has(p.deviceId)) ?? [],
+                async (body, valid) => {
+                  await pushLedger('push', body.byteLength, 'relay', async () => {
+                    if (!valid()) throw Error();
+                    await desktopIO.request('https://uuli-push-dev.uuli.workers.dev/v1/status', {
+                      method: 'POST',
+                      token: sender,
+                      body
+                    });
+                  });
+                },
+                fallback,
+                pushKeychain(profile),
+                monitor?.trace
+              )
+            : fallback;
+        bridge = desktopBridge(
+          (peer) => paired(peer) && (!peer || !blocked.has(peer.deviceId)),
+          async () => {},
+          alerts
         );
+      }
       client = new RemoteClient({
         ...hosts,
         ...identity,
         active,
         kind: 'desktop',
         label: instance,
-        ...(tail
-          ? tail.relayTail(desktopIO, bridge?.action)
+        ...(monitor && bridge
+          ? { io: monitor.io, action: monitor.action }
           : { io: desktopIO, action: bridge?.action }),
         mode: prefs.mode,
         direct: listener?.direct,
@@ -251,6 +296,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       directAvailable: !!running?.direct,
       signedIn: prefs.mode !== 'off' && !!status?.signedIn,
       localDev: phoneSettings === 'phone-link-local',
+      pairingLimit: running?.client.pairingFull ? running.client.pairingLimit : undefined,
       pending: status?.pending,
       peers:
         (status ?? latest)?.peers
@@ -314,6 +360,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       try {
         switch (input.action) {
           case 'offer': {
+            if (client.pairingFull) return { ...(await devices()), qr: undefined };
             if (hosted && !client.status().relayOnline) throw Error();
             const qrcode = await import('qrcode');
             qr = await qrcode.default.toDataURL(client.offer(), {
