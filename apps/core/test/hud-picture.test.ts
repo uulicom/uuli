@@ -13,6 +13,24 @@ test('group words for the privacy gate and reject detached or out-of-bounds word
   assert.throws(() => screenLines(one, 60, 30));
   assert.throws(() => screenLines(header, 30, 30));
 });
+test('privacy masks include every word even when OCR underestimates the line', () => {
+  const header = '4\t1\t1\t1\t1\t0\t12\t12\t32\t10\t-1\t';
+  const one = '5\t1\t1\t1\t1\t1\t4\t5\t16\t15\t96\tExample';
+  const two = '5\t1\t1\t1\t1\t2\t24\t11\t33\t17\t88\tname';
+  const rows = [header, one, two].join('\n');
+  const [line] = screenLines(rows, 64, 32);
+  assert.deepEqual(line, { text: 'Example name', box: { x: 4, y: 5, width: 53, height: 23 } });
+  const image = PNG.sync.read(windowPng(Buffer.alloc(64 * 32 * 4, 255), 64, 32, [], [line.box]));
+  for (const [x, y] of [
+    [4, 5],
+    [56, 27]
+  ])
+    assert.equal(image.data.readUInt32BE((y * 64 + x) * 4), 255);
+  assert.throws(() => screenLines(rows, 56, 32));
+  assert.throws(() => screenLines(rows, 64, 27));
+  assert.throws(() => screenLines(header, 64, 32));
+});
+
 test('opaque privacy masks cover ink and source pixels, with a four pixel margin', () => {
   const pixels = Buffer.alloc(64 * 64 * 4, 255);
   const result = PNG.sync.read(
