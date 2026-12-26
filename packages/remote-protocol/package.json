@@ -12,8 +12,8 @@
     "lint": "prettier --check . --ignore-path ../../.prettierignore"
   },
   "dependencies": {
-    "@noble/ciphers": "2.4.0",
+    "@noble/ciphers": "2.5.0",
     "@noble/curves": "^2.0.1",
-    "@noble/hashes": "2.5.0"
+    "@noble/hashes": "2.5.1"
   }
 }

@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@uuli/contract": "*",
-    "diff": "8.0.3",
+    "diff": "9.0.0",
     "isomorphic-git": "1.45.16",
-    "koffi": "3.5.0"
+    "koffi": "3.5.1"
   }
 }
