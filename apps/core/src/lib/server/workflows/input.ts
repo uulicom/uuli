@@ -1,5 +1,6 @@
 // Project a paused stage onto the same stream as a live worker question. No new
 // queue or saved response token, and restoring the stream never launches work.
+import { setsOf } from '../live/changes.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import { memory, type Db, type Tx } from '@uuli/memory';
@@ -18,6 +19,35 @@ type Paused = Run &
     task: string;
     finished: Date;
   };
+
+// One chat may host several passes. An expired session can no longer
+// accept Apply, so it must not lock the worker out of a fresh retry.
+export function fileInputPending(chat: string | null, task: string, sessionId?: string) {
+  if (!chat) return false;
+  const sets = setsOf(chat).filter(
+    (set) => set.workerTask === task && set.items.some((item) => item.state === 'waiting')
+  );
+  if (!sets.length) return false;
+  return sets.some((set) => !set.sessionId || set.sessionId === sessionId);
+}
+
+async function currentFileInput(chat: string | null, task: string) {
+  if (!chat) return false;
+  const { sessionOf } = await import('../live/session.ts');
+  return fileInputPending(chat, task, sessionOf(chat)?.id);
+}
+
+export async function stageFileInputPending(tx: Tx, run: Run, task?: string) {
+  const { rows } = await tx.query<{ id: string; child_chat_id: string | null }>(
+    `select id,child_chat_id from workflow_tasks where run_id=$1 and stage_id=$2
+     and status in ('waiting_user','interrupted','paused_quota','aligning')
+     and ($3::text is null or id=$3)
+     and stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=$1 and stage_id=$2)`,
+    [run.id, run.stages[run.current_stage_index].id, task ?? null]
+  );
+  for (const row of rows) if (await currentFileInput(row.child_chat_id, row.id)) return true;
+  return false;
+}
 
 async function visible(tx: Tx, run: Run) {
   // Match Team activity. A private parent or sibling hides the entire review.
@@ -69,6 +99,8 @@ async function project(db: Db, id?: string) {
   for (const run of rows) {
     const stage = run.stages[run.current_stage_index];
     if (!stage.workers?.length || !(await visible(db, run))) continue;
+    // Show the actual approval first. Offer a retry only after review.
+    if (await currentFileInput(run.child_chat_id, run.task)) continue;
     const worker = await face(db, run, run.agent_id, 'Worker', run.target);
     const workerName = worker.spec?.model ? prettyModelLabel(worker.spec.model) : worker.name;
     const { question, detail } = guidanceFor(

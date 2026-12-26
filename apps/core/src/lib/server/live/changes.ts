@@ -1,3 +1,4 @@
+import { workers } from '../workflows/active.ts';
 import { matchesCheckoutIdentity } from './checkout-identity.ts';
 // A turn's changes as one change set: in ask mode each change waits, with its new text, until the
 // user presses Apply in Uuli's page with a one-time code no tool answer carries; in a work session
@@ -118,6 +119,8 @@ export interface ChangeSet {
   /** The work session's folder, in a session. */
   folder?: string;
   sessionId?: string;
+  /** Resumes share the task, but another pass in the same chat is independent. */
+  workerTask?: string;
   items: Item[];
   /** The exact proposal at which the provider paused for tests. */
   checkAfterApply?: string;
@@ -220,7 +223,9 @@ export function newSet(
   folder?: string,
   sessionId?: string
 ): ChangeSet {
+  const task = workers.get(chat)?.task.id;
   const set: ChangeSet = {
+    ...(task ? { workerTask: task } : {}),
     id: newId('c'),
     chat,
     message: null,

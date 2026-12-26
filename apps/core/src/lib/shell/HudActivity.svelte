@@ -4,8 +4,8 @@
   import { chats, loadChats, readAgain, workflowReviews } from '#lib/chats/store.svelte.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { archivedFamilies } from '#lib/chats/chat-move.ts';
-  import { HUD_CHANNEL, hudChat, hudWorkflowParents } from '#lib/chats/hud.ts';
-  import { watchRuns, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { HUD_CHANNEL, hudChat, hudWorkflowParents, workerRound } from '#lib/chats/hud.ts';
+  import { watchRuns, runsByParent, runForChat } from '#lib/chats/sidebar-runs.svelte.ts';
   import { pulls, watchPulls } from '#lib/chats/pulls.svelte.ts';
   // Publish on change and when the pill starts after the dashboard.
   const dismissed = new SvelteSet<string>();
@@ -39,7 +39,8 @@
         chats.lines[id],
         chats.active[id],
         pending.has(id) || reviews.has(id),
-        pulls.rows[id]?.state
+        pulls.rows[id]?.state,
+        workerRound(id, runForChat(id))
       );
       if (row && reviews.has(id)) {
         row.reviews++;

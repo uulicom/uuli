@@ -1,3 +1,4 @@
+import type { SidebarRun } from './sidebar-runs.ts';
 import type { Line } from './thread.ts';
 import type { ChatActivity } from './progress.ts';
 import type { WorkSet } from './work.svelte.ts';
@@ -14,6 +15,7 @@ export type HudChat = {
   status: 'running' | 'waiting' | 'blocked' | 'finished';
   reviews: number;
   workflow?: boolean;
+  round?: 'open' | 'closed';
   blocker?: { key: string; title: string; help: string };
   revision?: number;
   work?: ChatActivity['workApproval'];
@@ -62,6 +64,48 @@ function recovery(last: Line | undefined, label: string) {
   };
 }
 
+// A single child can host several attempts. Resolve its own task even when
+// another worker in the same run is still waiting for a decision.
+export function workerRound(
+  id: string,
+  run?: Pick<SidebarRun, 'runstate' | 'stages'>
+): HudChat['round'] {
+  if (!run) return;
+  const tasks = run.stages.flatMap((s) => s.attempts).filter((a) => a.child === id);
+  if (!tasks.length) return;
+  const ended = ['completed', 'failed', 'cancelled'];
+  return ended.includes(run.runstate) || tasks.every((t) => ended.includes(t.status))
+    ? 'closed'
+    : 'open';
+}
+
+// Transcript cards are history. A resume has a fresh incoming brief, and
+// direct messages after the worker finishes have their own review lifecycle.
+export function hudLines(lines: Line[], round: HudChat['round']) {
+  if (!round) return lines;
+  const brief = lines.findLastIndex(
+    (l) => l.trail?.handoff?.direction === 'incoming' || l.trail?.internalPrompt
+  );
+  if (round === 'open') {
+    const task = lines[brief]?.trail?.handoff?.taskId;
+    if (!task) return lines.slice(Math.max(0, brief));
+    // A retry of the same task can still own its checkout and file approvals.
+    const start = lines.findIndex(
+      (l) => l.trail?.handoff?.direction === 'incoming' && l.trail.handoff.taskId === task
+    );
+    if (start < 0 || start === brief) return lines.slice(brief);
+    const files = lines.slice(start, brief).flatMap((l) => l.sets ?? []);
+    return [
+      { ...lines[brief], sets: [...files, ...(lines[brief].sets ?? [])] },
+      ...lines.slice(brief + 1)
+    ];
+  }
+  const followUp = lines.findIndex(
+    (l, i) => i > brief && l.role === 'you' && !l.trail?.internalPrompt
+  );
+  return followUp < 0 ? [] : lines.slice(followUp);
+}
+
 export function hudChat(
   id: string,
   title: string,
@@ -70,8 +114,14 @@ export function hudChat(
   lines: Line[] = [],
   active?: ChatActivity | null,
   permit = false,
-  pull?: import('./pull-status.ts').PullState
+  pull?: import('./pull-status.ts').PullState,
+  round?: HudChat['round']
 ): HudChat | undefined {
+  lines = hudLines(lines, round);
+  if (round === 'closed' && !running && !lines.length) {
+    active = undefined;
+    if (unread && !permit && !pull) return { id, title, status: 'finished', reviews: 0 };
+  }
   const last = lines.at(-1);
   // Reading a failed reply doesn't fix it. A retry or a new last line supersedes it.
   const unresolved = !!(
@@ -120,6 +170,7 @@ export function hudChat(
     status: blocked ? 'blocked' : status,
     ...(blocker && { blocker }),
     reviews,
+    ...(round && { round }),
     revision: active?.fileRevision,
     work: active?.workApproval
   };

@@ -2,7 +2,7 @@
   import { get, send } from '#lib/api.ts';
   import { chats, readAgain } from '#lib/chats/store.svelte.ts';
   import { refresh } from '#lib/chats/thread.ts';
-  import { reviewsIn, type HudChat } from '#lib/chats/hud.ts';
+  import { hudLines, reviewsIn, type HudChat } from '#lib/chats/hud.ts';
   import type { WorkView } from '#lib/chats/work.svelte.ts';
   import ChangeCard from '#lib/chats/ChangeCard.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
@@ -15,7 +15,9 @@
   let { row }: { row: HudChat } = $props();
   const chat = $derived(row.id);
   const path = $derived('/api/chats/' + encodeURIComponent(chat) + '/work');
-  const reviews = $derived(reviewsIn(chats.lines[chat] ?? [], chats.liveSets?.[chat]));
+  const reviews = $derived(
+    reviewsIn(hudLines(chats.lines[chat] ?? [], row.round), chats.liveSets?.[chat])
+  );
   let view = $state<WorkView>();
   let busy = $state(false);
   let error = $state(false);

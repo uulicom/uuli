@@ -29,6 +29,7 @@ const agents = starterAgents(
   ],
   '2026-01-01'
 );
+let onWorker: ((id: string) => Promise<void>) | undefined;
 let cycle: 'warm' | 'switched' | undefined;
 const passes: { chat: string; prompt: string; delta?: string[] }[] = [];
 let queue = Promise.withResolvers<void>();
@@ -201,6 +202,7 @@ mock.module('../src/lib/server/chats.ts', {
             ]
           };
       }
+      await onWorker?.(id);
       await queue.promise;
       return { reply: { text: 'Test result', failed: false } };
     }
@@ -812,6 +814,44 @@ test('ad hoc read-only workers share both limits, keep parent boundaries and rec
   assert.equal((await state(loose.runId)).status, 'completed');
   assert.equal(calls.at(-1)?.run, loose.runId);
   assert.equal(openings.length, trees);
+
+  // A provider-only worker can close its permission channel before say()
+  // settles. Never translate a lost request into a completed receipt.
+  const direct = await add(null);
+  const permits = await import('../src/lib/server/ai/permits.ts');
+  const { terminalReport } = await import('../src/lib/server/workflows/active.ts');
+  let pending = false;
+  let cancelled = false;
+  onWorker = async (id) => {
+    const worker = workers.get(id)!;
+    worker.report = { outcome: 'completed', summary: 'Premature completion' };
+    const call = permits.openPermitCall(
+      { chat: id, scope: 'chat:' + id, where: 'A chat' },
+      [],
+      true
+    );
+    const review = permits.askLocal(
+      call,
+      { pages: true, title: 'Read this page?', detail: '' },
+      {},
+      new AbortController().signal
+    );
+    pending = !!worker.pendingInput?.() && !terminalReport(worker);
+    permits.closePermitCall(call);
+    cancelled = !(await review) && !terminalReport(worker);
+  };
+  try {
+    await drain();
+    await until(async () => queueIdle());
+  } finally {
+    onWorker = undefined;
+  }
+  assert.ok(pending && cancelled);
+  assert.equal((await state(direct.runId)).status, 'needs_user');
+  assert.ok(await resume(direct.runId, (await state(direct.runId)).version, 'Try again'));
+  await drain();
+  await until(async () => queueIdle());
+  assert.equal((await state(direct.runId)).status, 'completed');
 });
 
 test('a reviewed wave plan waits for sign-off, resolves fresh bases, and isolates elected providers', async () => {
@@ -932,4 +972,64 @@ test('a reviewed wave plan waits for sign-off, resolves fresh bases, and isolate
   } finally {
     preferred = () => 'local';
   }
+});
+
+test('a reported build with a pending file cannot release the checkout or reach review', async () => {
+  const { newSet, wait, discardSet, codeFor } = await import('../src/lib/server/live/changes.ts');
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  let chat = '';
+  let proposal: ReturnType<typeof newSet> | undefined;
+  onWorker = async (id) => {
+    const worker = workers.get(id)!;
+    if (worker.task.stage_id !== 'build') return;
+    chat = id;
+    idleBuilder = id;
+    const s = paths.get(id)!;
+    await mem.setSetting(defaults.treeKey(id), s.worktree);
+    proposal = newSet(id, 'session', s.folder, s.id);
+    wait(proposal, {
+      kind: 'create',
+      path: s.folder + '/draft.ts',
+      shown: 'draft.ts',
+      root: s.folder,
+      base: null,
+      baseText: null,
+      text: 'example'
+    });
+    worker.report = { outcome: 'completed', summary: 'Done' };
+  };
+  const start = calls.length;
+  try {
+    await launchBatch(
+      {
+        folder: 'orchard',
+        project: '~/Orchard',
+        workflowId: 'builtin-ship',
+        agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+        items: [{ title: 'Unanswered file', start: 1 }]
+      },
+      agents
+    );
+    await drain();
+    await until(async () => queueIdle());
+  } finally {
+    onWorker = undefined;
+  }
+  assert.ok(proposal);
+  assert.ok(paths.has(chat));
+  assert.ok(!calls.slice(start).some((c) => c.stage === 'review'));
+  const task = (
+    await mem.db.query<{ id: string; version: number; status: string; reason: string }>(
+      "select t.run_id id,r.version,t.status,t.receipt->>'summary' reason from workflow_tasks t join workflow_runs r on r.id=t.run_id where child_chat_id=$1",
+      [chat]
+    )
+  ).rows[0];
+  assert.equal(task.status, 'waiting_user');
+  assert.match(task.reason, /pending file changes/);
+  assert.equal(await resume(task.id, task.version, 'Retry'), false);
+  assert.ok(discardSet(proposal, codeFor(proposal)).ok);
+  assert.ok(await resume(task.id, task.version, 'Continue without the draft'));
+  await drain();
+  await until(async () => queueIdle());
+  assert.equal(calls.slice(start).filter((c) => c.stage === 'review').length, 1);
 });

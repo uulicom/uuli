@@ -79,6 +79,12 @@ export async function GET({ params, url }) {
 export async function POST({ params, request }) {
   const set = getSet(params.id);
   if (!set) error(404);
+  async function refreshWorker() {
+    if (!set?.workerTask || !set.message || set.items.some((item) => item.state === 'waiting'))
+      return;
+    const { restoreWorkflowInputs } = await import('#lib/server/workflows/input.ts');
+    await restoreWorkflowInputs((await memory()).db);
+  }
   const body = (await request.json()) as {
     apply?: unknown;
     continue?: unknown;
@@ -133,6 +139,7 @@ export async function POST({ params, request }) {
           ? 'You let Uuli save files in ' + display + '.'
           : 'You declined file access to ' + display + '.'
       );
+    if (changes) await refreshWorker();
     return json({ ok: true, changes });
   }
   if (typeof body.browser === 'string') {
@@ -192,7 +199,8 @@ export async function POST({ params, request }) {
       return json({ ok: false, message: '"Let Uuli change files when you ask" is off.' });
     // Only the server can identify a paused check. A client cannot supply a
     // chat, an answer, a command or a continuation prompt.
-    const count = body.continue === true && !body.autoSave ? checksWaiting(set) : 0;
+    const count =
+      !set.workerTask && body.continue === true && !body.autoSave ? checksWaiting(set) : 0;
     const fullBatch =
       !only ||
       (only.length === count &&
@@ -203,6 +211,7 @@ export async function POST({ params, request }) {
       await logApproval(set.chat, 'file-change', 'allowed');
       if (body.autoSave === true) await logApproval(set.chat, 'file-saving', 'allowed', 'session');
     }
+    await refreshWorker();
     if (body.continue === true) {
       let continued = false;
       if (
@@ -228,6 +237,7 @@ export async function POST({ params, request }) {
   if (body.discard !== undefined) {
     const result = discardSet(set, body.discard, only);
     if (result.ok) await logApproval(set.chat, 'file-change', 'declined');
+    await refreshWorker();
     return json(result);
   }
   if (body.undo === true) return json({ ok: true, ...(await undoSet(set)) });

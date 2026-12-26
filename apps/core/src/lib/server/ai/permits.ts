@@ -1,3 +1,4 @@
+import { workers } from '../workflows/active.ts';
 import { pauseForDecision } from '../decision-time.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
 import { QUESTION_WITHDRAWN, validReplies } from './questions.ts';
@@ -623,6 +624,7 @@ function waitForAnswer(
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {
       const resumeBudget = pauseForDecision(call.chat ?? call.scope);
+      const worker = call.chat ? workers.get(call.chat) : undefined;
       const audit = view.questions ? null : permitAudit(view);
       let done = false;
       const settle = (
@@ -633,6 +635,10 @@ function waitForAnswer(
       ) => {
         if (done) return;
         done = true;
+        // A provider can close while its tool is still asking. The live card
+        // expires, but the workflow must not interpret that as permission.
+        if (worker && why === NO_ANSWER && signal?.reason !== QUESTION_WITHDRAWN)
+          worker.unanswered = true;
         resumeBudget();
         signal?.removeEventListener('abort', gone);
         state.pending.delete(id);

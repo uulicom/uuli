@@ -9,6 +9,9 @@ export interface Worker {
   restartSession?: string;
   modeChange?: 'pause' | 'restart';
   blocked?: string;
+  // These only belong to this attempt, even when a later pass reuses its chat.
+  unanswered?: boolean;
+  pendingInput?: () => boolean;
   checks?: HandoffReceipt['checks'];
   controller?: AbortController;
   answerQuestion?: (quote: string) => boolean;
@@ -26,7 +29,8 @@ export interface Worker {
 // A worker can deliver the result before its provider sends the final chat message.
 export function terminalReport(worker: Worker) {
   const report = worker.report;
-  if (worker.blocked || !report?.summary?.trim()) return;
+  if (worker.blocked || worker.unanswered || worker.pendingInput?.() || !report?.summary?.trim())
+    return;
   if (report.outcome === 'completed' || (report.outcome === 'findings' && report.findings?.length))
     return report.summary;
 }
