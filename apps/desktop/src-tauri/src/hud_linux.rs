@@ -4,7 +4,8 @@ use gio::{
     glib::{self, variant::ObjectPath, ToVariant, Variant},
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
-use gtk::prelude::{Cast, GtkWindowExt, ObjectExt, WidgetExt};
+use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+use gtk::{cairo, gdk};
 use std::{cell::Cell, collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -52,19 +53,12 @@ pub fn interactive(window: &WebviewWindow, active: bool) -> tauri::Result<()> {
 
 fn watch_webview(view: &webkit2gtk::WebView) {
     INPUT.set(input::Panel::default());
-    // Fedora WebKitGTK clears the transparent panel on every caret blink.
-    // Override GTK only in this process while the HUD owns keyboard focus.
-    // Reset on blur so other Uuli windows inherit the desktop preference.
-    view.connect_has_focus_notify(|view| {
-        use gtk::prelude::GtkSettingsExt;
-        if let Some(settings) = gtk::Settings::default() {
-            if view.has_focus() {
-                settings.set_gtk_cursor_blink(false);
-            } else {
-                settings.reset_property("gtk-cursor-blink");
-            }
-        }
-    });
+    // Only the small, transparent HUD needs software compositing. Keep the
+    // main app and its media views on their usual acceleration policy.
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+    if let Some(settings) = WebViewExt::settings(view) {
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+    }
     view.connect_button_press_event(|view, event| {
         if event.button() == 1 {
             let mut panel = INPUT.get();
@@ -76,30 +70,47 @@ fn watch_webview(view: &webkit2gtk::WebView) {
         }
         glib::Propagation::Proceed
     });
+}
 
-    // A transparent WebKitGTK view on Fedora can lose everything outside the
-    // caret or canvas damage rectangle. Request one full paint after a partial
-    // paint, even when GTK clips that second frame too.
-    let recovery = Cell::new(false);
-    view.connect_draw(move |view, cr| {
-        let clipped = cr.clip_extents().is_ok_and(|(x, y, right, bottom)| {
-            x > 0.
-                || y > 0.
-                || right < f64::from(view.allocated_width())
-                || bottom < f64::from(view.allocated_height())
-        });
-        let redraw = INPUT.get().repaint(clipped, recovery.get());
-        recovery.set(redraw);
-        if redraw {
-            let weak = view.downgrade();
-            glib::idle_add_local_once(move || {
-                if let Some(view) = weak.upgrade() {
-                    view.queue_draw();
-                }
-            });
+// A transparent surface can lose everything outside WebKit's damage region.
+// Expand damage before GTK clears the frame. Scheduling another draw after
+// the partial paint leaves a blank panel on screen between those frames.
+fn full_frame(region: &cairo::Region, width: i32, height: i32) {
+    if width > 0 && height > 0 {
+        let _ = region.union_rectangle(&cairo::RectangleInt::new(0, 0, width, height));
+    }
+}
+
+unsafe extern "C" fn invalidate_hud(
+    window: *mut gdk::ffi::GdkWindow,
+    damage: *mut cairo::ffi::cairo_region_t,
+) {
+    if window.is_null() || damage.is_null() {
+        return;
+    }
+    // SAFETY: GDK supplies the live window and mutable region for this callback.
+    // Neither reference escapes, and we never invalidate recursively.
+    unsafe {
+        full_frame(
+            &cairo::Region::from_raw_borrow(damage),
+            gdk::ffi::gdk_window_get_width(window),
+            gdk::ffi::gdk_window_get_height(window),
+        );
+    }
+}
+
+fn install_damage_handler(native: &gtk::ApplicationWindow) {
+    use glib::translate::ToGlibPtr;
+    if let Some(window) = native.window() {
+        // SAFETY: only the HUD's GDK window and its children. The callback
+        // has no captured state and the handler dies with the window.
+        unsafe {
+            gdk::ffi::gdk_window_set_invalidate_handler(
+                window.to_glib_none().0,
+                Some(invalidate_hud),
+            );
         }
-        glib::Propagation::Proceed
-    });
+    }
 }
 
 pub fn configure(window: &WebviewWindow) {
@@ -125,6 +136,8 @@ thread_local! {
 
 fn watch(native: &gtk::ApplicationWindow) {
     PENDING.set(None);
+    native.connect_realize(install_damage_handler);
+    install_damage_handler(native);
     native.connect_size_allocate(|window, allocation| {
         if let Some(frame) = PENDING.get() {
             if (allocation.width(), allocation.height()) == (frame.width, frame.height) {
@@ -481,6 +494,16 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caret_and_hover_damage_include_the_rest_of_the_hud_in_the_same_paint() {
+        for (w, h) in [(40, 40), (320, 48), (420, 460), (1200, 880)] {
+            let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(5, 5, 1, 16));
+            full_frame(&region, w, h);
+            assert_eq!(region.num_rectangles(), 1);
+            assert_eq!(region.rectangle(0), cairo::RectangleInt::new(0, 0, w, h));
+        }
+    }
 
     #[test]
     fn gtk_uses_logical_positions_and_sizes_on_scaled_displays() {

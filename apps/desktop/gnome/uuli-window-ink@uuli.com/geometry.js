@@ -61,3 +61,25 @@ export function unchangedFront(original, windows, focus, pid) {
     throw Error('Focus changed');
   return target;
 }
+
+// Capture checks the entire stack to resolve strokes. By replay time a
+// tooltip, background window or HUD can change without moving any target.
+// Keep only exact, eligible target matches. Clip against today's stack.
+export function replayStack(selected, windows) {
+  const targets = new Map();
+  for (const { target } of selected.values()) {
+    const match = foreground(windows, target.actor);
+    if (match.identity !== target.identity) throw Error('Drawing target changed');
+    targets.set(target.actor, target);
+  }
+  return windows.map((w) => targets.get(w.actor) ?? w);
+}
+
+// Repaint when something covers or uncovers a mark, even after the reply.
+export function stackChanged(before, after) {
+  return (
+    !before ||
+    before.length !== after.length ||
+    after.some((w, i) => w.actor !== before[i].actor || w.identity !== before[i].identity)
+  );
+}

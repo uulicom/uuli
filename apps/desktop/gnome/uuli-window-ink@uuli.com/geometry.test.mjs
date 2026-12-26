@@ -68,7 +68,7 @@ test('reject the entire group on protected windows or more than six windows', ()
   assert.throws(() => splitInk(windows, [[[0, 500]]]));
 });
 
-import { foreground, unchangedFront } from './geometry.js';
+import { foreground, unchangedFront, replayStack, stackChanged } from './geometry.js';
 
 test('only actual foreground can be reserved, and only it or the calling HUD can be focused at submit', () => {
   const original = { actor: 1, identity: 'editor', owner: 100 };
@@ -86,4 +86,36 @@ test('only actual foreground can be reserved, and only it or the calling HUD can
   assert.throws(() => unchangedFront(original, [{ ...original, identity: 'moved' }, hud], 2, 200));
   assert.throws(() => unchangedFront(original, [{ ...original, actor: 4 }, hud], 2, 200));
   assert.throws(() => unchangedFront(original, [{ ...original, blocked: true }, hud], 2, 200));
+});
+
+test('a Firefox answer survives unrelated window changes while clipping against the current stack', () => {
+  const firefox = { actor: 1, identity: 'Firefox gallery' };
+  const tooltip = { actor: 2, identity: 'tooltip', blocked: true };
+  const hud = { actor: 3, identity: 'HUD', blocked: true };
+  const selected = new Map([['picture', { target: firefox }]]);
+  const capture = [hud, tooltip, firefox];
+  const popover = { actor: 4, identity: 'notification', blocked: true };
+  const current = [popover, hud, { ...firefox }];
+  assert.ok(stackChanged(capture, current));
+  const replay = replayStack(selected, current);
+  assert.equal(replay[0], popover);
+  assert.equal(replay[1], hud);
+  // paintAnswer stops clipping on exact reference equality.
+  assert.equal(replay[2], firefox);
+  assert.equal(stackChanged(replay, current), false);
+  assert.ok(stackChanged(replay, [hud, firefox]));
+  assert.ok(stackChanged(replay, [popover, { ...hud, identity: 'resized' }, firefox]));
+});
+
+test('one missing, moved, replaced or protected target invalidates a multi-window replay', () => {
+  const browser = { actor: 1, identity: 'Firefox gallery' };
+  const editor = { actor: 2, identity: 'Editor' };
+  const targets = new Map([
+    ['a', { target: browser }],
+    ['b', { target: editor }]
+  ]);
+  assert.equal(replayStack(targets, [{ ...editor }, { ...browser }])[0], editor);
+  assert.throws(() => replayStack(targets, [editor]));
+  for (const change of [{ identity: 'different tab' }, { actor: 3 }, { blocked: true }])
+    assert.throws(() => replayStack(targets, [editor, { ...browser, ...change }]));
 });

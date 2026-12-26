@@ -3,5 +3,5 @@
   "name": "Uuli Window Ink (Dev)",
   "description": "Draw across windows and show answers in place. With window sharing on, asking in Uuli includes your foreground window. Press Enter to include each marked window in full, or Escape to cancel.",
   "shell-version": ["46", "51"],
-  "version": 2
+  "version": 3
 }
