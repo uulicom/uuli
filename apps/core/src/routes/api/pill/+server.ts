@@ -1,3 +1,4 @@
+import { askSettings, saveAskSettings } from '#lib/server/ask-provider.ts';
 import { modelStore } from '#lib/server/model-packs.ts';
 import { voiceControl } from '#lib/server/homes.ts';
 import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
@@ -97,6 +98,8 @@ export async function POST({ request }) {
     enabled?: unknown;
     on?: unknown;
     action?: unknown;
+    profile?: unknown;
+    effort?: unknown;
     pressure?: unknown;
     context?: PillContext;
     instruction?: unknown;
@@ -115,6 +118,9 @@ export async function POST({ request }) {
     editor?: unknown;
     values?: unknown;
   };
+  if (body.action === 'providers') return json(await askSettings());
+  if (body.action === 'set-provider')
+    return json({ ok: await saveAskSettings(body.profile, body.effort) });
   function warmVision() {
     void prepareVision().then((reason) => {
       if (reason)

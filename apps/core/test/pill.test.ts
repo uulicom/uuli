@@ -955,6 +955,7 @@ test('screen answers stay out of Chats until a click, with fenced follow-ups and
   const [id, retry] = await Promise.all([continueScreen(second), continueScreen(second)]);
   assert.ok(id);
   assert.equal(retry, id);
+  assert.ok((await (await memory()).getSetting<{ profile: string }>('chat-model:' + id))?.profile);
   assert.equal((await listChats()).length, before + 1);
   const chat = await getChat(id);
   assert.deepEqual(
@@ -988,6 +989,11 @@ test('a general agent request without a window starts a chat directly', async ()
   const chat = await createChat({});
   const answer = await pillAsk('agent', NOTES, 'Plan my afternoon.', [], chat.id);
   assert.deepEqual(answer, { text: 'Here is the plan.' });
+  const { bindAskChat } = await import('../src/lib/server/ask-provider.ts');
+  const saved = await (await memory()).getSetting<{ profile: string }>('chat-model:' + chat.id);
+  assert.ok(saved?.profile);
+  assert.equal(await bindAskChat(chat.id, 'unrelated-login'), false);
+  assert.equal(await bindAskChat(chat.id, saved.profile), true);
   assert.equal((await getChat(chat.id))?.messages[0].text, 'Plan my afternoon.');
   assert.equal(fake.runs.length, 1);
   assert.ok(!fake.runs[0].args.includes('--input-format'));

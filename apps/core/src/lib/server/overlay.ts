@@ -1,3 +1,4 @@
+import { chatAccess, currentTarget } from './chat-context.ts';
 import { providerMessage } from './ai/health.ts';
 import {
   ANNOTATION_RULE,
@@ -346,8 +347,8 @@ export async function panelPrompt(
                 'This continues an open screen explanation. The fresh picture excludes your drawings. Existing marks are listed by id in picture coordinates. They stay by default. Refer to them without drawing them again. Put only new marks in steps. Return remove as [] unless retiring stale or unwanted marks. To change a mark, remove its id and draw the replacement. Keep at most 64 marks in all. Continue the explanation without repeating earlier steps.'
               ]
             : []),
-          'Answer as a colleague beside them. Lead with the answer in one or two short sentences. Name a concrete visible detail and what it means or what to try next. Put that context in text so the answer makes sense later without this image. Give more detail only if asked. Draw only when helpful. Never suggest moving to chat. Use earlier turns only to understand a follow-up. Trust the current picture over earlier observations.',
-          'Use steps to walk them through the screen in order, one idea at a time. Each step draws its marks as its speech plays. Earlier marks remain. Use [] for speech alone or empty speech for drawing alone. Honour requests for silence. Use one step for a simple answer, up to 12 steps and 64 marks total. Tie each spoken sentence to what appears in that step using landmarks instead of a color key. Speak naturally in their language, usually 15 to 35 words total. No Markdown, preambles, links, private identifiers or verbatim screen text in speech.',
+          'Lead with a short answer grounded in the current picture. Use earlier turns only for context. Match the detail to the task. A simple request usually needs one step. For complex requests, build a visual explanation in up to 12 steps and 64 marks total. Earlier marks remain.',
+          'Each step draws while its speech plays. Use empty speech for silent drawing or empty marks for speech alone. Respect requests for silence. Speak naturally in the user’s language using visible landmarks. No Markdown, links, private identifiers or verbatim screen text in speech.',
           PICTURE_RULE,
           ...(looks.some((l) => l.strokes?.length)
             ? ['Pink strokes with a white border are the user’s pointers.']
@@ -505,7 +506,7 @@ export async function overlayAsk(
 > {
   const draft = mode === 'draft' ? ctx.field : undefined;
   g.uuliPanelApp = ctx.bundle ?? null;
-  const choice = await (await memory()).getSetting<AccessChoice>('access');
+  const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (!choice?.agent) return { error: NO_AI };
   if ((mode === 'draft' || mode === 'explain') && !ctx.selection && !looks.length)
     return { error: SELECT_FIRST };
@@ -562,6 +563,8 @@ export async function overlayAsk(
         : undefined,
     ...(pictures.length ? { pictures } : {}),
     agent: choice.agent,
+    model: currentTarget()?.model,
+    effort: currentTarget()?.effort,
     schema:
       mode === 'compose' && pictures.length
         ? {

@@ -109,6 +109,51 @@ after(() => {
   useEmbedder(null);
   useReactor(null);
 });
+test('Ask Uuli chooses the lowest supported effort independently and respects a pinned login', async () => {
+  const { askSettings, saveAskSettings, askTarget, askLevels } =
+    await import('../src/lib/server/ask-provider.ts');
+  const { pillAsk } = await import('../src/lib/server/pill.ts');
+  const available = await askSettings();
+  const selected = available.profiles.find((p) => p.cli === 'codex')!;
+  assert.equal((await askTarget())?.effort, 'low');
+  assert.deepEqual(
+    askLevels({
+      cli: 'codex',
+      inherited: { model: 'a', effort: 'high' },
+      models: [
+        {
+          id: 'a',
+          defaultEffort: 'high',
+          efforts: ['high', 'persistent', 'low', 'minimal', 'none']
+        }
+      ]
+    }),
+    ['none', 'minimal', 'low', 'high']
+  );
+  assert.equal(await saveAskSettings(selected.id, 'persistent'), false);
+  assert.equal(await saveAskSettings('unknown', ''), false);
+  assert.equal(await saveAskSettings(selected.id, ''), true);
+  assert.equal((await askTarget())?.effort, 'medium');
+  assert.equal(await saveAskSettings(selected.id, 'xhigh'), true);
+  const answer = fakeCli(() => ({ value: { text: 'Mango' } }));
+  useCliRunner(answer.runner);
+  try {
+    await pillAsk('ask', { app: 'Notes', bundle: 'example.notes' }, 'Name a yellow fruit', []);
+    assert.equal(answer.runs[0]?.cli, 'codex');
+    assert.ok(answer.runs[0].args.includes('model_reasoning_effort="xhigh"'));
+    assert.equal((await chatTarget('independent'))?.agent.cli, 'claude');
+    assert.equal((await chatTarget('independent'))?.effort, 'high');
+    await mem.setSetting('dev-ai:codex:' + codex, false);
+    const missing = await pillAsk('ask', { app: 'Notes', bundle: 'example.notes' }, 'Another?', []);
+    assert.ok('error' in missing);
+    assert.equal(answer.runs.length, 1);
+  } finally {
+    await mem.setSetting('dev-ai:codex:' + codex, true);
+    await saveAskSettings('', '');
+    useCliRunner(fake.runner);
+  }
+});
+
 test('worktree settings are independent of the folder path, copied on creation and optional on moves', async () => {
   const { createFolder, moveChats, deleteFolder } =
     await import('../src/lib/server/chat-folders.ts');

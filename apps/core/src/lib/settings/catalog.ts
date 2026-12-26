@@ -87,7 +87,7 @@ export const settings = [
     'floating-hud',
     'Floating HUD',
     'Ask Uuli, dictate and see chat activity over other windows.',
-    'floating pill shortcut'
+    'floating pill shortcut provider reasoning'
   ),
   entry(
     'overview',
@@ -673,7 +673,7 @@ export const settings = [
     'see-window',
     'Let Uuli see the window when you ask',
     'Share a window with Uuli for a question.',
-    'screenshot screen capture mask hide sensitive text privacy OCR warm up recognition',
+    'ask uuli provider reasoning screenshot screen capture mask hide sensitive text privacy OCR warm up recognition',
     'pill'
   ),
   entry(
