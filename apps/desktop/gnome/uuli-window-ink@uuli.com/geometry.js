@@ -44,3 +44,20 @@ export function splitInk(windows, strokes) {
   if (!hits.size) throw Error('Mark a window');
   return hits;
 }
+
+// Only compositor-confirmed focus can nominate the target. An obscured app
+// behind an ineligible focused window is never an acceptable substitute.
+export function foreground(windows, focus) {
+  const original = windows.find((w) => w.actor === focus);
+  if (!original || original.blocked) throw Error('No eligible foreground');
+  return original;
+}
+
+export function unchangedFront(original, windows, focus, pid) {
+  const target = foreground(windows, original.actor);
+  if (target.identity !== original.identity) throw Error('Foreground changed');
+  const active = windows.find((w) => w.actor === focus);
+  if (!active || (active !== target && !(active.owner === pid && active.hud)))
+    throw Error('Focus changed');
+  return target;
+}

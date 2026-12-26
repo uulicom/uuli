@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { forWindow, raster } from './ink.ts';
+  import { pinFront, includeFront, type Front } from './front.ts';
   import WindowPicture from './WindowPicture.svelte';
   import type { Annotation } from '#lib/screen/annotations.ts';
   import type { Strokes } from '#lib/screen/geometry.ts';
@@ -86,6 +87,16 @@
     app: string;
     marks: Strokes;
   };
+  let front = $state<Front>('omit');
+  async function prepareFront(id: number) {
+    if (!bridge) return;
+    loading = true;
+    const target = await pinFront(bridge.invoke.bind(bridge), () => id === serial);
+    if (id === serial) {
+      front = target;
+      loading = false;
+    }
+  }
   let frames = $state.raw<Frame[]>([]);
   let drawing = $state(false);
   let supportsInk = $state(false);
@@ -98,6 +109,7 @@
   function clearPicture() {
     clearTimeout(expiry);
     if (frames.length) void call('clear-ink');
+    front = 'omit';
     frames = [];
     drawing = false;
     picture = undefined;
@@ -232,8 +244,11 @@
     mode = null;
   }
   async function open(next: Mode) {
-    if (phase !== 'idle') return;
+    if (phase !== 'idle' || loading) return;
     reset();
+    const id = serial;
+    if (next === 'ask') await prepareFront(id);
+    if (id !== serial) return;
     mode = next;
     await call('expand');
     await tick();
@@ -242,11 +257,35 @@
   async function ask() {
     if (!text.trim() || loading || phase !== 'idle') return;
     const id = serial;
+    if (mode === 'ask' && !picture && !frames.length && front === 'unavailable') {
+      note = 'Choose a window or ask without one.';
+      return;
+    }
     request = new AbortController();
     phase = 'asking';
     note = '';
     answer = '';
+    const automatic = mode === 'ask' && !picture && !frames.length && typeof front === 'object';
     try {
+      if (automatic && typeof front === 'object') {
+        try {
+          if (!bridge) throw Error();
+          const captured = await includeFront(
+            bridge.invoke.bind(bridge),
+            front.key,
+            () => id === serial
+          );
+          if (id !== serial) return;
+          frames = captured;
+          front = 'omit';
+        } catch {
+          if (id === serial) {
+            front = 'unavailable';
+            note = 'The window changed or couldn’t be captured. Nothing was sent.';
+          }
+          return;
+        }
+      }
       const group = frames;
       const r = await fetch(picture || group.length ? '/api/pill' : '/api/overlay', {
         method: 'POST',
@@ -302,6 +341,15 @@
       if (id === serial) note = 'Uuli couldn’t answer. Try again.';
     } finally {
       if (id === serial) {
+        // Automatic snapshots are for one send only. Don't retry stale pixels.
+        if (automatic && frames.length) {
+          if (!answer) {
+            clearPicture();
+            front = 'unavailable';
+          } else {
+            for (const frame of frames) frame.picture.rgba = '';
+          }
+        }
         phase = 'idle';
       }
     }
@@ -318,6 +366,8 @@
     }
     const id = ++serial;
     const auto = platform.os === 'win32' && key && kind === 'dictate' && mode === null;
+    if (kind === 'ask' && mode === null) await prepareFront(id);
+    if (id !== serial) return;
     mode = kind;
     phase = 'opening';
     note = '';
@@ -550,6 +600,28 @@
         {/each}
       </div>
     {:else}
+      {#if mode === 'ask' && phase === 'idle' && !picture && !frames.length && !answer && !choices && !consent && !loading}
+        <div class="flex items-center gap-2 text-small text-content-secondary">
+          {#if typeof front === 'object'}
+            <span class="flex-1">Ask sends the full front window to your AI.</span>
+            <button onclick={() => (front = 'omit')}>Remove</button>
+          {:else if front === 'unavailable'}
+            <span class="flex-1">Front window unavailable. Choose Window below.</span>
+            <button
+              onclick={() => {
+                front = 'omit';
+                note = '';
+              }}
+            >
+              Text only
+            </button>
+          {:else if front === 'off'}
+            <span>Window sharing is off. Choose Window to turn it on.</span>
+          {:else}
+            <span>Text only</span>
+          {/if}
+        </div>
+      {/if}
       {#if frames.length && phase === 'idle'}
         <div class="flex items-center gap-2 text-small">
           <span class="min-w-0 flex-1 truncate">
@@ -559,7 +631,7 @@
           <button onclick={removePicture}>{answer ? 'Clear marks' : 'Remove'}</button>
         </div>
         {#if !answer}<p class="text-small text-content-secondary">
-            Ask sends each full marked window, including covered areas.
+            Ask sends each full window, including covered areas.
           </p>{/if}
       {/if}
       {#if picture && phase === 'idle'}
@@ -669,7 +741,7 @@
             </button>{/if}
           {#if mode === 'ask' && phase === 'idle'}<button
               class="ms-auto bg-accent-surface px-4 text-accent-label"
-              disabled={!text.trim()}
+              disabled={!text.trim() || (!picture && !frames.length && front === 'unavailable')}
               onclick={() => {
                 if (answer) {
                   removePicture();
@@ -679,7 +751,11 @@
                 } else void ask();
               }}
             >
-              {answer ? 'New question' : 'Ask'}
+              {answer
+                ? 'New question'
+                : !picture && !frames.length && front === 'off'
+                  ? 'Ask text only'
+                  : 'Ask'}
             </button>{/if}
         </footer>
       {/if}
