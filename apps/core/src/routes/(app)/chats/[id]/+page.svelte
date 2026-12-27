@@ -1927,6 +1927,7 @@
         <DiffWorkbench
           chat={id}
           request={review.request}
+          completed={thinking ? null : (lastLine?.id ?? '')}
           active={previews.reviewing}
           oninsert={insertExcerpt}
           onchange={() => void work.load(id)}
