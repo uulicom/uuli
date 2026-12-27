@@ -79,6 +79,9 @@
   }
 
   const job = $derived(pulls.rows[chat]);
+  const canFix = $derived(
+    job && ['created', 'waiting', 'green', 'review', 'failed'].includes(job.state)
+  );
 </script>
 
 {#if job}
@@ -137,7 +140,7 @@
         Releases
       </a>
     {/if}
-    {#if job.state === 'failed' || job.failedCount}
+    {#if canFix && (job.state === 'failed' || job.failedCount)}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}
@@ -146,7 +149,8 @@
         Fix failing checks{job.failedCount ? ' (' + job.failedCount + ')' : ''}
       </button>
     {/if}
-    {#if ['created', 'waiting', 'green', 'review', 'failed'].includes(job.state) && job.threadCount !== 0}
+    <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
+    {#if canFix}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}

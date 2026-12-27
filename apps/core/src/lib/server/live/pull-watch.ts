@@ -10,7 +10,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
 import { macCommandsAvailable } from './mac-command.ts';
-import { nextState, installer, pushResult } from './pull-policy.ts';
+import { failedChecks, matchesReview, nextState, installer, pushResult } from './pull-policy.ts';
 import * as github from './github.ts';
 import { watching, type PullStatus } from '../../chats/pull-status.ts';
 import type { ChatChoice } from '../../chats/models.ts';
@@ -235,14 +235,9 @@ async function poll(chat: string, job: Job) {
         async () => {
           if ((await adapter.authStatus()) !== job.account) return 'paused' as const;
           const view = await adapter.getChecks(job);
-          const failed = view.statusCheckRollup?.filter((c) =>
-            ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE'].includes(
-              c.conclusion || c.state || ''
-            )
-          ).length;
-          if (view.state === 'OPEN' && view.headRefOid === job.sha && !view.isCrossRepository) {
+          if (view.state === 'OPEN' && matchesReview(job, view)) {
             const threads = await adapter.listReviewThreads(job).catch(() => undefined);
-            details = { failedCount: failed, threadCount: threads?.length };
+            details = { failedCount: failedChecks(view), threadCount: threads?.length };
           }
           mergedSha = view.mergeCommit?.oid;
           return nextState(job, view);

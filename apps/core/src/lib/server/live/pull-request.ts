@@ -20,7 +20,7 @@ import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
 import { githubCall, load, save } from './pull-watch.ts';
-import { directRequest } from './pull-policy.ts';
+import { directRequest, matchesReview } from './pull-policy.ts';
 import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
 import type { LinkedPull } from '../../chats/resources.ts';
 
@@ -111,6 +111,16 @@ export async function publish(
     )
       return said(stopped);
 
+    const previous = await load(chat);
+    if (previous?.state === 'uncertain')
+      return said('Verify the previous merge on the code host before dismissing it in chat.');
+    if (previous && watching(previous.state))
+      return said(
+        'Already watching ' +
+          reviewNumber(previous.repo, previous.number) +
+          '. Stop that watch in chat before changing its scope.'
+      );
+    const prior = previous?.branch === branch ? previous : undefined;
     const history = steps().filter(
       (s) =>
         s.chat === chat && s.ok && !s.undone && s.path === folder && s.commit?.branch === branch
@@ -119,24 +129,19 @@ export async function publish(
     let parent = sha;
     for (const item of history.reverse())
       if (item.commit?.sha === parent) {
+        // A follow-up must start at the revision the user already published.
+        if (item.published || parent === prior?.sha) break;
         publishing.push(item.id);
         parent = item.commit.parent;
       }
     if (
       !native &&
-      (!/^[a-f0-9]{40}$/.test(sha) || parent === sha || !/^[a-f0-9]{40}$/.test(parent))
+      (!/^[a-f0-9]{40}$/.test(sha) ||
+        (parent === sha && sha !== prior?.sha) ||
+        !/^[a-f0-9]{40}$/.test(parent))
     )
       return said(
         'First commit the requested files using the commit tool. Only commits made by this chat can be published.'
-      );
-    const previous = await load(chat);
-    if (previous?.state === 'uncertain')
-      return said('Verify the previous merge on GitHub before dismissing it in chat.');
-    if (previous && watching(previous.state))
-      return said(
-        'Already watching PR #' +
-          previous.number +
-          '. Stop that watch in chat before changing its scope.'
       );
     const repo = await github.origin(folder, true);
     const adapter = forge(repo);
@@ -180,12 +185,17 @@ export async function publish(
         signal
       });
     }
-    const range = native ? await nativeRange(folder, sha, tree?.initial) : undefined;
-    if (native && !range)
+    if (prior && (prior.repo !== repo || prior.profile !== profile)) return said(stopped);
+    const range =
+      native && sha !== prior?.sha
+        ? await nativeRange(folder, sha, prior?.sha ?? tree?.initial)
+        : undefined;
+    if (native && sha !== prior?.sha && !range)
       return said(
         'No new commits verified on the checkout base. Check the branch and local history.'
       );
     if (range) parent = range.base;
+    if (prior && prior.sha !== parent) return said(stopped);
     if (!reviewable({ command: title, reason: repo, cwd: branch, ms: 0 }) || /[\r\n]/.test(title))
       return said('Choose a short, plain pull request title.');
     const matcher = await openMatcher();
@@ -215,7 +225,9 @@ export async function publish(
           call,
           {
             pullRequest,
-            title: 'Create a ' + noun + '?',
+            title: prior
+              ? 'Update ' + reviewNumber(repo, prior.number) + '?'
+              : 'Create a ' + noun + '?',
             detail: repo
           },
           {
@@ -248,48 +260,33 @@ export async function publish(
       async () => {
         const account = await adapter.authStatus();
         const base = parentBranch ?? (await adapter.destination());
-        const prior =
-          previous &&
-          previous.repo === repo &&
-          previous.branch === branch &&
-          previous.base === base &&
-          previous.account === account &&
-          previous.profile === profile &&
-          previous.sha === parent &&
-          previous.sha !== sha
-            ? previous
-            : null;
         if (prior) {
+          if (prior.base !== base || prior.account !== account) return said(stopped);
           const view = await adapter.getChecks(prior);
-          if (
-            view.state !== 'OPEN' ||
-            view.headRefOid !== parent ||
-            view.headRefName !== branch ||
-            view.baseRefName !== base ||
-            view.isCrossRepository !== false ||
-            view.number !== prior.number
-          )
-            return said(stopped);
+          if (view.state !== 'OPEN' || !matchesReview(prior, view)) return said(stopped);
         }
         if (base === branch || (!prior && !(await adapter.compareBase(base, parent))))
           return said(
             'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
           );
         if (!(await stillValid()) || (await adapter.authStatus()) !== account) return said(stopped);
-        phase = 'Could not confirm the push. Check the remote branch before retrying.';
-        await adapter.updateReview(
-          common,
-          sha,
-          branch,
-          prior?.sha ?? (native || featureBranch.test(branch) ? '0'.repeat(40) : undefined)
-        );
-        for (const id of publishing) recordPublished(id);
-        phase = 'Branch pushed. Check for an existing review before retrying.';
-        if (!(await stillValid()) || (await adapter.authStatus()) !== account)
-          return said('Branch pushed. ' + stopped);
-        const number = await adapter.createReview(branch, base, sha, title);
+        // A change of monitoring scope for the same revision needs no new push.
+        if (sha !== prior?.sha) {
+          phase = 'Could not confirm the push. Check the remote branch before retrying.';
+          await adapter.updateReview(common, sha, branch, prior?.sha ?? '0'.repeat(40));
+          for (const id of publishing) recordPublished(id);
+          phase = 'Branch pushed. Check the review before retrying.';
+          if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+            return said('Branch pushed. ' + stopped);
+          if (prior) {
+            const updated = { ...prior, sha };
+            const view = await adapter.getChecks(updated);
+            if (view.state !== 'OPEN' || !matchesReview(updated, view)) return said(phase);
+          }
+        }
+        const number = prior?.number ?? (await adapter.createReview(branch, base, sha, title));
         phase = reviewNumber(repo, number) + ' exists. Monitoring could not start.';
-        if (!(await stillValid()))
+        if (!(await stillValid()) || (await adapter.authStatus()) !== account)
           return said(
             phase +
               (host === 'GitHub'

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import { forge } from './forges/index.ts';
-import { allowed, load, githubCall } from './pull-watch.ts';
-import { nextState } from './pull-policy.ts';
+import { allowed, load, githubCall, type Job } from './pull-watch.ts';
+import { failedChecks, matchesReview } from './pull-policy.ts';
 import { effectiveSession } from './mode.ts';
 import { linked, previewHead } from './worktree.ts';
 import { origin } from './github.ts';
@@ -54,12 +54,33 @@ export async function reviewFeedback(chat: string, data: unknown) {
   const s = await effectiveSession(chat);
   const tree = s?.worktree;
   requireMatch(s && tree && tree.branch === job.branch && s.commandsFine);
-  const matches = async () =>
-    linked(tree) &&
-    (await previewHead(tree)) === job.sha &&
-    (await origin(tree.folder, true)) === job.repo &&
-    (await effectiveSession(chat))?.id === s.id &&
-    (await allowed(chat, job));
+  // Bind selections to the work session and review, even for identical excerpts.
+  const key = (j: Job, id = '') =>
+    JSON.stringify([
+      chat,
+      s.id,
+      j.repo,
+      j.number,
+      j.branch,
+      j.base,
+      j.sha,
+      j.account,
+      j.profile,
+      id
+    ]);
+  const matches = async () => {
+    const active = await effectiveSession(chat);
+    return (
+      active?.id === s.id &&
+      active.commandsFine &&
+      active.worktree?.folder === tree.folder &&
+      active.worktree.branch === job.branch &&
+      linked(tree) &&
+      (await previewHead(tree)) === job.sha &&
+      (await origin(tree.folder, true)) === job.repo &&
+      (await allowed(chat, job))
+    );
+  };
   requireMatch(await matches());
   const adapter = forge(job.repo);
   const rows = await githubCall(
@@ -68,20 +89,23 @@ export async function reviewFeedback(chat: string, data: unknown) {
     async () => {
       requireMatch((await adapter.authStatus()) === job.account);
       const view = await adapter.getChecks(job);
-      requireMatch(nextState(job, view) !== 'changed' && view.state === 'OPEN');
+      requireMatch(matchesReview(job, view) && view.state === 'OPEN');
       if (r.kind === 'checks') {
-        requireMatch(nextState(job, view) === 'failed');
-        return [excerpt('check', 'Failed check log', await adapter.failureLog(job))];
+        requireMatch(failedChecks(view) > 0);
+        return [excerpt(key(job, 'check'), 'Failed check log', await adapter.failureLog(job))];
       }
       return (await adapter.listReviewThreads(job))
         .slice(0, 100)
-        .map((t) => excerpt(t.id, t.path, t.body));
+        .map((t) => excerpt(key(job, t.id), t.path, t.body));
     },
     job.repo
   );
   const matcher = await openMatcher();
   const verdicts = await matcher.judge(rows.map((r) => ({ text: r.title + '\n' + r.body })));
-  requireMatch((await matches()) && (await load(chat))?.sha === job.sha);
+  const current = await load(chat);
+  requireMatch(
+    current && key(current) === key(job) && current.state === job.state && (await matches())
+  );
   return {
     session: s.id,
     rows: rows.filter((r, i) => !!r.body && verdicts[i] === null),
