@@ -1,5 +1,11 @@
 export type Tool = 'terminal' | 'changes' | 'preview' | 'checks';
-export type Dock = { side: 'right' | 'bottom'; width: number; height: number; open: Tool | '' };
+export type Dock = {
+  side: 'right' | 'bottom';
+  width: number;
+  height: number;
+  fileWidth?: number;
+  open: Tool | '';
+};
 // Keep the composer reachable even at 125% / 150% scaling. Below these
 // minima the workbench uses a full tab that can always return to chat.
 export const splitHeight = 560;
@@ -19,11 +25,20 @@ export function readDock(raw?: string | null): Dock {
       side: data.side === 'right' ? 'right' : 'bottom',
       width: size(data.width, defaults.width),
       height: size(data.height, defaults.height),
+      ...(size(data.fileWidth, 0) ? { fileWidth: data.fileWidth } : {}),
       open: ['terminal', 'changes', 'preview', 'checks'].includes(data.open) ? data.open : ''
     };
   } catch {
     return defaults;
   }
+}
+
+export const minFiles = 176;
+export function filePane(preferred: number | undefined, width: number, viewport: number) {
+  // Keep room for the diff without overwriting the preference when the dock shrinks.
+  const limit = Math.max(minFiles, Math.min(640, width - 384));
+  const automatic = Math.max(224, Math.min(320, viewport * 0.23));
+  return { limit, size: Math.round(Math.min(limit, Math.max(minFiles, preferred ?? automatic))) };
 }
 
 export function dockKey(event: KeyboardEvent, mac: boolean): Tool | undefined {

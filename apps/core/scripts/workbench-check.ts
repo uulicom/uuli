@@ -323,7 +323,39 @@ try {
         await page.locator('.xterm').waitFor();
         await page.keyboard.press(mod + '+Shift+d');
         await page.getByText('src/reminders.ts', { exact: true }).first().waitFor();
+        const splitter = page.getByRole('separator', { name: 'Resize changed files' });
+        const fileWidth = () =>
+          splitter.evaluate((s) => s.parentElement!.getBoundingClientRect().width);
+        await splitter.waitFor();
+        const initial = await fileWidth();
+        const grip = await splitter.boundingBox();
+        assert(grip);
+        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(grip.x + grip.width / 2 + 60, grip.y + grip.height / 2, { steps: 6 });
+        await page.mouse.up();
+        assert.equal(await fileWidth(), initial + 60);
+        await capture('wider-files');
+        await splitter.press('ArrowLeft');
+        assert.equal(await fileWidth(), initial + 44);
+        await splitter.press('Home');
+        assert.equal(await fileWidth(), 176);
+        await splitter.dblclick();
+        assert.equal(await fileWidth(), initial);
+        await splitter.press('Shift+ArrowRight');
+        await button('Files').click();
+        assert.equal(await splitter.count(), 0);
+        await button('Files').click();
+        assert.equal(await fileWidth(), initial + 48);
+        await load();
+        await splitter.waitFor();
+        assert.equal(await fileWidth(), initial + 48);
         await button('Dock on right').click();
+        await splitter.waitFor({ state: 'hidden' });
+        await button('Files').click();
+        await page.getByLabel('Filter files').waitFor();
+        assert.equal(await splitter.count(), 0);
+        await button('Files').click();
         const resize = button('Resize workbench');
         await resize.focus();
         await page.keyboard.press('ArrowLeft');
@@ -339,6 +371,31 @@ try {
         await page.waitForFunction(
           () => document.querySelector('[aria-label=Workbench]')?.clientWidth === 453
         );
+        // Widen the right dock after using the narrow file picker. Restore the saved
+        // file width, then check that the inner divider leaves the outer one alone.
+        await page.setViewportSize({ width: 1920, height: 1080 });
+        const outer = await resize.boundingBox();
+        assert(outer);
+        await page.mouse.move(outer.x + 4, outer.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(outer.x - 396, outer.y + 20);
+        await page.mouse.up();
+        await splitter.waitFor();
+        assert.equal(await fileWidth(), initial + 48);
+        await splitter.press('ArrowRight');
+        assert.equal(await fileWidth(), initial + 64);
+        assert.equal(
+          await page.locator('[aria-label=Workbench]').evaluate((el) => el.clientWidth),
+          853
+        );
+        await capture('right-files');
+        await resize.dblclick();
+        await splitter.waitFor({ state: 'hidden' });
+        const rail = page.getByRole('separator', { name: 'Resize the sidebar' });
+        await rail.press('ArrowRight');
+        assert.equal(await rail.getAttribute('aria-valuenow'), '372');
+        await rail.dblclick();
+        assert.equal(await rail.getAttribute('aria-valuenow'), '356');
         for (const width of [1280, 1920]) {
           await page.setViewportSize({
             width: Math.round(width / scale),

@@ -47,7 +47,7 @@
   );
   const selected = $derived(previews.tool);
   const storage = $derived(enabled && project ? 'uuli.workbench.' + project : '');
-  let dock = $state(readDock());
+  const dock = $derived(previews.dock);
   let last = $state<Tool>('preview');
   // Store layout only. Never persist filenames, commands or terminal content, or
   // launch a shell merely because we reopened a project.
@@ -62,7 +62,7 @@
     }
     const layout = readDock(raw);
     if (!local && layout.open !== 'changes') layout.open = '';
-    dock = layout;
+    previews.dock = layout;
     last = layout.open || (local ? 'preview' : 'changes');
     if (!enabled) {
       untrack(() => {
