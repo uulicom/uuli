@@ -4,7 +4,7 @@ The server side: it reads the Mac, keeps memory and sends anything that leaves. 
 
 ## Folders
 
-- `projects.ts` indexes explicit local working paths using chat and folder settings. Linking never grants Developer Mode. `project-discovery.ts` uses permitted AI session metadata. `repo-config.ts` reviews repository commands and files by revision and keeps approved values separate from permissions.
+- `projects.ts` indexes explicit local working paths using chat and folder settings. Linking never grants Developer Mode. `project-start.ts` reviews the path in Folder Settings and rechecks it on confirmation. Build the empty Git history in a disposable directory, never with the selected folder’s hooks or index. `project-discovery.ts` uses permitted AI session metadata. `repo-config.ts` reviews repository commands and files by revision and keeps approved values separate from permissions.
 
 - `remote/CLAUDE.md`. Pairing a phone, keeping device trust and handling its requests.
 
