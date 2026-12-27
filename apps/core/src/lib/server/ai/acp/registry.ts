@@ -8,6 +8,7 @@ import { findTool } from '@uuli/platform';
 import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
 import type { ModelOption } from '../../../chats/models.ts';
+import { windowsHelper } from './windows.ts';
 import { obj, str, type Row } from './acp-protocol.ts';
 
 const specs = [
@@ -30,7 +31,8 @@ const specs = [
   ['pi', 'Pi', ['acp']]
 ] as const;
 
-export const enabled = () => macDesktop() || (process.platform === 'linux' && accountDesktop());
+export const enabled = () =>
+  macDesktop() || (accountDesktop() && (process.platform === 'linux' || !!windowsHelper()));
 const name = z
   .string()
   .trim()
@@ -76,6 +78,7 @@ const connection = z.strictObject({
   version: z.string().max(64),
   images: z.boolean(),
   http: z.boolean(),
+  stdio: z.boolean().optional(),
   models: z.array(modelName).max(100),
   current: modelName.or(z.literal('')),
   modelConfig: modelName.optional()
@@ -92,7 +95,9 @@ export async function detectAcp() {
   if (!enabled()) return [];
   const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => isAbsolute(dir));
   return specs.map(([command, label, args]) => {
-    const tool = findTool(command, dirs);
+    const candidate = findTool(command, dirs);
+    // Windows isolates a single reviewed .exe. Never run a .cmd or npm shim.
+    const tool = process.platform === 'win32' && candidate?.args.length ? null : candidate;
     return {
       name: label,
       binary: tool?.file ?? '',
@@ -172,7 +177,7 @@ export async function pinLaunch(input: AcpSpec): Promise<AcpLaunch> {
   await access(value.binary, constants.X_OK);
   const executable = await pinFile(value.binary);
   if (
-    /(?:^|[\/])(?:sh|bash|zsh|ksh|fish|dash|env|cmd|powershell|pwsh)(?:\.exe)?$/i.test(
+    /(?:^|[\\/])(?:sh|bash|zsh|ksh|fish|dash|env|cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32)(?:\.exe)?$/i.test(
       executable.path
     )
   )
@@ -181,6 +186,7 @@ export async function pinLaunch(input: AcpSpec): Promise<AcpLaunch> {
   const args = [...value.args];
   // If a user chose a JS runtime and a fixed script, pin both.
   if (args[0] && isAbsolute(args[0]) && /\.[cm]?js$/i.test(args[0])) {
+    if (process.platform === 'win32') throw Error('Use a standalone ACP executable.');
     const script = await pinFile(args[0]);
     pins.push(script);
     args[0] = script.path;
@@ -224,6 +230,8 @@ export async function registration(id?: string) {
   const value = entry.safeParse(await (await memory()).getSetting<unknown>(key(id!)));
   if (value.success && value.data.id === id) return value.data;
 }
+export const managedTools = (connection: AcpConnection, os = process.platform) =>
+  os === 'win32' ? connection.stdio === true : connection.http;
 export async function acpModels(id?: string) {
   const data = (await registration(id))?.connection;
   const models: ModelOption[] = (data?.models ?? []).map((id) => ({
@@ -231,7 +239,11 @@ export async function acpModels(id?: string) {
     efforts: [],
     defaultEffort: ''
   }));
-  return { models, chatOnly: !data?.http, inherited: { model: data?.current ?? '', effort: '' } };
+  return {
+    models,
+    chatOnly: !data || !managedTools(data),
+    inherited: { model: data?.current ?? '', effort: '' }
+  };
 }
 
 const running = new Map<string, AbortController>();

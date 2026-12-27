@@ -108,6 +108,7 @@ export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
 
 export interface CliRun {
   acp?: AcpLaunch;
+  acpBridge?: import('./acp/windows.ts').WindowsBridge;
   prewarm?: boolean;
   warmSelection?: import('./claude-warm.ts').ClaudeSelection;
   native?: import('./native-work.ts').NativeWork;
@@ -290,7 +291,7 @@ async function execute(run: CliRun): Promise<CliOut> {
     throw Error('Grok requires a current matching session.');
   if (
     run.cli === 'acp' &&
-    (process.platform === 'win32' ||
+    ((process.platform === 'win32' && !run.acpBridge) ||
       !run.acp ||
       run.native ||
       !run.driver ||
@@ -771,7 +772,7 @@ function runProcess(
     if (windows) ({ file, prefix } = windows);
     if (run.cli === 'acp' && run.acp) {
       executable = run.acp.binary;
-      ({ file, prefix } = acpLaunch(run.acp, run.cwd, env));
+      ({ file, prefix } = acpLaunch(run.acp, run.cwd, env, run.acpBridge));
     }
     if (run.prewarm && process.platform === 'linux') {
       if (!guestClaude || !verifyClaude) throw Error('Unverified Claude executable.');

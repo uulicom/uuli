@@ -13,7 +13,39 @@ const home = useThrowawayHome('acp-driver', { scan: true });
 const homes = await import('#lib/server/homes.ts');
 // No account, tool discovery, user files, real process or network is used.
 mock.module('#lib/server/homes.ts', { exports: { ...homes, macDesktop: () => true } });
-const { acpDriver } = await import('#lib/server/ai/acp/acp-driver.ts');
+const { acpDriver: driver } = await import('#lib/server/ai/acp/acp-driver.ts');
+const { brokerSession, windowsHelper } = await import('#lib/server/ai/acp/windows.ts');
+function fixtureBridge() {
+  const signal = new AbortController().signal;
+  const session = brokerSession(signal);
+  const id = crypto.randomUUID();
+  const cwd = String.raw`C:\Temp\uuli-ai-abcdef\box`;
+  return {
+    session,
+    id,
+    token: 'private-bridge-token',
+    helper: 'uuli.exe',
+    server: {
+      name: 'uuli-local',
+      command: cwd + '\\uuli-acp-tools.exe',
+      args: ['--uuli-acp-tools', id],
+      env: []
+    },
+    cwd,
+    close() {}
+  };
+}
+function acpDriver(...args: Parameters<typeof driver>) {
+  if (process.platform === 'win32' && !args[4]) {
+    const bridge = fixtureBridge();
+    void bridge.session.handle(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      new AbortController().signal
+    );
+    args[4] = bridge;
+  }
+  return driver(...args);
+}
 const { probe, prepare, connect } = await import('#lib/server/ai/acp/connect.ts');
 const { asAgent, registrations, disconnect, spec, capabilities, verifyLaunch } =
   await import('#lib/server/ai/acp/registry.ts');
@@ -335,5 +367,233 @@ test(
     await disconnect(registered.id);
     assert.deepEqual(await registrations(), []);
     await assert.rejects(askTarget());
+  }
+);
+
+test('Windows session/new offers only the stdio helper, never a bearer, and rechecks each tool handshake', async () => {
+  const { managedTools } = await import('#lib/server/ai/acp/registry.ts');
+  const detected = { http: true, current: '', models: [], images: false, version: '' };
+  assert.equal(managedTools(detected, 'win32'), false);
+  assert.equal(managedTools({ ...detected, http: false, stdio: true }, 'win32'), true);
+  assert.equal(windowsHelper('helper.exe'), undefined);
+  const bridge = fixtureBridge();
+  const unavailable = mockServer(() => assert.fail());
+  assert.equal(
+    await driver(turn, undefined, undefined, () => true, bridge)(unavailable.host),
+    false
+  );
+  assert.equal(unavailable.frames.length, 2);
+  const probeServer = mockServer(() => assert.fail());
+  let stdio = false;
+  const signal = new AbortController().signal;
+  const request = (id: number, method: string) => ({ jsonrpc: '2.0', id, method });
+  assert.deepEqual(await bridge.session.handle(request(1, 'tools/list'), signal), {
+    jsonrpc: '2.0',
+    id: 1,
+    result: { tools: [] }
+  });
+  assert.ok(
+    await bridge.session.handle(request(2, 'tools/call'), signal).then((m) => m && 'error' in m)
+  );
+  assert.ok(
+    await probe(
+      home,
+      (info) => {
+        stdio = !!info.stdio;
+      },
+      bridge
+    )(probeServer.host)
+  );
+  assert.ok(stdio);
+  const h = mockServer(success);
+  assert.ok(await driver(turn, 'two', undefined, () => true, bridge)(h.host));
+  assert.deepEqual(h.frames[1].params, { cwd: bridge.cwd, mcpServers: [bridge.server] });
+  assert.doesNotMatch(
+    JSON.stringify(h.frames),
+    /one-turn-secret|private-bridge-token|127\.0\.0\.1|Authorization/
+  );
+});
+test('Windows bridge forwards only tool methods in the active prompt and rejects stale, duplicate and unsupported requests', async () => {
+  const lifetime = new AbortController(),
+    connection = new AbortController();
+  const sent: Request[] = [];
+  const session = brokerSession(lifetime.signal, turn.live, async (request) => {
+    sent.push(request);
+    const body = await request.json();
+    assert.equal(request.headers.get('authorization'), 'Bearer one-turn-secret');
+    assert.deepEqual(body.params, { name: 'read_file', arguments: { path: 'some-file' } });
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [] } });
+  });
+  const request = (method: string) =>
+    session.handle(
+      {
+        jsonrpc: '2.0',
+        id: 'fixture',
+        method,
+        params: {
+          name: 'read_file',
+          arguments: { path: 'some-file' },
+          _meta: { progressToken: 'secret' },
+          authorization: 'not allowed'
+        }
+      },
+      connection.signal
+    );
+  for (const method of ['initialize', 'ping'])
+    assert.ok(await request(method).then((m) => m && 'result' in m));
+  for (const method of ['resources/list', 'prompts/list', 'tools/call'])
+    assert.ok(await request(method).then((m) => m && 'error' in m));
+  assert.equal(sent.length, 0);
+  session.prompt(true);
+  const pending = request('tools/call');
+  assert.ok(session.pending);
+  assert.ok(await request('tools/call').then((m) => m && 'error' in m));
+  assert.deepEqual(await pending, { jsonrpc: '2.0', id: 'fixture', result: { content: [] } });
+  assert.ok(!session.pending);
+  session.prompt(false);
+  assert.ok(await request('tools/call').then((m) => m && 'error' in m));
+  session.prompt(true);
+  lifetime.abort();
+  assert.equal(await request('tools/call'), undefined);
+  assert.equal(sent.length, 1);
+});
+test('Windows bridge lists the open turn’s actual MCP tools and fails after revocation', async () => {
+  const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
+  const { handleLocalMcp } = await import('#lib/server/live/server.ts');
+  const { agent } = turn;
+  const access = {
+    agent,
+    aiReadsText: true,
+    liveReads: true,
+    agentOwnSetup: false,
+    sources: {},
+    folders: []
+  };
+  await (await memory()).setSetting('access', access);
+  const open = openTurn({ agent, access, firstLine: 1, now: new Date() })!;
+  const signal = new AbortController().signal;
+  const session = brokerSession(signal, { url: turn.live!.url, token: open.token }, handleLocalMcp);
+  const list = () => session.handle({ id: 1, jsonrpc: '2.0', method: 'tools/list' }, signal);
+  try {
+    const reply = JSON.stringify(await list());
+    assert.match(reply, /"tools":\[\{/);
+    assert.ok(!reply.includes(open.token));
+    assert.ok(session.ready);
+  } finally {
+    closeTurn(open);
+  }
+  assert.ok(await list().then((m) => m && 'error' in m));
+});
+
+// Opt in with the local test build only. The disposable agent is the current Node binary,
+// no installed ACP agent, real AI account or user project is involved.
+test(
+  'native ACP AppContainer, stdio MCP and isolated working directory',
+  {
+    skip: process.platform !== 'win32' || !process.env.UULI_TEST_ACP_HELPER,
+    timeout: 35_000
+  },
+  async (t) => {
+    const { windowsBridge } = await import('#lib/server/ai/acp/windows.ts');
+    const { pinLaunch } = await import('#lib/server/ai/acp/registry.ts');
+    const { providerTemp, releaseProviderTemp } = await import('#lib/server/ai/provider-temp.ts');
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { spawnTool } = await import('@uuli/platform');
+    const { readFileSync } = await import('node:fs');
+    const old = process.env.UULI_PROJECT_HELPER;
+    process.env.UULI_PROJECT_HELPER = process.env.UULI_TEST_ACP_HELPER!;
+    t.after(() => {
+      if (old === undefined) delete process.env.UULI_PROJECT_HELPER;
+      else process.env.UULI_PROJECT_HELPER = old;
+    });
+    const marker = join(home, 'private.txt');
+    writeFileSync(marker, 'outside');
+    const binary = await pinLaunch({ name: 'Fixture', binary: process.execPath, args: [] });
+    const signal = AbortSignal.timeout(25_000);
+    const cwd = providerTemp();
+    const seen: string[] = [];
+    try {
+      const bridge = await windowsBridge(cwd, signal, turn.live, async (request) => {
+        assert.equal(request.headers.get('authorization'), 'Bearer ' + turn.live!.token);
+        const payload = await request.json();
+        seen.push(payload.method);
+        return Response.json({
+          jsonrpc: '2.0',
+          id: payload.id,
+          result:
+            payload.method === 'tools/list'
+              ? { tools: [{ name: 'echo' }] }
+              : { content: [{ type: 'text', text: payload.params.arguments.value }] }
+        });
+      });
+      const source = String.raw`
+ const assert=require('node:assert/strict');
+ const fs=require('node:fs');
+ const {createInterface}=require('node:readline');
+ for(const key of ['UULI_ACP_TOKEN','UULI_ACP_OWNER','UULI_ACP_SHA256'])assert.equal(process.env[key],undefined);
+ assert.throws(()=>fs.readFileSync(process.argv[1]));
+ assert.throws(()=>fs.writeFileSync(process.argv[1],'changed'));
+ fs.writeFileSync('scratch','ok');
+ const out=(id,result)=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+ let ask,prompt;
+ createInterface({input:process.stdin}).on('line',line=>{
+  const {id,params,method}=JSON.parse(line);
+  if(method==='initialize')out(id,{protocolVersion:1});
+  if(method==='session/new'){
+   assert.equal(process.cwd().toLowerCase(),params.cwd.toLowerCase());
+   const server=params.mcpServers[0];
+   assert.ok(server.command && !server.url && !server.headers);
+   const child=require('node:child_process').spawn(server.command,server.args,{windowsHide:true});
+   child.on('exit',()=>process.exit(5));
+   ask=(id,method,params={})=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
+   createInterface({input:child.stdout}).on('line',str=>{
+    const reply=JSON.parse(str);
+    if(reply.id===1){assert.ok(reply.result.capabilities.tools);ask(2,'tools/list')}
+    if(reply.id===2){assert.equal(reply.result.tools[0].name,'echo');out(id,{sessionId:'s'})}
+    if(reply.id===3){assert.ok(reply.error);ask(4,'tools/call',{name:'echo',arguments:{value:'ack'}})}
+    if(reply.id===4){assert.equal(reply.result.content[0].text,'ack');out(prompt,{stopReason:'end_turn'})}
+   });
+   ask(1,'initialize');
+  }
+  if(method==='session/prompt'){prompt=id;ask(3,'resources/list')}
+ });
+ `;
+      let child: ReturnType<typeof spawnTool> | undefined;
+      try {
+        const env = callEnv(turn.agent, process.env.PATH ?? '');
+        const { file, prefix } = acpLaunch(
+          { ...binary, args: ['--eval', source, marker] },
+          cwd,
+          env,
+          bridge
+        );
+        const result = await driver(
+          { ...turn, signal },
+          undefined,
+          undefined,
+          () => true,
+          bridge
+        )({
+          executable: process.execPath,
+          env,
+          signal,
+          emit() {},
+          start() {
+            child = spawnTool(file, prefix, { env, cwd, stdio: 'pipe' });
+            child.stderr?.resume();
+            child.stdin?.on('error', () => child?.kill());
+            return child as ReturnType<DriverHost['start']>;
+          }
+        });
+        assert.equal(result, true);
+        assert.deepEqual(seen, ['tools/list', 'tools/call']);
+        assert.equal(readFileSync(marker, 'utf8'), 'outside');
+      } finally {
+        child?.kill();
+        bridge.close();
+      }
+    } finally {
+      releaseProviderTemp(cwd);
+    }
   }
 );

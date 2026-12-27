@@ -2,6 +2,7 @@ import { realpathSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { linuxAcpLauncher } from '../claude-linux.ts';
+import { isolatedWindowsProgram, type WindowsBridge } from './windows.ts';
 import { unchanged, type AcpLaunch } from './registry.ts';
 
 const profiles: Record<string, string[]> = {
@@ -15,10 +16,18 @@ const profiles: Record<string, string[]> = {
 
 // Launch from scratch, never a repository. Only session/new receives the verified
 // worktree. The provider gets no Uuli key, developer env or other AI's API tokens.
-export function acpLaunch(program: AcpLaunch, cwd: string, env: NodeJS.ProcessEnv) {
+export function acpLaunch(
+  program: AcpLaunch,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  bridge?: WindowsBridge
+) {
   if (!unchanged(program)) throw Error('Test this agent again.');
   const { binary, args } = program;
-  if (process.platform === 'win32') throw Error('ACP requires an isolated launcher.');
+  if (process.platform === 'win32') {
+    if (!bridge || program.pins.length !== 1) throw Error('ACP requires an isolated launcher.');
+    return isolatedWindowsProgram(bridge, binary, args, program.pins[0].hash, env);
+  }
   const home = realpathSync(homedir());
   const scratch = realpathSync(cwd);
   const reads = program.pins.map((p) => p.path);
