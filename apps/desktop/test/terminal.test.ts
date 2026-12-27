@@ -10,7 +10,9 @@ test('only the local main chat window has terminal IPC permissions', () => {
     .filter((item) => item.permissions.some((p: string) => p.startsWith('allow-pty-')));
   assert.equal(allowed.length, 1);
   assert.deepEqual(allowed[0].windows, ['main']);
-  assert.deepEqual(allowed[0].remote.urls, ['http://127.0.0.1:*/chats/*']);
+  // Tauri HTTP IPC uses the Origin header, which has no path. Rust verifies
+  // window.url() against the exact port and signed /chats/<id> on each call.
+  assert.deepEqual(allowed[0].remote.urls, ['http://127.0.0.1:*']);
   assert.equal(allowed[0].local, false);
   assert.deepEqual(allowed[0].permissions.sort(), [
     'allow-pty-attach',

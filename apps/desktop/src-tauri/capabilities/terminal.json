@@ -4,7 +4,7 @@
   "description": "Use a signed project terminal from the desktop chat only.",
   "windows": ["main"],
   "local": false,
-  "remote": { "urls": ["http://127.0.0.1:*/chats/*"] },
+  "remote": { "urls": ["http://127.0.0.1:*"] },
   "permissions": [
     "allow-pty-create",
     "allow-pty-list",
