@@ -2,6 +2,31 @@
 // name the computer, each component passes in the computer's words from the page's store.
 import type { AgentCli, DeepChoice } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
+import type { ConnectionIssue } from '#lib/server/ai/acp/connect.ts';
+
+const acpIssues: Record<ConnectionIssue, string> = {
+  review: 'This review expired. Review the agent again.',
+  private: 'Private mode is on. Turn it off to connect an agent.',
+  verify: 'Uuli couldn’t verify this program. Check the installation and review it again.',
+  start: 'Uuli couldn’t start the agent. Open its CLI once, then try again.',
+  initialize: 'The agent didn’t finish starting ACP. Check its version and launch arguments.',
+  session: 'The agent started ACP but couldn’t open a session. Try a new session in its CLI.',
+  auth: 'The agent needs you to sign in. Sign in through its CLI, then try again.',
+  save: 'The agent responded, but Uuli couldn’t save the connection. Check for a duplicate name.'
+};
+
+// Each Windows connection runs in a new sandbox without the CLI’s saved login.
+export function acpConnectionIssue(issue: ConnectionIssue, windows: boolean): string {
+  if (windows) {
+    if (issue === 'auth')
+      return 'This agent needs a sign-in. It can’t use your saved login in the Windows sandbox. Choose another agent.';
+    if (issue === 'session')
+      return 'The agent started but couldn’t open a session in the Windows sandbox. Choose an agent that works without a saved login.';
+    if (issue === 'start' || issue === 'initialize')
+      return 'This agent couldn’t start in the Windows sandbox. Check that it’s a standalone .exe that works without a saved login.';
+  }
+  return acpIssues[issue];
+}
 
 /** Each AI app's own name, for a line about one this computer may no longer have. */
 export const AI_NAME: Record<AgentCli, string> = {
