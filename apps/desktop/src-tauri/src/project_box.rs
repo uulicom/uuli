@@ -9,12 +9,25 @@ mod platform;
 #[path = "project_windows.rs"]
 mod platform;
 
+#[cfg(windows)]
+pub fn acp_tools() -> ! {
+    std::process::exit(platform::acp::tools().map_or(125, |_| 0))
+}
+
 fn launch() -> io::Result<i32> {
     let root = env::current_dir()?;
     let mut args = env::args_os().skip(2);
     let Some(relative) = args.next() else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
+    #[cfg(windows)]
+    if relative == "--acp" {
+        return platform::acp::supervise();
+    }
+    #[cfg(windows)]
+    if relative == "--acp-child" {
+        return platform::acp::run(&root);
+    }
     #[cfg(windows)]
     if relative == "--claude" || relative == "--claude-child" {
         if !cfg!(debug_assertions) || env::var("VITE_UULI_DESKTOP_DEV").as_deref() != Ok("daily") {

@@ -153,7 +153,7 @@ fn update(file: &File, sid: PSID, access: u32) -> io::Result<()> {
     }
 }
 
-fn pinned(path: &Path, directory: bool) -> io::Result<File> {
+pub(super) fn pinned(path: &Path, directory: bool) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .access_mode(if directory {
@@ -349,6 +349,9 @@ impl Owner {
             .nth(3)
             .and_then(|value| value.parse().ok())
             .ok_or_else(denied)?;
+        Self::from_pid(pid)
+    }
+    pub(super) fn from_pid(pid: u32) -> io::Result<Self> {
         // SAFETY: only waiting is allowed on this handle, owned until helper exit.
         let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         if handle.is_null() {
@@ -366,26 +369,7 @@ pub fn arguments() -> io::Result<Vec<u16>> {
     if !valid(&args) {
         return Err(denied());
     }
-    let mut line = String::from("claude.exe");
-    for arg in args {
-        line.push_str(" \"");
-        let mut slashes = 0;
-        for c in arg.chars() {
-            if c == '\\' {
-                slashes += 1;
-                continue;
-            }
-            if c == '"' {
-                slashes = slashes * 2 + 1;
-            }
-            line.extend(std::iter::repeat_n('\\', slashes));
-            line.push(c);
-            slashes = 0;
-        }
-        line.extend(std::iter::repeat_n('\\', slashes * 2));
-        line.push('"');
-    }
-    Ok(wide(&line))
+    Ok(super::argument_line("claude.exe", args))
 }
 
 // No user text, profile switches or settings can enter the launch arguments.

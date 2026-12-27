@@ -144,6 +144,13 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--uuli-acp-tools")
+    {
+        project_box::acp_tools();
+    }
     #[cfg(any(windows, target_os = "linux"))]
     if std::env::args_os()
         .nth(1)
