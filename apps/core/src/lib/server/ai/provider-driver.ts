@@ -180,6 +180,13 @@ export const providerDrivers = {
       return { models, inherited: { model: effectiveModel, effort } };
     }
   },
+  acp: {
+    ...providers.acp,
+    async discoverModels(profile) {
+      const { acpModels } = await import('./acp/registry.ts');
+      return acpModels(profile.profileDir);
+    }
+  },
   lmstudio: {
     ...providers.lmstudio,
     async discoverModels(profile) {

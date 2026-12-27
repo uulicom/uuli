@@ -1,5 +1,7 @@
 # live
 
+- `terminal.ts` rechecks the chat, worktree identity and file permissions before asking `../sign-in.ts` for a one-minute terminal grant. No command or folder arrives from the client.
+
 - `calendar.ts` signals waiting cards after saving them. `../remote/calendar.ts` checks which complete add-event cards are still visible. Only one answer runs per card.
 
 Claude and Codex work sessions and persistent Codex chats can call `share_update` to post a milestone in its own thread and continue. The callback belongs to that turn and returns only an acknowledgement. See `docs/decisions/2026-12-17_chat-updates-stay-with-the-answer.md`.
@@ -118,3 +120,10 @@ Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai
 - `dev-tools.ts` registers skills for Mac chats with file access and Mac window tools for interactive chats with connected tools. `skills.ts` reads approved Markdown. `skill-run.ts` runs a separately approved installed script (`docs/decisions/2026-12-17_skill-commands.md`). `computer.ts` uses app-specific read and navigation grants and holds each inspection for one control, through `../screen/window.ts`. See `docs/decisions/2026-12-17_skills-and-mac-controls-in-dev.md`.
 - `trusted-preview.ts` runs a reviewed saved service as the Mac user in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-19_trusted-development.md`.
 - `preview-issues.ts` turns managed service output into fixed failure categories and advice. Keep diagnostics content-free. Only the local Logs view and fenced tool results receive recent output from preview-log.ts, with exact injected values masked.
+
+## Turn checkpoints
+
+- `checkpoints.ts` wraps the provider turn by answer ID. A session start can change the checkout before the provider resumes. Chat archive, deletion and daily maintenance schedule cleanup.
+- `checkpoint-space.ts` checks access, checkout identity and eligible files. Git uses the private index in `worktree.ts`. Non-Git copies use `snapshot.ts` with a 50,000-file and 512 MiB limit.
+- `checkpoint-diff.ts` and `checkpoint-review.ts` supply paged file lists, line context, image previews and revision-checked actions. Discard restores the index version on disk. Revert only touches paths changed by the selected turn. Replaced files go to the local set-aside folder. See `docs/decisions/2026-12-27_turn-checkpoints.md`.
+- `test/checkpoints.test.ts` uses disposable repositories, including a partially staged edit, a stale approval and a failure halfway through a restore.

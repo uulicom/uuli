@@ -8,6 +8,7 @@ export class PreviewTabs {
   answering = $state(false);
   tabs = $state.raw<Preview[]>([]);
   active = $state('');
+  reviewing = $derived(this.active === 'changes');
   current = $derived(this.tabs.find((tab) => tab.id === this.active));
 
   show(tab: Preview) {

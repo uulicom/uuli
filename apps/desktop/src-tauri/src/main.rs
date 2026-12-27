@@ -40,6 +40,7 @@ mod phone_power;
 mod pill;
 #[cfg(any(windows, target_os = "linux"))]
 mod project_box;
+mod pty;
 #[cfg(target_os = "linux")]
 mod renderer;
 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -112,6 +113,7 @@ fn close_services() {
     CLEANUP.call_once(|| {
         let log = shell_log();
         let start = std::time::Instant::now();
+        pty::shutdown();
         server::stop();
         let core = start.elapsed();
         let unmount = std::time::Instant::now();
@@ -142,6 +144,13 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--uuli-acp-tools")
+    {
+        project_box::acp_tools();
+    }
     #[cfg(any(windows, target_os = "linux"))]
     if std::env::args_os()
         .nth(1)
@@ -279,6 +288,12 @@ fn main() {
         hud::hud_settings,
         hud::hud_action,
         microphone::voice_inputs,
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -292,6 +307,12 @@ fn main() {
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -309,6 +330,12 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -393,6 +420,7 @@ fn main() {
             app.state::<awake::AwakeManager>().stop_all();
             hide_windows(app);
             say("quitting");
+            pty::shutdown();
             server::stop();
         }
         _ => {}
@@ -703,6 +731,7 @@ fn show_loading(app: &AppHandle) {
 /// Opens the core in the main window, or reloads it after a restart, each
 /// time through the core's sign-in, so the window holds this launch's key.
 fn open_main(app: &AppHandle, url: &Url) {
+    pty::set_server(url);
     let home = server::sign_in(url, "/", None);
     if let Some(window) = app.get_webview_window(MAIN) {
         say("the core restarted, reloading the window");

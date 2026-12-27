@@ -37,6 +37,9 @@
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
+  import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
+  import { reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
+  import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
@@ -175,7 +178,7 @@
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
-    const shown = previews.current?.log ? null : id;
+    const shown = previews.reviewing || previews.current?.log ? null : id;
     permits.shownIn = shown;
     return () => {
       if (permits.shownIn === shown) permits.shownIn = null;
@@ -1088,6 +1091,37 @@
   function showPassage(target: Target) {
     void textActions?.open(target);
   }
+  const hasWorkspace = $derived(work.chat === id && !!(work.view?.session || work.view?.project));
+  const changesAvailable = $derived(platform.projectDesktop && hasWorkspace);
+  const reviewSpace = $derived(
+    changesAvailable ? JSON.stringify([id, work.view?.session?.id, work.view?.project?.path]) : ''
+  );
+  let review = $state.raw<{ space: string; request: NonNullable<Parameters<OpenChanges>[0]> }>();
+  const openReview: OpenChanges = (request = {}) => {
+    if (!reviewSpace) return toast('Open a project to review changes.');
+    review = { space: reviewSpace, request };
+    previews.active = 'changes';
+  };
+  setContext<OpenChanges>(reviewKey, openReview);
+  $effect(() => {
+    if (!reviewSpace || (review && review.space !== reviewSpace)) {
+      if (previews.reviewing) previews.active = '';
+      review = undefined;
+    } else if (previews.reviewing && !review) {
+      review = { space: reviewSpace, request: {} };
+    }
+  });
+
+  async function insertExcerpt(value: string) {
+    const current = id;
+    previews.active = '';
+    composer.text = [text, value].filter(Boolean).join('\n\n') + '\n\n';
+    await tick();
+    if (!box || id !== current) return;
+    box.focus();
+    box.setSelectionRange(text.length, text.length);
+    box.scrollTop = box.scrollHeight;
+  }
   async function quoteText(value: string) {
     const current = id;
     composer.text = addQuote(text, value);
@@ -1367,6 +1401,14 @@
       (quickChanges ||
         (lastLine.text.includes('```') &&
           answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
+  );
+  let terminalDrawer = $state<TerminalDrawer>();
+  const terminalAvailable = $derived(
+    platform.projectDesktop &&
+      work.chat === id &&
+      !!chat &&
+      !chat.archived_at &&
+      !!(work.view?.session || work.view?.project)
   );
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
@@ -1823,6 +1865,7 @@
             {#key work.view.session.id}<WorkspaceTools
                 chat={id}
                 session={work.view.session}
+                toggleTerminal={() => terminalDrawer?.toggle()}
               />{/key}
           {/if}
           {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
@@ -1830,7 +1873,18 @@
         {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
               chat={id}
             />{/key}{/if}
-        <div class="more">
+        <div class="more flex items-center">
+          {#if terminalAvailable && !work.view?.session?.isolated}
+            <button
+              type="button"
+              class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-accent-surface hover:text-accent-label"
+              title={platform.os === 'darwin' ? 'Toggle terminal (⌘J)' : 'Toggle terminal (Ctrl+J)'}
+              aria-label="Toggle terminal"
+              onclick={() => terminalDrawer?.toggle()}
+            >
+              <Icon name="terminal" size={19} />
+            </button>
+          {/if}
           <ChatMenu
             archived={!!chat?.archived_at}
             archive={chat
@@ -1862,8 +1916,23 @@
     {/key}
   </header>
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
-  <PreviewStrip />
+  <PreviewStrip
+    changes={changesAvailable}
+    mac={platform.os === 'darwin'}
+    count={work.view?.session?.files.length}
+  />
   <div class="relative min-h-0 flex-1">
+    {#if review && review.space === reviewSpace}
+      {#key review.space}
+        <DiffWorkbench
+          chat={id}
+          request={review.request}
+          active={previews.reviewing}
+          oninsert={insertExcerpt}
+          onchange={() => void work.load(id)}
+        />
+      {/key}
+    {/if}
     {#each previews.tabs as tab (tab.id)}
       {#if tab.log}
         <div
@@ -1881,8 +1950,8 @@
     {/if}
     <div
       class="flex h-full min-h-0 flex-col"
-      inert={!!previews.current}
-      class:invisible={!!previews.current}
+      inert={!!previews.current || previews.reviewing}
+      class:invisible={!!previews.current || previews.reviewing}
     >
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
@@ -1996,6 +2065,7 @@
                 {@render deliveryStatus(l.delivery)}
               {:else if 'change' in l}
                 <ChangeSummary
+                  reviewable={hasWorkspace}
                   sets={[l.change]}
                   chat={id}
                   drafts={draftsIn(l.trail)}
@@ -3098,6 +3168,16 @@
       </div>
     </div>
   </div>
+  {#if terminalAvailable}
+    {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
+      <TerminalDrawer
+        bind:this={terminalDrawer}
+        chat={id}
+        session={work.view?.session?.id ?? ''}
+        onInsert={insertExcerpt}
+      />
+    {/key}
+  {/if}
 </main>
 {#if content}
   {#key id}

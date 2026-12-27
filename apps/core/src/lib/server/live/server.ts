@@ -1380,7 +1380,7 @@ function buildServer(
   // Headless drivers without a question transport use the same chat
   // cards. The handler rechecks sharing and records replies before return.
   const ask = turn.ask;
-  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'grok')) {
+  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'acp' || turn.agent.cli === 'grok')) {
     server.registerTool(
       'ask_question' satisfies LiveTool,
       {

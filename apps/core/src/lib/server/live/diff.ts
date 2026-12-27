@@ -1,3 +1,4 @@
+import { diffArrays } from 'diff';
 // A line diff of a file Uuli changed: how many lines were added and removed, and the changed lines
 // with a few around them, for the card. Common lines at both ends are trimmed first; the middle is
 // matched by its longest common run of lines when it is small enough, else shown as replaced.
@@ -36,6 +37,19 @@ function ops(a: string[], b: string[]): DiffLine[] {
   const y = b.slice(start, endB);
   let mid: DiffLine[];
   if (x.length * y.length > MATCH_MAX || !x.length || !y.length) {
+    const spans =
+      x.length && y.length ? diffArrays(x, y, { maxEditLength: 1024, timeout: 25 }) : undefined;
+    if (spans)
+      return [
+        ...head,
+        ...spans.flatMap((part) =>
+          part.value.map((text) => ({
+            op: (part.added ? '+' : part.removed ? '-' : ' ') as DiffLine['op'],
+            text
+          }))
+        ),
+        ...tail
+      ];
     mid = [
       ...x.map((text) => ({ op: '-' as const, text })),
       ...y.map((text) => ({ op: '+' as const, text }))
@@ -105,4 +119,30 @@ export function shownDiff(before: string | null, after: string | null, max = 800
   if (out.length > max)
     return [...out.slice(0, max), { op: '…', text: `${out.length - max} more lines` }];
   return out;
+}
+
+/** Preserve both source coordinates across collapsed context, including pure deletions. */
+export function reviewLines(before: string | null, after: string | null, limit = 20_000) {
+  const all = ops(linesOf(before), linesOf(after));
+  const lines: import('../../chats/diff-types.ts').ReviewLine[] = [];
+  let old = 0,
+    next = 0,
+    last = -AROUND - 1,
+    bytes = 0;
+  for (let i = 0; i < all.length; i++) {
+    const { op, text } = all[i];
+    if (op !== '+') old++;
+    if (op !== '-') next++;
+    if (op !== ' ') last = i;
+    const gap = i - last > AROUND && !all.slice(i + 1, i + 1 + AROUND).some((l) => l.op !== ' ');
+    if (gap && lines.at(-1)?.op === '…') continue;
+    if (lines.length >= limit || (bytes += text.length) > 2 * 1024 * 1024)
+      return { lines, truncated: true };
+    lines.push(
+      gap
+        ? { op: '…', text: '', old: null, new: null }
+        : { op, text, old: op === '+' ? null : old, new: op === '-' ? null : next }
+    );
+  }
+  return { lines, truncated: false };
 }

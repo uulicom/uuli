@@ -73,7 +73,7 @@ export async function launchParallel(
     const agent = agents.find((a) => a.id === agentId);
     const target = agent?.target;
     const profile = profiles.find(
-      (p) => !p.signInId && p.id === target?.profileId && p.cli === target.cli
+      (p) => !p.chatOnly && !p.signInId && p.id === target?.profileId && p.cli === target.cli
     );
     if (
       !agent ||

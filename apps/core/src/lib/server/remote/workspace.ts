@@ -75,9 +75,12 @@ async function review(chat: string) {
     ...settings,
     revision,
     modes: supported,
-    provider: profile
-      ? [AI_NAME[profile.cli] ?? profile.cli, profile.label].filter(Boolean).join(' · ')
-      : '',
+    provider:
+      profile?.cli === 'acp'
+        ? 'ACP'
+        : profile
+          ? [AI_NAME[profile.cli] ?? profile.cli, profile.label].filter(Boolean).join(' · ')
+          : '',
     scope: {
       session: scope.folder && basename(scope.folder),
       project: scope.project && (settings.project?.name || basename(scope.project)),

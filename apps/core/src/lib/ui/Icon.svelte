@@ -26,6 +26,7 @@
     code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14.5 4l-5 16',
     stop: 'M6 6H18V18H6Z',
     commit: 'M2 12h5m10 0h5M7 12a5 5 0 1 1 10 0 5 5 0 1 1-10 0',
+    'split-terminal': 'M4 4h16v16H4zM12 4v16',
     terminal: 'M3.5 5h17v14h-17ZM7 9l3 3-3 3m6 0h4',
     usage: 'M4 20V12M9.3 20V5M14.7 20V9M20 20V3',
     bolt: 'M13.5 2.5 4.8 13h6.1l-.9 8.5L19.2 10h-6.4l.7-7.5Z',

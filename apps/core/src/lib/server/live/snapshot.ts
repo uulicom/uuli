@@ -101,12 +101,15 @@ export interface Snapshot {
 }
 
 /** Clones `files` of `src` into `dst`. True when every one was cloned. */
-async function cloneInto(src: string, dst: string, files: string[]): Promise<boolean> {
+export async function cloneInto(src: string, dst: string, files: string[]): Promise<boolean> {
   mkdirSync(dst, { recursive: true, mode: 0o700 });
-  const r = await run('/usr/bin/perl', ['-e', CLONE, src, dst], {
-    input: files.join('\0') + '\0',
-    timeoutMs: 120_000
-  });
+  const r =
+    process.platform === 'darwin'
+      ? await run('/usr/bin/perl', ['-e', CLONE, src, dst], {
+          input: files.join('\0') + '\0',
+          timeoutMs: 120_000
+        })
+      : { stdout: '', ok: false };
   const ok = Number.parseInt(r.stdout.trim(), 10);
   if (r.ok && ok === files.length) return true;
   // Not APFS, or perl missing: a plain copy of what the clone missed.

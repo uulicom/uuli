@@ -16,6 +16,7 @@
     wide = false,
     contained = false,
     busy = false,
+    disabled = false,
     danger = true,
     onconfirm,
     oncancel,
@@ -29,6 +30,7 @@
     /** Keep the header and actions fixed when a child owns the scroll area. */
     contained?: boolean;
     busy?: boolean;
+    disabled?: boolean;
     danger?: boolean;
     onconfirm: () => void | Promise<void>;
     oncancel: () => void;
@@ -114,6 +116,7 @@
         variant={danger ? 'danger' : 'primary'}
         class={danger ? 'text-status-danger-label! bg-status-danger-surface!' : ''}
         {busy}
+        {disabled}
         onclick={() => void onconfirm()}
       >
         {confirm}

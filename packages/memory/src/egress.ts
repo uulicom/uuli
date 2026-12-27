@@ -27,6 +27,7 @@ interface Row {
   stage_attempt: number | null;
   cache_read_tokens: number | null;
   cache_write_tokens: number | null;
+  cost_usd: number | null;
   id: string;
   at: Date;
   purpose: string;
@@ -57,6 +58,7 @@ function row(r: Row): EgressEntry {
     ...(r.agent_id == null ? {} : { agentId: r.agent_id }),
     ...(r.stage_attempt == null ? {} : { stageAttempt: r.stage_attempt }),
     ...(r.cache_read_tokens == null ? {} : { cacheReadTokens: r.cache_read_tokens }),
+    ...(r.cost_usd == null ? {} : { costUsd: r.cost_usd }),
     ...(r.cache_write_tokens == null ? {} : { cacheWriteTokens: r.cache_write_tokens }),
     at: r.at.toISOString(),
     purpose: r.purpose,
@@ -132,7 +134,7 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
   const used = done.toolsUsed ? JSON.stringify(done.toolsUsed) : null;
   await db.query(
     `update egress set ok = $2, tokens = $3, ms = $4, input_tokens=$7, output_tokens=$8,
-            cache_read_tokens=$9, cache_write_tokens=$10,
+            cache_read_tokens=$9, cache_write_tokens=$10, cost_usd=$11,
             tools_used = case when $5 then $6::jsonb else tools_used end
       where id = $1`,
     [
@@ -145,7 +147,10 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
       done.inputTokens ?? null,
       done.outputTokens ?? null,
       done.cacheReadTokens ?? null,
-      done.cacheWriteTokens ?? null
+      done.cacheWriteTokens ?? null,
+      typeof done.costUsd === 'number' && Number.isFinite(done.costUsd) && done.costUsd >= 0
+        ? done.costUsd
+        : null
     ]
   );
 }

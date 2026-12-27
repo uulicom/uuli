@@ -675,7 +675,10 @@
                       <Dropdown
                         label={'Mode for ' + task.title}
                         options={modes.filter(
-                          (m) => developer || m.value === 'ask' || m.value === 'plan'
+                          (m) =>
+                            (developer && !target.managedOnly) ||
+                            m.value === 'ask' ||
+                            m.value === 'plan'
                         )}
                         bind:value={stageModes[i]}
                       />

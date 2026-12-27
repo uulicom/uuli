@@ -162,7 +162,7 @@ async function replacement(i: Input, access: AccessChoice): Promise<Replacement>
     (p) =>
       (!i.profileId || p.id === i.profileId) &&
       (!i.provider || p.cli === i.provider) &&
-      supportsAuto(p.cli) &&
+      (supportsAuto(p.cli) || (p.cli === 'acp' && !p.chatOnly)) &&
       !p.signInId
   );
   const p = options[0];

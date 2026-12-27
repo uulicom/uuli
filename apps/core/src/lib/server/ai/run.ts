@@ -1,3 +1,5 @@
+import { acpLaunch } from './acp/launch.ts';
+import type { AcpLaunch } from './acp/registry.ts';
 import { activeDeadline } from '../decision-time.ts';
 import { createInterface } from 'node:readline';
 import { DriverSummary } from './driver-summary.ts';
@@ -105,6 +107,8 @@ export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
 }
 
 export interface CliRun {
+  acp?: AcpLaunch;
+  acpBridge?: import('./acp/windows.ts').WindowsBridge;
   prewarm?: boolean;
   warmSelection?: import('./claude-warm.ts').ClaudeSelection;
   native?: import('./native-work.ts').NativeWork;
@@ -285,6 +289,18 @@ async function execute(run: CliRun): Promise<CliOut> {
       run.args.includes('--always-approve'))
   )
     throw Error('Grok requires a current matching session.');
+  if (
+    run.cli === 'acp' &&
+    ((process.platform === 'win32' && !run.acpBridge) ||
+      !run.acp ||
+      run.native ||
+      !run.driver ||
+      run.env ||
+      run.prewarm ||
+      run.args.length ||
+      run.input)
+  )
+    throw Error('Invalid ACP invocation.');
   watcher?.(run);
   if (standIn) return standIn(run);
   if (isSandboxed()) throw new NoAiInSandbox();
@@ -374,7 +390,7 @@ export function useCodexRules(profile: string, home: string) {
 // Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
-  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama' | 'lmstudio'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'acp' | 'ollama' | 'lmstudio'>,
   home: string,
   profile: string,
   folder: string,
@@ -502,7 +518,7 @@ function supportsConfigMask() {
 
 // Restrict the whole process tree, including Claude calls with approved external tools.
 export function providerBox(
-  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama' | 'lmstudio'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'acp' | 'ollama' | 'lmstudio'>,
   home: string,
   profile: string,
   folder: string,
@@ -754,6 +770,10 @@ function runProcess(
         ? windowsClaude(guestClaude, run.cwd, env)
         : undefined;
     if (windows) ({ file, prefix } = windows);
+    if (run.cli === 'acp' && run.acp) {
+      executable = run.acp.binary;
+      ({ file, prefix } = acpLaunch(run.acp, run.cwd, env, run.acpBridge));
+    }
     if (run.prewarm && process.platform === 'linux') {
       if (!guestClaude || !verifyClaude) throw Error('Unverified Claude executable.');
       ({ file, prefix } = linuxClaude(guestClaude, run.cwd, env));
@@ -762,6 +782,7 @@ function runProcess(
       process.platform === 'darwin' &&
       run.cli !== 'grok' &&
       run.cli !== 'agy' &&
+      run.cli !== 'acp' &&
       run.cli !== 'ollama' &&
       run.cli !== 'lmstudio' &&
       (run.cli === 'claude'

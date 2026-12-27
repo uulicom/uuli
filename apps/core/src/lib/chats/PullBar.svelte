@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import { reviewKey, type OpenChanges } from './diff-review.ts';
+  const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { send, chats } from './store.svelte.ts';
   import Icon from '../ui/Icon.svelte';
   import { pulls, stopPull } from './pulls.svelte.ts';
@@ -32,6 +35,14 @@
               ? 'Merge when green'
               : 'Watch only'} · {job.base}
       </span>{/if}
+    {#if openReview}
+      <button
+        class="text-accent-label hover:underline"
+        onclick={() => openReview({ branch: true })}
+      >
+        Branch changes
+      </button>
+    {/if}
     {#if job.runId}
       <a
         class="text-accent-label hover:underline"

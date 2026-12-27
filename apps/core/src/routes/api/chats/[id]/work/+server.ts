@@ -220,6 +220,21 @@ export async function GET({ params, url }) {
  * the bar needs no second read.
  */
 export async function POST({ params, request }) {
+  const body = (await request.json()) as Record<string, unknown>;
+  if (body.terminal === true) {
+    const { terminalScope } = await import('#lib/server/live/terminal.ts');
+    const grant =
+      typeof body.session === 'string' ? await terminalScope(params.id, body.session) : null;
+    if (!grant) {
+      record('chat.worktreeOpen', { outcome: 'stale' });
+      error(403, 'Check this chat’s project and file access.');
+    }
+    return json(grant, { headers: { 'cache-control': 'no-store' } });
+  }
+  if (body.terminalOutcome === 'opened' || body.terminalOutcome === 'failed') {
+    record('chat.worktreeOpen', { outcome: body.terminalOutcome });
+    return json({ ok: true });
+  }
   const chat = await getChat(params.id);
   if (!chat) error(404);
   const last = chat.messages.at(-1);
@@ -228,7 +243,6 @@ export async function POST({ params, request }) {
     last?.role === 'uuli' && !last.failed && !last.trail?.stopped && !waiting(params.id).thinking
       ? line
       : undefined;
-  const body = (await request.json()) as Record<string, unknown>;
   if (
     typeof body.pull === 'number' &&
     typeof body.sha === 'string' &&

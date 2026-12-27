@@ -103,7 +103,12 @@ export async function folders() {
   }));
 }
 
-type Catalog = Awaited<ReturnType<typeof catalog>>;
+// Local, user-named programs have no corresponding remote provider contract.
+async function phoneCatalog(chat?: string) {
+  const c = await catalog(chat);
+  return { ...c, profiles: c.profiles.filter((p) => p.cli !== 'acp') };
+}
+type Catalog = Awaited<ReturnType<typeof phoneCatalog>>;
 const targets = (c: Catalog) =>
   c.profiles
     .filter((p) => !p.signInId)
@@ -115,7 +120,7 @@ const selection = (c: ChatChoice): PickModel => ({
   effort: c.override?.effort ?? ''
 });
 async function options(chat?: string): Promise<PhoneOptions> {
-  const c = await catalog(chat);
+  const c = await phoneCatalog(chat);
   const db = (await memory()).db;
   const team = await roster(db, undefined, targets(c));
   // Show all folder specialists in Agents. Resolve the exact roster again on send.
@@ -204,7 +209,7 @@ export async function startPhoneChat(setup: NewChat, active: () => boolean) {
   if (task && !(await listRow(task))) throw Error();
   let picked: ChatChoice | undefined;
   if (agent || choice) {
-    const c = await catalog();
+    const c = await phoneCatalog();
     const specialist = agent
       ? (await roster(mem.db, folder, targets(c))).find((a) => a.id === agent)
       : undefined;
@@ -231,7 +236,7 @@ export async function startPhoneChat(setup: NewChat, active: () => boolean) {
 }
 async function setModel(chat: string, p: PickModel | null, active: () => boolean) {
   const mem = await memory();
-  const next = p ? (await choose(p, await catalog(chat))).selected : null;
+  const next = p ? (await choose(p, await phoneCatalog(chat))).selected : null;
   const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
   const same = next && old?.profile === next.profile;
   // Mode changes require their own review. Keep the current mode on a

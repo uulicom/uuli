@@ -956,7 +956,12 @@ export function agyResultMeta(stdout: string): {
       lastText = deltas;
       deltas = '';
       for (const [key, n] of Object.entries(asObj(finalResult.usage)))
-        if (key.endsWith('_tokens') && typeof n === 'number' && n >= 0)
+        if (
+          (key.endsWith('_tokens') || key === 'cost_usd') &&
+          typeof n === 'number' &&
+          Number.isFinite(n) &&
+          n >= 0
+        )
           usage[key] = (usage[key] ?? 0) + n;
       if (typeof finalResult.num_turns === 'number') turns = (turns ?? 0) + finalResult.num_turns;
       if (typeof finalResult.duration_seconds === 'number')

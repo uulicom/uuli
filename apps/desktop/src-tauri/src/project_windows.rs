@@ -1,5 +1,7 @@
-//! Each project AppContainer is offline. A verified Claude process
-//! gets only the outgoing Internet client capability. The child joins a kill-on-close job at creation, before its first instruction.
+//! Project AppContainers are offline. Claude and ACP grant only Internet client
+//! access. All three join a kill-on-close job before their first instruction.
+#[path = "acp_windows.rs"]
+pub(super) mod acp;
 #[path = "claude_windows.rs"]
 mod claude;
 use std::io;
@@ -24,6 +26,29 @@ use windows_sys::Win32::{
         Threading::*,
     },
 };
+
+fn argument_line(name: &str, args: Vec<String>) -> Vec<u16> {
+    let mut line = String::from(name);
+    for arg in args {
+        line.push_str(" \"");
+        let mut slashes = 0;
+        for c in arg.chars() {
+            if c == '\\' {
+                slashes += 1;
+                continue;
+            }
+            if c == '"' {
+                slashes = slashes * 2 + 1;
+            }
+            line.extend(std::iter::repeat_n('\\', slashes));
+            line.push(c);
+            slashes = 0;
+        }
+        line.extend(std::iter::repeat_n('\\', slashes * 2));
+        line.push('"');
+    }
+    wide(&line)
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -77,6 +102,15 @@ pub fn prepare(root: &Path) -> io::Result<i32> {
     launch(root, root, None)
 }
 
+struct Profile(Vec<u16>);
+impl Drop for Profile {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteAppContainerProfile(self.0.as_ptr());
+        }
+    }
+}
+
 fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| io::ErrorKind::Other)?;
@@ -85,14 +119,6 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
         "Uuli.{purpose}.{:032x}",
         u128::from_be_bytes(nonce)
     ));
-    struct Profile(Vec<u16>);
-    impl Drop for Profile {
-        fn drop(&mut self) {
-            unsafe {
-                DeleteAppContainerProfile(self.0.as_ptr());
-            }
-        }
-    }
     let _profile;
     let mut capabilities = SECURITY_CAPABILITIES::default();
     let mut string = null_mut();
@@ -182,6 +208,22 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
         (cmd, line)
     };
     let dir = wide(cwd.to_str().ok_or(io::ErrorKind::InvalidInput)?);
+    let live = || {
+        owner
+            .as_ref()
+            .map_or_else(|| root.join("active").is_file(), claude::Owner::alive)
+    };
+    spawn(&capabilities, &cmd, &mut line, &dir, live, None)
+}
+
+fn spawn(
+    capabilities: &SECURITY_CAPABILITIES,
+    cmd: &[u16],
+    line: &mut [u16],
+    dir: &[u16],
+    live: impl Fn() -> bool,
+    bridge: Option<acp::Bridge>,
+) -> io::Result<i32> {
     // SAFETY: input and output buffers have the exact API layouts. Only the
     // three standard pipes are inheritable. No access token is reused.
     unsafe {
@@ -223,7 +265,7 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
         attribute(
             list,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-            &capabilities,
+            capabilities,
         )?;
         attribute(list, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?;
         attribute(list, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &pipes)?;
@@ -234,6 +276,10 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
         start.StartupInfo.hStdOutput = pipes[1];
         start.StartupInfo.hStdError = pipes[2];
         start.lpAttributeList = list;
+        if !live() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let environment = bridge.map(|bridge| bridge.listen(job)).transpose()?;
         let mut child = PROCESS_INFORMATION::default();
         check(CreateProcessW(
             cmd.as_ptr(),
@@ -241,8 +287,10 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
             null(),
             null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-            null(),
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            environment
+                .as_ref()
+                .map_or(null(), |env| env.as_ptr().cast()),
             dir.as_ptr(),
             &start.StartupInfo,
             &mut child,
@@ -251,13 +299,7 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
         loop {
             match WaitForSingleObject(child.hProcess, 100) {
                 WAIT_OBJECT_0 => break,
-                WAIT_TIMEOUT
-                    if owner
-                        .as_ref()
-                        .map_or_else(|| root.join("active").is_file(), claude::Owner::alive) =>
-                {
-                    continue
-                }
+                WAIT_TIMEOUT if live() => continue,
                 WAIT_TIMEOUT => {
                     TerminateJobObject(job, 1);
                     WaitForSingleObject(child.hProcess, 2000);

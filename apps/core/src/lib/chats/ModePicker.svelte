@@ -10,6 +10,7 @@
     value,
     chat,
     locked,
+    managedOnly = false,
     active = false,
     style,
     provider,
@@ -18,6 +19,7 @@
     value: ChatMode;
     chat?: string;
     locked: boolean;
+    managedOnly?: boolean;
     active?: boolean;
     style: string;
     provider: string;
@@ -27,7 +29,7 @@
   let compare: HTMLDialogElement;
   let pending = $state<{ mode: ChatMode; scope: ModeScope } | undefined>();
   let loading = $state(false);
-  const commands = $derived(platform.can('live-commands'));
+  const commands = $derived(!managedOnly && platform.can('live-commands'));
   const choices = $derived(chatModes(commands, value));
   const linux = $derived(platform.os === 'linux');
   const detail: Record<ChatMode, string> = $derived({
@@ -99,9 +101,11 @@
     </button>
   </header>
   <p class="text-small text-content-secondary px-5 pb-3">
-    {provider} · {commands
-      ? 'Auto uses your provider’s automatic review when supported. Other modes use Uuli’s controls.'
-      : 'Choose how Uuli handles requests. Work sessions and commands are unavailable on this computer.'}
+    {provider} · {managedOnly
+      ? 'Uuli reviews tool requests from this agent. Choose Plan to keep the project read-only.'
+      : commands
+        ? 'Auto uses your provider’s automatic review when supported. Other modes use Uuli’s controls.'
+        : 'Choose how Uuli handles requests. Work sessions and commands are unavailable on this computer.'}
   </p>
   <div class="mx-3 grid gap-1">
     {#each choices as mode (mode.value)}

@@ -1,0 +1,250 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { platform } from '../platform.svelte.ts';
+  import Icon from '../ui/Icon.svelte';
+  import ToolbarMenu from './ToolbarMenu.svelte';
+  import TerminalPane from './TerminalPane.svelte';
+  import { terminalClient, shortcut, type TerminalTab } from './terminal-client.ts';
+
+  let {
+    chat,
+    session,
+    onInsert
+  }: {
+    chat: string;
+    session: string;
+    onInsert: (text: string) => void;
+  } = $props();
+  const client = $derived(terminalClient(chat, session));
+  let opened = $state(false);
+  let ready = $state(false);
+  let tabs = $state<TerminalTab[]>([]);
+  let shells = $state<string[]>([]);
+  let active = $state('');
+  let panes = $state<string[]>([]);
+  let busy = $state(false);
+  let message = $state('');
+  let shellMenu = $state(false);
+  let ended = false;
+  const mac = $derived(platform.os === 'darwin');
+  const visible = $derived(!ready ? [] : panes.flatMap((id) => tabs.filter((t) => t.ptyId === id)));
+  const button =
+    'pressable grid size-7 place-items-center rounded-8 text-content-secondary hover:bg-surface-inset hover:text-content-primary disabled:opacity-50';
+  const current = $derived(tabs.find((t) => t.ptyId === active));
+  const split = $derived(visible.length > 1);
+  const splitLabel = $derived(
+    split ? 'Show one pane' : 'Split terminal (' + (mac ? '⌘D' : 'Ctrl+D') + ')'
+  );
+
+  function select(id: string) {
+    if (!panes.includes(id))
+      panes = panes.length === 2 ? panes.map((p) => (p === active ? id : p)) : [id];
+    active = id;
+  }
+  function problem(e: unknown) {
+    message =
+      typeof e === 'string'
+        ? e
+        : 'Check this chat’s project and file access, then reopen the terminal.';
+  }
+  async function add(divide = false, shell?: string) {
+    if (busy || ended || !ready) return;
+    if (divide && split) {
+      panes = [active];
+      return;
+    }
+    busy = true;
+    shellMenu = false;
+    message = '';
+    try {
+      const tab = await client.create(shell);
+      tabs.push(tab);
+      panes = divide && active ? [active, tab.ptyId] : [tab.ptyId];
+      active = tab.ptyId;
+    } catch (e) {
+      problem(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function close(id: string) {
+    if (busy) return;
+    busy = true;
+    message = '';
+    try {
+      await client.close(id);
+      tabs = tabs.filter((t) => t.ptyId !== id);
+      panes = panes.filter((p) => p !== id);
+      if (id === active) select(panes[0] ?? tabs.at(-1)?.ptyId ?? '');
+      if (!tabs.length) opened = false;
+    } catch (e) {
+      problem(e);
+    } finally {
+      busy = false;
+    }
+  }
+  export async function toggle() {
+    if (opened) {
+      opened = false;
+      return;
+    }
+    if (busy) return;
+    ready = false;
+    opened = true;
+    message = '';
+    busy = true;
+    try {
+      const listing = await client.list();
+      if (ended || !opened) return;
+      ready = true;
+      tabs = listing.tabs;
+      shells = listing.shells;
+      panes = panes.filter((id) => tabs.some((tab) => tab.ptyId === id));
+      if (!tabs.some((t) => t.ptyId === active)) select(tabs.at(-1)?.ptyId ?? '');
+      if (!tabs.length) {
+        busy = false;
+        await add();
+      }
+    } catch (e) {
+      problem(e);
+    } finally {
+      busy = false;
+    }
+  }
+  onDestroy(() => {
+    ended = true;
+  });
+  onMount(() => {
+    function keys(e: KeyboardEvent) {
+      if (
+        !e.isTrusted ||
+        e.defaultPrevented ||
+        document.querySelector('dialog[open], [role="dialog"][data-state="open"]')
+      )
+        return;
+      const action = shortcut(e, mac);
+      if (!action || (!opened && action !== 'toggle')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (action === 'toggle') void toggle();
+      else void add(action === 'split');
+    }
+    window.addEventListener('keydown', keys, true);
+    return () => window.removeEventListener('keydown', keys, true);
+  });
+</script>
+
+{#if opened}
+  <section
+    aria-label="Terminal"
+    class="flex h-[clamp(11rem,34vh,28rem)] min-w-0 shrink-0 flex-col border-t border-border-subtle bg-surface-sunken text-small"
+  >
+    <div
+      class="flex min-h-10 items-center gap-1 border-b border-border-subtle bg-surface-card px-2"
+    >
+      <div class="flex min-w-0 flex-1 gap-1 overflow-x-auto py-1">
+        {#each ready ? tabs : [] as tab, i (tab.ptyId)}
+          <div
+            class="flex items-center rounded-8 pe-0.5 {active === tab.ptyId
+              ? 'bg-accent-surface text-accent-label'
+              : 'text-content-secondary hover:bg-surface-inset'}"
+          >
+            <button
+              type="button"
+              aria-pressed={active === tab.ptyId}
+              class="flex h-7 shrink-0 items-center gap-1.5 px-2 font-medium"
+              onclick={() => select(tab.ptyId)}
+              title={tab.worktreePath}
+            >
+              <Icon name="terminal" size={15} />{tab.title}
+              {i + 1}
+            </button>
+            <button
+              aria-label={'Close terminal ' + (i + 1)}
+              title="Close tab and end its processes"
+              class={button}
+              disabled={busy}
+              onclick={() => close(tab.ptyId)}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        {/each}
+      </div>
+      {#if ready && current}
+        <span
+          class="hidden max-w-40 truncate font-mono text-caption text-content-muted lg:block"
+          title={current.worktreePath}
+        >
+          {current.worktreePath.split(/[\\/]/).at(-1)}
+        </span>
+      {/if}
+      <button
+        class={button}
+        disabled={busy || !ready}
+        title={mac ? 'New terminal (⌘⇧T)' : 'New terminal (Ctrl+Shift+T)'}
+        aria-label="New terminal"
+        onclick={() => add()}
+      >
+        <Icon name="plus" size={18} />
+      </button>
+      {#if ready && shells.length > 1}
+        <ToolbarMenu
+          label="Choose shell"
+          bind:open={shellMenu}
+          class="w-5 h-7 rounded-8"
+          width="w-52"
+        >
+          {#snippet trigger()}<Icon name="chevron-down" size={14} />{/snippet}
+          {#each shells as shell}
+            <button
+              class="flex min-h-9 w-full items-center gap-2 rounded-8 px-2.5 hover:bg-surface-inset"
+              onclick={() => add(false, shell)}
+            >
+              <Icon name="terminal" size={16} />{shell}
+            </button>
+          {/each}
+        </ToolbarMenu>
+      {/if}
+      <button
+        class={button}
+        disabled={busy || !active || !ready}
+        title={splitLabel}
+        aria-label={splitLabel}
+        aria-pressed={split}
+        onclick={() => add(true)}
+      >
+        <Icon name="split-terminal" size={17} />
+      </button>
+      <button
+        class={button}
+        title={mac ? 'Hide terminal (⌘J)' : 'Hide terminal (Ctrl+J)'}
+        aria-label="Hide terminal"
+        onclick={toggle}
+      >
+        <Icon name="chevron-down" size={17} />
+      </button>
+    </div>
+    {#if message}
+      <p role="alert" class="px-3 py-1.5 text-small text-status-danger-label">{message}</p>
+    {:else if busy && (!ready || !tabs.length)}
+      <p role="status" class="px-3 py-2 text-small text-content-secondary">Opening terminal…</p>
+    {/if}
+    <div class="flex min-h-0 flex-1 divide-x divide-border-subtle">
+      {#each visible as tab (tab.ptyId)}
+        <TerminalPane
+          {tab}
+          {client}
+          {onInsert}
+          active={tab.ptyId === active}
+          activate={() => (active = tab.ptyId)}
+          exited={(code) => {
+            tab.exitCode = code;
+            tab.alive = false;
+          }}
+        />
+      {/each}
+    </div>
+  </section>
+{/if}

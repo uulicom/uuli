@@ -151,7 +151,7 @@ async function startOne(
           {
             profile: pick.profileId,
             override: { model: pick.model ?? '', effort: pick.effort ?? '' },
-            mode: supportsAuto(pick.cli) ? requested : undefined
+            mode: supportsAuto(pick.cli) || pick.cli === 'acp' ? requested : undefined
           },
           'worker'
         )
@@ -217,7 +217,7 @@ async function startOne(
 async function availableAgents(folder?: string) {
   const available = await catalog().catch(() => ({ profiles: [], primary: '' }));
   const profiles = available.profiles
-    .filter((p) => !p.signInId)
+    .filter((p) => !p.signInId && !p.chatOnly)
     .sort((a, b) => Number(b.id === available.primary) - Number(a.id === available.primary));
   const agents = await roster(
     (await memory()).db,
@@ -480,7 +480,15 @@ export async function startChats(
               icon: a.id.startsWith('inline-') ? undefined : a.icon,
               spec: workerSpec(a.id, a.target),
               provider: AI_NAME[profile.cli],
-              preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
+              ...(profile.cli === 'acp' && { managedOnly: true }),
+              preferred:
+                profile.cli === 'acp'
+                  ? a.target.mode === 'plan'
+                    ? 'plan'
+                    : 'ask'
+                  : supportsAuto(profile.cli)
+                    ? a.target.mode
+                    : undefined,
               label: [
                 a.name,
                 !a.id.startsWith('inline-') && AI_NAME[profile.cli],

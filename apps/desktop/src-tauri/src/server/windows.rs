@@ -38,7 +38,20 @@ static JOB: OnceLock<Result<Job, i32>> = OnceLock::new();
 /// What the first Ctrl+C or console close runs.
 static QUIT: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
 
-struct Job(HANDLE);
+pub(crate) struct Job(HANDLE);
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: This object owns the job handle for its entire lifetime.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub(crate) fn terminal_job(process: HANDLE) -> Option<Job> {
+    let job = make_job().ok()?;
+    // SAFETY: The PTY still owns this process and the job was just created.
+    (unsafe { AssignProcessToJobObject(job.0, process) } != 0).then_some(job)
+}
+
 // SAFETY: a job handle is a kernel handle; any thread may use it.
 unsafe impl Send for Job {}
 // SAFETY: as above; the shell only reads the handle after it is made.

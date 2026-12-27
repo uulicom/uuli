@@ -54,6 +54,11 @@ export class ForeignProfileError extends Error {
  * `ownProfileDir`. A saved pick is a detected login, so this stops only a request that named one.
  */
 export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
+  // An ACP registration is an opaque key. Never give its process other providers' keys.
+  if (agent.cli === 'acp') {
+    const { HOME, LANG, LC_ALL, TZ, USER, TMPDIR } = process.env;
+    return { HOME, LANG, LC_ALL, TZ, USER, TMPDIR, ...windowsProfileEnv(process.env), PATH: path };
+  }
   if (agent.profileDir && !ownProfileDir(agent.profileDir)) throw new ForeignProfileError();
   // Windows spells the variable `Path`; a second spelling beside PATH would leave the child
   // with two values and the tool lookup reading the old one.
@@ -241,7 +246,7 @@ export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
       ? ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', ...SIGN_IN_ENV]
       : agent.cli === 'agy'
         ? ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']
-        : agent.cli === 'ollama' || agent.cli === 'lmstudio'
+        : agent.cli === 'acp' || agent.cli === 'ollama' || agent.cli === 'lmstudio'
           ? []
           : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
   ]);
