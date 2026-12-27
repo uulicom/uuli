@@ -224,12 +224,16 @@ export async function POST({ params, request }) {
   if (body.terminal === true) {
     const { terminalScope } = await import('#lib/server/live/terminal.ts');
     const grant =
-      typeof body.session === 'string' ? await terminalScope(params.id, body.session) : null;
+      typeof body.session === 'string' &&
+      (body.original === undefined || typeof body.original === 'string')
+        ? await terminalScope(params.id, body.session, body.original)
+        : null;
     if (!grant || grant === 'unavailable') {
       record('chat.worktreeOpen', { outcome: 'stale' });
       if (grant === 'unavailable') error(409, 'This worktree is no longer available.');
       error(403, 'Check this chat’s project and file access.');
     }
+    if ('recovery' in grant) record('chat.worktreeOpen', { outcome: 'stale' });
     return json(grant, { headers: { 'cache-control': 'no-store' } });
   }
   if (body.terminalOutcome === 'opened' || body.terminalOutcome === 'failed') {

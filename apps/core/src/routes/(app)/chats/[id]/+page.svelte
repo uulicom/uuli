@@ -1403,6 +1403,7 @@
           answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
   );
   let workspaceTools = $state<WorkspaceTools>();
+  let workBar = $state<WorkBar>();
   let terminalDrawer = $state<TerminalDrawer>();
   const terminalAvailable = $derived(
     platform.projectDesktop &&
@@ -2887,6 +2888,7 @@
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
         {#if platform.macDesktop}<PullBar chat={id} />{/if}
         <WorkBar
+          bind:this={workBar}
           chat={id}
           answers={lines.length * 2 + (thinking ? 1 : 0)}
           answering={!!liveLine}
@@ -3178,6 +3180,12 @@
         chat={id}
         session={work.view?.session?.id ?? ''}
         openPreferred={workspaceTools?.openTerminal}
+        onFresh={async (project) => {
+          const target = id;
+          previews.active = '';
+          await tick();
+          if (workBar && target === id) await workBar.reviewFresh(project);
+        }}
         onInsert={insertExcerpt}
       />
     {/key}

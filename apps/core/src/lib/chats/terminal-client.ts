@@ -17,7 +17,16 @@ type Frame = { next: number; reset: boolean; data: string; exitCode: number | nu
 type Grant = { payload: string; signature: string; expires: number };
 type Desktop = { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
 
-export function terminalClient(chat: string, session: string) {
+export type TerminalRecovery = { project: string; original?: string };
+export class MissingWorktree extends Error {
+  readonly recovery: TerminalRecovery;
+  constructor(recovery: TerminalRecovery) {
+    super('The previous working copy is missing.');
+    this.recovery = recovery;
+  }
+}
+
+export function terminalClient(chat: string, session: string, original?: string) {
   const api = '/api/chats/' + encodeURIComponent(chat) + '/work';
   let grant: Grant | undefined;
   let pending: Promise<Grant> | undefined;
@@ -25,9 +34,18 @@ export function terminalClient(chat: string, session: string) {
     const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
     if (!desktop) throw new Error('Open this chat in the desktop app.');
     if (!grant || grant.expires < Date.now() + 5000) {
-      pending ??= send<Grant>(api, 'POST', { terminal: true, session }).finally(() => {
-        pending = undefined;
-      });
+      pending ??= send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
+        terminal: true,
+        session,
+        original
+      })
+        .then((result) => {
+          if ('recovery' in result) throw new MissingWorktree(result.recovery);
+          return result;
+        })
+        .finally(() => {
+          pending = undefined;
+        });
       grant = await pending;
     }
     return desktop.invoke<T>(name, { ...args, grant });

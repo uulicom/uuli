@@ -63,6 +63,8 @@ try {
 
   const launches: string[] = [];
   let missing = false;
+  let recovery = false;
+  let originalRequests = 0;
   await page.route('**/api/platform/worktree-apps/defaults', (route) =>
     route.fulfill({ json: { terminal: 'Warp', editor: 'Cursor' } })
   );
@@ -71,6 +73,14 @@ try {
   );
   await page.route('**/api/chats/test/work', (route) => {
     const request = route.request().postDataJSON();
+    if (recovery && request.terminal) {
+      if (!request.original)
+        return route.fulfill({
+          json: { recovery: { project: '~/Garden', original: 'garden-rev' } }
+        });
+      assert.equal(request.original, 'garden-rev');
+      originalRequests++;
+    }
     if (missing && request.terminal) return route.fulfill({ status: 409, json: {} });
     if (request.worktreeTool) launches.push(request.worktreeTool);
     return route.fulfill({ json: { ok: true, expires: Date.now() + 60000 } });
@@ -137,6 +147,7 @@ try {
         chat: 'test',
         session: 'session',
         openPreferred: tools.openTerminal,
+        onFresh: (project: string) => (document.body.dataset.fresh = project),
         onInsert: (v: string) => (fixture.quote = v)
       }
     });
@@ -218,7 +229,31 @@ try {
   await page.keyboard.press('Meta+j');
   await page.getByRole('alert').filter({ hasText: 'previous worktree' }).waitFor();
   assert.equal(await term.count(), 0);
-  console.log('Terminal, reattachment, app preferences and unavailable checkout passed.');
+  await page.keyboard.press('Meta+j');
+  missing = false;
+  recovery = true;
+  await page.keyboard.press('Meta+j');
+  const fresh = page.getByRole('button', { name: 'Review a fresh copy' });
+  await fresh.waitFor();
+  assert.equal(await term.count(), 0);
+  if (process.env.TERMINAL_SCREENS)
+    await page
+      .getByRole('region', { name: 'Terminal' })
+      .screenshot({ path: process.env.TERMINAL_SCREENS + '/terminal-recovery.png' });
+  await fresh.click();
+  assert.equal(await page.locator('body').getAttribute('data-fresh'), '~/Garden');
+  assert.equal(originalRequests, 0);
+  await page.keyboard.press('Meta+j');
+  await page.getByRole('button', { name: 'Open original folder' }).click();
+  await page.getByText('Original folder', { exact: true }).waitFor();
+  await term.first().waitFor();
+  assert.equal(originalRequests, 1);
+  await page.keyboard.press('Meta+j');
+  await page.keyboard.press('Meta+j');
+  await fresh.waitFor();
+  assert.equal(await term.count(), 0);
+  assert.deepEqual(launches, ['Warp', 'Warp']);
+  console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');
 } finally {
   await browser.close();
 }

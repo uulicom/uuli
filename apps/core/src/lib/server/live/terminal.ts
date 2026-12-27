@@ -1,16 +1,27 @@
 import { createHash } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { projectKey, treeKey } from '../folder-defaults.ts';
 import { macDesktop, worktreeDesktop } from '../homes.ts';
 import { terminalGrant } from '../sign-in.ts';
-import { checkoutIdentity } from './checkout-identity.ts';
+import { canRecoverTerminal } from './session.ts';
+import { checkoutIdentity, matchesCheckoutIdentity } from './checkout-identity.ts';
 import { effectiveSession } from './mode.ts';
-import { linkedCheckout, type Worktree } from './worktree.ts';
+import { commonDir, startingWork, linkedCheckout, type Worktree } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
-// Match the project toolbar. A broken checkout must never fall back to the source folder.
-export async function terminalScope(chat: string, expected: string) {
+// Never infer consent from a failed checkout check. Only an absent folder
+// qualifies. Inaccessible, replaced and unverified checkouts stay blocked.
+function missing(folder: string) {
+  try {
+    return !lstatSync(folder, { throwIfNoEntry: false });
+  } catch {
+    return false;
+  }
+}
+
+export async function terminalScope(chat: string, expected: string, original?: string) {
   if (!macDesktop() && !worktreeDesktop()) return null;
   const mem = await memory();
   const active = await mem.db.query('select 1 from chats where id=$1 and archived_at is null', [
@@ -28,10 +39,43 @@ export async function terminalScope(chat: string, expected: string) {
   if (!project) return null;
   const source = addable(project, access);
   if (!source.ok || (!session && source.kind !== 'code')) return null;
-  if (tree && (tree.source !== source.path || !linkedCheckout(tree))) return 'unavailable';
-  const worktreePath = tree?.folder ?? source.path;
+  if (tree && tree.source !== source.path) return 'unavailable';
+  let worktreePath = tree?.folder ?? source.path;
+  let reviewedRoot: string | undefined;
+  if (tree && !linkedCheckout(tree)) {
+    if (
+      session ||
+      startingWork(chat) ||
+      !canRecoverTerminal(chat) ||
+      !missing(tree.folder) ||
+      commonDir(source.path) !== tree.common ||
+      (tree.identity && !matchesCheckoutIdentity(tree.common, tree.identity.common))
+    )
+      return 'unavailable';
+    reviewedRoot = checkoutIdentity(source.path);
+    if (!reviewedRoot) return null;
+    // This revision binds the choice to the project and missing copy shown.
+    // Only the server determines the path and signs the actual terminal grant.
+    const revision = tree.identity
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              chat,
+              reviewedRoot,
+              tree.source,
+              tree.common,
+              tree.folder,
+              tree.identity
+            ])
+          )
+          .digest('hex')
+      : undefined;
+    if (original === undefined) return { recovery: { project: source.shown, original: revision } };
+    if (original !== revision) return null;
+    worktreePath = source.path;
+  } else if (original !== undefined) return null;
   if (session && session.folder !== worktreePath) return null;
-  const identity = checkoutIdentity(worktreePath);
+  const identity = checkoutIdentity(worktreePath, reviewedRoot);
   if (!identity) return null;
   const key = process.platform === 'win32' ? source.shown.toLowerCase() : source.shown;
   return terminalGrant({

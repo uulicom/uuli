@@ -56,9 +56,9 @@ test(
     const { id } = await createChat({});
     assert.equal(await terminalScope(id, ''), null);
     await mem.setSetting(projectKey(id), '~/Garden');
-    const pathOf = async (chat: string, session = '') => {
-      const grant = await terminalScope(chat, session);
-      assert.ok(grant && typeof grant === 'object');
+    const pathOf = async (chat: string, session = '', original?: string) => {
+      const grant = await terminalScope(chat, session, original);
+      assert.ok(grant && typeof grant === 'object' && 'payload' in grant);
       return JSON.parse(grant.payload).scope.worktreePath;
     };
     assert.equal(await pathOf(id), root);
@@ -73,8 +73,30 @@ test(
     assert.equal(await pathOf(other), folder);
     await mem.setSetting(projectKey(other), '~/Garden');
     git('worktree', 'remove', folder);
-    assert.equal(await terminalScope(other, ''), 'unavailable');
+    const offer = await terminalScope(other, '');
+    assert.ok(offer && typeof offer === 'object' && 'recovery' in offer);
+    assert.equal(offer.recovery.project, '~/Garden');
+    const original = offer.recovery.original;
+    assert.ok(original);
+    assert.equal(await terminalScope(other, '', 'stale'), null);
+    assert.equal(await terminalScope(id, '', original), null);
+    assert.equal(await pathOf(other, '', original), root);
     await mem.setSetting('access', { ...access, privateMode: true });
     assert.equal(await terminalScope(other, ''), null);
+    assert.equal(await terminalScope(other, '', original), null);
+    await mem.setSetting('access', { ...access, liveWrites: false });
+    assert.equal(await terminalScope(other, '', original), null);
+    await mem.setSetting('access', access);
+    mkdirSync(folder);
+    assert.equal(await terminalScope(other, '', original), 'unavailable');
+    const fresh = await beginWork(other, root, 'head');
+    assert.ok(fresh.ok, fresh.ok ? '' : fresh.message);
+    assert.notEqual(fresh.session.folder, folder);
+    assert.equal(await pathOf(other, fresh.session.id), fresh.session.folder);
+    assert.equal(await terminalScope(other, '', original), null);
+    git('worktree', 'remove', fresh.session.folder);
+    assert.equal(await terminalScope(other, ''), 'unavailable');
+    stopSession(other);
+    assert.equal(await terminalScope(other, '', original), null);
   }
 );
