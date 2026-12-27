@@ -402,6 +402,9 @@ alter table chats add column if not exists folder_id text;
 -- false they chose to show its title (apps/core chat-privacy.ts).
 alter table chats add column if not exists title_private boolean;
 alter table chats add column if not exists title_renamed boolean not null default false;
+-- An explicit interaction survives clearing a draft. Viewing alone only postpones expiry.
+alter table chats add column if not exists interacted boolean not null default false;
+alter table chats add column if not exists last_viewed_at timestamptz;
 create index if not exists chats_folder on chats (folder_id);
 
 -- What left this Mac for an AI: one row per request, written before it is sent.

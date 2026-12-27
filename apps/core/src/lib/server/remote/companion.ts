@@ -19,7 +19,7 @@ import { listView } from '../../keepers/views.ts';
 import { board } from '../../keepers/list-board.ts';
 import { listFolders } from '../chat-folders.ts';
 import { catalog, chatChoiceKey, checkedChoice } from '../chat-models.ts';
-import { createChat, waiting } from '../chats.ts';
+import { createChat, markChatRetained, waiting } from '../chats.ts';
 import { logApproval } from '../approval-history.ts';
 import { sessionOf, setPreset } from '../live/session.ts';
 import { record } from '../diagnostics.ts';
@@ -246,6 +246,7 @@ async function setModel(chat: string, p: PickModel | null, active: () => boolean
     const session = sessionOf(chat);
     if (session?.preset) setPreset(chat, session.id, '');
   }
+  await markChatRetained(chat);
   await mem.setSetting(chatChoiceKey(chat), next);
   if (!same && old?.mode) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
   record('chat.modelChoice', { scope: 'chat', outcome: next ? 'saved' : 'reset' });

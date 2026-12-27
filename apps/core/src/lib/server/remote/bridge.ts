@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { changes, fingerprints } from '@uuli/remote-protocol';
 import type { Action, Media, Message, Peer, Permit, Progress, Result } from '@uuli/remote-protocol';
 import type { PermitAsk } from '../../permits/types.ts';
+import { hasStoredActivity } from '../../chats/activity.ts';
 import { archivedFamilies } from '../../chats/chat-move.ts';
 import { MAX_BYTES } from '../../chats/attachments.ts';
 import { answerPermit, permitAsks, watchPermits } from '../ai/permits.ts';
@@ -17,6 +18,8 @@ import {
   deleteChat,
   getChat,
   listChats,
+  markChatRetained,
+  touchEmptyChat,
   say,
   stopAnswer,
   waiting,
@@ -101,6 +104,7 @@ const request = z.discriminatedUnion('type', [
     chatId,
     confirmedIds: z.array(chatId).min(1).max(256)
   }),
+  z.strictObject({ type: z.literal('chat.retain'), chatId }),
   z.strictObject({ type: z.literal('chats.read'), chatId, known: revision.optional() }),
   z.strictObject({
     type: z.literal('chats.send'),
@@ -395,7 +399,12 @@ async function chatList() {
   const available = within(await folders(), MAX_REPLY / 2);
   const chats = within(
     rows
-      .filter((row) => !row.private && !archived.has(row.id))
+      .filter(
+        (row) =>
+          !row.private &&
+          !archived.has(row.id) &&
+          (hasStoredActivity(row) || waiting(row.id).thinking)
+      )
       .map((row) => ({
         chatId: row.id,
         title: row.title,
@@ -885,9 +894,13 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         chatUpdated();
         return { deletedChatIds: action.confirmedIds, cleanupWarning };
       }
+      case 'chat.retain':
+        await markChatRetained(action.chatId);
+        return {};
       case 'chats.read': {
         const found = await getChat(action.chatId);
         if (!found) throw Error();
+        if (!found.messages.length) await touchEmptyChat(action.chatId);
         const lines = found.messages.filter((line) => !line.trail?.internalPrompt).slice(-100);
         const attachments = await mediaForChat(action.chatId, lines);
         const messages = lines.map<Message>(({ id, role, text, trail }) => ({

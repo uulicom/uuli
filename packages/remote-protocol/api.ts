@@ -212,6 +212,7 @@ export type Action =
       confirmedIds: string[];
       cleanup?: { revision: string; choices: TreeChoice[] };
     }
+  | { type: 'chat.retain'; chatId: string }
   | { type: 'chats.read'; chatId: string; known?: string }
   | { type: 'chats.send'; chatId?: string; text: string; setup?: NewChat }
   | { type: 'media.read'; chatId: string; mediaId: string; offset: number; page?: number }

@@ -144,12 +144,18 @@ startupStep('requests');
 try {
   await (await memory()).finishOpenEgress();
   const { recover } = await import('#lib/server/workflows/engine.ts');
-  const { activeChats } = await import('#lib/server/chats.ts');
+  const { activeChats, pruneEmptyChats } = await import('#lib/server/chats.ts');
   void beginReporting?.(() => !Object.keys(activeChats()).length).catch(() => {});
   await recover((await memory()).db, Object.keys(activeChats()));
   if (!g.uuliPruneClock) {
     const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');
     await restoreQuestions();
+    // Allow restored windows to announce their current chat before the first sweep.
+    if (process.env.UULI_NO_WATCH !== '1') {
+      setInterval(() => {
+        void pruneEmptyChats().catch(() => console.error('uuli: could not expire empty chats'));
+      }, 5 * 60_000).unref();
+    }
   }
   const { drain } = await import('#lib/server/workflows/runtime.ts');
   void drain();

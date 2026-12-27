@@ -1,3 +1,4 @@
+import { hasStoredActivity } from './activity.ts';
 import {
   attachmentForm,
   attachmentReasons,
@@ -40,6 +41,7 @@ export interface ChatRow {
   /** The user's own choice from the menu: true private, false show its title, null by the rules. */
   title_private?: boolean | null;
   title_renamed?: boolean;
+  retained?: boolean;
 }
 
 // Only the bubble can read this window's copy. JSON, history and actions use the saved text.
@@ -135,11 +137,10 @@ export interface Thread {
 // The list count can stay zero from chat creation through the first answer.
 export function hasChatActivity(
   state: Thread,
-  row: Pick<ChatRow, 'id' | 'count' | 'title_renamed'>
+  row: Pick<ChatRow, 'id' | 'count' | 'title_renamed' | 'retained'>
 ) {
   return (
-    row.title_renamed === true ||
-    row.count !== 0 ||
+    hasStoredActivity(row) ||
     !!state.thinking[row.id] ||
     !!state.lines[row.id]?.some((line) => !line.blocked)
   );

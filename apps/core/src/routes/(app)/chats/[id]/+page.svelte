@@ -109,7 +109,7 @@
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
   import { followTail } from '#lib/chats/follow-tail.ts';
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
-  import { noteCard, updateReads } from '#lib/chats/store.svelte.ts';
+  import { newestChatPath, noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
@@ -182,6 +182,30 @@
     };
   });
   const chat = $derived(chats.list.find((c) => c.id === id));
+  // Keep a blank editor alive across a long session. Start its grace period on departure.
+  const placeholder = $derived(
+    chat?.count === 0 && !chat.title_renamed && !chat.retained ? id : ''
+  );
+  $effect(() => {
+    const active = placeholder;
+    if (!active) return;
+    const touch = () => {
+      void fetch('/api/chats/' + encodeURIComponent(active), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ viewingPlaceholder: true }),
+        keepalive: true
+      }).catch(() => {});
+    };
+    touch();
+    const timer = setInterval(touch, 60 * 60 * 1000);
+    window.addEventListener('pagehide', touch);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', touch);
+      touch();
+    };
+  });
   // Request history before the provider settings and the long-lived progress stream.
   // On a warm open keep displaying the cached thread during the refresh.
   const historyReady = $derived(chats.lines[id] !== undefined);
@@ -1162,7 +1186,7 @@
     const target = id;
     if (!(await reviewTrees([target], 'Delete')) || id !== target) return;
     if (!(await runSave(() => removeChat(target), toast))) return;
-    await goto(chats.list[0] ? `/chats/${chats.list[0].id}` : '/home');
+    await goto(newestChatPath());
   }
 
   function cancelConfirm() {

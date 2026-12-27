@@ -832,10 +832,7 @@ test('a paired phone opens folder and loose chats, chooses a named agent and cha
   const opened = await getChat(id);
   assert.equal(opened?.chat.context, 'agent:' + agent.id);
   assert.equal(agent.icon, 'portrait:pm');
-  assert.equal(
-    (await send({ type: 'chats.list' })).chats?.find((c) => c.chatId === id)?.agent,
-    agent.id
-  );
+  assert.ok(!(await send({ type: 'chats.list' })).chats?.some((c) => c.chatId === id));
   assert.equal((await send({ type: 'chats.read', chatId: id })).agent, agent.id);
   assert.equal(opened?.chat.folder_id, folder.id);
   const loose = await startPhoneChat({}, () => true);
@@ -843,6 +840,10 @@ test('a paired phone opens folder and loose chats, chooses a named agent and cha
   const codex = options.profiles.find((p) => p.provider === 'Codex')!;
   const choice = { profile: codex.id, model: 'example', effort: 'medium' };
   await send({ type: 'models.set', chatId: id, choice });
+  assert.equal(
+    (await send({ type: 'chats.list' })).chats?.find((c) => c.chatId === id)?.agent,
+    agent.id
+  );
   assert.deepEqual((await send({ type: 'options.read', chatId: id })).options?.choice, choice);
   assert.equal(await mem.getSetting(chatChoiceKey(loose)), null);
   await assert.rejects(

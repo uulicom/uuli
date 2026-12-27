@@ -53,6 +53,7 @@ function save(slot: string) {
       const body = JSON.stringify({
         slot,
         body: saved || null,
+        hasAttachments: !!entry?.files?.length,
         original: entry?.original
       });
       const result = await fetch(endpoint, {

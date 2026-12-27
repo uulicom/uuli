@@ -12,7 +12,7 @@ import { logFolderModes } from './approval-history.ts';
 import { sessionOf, setPreset, revokeMoved, revokeInherited } from './live/session.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import { finishDeletedChats, stopChatWork, waiting } from './chats.ts';
+import { chatListChanged, finishDeletedChats, stopChatWork, waiting } from './chats.ts';
 import { ACTIVE_MOVE, hasSeparateWorker, WORKER_MOVE } from '../chats/chat-move.ts';
 import { record } from './diagnostics.ts';
 
@@ -250,7 +250,10 @@ export async function moveChats(
         relocated,
         folder
       ]);
-      await tx.query('update chats set folder_id=$2 where id=any($1::text[])', [relocated, folder]);
+      await tx.query('update chats set folder_id=$2, interacted=true where id=any($1::text[])', [
+        relocated,
+        folder
+      ]);
     }
     // Only explicitly selected chats adopt new folder settings.
     if (selected) {
@@ -277,6 +280,7 @@ export async function moveChats(
     if (s?.preset && (s.preset.profile !== next?.profile || s.preset.mode !== next?.mode))
       setPreset(id, s.id, '');
   }
+  if (count) chatListChanged();
   await logFolderModes(changes, next);
   return count;
 }

@@ -9,7 +9,7 @@ import { faster, type ModeScope, type ChatChoice } from '#lib/chats/models.ts';
 import { folderOffer, developerChoice, modeScope, logPreset } from '#lib/server/live/mode.ts';
 import { sessionOf, setPreset, switchDeveloperProfile } from '#lib/server/live/session.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
-import { waiting } from '#lib/server/chats.ts';
+import { markChatRetained, waiting } from '#lib/server/chats.ts';
 
 // The routes and paired devices share the checks and approval history for a chat.
 // Phone callers construct only a chat, the current provider with a new mode and the reviewed scope.
@@ -146,6 +146,7 @@ export async function saveChatChoice({
         const s = sessionOf(chat);
         if (s?.preset) setPreset(chat, s.id, '');
       }
+      if (!folder) await markChatRetained(chat);
       await mem.setSetting(chatChoiceKey(chat), target);
       if (change && (old?.mode || target?.mode)) {
         await logApproval(chat, 'chat-mode', faster(target?.mode) ? 'allowed' : 'revoked', 'chat');

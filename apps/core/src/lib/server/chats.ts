@@ -1,3 +1,4 @@
+import { chatUpdated } from './watch/list-events.ts';
 import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
@@ -7,13 +8,7 @@ import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
 import { restoredSources } from './inline-creations.ts';
 import { retireThread } from './ai/continuity.ts';
-import {
-  APPLY_DEFAULTS,
-  chatDefaults,
-  resolvedFolder,
-  previousTreesKey,
-  treeKey
-} from './folder-defaults.ts';
+import { APPLY_DEFAULTS, chatDefaults, resolvedFolder } from './folder-defaults.ts';
 import { chatChoiceKey, chatTarget, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
@@ -41,8 +36,8 @@ import { addReadFolder } from './live/read-asks.ts';
 import { linkInstalls } from './live/installs.ts';
 import type { Learned as LessonLearned } from './lessons/index.ts';
 import { oneNotePerText } from './chat/own-words.ts';
-import { closeChatPermits } from './ai/permits.ts';
-import { clearOffers, stopSessions } from './live/session.ts';
+import { closeChatPermits, permitAsks } from './ai/permits.ts';
+import { clearOffers, offersOf, sessionOf, stopSessions } from './live/session.ts';
 import { closeChatTurns } from './live/turn.ts';
 import { stopPreview } from './live/dev-server.ts';
 import { removeChatTraces, writeTrace } from './chat/debug.ts';
@@ -60,6 +55,8 @@ export interface Chat {
   /** The last line, for the list. */
   last?: string | null;
   count?: number;
+  retained?: boolean;
+  title_renamed?: boolean;
   /** When it was archived (`chat-folders.ts`); null for a chat in the list. */
   archived_at?: string | null;
   /** The folder it is in, if any. */
@@ -128,10 +125,53 @@ function sidebarTitle(title: string, opening: string | null): string | undefined
   return chars.length > 160 ? chars.slice(0, 159).join('').trimEnd() + '…' : line;
 }
 
+// Only a blank, unnamed chat without linked work can disappear. Keep this test identical
+// for list visibility and expiry. Check messages first, so ordinary chats skip the rest.
+const retained = `case
+  when c.interacted or c.title_renamed or c.title <> 'New chat' or c.title_private is not null
+    or c.archived_at is not null or exists (select 1 from chat_messages where chat_id=c.id)
+    then true
+  else coalesce(c.context,'') like 'handoff:%'
+    or exists (select 1 from unfinished where chat_id=c.id or slot='chat:'||c.id)
+    or exists (select 1 from workflow_runs where parent_chat_id=c.id)
+    or exists (select 1 from workflow_tasks where child_chat_id=c.id)
+    or exists (select 1 from chats child where child.context='handoff:'||c.id)
+    or exists (select 1 from approval_history where chat_id=c.id)
+    or exists (select 1 from saved_artifacts where chat_id=c.id)
+    or exists (select 1 from settings where key in (
+      'chat-project:'||c.id, 'chat-worktree:'||c.id, 'chat-previous-worktrees:'||c.id,
+      'github-watch:'||c.id, 'linked-pulls:'||c.id
+    ) or ((key like 'file-saving:%' or key like 'web-pages:%') and value ? ('chat:'||c.id)))
+  end`;
+
+export async function markChatRetained(id: string) {
+  const { db } = await memory();
+  const changed = await db.query(
+    'update chats set interacted=true where id=$1 and not interacted returning id',
+    [id]
+  );
+  if (changed.rows.length) {
+    chatListChanged();
+    chatUpdated();
+  }
+}
+
+// Do not reorder the sidebar or turn a view into permanent activity.
+export async function touchEmptyChat(id: string) {
+  const { db } = await memory();
+  await db.query(`update chats c set last_viewed_at=now() where c.id=$1 and not (${retained})`, [
+    id
+  ]);
+}
+
 export async function listChats(): Promise<(Chat & { sidebarTitle?: string })[]> {
   const db = (await memory()).db;
   const r = await db.query<Chat & { opening: string | null }>(
-    `select c.*,
+    // A current blank still needs a desktop row, but must not displace a saved chat.
+    `with candidates as (
+       select c.*, ${retained} as retained from chats c
+     )
+     select c.*,
          case when not c.title_renamed and c.title_private is not true and right(c.title, 1) = '…'
                    and coalesce(c.context, '') not like 'handoff:%' then
            (select case when m.role = 'you' and not coalesce(m.trail ?| array['internalPrompt','reviewed'], false)
@@ -146,7 +186,11 @@ export async function listChats(): Promise<(Chat & { sidebarTitle?: string })[]>
                 and (m.trail->'guest'->>'folder')=coalesce(c.folder_id,''))
             else array[]::text[] end as "guestIds", (select text from chat_messages m where m.chat_id = c.id order by created_at desc limit 1) as last,
             (select count(*)::int from chat_messages m where m.chat_id = c.id) as count
-     from chats c order by updated_at desc limit 500`
+     from (
+       (select * from candidates where retained order by updated_at desc limit 500)
+       union all
+       (select * from candidates where not retained order by greatest(updated_at,last_viewed_at) desc limit 500)
+     ) c order by updated_at desc`
   );
   return r.rows.map(({ opening, ...chat }) => ({
     ...chat,
@@ -193,7 +237,7 @@ export function watchChatList(listener: () => void) {
   chatListListeners.add(listener);
   return () => chatListListeners.delete(listener);
 }
-function chatListChanged() {
+export function chatListChanged() {
   for (const listener of chatListListeners) listener();
 }
 
@@ -332,6 +376,19 @@ async function loadChat(
   return { chat: c.rows[0], messages: await withStillRight(m.rows) };
 }
 
+// Lock before rechecking in a new statement. A concurrent draft, rename or linked
+// worker that committed while we waited must win. Never cascade from a stale list.
+const expired = `greatest(c.updated_at,c.last_viewed_at) <= now() - interval '24 hours'
+                 and not (${retained})`;
+
+export async function pruneEmptyChats() {
+  const { db } = await memory();
+  const candidates = await db.query<{ id: string }>(
+    `select id from chats c where ${expired} order by updated_at limit 100`
+  );
+  for (const { id } of candidates.rows) await deleteChat(id, { onlyEmpty: true });
+}
+
 /**
  * Deletes a chat and its messages. What it taught Uuli stays (on What matters). In the same
  * transaction its learned lines' receipts name the chat by a day, so no copy of its title is left;
@@ -344,27 +401,25 @@ export async function deleteChat(
   const db = (await memory()).db;
   const nameByDate = await nameChatByDate(id);
   const removed = await db.transaction(async (tx) => {
-    // Another window may have named the chat or started a draft since cleanup listed it.
-    if (
-      opts.onlyEmpty &&
-      !(
-        await tx.query(
-          `select 1 from chats c where id=$1 and not title_renamed
-       and coalesce(c.context,'') not like 'handoff:%'
-       and not exists (select 1 from chats child where child.context='handoff:'||c.id)
-       and not exists (select 1 from workflow_runs where parent_chat_id=c.id)
-       and not exists (select 1 from chat_messages m where m.chat_id = c.id)
-       and not exists (select 1 from unfinished u where u.chat_id = c.id)
-       and not exists (select 1 from settings where key in ($2,$3)) for update`,
-          [id, treeKey(id), previousTreesKey(id)]
-        )
-      ).rows.length
-    )
-      return false;
+    if (opts.onlyEmpty) {
+      await tx.query('select id from chats where id=$1 for update', [id]);
+      if (
+        !(await tx.query(`select 1 from chats c where id=$1 and ${expired}`, [id])).rows.length ||
+        live.has(id) ||
+        inserts.has(id) ||
+        sessionOf(id) ||
+        offersOf(id).length ||
+        permitAsks().some((card) => card.chat === id)
+      )
+        return false;
+    }
     await nameByDate(tx);
     return deleteFamily(tx, [id], opts.check);
   });
-  if (removed) await finishDeletedChats(removed);
+  if (removed) {
+    await finishDeletedChats(removed);
+    if (opts.onlyEmpty) chatUpdated();
+  }
 }
 
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
