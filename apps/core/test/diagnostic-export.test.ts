@@ -119,6 +119,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'provider.check',
       'mcp.denied',
       'chat.stopped',
+      'chat.checkpoint',
       'chat.commitSelection',
       'chat.worktreeOpen',
       'voice.state',
@@ -149,6 +150,8 @@ test('the same closed schema guards storage, report and clear', async () => {
     }
     record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
     // @ts-expect-error worktree paths stay out of diagnostics
+    record('chat.checkpoint', { action: 'revert', outcome: 'done', path: secret });
+    // @ts-expect-error worktree actions never log paths
     record('chat.worktreeOpen', { outcome: 'opened', path: secret });
     // @ts-expect-error commit selections must never log file names
     record('chat.commitSelection', { outcome: 'committed', files: [secret] });

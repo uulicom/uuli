@@ -450,6 +450,7 @@ export async function stopChatWork(ids: readonly string[]) {
 
 export async function finishDeletedChats(ids: readonly string[]) {
   if (!ids.length) return;
+  (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
   chatListChanged();
   await Promise.all([
     stopChatWork(ids),

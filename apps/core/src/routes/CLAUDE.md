@@ -54,3 +54,6 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `/api/diagnostics` serves local usage totals and handles export and clear from the signed-in window. The voice and screen routes accept only closed categories. `/api/page-error` accepts only hashed application locations and the screen category.
 
 - `(app)/artifacts/` lists saved HTML pages. `api/artifacts/` binds each request to the version in the user's library.
+
+- `api/chats/[id]/diffs/CLAUDE.md` covers working, branch and turn reviews and single-file changes.
+- `api/chats/[id]/checkpoints/[turnId]/revert/CLAUDE.md` covers preview and confirmation for restoring a turn.

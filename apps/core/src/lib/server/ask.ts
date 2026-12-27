@@ -1172,7 +1172,11 @@ const nothing = (): AskAnswer => ({ answer: '', sources: [], cites: null, held: 
  * Throws when recall or the gate does, so a chat keeps the turn as failed.
  */
 export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
-  return measureTurn(input, () => answerChat(input));
+  return measureTurn(input, async () => {
+    if (!input.chat || !input.answerId) return answerChat(input);
+    const { withCheckpoint } = await import('./live/checkpoints.ts');
+    return withCheckpoint(input.chat, input.answerId, () => answerChat(input));
+  });
 }
 
 async function answerChat(input: AskInput): Promise<AskAnswer> {
@@ -2035,6 +2039,7 @@ async function answerTurn(
       ));
     if (id && !workSignal.aborted && sessionOf(input.chat)?.id === id) {
       progress.again(g.q, true);
+      await (await import('./live/checkpoints.ts')).startCheckpoint();
       return answerTurn(
         refresh('The requested work session has started. Use the active checkout.', workSignal),
         agent,

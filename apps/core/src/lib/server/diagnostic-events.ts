@@ -127,6 +127,11 @@ export const events = {
   'chat.move': z.strictObject({
     outcome: z.enum(['moved', 'active', 'separate-worker', 'missing-folder'])
   }),
+  'chat.checkpoint': z.strictObject({
+    action: z.enum(['capture', 'stage', 'unstage', 'discard', 'revert', 'prune']),
+    outcome: z.enum(['done', 'failed']),
+    files: count.optional()
+  }),
   'chat.worktreeOpen': z.strictObject({ outcome: z.enum(['opened', 'failed', 'stale']) }),
   'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),

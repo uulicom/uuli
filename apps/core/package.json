@@ -32,6 +32,7 @@
     "@uuli/platform": "*",
     "@uuli/remote-protocol": "*",
     "@uuli/topics": "*",
+    "diff": "10.0.1",
     "fflate": "^0.8.4",
     "highlight.js": "^11.13.0",
     "jpeg-js": "0.4.4",

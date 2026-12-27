@@ -58,3 +58,5 @@ Every open goes through `prepare`: the session's zone is set to this computer's 
 - **Schema and once steps.** `src/schema.ts` runs on every open and is idempotent: add a statement, never edit one. A data change never goes there, since it would run on every open. It goes in `src/once.ts` as a named step that runs once per database, in one transaction, after the schema, its name kept in the `once` setting. A step's `raise notice` goes to the log as a `uuli:` line.
 
 Tests: `npm test -w @uuli/memory` (in-memory PGlite databases); `UULI_TEST_DB=postgres npm test -w @uuli/memory` runs the same tests on Uuli's own Postgres.
+
+- `turn_checkpoints` in `src/schema.ts` records the checkout identity, tree IDs, turn counts and cleanup location. The checkpoint collector removes the row after cleaning up an archived or deleted chat.

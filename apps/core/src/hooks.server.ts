@@ -197,7 +197,12 @@ if (process.env.UULI_NO_WATCH !== '1') {
 // What a chat's changes keep for Undo goes after 30 days: at start and once a day. The file as it
 // was before a delete goes to the Trash instead (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
 if (!g.uuliPruneClock) {
-  const pruneChanges = () => void prune((paths) => trashFiles(paths));
+  const pruneChanges = () => {
+    void prune((paths) => trashFiles(paths));
+    void import('#lib/server/live/checkpoints.ts').then(({ scheduleCheckpointPrune }) =>
+      scheduleCheckpointPrune()
+    );
+  };
   pruneChanges();
   g.uuliPruneClock = setInterval(() => {
     pruneChanges();

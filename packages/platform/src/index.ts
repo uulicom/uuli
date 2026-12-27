@@ -88,3 +88,7 @@ export {
 } from './project-apps.ts';
 
 export { directInterface } from './actions/tailscale.ts';
+
+export async function checkpointGit(folder: string, common: string, registration: string) {
+  return (await import('./actions/checkpoint-git.ts')).checkpointGit(folder, common, registration);
+}

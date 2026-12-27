@@ -109,7 +109,15 @@ test('only the selected failure and relevant preceding warnings travel, with no 
     reference: undefined,
     data: { operation: 'read', failed: false, ms: 1100 }
   })!;
+  const local = validate({
+    ...parent,
+    span: randomUUID(),
+    event: 'chat.checkpoint',
+    data: { action: 'capture', outcome: 'failed' }
+  })!;
+  assert.equal(await r.enqueue(local, 'manual'), false);
   for (const row of [
+    local,
     warning,
     ai,
     { ...warning, at: new Date(now - 61000).toISOString() },

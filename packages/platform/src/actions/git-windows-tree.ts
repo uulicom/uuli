@@ -22,7 +22,7 @@ export async function revision(repo: Store, ref = 'HEAD') {
   return (await git.readCommit({ ...repo.options, oid })).oid;
 }
 
-export async function filesAt(repo: Store, oid: string) {
+export async function filesAt(repo: Store, oid: string, skipUnsupported?: () => void) {
   const files: Entries = new Map();
   let count = 0;
   const visit = async (parent: string, sha: string, depth: number) => {
@@ -36,6 +36,10 @@ export async function filesAt(repo: Store, oid: string) {
       const file = safeName(parent + entry.path);
       if (entry.type === 'tree') await visit(file + '/', entry.oid, depth + 1);
       else {
+        if (skipUnsupported && entry.mode !== '100644' && entry.mode !== '100755') {
+          skipUnsupported();
+          continue;
+        }
         requireSafe(entry.mode === '100644' || entry.mode === '100755');
         files.set(file, { oid: entry.oid, mode: entry.mode });
       }
@@ -127,7 +131,7 @@ export async function changes(repo: Store, includeIgnored = false) {
   return rows;
 }
 
-async function writeTree(repo: Store, files: Entries) {
+export async function writeTree(repo: Store, files: Entries) {
   const dirs = new Map<string, TreeEntry[]>([['', []]]);
   for (const [file, entry] of files) {
     const parts = file.split('/');
