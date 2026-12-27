@@ -622,7 +622,9 @@ mod tests {
             "worktreePath":tmp.path(),"identity":"folder-v1"
         }})
         .to_string();
-        let mut signer = Hmac::<Sha256>::new_from_slice(b"one launch").unwrap();
+        let key = server::new_key().unwrap();
+        let other = server::new_key().unwrap();
+        let mut signer = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
         signer.update(b"uuli-terminal-v1\0");
         signer.update(payload.as_bytes());
         let mut ticket = Grant {
@@ -630,14 +632,14 @@ mod tests {
             signature: STANDARD.encode(signer.finalize().into_bytes()),
         };
         assert_eq!(
-            ticket.verify("one launch", 500, "/chats/test").unwrap(),
+            ticket.verify(&key, 500, "/chats/test").unwrap(),
             sample(tmp.path())
         );
-        assert!(ticket.verify("one launch", 53000, "/chats/test").is_err());
-        assert!(ticket.verify("next launch", 500, "/chats/test").is_err());
-        assert!(ticket.verify("one launch", 500, "/chats/other").is_err());
+        assert!(ticket.verify(&key, 53000, "/chats/test").is_err());
+        assert!(ticket.verify(&other, 500, "/chats/test").is_err());
+        assert!(ticket.verify(&key, 500, "/chats/other").is_err());
         ticket.payload = ticket.payload.replace("sample", "other");
-        assert!(ticket.verify("one launch", 500, "/chats/test").is_err());
+        assert!(ticket.verify(&key, 500, "/chats/test").is_err());
     }
     #[test]
     fn overflow_replays_a_bounded_suffix_in_order() {
