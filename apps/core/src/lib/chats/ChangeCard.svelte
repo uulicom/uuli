@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import { reviewKey, type OpenChanges } from './diff-review.ts';
+  const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -36,11 +39,13 @@
     chat,
     session,
     wholeSet = true,
+    reviewable = false,
     latest = false,
     drafts = []
   }: {
     session?: import('./work.svelte.ts').WorkSession | null;
     wholeSet?: boolean;
+    reviewable?: boolean;
     latest?: boolean;
     set: WorkSet;
     chat: string;
@@ -402,8 +407,19 @@
                   </span>
                 {/if}
               {:else if !i.doc && !i.binary && (i.kind === 'edit' || i.kind === 'write')}
-                <span class="text-status-success-label">+{i.added}</span>
-                <span class="text-status-danger-label">−{i.removed}</span>
+                {#if reviewable && openReview && i.state === 'applied'}
+                  <button
+                    class="inline-flex gap-1 rounded-6 px-1 hover:bg-surface-card-hover"
+                    title="Review changes"
+                    onclick={() => openReview({ turnId: set.message ?? undefined, file: i.path })}
+                  >
+                    <span class="text-code-added">+{i.added}</span>
+                    <span class="text-code-removed">−{i.removed}</span>
+                  </button>
+                {:else}
+                  <span class="text-status-success-label">+{i.added}</span>
+                  <span class="text-status-danger-label">−{i.removed}</span>
+                {/if}
               {:else if preview && !i.doc && !i.binary && i.state === 'applied'}
                 <span class="text-content-muted">{i.added} {i.added === 1 ? 'line' : 'lines'}</span>
               {/if}

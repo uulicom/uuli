@@ -1,0 +1,617 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import Button from '../ui/Button.svelte';
+  import Confirm from '../ui/Confirm.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import Segmented from '../ui/Segmented.svelte';
+  import DiffCanvas from './DiffCanvas.svelte';
+  import type { OpenChanges } from './diff-review.ts';
+  import type { DiffDetail, DiffFile, DiffPage, DiffScope, RevertPreview } from './diff-types.ts';
+
+  let {
+    chat,
+    request,
+    onclose,
+    oninsert,
+    onchange
+  }: {
+    chat: string;
+    request: NonNullable<Parameters<OpenChanges>[0]>;
+    onclose: () => void;
+    oninsert: (s: string) => void;
+    onchange: () => void;
+  } = $props();
+  const root = $derived('/api/chats/' + encodeURIComponent(chat));
+  let dialog: HTMLDialogElement;
+  let listing = $state.raw<DiffPage>();
+  let file = $state.raw<DiffFile>();
+  let detail = $state.raw<DiffDetail>();
+  let scope = $state<DiffScope>('working'),
+    turn = $state(''),
+    query = $state('');
+  let mode = $state<'unified' | 'split'>('unified');
+  let hidden = $state(false),
+    collapsed = $state<string[]>([]);
+  let editing = $state(false),
+    busy = $state(false),
+    loading = $state(false);
+  let failure = $state(''),
+    detailFailure = $state(''),
+    notice = $state('');
+  let preview = $state.raw<RevertPreview>();
+  let discard = $state(false),
+    overwrite = $state(false),
+    leave = $state(false);
+  let controller: AbortController | undefined;
+  const manual = $derived(preview?.files.some((f) => f.manual));
+  const revertPath = $derived(root + '/checkpoints/' + encodeURIComponent(turn) + '/revert');
+  const matched = $derived(
+    (listing?.files ?? []).filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
+  );
+  const groups = $derived.by(() => {
+    const output = new Map<string, DiffFile[]>();
+    for (const f of matched) {
+      const dir = f.path.slice(0, f.path.lastIndexOf('/') + 1);
+      if (!output.has(dir)) output.set(dir, []);
+      output.get(dir)!.push(f);
+    }
+    return output;
+  });
+  const keys = { M: 'Modified', A: 'Added', D: 'Deleted', U: 'Untracked' };
+  const base = $derived(root + '/diffs');
+  const pending = $derived(busy || editing || !!preview || discard);
+  function search() {
+    const params = new URLSearchParams({ scope });
+    if (scope === 'turn') params.set('turnId', turn);
+    return params;
+  }
+  async function fetchData<T>(url: string, body?: object): Promise<T> {
+    controller?.abort();
+    controller = new AbortController();
+    const r = await fetch(url, {
+      signal: controller.signal,
+      cache: 'no-store',
+      ...(body
+        ? {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body)
+          }
+        : {})
+    });
+    if (!r.ok)
+      throw new Error(
+        (await r.json().catch(() => null))?.message ||
+          'Couldn’t read these changes. Refresh and try again.'
+      );
+    return await r.json();
+  }
+  function problem(e: unknown) {
+    return e instanceof Error && !(e instanceof TypeError)
+      ? e.message
+      : 'Couldn’t reach your project. Refresh to try again.';
+  }
+  function aborted(e: unknown) {
+    return e instanceof Error && e.name === 'AbortError';
+  }
+  async function select(f: DiffFile) {
+    if (pending || loading) return;
+    file = f;
+    detail = undefined;
+    detailFailure = '';
+    const params = search();
+    params.set('path', f.path);
+    params.set('revision', f.revision);
+    try {
+      detail = await fetchData<DiffDetail>(base + '?' + params);
+    } catch (e) {
+      if (!aborted(e)) detailFailure = problem(e);
+    }
+  }
+  async function refresh(next: DiffScope = scope, id = turn, target = file?.path, more = false) {
+    if (pending || loading) return;
+    loading = true;
+    failure = '';
+    detailFailure = '';
+    if (!more) {
+      if (next !== scope || id !== turn) query = '';
+      listing = undefined;
+      file = undefined;
+      detail = undefined;
+      scope = next;
+      turn = next === 'turn' ? id : '';
+    }
+    const params = search();
+    if (more) params.set('offset', String(listing?.files.length ?? 0));
+    try {
+      const page = await fetchData<DiffPage>(base + '?' + params);
+      if (
+        more &&
+        listing &&
+        (listing.total !== page.total ||
+          listing.files.some((f) => page.files.some((n) => n.path === f.path)))
+      ) {
+        throw new Error('The file list changed. Refresh to see the latest changes.');
+      }
+      listing = more && listing ? { ...page, files: [...listing.files, ...page.files] } : page;
+      loading = false;
+      if (!listing.git && scope === 'working' && listing.turns.length) {
+        await refresh('turn', listing.turns[0].turnId, target);
+        return;
+      }
+      const choice = listing.files.find((f) => f.path === target) ?? listing.files[0];
+      if (choice && (!more || !detail)) void select(choice);
+    } catch (e) {
+      loading = false;
+      if (!aborted(e)) failure = problem(e);
+    }
+  }
+  async function prepare() {
+    busy = true;
+    failure = '';
+    overwrite = false;
+    try {
+      const plan = await fetchData<RevertPreview>(revertPath);
+      if (plan.files.length) preview = plan;
+      else notice = 'These files already match the start of this turn.';
+    } catch (e) {
+      if (!aborted(e)) failure = problem(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function apply(action: 'stage' | 'unstage' | 'discard' | 'revert') {
+    if (busy || (action === 'revert' && manual && !overwrite)) return;
+    busy = true;
+    failure = '';
+    try {
+      const result =
+        action === 'revert'
+          ? await fetchData<{ ok: true; setAside?: string }>(revertPath, {
+              revision: preview!.revision,
+              confirm: true,
+              overwrite
+            })
+          : await fetchData<{ ok: true; setAside?: string }>(base, {
+              action,
+              path: file!.path,
+              revision: file!.revision
+            });
+      if (!result.ok) throw new Error('Refresh to check your files before trying again.');
+      notice = {
+        stage: 'File staged.',
+        unstage: 'File unstaged.',
+        discard: 'Changes discarded.',
+        revert: 'Turn reverted.'
+      }[action];
+      if (result.setAside) notice += ' Previous files saved in ' + result.setAside + '.';
+      preview = undefined;
+      discard = false;
+      busy = false;
+      onchange();
+      await refresh('working', '');
+    } catch (e) {
+      preview = undefined;
+      discard = false;
+      busy = false;
+      if (!aborted(e)) failure = problem(e);
+    }
+  }
+  function close() {
+    if (busy || discard || preview || leave) return;
+    if (editing) leave = true;
+    else onclose();
+  }
+  function key(e: KeyboardEvent) {
+    if (
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.repeat &&
+      !e.altKey &&
+      e.shiftKey &&
+      (e.ctrlKey || e.metaKey) &&
+      e.key.toLowerCase() === 'd'
+    ) {
+      e.preventDefault();
+      close();
+    }
+  }
+  onMount(() => {
+    const previous = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector('h2')?.focus({ preventScroll: true });
+    void refresh(
+      request.turnId ? 'turn' : request.branch ? 'branch' : 'working',
+      request.turnId ?? '',
+      request.file
+    );
+    return () => {
+      controller?.abort();
+      dialog?.close();
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
+    };
+  });
+</script>
+
+<svelte:window onkeydown={key} />
+{#snippet stats(item: { added: number; removed: number })}
+  <span class="text-caption inline-flex gap-1 font-medium tabular-nums">
+    <span class="text-code-added">+{item.added}</span><span class="text-code-removed">
+      −{item.removed}
+    </span>
+  </span>
+{/snippet}
+<dialog
+  bind:this={dialog}
+  aria-label="Review changes"
+  class="bg-surface-page text-body text-content-primary shadow-3 border-border-subtle rounded-16 border"
+  oncancel={(e) => {
+    e.preventDefault();
+    close();
+  }}
+>
+  <header class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle">
+    <Button
+      size="sm"
+      variant="quiet"
+      aria-label="Files"
+      aria-expanded={!hidden}
+      title={hidden ? 'Show files' : 'Hide files'}
+      onclick={() => (hidden = !hidden)}
+    >
+      <Icon name="list" size={18} />
+    </Button>
+    <h2 tabindex="-1" class="text-heading font-display font-semibold outline-none">Changes</h2>
+    {#if listing}
+      <select
+        class="field text-small max-w-full truncate h-8 px-2"
+        aria-label="Compare changes"
+        disabled={pending || loading}
+        value={scope === 'turn' ? turn : scope}
+        onchange={(e) => {
+          const choice = e.currentTarget.value;
+          notice = '';
+          void (choice === 'working' || choice === 'branch'
+            ? refresh(choice, '')
+            : refresh('turn', choice));
+        }}
+      >
+        {#if listing.git}
+          <option value="working">Working tree</option>
+          <option value="branch">Branch{listing.base ? ' vs ' + listing.base : ''}</option>
+        {:else if !listing.turns.length}
+          <option value="working">No turns yet</option>
+        {/if}
+        {#each listing.turns as t, i}
+          <option value={t.turnId}>
+            Turn {listing.turns.length - i} · +{t.added} −{t.removed}
+          </option>
+        {/each}
+      </select>
+      <div class="flex items-center gap-2 text-small text-content-secondary">
+        {listing.total}
+        {listing.total === 1 ? 'file' : 'files'}
+        {@render stats(listing)}
+      </div>
+    {/if}
+    <div class="ms-auto flex items-center gap-1">
+      {#if scope === 'turn' && listing?.total}
+        <Button variant="quiet" size="sm" disabled={pending || loading} onclick={prepare}>
+          <Icon name="undo" size={14} />Revert to before this turn
+        </Button>
+      {/if}
+      <Button
+        size="sm"
+        variant="quiet"
+        aria-label="Refresh"
+        title="Refresh"
+        disabled={pending || loading}
+        onclick={() => {
+          notice = '';
+          void refresh();
+        }}
+      >
+        <Icon name="refresh" size={16} />
+      </Button>
+      <Button
+        size="sm"
+        variant="quiet"
+        aria-label="Close changes"
+        title="Close"
+        disabled={busy}
+        onclick={close}
+      >
+        <Icon name="x" size={18} />
+      </Button>
+    </div>
+  </header>
+  {#if failure || detailFailure}
+    <div
+      role="alert"
+      class="flex items-center gap-3 px-4 py-2 text-small text-status-caution-label"
+    >
+      {failure || detailFailure}
+      {#if scope !== 'working'}<Button
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          onclick={() => refresh('working', '')}
+        >
+          View working tree
+        </Button>{/if}
+    </div>
+  {:else if notice}
+    <div role="status" class="px-4 py-2 text-small text-content-secondary wrap-anywhere">
+      {notice}
+    </div>
+  {/if}
+  {#if listing?.total}
+    <div class="flex flex-1 min-h-0">
+      {#if !hidden}
+        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3">
+          <input
+            class="field text-small w-full h-8 px-3"
+            type="search"
+            aria-label="Filter files"
+            placeholder="Filter files…"
+            bind:value={query}
+          />
+          <div class="flex-1 overflow-y-auto overscroll-contain">
+            {#each groups as [folder, items] (folder)}
+              {#if folder}
+                <button
+                  class="flex w-full items-center gap-1 truncate py-2 px-1 text-caption text-content-secondary hover:text-content-primary"
+                  aria-expanded={!collapsed.includes(folder) || !!query}
+                  title={folder}
+                  onclick={() =>
+                    (collapsed = collapsed.includes(folder)
+                      ? collapsed.filter((v) => v !== folder)
+                      : [...collapsed, folder])}
+                >
+                  <Icon
+                    name={collapsed.includes(folder) && !query ? 'chevron-right' : 'chevron-down'}
+                    size={13}
+                    class="shrink-0"
+                  />
+                  <span class="truncate">{folder.slice(0, -1)}</span>
+                </button>
+              {/if}
+              {#if !collapsed.includes(folder) || query}
+                {#each items as item (item.path)}
+                  <button
+                    class="entry text-small pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-2 rounded-8 text-start"
+                    aria-current={item.path === file?.path ? 'true' : undefined}
+                    disabled={pending || loading}
+                    title={item.path}
+                    onclick={() => select(item)}
+                  >
+                    <span
+                      title={keys[item.status]}
+                      class="text-caption font-mono text-content-secondary"
+                    >
+                      {item.status}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate">{item.path.slice(folder.length)}</span>
+                    {#if item.staged}<Icon
+                        name="check"
+                        size={13}
+                        class="text-status-success-label"
+                      />{/if}
+                    {#if !item.binary}{@render stats(item)}{/if}
+                  </button>
+                {/each}
+              {/if}
+            {/each}
+            {#if !matched.length}<p class="p-2 text-small text-content-secondary">
+                No matches in these files.
+              </p>{/if}
+            {#if listing.files.length < listing.total}
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={pending}
+                busy={loading}
+                onclick={() => refresh(scope, turn, file?.path, true)}
+              >
+                Load more ({listing.files.length} of {listing.total})
+              </Button>
+            {/if}
+          </div>
+        </aside>
+      {/if}
+      <section class="bg-surface-card min-w-0 flex flex-1 flex-col">
+        {#if file}
+          <div class="border-b border-border-subtle flex flex-wrap items-center gap-2 px-4 py-2">
+            <div class="flex min-w-0 flex-auto items-center gap-2">
+              <Icon
+                name={file.binary ? 'image' : 'file'}
+                size={16}
+                class="shrink-0 text-content-secondary"
+              />
+              <span class="copyable text-small truncate font-medium" title={file.path}>
+                {file.path}
+              </span>
+            </div>
+            {#if scope === 'working' && listing.git}
+              {#if file.staged}<Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={pending || loading || !detail}
+                  onclick={() => apply('unstage')}
+                >
+                  Unstage
+                </Button>{/if}
+              {#if file.unstaged}
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={pending || loading || !detail}
+                  onclick={() => (discard = true)}
+                >
+                  Discard
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={pending || loading || !detail}
+                  onclick={() => apply('stage')}
+                >
+                  {file.staged ? 'Stage all changes' : 'Stage'}
+                </Button>
+              {/if}
+            {/if}
+            {#if !file.binary}
+              <Segmented
+                bind:value={mode}
+                label="View"
+                options={[
+                  { id: 'unified', label: 'Unified' },
+                  { id: 'split', label: 'Split' }
+                ]}
+              />
+            {/if}
+          </div>
+          {#if detail}
+            {#if detail.truncated}<p class="text-caption text-status-caution-label px-4 py-2">
+                Only part of this file is shown.
+              </p>{/if}
+            {#if detail.binary}
+              {#if detail.beforeImage || detail.afterImage}
+                <div class="grid grid-cols-2 gap-4 overflow-auto p-4">
+                  {#each [detail.beforeImage, detail.afterImage] as image, i}
+                    <div class="space-y-3 text-small text-content-secondary">
+                      <p>{i ? 'After' : 'Before'}</p>
+                      {#if image && /^data:image\/(png|jpeg|gif|webp);base64,/.test(image)}<img
+                          src={image}
+                          alt={i ? 'Updated version' : 'Original version'}
+                          class="max-w-full rounded-8"
+                        />
+                      {:else}No preview{/if}
+                    </div>
+                  {/each}
+                </div>
+              {:else}<p class="m-auto text-small text-content-secondary">
+                  Binary file. No text preview.
+                </p>{/if}
+            {:else if detail.lines.length}
+              {#key detail}<DiffCanvas
+                  file={file.path}
+                  lines={detail.lines}
+                  split={mode === 'split'}
+                  bind:editing
+                  {oninsert}
+                />{/key}
+            {:else}
+              <p class="m-auto text-small text-content-secondary">No text changes to show.</p>
+            {/if}
+          {:else if !detailFailure}<p role="status" class="m-auto text-content-muted">
+              Loading file…
+            </p>{/if}
+        {/if}
+      </section>
+    </div>
+  {:else if !failure}
+    <div class="m-auto flex flex-col items-center gap-2 p-5 text-content-secondary" role="status">
+      <Icon name={loading ? 'refresh' : 'check'} size={22} />
+      {loading
+        ? 'Checking changes…'
+        : listing?.git || turn
+          ? 'No changes in this view.'
+          : 'Your first saved turn will appear here.'}
+    </div>
+  {/if}
+  {#if preview}
+    <Confirm
+      wide
+      contained
+      title="Revert to before this turn?"
+      confirm="Revert turn"
+      disabled={!!manual && !overwrite}
+      {busy}
+      oncancel={() => (preview = undefined)}
+      onconfirm={() => apply('revert')}
+    >
+      <p>These files will return to their earlier versions. New files will be set aside.</p>
+      <ul class="overflow-y-auto text-small divide-y divide-border-subtle">
+        {#each preview.files as item}
+          <li class="py-2 wrap-anywhere">
+            {item.status === 'A' ? 'Set aside' : item.status === 'D' ? 'Restore' : 'Replace'}
+            <strong>{item.path}</strong>{#if item.manual}
+              <span class="ms-2 inline-block text-status-caution-label">
+                Changed since this turn
+              </span>{/if}
+          </li>
+        {/each}
+      </ul>
+      {#if manual}
+        <label class="flex items-center gap-2 text-status-caution-label">
+          <input type="checkbox" bind:checked={overwrite} /> Replace later edits too
+        </label>
+      {/if}
+    </Confirm>
+  {:else if discard && file}
+    <Confirm
+      title="Discard unstaged changes?"
+      confirm="Discard changes"
+      {busy}
+      oncancel={() => (discard = false)}
+      onconfirm={() => apply('discard')}
+    >
+      <p class="wrap-anywhere">{file.path}</p>
+      <p>
+        {file.status === 'U'
+          ? 'This new file will be set aside.'
+          : 'The file will return to the staged version.'}
+      </p>
+    </Confirm>
+  {:else if leave}
+    <Confirm
+      title="Discard your review comment?"
+      confirm="Discard comment"
+      onconfirm={onclose}
+      oncancel={() => (leave = false)}
+    />
+  {/if}
+</dialog>
+
+<style>
+  dialog {
+    margin: auto;
+    inline-size: min(96vw, 94rem);
+    block-size: 92vh;
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    overflow: hidden;
+  }
+  dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  dialog::backdrop {
+    background: color-mix(in srgb, var(--color-content-primary) 20%, transparent);
+    backdrop-filter: blur(5px);
+  }
+  aside {
+    inline-size: clamp(14rem, 23vw, 20rem);
+  }
+  select.field {
+    inline-size: auto;
+    max-inline-size: 17rem;
+  }
+  .entry[aria-current] {
+    background: var(--color-accent-surface);
+    color: var(--color-accent-label);
+    font-weight: 600;
+  }
+  @media (max-width: 46rem) {
+    aside {
+      inline-size: min(42vw, 14rem);
+    }
+    dialog {
+      inline-size: 100vw;
+      block-size: 100vh;
+      border-radius: 0;
+    }
+  }
+</style>

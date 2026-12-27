@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import { reviewKey, type OpenChanges } from './diff-review.ts';
+  const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { platform } from '#lib/platform.svelte.ts';
   import { send } from '../api.ts';
   import CheckoutFile from './CheckoutFile.svelte';
@@ -576,6 +579,9 @@
           {:else if session.unavailable || !total}Session changes
           {:else}{total.toLocaleString()} {total === 1 ? 'changed file' : 'changed files'}{/if}
         </h3>
+        {#if panel === 'changes' && openReview}
+          <Button variant="quiet" size="sm" onclick={() => openReview()}>View diff</Button>
+        {/if}
         {#if panel === 'changes' && session.branch}
           <span
             class="text-caption text-content-muted min-w-0 flex-1 truncate font-mono"

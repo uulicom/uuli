@@ -148,6 +148,19 @@ function inline(s: string): string {
   return out;
 }
 
+// A diff fragment is always source text, even in an HTML or Markdown file.
+export function highlightFragment(text: string, path: string) {
+  const language = /\.([a-z0-9+#-]+)$/i.exec(path)?.[1].toLowerCase();
+  if (text.length <= 2000 && language && hljs.getLanguage(language)) {
+    try {
+      return hljs.highlight(text, { language, ignoreIllegals: true }).value;
+    } catch {
+      // Use escaped text if a grammar cannot parse a partial line.
+    }
+  }
+  return esc(text);
+}
+
 /** A code block, coloured when its fence names a language this file knows. */
 function codeBlock(body: string, lang: string): string {
   let html = esc(body);

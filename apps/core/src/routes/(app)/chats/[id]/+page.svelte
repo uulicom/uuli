@@ -37,6 +37,8 @@
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
+  import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
+  import { reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
@@ -1088,6 +1090,27 @@
   function showPassage(target: Target) {
     void textActions?.open(target);
   }
+  const hasWorkspace = $derived(work.chat === id && !!(work.view?.session || work.view?.project));
+  let review = $state<{ chat: string; request: NonNullable<Parameters<OpenChanges>[0]> }>();
+  const openReview: OpenChanges = (request = {}) => {
+    if (hasWorkspace) review = { chat: id, request };
+    else toast('Open a project to review changes.');
+  };
+  setContext<OpenChanges>(reviewKey, openReview);
+  $effect(() => {
+    if (review && review.chat !== id) review = undefined;
+  });
+
+  async function insertExcerpt(value: string) {
+    const current = id;
+    review = undefined;
+    composer.text = [text, value].filter(Boolean).join('\n\n') + '\n\n';
+    await tick();
+    if (!box || id !== current) return;
+    box.focus();
+    box.setSelectionRange(text.length, text.length);
+    box.scrollTop = box.scrollHeight;
+  }
   async function quoteText(value: string) {
     const current = id;
     composer.text = addQuote(text, value);
@@ -1374,6 +1397,21 @@
 
 <svelte:window
   onkeydown={(e) => {
+    if (
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.repeat &&
+      hasWorkspace &&
+      !review &&
+      !e.altKey &&
+      e.shiftKey &&
+      (platform.os === 'darwin' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+      e.key.toLowerCase() === 'd' &&
+      !document.querySelector('dialog[open],[aria-modal=true]')
+    ) {
+      e.preventDefault();
+      openReview();
+    }
     if (e.key === 'Escape') {
       cancelConfirm();
       voicePrompt = false;
@@ -1384,6 +1422,16 @@
       cancelConfirm();
   }}
 />
+
+{#if review?.chat === id && review}
+  <DiffWorkbench
+    chat={id}
+    request={review.request}
+    onclose={() => (review = undefined)}
+    oninsert={insertExcerpt}
+    onchange={() => void work.load(id)}
+  />
+{/if}
 
 {#snippet timestamp(l: Line)}
   {@const at = sentTime(l)}
@@ -1819,6 +1867,21 @@
           {/if}
         </h1>
         {#if platform.projectDesktop}
+          {#if hasWorkspace}
+            <button
+              class="pressable inline-flex shrink-0 items-center gap-1 rounded-8 px-2 h-7 text-small text-content-secondary hover:bg-surface-card-hover hover:text-content-primary"
+              aria-label="Review changes"
+              title={'Review changes (' + (platform.os === 'darwin' ? '⌘⇧D' : 'Ctrl+Shift+D') + ')'}
+              onclick={() => openReview()}
+            >
+              <Icon name="layers" size={16} />
+              {#if work.view?.session?.files.length}{work.view.session.files.length}{:else}<span
+                  class="hidden xl:inline"
+                >
+                  Changes
+                </span>{/if}
+            </button>
+          {/if}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
                 chat={id}
@@ -1996,6 +2059,7 @@
                 {@render deliveryStatus(l.delivery)}
               {:else if 'change' in l}
                 <ChangeSummary
+                  reviewable={hasWorkspace}
                   sets={[l.change]}
                   chat={id}
                   drafts={draftsIn(l.trail)}
