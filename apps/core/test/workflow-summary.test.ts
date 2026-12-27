@@ -254,3 +254,200 @@ test('the follow-up pair and original six each post once with command-like recei
   assert.doesNotMatch(prompt, /123456789012|example\.test|Follow up result/);
   assert.doesNotMatch(lines[1].text, /kept out/);
 });
+
+test('parent results select only the posted workers’ saved files and recheck access on every read', async () => {
+  const { workflowResults, resultItem, outputView } =
+    await import('../src/lib/server/workflows/results.ts');
+  const { newSet, addItem } = await import('../src/lib/server/live/changes.ts');
+  const { keepImage } = await import('../src/lib/server/live/journal.ts');
+  const { mkdirSync, writeFileSync, realpathSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const folder = join(realpathSync(process.env.UULI_SCAN_HOME!), 'Documents');
+  mkdirSync(folder, { recursive: true });
+  const child = 'survey-builder';
+  const parent = 'survey-parent';
+  const task = await run(child, parent);
+  function write(name: string, chat = child, worker = task.id) {
+    const set = newSet(chat, 'ask');
+    set.workerTask = worker;
+    const path = join(folder, name);
+    const bytes = Buffer.from('<p>Choose a date</p>');
+    writeFileSync(path, bytes);
+    const item = addItem(set, {
+      kind: 'create',
+      state: 'applied',
+      root: folder,
+      path,
+      shown: name,
+      added: 1,
+      removed: 0,
+      last: keepImage(bytes),
+      base: null
+    });
+    return { set, item };
+  }
+  const { set, item } = write('survey.html');
+  const other = write('unrelated.html', 'other');
+  const stale = write('old.html', child, 'old-step');
+  const draft = write('waiting.html');
+  draft.item.state = 'waiting';
+  await settle(db, task, receipt('Ready'), 'completed');
+  await flush();
+  const [message] = (await getChat(parent))!.messages;
+  const line = message.id;
+  const results = await workflowResults(parent, line);
+  assert.deepEqual(
+    results.flatMap((r) => r.files),
+    [{ id: item.id, set: set.id, name: 'survey.html', media: 'html' }]
+  );
+  assert.doesNotMatch(
+    JSON.stringify(results),
+    /Private transcript|Private brief|Choose a date|unrelated|old.html/
+  );
+  assert.equal((await resultItem(parent, line, set, item.id))?.id, item.id);
+  assert.equal(outputView(set, item).media?.type, 'html');
+  const { GET } = await import('../src/routes/api/changes/[id]/+server.ts');
+  const { POST } = await import('../src/routes/api/chats/[id]/results/+server.ts');
+  const get = (data: Record<string, string>) =>
+    GET({
+      params: { id: set.id },
+      url: new URL('http://localhost/?' + new URLSearchParams({ parent, line, ...data }))
+    } as never);
+  const rendered = await (await get({ output: item.id })).json();
+  assert.equal(rendered.canCopy, true);
+  assert.equal(rendered.shown, 'survey.html');
+  assert.ok(!('path' in rendered) && !('root' in rendered) && !('last' in rendered));
+  const preview = () => get({ media: item.id, v: rendered.media.revision });
+  assert.equal(await (await preview()).text(), '<p>Choose a date</p>');
+  await assert.rejects(get({ parent: 'someone-else', output: item.id }), { status: 404 });
+  const copy = (fields = {}, save = true) =>
+    POST({
+      params: { id: parent },
+      request: new Request('http://localhost/', {
+        method: 'POST',
+        headers: save ? { 'x-uuli-save': 'creation' } : {},
+        body: JSON.stringify({
+          action: 'copy',
+          line,
+          set: set.id,
+          item: item.id,
+          version: rendered.version,
+          ...fields
+        })
+      })
+    } as never);
+  await assert.rejects(copy({}, false), { status: 400 });
+  await assert.rejects(copy({ path: 'private.pdf' }), { status: 400 });
+  await assert.rejects(copy({ version: 'stale' }), { status: 409 });
+  await assert.rejects(copy({ line: 'unrelated' }), { status: 409 });
+  await assert.rejects(copy(), { status: 403 });
+  await mem.setSetting('access', { ...access, liveWrites: true });
+  const { readFileSync } = await import('node:fs');
+  const exported = await (await copy()).json();
+  assert.equal(
+    readFileSync(join(folder, 'Uuli Drafts', exported.name), 'utf8'),
+    '<p>Choose a date</p>'
+  );
+  assert.notEqual((await (await copy()).json()).name, exported.name);
+  assert.equal(readFileSync(item.path, 'utf8'), '<p>Choose a date</p>');
+  assert.deepEqual(
+    (await workflowResults(parent, line)).flatMap((r) => r.files),
+    results.flatMap((r) => r.files)
+  );
+  await mem.setSetting('access', access);
+  assert.equal(await resultItem(parent, line, other.set, other.item.id), undefined);
+  assert.equal(await resultItem(parent, line, stale.set, stale.item.id), undefined);
+  assert.deepEqual(await workflowResults('orchestration', line), []);
+  assert.deepEqual(await workflowResults(parent, 'not-a-summary'), []);
+  for (const change of [{ privateMode: true }, { titlesOnly: [folder] }, { liveReads: false }]) {
+    await mem.setSetting('access', { ...access, ...change });
+    assert.deepEqual(
+      (await workflowResults(parent, line)).flatMap((r) => r.files),
+      []
+    );
+    assert.equal(await resultItem(parent, line, set, item.id), undefined);
+  }
+  await mem.setSetting('access', access);
+  for (const id of [child, parent]) {
+    await db.query('update chats set title_private=true where id=$1', [id]);
+    assert.deepEqual(await workflowResults(parent, line), []);
+    assert.equal(await resultItem(parent, line, set, item.id), undefined);
+    await assert.rejects(preview(), { status: 404 });
+    await assert.rejects(copy(), { status: 409 });
+    await db.query('update chats set title_private=false where id=$1', [id]);
+  }
+  writeFileSync(item.path, 'Changed on disk');
+  assert.equal(await resultItem(parent, line, set, item.id), undefined);
+  await db.query("update workflow_runs set updated_at=now()+interval '1 second' where id=$1", [
+    task.id
+  ]);
+  assert.deepEqual(await workflowResults(parent, line), []);
+});
+
+test('working copy review needs a matching checkout, receipt and current branch', async () => {
+  const { resultCopy, workflowResults, resultItem } =
+    await import('../src/lib/server/workflows/results.ts');
+  const { newSet, addItem } = await import('../src/lib/server/live/changes.ts');
+  const { treeKey } = await import('../src/lib/server/folder-defaults.ts');
+  const { keepImage } = await import('../src/lib/server/live/journal.ts');
+  const { mkdirSync, writeFileSync, realpathSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const home = realpathSync(process.env.UULI_SCAN_HOME!);
+  const source = join(home, 'Projects', 'garden');
+  const common = join(source, '.git');
+  const folder = join(home, 'Uuli Worktrees', 'garden-copy');
+  const reg = join(common, 'worktrees', 'garden-copy');
+  const branch = 'uuli/garden';
+  const file = 'garden.md';
+  mkdirSync(reg, { recursive: true });
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, '.git'), 'gitdir: ' + reg + '\n');
+  writeFileSync(join(reg, 'gitdir'), join(folder, '.git') + '\n');
+  writeFileSync(join(reg, 'commondir'), '../..\n');
+  writeFileSync(join(reg, 'HEAD'), 'ref: refs/heads/' + branch + '\n');
+  const child = 'garden-team';
+  const parent = 'garden-owner';
+  const task = await run(child, parent);
+  await mem.setSetting(treeKey(child), { common, folder, source, branch });
+  await db.query('update workflow_tasks set workspace=$2 where id=$1', [
+    task.id,
+    JSON.stringify({ checkout: folder })
+  ]);
+  const set = newSet(child, 'session', folder);
+  set.workerTask = task.id;
+  const bytes = Buffer.from('# Herbs');
+  const path = join(folder, file);
+  writeFileSync(path, bytes);
+  const item = addItem(set, {
+    kind: 'create',
+    state: 'applied',
+    root: folder,
+    path,
+    shown: file,
+    added: 1,
+    removed: 0,
+    last: keepImage(bytes),
+    base: null
+  });
+  const report = receipt('Saved locally');
+  report.branch = branch;
+  report.changedFiles = [{ path: file }, { path: '.env' }, { path: '../outside' }];
+  await settle(db, task, report, 'completed');
+  await flush();
+  const [message] = (await getChat(parent))!.messages;
+  const line = message.id;
+  const [result] = await workflowResults(parent, line);
+  assert.equal(result.copyTask, task.id);
+  assert.deepEqual(result.copy?.changes, [{ path: file }]);
+  assert.equal((await resultCopy(parent, line, task.id))?.folder, folder);
+  assert.equal((await resultCopy(parent, line, task.id, file))?.patch, '+# Herbs');
+  assert.equal(await resultCopy(parent, line, task.id, '.env'), undefined);
+  assert.equal(await resultCopy(parent, line, 'other', file), undefined);
+  assert.equal(await resultCopy(parent, line, task.id, 'not-in-receipt'), undefined);
+  await mem.setSetting('access', { ...access, titlesOnly: [source] });
+  assert.equal(await resultCopy(parent, line, task.id), undefined);
+  await mem.setSetting('access', access);
+  writeFileSync(join(reg, 'HEAD'), 'ref: refs/heads/main\n');
+  assert.equal(await resultCopy(parent, line, task.id), undefined);
+  assert.equal(await resultItem(parent, line, set, item.id), undefined);
+});

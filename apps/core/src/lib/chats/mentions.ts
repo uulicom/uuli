@@ -1,5 +1,31 @@
 import type { AgentDefinition } from '@uuli/contract';
 import { roleLabel } from './team.ts';
+import type { TeamLibrary } from './team.ts';
+
+// Offer a second pair of eyes only when the name resolves unambiguously
+// and the reviewer's profile can actually read the recent conversation.
+export function reviewSuggestion(library: TeamLibrary | undefined, host?: string) {
+  if (!library) return;
+  const others = library.agents.filter((a) => a.id !== host);
+  const reviewers = others.filter(
+    (a) =>
+      a.role === 'review' &&
+      library.profiles.some(
+        (p) => p.id === a.target.profileId && !p.limited && !p.textLimit && !p.signInId
+      )
+  );
+  const agent =
+    reviewers.find((a) => a.id === 'builtin-reviewer') ??
+    (reviewers.length === 1 ? reviewers[0] : undefined);
+  if (!agent) return;
+  const message =
+    '@' +
+    agent.name +
+    ' review this draft. What could confuse someone using it for the first time? Suggest improvements without changing it.';
+  const tokens = recipients(message, others);
+  if (tokens.length === 1 && routing(message, tokens)[0]?.id === agent.id)
+    return { agent, message };
+}
 
 export function atCursor(text: string, start: number, end: number) {
   if (start !== end) return;

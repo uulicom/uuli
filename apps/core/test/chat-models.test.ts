@@ -163,6 +163,8 @@ test('worktree settings are independent of the folder path, copied on creation a
   const nested = (await createFolder('Docs', parent))!.id;
   const original = await createChat({ folder: parent });
   assert.equal(await isolateByDefault(original.id), false);
+  assert.equal(await isolateByDefault(original.id, 'review'), true);
+  assert.equal(await isolateByDefault(undefined, 'review'), true);
   await saveDefaults(parent, { isolated: true });
   const a = await createChat({ folder: parent });
   const b = await createChat({ folder: nested });
@@ -190,6 +192,8 @@ test('worktree settings are independent of the folder path, copied on creation a
   assert.equal(await mem.getSetting(isolationKey(c.id)), null);
   await deleteFolder(parent, { chats: 'delete' });
   await mem.setSetting(workDefault, false);
+  assert.equal(await isolateByDefault(original.id, 'review'), false);
+  assert.equal(await isolateByDefault(undefined, 'review'), false);
 });
 
 test('each nested folder keeps its own overrides and never borrows a parent profile', async () => {

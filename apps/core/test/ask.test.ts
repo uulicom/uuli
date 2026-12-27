@@ -139,6 +139,7 @@ test('a chat with an AI shows the day line its answer used, and sends the system
     const built = await chatPrompt(input);
 
     assert.match(built.system, /Use search_web/);
+    assert.match(built.system, /window\.Uuli\?\.store/);
     assert.doesNotMatch(
       built.system,
       /cannot search or browse the web|cannot open or read a file, browse the web/

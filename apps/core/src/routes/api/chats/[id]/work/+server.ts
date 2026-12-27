@@ -2,6 +2,7 @@ import { desktopBoxAvailable } from '#lib/server/live/desktop-box.ts';
 import { approvedRepoConfig } from '#lib/server/repo-config.ts';
 import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
+import { isSelection } from '#lib/server/live/checkout-review.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
 import { previewRows, previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
@@ -21,6 +22,8 @@ import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaul
 import {
   beginWork,
   branchChoices,
+  reviewCheckout,
+  checkoutGuidance,
   linked,
   reviewRemoval,
   removeWorktree,
@@ -75,10 +78,12 @@ async function viewOf(chat: string, ending = false, latest?: string) {
   const root = project ?? saved?.source;
   const repo = root ? addable(root, access) : null;
   const suggested = repo?.ok && repo.kind === 'code' ? repo.path : null;
-  const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
+  const isolated =
+    !session && (suggested || offers.length) ? await isolateByDefault(chat, 'review') : false;
   const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
   const option = async (path: string) => {
     const tips: { local?: string; main?: string } = {};
+    const resume = saved?.source === path && linked(saved) ? saved.branch : null;
     return {
       chat,
       tips,
@@ -104,7 +109,8 @@ async function viewOf(chat: string, ending = false, latest?: string) {
         access?.liveReads && access.liveWrites && !access.privateMode
           ? await preferredBase(path, access, tips)
           : 'head',
-      resume: saved?.source === path && linked(saved) ? saved.branch : null
+      resume,
+      resumeUnavailable: saved?.source === path && !resume ? shown(saved!.folder, home) : undefined
     };
   };
   // An offer arrives while the provider is still answering. Auto can only start
@@ -231,6 +237,25 @@ export async function POST({ params, request }) {
     if (!macCommandsAvailable()) return json({ ok: false });
     const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
+  }
+  if (typeof body.reviewChanges === 'string') {
+    const source = body.reviewChanges;
+    const view = await viewOf(params.id);
+    const offer =
+      view.offers.find((o) => o.path === source) ??
+      (view.project?.path === source ? view.project : undefined);
+    if (
+      !offer ||
+      offer.purpose === 'checkout-pr' ||
+      (body.resumeBranch !== undefined &&
+        (typeof body.resumeBranch !== 'string' || offer.resume !== body.resumeBranch))
+    )
+      error(400);
+    const review = await reviewCheckout(params.id, source, body.resumeBranch);
+    return json(
+      { review, message: review ? undefined : await checkoutGuidance() },
+      { headers: { 'cache-control': 'no-store' } }
+    );
   }
   if (typeof body.branches === 'string') {
     const view = await viewOf(params.id);
@@ -505,6 +530,13 @@ async function change(
       mode !== 'resume'
     )
       error(400, 'Choose a checkout.');
+    const selection = body.continuation;
+    if (selection !== undefined) {
+      if (!isSelection(selection) || (mode !== 'head' && mode !== 'resume')) error(400);
+      const view = await viewOf(chat);
+      if (!view.offers.some((o) => o.path === body.start) && view.project?.path !== body.start)
+        return { ok: false, message: 'This project changed. Reopen the chat to review it again.' };
+    }
     const purpose = purposeOf(chat, body.start);
     const answerId = offerAnswer(chat, body.start);
     if (!compatibleCheckout(purpose, mode))
@@ -518,7 +550,9 @@ async function change(
       mode,
       body.resumeBranch,
       body.commands === true && purpose !== 'checkout-pr',
-      signal
+      signal,
+      [],
+      selection
     );
     if (!r.ok) return r;
     clearOffers(chat);
@@ -546,6 +580,12 @@ async function change(
         'You started a work session in ' +
         r.session.shown +
         '.' +
+        (selection?.files.length
+          ? ' You brought ' +
+            selection.files.length +
+            (selection.files.length === 1 ? ' edited file' : ' edited files') +
+            ' into the copy.'
+          : '') +
         (commands ? ' You allowed checks and commands.' : '') +
         (downloads ? ' You allowed package and Git downloads.' : '') +
         (auto ? ' You allowed automatic file creation and edits here for this session.' : '')

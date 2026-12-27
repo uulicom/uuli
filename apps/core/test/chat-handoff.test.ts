@@ -303,7 +303,7 @@ test('Launch survives the end of a turn and a new session. Old codes and duplica
   await say(id, 'Delegate a survey.');
   assert.match(receipt, /waiting for the user/);
   const msg = (await getChat(id))!.messages.at(-1)!;
-  assert.match(msg.text, /click launch/i);
+  assert.match(msg.text, /start the selected work on the card/i);
   assert.ok(!msg.failed);
   const [original] = permitAsks();
   assert.equal(original.tool, 'handoff_work');

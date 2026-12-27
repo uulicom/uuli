@@ -2,9 +2,9 @@ import { agentInstructions } from '../../chats/agent-personality.ts';
 import { randomUUID } from 'node:crypto';
 import { track, roster } from '../workflows/store.ts';
 import { reviewWorkerPermissions, type WorkerPermissions } from './worker-grants.ts';
-import { folderDefaults, resolvedFolder } from '../folder-defaults.ts';
+import { folderDefaults, isolateByDefault, resolvedFolder } from '../folder-defaults.ts';
 import { catalog, checkedChoice, validChoice } from '../chat-models.ts';
-import { supportsAuto } from '../../chats/models.ts';
+import { faster, supportsAuto } from '../../chats/models.ts';
 import type { AgentDefinition, AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { ChatChoice } from '../../chats/models.ts';
@@ -297,9 +297,49 @@ export async function startChats(
     requested.some((t) => hasToken(t.title + t.brief) || /[\r\n]/.test(t.title))
   )
     return said('Use distinct titles and omit sensitive or withheld details from each handoff.');
+  const ordered = requested.some((t) => t.chain);
+  const preview = requested.some((t) => t.preview);
+  const building =
+    ordered ||
+    !!(
+      projectName ||
+      preview ||
+      proposedPermissions?.autoSave ||
+      proposedPermissions?.commands ||
+      proposedPermissions?.commandPrefixes?.length
+    );
+  const refuse = (reason: string) => ({ ...said(reason), refused: true as const });
+  if (building) {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (access?.privateMode)
+      return refuse('Private Mode is on. Wait until it ends before starting a build.');
+    if (!access?.liveReads || !access.liveWrites || access.aiReadsText === false)
+      return refuse(
+        'Allow file access, edits and full text for this AI in Settings to start a build.'
+      );
+  }
   const where = await destination(parent, line, turn);
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
+  if (building) {
+    if (where.hidden && (ordered || !where.project))
+      return refuse('Start a new shared chat to set up this project. This chat stays private.');
+    if (preview && where.developer && !where.developer.isolated)
+      return refuse(
+        'A managed preview needs a working copy. Choose isolated worktrees in the folder settings.'
+      );
+    // Only a separately reviewed Developer Mode grant permits a direct build.
+    // Ordered handoffs and managed previews still require a working copy.
+    const direct = where.developer && !where.developer.isolated && !ordered && !preview;
+    if (!direct && where.project && where.project.kind !== 'code')
+      return refuse(
+        'This folder can’t make an isolated copy. Choose a Git project or create a new project in a new chat.'
+      );
+    if (!direct && (worktreeMissing() || (where.project && !where.base)))
+      return refuse(
+        'This computer can’t start a working copy. Check Git and work session support before trying again.'
+      );
+  }
   const { profiles, agents } = await availableAgents(where.folder);
   let tasks: ChatBatch['tasks'] = [];
   for (const { chain, agentId, provider, model, reasoning, mode, ...task } of requested) {
@@ -356,7 +396,6 @@ export async function startChats(
   }
   let needsProject = false;
   if (tasks.some((t) => t.chain)) {
-    if (where.hidden) return said('Ordered handoffs need a shared chat.');
     const sameFolder =
       where.folder && where.folderProject && where.project?.shown === where.folderProject;
     if (!sameFolder) {
@@ -407,11 +446,26 @@ export async function startChats(
     return said('Omit sensitive or withheld details from the goal.');
   const proposer =
     turn.guest?.id ?? (where.context?.startsWith('agent:') ? where.context.slice(6) : undefined);
+  // Keep plain chat work available on the phone. A build that needs a copy must never
+  // downgrade to a chat-only launch when a client cannot review the destination.
+  const canOffer = !where.project && !where.hidden && !where.developer && !needsProject;
+  const requiresCopy = building && !ordered;
+  if (canOffer && requiresCopy) needsProject = true;
+  const offerProject = canOffer && !needsProject;
   const batch: ChatBatch = {
     proposedPermissions,
     requestedBy: proposedPermissions && agents.find((a) => a.id === proposer)?.name,
-    ...(needsProject && {
-      needsProject: true,
+    ...(needsProject && { needsProject: true }),
+    ...(offerProject && { offerProject }),
+    ...(requiresCopy && { requiresCopy }),
+    ...(where.base &&
+      !where.developer &&
+      !building && { preferCopy: await isolateByDefault(parent, 'review') }),
+    ...((needsProject || offerProject) && {
+      sourceLine: line,
+      resetMode: faster(
+        (await (await memory()).getSetting<ChatChoice>(chatChoiceKey(parent)))?.mode
+      ),
       projectName:
         projectName && !hasToken(projectName) && !aimedAtAi(projectName) ? projectName : undefined
     }),
@@ -425,6 +479,7 @@ export async function startChats(
               role: a.role,
               icon: a.id.startsWith('inline-') ? undefined : a.icon,
               spec: workerSpec(a.id, a.target),
+              provider: AI_NAME[profile.cli],
               preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
               label: [
                 a.name,
@@ -446,7 +501,13 @@ export async function startChats(
         : [];
     }),
     tasks,
-    provider: AI_NAME[turn.agent.cli],
+    provider: AI_NAME[where.target.agent.cli],
+    providerSpec: {
+      provider: where.target.agent.cli,
+      model: where.target.model,
+      reasoning: where.target.effort,
+      mode: 'ask'
+    },
     project: where.project?.shown,
     developer: where.developer ? (where.developer.isolated ? 'isolated' : 'direct') : undefined,
     base:
@@ -460,9 +521,43 @@ export async function startChats(
   turn.handoffProposal = await saveProposal(line, { parent, where, batch, agents, notes, shared });
   return waitingFor(
     needsProject
-      ? 'The proposed steps are saved. The user needs to choose or create a project, then review and launch. Wait for the user.'
+      ? 'The proposed steps are saved. The user can review the project and start work on the card. Wait for the user.'
       : waiting
   );
+}
+
+// Recheck profiles and user-edited briefs before creating a project, then again at dispatch.
+export async function validWorkers(
+  { where, agents, batch }: Pick<Proposal, 'where' | 'agents' | 'batch'>,
+  choice: NonNullable<ChatBatch['choice']>
+) {
+  const tasks = batch.tasks;
+  const available = await availableAgents(where.folder);
+  const ids = new Set<string>();
+  for (const i of choice.selected) {
+    const task = tasks[i];
+    if (hasToken(choice.briefs?.[i] ?? task.brief)) return false;
+    if (task.chain) {
+      for (const step of choice.chains![i]) ids.add(step.agentId);
+    } else {
+      const key = choice.specialists?.[i] ?? task.agentId;
+      if (key) ids.add(key);
+      const override = choice.overrides?.[i];
+      if (override) ids.add(override);
+    }
+  }
+  for (const id of ids) {
+    const agent = agents.find((a) => a.id === id);
+    if (!agent || (!id.startsWith('inline-') && !available.agents.some((a) => a.id === id)))
+      return false;
+    const t = agent.target;
+    const profile = available.profiles.find(
+      (p) => p.id === t.profileId && p.cli === t.cli && !p.limited
+    );
+    if (!profile || !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' }))
+      return false;
+  }
+  return true;
 }
 
 export async function prepareLaunch(
@@ -490,29 +585,7 @@ export async function prepareLaunch(
     const tree = await shareableCheckout(parent, shared.task, where.project.path);
     if (!tree || tree.folder !== shared.folder || tree.branch !== shared.branch) return;
   }
-  const available = await availableAgents(where.folder);
-  const ids = new Set<string>();
-  for (const i of choice.selected) {
-    const task = tasks[i];
-    if (hasToken(choice.briefs?.[i] ?? task.brief)) return;
-    if (task.chain) {
-      for (const step of choice.chains![i]) ids.add(step.agentId);
-    } else {
-      const key = choice.specialists?.[i] ?? task.agentId;
-      if (key) ids.add(key);
-      const override = choice.overrides?.[i];
-      if (override) ids.add(override);
-    }
-  }
-  for (const id of ids) {
-    const agent = agents.find((a) => a.id === id);
-    if (!agent || (!id.startsWith('inline-') && !available.agents.some((a) => a.id === id))) return;
-    const t = agent.target;
-    const profile = available.profiles.find(
-      (p) => p.id === t.profileId && p.cli === t.cli && !p.limited
-    );
-    if (!profile || !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' })) return;
-  }
+  if (!(await validWorkers({ where, agents, batch }, choice))) return;
   return async (): Promise<'failed' | 'started' | 'partial'> => {
     const signal = new AbortController().signal;
     const batchId = randomUUID();

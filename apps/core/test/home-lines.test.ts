@@ -4,6 +4,16 @@
 // Every name here is invented.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { starters } from '#lib/ideas/starts.ts';
+import {
+  lessonProgress,
+  lessons,
+  packingPrompt,
+  perspectives,
+  toggleLesson
+} from '#lib/ideas/lessons.ts';
+import { findSettings } from '#lib/settings/catalog.ts';
+import { suggestedProjects, type Project } from '#lib/chats/projects.ts';
 import { HOME_OFF } from '#lib/day/lines.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -121,7 +131,7 @@ test('whatever is typed in the box opens a chat, where the AI reads it', () => {
   assert.match(body, /const typed = \(example \?\? composer\.text\)\.trim\(\);/);
   assert.match(
     body,
-    /await startChat\(typed, undefined, example === undefined \? 'home' : undefined, homeChoice\);/
+    /await startChat\(\s*typed,\s*undefined,\s*example === undefined \? 'home' : undefined,\s*homeChoice,\s*project\?\.id\s*\);/
   );
   assert.doesNotMatch(
     body,
@@ -181,4 +191,77 @@ test('Home lists what Uuli found from before it started, less a date already on 
     home.now.map((e) => e.k.id),
     ['n1']
   );
+});
+
+test('Home offers editable examples and matches local names without selecting a folder', () => {
+  for (const choice of starters.make) assert.match(choice.text, /chat/i);
+  for (const choice of starters.team) assert.match(choice.text, /team.+working copy/i);
+  const projects: Project[] = [
+    { id: 'a', name: 'Garden Club', path: '~/Projects/Spring', pinned: false, code: true },
+    { id: 'b', name: 'Garden Club', path: 'C:\\Projects\\north-garden', pinned: true, code: true },
+    { id: 'c', name: 'Pro', path: '~/Projects/pro', pinned: false, code: false }
+  ];
+  assert.deepEqual(suggestedProjects(projects, 'Garden club landing page'), projects.slice(0, 2));
+  assert.deepEqual(suggestedProjects(projects, 'Update north garden'), [projects[1]]);
+  assert.deepEqual(suggestedProjects(projects, 'Build a professional poll in projects'), []);
+  assert.deepEqual(suggestedProjects(projects, ''), []);
+});
+
+test('Home lessons cover the built-in agents and compose only the details picked for practice', async () => {
+  const { starterFaces } = await import('../src/lib/chats/starter-faces.ts');
+  const { starterNames } = await import('../src/lib/server/workflows/builtins.ts');
+  assert.equal(new Set(lessons.map((l) => l.id)).size, lessons.length);
+  const starters = starterNames();
+  for (const agent of starterFaces()) {
+    const speaker = starters.find((item) => item.id === agent.id);
+    assert.ok(speaker);
+    assert.equal(perspectives[agent.id].role, speaker.role);
+    assert.ok(perspectives[agent.id].answer.trim());
+  }
+  for (const lesson of lessons) assert.ok(lesson.prompt.trim());
+  for (const who of [true, false])
+    for (const format of [true, false]) {
+      const result = packingPrompt(who, format);
+      assert.equal(result.includes('toddler'), who);
+      assert.equal(result.includes('checkable'), format);
+    }
+});
+
+test('Learn Uuli hides on the final check in any order and can be reopened for review', () => {
+  let progress = lessonProgress(null);
+  for (const { id } of [...lessons].reverse()) {
+    assert.equal(progress.visible, true);
+    progress = toggleLesson(progress, id);
+  }
+  assert.equal(progress.visible, false);
+  assert.equal(progress.completed.length, lessons.length);
+  const review = lessonProgress(JSON.parse(JSON.stringify({ ...progress, visible: true })));
+  assert.equal(review.visible, true);
+  assert.equal(review.completed.length, lessons.length);
+  const undone = toggleLesson(review, 'agents');
+  assert.equal(undone.visible, true);
+  assert.ok(!undone.completed.includes('agents'));
+  assert.equal(toggleLesson(undone, 'agents').visible, false);
+});
+
+test('Learn Uuli preserves partial progress on dismissal, independently of collapsing', () => {
+  const collapsed = lessonProgress(null, true);
+  assert.equal(collapsed.collapsed, true);
+  assert.equal(collapsed.visible, true);
+  const partial = toggleLesson(collapsed, 'revise');
+  const hidden = lessonProgress({ ...partial, visible: false });
+  assert.equal(hidden.visible, false);
+  assert.deepEqual(hidden.completed, ['revise']);
+  const restored = lessonProgress({ ...hidden, visible: true, collapsed: false }, true);
+  assert.deepEqual(restored, { visible: true, collapsed: false, completed: ['revise'] });
+  assert.deepEqual(lessonProgress({ completed: ['revise', 'unknown', 'revise', 3] }), restored);
+  assert.deepEqual(lessonProgress({ completed: 'agents', visible: 'false' }), lessonProgress(null));
+});
+
+test('Learn Uuli is easy to find in Settings on every desktop', () => {
+  for (const os of ['darwin', 'linux', 'win32'] as const) {
+    for (const query of ['learn uuli', 'lessons', 'tutorials']) {
+      assert.equal(findSettings(query, false, os)[0]?.id, 'learn-uuli', os + ' ' + query);
+    }
+  }
 });

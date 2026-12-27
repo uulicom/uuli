@@ -60,6 +60,12 @@ const releaseFields = {
     .nullable()
 };
 export const events = {
+  'artifact.sync': z.strictObject({
+    side: z.enum(['desktop', 'phone']),
+    stage: z.enum(['open', 'update', 'write', 'conflict', 'blocked']),
+    revision: z.int().min(-1).max(2147483647),
+    edits: z.int().min(0).max(128)
+  }),
   'phone.action': z.strictObject({
     operation: z.enum([
       'start',

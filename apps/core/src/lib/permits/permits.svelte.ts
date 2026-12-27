@@ -5,6 +5,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { send } from '#lib/api.ts';
 import type { PermitAsk } from './types.ts';
+import type { LaunchProject } from '../server/projects.ts';
 
 // A run drawer or detail view can take over an otherwise floating card.
 export const inlineRuns = new SvelteMap<string, number>();
@@ -71,21 +72,23 @@ export async function answer(
     | 'session'
     | 'prefix'
     | 'always'
-    | import('../chats/pull-status.ts').PullStep
+    | import('../chats/pull-status.ts').PullStep,
+  project?: LaunchProject
 ): Promise<void> {
-  const result = await send<{ outcome?: string }>(
-    `/api/permits/${encodeURIComponent(ask.id)}`,
-    'POST',
-    {
-      allow,
-      code: ask.code,
-      ...(ask.recovered && { chat: ask.chat }),
-      launchScope,
-      launchIndex,
-      selection,
-      ...(remember ? { remember } : {})
-    }
-  );
+  const path = `/api/permits/${encodeURIComponent(ask.id)}`;
+  const body = {
+    allow,
+    code: ask.code,
+    ...(ask.recovered && { chat: ask.chat }),
+    launchScope,
+    launchIndex,
+    selection,
+    project,
+    ...(remember ? { remember } : {})
+  };
+  const result = project
+    ? await startInCopy(path, body)
+    : await send<{ outcome?: string }>(path, 'POST', body);
   if (result?.outcome === 'partial') toast('Some workers could not start. Check Team activity.');
   if (result?.outcome === 'failed') toast('No workers started. Review the handoff and try again.');
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
@@ -95,8 +98,38 @@ export async function answer(
     window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }
 
+export class BuildRefused extends Error {
+  constructor(
+    message: string,
+    readonly switchToAsk: boolean
+  ) {
+    super(message);
+  }
+}
+async function startInCopy(path: string, body: unknown) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.ok)
+    throw new BuildRefused(
+      data?.message || 'Check the project and try again.',
+      data?.needsAskMode === true
+    );
+  const { refreshProjects } = await import('../chats/projects.svelte.ts');
+  const { work } = await import('../chats/work.svelte.ts');
+  void refreshProjects();
+  if (work.chat) void work.load(work.chat);
+  window.dispatchEvent(new Event('uuli-chat-models'));
+  return data;
+}
+
 async function refreshChat(chat: string) {
   const { chats } = await import('#lib/chats/store.svelte.ts');
   const { refresh } = await import('#lib/chats/thread.ts');
   await refresh(chats, chat);
 }
+
+export const homeRequests = $state<{ slot?: HTMLElement }>({});

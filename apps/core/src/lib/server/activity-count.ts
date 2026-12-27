@@ -6,10 +6,8 @@ import { postActivity } from './ai/telemetry-upload.ts';
 function mode() {
   if (process.env.UULI_SCAN_HOME || process.env.UULI_TELEMETRY_URL) return 'off';
   if (['fresh', 'daily'].includes(process.env.VITE_UULI_DESKTOP_DEV ?? '')) return 'preview';
-  // Independent release gate. Existing installations never inherit the onboarding default.
-  return process.env.UULI_DAILY_COUNT === 'enabled' && telemetryTarget()?.channel === 'stable'
-    ? 'live'
-    : 'off';
+  // Only a verified release can count. Existing installations never inherit the onboarding default.
+  return telemetryTarget()?.channel === 'stable' ? 'live' : 'off';
 }
 // The dashboard can open while the first reveal is still being prepared.
 const eligible = `exists(select 1 from settings where key='access' and value->>'privateMode' is distinct from 'true')

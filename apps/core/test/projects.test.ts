@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync, symlinkSync } from 
 import { setTimeout as delay } from 'node:timers/promises';
 import { ownAxes } from './fake-embed.ts';
 import { handoffName, matchesProject, projectSlug } from '../src/lib/chats/projects.ts';
+import { suggestedDraft, stepCaption } from '../src/lib/permits/build-review.ts';
+import { reviewSelection } from '../src/lib/server/workflows/chain-schema.ts';
 const root = useThrowawayHome('projects', { scan: true, closeMemory: true });
 const home = join(root, 'home');
 const { memory } = await import('@uuli/memory');
@@ -22,6 +24,47 @@ test('project names describe the goal and fall back to a visible topic, not run 
   assert.equal(handoffName(undefined, topic), 'Multi-agent orchestration test');
   assert.equal(handoffName(label, 'Private chat, 23 Dec'), 'Team project');
   assert.equal(handoffName('Run 3', 'New chat'), 'Team project');
+});
+test('only one clearly matching, current version is suggested for the working copy', () => {
+  const draft = {
+    id: 'first',
+    name: 'Garden planner',
+    line: 'message',
+    file: 'index.html',
+    version: 1,
+    current: true
+  };
+  const older = { ...draft, id: 'second', version: 2, current: false };
+  const other = { ...draft, id: 'other', name: 'Plant calendar.svg' };
+  const versions = [older, draft, other];
+  assert.equal(suggestedDraft(versions, 'Garden planner'), draft);
+  assert.equal(suggestedDraft(versions, 'Query', 'Update the plant calendar.'), other);
+  assert.equal(suggestedDraft(versions, 'Garden'), undefined);
+  assert.equal(suggestedDraft(versions, 'Garden planner', 'Update plant calendar'), undefined);
+  assert.equal(suggestedDraft([older], 'Garden planner'), undefined);
+  assert.equal(suggestedDraft([{ ...draft, name: 'Web page' }], 'Web page'), undefined);
+  assert.equal(stepCaption('plan', 'review'), 'Review only');
+  assert.equal(stepCaption('plan', 'plan'), 'Plan');
+  assert.equal(stepCaption('ask', 'build'), 'Build');
+  assert.equal(stepCaption('auto', 'build'), '🚀 Auto');
+});
+test('a file build accepts explicitly reviewed direct mode, never a plain chat fallback', () => {
+  const batch = {
+    provider: 'Codex',
+    tasks: [{ title: 'Garden', brief: 'Build a planner.' }],
+    developer: 'direct' as const,
+    requiresCopy: true
+  };
+  const choice = { selected: [0], worktrees: false, autoSave: false, commands: false };
+  assert.equal(reviewSelection(batch, choice), undefined);
+  assert.equal(reviewSelection(batch, { ...choice, developer: true })?.developer, true);
+  assert.equal(
+    reviewSelection(
+      { ...batch, tasks: [{ ...batch.tasks[0], preview: true }] },
+      { ...choice, developer: true }
+    ),
+    undefined
+  );
 });
 test('folder defaults, chat overrides and private titles use the same library', async () => {
   assert.equal(projectSlug('../Apple / Pear'), 'apple-pear');
@@ -256,7 +299,7 @@ test(
     };
     assert.equal(await answerHandoff(ready.id, restored.code, true, choice), false);
     assert.ok(await answerHandoff(ready.id, ready.code, true, choice));
-    const readTasks = async () =>
+    const readTasks = async (chat = parent) =>
       (
         await mem.db.query<{
           status: string;
@@ -271,7 +314,7 @@ test(
            from workflow_tasks t join workflow_runs r on t.run_id=r.id
            left join workflow_events e on e.task_id=t.id and e.kind='build_delta'
            where r.parent_chat_id=$1 order by t.run_id,t.stage_id`,
-          [parent]
+          [chat]
         )
       ).rows;
     let tasks = await readTasks();
@@ -338,5 +381,316 @@ test(
       assert.equal(existsSync(join(worktrees, review.name)), false);
     }
     assert.equal(existsSync(join(project, '.git', 'HEAD')), true);
+    await t.test(
+      'a requested build never falls back to a plain chat when file access or isolation is unavailable',
+      async () => {
+        const { id: chat } = await createChat({ title: 'Garden notes' });
+        const line = crypto.randomUUID();
+        await mem.db.query(
+          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
+          [line, chat]
+        );
+        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
+        Object.assign(turn, { list: { chat, line }, canStartChats: true });
+        const task = { title: 'Labels', brief: 'Make labels' };
+        try {
+          for (const overrides of [
+            { liveWrites: false },
+            { liveReads: false },
+            { aiReadsText: false },
+            { privateMode: true }
+          ]) {
+            await mem.setSetting('access', { ...access, ...overrides });
+            const result = await startChats(turn, [task], 'Labels');
+            assert.ok(result.refused);
+            assert.match(result.notes[0], /Settings|Private Mode/);
+          }
+          await mem.setSetting('access', access);
+          await mem.db.query('update chats set title_private=true where id=$1', [chat]);
+          assert.match(
+            (await startChats(turn, [task], undefined, { autoSave: true })).notes[0],
+            /private/
+          );
+          await mem.db.query('update chats set title_private=false where id=$1', [chat]);
+          mkdirSync(join(home, 'Sketches'));
+          await mem.setSetting(projectKey(chat), '~/Sketches');
+          for (const blocked of [
+            await startChats(turn, [task], 'Garden planner'),
+            await startChats(turn, [{ ...task, preview: true }]),
+            await startChats(turn, [task], undefined, { autoSave: true }),
+            await startChats(turn, [task], undefined, { commands: true }),
+            await startChats(turn, [task], undefined, { commandPrefixes: ['node --test'] })
+          ]) {
+            assert.ok(blocked.refused);
+            assert.match(blocked.notes[0], /Git project/);
+          }
+          assert.ok(!permitAsks().some((a) => a.chat === chat));
+          assert.equal((await readTasks(chat)).length, 0);
+        } finally {
+          closeTurn(turn);
+          await mem.setSetting('access', access);
+        }
+      }
+    );
+    await t.test(
+      'ordinary Git handoff review suggests a copy unless the person opted out',
+      async () => {
+        const { isolationKey } = await import('#lib/server/folder-defaults.ts');
+        for (const preference of [undefined, true, false]) {
+          const { id: chat } = await createChat({ title: 'Garden notes' });
+          const line = crypto.randomUUID();
+          await mem.db.query(
+            "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Review labels')",
+            [line, chat]
+          );
+          await mem.setSetting(projectKey(chat), '~/Uuli/Projects/orchard-labels');
+          if (preference !== undefined) await mem.setSetting(isolationKey(chat), preference);
+          const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
+          Object.assign(turn, { list: { chat, line }, canStartChats: true });
+          await startChats(turn, [{ title: 'Labels', brief: 'Review labels' }]);
+          closeTurn(turn);
+          const pending = permitAsks().find((a) => a.chat === chat)!;
+          assert.equal(pending.chats?.preferCopy, preference !== false);
+          assert.equal(pending.chats?.requiresCopy, undefined);
+          assert.equal(await answerHandoff(pending.id, pending.code, false), 'declined');
+        }
+      }
+    );
+    for (const scenario of [
+      'existing',
+      'seed',
+      'single',
+      'primary',
+      'primary-existing',
+      'optional'
+    ] as const) {
+      await t.test('one reviewed start from chat · ' + scenario, async () => {
+        const { id: chat } = await createChat({ title: 'Garden planner' });
+        const line = crypto.randomUUID();
+        await mem.db.query(
+          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
+          [line, chat]
+        );
+        const key = chatChoiceKey(chat);
+        await mem.setSetting(key, original);
+        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
+        Object.assign(turn, { list: { chat, line }, canStartChats: true });
+        const name = 'Garden ' + scenario;
+        const usingCurrent = scenario === 'primary' || scenario === 'primary-existing';
+        const single = scenario === 'single' || usingCurrent || scenario === 'optional';
+        const existing = scenario === 'existing' || scenario === 'primary-existing';
+        const task = { title: 'Labels', brief: single ? 'Build it' : 'Make labels' };
+        await startChats(
+          turn,
+          usingCurrent
+            ? [task]
+            : single
+              ? [{ ...task, agentId: 'builtin-builder' }]
+              : [{ ...task, chain: [chain[0], direct[1]] }],
+          scenario === 'optional' ? undefined : name,
+          usingCurrent ? { autoSave: true } : undefined
+        );
+        closeTurn(turn);
+        const pending = permitAsks().find((a) => a.chat === chat)!;
+        const batch = pending.chats!;
+        assert.equal(batch.sourceLine, line);
+        assert.equal(batch.providerSpec?.provider, 'codex');
+        assert.ok(batch.resetMode);
+        if (scenario === 'optional') {
+          assert.equal(batch.offerProject, true);
+          assert.equal(batch.requiresCopy, undefined);
+        } else {
+          assert.equal(batch.needsProject, true);
+          if (single) assert.equal(batch.requiresCopy, true);
+        }
+        const reviewed = {
+          selected: [0],
+          specialists: [batch.tasks[0].agentId ?? ''],
+          overrides: [''],
+          briefs: [task.brief],
+          gates: ['auto'],
+          modes: ['ask'],
+          developer: false,
+          worktrees: true,
+          commands: false,
+          autoSave: usingCurrent,
+          ...(single ? {} : { chains: [batch.tasks[0].chain] })
+        };
+        const { GET } = await import('../src/routes/api/projects/+server.ts');
+        const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+        let draft;
+        if (scenario === 'seed') {
+          await mem.db.query(
+            "insert into chat_messages(id,chat_id,role,text) values($1,$2,'uuli',$3)",
+            [
+              crypto.randomUUID(),
+              chat,
+              '```html\n<!doctype html><html><head><title>Garden</title></head><body>Garden</body></html>\n```'
+            ]
+          );
+          const { creations } = await import('#lib/server/creations.ts');
+          draft = (await creations(chat))[0].id;
+        }
+        const choice = existing
+          ? {
+              id,
+              ...(await (
+                await GET({ url: new URL('http://localhost/api/projects?review=' + id) })
+              ).json())
+            }
+          : { name, draft };
+        const run = () =>
+          answerHandoff(pending.id, pending.code, true, reviewed, { ...choice, switchToAsk: true });
+        const click = async () => {
+          const response = await POST({
+            params: { id: pending.id },
+            request: new Request('http://localhost/api/permits/' + pending.id, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                allow: true,
+                code: pending.code,
+                selection: reviewed,
+                project: { ...choice, switchToAsk: true }
+              })
+            })
+          } as Parameters<typeof POST>[0]);
+          return response.json();
+        };
+        assert.equal(await answerHandoff(pending.id, 'stale', true, reviewed, choice), false);
+        assert.equal(
+          await answerHandoff(
+            pending.id,
+            pending.code,
+            true,
+            { ...reviewed, worktrees: false },
+            choice
+          ),
+          false
+        );
+        if (existing) {
+          await assert.rejects(
+            answerHandoff(pending.id, pending.code, true, reviewed, {
+              id,
+              base: 'head',
+              switchToAsk: true
+            }),
+            { status: 409 }
+          );
+        } else {
+          await assert.rejects(
+            answerHandoff(pending.id, pending.code, true, reviewed, {
+              name,
+              draft: '0'.repeat(64),
+              switchToAsk: true
+            })
+          );
+        }
+        await assert.rejects(answerHandoff(pending.id, pending.code, true, reviewed, choice), {
+          status: 409
+        });
+        assert.deepEqual(await mem.getSetting(key), original);
+        assert.ok(!(await mem.getSetting(projectKey(chat))));
+        assert.equal((await readTasks(chat)).length, 0);
+        assert.equal(existsSync(join(home, 'Uuli', 'Projects', projectSlug(name))), false);
+        assert.deepEqual(await Promise.all([click(), click().catch((e) => e.status)]), [
+          { ok: true, outcome: 'started' },
+          404
+        ]);
+        assert.equal(await run(), false);
+        assert.deepEqual(await mem.getSetting(key), { profile, mode: 'ask' });
+        const slug = existing ? 'orchard-labels' : projectSlug(name);
+        assert.equal(await mem.getSetting(projectKey(chat)), '~/Uuli/Projects/' + slug);
+        let tasks = await readTasks(chat);
+        for (
+          let i = 0;
+          i < 600 && tasks.some((t) => ['running', 'queued'].includes(t.status));
+          i++
+        ) {
+          await delay(50);
+          tasks = await readTasks(chat);
+        }
+        assert.deepEqual(
+          tasks.map((t) => t.status),
+          Array(single ? 1 : 2).fill('completed'),
+          JSON.stringify(tasks)
+        );
+        assert.equal(new Set(tasks.map((t) => t.run)).size, 1);
+        const folder = calls.get(tasks.at(-1)!.child)!.folder;
+        assert.equal(existsSync(join(folder, 'tree labels.txt')), true);
+        assert.equal(existsSync(join(folder, 'index.html')), !!draft);
+        assert.equal(existsSync(join(home, 'Uuli', 'Projects', slug, 'tree labels.txt')), false);
+        if (usingCurrent) {
+          const [{ child, run }] = tasks;
+          assert.equal(calls.get(child)?.provider, 'codex');
+          assert.equal(
+            (await mem.getSetting<{ profile: string }>(chatChoiceKey(child)))?.profile,
+            profile
+          );
+          const {
+            rows: [state]
+          } = await mem.db.query<{ stage: import('#lib/server/workflows/engine.ts').Step }>(
+            'select stages->0 as stage from workflow_runs where id=$1',
+            [run]
+          );
+          assert.equal(state.stage.permissions?.autoSave, true);
+          assert.equal(state.stage.permissions?.commands, false);
+          assert.equal(state.stage.permissions?.parent, chat);
+          assert.equal(sessionOf(child)?.fileSaving, 'review');
+          assert.ok(!sessionOf(child)?.commandsFine);
+          assert.ok(!sessionOf(chat));
+        }
+      });
+    }
+    await t.test(
+      'linked solo work keeps its copy and cannot launch as an ordinary chat',
+      async () => {
+        const { id: chat } = await createChat({ title: 'Garden calendar' });
+        await changeProject({ action: 'link', chat, id });
+        const line = crypto.randomUUID();
+        await mem.db.query(
+          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
+          [line, chat]
+        );
+        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
+        Object.assign(turn, { list: { chat, line }, canStartChats: true });
+        await startChats(turn, [{ title: 'Labels', brief: 'Build it' }], undefined, {
+          autoSave: true
+        });
+        closeTurn(turn);
+        const pending = permitAsks().find((a) => a.chat === chat)!;
+        assert.equal(pending.chats?.requiresCopy, true);
+        assert.equal(pending.chats?.base, 'local main');
+        assert.equal(pending.chats?.needsProject, undefined);
+        const reviewed = { selected: [0], worktrees: false, commands: false, autoSave: false };
+        assert.equal(await answerHandoff(pending.id, pending.code, true, reviewed), false);
+        assert.equal((await readTasks(chat)).length, 0);
+        assert.equal(
+          await answerHandoff(pending.id, pending.code, true, {
+            ...reviewed,
+            worktrees: true,
+            autoSave: true
+          }),
+          'started'
+        );
+        let tasks = await readTasks(chat);
+        for (
+          let i = 0;
+          i < 600 && tasks.some((t) => ['running', 'queued'].includes(t.status));
+          i++
+        ) {
+          await delay(50);
+          tasks = await readTasks(chat);
+        }
+        assert.deepEqual(
+          tasks.map((t) => t.status),
+          ['completed']
+        );
+        const call = calls.get(tasks[0].child)!;
+        assert.equal(call.provider, 'codex');
+        assert.equal(existsSync(join(call.folder, 'tree labels.txt')), true);
+        assert.equal(existsSync(join(project, 'tree labels.txt')), false);
+      }
+    );
   }
 );

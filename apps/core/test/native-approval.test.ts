@@ -76,3 +76,44 @@ test('dynamic, ambiguous and hidden syntax is never remembered', () => {
   ])
     assert.equal(nativeApproval(['chat'], command), undefined, command);
 });
+
+test('a tip for a repeated Git inspection is exact, local to its scope, temporary and never a grant', () => {
+  const scope = ['hints', 'session', 'checkout', 'profile', 'generation'];
+  const command = 'git log --oneline';
+  nativeApproval(scope, command)!.remember();
+  const second = nativeApproval(scope, command)!;
+  assert.equal(second.choice.suggestSession, undefined);
+  second.remember();
+  for (const other of [
+    'git log -1',
+    'git log',
+    'git log --oneline | head',
+    'git status',
+    'git push',
+    'cargo check'
+  ]) {
+    const first = nativeApproval(scope, other)!;
+    assert.equal(first.choice.suggestSession, undefined);
+    if (other === 'git push' || other === 'cargo check' || other.includes('|')) {
+      first.remember();
+      nativeApproval(scope, other)!.remember();
+      assert.equal(nativeApproval(scope, other)!.choice.suggestSession, undefined);
+    }
+  }
+  for (const i of scope.keys()) {
+    const changed = scope.with(i, 'other');
+    assert.equal(nativeApproval(changed, command)!.choice.suggestSession, undefined);
+  }
+  const third = nativeApproval(scope, command)!;
+  assert.equal(third.choice.suggestSession, true);
+  assert.equal(third.choice.selected, undefined);
+  assert.equal(third.allowed, false);
+  third.remember();
+  const fourth = nativeApproval(scope, command)!;
+  assert.equal(fourth.choice.suggestSession, undefined);
+  assert.equal(fourth.allowed, false);
+  fourth.choice.selected = 'session';
+  fourth.remember();
+  assert.equal(nativeApproval(scope, command)!.allowed, true);
+  assert.equal(nativeApproval(scope, 'git log -1')!.allowed, false);
+});

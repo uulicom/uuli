@@ -1,0 +1,263 @@
+// Desktop-only view of a posted parent summary. Do not put paths, diffs, media
+// or new authority in chat_messages, model context, or the phone transcript.
+import { lstatSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import type { AccessChoice, HandoffReceipt } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { activeBlocker } from '../../chats/review-findings.ts';
+import { localPreviewUrl } from '../../chats/development.ts';
+import { treeKey } from '../folder-defaults.ts';
+import {
+  allSets,
+  browserTarget,
+  diffOf,
+  mediaView,
+  openTarget,
+  type ChangeSet,
+  type Item
+} from '../live/changes.ts';
+import { hashNow, hashOf, KEEP_DAYS } from '../live/journal.ts';
+import { check, inside, titlesOnlyAt } from '../live/scope.ts';
+import { sessionOf } from '../live/session.ts';
+import { linked, workflowChanges, type Worktree } from '../live/worktree.ts';
+import { addable, ANY_MAX_BYTES } from '../live/write-scope.ts';
+import { batchRuns } from './posted.ts';
+import { visibleSummary } from './summary.ts';
+
+type Row = {
+  seed: string;
+  run: string;
+  task: string;
+  child: string;
+  checkout: string | null;
+  project: string | null;
+  receipt: HandoffReceipt | null;
+};
+
+// Resolve against the host's summary event, not a list of child chats supplied
+// by the client. A later retry or a new round cannot fill an old result card.
+async function scope(parent: string, line: string) {
+  if (!parent || !line) return;
+  const mem = await memory();
+  const { rows } = await mem.db.query<Row>(
+    `select seed.id as seed,r.id as run,t.id as task,t.child_chat_id as child,
+      t.workspace->>'checkout' as checkout,t.receipt,
+      (select stage->>'project' from jsonb_array_elements(r.stages) stage
+        where stage->>'id'=t.stage_id limit 1) as project
+      ${batchRuns}
+      join workflow_events e on e.run_id=seed.id and e.kind='parent_summary' and e.payload->>'state'='posted'
+      join chat_messages m on m.id=e.id and m.chat_id=r.parent_chat_id and m.role='uuli'
+      join workflow_tasks t on t.run_id=r.id and t.child_chat_id is not null
+      where e.id=$1 and r.parent_chat_id=$2 and r.updated_at<=m.created_at
+      and exists(select 1 from jsonb_array_elements(m.trail->'runs') a where a->>'id'=r.id)
+      and t.stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=r.id and stage_id=t.stage_id)
+      order by t.created_at desc,t.id`,
+    [line, parent]
+  );
+  if (!rows.length || !(await visibleSummary(mem.db, { parent, run: rows[0].seed }))) return;
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.agent || access.privateMode || !access.liveReads || !access.aiReadsText) return;
+  return { rows, access };
+}
+
+function readable(path: string, access: AccessChoice) {
+  const checked = check(path, access);
+  return checked.ok && checked.path === path && !titlesOnlyAt(path, access);
+}
+
+async function checkoutOf(row: Row, access: AccessChoice) {
+  if (!row.checkout) return;
+  const project = row.project && check(row.project, access);
+  const tree =
+    sessionOf(row.child)?.worktree ??
+    (await (await memory()).getSetting<Worktree>(treeKey(row.child)));
+  if (
+    tree?.folder === row.checkout &&
+    (!project || (project.ok && project.path === tree.source)) &&
+    (!row.receipt?.branch || row.receipt.branch === tree.branch) &&
+    linked(tree) &&
+    addable(tree.source, access).ok &&
+    !titlesOnlyAt(tree.source, access) &&
+    readable(tree.folder, access)
+  )
+    return tree;
+}
+
+type Output = {
+  id: string;
+  set: string;
+  name: string;
+  media?: NonNullable<ReturnType<typeof mediaView>>['type'];
+};
+function belongs(set: ChangeSet, row: Row) {
+  return (
+    set.workerTask === row.task &&
+    set.chat === row.child &&
+    Date.parse(set.at) >= Date.now() - KEEP_DAYS * 86_400_000
+  );
+}
+function inCopy(path: string, tree: Worktree, access: AccessChoice) {
+  return (
+    inside(tree.folder, path) &&
+    readable(path, access) &&
+    !titlesOnlyAt(join(tree.source, relative(tree.folder, path)), access)
+  );
+}
+
+function saved(item: Item, access: AccessChoice, tree?: Worktree) {
+  return (
+    !!item.last &&
+    ['create', 'edit', 'write'].includes(item.kind) &&
+    item.state === 'applied' &&
+    (tree ? inCopy(item.path, tree, access) : readable(item.path, access)) &&
+    !!openTarget(item)
+  );
+}
+
+export async function workflowResults(parent: string, line: string) {
+  const current = await scope(parent, line);
+  if (!current) return [];
+  const { rows, access } = current;
+  const tasks = new Set(rows.map((row) => row.task));
+  const sets = allSets().filter((set) => set.workerTask && tasks.has(set.workerTask));
+  const seen = new Set<string>();
+  const copies = new Map<string, string>();
+  const results = [];
+  for (const row of rows) {
+    const { task, child, run, receipt } = row;
+    const tree = await checkoutOf(row, access);
+    const files: Output[] = [];
+    // Use the host's own saved items. A filename or URL mentioned in an
+    // agent's answer, an older attempt or a sibling chat isn't an output.
+    for (const set of sets) {
+      if (!belongs(set, row) || (row.checkout && !tree)) continue;
+      for (const item of set.items) {
+        if (seen.has(item.path) || !saved(item, access, tree)) continue;
+        seen.add(item.path);
+        files.push({
+          id: item.id,
+          set: set.id,
+          name: tree ? relative(tree.folder, item.path) : basename(item.path),
+          media: mediaView(item)?.type
+        });
+      }
+    }
+    // Successive stages can share the same copy. The last receipt describes
+    // the cumulative changes, so show that copy once.
+    let copy;
+    if (tree && !copies.has(tree.folder)) {
+      copies.set(tree.folder, task);
+      const { previewRows } = await import('../live/dev-server.ts');
+      const preview = previewRows().find(
+        (p) =>
+          p.ready &&
+          rows.some(
+            (r) =>
+              r.child === p.chat &&
+              r.checkout === tree.folder &&
+              sessionOf(p.chat)?.id === p.session &&
+              sessionOf(p.chat)?.worktree?.folder === tree.folder
+          )
+      );
+      copy = {
+        preview: preview && localPreviewUrl(preview.port, preview.launchUrl),
+        changes: (receipt?.changedFiles ?? []).filter((f) =>
+          inCopy(join(tree.folder, f.path), tree, access)
+        )
+      };
+    }
+    results.push({
+      run,
+      task,
+      child,
+      files,
+      copy,
+      copyTask: tree ? copies.get(tree.folder) : undefined,
+      checks: (receipt?.checks ?? []).map(({ name, passed, source }) => ({ name, passed, source })),
+      blockers: receipt?.findings?.filter(activeBlocker).length ?? 0
+    });
+  }
+  return results;
+}
+
+export type WorkflowResult = Awaited<ReturnType<typeof workflowResults>>[number];
+
+// Recheck scope on each click and page of media. Only the exact version
+// produced by this worker may be opened from its parent's result.
+export async function resultItem(parent: string, line: string, set: ChangeSet, id: string) {
+  const current = await scope(parent, line);
+  const row = current?.rows.find((r) => belongs(set, r));
+  const item = set.items.find((i) => i.id === id);
+  if (!current || !row || !item) return;
+  const tree = await checkoutOf(row, current.access);
+  if ((row.checkout && !tree) || !saved(item, current.access, tree)) return;
+  try {
+    if (lstatSync(item.path).size > ANY_MAX_BYTES || hashNow(item.path) !== item.last) return;
+  } catch {
+    return;
+  }
+  return item;
+}
+
+export const resultVersion = (item: Item) => hashOf(JSON.stringify([item.id, item.last]));
+
+export function outputView(set: ChangeSet, item: Item) {
+  // A document may carry a separate authoring source or notes. Only the
+  // reviewed artifact crosses this boundary, never its production context.
+  const { id, kind, state, added, removed, binary } = item;
+  const media = mediaView(item);
+  const target = openTarget(item);
+  return {
+    id,
+    kind,
+    state,
+    added,
+    removed,
+    binary,
+    media,
+    opens: target ? (target.open ? 'open' : 'show') : null,
+    browser: !!browserTarget(item),
+    shown: basename(item.path),
+    version: resultVersion(item),
+    diff: media ? [] : diffOf(set, item)
+  };
+}
+
+export async function resultCopy(parent: string, line: string, task: string, path?: string) {
+  const current = await scope(parent, line);
+  const row = current?.rows.find((r) => r.task === task);
+  if (!current || !row) return;
+  const tree = await checkoutOf(row, current.access);
+  if (!tree) return;
+  if (path === undefined) return { folder: tree.folder };
+  if (
+    !row.receipt?.changedFiles.some((f) => f.path === path) ||
+    !inCopy(join(tree.folder, path), tree, current.access)
+  )
+    return;
+  const changes = await workflowChanges(tree, path);
+  // Git lists untracked files but has no patch for them. A journaled
+  // creation has its own versioned preview, even without a commit.
+  if (!changes?.patch) {
+    const target = join(tree.folder, path);
+    const peers = current.rows.filter((r) => r.checkout === tree.folder);
+    for (const set of allSets()) {
+      if (!peers.some((r) => belongs(set, r))) continue;
+      const item = set.items.find((i) => i.path === target && i.kind === 'create' && !i.binary);
+      if (!item || !(await resultItem(parent, line, set, item.id))) continue;
+      const lines = diffOf(set, item);
+      if (lines.length) return { patch: lines.map((l) => l.op + l.text).join('\n'), saved: true };
+    }
+    return;
+  }
+  const refreshed = await scope(parent, line);
+  const latest = refreshed?.rows.find((r) => r.task === task);
+  if (
+    !refreshed ||
+    !latest ||
+    (await checkoutOf(latest, refreshed.access))?.folder !== tree.folder ||
+    !inCopy(join(tree.folder, path), tree, refreshed.access)
+  )
+    return;
+  return { patch: changes.patch };
+}

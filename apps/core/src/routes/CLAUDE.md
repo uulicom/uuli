@@ -52,3 +52,5 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `/api/time` reads the system time zone for Home without opening memory. `lib/clock.svelte.ts` refreshes on return and at greeting boundaries.
 - `/api/keep-awake-defaults` reads and saves validated defaults. A live session belongs to the desktop process.
 - `/api/diagnostics` serves local usage totals and handles export and clear from the signed-in window. The voice and screen routes accept only closed categories. `/api/page-error` accepts only hashed application locations and the screen category.
+
+- `(app)/artifacts/` lists saved HTML pages. `api/artifacts/` binds each request to the version in the user's library.

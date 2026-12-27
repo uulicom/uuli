@@ -39,6 +39,23 @@ export async function GET({ params, url }) {
   if (!set) error(404);
   const media = url.searchParams.get('media');
   const id = media ?? url.searchParams.get('picture');
+  if (url.searchParams.has('parent')) {
+    const { resultItem, outputView } = await import('#lib/server/workflows/results.ts');
+    const item = await resultItem(
+      url.searchParams.get('parent')!,
+      url.searchParams.get('line') ?? '',
+      set,
+      media ?? url.searchParams.get('output') ?? ''
+    );
+    if (!item) error(404);
+    if (!media) {
+      const { canCopyOutput } = await import('#lib/server/creations.ts');
+      return json(
+        { ...outputView(set, item), canCopy: canCopyOutput(item) },
+        { headers: { 'cache-control': 'private, no-store' } }
+      );
+    }
+  }
   if (id !== null) {
     const picture =
       media !== null
@@ -76,7 +93,7 @@ export async function GET({ params, url }) {
  * for Apply; No drops them.
  * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
  */
-export async function POST({ params, request }) {
+export async function POST({ params, request, url }) {
   const set = getSet(params.id);
   if (!set) error(404);
   async function refreshWorker() {
@@ -99,6 +116,24 @@ export async function POST({ params, request }) {
     saveIn?: unknown;
     yes?: unknown;
   };
+  if (url?.searchParams.has('parent')) {
+    const { resultItem } = await import('#lib/server/workflows/results.ts');
+    const actions = Object.keys(body).filter((k) => k !== 'revision');
+    const id = body.browser ?? body.open ?? body.show;
+    if (
+      typeof id !== 'string' ||
+      actions.length !== 1 ||
+      !['browser', 'open', 'show'].includes(actions[0]) ||
+      url.searchParams.get('output') !== id ||
+      !(await resultItem(
+        url.searchParams.get('parent')!,
+        url.searchParams.get('line') ?? '',
+        set,
+        id
+      ))
+    )
+      error(404);
+  }
   if (
     body.continue !== undefined &&
     (typeof body.continue !== 'boolean' || body.apply === undefined)

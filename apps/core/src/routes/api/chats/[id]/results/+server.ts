@@ -1,0 +1,55 @@
+import { error, json } from '@sveltejs/kit';
+import { openItem } from '@uuli/platform';
+import { z } from 'zod';
+import { record } from '#lib/server/diagnostics.ts';
+import { getSet } from '#lib/server/live/changes.ts';
+import {
+  resultCopy,
+  resultItem,
+  resultVersion,
+  workflowResults
+} from '#lib/server/workflows/results.ts';
+
+const noStore = { headers: { 'cache-control': 'private, no-store' } };
+const id = z.string().min(1).max(160);
+const body = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('folder'), line: id, task: id }),
+  z.strictObject({ action: z.literal('review'), line: id, task: id, file: z.string().min(1) }),
+  z.strictObject({ action: z.literal('copy'), line: id, set: id, item: id, version: id })
+]);
+
+export async function GET({ params, url }) {
+  const line = url.searchParams.get('line');
+  if (!line) error(400);
+  return json(await workflowResults(params.id, line), noStore);
+}
+
+// The folder and export source resolve from the host's records. A parent
+// result cannot undo, apply, merge or otherwise change a working copy.
+export async function POST({ params, request }) {
+  const parsed = body.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) error(400);
+  const data = parsed.data;
+  if (data.action === 'copy') {
+    if (request.headers.get('x-uuli-save') !== 'creation') error(400);
+    let ok = false;
+    try {
+      const { saveOutputCopy } = await import('#lib/server/creations.ts');
+      const set = getSet(data.set);
+      const item = set && (await resultItem(params.id, data.line, set, data.item));
+      if (!item || resultVersion(item) !== data.version)
+        error(409, 'This file has changed. Refresh the files and try again.');
+      const copy = await saveOutputCopy(params.id, data.line, item);
+      ok = true;
+      return json(copy, noStore);
+    } finally {
+      record('file.reuse', { outcome: ok ? 'ready' : 'unavailable' });
+    }
+  }
+  if (data.action === 'folder') {
+    const copy = await resultCopy(params.id, data.line, data.task);
+    return json({ ok: !!copy?.folder && (await openItem(copy.folder)) === true }, noStore);
+  }
+  const copy = await resultCopy(params.id, data.line, data.task, data.file);
+  return json({ patch: copy?.patch, saved: copy?.saved }, noStore);
+}

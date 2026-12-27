@@ -24,6 +24,7 @@ import { memory } from '@uuli/memory';
 import { threadKey } from '../ai/developer-thread.ts';
 import type { Gate } from '../gate/index.ts';
 import { isScratchCopy, readHome } from '../homes.ts';
+import { canContinue, continuations } from '../project-continuations.ts';
 import { said, type LiveLine, type LiveRead } from './lines.ts';
 import { REFUSED, titlesOnlyAt } from './scope.ts';
 import type { LiveTurn } from './turn.ts';
@@ -152,12 +153,17 @@ export function knownProfiles(
 }
 
 /** Every session this chat may open, or null when this copy reads no home. */
-async function reachable(r: Reach, signal: AbortSignal): Promise<Transcript[] | null> {
+async function reachable(
+  r: Reach,
+  signal: AbortSignal,
+  recent = false
+): Promise<Transcript[] | null> {
   const home = readHome();
   if (!home) return null;
   const all = await listTranscripts(home, {
     signal,
     profiles: r.profiles ?? [],
+    continuations: recent,
     links: !isScratchCopy() && !process.env.UULI_SCAN_HOME
   });
   return all.filter((t) => !r.current || (t.id !== r.current && t.parent !== r.current));
@@ -258,6 +264,7 @@ export async function listSessions(
 /** The session an id, the start of one, or a pasted session path names. */
 export function sessionNamed(all: Transcript[], given: string): Transcript | null {
   const text = given.trim().replace(/^['"`]|['"`]$/g, '');
+  if (text.startsWith('resume:')) return null;
   const stem = (text.split(/[\\/]/).at(-1) ?? '').replace(/\.jsonl(?:\.zst)?$/, '');
   const uuids = text.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi) ?? [];
   for (const id of [stem, uuids.at(-1)?.toLowerCase()]) {
@@ -389,6 +396,17 @@ export async function searchSessions(
   return { heading: 'Found in their AI sessions, newest first', lines, notes };
 }
 
+// A continuation is an exact reference, not an id prefix or pasted path. Recheck
+// both the turn's permissions and today's settings, even on subsequent pages.
+async function resumed(all: Transcript[], token: string, reach: Reach, signal: AbortSignal) {
+  if (!canContinue(reach.access)) return null;
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!canContinue(access)) return null;
+  const matches = await continuations(all, access, signal, token);
+  if (matches.length !== 1 || matches[0].row.ownerChat) return null;
+  return matches[0].session;
+}
+
 export async function readSession(
   q: {
     id: string;
@@ -399,10 +417,16 @@ export async function readSession(
   r: Reach,
   signal: AbortSignal
 ): Promise<LiveRead> {
-  const all = await reachable(r, signal);
+  const given = q.id.trim().replace(/^['"`]|['"`]$/g, '');
+  const pinned = given.startsWith('resume:');
+  const token = given.slice('resume:'.length);
+  const stale =
+    'That session changed or is no longer available. Ask the user to choose it again from Home. Do not open another session.';
+  const all = await reachable(r, signal, pinned);
   if (!all) return said(NO_HOME);
-  const t = sessionNamed(all, q.id);
-  if (!t) return said('No session has that id. Find it with search_ai_sessions.');
+  const t = pinned ? await resumed(all, token, r, signal) : sessionNamed(all, q.id);
+  if (!t) return said(pinned ? stale : 'No session has that id. Find it with search_ai_sessions.');
+  const pageId = pinned ? given : t.id;
   const why = await closed(t, r.access, signal);
   if (why) return said(why);
   const from = q.from === undefined ? undefined : placeOf(q.from);
@@ -414,14 +438,17 @@ export async function readSession(
   const page = from
     ? await readForward(t, from, AI_SESSIONS.readChars, { signal, wanted, label })
     : await readBackward(t, before, AI_SESSIONS.readChars, { signal, wanted, label });
+  if (pinned && !(await resumed(all, token, r, signal))) return said(stale);
   if (page.badPlace) return said('No part of that session starts there. Use a place it gave.');
   const kids = all.filter((x) => x.parent === t.id).length;
   const notes = [
     ...(page.before
-      ? [`Earlier parts: read_ai_session with id "${t.id}" and before "${placeText(page.before)}".`]
+      ? [
+          `Earlier parts: read_ai_session with id "${pageId}" and before "${placeText(page.before)}".`
+        ]
       : ['This is the beginning of the session.']),
     ...(page.next
-      ? [`Later parts: read_ai_session with id "${t.id}" and from "${placeText(page.next)}".`]
+      ? [`Later parts: read_ai_session with id "${pageId}" and from "${placeText(page.next)}".`]
       : ['This is the end of the session as it stands now.']),
     ...(kids ? [`It started ${kids} subagents: list_ai_sessions with subagents_of "${t.id}".`] : [])
   ];
