@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reviewURL } from './forge.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
   import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
@@ -1035,7 +1036,7 @@
               {pull.repo} #{pull.number} · {pullLabels[pull.state]} · {pull.sha.slice(0, 10)} → {pull.base}
             </p>
             <a
-              href={'https://github.com/' + pull.repo + '/pull/' + pull.number + '/checks'}
+              href={reviewURL(pull.repo, pull.number)}
               class="text-content-link"
               target="_blank"
               rel="noreferrer"

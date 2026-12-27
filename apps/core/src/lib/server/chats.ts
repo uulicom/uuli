@@ -386,6 +386,7 @@ interface Waiting {
   attachments?: ChatAttachment[];
   signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
+  reviewContext?: { session: string; body: string };
   screenContext?: string;
   previousQuestions?: string[];
   spoken?: boolean;
@@ -535,6 +536,7 @@ export async function say(
     internalPrompt?: boolean;
     handoff?: import('../chats/progress.ts').HandoffCardMeta;
     now?: boolean;
+    reviewContext?: { session: string; body: string };
     screenContext?: string;
     previousQuestions?: string[];
     spoken?: boolean;
@@ -553,7 +555,7 @@ export async function say(
     if (!found || opts.signal?.aborted) return null;
     const target = opts.target ?? (await chatTarget(id));
     const busy = live.get(id);
-    if ((opts.internalPrompt || opts.previousQuestions) && busy) return null;
+    if ((opts.reviewContext || opts.internalPrompt || opts.previousQuestions) && busy) return null;
     const { chat, messages } = found;
     const line = randomUUID();
     const insert = (tx: import('@uuli/memory').Tx) =>
@@ -613,6 +615,7 @@ export async function say(
         spoken: opts.spoken,
         signal: opts.signal,
         previousQuestions: opts.previousQuestions,
+        reviewContext: opts.reviewContext,
         screenContext: opts.screenContext
       };
       const l = live.get(id);
@@ -645,7 +648,8 @@ export function sendNow(id: string): boolean {
 
 // Keep requests for a different profile, model or effort queued in send order.
 function sameTarget(a: Waiting, b: Waiting) {
-  if (a.previousQuestions || b.previousQuestions) return a === b;
+  if (a.reviewContext || b.reviewContext || a.previousQuestions || b.previousQuestions)
+    return a === b;
   return JSON.stringify(a.target) === JSON.stringify(b.target);
 }
 
@@ -1088,6 +1092,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 restarted,
                 spoken: l.asking.some((w) => w.spoken),
                 previousQuestions: l.asking[0].previousQuestions,
+                reviewContext: l.asking[0].reviewContext,
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,
                 // A click is consent to the named grant only. Do not quote the

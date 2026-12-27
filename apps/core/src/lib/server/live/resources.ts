@@ -9,11 +9,11 @@ import {
 import { macCommandsAvailable } from './mac-command.ts';
 import { sessionOf } from './session.ts';
 import { previewActivity, previewNotices, previewRows, stopPreview } from './dev-server.ts';
-import { githubRepo } from './pull-policy.ts';
+import { detect, projectURL } from '../../chats/forge.ts';
 const prefix = 'linked-pulls:';
 export async function linkPull(chat: string, pull: LinkedPull) {
   if (
-    githubRepo('https://github.com/' + pull.repo) !== pull.repo ||
+    detect(projectURL(pull.repo)) !== pull.repo ||
     !Number.isSafeInteger(pull.number) ||
     pull.number < 1
   )

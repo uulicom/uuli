@@ -45,6 +45,8 @@ export type PullStatus = {
   step?: PullStep;
   mergeSha?: string;
   runId?: number;
+  failedCount?: number;
+  threadCount?: number;
   draftId?: number;
   state: PullState;
   until: number;
@@ -54,3 +56,10 @@ export const watching = (state: PullState) =>
   state === 'confirming' ||
   state === 'monitoring' ||
   state === 'awaitingDraft';
+export type ReviewExcerpt = { id: string; title: string; body: string };
+export type ReviewPick = {
+  number: number;
+  sha: string;
+  kind: 'checks' | 'comments';
+  ids: string[];
+};

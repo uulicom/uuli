@@ -1,3 +1,4 @@
+import { detect, kindOf, projectURL } from '../../chats/forge.ts';
 import { githubEnv, validLogin } from './github-profile.ts';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -12,18 +13,28 @@ const env = () => ({
   ...macCommandEnv(),
   GH_HOST: 'github.com',
   GH_PROMPT_DISABLED: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GCM_INTERACTIVE: 'never',
   GH_NO_UPDATE_NOTIFIER: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_NO_REPLACE_OBJECTS: '1'
 });
-const binary = () => {
-  const gh = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find((p) => existsSync(p));
+const binary = (tool: 'gh' | 'glab' | 'az' = 'gh') => {
+  const gh = ['/opt/homebrew/bin/' + tool, '/usr/local/bin/' + tool, '/usr/bin/' + tool].find((p) =>
+    existsSync(p)
+  );
   if (!gh) throw new Error('GitHub CLI unavailable');
   return gh;
 };
 async function output(file: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
-  if (file !== '/usr/bin/git' && file !== binary()) throw new Error('Unsupported executable');
+  if (
+    file !== '/usr/bin/git' &&
+    !['gh', 'glab', 'az'].some((t) =>
+      ['/opt/homebrew/bin/', '/usr/local/bin/', '/usr/bin/'].some((dir) => file === dir + t)
+    )
+  )
+    throw new Error('Unsupported executable');
   const r = await run(file, args, {
     cwd: '/',
     env: { ...env(), ...githubEnv(), ...extra },
@@ -32,10 +43,17 @@ async function output(file: string, args: string[], extra: NodeJS.ProcessEnv = {
   if (!r.ok) throw new Error('GitHub operation failed');
   return r.stdout.trim();
 }
+export const forgeOutput = (tool: 'gh' | 'glab' | 'az', args: string[]) =>
+  output(binary(tool), args, {
+    AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no',
+    AZURE_CORE_COLLECT_TELEMETRY: 'false',
+    GLAB_CHECK_UPDATE: 'false'
+  });
 const api = async (path: string, ...args: string[]) =>
   JSON.parse(await output(binary(), ['api', path, ...args]));
 export const account = () => output(binary(), ['api', 'user', '--jq', '.id']);
-export async function origin(folder: string) {
+export async function origin(folder: string, allForges = false) {
+  const parse = allForges ? detect : githubRepo;
   const git = (...args: string[]) =>
     output('/usr/bin/git', [
       '-C',
@@ -46,8 +64,8 @@ export async function origin(folder: string) {
       'core.fsmonitor=false',
       ...args
     ]);
-  const repo = githubRepo(await git('remote', 'get-url', '--push', '--all', 'origin'));
-  if (!repo || githubRepo(await git('remote', 'get-url', '--all', 'origin')) !== repo)
+  const repo = parse(await git('remote', 'get-url', '--push', '--all', 'origin'));
+  if (!repo || parse(await git('remote', 'get-url', '--all', 'origin')) !== repo)
     throw new Error('Unsupported origin');
   return repo;
 }
@@ -201,6 +219,9 @@ export async function push(
   branch: string,
   expected?: string
 ) {
+  const kind = kindOf(repo);
+  if (detect(projectURL(repo)) !== repo || !/^[0-9a-f]{40}$/.test(sha))
+    throw Error('Unverified destination');
   const dir = await mkdtemp(join(tmpdir(), 'uuli-publish-'));
   try {
     await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
@@ -212,11 +233,19 @@ export async function push(
         '-c',
         'core.hooksPath=' + (expected ? dir : '/dev/null'),
         '-c',
-        'credential.helper=!' + binary() + ' auth git-credential',
+        kind === 'ado'
+          ? 'credential.helper=manager'
+          : 'credential.helper=!' +
+            binary(kind === 'gitlab' ? 'glab' : 'gh') +
+            ' auth git-credential',
+        '-c',
+        'credential.useHttpPath=true',
+        '-c',
+        'http.followRedirects=false',
         'push',
         '--no-follow-tags',
         '--no-recurse-submodules',
-        'https://github.com/' + repo + '.git',
+        projectURL(repo) + (kind === 'ado' ? '' : '.git'),
         sha + ':refs/heads/' + branch
       ],
       {

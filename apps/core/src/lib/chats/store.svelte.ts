@@ -212,7 +212,13 @@ export async function openChat(id: string) {
  * Sends a line and keeps going while the user does something else. While Uuli is answering it
  * waits its turn; with `now` it joins the answer being written, and so does all that waited.
  */
-export async function send(id: string, text: string, now = false, files: Attachment[] = []) {
+export async function send(
+  id: string,
+  text: string,
+  now = false,
+  files: Attachment[] = [],
+  review?: import('./pull-status.ts').ReviewPick
+) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
   for (const ms of [400, 1500]) {
@@ -221,7 +227,7 @@ export async function send(id: string, text: string, now = false, files: Attachm
       if (await refresh(chats, id)) refreshNewRow(id);
     }, ms);
   }
-  const accepted = await sendLine(chats, id, text, now, files);
+  const accepted = await sendLine(chats, id, text, now, files, review);
   void loadChats();
   return accepted;
 }

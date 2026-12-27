@@ -273,7 +273,14 @@
     </div>
   </ActionCard>
 {:else if ask.local?.pullRequest}
-  <ActionCard {busy} icon="layers" label={'GitHub · ' + ask.local.detail} title={ask.local.title}>
+  {@const mr = ask.local.pullRequest.service === 'GitLab'}
+  {@const abbr = mr ? 'MR' : 'PR'}
+  <ActionCard
+    {busy}
+    icon="layers"
+    label={(ask.local.pullRequest.service ?? 'GitHub') + ' · ' + ask.local.detail}
+    title={ask.local.title}
+  >
     <dl class="text-small grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
       {#each fields as field (field.name)}
         <dt class="text-content-muted">{field.name}</dt>
@@ -282,7 +289,7 @@
     </dl>
     <fieldset class="grid gap-1" disabled={busy}>
       <legend class="text-small font-medium mb-1">How far should Uuli go?</legend>
-      {#each steps as option, i}
+      {#each steps.filter((o) => !ask.local?.pullRequest?.service || o !== 'ci') as option, i}
         <label
           class="flex items-center gap-2 cursor-pointer rounded-8 px-2 py-1.5 text-small {step ===
           option
@@ -296,19 +303,19 @@
             onchange={() => (chosen = { id: ask.id, step: option })}
             class="accent-accent"
           />
-          <span>{i + 1}. {pullSteps[option]}</span>
+          <span>{i + 1}. {pullSteps[option].replace('PR', abbr)}</span>
         </label>
       {/each}
     </fieldset>
     <p class="text-small text-content-secondary">
       {#if step === 'create'}
-        Push this commit and open or update the PR. Stop there.
+        Push this commit and open or update the {abbr}. Stop there.
       {:else if step === 'checks'}
-        Open or update the PR and report check results. Leave merging to you.
+        Open or update the {abbr} and report check results. Leave merging to you.
       {:else if step === 'merge'}
-        Open or update the PR, watch checks and merge this commit when green. Stop at merge.
+        Open or update the {abbr}, watch checks and merge this commit when green. Stop at merge.
       {:else}
-        Open or update the PR, merge when green and follow GitHub Actions on the merged commit.
+        Open or update the {abbr}, merge when green and follow GitHub Actions on the merged commit.
         {ask.local.detail.toLowerCase() === 'uulicom/uuli'
           ? 'Check the Mac draft for this change.'
           : 'A passing workflow alone cannot confirm a release.'}
@@ -321,10 +328,10 @@
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
         {merges(step)
-          ? 'Approve PR and merge when green'
+          ? 'Approve ' + abbr + ' and merge when green'
           : step === 'checks'
-            ? 'Create PR and monitor'
-            : 'Create PR only'}
+            ? 'Create ' + abbr + ' and monitor'
+            : 'Create ' + abbr + ' only'}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
