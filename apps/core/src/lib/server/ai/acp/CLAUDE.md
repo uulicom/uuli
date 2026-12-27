@@ -5,4 +5,17 @@
 - `launch.ts` starts reviewed programs in private scratch under macOS sandbox-exec or Linux Landlock and seccomp. Only matching presets can read allowlisted login files. Windows requires a reviewed standalone .exe and the desktop AppContainer helper. No user profile or login files are granted to these agents. Never downgrade to raw shell access.
 - `turn.ts` rechecks the executable, capabilities, revocation and worktree. Only the authorized session receives the worktree location. Native shell and file access are denied. The scoped HTTP server handles actual tools, command approvals, questions and worker grants. On Windows, the provider sees only the private stdio helper, which talks to Core via authenticated per-turn named pipes. `windows.ts` forwards only tool lists and gated tool calls in-process with the open turn’s token. Agents without an observed stdio tool handshake on Windows or advertised HTTP MCP support elsewhere are chat-only.
 - `acp-driver.ts` maps model selection, deltas, usage, USD cost and completion to the existing stream and ledger. Counts are untrusted provider reports. Keep names, paths, arguments, raw errors and tool payloads out of diagnostics. ACP-specific events stay local until the collector accepts the enum.
-- Exercise with `test/acp-driver.test.ts`, `test/agy-acp.test.ts` and `test/egress-exits.test.ts`. No installed agent or subscription required. On Windows, set `UULI_TEST_ACP_HELPER` to a local desktop test build to run the optional native AppContainer fixture using only the current Node executable and synthetic data.
+- Exercise with `test/acp-driver.test.ts`, `test/agy-acp.test.ts` and `test/egress-exits.test.ts`. No installed agent or subscription required.
+
+## Windows native verification
+
+A standalone agent that uses libuv to spawn its stdio MCP helper needs [libuv 1.53.0 or the AppContainer fix](https://github.com/nodejs/node/issues/66374). Older builds may hang during tool discovery. End the test on timeout without trying an unisolated process. The desktop Core runs outside the container.
+
+From `apps/core` in Windows PowerShell with a local desktop build at `$env:UULI_PROJECT_HELPER`, use the disposable native agent below. Its only external file is a synthetic access-denial marker. The test checks loopback denial, tool approval and denial, ordinary exit, and stopping a stalled agent and child.
+
+```powershell
+$env:UULI_TEST_ACP_EXE = Join-Path $env:TEMP 'acp-fixture.exe'
+rustc --edition=2021 test/acp-windows-fixture.rs -o $env:UULI_TEST_ACP_EXE
+if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
+node test/acp-windows-native.mjs
+```
