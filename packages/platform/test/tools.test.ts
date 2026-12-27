@@ -5,7 +5,13 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findTool, os, spawnTool, toolIn } from '../src/index.ts';
+import { envPath, findTool, os, spawnTool, toolIn } from '../src/index.ts';
+
+test('a PATH override takes precedence over inherited Windows Path, including an empty override', () => {
+  assert.equal(envPath({ Path: 'inherited', PATH: 'selected' }), 'selected');
+  assert.equal(envPath({ Path: 'inherited', PATH: '' }), '');
+  assert.equal(envPath({ Path: 'inherited' }), 'inherited');
+});
 
 const skip = os !== 'win32' && 'finding .exe and .cmd tools only happens on Windows';
 

@@ -10,6 +10,7 @@ import { ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { getSystemErrorMap } from 'node:util';
+import { windowsDesktopClaude } from './claude-desktop.ts';
 import { rootedWithoutDrive } from './exec.ts';
 import { os, type Os } from './os.ts';
 import { delimiterOf } from './path-list.ts';
@@ -80,11 +81,19 @@ export function findTool(name: string, dirs: readonly string[], o: Os = os): Too
     const tool = toolIn(dir, name, o);
     if (tool) return tool;
   }
+  // Re-resolve on every launch. Desktop replaces its version and build folders
+  // during updates. Never put those directories on PATH for other programs.
+  if (o === 'win32' && name === 'claude') {
+    const file = windowsDesktopClaude(dirs);
+    if (file) return { file, args: [] };
+  }
   return null;
 }
 
 /** The PATH value in an environment, whatever its case (Windows writes it `Path`). */
 export function envPath(env: NodeJS.ProcessEnv): string {
+  // When a caller overrides inherited Path with PATH, Node passes PATH first on Windows.
+  if (env.PATH !== undefined) return env.PATH;
   const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
   return (key && env[key]) || '';
 }
