@@ -65,6 +65,7 @@ export interface ChatBatch {
     icon?: string;
     spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
+    managedOnly?: boolean;
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
   developer?: 'direct' | 'isolated';

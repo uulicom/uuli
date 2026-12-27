@@ -70,7 +70,7 @@ export function reviewedChains(batch: ChatBatch, value: unknown, developer: bool
         return;
       if (
         !['plan', 'ask'].includes(s.mode) &&
-        (!developer || batch.developer !== 'isolated' || !agent.preferred)
+        (!developer || batch.developer !== 'isolated' || !agent.preferred || agent.managedOnly)
       )
         return;
     }
@@ -166,7 +166,11 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
         (m, i) =>
           !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
           (!developer && !['ask', 'plan'].includes(m)) ||
-          (!specialists?.[i] && m !== 'ask')
+          (!specialists?.[i] && m !== 'ask') ||
+          (!['ask', 'plan'].includes(m) &&
+            batch.specialists?.some(
+              (a) => a.id === (overrides?.[i] || specialists?.[i]) && a.managedOnly
+            ))
       ))
   )
     return;

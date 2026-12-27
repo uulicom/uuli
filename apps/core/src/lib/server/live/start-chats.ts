@@ -480,7 +480,15 @@ export async function startChats(
               icon: a.id.startsWith('inline-') ? undefined : a.icon,
               spec: workerSpec(a.id, a.target),
               provider: AI_NAME[profile.cli],
-              preferred: supportsAuto(profile.cli) ? a.target.mode : undefined,
+              ...(profile.cli === 'acp' && { managedOnly: true }),
+              preferred:
+                profile.cli === 'acp'
+                  ? a.target.mode === 'plan'
+                    ? 'plan'
+                    : 'ask'
+                  : supportsAuto(profile.cli)
+                    ? a.target.mode
+                    : undefined,
               label: [
                 a.name,
                 !a.id.startsWith('inline-') && AI_NAME[profile.cli],

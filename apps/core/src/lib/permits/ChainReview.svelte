@@ -63,7 +63,9 @@
         {#if agent?.preferred}
           <Dropdown
             label={label + ' mode'}
-            options={modes.filter((m) => developer || m.value === 'ask' || m.value === 'plan')}
+            options={modes.filter(
+              (m) => (developer && !agent.managedOnly) || m.value === 'ask' || m.value === 'plan'
+            )}
             bind:value={step.mode}
           />
         {:else}Provider defaults{/if}

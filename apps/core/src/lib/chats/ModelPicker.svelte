@@ -63,6 +63,8 @@
   let failed = $state(false);
   const choice = $derived(chat ? data?.choice : home);
   const active = $derived(data?.profiles.find((p) => p.id === (choice?.profile ?? data?.primary)));
+  const canPickMode = (p: ChatModels['profiles'][number]) =>
+    supportsAuto(p.cli) || (p.cli === 'acp' && !p.chatOnly);
   const selected = $derived(choice?.override ?? active?.saved);
   const model = $derived(active && selected ? modelOf(active, selected) : undefined);
   const effort = $derived(
@@ -249,18 +251,16 @@
     }
   }
   function switchProfile(profile: string) {
-    if (!data?.profiles.some((p) => p.id === profile)) return;
+    const next = data?.profiles.find((p) => p.id === profile);
+    if (!data || !next) return;
     const mode = choice?.mode;
-    const keep =
-      chat &&
-      (mode === 'plan' || mode === 'ask') &&
-      supportsAuto(data?.profiles.find((p) => p.id === profile)?.cli);
+    const keep = chat && (mode === 'plan' || mode === 'ask') && canPickMode(next);
     // Recovery pins the reviewed login, even when it is today's default.
     // Recheck it on the server and discard any previous automatic approvals.
     if (chat && choice && !active) {
-      const native = supportsAuto(data.profiles.find((p) => p.id === profile)?.cli);
+      const hasModes = canPickMode(next);
       void choose(
-        native ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
+        hasModes ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
         undefined,
         profile
       );
@@ -370,11 +370,12 @@
           onchange={(effort) => change({ model: selected.model, effort })}
         />
       {/if}
-      {#if !defaults && supportsAuto(active.cli)}
+      {#if !defaults && canPickMode(active)}
         {@const profile = active}
         {#if visible('Mode')}
           {#key (chat ?? 'home') + profile.id}
             <ModePicker
+              managedOnly={profile.cli === 'acp'}
               {chat}
               {locked}
               active={disabled}
@@ -386,7 +387,7 @@
             />
           {/key}
         {/if}
-        {#if platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
+        {#if supportsAuto(profile.cli) && platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
           <button
             type="button"
             class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
@@ -471,10 +472,10 @@
                 <strong class="block">Customize your AI</strong>
                 <span class="text-content-secondary">
                   Choose your model{model?.efforts.length
-                    ? supportsAuto(active.cli)
+                    ? canPickMode(active)
                       ? ', reasoning and mode'
                       : ' and reasoning'
-                    : supportsAuto(active.cli)
+                    : canPickMode(active)
                       ? ' and mode'
                       : ''}. Pin the controls you use most.
                 </span>
