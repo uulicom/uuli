@@ -1,5 +1,6 @@
 # apps/core
 
+- `src/lib/chats/PhoneTerminals.svelte` and `terminal-starts.svelte.ts` own desktop reviews and dedicated phone sessions in the main window.
 - `src/lib/chats/TerminalDrawer.svelte`, `TerminalPane.svelte` and `terminal-client.ts` handle interactive desktop terminals. Run `node apps/core/scripts/terminal-check.ts` with Playwright Chromium for the simulated desktop checks.
 
 Uuli's app: one SvelteKit 3 server (adapter-node) on 127.0.0.1:4600 that serves the UI, runs the pipeline, holds memory and answers MCP.

@@ -12,6 +12,7 @@
   import TaskSend from '#lib/ready/TaskSend.svelte';
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';
+  import PhoneTerminals from '#lib/chats/PhoneTerminals.svelte';
   import ConnectMobileModal from '#lib/settings/ConnectMobileModal.svelte';
   let linkPhone = $state(false);
   import { afterNavigate, goto } from '$app/navigation';
@@ -164,6 +165,9 @@
 </script>
 
 <svelte:window onkeydown={keys} />
+{#if platform.phoneDesktop && !platform.sample}
+  <PhoneTerminals />
+{/if}
 {#if linkPhone}
   <ConnectMobileModal close={() => (linkPhone = false)} />
 {/if}

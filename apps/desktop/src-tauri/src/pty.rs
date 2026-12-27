@@ -81,6 +81,8 @@ impl Remote {
 #[serde(rename_all = "camelCase")]
 struct Scope {
     remote: Option<Remote>,
+    // A phone-created shell has a dedicated scope even on the same checkout.
+    phone_start: Option<String>,
     chat: String,
     session: String,
     project_id: String,
@@ -103,7 +105,7 @@ struct Ticket {
 }
 
 impl Grant {
-    fn verify(&self, key: &str, now: u64, path: &str) -> Result<Scope> {
+    fn verify(&self, key: &str, now: u64, path: &str, closing: bool) -> Result<Scope> {
         if self.payload.len() > 32768 || self.signature.len() != 44 {
             return Err(DENIED);
         }
@@ -113,9 +115,20 @@ impl Grant {
         mac.verify_slice(&STANDARD.decode(&self.signature).map_err(|_| DENIED)?)
             .map_err(|_| DENIED)?;
         let ticket: Ticket = serde_json::from_str(&self.payload).map_err(|_| DENIED)?;
-        if ticket.expires <= now
+        let dedicated = match &ticket.scope.phone_start {
+            Some(id)
+                if id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') =>
+            {
+                true
+            }
+            Some(_) => return Err(DENIED),
+            None => false,
+        };
+        // A revoked phone grant can still tear down its own PTY. The dedicated
+        // runner lives in the main window across navigation between chats.
+        if (ticket.expires <= now && !(closing && dedicated))
             || ticket.expires > now + 65_000
-            || path != format!("/chats/{}", ticket.scope.chat)
+            || (!dedicated && path != format!("/chats/{}", ticket.scope.chat))
             || !ticket.scope.worktree_path.is_absolute()
         {
             return Err(DENIED);
@@ -130,6 +143,9 @@ impl Grant {
         Ok(scope)
     }
     fn for_launch(&self, window: &WebviewWindow) -> Result<Scope> {
+        self.window_scope(window, false)
+    }
+    fn window_scope(&self, window: &WebviewWindow, closing: bool) -> Result<Scope> {
         let url = window.url().map_err(|_| DENIED)?;
         if window.label() != crate::MAIN
             || url.scheme() != "http"
@@ -145,6 +161,7 @@ impl Grant {
                 .map_err(|_| DENIED)?
                 .as_millis() as u64,
             url.path(),
+            closing,
         )
     }
 }
@@ -381,6 +398,7 @@ impl Drop for Lease {
 
 struct Session {
     lease: Mutex<Option<Lease>>,
+    last_contact: Mutex<std::time::Instant>,
     scope: Scope,
     info: Mutex<Tab>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -394,7 +412,8 @@ struct Session {
 impl Session {
     fn spawn(mut scope: Scope, shell: Shell, size: PtySize) -> Result<Arc<Self>> {
         if let Some(remote) = &mut scope.remote {
-            if scope.launch.is_some()
+            if scope.phone_start.is_some()
+                || scope.launch.is_some()
                 || !remote.open
                 || !remote.program.is_absolute()
                 || remote.args.is_empty()
@@ -481,6 +500,7 @@ impl Session {
                 exit_code: None,
             }),
             scope,
+            last_contact: Mutex::new(std::time::Instant::now()),
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(input),
             child: Mutex::new(Some(child)),
@@ -507,7 +527,14 @@ impl Session {
         let monitor = Arc::downgrade(&tab);
         thread::spawn(move || {
             while let Some(session) = monitor.upgrade() {
-                if session.reap(false) {
+                if session.scope.phone_start.is_some()
+                    && lock(&session.last_contact).elapsed() >= Duration::from_secs(90)
+                {
+                    session.reap(true);
+                    lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
+                    break;
+                }
+                if session.reap(false) && session.scope.phone_start.is_none() {
                     break;
                 }
                 drop(session);
@@ -662,11 +689,15 @@ pub fn shutdown() {
 }
 
 fn find(scope: &Scope, id: &str) -> Result<Arc<Session>> {
-    lock(&TABS)
+    let session = lock(&TABS)
         .iter()
         .find(|s| s.scope == *scope && lock(&s.info).pty_id == id)
         .cloned()
-        .ok_or(CLOSED)
+        .ok_or(CLOSED)?;
+    if scope.phone_start.is_some() {
+        *lock(&session.last_contact) = std::time::Instant::now();
+    }
+    Ok(session)
 }
 #[derive(Serialize)]
 pub struct Listing {
@@ -681,7 +712,12 @@ pub async fn pty_list(window: WebviewWindow, grant: Grant) -> Result<Listing> {
         tabs: lock(&TABS)
             .iter()
             .filter(|s| s.scope == scope)
-            .map(|s| lock(&s.info).clone())
+            .map(|s| {
+                if scope.phone_start.is_some() {
+                    *lock(&s.last_contact) = std::time::Instant::now();
+                }
+                lock(&s.info).clone()
+            })
             .collect(),
         shells: match &scope.remote {
             Some(r) => vec![r.shell().name],
@@ -706,6 +742,9 @@ pub async fn pty_create(
 ) -> Result<Tab> {
     let scope = grant.for_launch(&window)?;
     blocking(move || {
+        if scope.phone_start.is_some() && shell.is_some() {
+            return Err(DENIED);
+        }
         let shell = match &scope.remote {
             Some(r) => vec![r.shell()],
             None => shells(),
@@ -718,6 +757,13 @@ pub async fn pty_create(
             || STOPPING.load(std::sync::atomic::Ordering::SeqCst)
         {
             return Err(CLOSED);
+        }
+        if scope.phone_start.is_some()
+            && tabs
+                .iter()
+                .any(|tab| tab.scope.phone_start == scope.phone_start)
+        {
+            return Err(DENIED);
         }
         if tabs.len() >= LIMIT {
             return Err("Close a terminal tab before opening another.");
@@ -764,7 +810,11 @@ pub async fn pty_write(
 }
 #[tauri::command]
 pub async fn pty_close(window: WebviewWindow, grant: Grant, pty_id: String) -> Result<()> {
-    let session = find(&grant.scope(&window)?, &pty_id)?;
+    let mut scope = grant.window_scope(&window, true)?;
+    if let Some(remote) = &mut scope.remote {
+        remote.open = false;
+    }
+    let session = find(&scope, &pty_id)?;
     blocking(move || {
         session.reap(true);
         lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
@@ -787,6 +837,7 @@ mod tests {
                 .unwrap_or(path.to_str().unwrap()),
         );
         Scope {
+            phone_start: None,
             chat: "test".into(),
             remote: None,
             session: "one".into(),
@@ -814,15 +865,46 @@ mod tests {
             signature: STANDARD.encode(signer.finalize().into_bytes()),
         };
         assert_eq!(
-            ticket.verify(&key, 500, "/chats/test").unwrap(),
+            ticket.verify(&key, 500, "/chats/test", false).unwrap(),
             sample(tmp.path())
         );
-        assert!(ticket.verify(&key, 53000, "/chats/test").is_err());
-        assert!(ticket.verify(&other, 500, "/chats/test").is_err());
-        assert!(ticket.verify(&key, 500, "/chats/other").is_err());
+        assert!(ticket.verify(&key, 53000, "/chats/test", false).is_err());
+        assert!(ticket.verify(&other, 500, "/chats/test", false).is_err());
+        assert!(ticket.verify(&key, 500, "/chats/other", false).is_err());
         ticket.payload = ticket.payload.replace("sample", "other");
-        assert!(ticket.verify(&key, 500, "/chats/test").is_err());
+        assert!(ticket.verify(&key, 500, "/chats/test", false).is_err());
     }
+    #[test]
+    fn only_a_dedicated_grant_follows_navigation_or_allows_late_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = server::new_key().unwrap();
+        let signed = |start: Option<&str>| {
+            let payload = serde_json::json!({"expires":30000,"scope":{
+                "phoneStart":start,"chat":"test","session":"one","projectId":"sample",
+                "worktreePath":tmp.path(),"identity":"folder-v1"
+            }})
+            .to_string();
+            let mut signer = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
+            signer.update(b"uuli-terminal-v1\0");
+            signer.update(payload.as_bytes());
+            Grant {
+                payload,
+                signature: STANDARD.encode(signer.finalize().into_bytes()),
+            }
+        };
+        let first = signed(Some("ed2cf212-2bb8-4b30-b6a1-64d6c309a5e7"));
+        let other = signed(Some("ed2cf212-2bb8-4b30-b6a1-64d6c309a5e8"));
+        let scope = first.verify(&key, 500, "/home", false).unwrap();
+        assert_ne!(scope, sample(tmp.path()));
+        assert_ne!(scope, other.verify(&key, 500, "/home", false).unwrap());
+        assert!(first.verify(&key, 30001, "/home", false).is_err());
+        assert_eq!(scope, first.verify(&key, 30001, "/home", true).unwrap());
+        assert!(signed(None)
+            .verify(&key, 30001, "/chats/test", true)
+            .is_err());
+        assert!(signed(Some("")).verify(&key, 500, "/home", false).is_err());
+    }
+
     #[test]
     fn overflow_replays_a_bounded_suffix_in_order() {
         let mut h = History::default();

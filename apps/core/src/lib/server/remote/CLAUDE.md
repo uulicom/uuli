@@ -15,3 +15,7 @@
 - `network.ts` provides the desktop transports. `ledger.ts` records the destination, purpose and size before sending.
 - `relay-tail.ts` sends fixed event labels, sizes and durations to the local Terminal only while the staging relay tail is open.
 - `uploads.ts` keeps encrypted parts by paired device in memory. A fresh connection can resume with a fresh grant. Receipt offsets count contiguous bytes. JPEGs are decoded into bounded PNGs before desktop attachment checks.
+
+- `workbench-repo.ts` and `workbench-repo-preview.ts` provide paged repository reviews, files and raster comparisons. Check the current chat and live connection before every action. Bind reviews to one visible checkout, peer and session.
+- `terminal-start.ts` handles phone-signed challenges, permission and one-use desktop starts.
+- `workbench-terminal.ts` connects a shared or dedicated terminal tab to one live phone. See the [project terminal decision](../../../../../../docs/decisions/2026-12-27_project-terminals.md).

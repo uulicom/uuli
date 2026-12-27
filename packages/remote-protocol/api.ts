@@ -1,4 +1,6 @@
 // Shared boundary between the native transport, desktop and phone.
+import type { RepoAction, TerminalAction, WorkbenchResult } from './workbench.ts';
+export type * from './workbench.ts';
 export type Mode = 'off' | 'relay' | 'prefer-direct' | 'direct';
 export type Transport = 'relay' | 'direct';
 export type Direct = { url: string; pin: string }; // https://host:port and base64url SHA-256 of DER
@@ -203,6 +205,8 @@ export type ArtifactAction =
   | { type: 'artifacts.sync'; chatId: string; id: string; revision: number; edits: ArtifactEdit[] }
   | { type: 'artifacts.remove'; chatId: string; id: string };
 export type Action =
+  | RepoAction
+  | TerminalAction
   | ArtifactAction
   | { type: 'chats.list'; known?: { chats: string; folders: string } }
   | { type: 'chats.reviewDelete'; chatId: string; confirmedIds: string[] }
@@ -247,7 +251,7 @@ export type Action =
   | { type: 'workflows.status' }
   | { type: 'tasks.list' }
   | { type: 'revoke_device' };
-export type Result = {
+export type Result = WorkbenchResult & {
   artifacts?: Artifact[];
   versions?: PageVersion[];
   artifactPart?: { text: string; next?: number };

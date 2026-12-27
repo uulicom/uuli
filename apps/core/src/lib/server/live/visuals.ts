@@ -95,7 +95,7 @@ async function startRenderer() {
 
 // A model can draw shapes and paths even when it has no native image tool.
 // Use a local renderer with no fonts, external resources, scripting, or active SVG output.
-async function draw(svg: string): Promise<Picture> {
+export async function drawSvg(svg: string): Promise<Picture> {
   if (
     !svg ||
     svg.length > 32000 ||
@@ -157,7 +157,7 @@ export async function picturesFor(
     try {
       if (!pictures.has(id)) {
         if (id.startsWith('drawing:')) {
-          pictures.set(id, await draw(visuals.drawings?.[n] ?? ''));
+          pictures.set(id, await drawSvg(visuals.drawings?.[n] ?? ''));
         } else {
           if (!visuals.imageHome) throw Error();
           files ??= generated(visuals.imageHome);

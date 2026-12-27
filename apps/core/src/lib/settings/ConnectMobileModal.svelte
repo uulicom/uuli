@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PhoneTerminalSettings from '#lib/chats/PhoneTerminalSettings.svelte';
   import { onMount } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -473,6 +474,7 @@
         </Button>
       {/if}
     {/if}
+    <PhoneTerminalSettings />
     {#if issue}<p role="alert" class="text-small text-content-secondary">{issue}</p>{/if}
   </div>
 </dialog>

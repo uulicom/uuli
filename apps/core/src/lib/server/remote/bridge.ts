@@ -1,5 +1,7 @@
+import { repoActions, repoAction, repoSummary } from './workbench-repo.ts';
+import { terminalActions, phoneTerminal, disconnectTerminal } from './workbench-terminal.ts';
 import { artifactActions, artifacts } from '../artifacts.ts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { z } from 'zod';
 import { changes, fingerprints } from '@uuli/remote-protocol';
@@ -48,6 +50,8 @@ const MAX_REPLY = 112 * 1024;
 const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
+  ...repoActions,
+  ...terminalActions,
   ...artifactActions,
   ...companionActions,
   z.strictObject({ type: z.literal('alerts.test') }),
@@ -443,7 +447,20 @@ function listChanges(previous: ListKeys, next: ListKeys, list: ChatList) {
   return length({ listDelta: delta }) < length(list) ? delta : undefined;
 }
 
-export function desktopBridge(active: Access, wake: Wake, transport?: AlertTransport) {
+export function desktopBridge(
+  active: Access,
+  wake: Wake,
+  transport?: AlertTransport,
+  origin: 'direct' | 'relay' = 'direct'
+) {
+  const peerKey = (id: string) => origin + ':' + id;
+  const bridgeId = randomUUID();
+  const generations = new Map<string, number>();
+  // A reconnect must not revive an old, in-flight working copy or terminal request.
+  function invalidate(id: string) {
+    generations.set(id, (generations.get(id) ?? 0) + 1);
+    disconnectTerminal(peerKey(id));
+  }
   const watching = new Map<string, { chatId: string; stop: () => void; progress: Stream }>();
   const turns = new Map<string, Set<AbortController>>();
   let seen = new Set(permitAsks().map((a) => a.id));
@@ -555,6 +572,7 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
     watching.delete(device);
   }
   function disconnect(device: string) {
+    invalidate(device);
     sidebars.delete(device);
     inboxes.delete(device);
     unsubscribe(device);
@@ -607,6 +625,7 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
   function forget(device: string) {
     untrack(device);
     disconnect(device);
+    disconnectTerminal(peerKey(device), true);
     lists.delete(device);
     threads.delete(device);
     alerts?.forget(device);
@@ -733,13 +752,37 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
     progress: Stream,
     peer: Peer
   ): Promise<Result> {
-    await assertActive(() => ready(peer));
+    const connectionGeneration = generations.get(peer.deviceId);
+    const live = () => ready(peer) && generations.get(peer.deviceId) === connectionGeneration;
+    await assertActive(live);
     if (action.type !== 'chats.send' && files.length) throw Error();
     if ('chatId' in action && action.chatId !== undefined) {
       if (!(await visible([action.chatId])).has(action.chatId)) throw Error();
       await assertActive(() => ready(peer));
     }
     switch (action.type) {
+      case 'repo.changes':
+      case 'repo.diff':
+      case 'repo.files':
+      case 'repo.read':
+      case 'repo.change':
+      case 'repo.revert':
+        await assertActive(live);
+        return repoAction(
+          action,
+          live,
+          [bridgeId, peerKey(peer.deviceId), connectionGeneration ?? 0].join(':')
+        );
+      case 'terminal.challenge':
+      case 'terminal.start':
+      case 'terminal.cancel':
+      case 'terminal.read':
+      case 'terminal.control':
+      case 'terminal.end':
+      case 'terminal.write':
+      case 'terminal.release':
+        await assertActive(live);
+        return phoneTerminal(action, peerKey(peer.deviceId), live, peer.identityPubKey);
       case 'alerts.test':
         if (!transport?.sandbox) throw Error();
         await transport.sandbox.test(peer.deviceId);
@@ -898,6 +941,8 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
         await markChatRetained(action.chatId);
         return {};
       case 'chats.read': {
+        const last = threads.get(peer.deviceId);
+        if (last && last.id !== action.chatId) invalidate(peer.deviceId);
         const found = await getChat(action.chatId);
         if (!found) throw Error();
         if (!found.messages.length) await touchEmptyChat(action.chatId);
@@ -938,6 +983,7 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
           : undefined;
         return {
           chatId: action.chatId,
+          ...(await repoSummary(action.chatId).catch(() => ({}))),
           ...(agent ? { agent } : {}),
           ...(delta && length({ messageDelta: delta }) < length({ messages: rows })
             ? { messageDelta: delta }
@@ -1038,6 +1084,8 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
     },
     close() {
       closed = true;
+      disconnectTerminal();
+      generations.clear();
       off();
       offCalendar();
       offList();

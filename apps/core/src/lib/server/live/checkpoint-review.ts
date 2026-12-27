@@ -27,7 +27,13 @@ import {
   type Shot,
   type Entries
 } from './checkpoint-space.ts';
-import { changedFiles, describe, inspectFile, sameEntry } from './checkpoint-diff.ts';
+import {
+  changedFiles,
+  describe,
+  inspectFile,
+  sameEntry,
+  type ImagePreview
+} from './checkpoint-diff.ts';
 import { commandsRunning } from './guard.ts';
 import { changesDir, hashOf, newId } from './journal.ts';
 import { validRef } from './repo.ts';
@@ -118,12 +124,30 @@ function select(shot: Shot, path: string): Shot {
 function token(scope: DiffScope, turnId: string | undefined, revision: string) {
   return approval([scope, scope === 'turn' ? turnId : null, revision]);
 }
-export async function reviewDiff(chat: string, query: Query): Promise<DiffPage | DiffDetail> {
+export async function reviewDiff(
+  chat: string,
+  query: Query,
+  options?: { expected: Space; permitted: (name: string) => boolean; preview?: ImagePreview }
+): Promise<DiffPage | DiffDetail> {
   const { remoteHost } = await import('../hosts/ssh-transport.ts');
   const host = await remoteHost(chat);
+  if (host) requireState(!options);
   if (host) return (await import('../hosts/remote-diff.ts')).remoteDiff(chat, host, query);
   requireState(!query.member || query.scope !== 'turn');
-  const space = await context(chat, query.member);
+  requireState(!options || !query.member);
+  const root = await context(chat, query.member);
+  if (options) {
+    const { expected } = options;
+    requireState(
+      expected.current() &&
+        expected.folder === root.folder &&
+        expected.stamp === root.stamp &&
+        expected.active?.id === root.active?.id
+    );
+  }
+  const space = options
+    ? { ...root, allowed: (name: string) => options.permitted(name) && root.allowed(name) }
+    : root;
   const { path, revision, scope, turnId } = query;
   const hit = revision && listed.get(revision);
   if (
@@ -136,13 +160,23 @@ export async function reviewDiff(chat: string, query: Query): Promise<DiffPage |
     hit.path === path
   ) {
     requireState(space.current() && space.allowed(path));
-    return (await inspectFile(space, path, hit.before, hit.after, undefined, true)).view;
+    return (
+      await inspectFile(space, path, hit.before, hit.after, undefined, true, options?.preview)
+    ).view;
   }
   const rows = await rowsFor(space);
   const { before, after, index, base } = await source(space, scope, rows, turnId);
   if (path) {
     requireState(space.allowed(path) && changedFiles(before, after, index).includes(path));
-    const { file, view } = await inspectFile(space, path, before, after, index, true);
+    const { file, view } = await inspectFile(
+      space,
+      path,
+      before,
+      after,
+      index,
+      true,
+      options?.preview
+    );
     requireState(!revision || revision === token(scope, turnId, file.revision));
     return view;
   }
@@ -253,6 +287,8 @@ async function exclusive<T>(
   }
 }
 
+// A linked client rechecks access before writing and the connection again under the index lock.
+type ClientGuard = { verify: () => Promise<void>; active: () => boolean };
 type Restore = {
   path: string;
   current: ReturnType<typeof disk>;
@@ -261,8 +297,10 @@ type Restore = {
 };
 // Preflight all files before the first move. Never overwrite a path that a
 // concurrent editor created, even between setting aside and restoring it.
-async function restore(space: Space, files: Restore[]) {
+async function restore(space: Space, files: Restore[], guard?: ClientGuard) {
   await idle(space);
+  await guard?.verify();
+  if (guard) requireState(guard.active());
   const aside = join(changesDir(), 'set-aside', newId('r'));
   const done: { file: Restore; backup?: string; created?: ReturnType<typeof disk> }[] = [];
   const current = (f: Restore) => requireState(sameEntry(disk(space, f.path), f.current));
@@ -329,7 +367,8 @@ export async function changeDiff(
   action: 'stage' | 'unstage' | 'discard',
   path: string,
   revision: string,
-  member?: string
+  member?: string,
+  guard?: ClientGuard
 ) {
   const space = await context(chat, member);
   return exclusive(space, action, async () => {
@@ -351,15 +390,16 @@ export async function changeDiff(
     if (action === 'discard') {
       const bytes = previous ? await space.git.blob(previous.oid) : null;
       requireState(sameEntry((await space.git.index()).get(path), previous));
-      return restore(space, [{ path, current, bytes, mode: previous?.mode }]);
+      return restore(space, [{ path, current, bytes, mode: previous?.mode }], guard);
     }
     const next = action === 'stage' ? reviewed : before.entries.get(path);
     await idle(space);
+    await guard?.verify();
     await space.git.stage(
       path,
       previous,
       next,
-      () => space.current() && sameEntry(disk(space, path), current)
+      () => (!guard || guard.active()) && space.current() && sameEntry(disk(space, path), current)
     );
     return { ok: true };
   });
@@ -400,7 +440,8 @@ export async function revertTurn(
   chat: string,
   turnId: string,
   revision: string,
-  overwrite: boolean
+  overwrite: boolean,
+  guard?: ClientGuard
 ) {
   const space = await context(chat);
   return exclusive(space, 'revert', async () => {
@@ -410,6 +451,6 @@ export async function revertTurn(
       overwrite || !preview.files.some((f) => f.manual),
       'Review the later edits before replacing them.'
     );
-    return restore(space, operations);
+    return restore(space, operations, guard);
   });
 }

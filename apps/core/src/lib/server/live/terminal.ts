@@ -7,6 +7,7 @@ import { readRepoConfig, reviewRepository } from '../repo-config.ts';
 import { titlesOnlyAt } from './scope.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { projectKey, treeKey } from '../folder-defaults.ts';
 import { macDesktop, worktreeDesktop } from '../homes.ts';
 import { terminalGrant } from '../sign-in.ts';
@@ -39,12 +40,31 @@ export async function terminalScope(
   action?: z.infer<typeof actionRequest>,
   openTerminal = false
 ) {
+  return resolveScope(chat, expected, original, false, action, openTerminal);
+}
+// Reuse the native terminal checks. Only visible repository chats can share an existing tab.
+export async function sharedTerminalCheckout(chat: string, expected: string) {
+  const grant = await resolveScope(chat, expected, undefined, true);
+  if (!grant || typeof grant === 'string' || !('payload' in grant)) return;
+  const { scope } = JSON.parse(grant.payload);
+  return JSON.stringify(scope);
+}
+
+async function resolveScope(
+  chat: string,
+  expected: string,
+  original: string | undefined,
+  phone: boolean,
+  action?: z.infer<typeof actionRequest>,
+  openTerminal = false
+) {
   if (!macDesktop() && !worktreeDesktop()) return null;
   const mem = await memory();
-  const active = await mem.db.query('select 1 from chats where id=$1 and archived_at is null', [
-    chat
-  ]);
-  if (!active.rows.length) return null;
+  const active = await mem.db.query<TitledChat>(
+    'select id,title_private from chats where id=$1 and archived_at is null',
+    [chat]
+  );
+  if (!active.rows.length || (phone && (await markedPrivate(active.rows)).size)) return null;
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return null;
   const session = await effectiveSession(chat);
@@ -93,10 +113,10 @@ export async function terminalScope(
   } else if (original !== undefined) return null;
   if (session && session.folder !== worktreePath) return null;
   const identity = checkoutIdentity(worktreePath, reviewedRoot);
-  if (!identity) return null;
+  if (!identity || (phone && !commonDir(worktreePath))) return null;
   const key = process.platform === 'win32' ? source.shown.toLowerCase() : source.shown;
   const host = await remoteHost(chat);
-  if (host && action) return null;
+  if (host && (action || phone)) return null;
   let launch;
   if (action) {
     if (original || !access.aiReadsText || titlesOnlyAt(worktreePath, access)) return null;

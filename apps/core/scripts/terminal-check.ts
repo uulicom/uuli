@@ -1,10 +1,13 @@
 // A disposable browser and a fake IPC bridge. The Rust tests exercise the real PTY.
+import { checkStarts } from './terminal-start-check.ts';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwind from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { terminalShares, desktopActions } from '#lib/server/remote/workbench-terminal.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 interface Fixture extends Window {
@@ -32,7 +35,7 @@ const bundle = await build({
       },
       load(id) {
         if (id === root + 'fixture.js')
-          return "export {mount} from 'svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
+          return "export {mount, unmount} from 'svelte';export {default as Manager} from './src/lib/chats/PhoneTerminals.svelte'; export {default as Permissions} from './src/lib/chats/PhoneTerminalSettings.svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
       }
     }
   ],
@@ -71,6 +74,23 @@ try {
   await page.route('**/api/platform/worktree-apps', (route) =>
     route.fulfill({ json: { terminal: ['Terminal', 'Warp'], editor: ['Cursor'] } })
   );
+  const host = terminalShares(async () => 'checkout');
+  const phone = {
+    key: 'direct:' + randomUUID(),
+    label: 'Garden phone',
+    identity: 'sample',
+    connected: true
+  };
+  await page.route('**/api/chats/test/terminal-share', async (route) => {
+    const action = desktopActions.parse(route.request().postDataJSON());
+    try {
+      const json = await host.desktop('test', action, () => [phone]);
+      await route.fulfill({ json });
+    } catch {
+      // Stopping revokes the current poll too.
+      await route.fulfill({ json: {} });
+    }
+  });
   await page.route('**/api/chats/test/work', (route) => {
     const request = route.request().postDataJSON();
     if (recovery && request.terminal) {
@@ -109,7 +129,7 @@ try {
         if (name === 'pty_list') return { tabs, shells: ['zsh'] };
         if (name === 'pty_create') {
           const tab = {
-            ptyId: String(tabs.length + 1),
+            ptyId: String(tabs.length + 1).padStart(64, '0'),
             title: 'zsh',
             worktreePath: '/work/garden',
             alive: true,
@@ -124,7 +144,8 @@ try {
         if (name === 'pty_attach') {
           if (args.since) await new Promise((r) => setTimeout(r, 100));
           return {
-            next: 10,
+            next: 128,
+            reset: false,
             exitCode: null,
             data: args.since ? '' : btoa('Garden tools\r\n\x1b[32mTests passed\x1b[0m\r\n$ ')
           };
@@ -157,6 +178,39 @@ try {
   await term.waitFor();
   await page.keyboard.type('git status');
   await page.waitForFunction(() => (window as unknown as Fixture).writes.join('') === 'git status');
+  const button = page.getByRole('button', { name: 'Share terminal with a paired phone' });
+  await button.click();
+  const consent = page.getByRole('button', { name: 'Share with Garden phone' });
+  await consent.dispatchEvent('click');
+  const read = { type: 'terminal.read', chatId: 'test' } as const;
+  const args = [phone.key, () => true, phone.identity] as const;
+  assert.deepEqual((await host.phone(read, ...args)).terminal?.tabs, []);
+  await consent.click();
+  await page.getByText('Sharing', { exact: true }).waitFor();
+  const tab = (await host.phone(read, ...args)).terminal!.tabs[0]!.id;
+  const sample = (await host.phone({ ...read, tab }, ...args)).terminal!;
+  assert.match(Buffer.from(sample.data!, 'base64').toString(), /Tests passed/);
+  assert(!sample.grant);
+  await host.phone({ ...read, type: 'terminal.control', tab }, ...args);
+  const allow = page.getByRole('button', { name: 'Allow typing' });
+  await allow.waitFor();
+  await allow.dispatchEvent('click');
+  assert.equal((await host.phone({ ...read, tab }, ...args)).terminal?.pending, true);
+  await allow.click();
+  await page.getByText('Control on', { exact: true }).waitFor();
+  const { grant, seq } = (await host.phone({ ...read, tab }, ...args)).terminal!;
+  assert(grant && seq);
+  const write = { ...read, type: 'terminal.write', tab, grant, seq, data: 'sample' } as const;
+  await host.phone(write, ...args);
+  await assert.rejects(host.phone(write, ...args));
+  assert.equal(
+    await page.evaluate(() => (window as unknown as Fixture).writes.join('')),
+    'git statussample'
+  );
+  await button.click();
+  await page.getByRole('button', { name: 'Stop sharing this tab' }).click();
+  await page.waitForTimeout(100);
+  await assert.rejects(host.phone({ ...read, tab }, ...args));
   await page.keyboard.press('Meta+Shift+t');
   await page.getByRole('button', { name: 'zsh 2' }).waitFor();
   await page.getByRole('button', { name: 'zsh 1' }).click();
@@ -256,6 +310,7 @@ try {
   await fresh.waitFor();
   assert.equal(await term.count(), 0);
   assert.deepEqual(launches, ['Warp', 'Warp']);
+  await checkStarts(page);
   console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');
 } finally {
   await browser.close();

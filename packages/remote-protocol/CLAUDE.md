@@ -10,3 +10,5 @@ Run `npm test -w @uuli/remote-protocol`. Keep the Rust interoperability vectors 
 `sync.ts` computes and validates changes to a paired phone's visible chats. Keep revisions inside the encrypted application messages.
 
 - `artifacts.ts` exposes per-page reactive JSON keys inside saved HTML only. Each open view gets a new session. The host binds all requests to the saved version, sends only edits and checks for a changed revision while open.
+
+- `workbench.ts` defines the live repository and terminal actions, including one-use challenges for dedicated starts. Never queue a write or play it again after reconnection.

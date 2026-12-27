@@ -565,6 +565,65 @@ export function verifyRequest(
     case 'artifacts.sync':
       check(id(a.chatId) && id(a.id) && json(a).length <= 65536);
       break;
+    case 'repo.changes':
+    case 'repo.diff':
+    case 'repo.files':
+    case 'repo.read':
+    case 'repo.change':
+    case 'repo.revert':
+      uuid(a.chatId);
+      check(!drop && json(a).length <= 8192);
+      if ('offset' in a && a.offset !== undefined)
+        check(Number.isSafeInteger(a.offset) && a.offset >= 0);
+      if ('scope' in a) check(['working', 'branch', 'turn'].includes(a.scope));
+      if (a.type === 'repo.change')
+        check(
+          a.confirm === true && id(a.revision) && ['stage', 'unstage', 'discard'].includes(a.action)
+        );
+      if (a.type === 'repo.revert' && a.confirm !== undefined)
+        check(a.confirm === true && id(a.revision));
+      break;
+    case 'terminal.challenge':
+    case 'terminal.start':
+    case 'terminal.cancel':
+      uuid(a.chatId);
+      check(!drop && json(a).length <= 1024);
+      if (a.type !== 'terminal.challenge')
+        check(typeof a.challenge === 'string' && /^[A-Za-z0-9_-]{43}$/.test(a.challenge));
+      if (a.type === 'terminal.start')
+        check(
+          typeof a.publicKey === 'string' &&
+            /^[A-Za-z0-9+/]{87}=$/.test(a.publicKey) &&
+            typeof a.signature === 'string' &&
+            /^[A-Za-z0-9+/]{10,96}={0,2}$/.test(a.signature)
+        );
+      break;
+    case 'terminal.read':
+    case 'terminal.control':
+    case 'terminal.release':
+    case 'terminal.end':
+    case 'terminal.write':
+      uuid(a.chatId);
+      check(!drop && ((a.type === 'terminal.read' && a.tab === undefined) || id(a.tab)));
+      if (a.type === 'terminal.write' || a.type === 'terminal.end')
+        check(id(a.grant) && Number.isSafeInteger(a.seq) && a.seq > 0);
+      if (a.type === 'terminal.read' && a.size !== undefined) {
+        check(
+          id(a.tab) &&
+            !!a.size &&
+            Number.isSafeInteger(a.size.cols) &&
+            a.size.cols >= 10 &&
+            a.size.cols <= 300 &&
+            Number.isSafeInteger(a.size.rows) &&
+            a.size.rows >= 2 &&
+            a.size.rows <= 160
+        );
+      }
+      if (a.type === 'terminal.write')
+        check(typeof a.data === 'string' && a.data.length > 0 && a.data.length <= 4096);
+      if (a.type === 'terminal.read' && a.since !== undefined)
+        check(Number.isSafeInteger(a.since) && a.since >= 0);
+      break;
     case 'chat.retain':
     case 'chats.read':
     case 'cancel_turn':
