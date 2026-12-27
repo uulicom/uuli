@@ -453,3 +453,51 @@ test('the QR binds both public keys without exposing the pairing secret in the s
     response.channel.close();
   }
 });
+
+test('review and terminal requests travel only on live paired channels', () => {
+  const chatId = crypto.randomUUID(),
+    tab = crypto.randomUUID(),
+    revision = 'b'.repeat(64),
+    path = 'src/demo.ts';
+  const actions: Request['action'][] = [
+    { type: 'repo.changes', chatId, scope: 'turn' },
+    { type: 'repo.diff', chatId, scope: 'working', revision, path },
+    { type: 'repo.files', chatId, search: 'demo' },
+    { type: 'repo.read', chatId, path },
+    { type: 'repo.change', chatId, action: 'stage', revision, path, confirm: true },
+    { type: 'repo.revert', chatId, turnId: tab },
+    { type: 'terminal.read', chatId, tab, since: 25 },
+    { type: 'terminal.control', chatId, tab },
+    { type: 'terminal.write', chatId, tab, grant: revision, seq: 1, data: 'hello' },
+    { type: 'terminal.release', chatId, tab },
+    { type: 'terminal.challenge', chatId },
+    {
+      type: 'terminal.start',
+      chatId,
+      challenge: 'q'.repeat(43),
+      publicKey: 'B'.repeat(87) + '=',
+      signature: 'D'.repeat(96)
+    },
+    { type: 'terminal.cancel', chatId, challenge: 'q'.repeat(43) },
+    { type: 'terminal.read', chatId, tab, since: 27, size: { cols: 94, rows: 36 } },
+    { type: 'terminal.end', chatId, tab, grant: revision, seq: 2 }
+  ];
+  for (const a of actions) {
+    assert.deepEqual(readAction(a), a);
+    assert.throws(() => readAction(a, 'offline'));
+  }
+  assert.throws(() => readAction({ ...actions[11], challenge: 'no' }));
+  assert.throws(() => readAction({ ...actions[11], signature: 'short' }));
+  const resize = { type: 'terminal.read', chatId, tab, size: { cols: 88, rows: 23 } };
+  assert.throws(() => readAction({ ...resize, tab: undefined }));
+  for (const size of [
+    { cols: 301, rows: 20 },
+    { cols: 96, rows: 0 },
+    { cols: 96, rows: 10.5 }
+  ])
+    assert.throws(() => readAction({ ...resize, size }));
+  assert.throws(() => readAction({ type: 'terminal.end', chatId, tab, grant: revision, seq: 0 }));
+  assert.throws(() => readAction({ ...actions[4], confirm: false }));
+  assert.throws(() => readAction({ ...actions[8], seq: 0 }));
+  assert.throws(() => readAction({ ...actions[8], data: 'x'.repeat(4097) }));
+});

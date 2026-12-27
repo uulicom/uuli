@@ -49,13 +49,16 @@ function image(data: Buffer | null) {
             : null;
   if (kind) return 'data:image/' + kind + ';base64,' + data.toString('base64');
 }
+export type ImagePreview = (data: Buffer | null) => Promise<string | undefined>;
+
 export async function inspectFile(
   space: Space,
   path: string,
   before: Shot,
   after: Shot,
   index?: Entries,
-  detail = false
+  detail = false,
+  preview?: ImagePreview
 ) {
   const a = before.entries.get(path),
     b = after.entries.get(path),
@@ -81,6 +84,10 @@ export async function inspectFile(
   if (old !== undefined && old !== false && next !== undefined && next !== false) {
     if (detail) view = { ...view, ...reviewLines(old, next) };
     else Object.assign(file, counts(old, next));
+  }
+  if (detail && preview && (binary || /\.svg$/i.test(path))) {
+    view.beforeImage = await preview(oldBytes);
+    view.afterImage = await preview(newBytes);
   } else if (detail && binary) {
     view.beforeImage = image(oldBytes);
     view.afterImage = image(newBytes);

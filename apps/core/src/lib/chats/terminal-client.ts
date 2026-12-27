@@ -27,15 +27,32 @@ export class MissingWorktree extends Error {
   }
 }
 
-export function terminalClient(chat: string, session: string, original?: string) {
+// A phone start gets its own signed native scope, separate from all local tabs.
+type Start = { id: string; until: number; signal: AbortSignal };
+export const terminalStartRoute = '/api/terminal-start';
+export const terminalHeaders = { 'x-uuli-devices': '1' };
+export function terminalClient(chat: string, session: string, original?: string, start?: Start) {
   const api = '/api/chats/' + encodeURIComponent(chat) + '/work';
   let grant: Grant | undefined;
   let pending: Promise<Grant> | undefined;
-  async function invoke<T>(name: string, args: Record<string, unknown> = {}) {
+  async function invoke<T>(name: string, args: Record<string, unknown> = {}, until?: number) {
     const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
     if (!desktop) throw new Error('Open this chat in the desktop app.');
     const opening = name === 'pty_create';
-    if (opening || !grant || grant.expires < Date.now() + 5000) {
+    if (start) {
+      // A revoked or expired grant can only close the dedicated tab it created.
+      if (name === 'pty_close' && grant) return desktop.invoke<T>(name, { ...args, grant });
+      if (!grant || grant.expires < Date.now() + 5000 || name === 'pty_list')
+        grant = await send<Grant>(
+          terminalStartRoute,
+          'POST',
+          { action: 'grant', id: start.id },
+          terminalHeaders,
+          start.signal
+        );
+      start.signal.throwIfAborted();
+      if (name === 'pty_create' && Date.now() >= start.until) throw Error();
+    } else if (opening || !grant || grant.expires < Date.now() + 5000) {
       const request = () =>
         send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
           terminal: true,
@@ -52,14 +69,16 @@ export function terminalClient(chat: string, session: string, original?: string)
           pending = undefined;
         }));
     }
+    if (until !== undefined && Date.now() >= until) throw Error();
     return desktop.invoke<T>(name, { ...args, grant });
   }
   return {
     list: () => {
-      grant = undefined;
+      if (!start) grant = undefined;
       return invoke<Listing>('pty_list');
     },
     async create(shell?: string, task?: ApprovedAction) {
+      if (start) return invoke<TerminalTab>('pty_create', { cols: 80, rows: 20 });
       let terminalOutcome = 'failed';
       try {
         // Recheck the checkout at each launch, even when another tab is running.
@@ -92,7 +111,8 @@ export function terminalClient(chat: string, session: string, original?: string)
     attach: (ptyId: string, since: number) => invoke<Frame>('pty_attach', { ptyId, since }),
     resize: (ptyId: string, cols: number, rows: number) =>
       invoke<void>('pty_resize', { ptyId, cols, rows }),
-    write: (ptyId: string, data: string) => invoke<void>('pty_write', { ptyId, data }),
+    write: (ptyId: string, data: string, until?: number) =>
+      invoke<void>('pty_write', { ptyId, data }, until),
     close: (ptyId: string) => invoke<void>('pty_close', { ptyId })
   };
 }

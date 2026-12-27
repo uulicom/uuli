@@ -62,3 +62,6 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `api/hosts/CLAUDE.md`. Project SSH discovery and connection.
 
 - [Runtime](api/runtime/CLAUDE.md) provides counts for the native tray.
+
+- `api/terminal-start/CLAUDE.md` describes the desktop review, revocation and dedicated shell launch route.
+- `api/chats/[id]/terminal-share/CLAUDE.md` describes desktop coordination for explicitly shared project terminal tabs.

@@ -22,7 +22,7 @@ const { memory } = await import('@uuli/memory');
 const { startSignIn } = await import('#lib/server/sign-in.ts');
 const { createChat } = await import('#lib/server/chats.ts');
 const { projectKey } = await import('#lib/server/folder-defaults.ts');
-const { terminalScope } = await import('#lib/server/live/terminal.ts');
+const { terminalScope, sharedTerminalCheckout } = await import('#lib/server/live/terminal.ts');
 const { beginWork } = await import('#lib/server/live/worktree.ts');
 const { stopSession } = await import('#lib/server/live/session.ts');
 
@@ -62,6 +62,10 @@ test(
       return JSON.parse(grant.payload).scope.worktreePath;
     };
     assert.equal(await pathOf(id), root);
+    assert.ok(await sharedTerminalCheckout(id, ''));
+    await mem.db.query('update chats set title_private=true where id=$1', [id]);
+    assert.equal(await sharedTerminalCheckout(id, ''), undefined);
+    assert.equal(await pathOf(id), root);
     const { id: other } = await createChat({});
     const started = await beginWork(other, root, 'head');
     assert.ok(started.ok, started.ok ? '' : started.message);
@@ -69,10 +73,12 @@ test(
     assert.notEqual(folder, root);
     assert.equal(await terminalScope(other, ''), null);
     assert.equal(await pathOf(other, started.session.id), folder);
+    assert.ok(await sharedTerminalCheckout(other, started.session.id));
     stopSession(other);
     assert.equal(await pathOf(other), folder);
     await mem.setSetting(projectKey(other), '~/Garden');
     git('worktree', 'remove', folder);
+    assert.equal(await sharedTerminalCheckout(other, ''), undefined);
     const offer = await terminalScope(other, '');
     assert.ok(offer && typeof offer === 'object' && 'recovery' in offer);
     assert.equal(offer.recovery.project, '~/Garden');

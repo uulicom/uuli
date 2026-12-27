@@ -139,6 +139,7 @@ export function fromShell(request: Request): boolean {
 // the launch key to JavaScript in the WebView, the provider or the terminal.
 export function terminalGrant(scope: {
   launch?: { name: string; command: string; cwd: string };
+  phoneStart?: string;
   chat: string;
   session: string;
   projectId: string;

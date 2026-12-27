@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { desktopDev, macDesktop, worktreeDesktop } from '../homes.ts';
 import { record } from '../diagnostics.ts';
 import { desktopBridge } from './bridge.ts';
+import { terminalLaunch } from './workbench-terminal.ts';
 import { assertActive, phoneLedger } from './ledger.ts';
 import {
   developmentRelay,
@@ -68,6 +69,8 @@ type Choice = z.output<typeof relayChoice> | z.output<typeof directChoice>;
 
 export const supported = () => macDesktop() || worktreeDesktop();
 function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings: string) {
+  const forgetTerminal = (id: string) =>
+    terminalLaunch.forget((hosted ? 'relay:' : 'direct:') + id);
   const instance = desktopDev() ? 'Uuli Dev' : 'Uuli';
 
   let running:
@@ -214,7 +217,8 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
         bridge = desktopBridge(
           (peer) => paired(peer) && (!peer || !blocked.has(peer.deviceId)),
           async () => {},
-          alerts
+          alerts,
+          hosted ? 'relay' : 'direct'
         );
       }
       client = new RemoteClient({
@@ -235,6 +239,9 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
           for (const old of latest?.peers ?? []) {
             const peer = status.peers.find((p) => p.deviceId === old.deviceId);
             if (!peer) {
+              void forgetTerminal(old.deviceId).catch(() =>
+                record('phone.action', { operation: 'revoke', outcome: 'failed' }, 'warn')
+              );
               listener?.forget(old);
               bridge?.forget(old.deviceId);
             } else if (!peer.connected) bridge?.unsubscribe(old.deviceId);
@@ -379,6 +386,8 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
               ask.code !== input.code
             )
               throw Error();
+            await forgetTerminal(input.deviceId);
+            await assertActive(active);
             await client.confirm(input.deviceId);
             blocked.delete(input.deviceId);
             await mem.mergeSetting(phoneSettings, { dismissed: true });
@@ -394,6 +403,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
             current.bridge?.forget(input.deviceId);
             try {
               await mem.mergeSetting(phoneSettings, { revoking: [...blocked] });
+              await forgetTerminal(input.deviceId);
               await client.revoke(input.deviceId);
               blocked.delete(input.deviceId);
               await mem.mergeSetting(phoneSettings, { revoking: [...blocked] });
@@ -420,13 +430,36 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
   // Polling the tray must never start a connection or refresh pairing credentials.
   const connected = () =>
     !!running?.client.status().peers.some((p) => p.connected && !blocked.has(p.deviceId));
-  return { resumePhones, change, devices, connected };
+  function terminalPeers() {
+    if (lifetime.sleeping) return [];
+    return (running?.client.status().peers ?? [])
+      .filter((p) => !blocked.has(p.deviceId))
+      .map((p) => ({
+        key: (hosted ? 'relay:' : 'direct:') + p.deviceId,
+        identity: p.identityPubKey,
+        label:
+          p.label
+            .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
+            .trim()
+            .slice(0, 48) +
+          ' · ' +
+          (hosted ? 'Relay' : 'Direct') +
+          ' · ' +
+          p.deviceId.slice(-6),
+        connected: p.connected
+      }));
+  }
+  return { resumePhones, change, devices, connected, terminalPeers };
 }
 
 const direct = connection(false, directLife, directSettings);
 const relay = relayTarget && connection(true, relayLifetime, relayTarget.profile);
 export const devices = direct.devices;
 export const connectedPhones = () => direct.connected() || !!relay?.connected();
+export const pairedTerminalPhones = () => [
+  ...direct.terminalPeers(),
+  ...(relay?.terminalPeers() ?? [])
+];
 export function change(input: z.output<typeof choice>) {
   const parsed = choice.parse(input);
   if (!('command' in parsed)) return direct.change(parsed);

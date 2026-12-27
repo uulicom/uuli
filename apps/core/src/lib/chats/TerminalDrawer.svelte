@@ -7,6 +7,7 @@
   import Icon from '../ui/Icon.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
   import TerminalPane from './TerminalPane.svelte';
+  import TerminalPhone from './TerminalPhone.svelte';
   import {
     MissingWorktree,
     type TerminalRecovery,
@@ -217,7 +218,7 @@
     aria-label="Terminal"
     class="flex min-w-0 shrink-0 flex-col border-border-subtle bg-surface-sunken text-small {onvisibility
       ? 'absolute inset-0'
-      : 'h-[clamp(11rem,34vh,28rem)] border-t'}"
+      : 'relative h-[clamp(11rem,34vh,28rem)] border-t'}"
     class:hidden={!shown}
   >
     <div
@@ -266,6 +267,11 @@
         >
           {current.worktreePath.split(/[\\/]/).at(-1)}
         </span>
+      {/if}
+      {#if ready && current && !original}
+        {#key chat + '/' + session}
+          <TerminalPhone {chat} {session} {tabs} {current} {client} />
+        {/key}
       {/if}
       <button
         class={button}
