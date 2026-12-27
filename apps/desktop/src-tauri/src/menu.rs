@@ -271,7 +271,7 @@ mod notice {
     // forward or retain a notification. Keep the promise text inside Uuli.
     #[cfg(target_os = "linux")]
     fn message(title: &str) -> gio::glib::Variant {
-        use gio::glib::ToVariant;
+        use gio::glib::variant::ToVariant;
         let hints = std::collections::BTreeMap::from([
             ("suppress-sound", true.to_variant()),
             ("transient", true.to_variant()),

@@ -908,8 +908,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     }
     let menu = menu::build(app, &[], menu::login::status())?;
     TrayIconBuilder::with_id(menu::TRAY)
-        .icon(tray_image(app)?)
-        .icon_as_template(cfg!(target_os = "macos"))
+        .icon_templated(tray_image(app)?)
         .tooltip("Uuli")
         .menu(&menu)
         .build(app)?;
