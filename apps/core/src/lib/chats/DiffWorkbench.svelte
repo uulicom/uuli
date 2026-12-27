@@ -13,12 +13,14 @@
     chat,
     request,
     active,
+    completed,
     oninsert,
     onchange
   }: {
     chat: string;
     request: NonNullable<Parameters<OpenChanges>[0]>;
     active: boolean;
+    completed: string | null;
     oninsert: (s: string) => void;
     onchange: () => void;
   } = $props();
@@ -42,6 +44,7 @@
   let preview = $state.raw<RevertPreview>();
   let discard = $state(false),
     overwrite = $state(false);
+  let recheck = $state(false);
   let focusPath: string | undefined;
   let controller: AbortController | undefined;
   const manual = $derived(preview?.files.some((f) => f.manual));
@@ -109,12 +112,19 @@
       if (!aborted(e)) detailFailure = problem(e);
     }
   }
-  async function refresh(next: DiffScope = scope, id = turn, target = file?.path, more = false) {
+  async function refresh(
+    next: DiffScope = scope,
+    id = turn,
+    target = file?.path,
+    update: 'replace' | 'more' | 'check' = 'replace'
+  ) {
     if (pending || loading) return;
+    const more = update === 'more';
+    const background = update === 'check';
     loading = true;
     failure = '';
     detailFailure = '';
-    if (!more) {
+    if (!more && !background) {
       if (next !== scope || id !== turn) query = '';
       listing = undefined;
       file = undefined;
@@ -123,11 +133,18 @@
       turn = next === 'turn' ? id : '';
     }
     const params = search();
-    if (!more) focusPath = request.file === target ? target : undefined;
+    if (background && listing && listing.files.length > 100) focusPath = target;
+    else if (!more && !background) focusPath = request.file === target ? target : undefined;
     if (focusPath) params.set('focus', focusPath);
     if (more) params.set('offset', String(listing?.files.length ?? 0));
     try {
       const page = await fetchData<DiffPage>(base + '?' + params);
+      // A comment can start while the previous revision is still on screen.
+      if (background && pending) {
+        loading = false;
+        recheck = true;
+        return;
+      }
       if (
         more &&
         listing &&
@@ -143,7 +160,18 @@
         return;
       }
       const choice = listing.files.find((f) => f.path === target) ?? listing.files[0];
-      if (choice && (!more || !detail)) void select(choice);
+      if (!choice) {
+        file = undefined;
+        detail = undefined;
+      } else if (
+        background &&
+        detail &&
+        file?.path === choice.path &&
+        file.revision === choice.revision
+      ) {
+        // Keep the mounted canvas and its scroll position when the file is unchanged.
+        file = choice;
+      } else if (!more || !detail) void select(choice);
     } catch (e) {
       loading = false;
       if (!aborted(e)) failure = problem(e);
@@ -200,8 +228,25 @@
       if (!aborted(e)) failure = problem(e);
     }
   }
-  // Switching tabs leaves the mounted review and draft alone. Only an
-  // explicit change count or branch link requests another comparison.
+  // Revalidate on return and after a turn finishes in the open tab. Coalesce
+  // events while a review comment, confirmation or earlier request is active.
+  let previousRequest: typeof request | undefined;
+  $effect(() => {
+    const next = request;
+    const visible = active;
+    const answer = completed;
+    if (previousRequest === next) {
+      if (!visible || answer !== null) recheck = true;
+    } else {
+      previousRequest = next;
+      recheck = false;
+    }
+  });
+  $effect(() => {
+    if (!active || !recheck || pending || loading) return;
+    recheck = false;
+    untrack(() => void refresh(scope, turn, file?.path, 'check'));
+  });
   $effect(() => {
     const next = request;
     untrack(() => {
@@ -319,6 +364,10 @@
           View working tree
         </Button>{/if}
     </div>
+  {:else if recheck && editing}
+    <div role="status" class="px-4 py-2 text-small text-content-secondary">
+      Changes will refresh when you finish your comment.
+    </div>
   {:else if notice}
     <div role="status" class="px-4 py-2 text-small text-content-secondary wrap-anywhere">
       {notice}
@@ -390,7 +439,7 @@
                 size="sm"
                 disabled={pending}
                 busy={loading}
-                onclick={() => refresh(scope, turn, file?.path, true)}
+                onclick={() => refresh(scope, turn, file?.path, 'more')}
               >
                 Load more ({listing.files.length} of {listing.total})
               </Button>

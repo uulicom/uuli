@@ -32,13 +32,39 @@ function event(item: RawItem): UuliEvent {
 const source = { id: 'system', runs: 'scan' } as const;
 test('repairs device text before indexing and preserves valid Unicode', async () => {
   const valid = device('🎧');
-  const [clean, untouched] = sanitizeScan([
+  const [clean, untouched] = await sanitizeScan([
     { ...device('Box\0B'), tokens: ['\uD800'], facts: { ['k\0']: '\uDC00' }, body: '😀\0' },
     valid
   ]);
   assert.equal(untouched, valid);
   assert.deepEqual(clean, { ...device('Box�B'), tokens: ['�'], facts: { 'k�': '�' }, body: '😀�' });
   assert.equal((await admit(source, [event(clean)])).admitted, 1);
+});
+test('a long scan lets queued work run between records without reordering them', async (t) => {
+  let clock = performance.now();
+  t.mock.method(performance, 'now', () => clock);
+  let served = false;
+  const items = Array.from({ length: 1024 }, (_, i) => device(String(i)));
+  items[0] = {
+    ...items[0],
+    get text() {
+      clock += 20;
+      setImmediate(() => (served = true));
+      return 'first';
+    }
+  };
+  items.push({
+    ...device('last'),
+    get text() {
+      assert.ok(served, 'queued work should run before the last item');
+      return 'last';
+    }
+  });
+  const cleaned = await sanitizeScan(items);
+  assert.deepEqual(
+    cleaned.map((item) => item.key),
+    items.map((item) => item.key)
+  );
 });
 test('a failed batch keeps good neighbors in order, even with multiple bad rows', async (t) => {
   const db = openHistory(root);
