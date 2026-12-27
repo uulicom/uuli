@@ -1,6 +1,5 @@
 <script lang="ts">
   import InlineResize from '../ui/InlineResize.svelte';
-  import ProjectsSidebar from '#lib/chats/ProjectsSidebar.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
   import { innerWidth } from 'svelte/reactivity/window';
@@ -88,12 +87,7 @@
       !sidebar.runs.length &&
       !Object.keys(chats.thinking).length
   );
-  const projectView = $derived(here('/projects') && !palette.newChat);
-  const railOnly = $derived(
-    !palette.newChat &&
-      !palette.folder &&
-      ((emptyHome && !open) || (projectView && !page.url.searchParams.has('id')))
-  );
+  const railOnly = $derived(emptyHome && !open && !palette.newChat && !palette.folder);
 
   const notices = $derived(placeNotices(waitingCount(), kept.open));
   // Chats that are simply here when the app opens do not play in; a new one is news.
@@ -293,7 +287,7 @@
     {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
   {#if !railOnly}
-    {#if projectView}<ProjectsSidebar />{:else}<ChatList {faces} hereMark={here_mark} />{/if}
+    <ChatList {faces} hereMark={here_mark} />
   {/if}
 </aside>
 {#if editing}<CustomizeSidebar {primary} {more} {change} close={() => (editing = false)} />{/if}

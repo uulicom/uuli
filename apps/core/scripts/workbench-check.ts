@@ -1,4 +1,4 @@
-// Browser-only smoke test of the real layout, chat page, workbench and palette.
+// Browser-only smoke test of the real layout, Projects, chat page, workbench and palette.
 // The fixture intercepts every request. No user data, repository or shell is opened.
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright-core';
@@ -26,11 +26,13 @@ const files: Record<string, string> = {
     <script>
       import Layout from './src/routes/(app)/+layout.svelte'
       import Chat from './src/routes/(app)/chats/[id]/+page.svelte'
+      import Projects from './src/routes/(app)/projects/+page.svelte'
+      const projects = location.pathname === '/projects'
     </script>
-    <Layout><Chat/></Layout>
+    <Layout>{#if projects}<Projects />{:else}<Chat />{/if}</Layout>
   `,
   'router.js': `
-    export const page={params:{id:'chat'},url:new URL(location.href),state:{}}
+    export const page={params:location.pathname === '/projects' ? {} : {id:'chat'},url:new URL(location.href),state:{}}
     export const afterNavigate=()=>{}
     export const goto=async path=>{document.body.dataset.destination=path}
     export const replaceState=()=>{}
@@ -105,6 +107,7 @@ try {
       const row = {
         id: 'chat',
         title: 'Watering reminders',
+        folder_id: 'plants',
         updated_at: '2026-01-15T09:30:00.000Z',
         project: 'garden',
         context: null
@@ -119,7 +122,7 @@ try {
         const url = new URL(req.url());
         if (url.origin + '/' !== origin) return route.abort();
         const key = url.pathname;
-        if (key === '/chats/chat')
+        if (key === '/chats/chat' || key === '/projects')
           return route.fulfill({
             contentType: 'text/html',
             body: '<!doctype html><html><body style="height:100vh"></body></html>'
@@ -144,6 +147,18 @@ try {
           });
         if (key === '/api/chats')
           return json({ chats: [row], active: {}, links: {}, rows: {}, servers: [] });
+        if (key === '/api/chats/folders')
+          return json({
+            folders: [
+              {
+                id: 'plants',
+                name: 'Plants',
+                position: 0,
+                parent_id: null,
+                created_at: row.updated_at
+              }
+            ]
+          });
         if (key === '/api/chats/chat')
           return json({
             chat: row,
@@ -188,6 +203,7 @@ try {
             project: project ? { path: '/Garden', shown: 'Garden' } : null
           });
         }
+        if (key === '/api/projects/config') return json({ state: 'none' });
         if (key === '/api/projects')
           return json({
             projects: [{ id: 'garden', name: 'Garden', path: '~/Garden', code: true }],
@@ -251,8 +267,8 @@ try {
         if (key === '/api/keepers/events') return route.abort();
         return route.fulfill({ status: 404, json: {} });
       });
-      async function load() {
-        await page.goto(origin + 'chats/chat');
+      async function load(path = 'chats/chat') {
+        await page.goto(origin + path);
         const css = output.find((asset) => asset.fileName.endsWith('.css'));
         assert(css?.type === 'asset');
         await page.addStyleTag({ content: String(css.source) });
@@ -300,6 +316,26 @@ try {
           await page.screenshot({ path: shots + '/' + os + '-' + scale + '-' + name + '.png' });
       }
       try {
+        for (const path of ['projects', 'projects?id=garden']) {
+          await load(path);
+          const detail = path.includes('?');
+          await page
+            .getByRole('heading', { name: detail ? 'Garden' : 'Projects', exact: true })
+            .waitFor();
+          const sidebar = page.getByRole('group', { name: 'Chats', exact: true });
+          await sidebar.getByRole('button', { name: 'Runs', exact: true }).waitFor();
+          const folder = sidebar.getByRole('button', { name: /^Plants\b/ });
+          await folder.waitFor();
+          if ((await folder.getAttribute('aria-expanded')) === 'false') await folder.click();
+          await sidebar.getByRole('link', { name: 'Watering reminders' }).waitFor();
+          assert.equal(await page.locator('#sidebar a[href^="/projects?"]').count(), 0);
+          await capture(detail ? 'project-detail' : 'projects');
+          await page.keyboard.press('/');
+          assert.equal(
+            await page.getByRole('searchbox').evaluate((el) => el === document.activeElement),
+            true
+          );
+        }
         await load();
         const tools = button('Tools');
         await tools.click();
