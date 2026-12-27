@@ -12,6 +12,7 @@
   import GeneratedImages from '#lib/chats/GeneratedImages.svelte';
   import HostedVideo from '#lib/chats/HostedVideo.svelte';
   import { hostedVideos } from '#lib/chats/hosted-video.ts';
+  import StreamingAnswer from '#lib/chats/StreamingAnswer.svelte';
   import AnswerText from '#lib/chats/AnswerText.svelte';
   import TextActions from '#lib/chats/TextActions.svelte';
   import { addQuote, type Target } from '#lib/chats/passages.ts';
@@ -31,6 +32,7 @@
   import { roleLabel, agentsLink, limitedGuest } from '#lib/chats/team.ts';
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
+  import WorkResults from '#lib/chats/WorkResults.svelte';
   import { groupHandoffs, handoffId } from '#lib/chats/sidebar-runs.ts';
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
@@ -49,7 +51,9 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, setContext } from 'svelte';
+  import { creationComposer, type CreationComposer } from '#lib/chats/creations.ts';
+  import { sessionComposer, splitReference } from '#lib/chats/project-discovery.ts';
   import type { RevealClip } from '#lib/reveal/voice.ts';
   import { slide } from 'svelte/transition';
   import { reviewTrees } from '#lib/chats/cleanup.svelte.ts';
@@ -144,7 +148,7 @@
   import StillRightChip from '#lib/truth/StillRightChip.svelte';
   import { askingQuestion } from '#lib/truth/asking.ts';
   import { land, ms, settle, still } from '#lib/ui/motion.ts';
-  import { plainText, renderMarkdown } from '#lib/ui/markdown.ts';
+  import { answerParts, plainText, renderMarkdown } from '#lib/ui/markdown.ts';
   import { toast, toasts } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
   import { elevenVoice } from '#lib/voice/eleven.ts';
@@ -435,8 +439,20 @@
       box?.focus();
     }
   }
-  const composer = $derived(unfinished('chat:' + id));
+  const composer = $derived(sessionComposer(unfinished('chat:' + id)));
   const text = $derived(composer.text);
+  setContext<CreationComposer>(creationComposer, (chat, kind, file) => {
+    if (chat !== id) return;
+    if (text.trim() || composer.files.length) {
+      toast('Finish your message first. Your draft is still here.');
+    } else {
+      composer.text =
+        kind === 'team'
+          ? `Propose a team to build on ${file} in this project. Have one person make changes and another review them. My goal is `
+          : 'Make a different version of the draft, keeping the same title so I can compare both. ';
+    }
+    box?.focus();
+  });
   const workerRun = $derived(
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
@@ -917,6 +933,7 @@
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   async function submit(q?: string, now = false) {
+    const reference = q === undefined ? composer.reference?.line : undefined;
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel || sampling || checkingLogin) return;
@@ -994,6 +1011,10 @@
       toast('Choose an available AI profile in the message box before sending.');
       return;
     }
+    if (reference && (signInId || limitedChat === id)) {
+      toast('Choose a signed-in AI with full text access to continue this session.');
+      return;
+    }
     if (platform.linuxDesktop && modelPicker && (!lastLine || lastLine.failed || signInId)) {
       const draft = composer;
       const picker = modelPicker;
@@ -1049,8 +1070,10 @@
       selectedClip = undefined;
       tail?.resume();
     }
+    if (q === undefined && reference !== composer.reference?.line) return;
     const done = q === undefined ? composer.submit() : undefined;
-    if (!clip) void offerNote(id, t);
+    if (!clip && !reference) void offerNote(id, t);
+    if (reference) t += reference;
     if (dailyTiming) {
       warmedAt = -Infinity;
       timing = thinking
@@ -1333,6 +1356,17 @@
       !queued.length &&
       !lastLine?.failed &&
       endsOnPiece(lines, (line, n) => !!unfinished(draftSlot(id, line, n)).entry)
+  );
+  const reviewable = $derived(
+    !thinking &&
+      !queued.length &&
+      lastLine?.role === 'uuli' &&
+      !lastLine.failed &&
+      !lastLine.trail?.guest &&
+      !lastLine.trail?.handoff &&
+      (quickChanges ||
+        (lastLine.text.includes('```') &&
+          answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
   );
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
@@ -2008,6 +2042,7 @@
                 />
               {:else if l.role === 'you'}
                 {@const delivery = receipts.delivery.get(l.id)}
+                {@const link = splitReference(bubbleText(l))}
                 <div
                   data-prompt
                   class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
@@ -2018,7 +2053,13 @@
                       data-find-text
                       class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
                     >
-                      <span class="sr-only">You: </span>{bubbleText(l)}
+                      <span class="sr-only">You: </span>{link?.body ?? bubbleText(l)}
+                      {#if link}<span
+                          class="block pt-1 text-caption text-content-secondary"
+                          title={link.line.trim()}
+                        >
+                          {link.provider} session
+                        </span>{/if}
                     </p>
                     {@render reaction(l)}
                   </div>
@@ -2139,25 +2180,22 @@
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
                       {#if !claudeStop}<AnswerText
+                          chat={l.failed ? undefined : id}
+                          trail={l.trail}
                           text={l.text}
                           line={l.id}
                           open={showPassage}
                         />{/if}
-                      {#if l.trail?.runs?.length}
-                        <nav aria-label="Run details" class="grid gap-1.5 text-small">
-                          {#each l.trail.runs as run (run.id)}
-                            <a
-                              class="flex items-center gap-2 text-content-link hover:underline w-fit max-w-full"
-                              href={agentsLink(chat?.folder_id ?? '', 'activity') +
-                                '&run=' +
-                                encodeURIComponent(run.id)}
-                            >
-                              <span class="truncate">{run.title}</span>
-                              <span class="shrink-0 text-content-secondary">{run.status}</span>
-                              <Icon name="arrow-right" size={14} />
-                            </a>
-                          {/each}
-                        </nav>
+                      {#if l.trail?.runs?.length && chat && !chat.private && selected?.privateMode === false}
+                        {#key l.id}
+                          <WorkResults
+                            parent={id}
+                            line={l.id}
+                            folder={chat.folder_id ?? ''}
+                            runs={l.trail.runs}
+                            live={delegatedRuns}
+                          />
+                        {/key}
                       {/if}
                       {#if saveReceipt(l.sets, w.computer) && /approval|awaiting|pending|not saved|not yet saved|not written|no files were saved/i.test(l.text)}
                         <p
@@ -2548,6 +2586,29 @@
                       Type a message to see how it fits. The sample clears your draft when you close
                       it.
                     </p>
+                  {:else if composer.reference}
+                    {@const source = composer.reference.provider}
+                    <div class="flex justify-center" aria-hidden="true">
+                      <WorkerIdentity
+                        iconOnly
+                        size={48}
+                        spec={{
+                          provider:
+                            source === 'Claude Code'
+                              ? 'claude'
+                              : source === 'Codex'
+                                ? 'codex'
+                                : 'agy',
+                          mode: 'ask'
+                        }}
+                      />
+                    </div>
+                    <h2 class="text-heading mt-3 font-semibold">Continue from {source}</h2>
+                    <p class="text-content-secondary text-body mt-1">
+                      Review your message below. When you send it, {currentAI
+                        ? AI_NAME[currentAI]
+                        : 'your AI'} can read the selected session.
+                    </p>
                   {:else if specialist}
                     <AgentFace agent={specialist} size={74} />
                     <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
@@ -2560,7 +2621,7 @@
                   {/if}
                 </div>
                 <div class="flex flex-wrap justify-center gap-1.5">
-                  {#each room || platform.sample ? [] : SUGGEST as s (s)}
+                  {#each room || platform.sample || composer.reference ? [] : SUGGEST as s (s)}
                     <Chip onclick={() => submit(s)}>{s}</Chip>
                   {/each}
                 </div>
@@ -2606,14 +2667,7 @@
           {/if}
           {#if waitingForSetup}
             {#if progress?.draft}
-              <div
-                data-streaming-answer
-                data-find-text
-                class="markdown text-reading break-words"
-                role="status"
-              >
-                {@html renderMarkdown(visibleDraft(progress.draft))}
-              </div>
+              <StreamingAnswer text={visibleDraft(progress.draft)} />
             {/if}
           {:else if thinking && historyReady}
             {#if progress?.steps.length}
@@ -2639,16 +2693,11 @@
                 {/if}
                 <p class="sr-only" role="status">{current?.text ?? ''}</p>
                 {#if progress.draft}
-                  <div
-                    data-streaming-answer
-                    data-find-text
-                    class="markdown text-reading break-words"
-                    aria-hidden="true"
-                  >
-                    {@html renderMarkdown(visibleDraft(progress.draft))}
-                  </div>
+                  <StreamingAnswer text={visibleDraft(progress.draft)} />
                 {/if}
               </div>
+            {:else if progress?.draft}
+              <StreamingAnswer text={visibleDraft(progress.draft)} />
             {:else}
               <div
                 class="text-content-secondary text-small flex items-center gap-2.5 wrap-anywhere"
@@ -2810,12 +2859,37 @@
             </div>
           {/if}
           <div class="flex flex-wrap items-center gap-2">
-            {#if !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
+            {#if composer.reference}
+              <div
+                class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
+              >
+                <details class="min-w-0 flex-1">
+                  <summary class="cursor-pointer font-medium">
+                    {composer.reference.provider} session
+                  </summary>
+                  <p class="py-1 wrap-anywhere text-content-secondary">
+                    {composer.reference.line.trim()}
+                  </p>
+                </details>
+                <button
+                  type="button"
+                  class="pressable rounded-6 p-0.5"
+                  aria-label="Remove session reference"
+                  onclick={() => composer.detach()}
+                >
+                  <Icon name="x" size={15} />
+                </button>
+              </div>
+            {:else if !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
               {#key id + ':' + chat.folder_id}
                 {@const original = unfinished('chat:' + id)}
                 <AgentInvite
                   bind:this={invite}
                   conversation={discussion.library}
+                  reviewable={reviewable &&
+                    !composer.files.length &&
+                    !composer.entry?.original &&
+                    !invitation}
                   change={(value) => {
                     composer.text = value;
                   }}

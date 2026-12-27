@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Artifact } from '@uuli/remote-protocol';
+  import { livePreview } from './artifact-client.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { drawingPng } from './drawing.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -14,10 +16,16 @@
     name,
     media,
     drawing,
+    result,
+    compact = false,
+    live,
     documentSource
   }: {
     documentSource?: string;
     drawing?: string;
+    compact?: boolean;
+    live?: Artifact;
+    result?: { parent: string; line: string };
     setId: string;
     itemId: string;
     name: string;
@@ -41,19 +49,54 @@
   let width = $state<number>(1280);
   let cardWidth = $state<number>(1280);
   onDestroy(() => untrack(() => tabs?.close(key)));
+  let syncProblem = $state(false);
+  const liveId = $derived(live?.id);
   $effect(() => {
     restart;
-    if (!original) return;
+    const text = original;
+    if (!text) return;
+    const id = liveId;
+    const item = untrack(() => live);
     mode = 'loading';
     still = '';
-    return placePreview(
-      original,
-      () => (tabs?.active === key ? expandedHost : inlineHost),
-      () => !!tabs?.tabs.some((t) => t.id === key),
-      () => !!tabs?.answering,
-      (url) => (still = url),
-      (s) => (mode = s)
-    );
+    syncProblem = false;
+    let disposed = false,
+      stop: (() => void) | undefined;
+    function show(source: string, tick?: Awaited<ReturnType<typeof livePreview>>['tick']) {
+      if (disposed) return;
+      stop = placePreview(
+        source,
+        () => (tabs?.active === key ? expandedHost : inlineHost),
+        () => !!tabs?.tabs.some((t) => t.id === key),
+        () => !!tabs?.answering,
+        (url) => (still = url),
+        (s) => (mode = s),
+        tick
+          ? async (exchange) => {
+              try {
+                await tick(exchange);
+                if (!disposed) syncProblem = false;
+              } catch {
+                if (!disposed) syncProblem = true;
+              }
+            }
+          : undefined
+      );
+    }
+    if (id && item) {
+      void livePreview(item)
+        .then(({ source, tick }) => show(source, tick))
+        .catch(() => {
+          if (!disposed) {
+            syncProblem = true;
+            mode = 'static';
+          }
+        });
+    } else show(text);
+    return () => {
+      disposed = true;
+      stop?.();
+    };
   });
   let visible = $state(false);
   let url = $state('');
@@ -131,7 +174,7 @@
     '/api/changes/' +
       encodeURIComponent(setId) +
       '?' +
-      new URLSearchParams({ media: itemId, v: revision, page: String(page) })
+      new URLSearchParams({ ...result, media: itemId, v: revision, page: String(page) })
   );
 
   $effect(() => {
@@ -199,11 +242,15 @@
       <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1.5">
         <span class="text-caption text-content-secondary me-auto">
           {media.type === 'html'
-            ? mode === 'ready'
-              ? 'Interactive · Offline'
-              : mode === 'loading'
-                ? 'Loading preview…'
-                : 'Static preview · Scripts off'
+            ? syncProblem
+              ? 'Sync paused · Retry or reopen'
+              : mode === 'ready'
+                ? liveId
+                  ? 'Live · My Artifacts'
+                  : 'Interactive · Offline'
+                : mode === 'loading'
+                  ? 'Loading preview…'
+                  : 'Static preview · Scripts off'
             : drawing
               ? 'SVG drawing'
               : label}
@@ -340,6 +387,7 @@
           bind:this={inlineHost}
           data-width={cardWidth}
           class="relative grid aspect-[16/10] w-full place-items-center overflow-hidden"
+          class:compact
         >
           {#if still && mode !== 'static'}
             <img class="pointer-events-none absolute inset-0 size-full" alt="" src={still} />
@@ -353,6 +401,7 @@
       <video
         aria-label={'Play ' + name}
         class="block max-h-[65vh] w-full object-contain"
+        class:compact={compact && !large}
         controls
         playsinline
         preload="metadata"
@@ -376,6 +425,7 @@
       >
         <img
           class="mx-auto block {large ? 'max-w-none' : 'max-h-96 max-w-full object-contain'}"
+          class:compact={compact && !large}
           style:inline-size={large ? zoom + '%' : undefined}
           src={url}
           alt={media.type === 'pdf' ? name + ', page ' + page : name}
@@ -405,3 +455,11 @@
     </Button>
   {/if}
 </div>
+
+<style>
+  /* Leave room for the card title and actions above the chat composer. The full
+     preview still owns its tab and the native view tracks the actual card bounds. */
+  .compact {
+    max-block-size: clamp(9rem, calc(100dvh - 40rem), min(30dvh, 22rem));
+  }
+</style>

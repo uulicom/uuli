@@ -5,6 +5,7 @@ import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from '.
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
+import { restoredSources } from './inline-creations.ts';
 import { retireThread } from './ai/continuity.ts';
 import {
   APPLY_DEFAULTS,
@@ -879,11 +880,14 @@ function workingHistory(
   const past = retry
     ? previous.filter((m) => !m.failed && retry.trail!.carry!.includes(m.id))
     : carried(previous);
+  const restored = restoredSources(past);
   const history: (Turn & { id: string })[] = past.map((m) => ({
     id: m.id,
     // A cold retry needs the assignment, but must never treat worker evidence as user intent.
     role: m.trail?.internalPrompt ? ('uuli' as const) : m.role,
-    text: m.trail?.handoff?.prompt ?? (m.role === 'uuli' ? answerHistory(m) : m.text),
+    text:
+      m.trail?.handoff?.prompt ??
+      (m.role === 'uuli' ? answerHistory(m, restored.get(m.id)) : m.text),
     ...(m.role === 'uuli'
       ? {
           provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)?.provider,
@@ -1450,7 +1454,7 @@ export async function editChatDraft(
 
 /** Keep an edited copy separate from the provider's answer. The newest version goes first
  * so bounded history can keep it even when the original response was long. */
-function answerHistory(m: ChatMessage) {
+function answerHistory(m: ChatMessage, restored?: string) {
   const guest = m.trail?.guest;
   const attribution = guest
     ? 'Guest reply from ' +
@@ -1459,7 +1463,10 @@ function answerHistory(m: ChatMessage) {
       (guest.direct ? 'the preceding user question' : guest.brief) +
       ':\n'
     : '';
-  const original = attribution + withDrafts(m.text, m.trail);
+  const original =
+    (restored ? restored + '\n\nOriginal answer:\n' : '') +
+    attribution +
+    withDrafts(m.text, m.trail);
   const latest = m.trail?.excerpts?.at(-1);
   return latest
     ? 'Latest excerpt edited by the user (reference only):\n' +

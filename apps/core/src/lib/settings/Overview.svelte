@@ -6,6 +6,9 @@
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
   import { appearance, chooseAppearance, type Appearance } from './appearance.svelte.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
+  import { learning, showLearning, watchLearning } from '#lib/ideas/learning.svelte.ts';
+  import { lessons } from '#lib/ideas/lessons.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { settingsFor } from './catalog.ts';
   const modes: { id: Appearance; label: string }[] = [
@@ -31,6 +34,7 @@
     }
   }
   onMount(load);
+  onMount(watchLearning);
   const v = $derived(watch.view);
   const tracking = $derived(!v ? 'Checking…' : !v.on ? 'Off' : v.paused ? 'Paused' : 'On');
   const sorting = $derived(
@@ -98,23 +102,48 @@
 {#if failed}<p role="alert">
     {READ_FAILED} <button class="underline" onclick={load}>Try again</button>
   </p>{/if}
-<section
-  id="appearance"
-  tabindex="-1"
-  class="card flex flex-wrap items-center justify-between gap-3 px-4 py-4"
->
-  <div class="min-w-0 flex-1 basis-56">
-    <h2 class="text-body font-semibold">Appearance</h2>
-    <p class="text-small text-content-secondary mt-1">
-      Choose System to match your {platform.words.computer} automatically.
-    </p>
-  </div>
-  <Segmented
-    label="Appearance"
-    options={modes}
-    bind:value={() => appearance.choice, chooseAppearance}
-  />
-</section>
+<div class="card divide-y divide-border-subtle">
+  <section
+    id="appearance"
+    tabindex="-1"
+    class="flex flex-wrap items-center justify-between gap-3 p-4"
+  >
+    <div class="min-w-0 flex-1 basis-56">
+      <h2 class="text-body font-semibold">Appearance</h2>
+      <p class="text-small text-content-secondary mt-1">
+        Choose System to match your {platform.words.computer} automatically.
+      </p>
+    </div>
+    <Segmented
+      label="Appearance"
+      options={modes}
+      bind:value={() => appearance.choice, chooseAppearance}
+    />
+  </section>
+  {#if !platform.sample}
+    <section id="learn-uuli" tabindex="-1" class="flex items-center justify-between gap-3 p-4">
+      <div>
+        <h2 class="text-body font-semibold">Show Learn Uuli on Home</h2>
+        <p id="learn-uuli-detail" class="mt-1 text-small text-content-secondary">
+          {#if learning.progress.completed.length === 0}
+            Try short lessons on working with Uuli.
+          {:else if learning.progress.completed.length === lessons.length}
+            All lessons complete. You can revisit them anytime.
+          {:else}
+            {learning.progress.completed.length} of {lessons.length} lessons complete. You keep your progress
+            even when lessons are hidden.
+          {/if}
+        </p>
+      </div>
+      <Toggle
+        label="Show Learn Uuli on Home"
+        describedBy="learn-uuli-detail"
+        checked={learning.progress.visible}
+        onchange={showLearning}
+      />
+    </section>
+  {/if}
+</div>
 {#if platform.os !== 'darwin' && !platform.sample}
   <DesktopStartup />
 {/if}

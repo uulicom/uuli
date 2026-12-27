@@ -450,8 +450,15 @@
         : 'Undo only covers tracked project files.'}
     </p>
     {#if ask.local.nativeCommand && ask.local.repeat}
+      {#if ask.local.repeat.suggestSession}
+        <p class="text-small text-content-primary">
+          You’ve approved this twice. <strong>Allow for this session</strong> covers this exact command
+          in this folder until the session ends.
+        </p>
+      {/if}
       <p class="text-caption text-content-muted">
-        Session approval covers this exact command in this folder.
+        {#if !ask.local.repeat.suggestSession}Session approval covers this exact command in this
+          folder.{/if}
         {#if ask.local.repeat.prefix}
           Prefix approval covers <code>{ask.local.repeat.prefix}</code> alone or with any of these
           arguments. <code class="wrap-anywhere">{ask.local.repeat.flags}</code>

@@ -29,7 +29,13 @@ export type Chat = {
   agent?: string;
   parentChatId?: string;
 };
-export type PhoneMedia = { id: string; name: string; mime: string; size?: number };
+export type PhoneMedia = {
+  artifact?: { line: string; index: number; id?: string };
+  id: string;
+  name: string;
+  mime: string;
+  size?: number;
+};
 export type AlertMode = 'off' | 'decisions' | 'grouped' | 'all';
 export type AlertRoute = { handle: string; group: string; quiet: boolean };
 export type Message = {
@@ -140,7 +146,64 @@ export type DeleteReview = {
 };
 export type RowDelta<T> = { base: string; revision?: string; rows?: (number | T)[] };
 export type ListDelta = { chats: RowDelta<Chat>; folders: RowDelta<Folder> };
+export type PageVersion = {
+  id: string;
+  line: string;
+  index: number;
+  version: number;
+  title: string;
+};
+export type Artifact = {
+  familyId?: string;
+  id: string;
+  chatId: string;
+  title: string;
+  live: boolean;
+  saved: string;
+};
+export type ArtifactEdit = { key: string; value?: string };
+export type ArtifactState = { revision: number; values: Record<string, string> };
+export type ArtifactAction =
+  | { type: 'artifacts.list' }
+  | {
+      type: 'artifacts.save';
+      id?: string;
+      chatId: string;
+      line: string;
+      index: number;
+      title?: string;
+    }
+  | { type: 'artifacts.versions'; chatId: string; line: string; index: number }
+  | {
+      type: 'artifacts.draft';
+      chatId: string;
+      line: string;
+      index: number;
+      id: string;
+      offset: number;
+    }
+  | {
+      type: 'artifacts.export';
+      chatId: string;
+      line: string;
+      index: number;
+      id: string;
+      confirmed: true;
+    }
+  | {
+      type: 'artifacts.project';
+      chatId: string;
+      line: string;
+      index: number;
+      id: string;
+      confirmed: true;
+      name: string;
+    }
+  | { type: 'artifacts.read'; chatId: string; id: string; offset: number }
+  | { type: 'artifacts.sync'; chatId: string; id: string; revision: number; edits: ArtifactEdit[] }
+  | { type: 'artifacts.remove'; chatId: string; id: string };
 export type Action =
+  | ArtifactAction
   | { type: 'chats.list'; known?: { chats: string; folders: string } }
   | { type: 'chats.reviewDelete'; chatId: string; confirmedIds: string[] }
   | {
@@ -182,6 +245,11 @@ export type Action =
   | { type: 'tasks.list' }
   | { type: 'revoke_device' };
 export type Result = {
+  artifacts?: Artifact[];
+  versions?: PageVersion[];
+  artifactPart?: { text: string; next?: number };
+  artifactState?: ArtifactState;
+  artifactConflict?: boolean;
   incrementalChats?: true;
   listDelta?: ListDelta;
   messageDelta?: RowDelta<Message>;

@@ -245,7 +245,8 @@ export async function startChat(
   text: string,
   context?: string,
   from?: 'home' | 'make' | { folder?: string; agentSlot?: string },
-  choice?: import('./models.ts').ChatChoice | null
+  choice?: import('./models.ts').ChatChoice | null,
+  projectId?: string
 ) {
   // Requests can also start on Tasks, the memory map and the idea cards.
   // Leave the source draft intact if this desktop has no AI to answer it.
@@ -281,6 +282,10 @@ export async function startChat(
       return null;
     }
   }
+  if (projectId && choice?.mode && choice.mode !== 'ask' && choice.mode !== 'plan') {
+    toast('Choose Ask me or Plan to start in a new project. You can adjust access there.');
+    return null;
+  }
   const moveDraft = files.length > 0;
   const made = await runSave(async () => {
     return await createChat(
@@ -291,6 +296,21 @@ export async function startChat(
     );
   }, toast);
   if (!made) return null;
+  // A failed link must never send a draft without its intended project.
+  if (projectId) {
+    try {
+      await postAction('/api/projects', 'POST', {
+        action: 'link',
+        chat: made.value.id,
+        id: projectId
+      });
+    } catch {
+      toast(
+        'Couldn’t open the project. Check the folder and try again. Your message hasn’t been sent.'
+      );
+      return null;
+    }
+  }
   // Empty until the first send. The sidebar also checks the live thread while this count is stale.
   const chat = { ...made.value, count: 0 };
   listRevision++;

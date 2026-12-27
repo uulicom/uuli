@@ -290,6 +290,15 @@ create table if not exists chat_messages (
   sources jsonb,
   created_at timestamptz not null default now()
 );
+create table if not exists saved_artifacts (
+ id text primary key,
+ chat_id text not null references chats(id) on delete cascade,
+ line text not null references chat_messages(id) on delete cascade,
+ title text not null, source text not null, live boolean not null,
+ saved timestamptz not null default now(),
+ revision integer not null default 0,
+ data jsonb not null default '{}'::jsonb
+);
 create index if not exists chat_messages_chat on chat_messages (chat_id, created_at);
 -- A question is display text only. Its answer code and the live request never leave memory.
 create table if not exists chat_questions (

@@ -14,6 +14,12 @@
   import { loadDue, loadQuestions, type Care, type DueCare } from '#lib/cares/cares.ts';
   import NudgeRow from '#lib/cares/NudgeRow.svelte';
   import ClashCard from '#lib/clashes/ClashCard.svelte';
+  import Learn from '#lib/ideas/Learn.svelte';
+  import { learning, watchLearning } from '#lib/ideas/learning.svelte.ts';
+  import SamplePoll from '#lib/ideas/SamplePoll.svelte';
+  import StartHere from '#lib/ideas/StartHere.svelte';
+  import { homeDraft } from '#lib/chats/projects.svelte.ts';
+  import { faster } from '#lib/chats/models.ts';
   import IdeaDeck from '#lib/ideas/IdeaDeck.svelte';
   import { clashKey, loadClashes, type ClashView } from '#lib/clashes/clashes.ts';
   import ScaleQuestion from '#lib/knowyou/ScaleQuestion.svelte';
@@ -35,7 +41,10 @@
   import { lendHome } from '#lib/keepers/home-page.svelte.ts';
   import type { Placed } from '#lib/keepers/order-types.ts';
   import OrderRow from '#lib/keepers/OrderRow.svelte';
-  import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
+  import { homeRequests } from '#lib/permits/permits.svelte.ts';
+  import AgentFace from '#lib/chats/AgentFace.svelte';
+  import { starterFaces } from '#lib/chats/starter-faces.ts';
+  import { kept, refreshKept, waitingCount } from '#lib/keepers/store.svelte.ts';
   import { isWaiting, type KeeperView } from '#lib/keepers/types.ts';
   import { homeView, NOW_LINE, sayBack, type Entry } from '#lib/keepers/views.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -155,6 +164,15 @@
   });
 
   onMount(watchHomeClock);
+  let returning = $state<boolean>();
+  let panel = $state<'make' | 'team' | 'work'>();
+  let detail = $state<'learn' | 'briefing'>();
+  const briefing = $derived(platform.sample || detail === 'briefing');
+  const firstVisit = $derived(!platform.sample && returning === false);
+  const agents = starterFaces().slice(0, 3);
+  const waiting = $derived(waitingCount());
+  onMount(watchLearning);
+  const showLearn = $derived(!platform.sample && learning.progress.visible);
   const now = $derived(new Date(homeClock.now));
   const { hello, today } = $derived(homeTime(now, homeClock.timeZone));
 
@@ -183,7 +201,11 @@
   const onPage = $derived([...nowList, ...catchupList, ...restList].map((e) => e.k));
   /** Rows drawn now, so a reply asked for from the box shows under its row, or under the box. */
   const drawn = $derived(
-    new Set([...nowList, ...catchupList.slice(0, MOST), ...shown.slice(0, MOST)].map((e) => e.k.id))
+    new Set(
+      briefing
+        ? [...nowList, ...catchupList.slice(0, MOST), ...shown.slice(0, MOST)].map((e) => e.k.id)
+        : []
+    )
   );
 
   /** The one picker open on the page, by row and kind. Opening one closes any other. */
@@ -200,7 +222,7 @@
     set: (on: boolean) => pick(row, on ? kind : null)
   });
 
-  const lead = $derived(nowList[0]?.k);
+  const lead = $derived(briefing ? nowList[0]?.k : undefined);
   /** The item whose reply the box asked for, when its row is not on the page to show it. */
   let boxedId = $state<string | null>(null);
   const boxed = $derived(kept.open.find((k) => k.id === boxedId) ?? null);
@@ -220,7 +242,7 @@
     lead: !!lead && lead.kind !== 'plan',
     draft: draftFor !== null,
     noting: notingOf(watch.view),
-    idea: ideaShowing,
+    idea: ideaShowing && panel === 'make',
     overdue: !!lead && isPastDue(dueFrom(lead.due, lead.due_day), now, homeClock.timeZone)
   });
   const button = $derived(filledButton(page));
@@ -240,8 +262,9 @@
    * Up to three asks under the box, from the person's own items; a reply only where none is got and
    * one fits.
    */
+  const project = $derived(homeDraft.project);
   const examples = $derived(
-    kept.loaded && !platform.sample
+    kept.loaded && !platform.sample && !project
       ? exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id))
       : []
   );
@@ -259,13 +282,40 @@
    * there comes as a draft card). Make something opens only from its own buttons.
    */
   let homeChoice = $state<import('#lib/chats/models.ts').ChatChoice | null>(null);
+  const needsReviewMode = $derived(project && faster(homeChoice?.mode));
+  async function emptyChat() {
+    if (starting || composer.files.length || composer.text) return;
+    starting = true;
+    try {
+      if (await startChat('', undefined, 'home', homeChoice, project?.id))
+        homeDraft.project = undefined;
+    } finally {
+      starting = false;
+    }
+  }
+  const focus = () => box?.focus();
+  function suggest(text: string) {
+    if (!canSuggest) return;
+    composer.text = text;
+    focus();
+  }
   let starting = $state(false);
+  const canSuggest = $derived(
+    !platform.sample && !project && !composer.text && !composer.files.length && !starting
+  );
   async function go(example?: string) {
     const typed = (example ?? composer.text).trim();
     if ((!typed && !composer.files.length) || starting) return;
     starting = true;
     try {
-      await startChat(typed, undefined, example === undefined ? 'home' : undefined, homeChoice);
+      const started = await startChat(
+        typed,
+        undefined,
+        example === undefined ? 'home' : undefined,
+        homeChoice,
+        project?.id
+      );
+      if (started) homeDraft.project = undefined;
     } finally {
       starting = false;
     }
@@ -304,54 +354,20 @@
 <svelte:window onfocus={disk.check} />
 
 <main class="home h-full overflow-y-auto">
-  <div class="dashboard mx-auto flex w-full flex-col gap-6 px-6 pt-9 pb-14 md:px-9">
+  <div class="dashboard mx-auto flex w-full flex-col gap-5 px-5 pt-10 pb-8 md:px-9">
     <header class="in-turn">
       <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 class="text-display font-bold">{hello}{firstName ? `, ${firstName}` : ''}.</h1>
-        <p class="text-content-muted text-small">{today}</p>
+        <h1
+          class="font-display text-[clamp(1.5rem,4cqi,2rem)] font-bold tracking-tight wrap-anywhere"
+        >
+          {#if firstVisit}What would you like to do first?{:else}{hello}{firstName
+              ? `, ${firstName}`
+              : ''}.{/if}
+        </h1>
+        <p class="text-content-muted text-small flex items-center gap-2">
+          <Icon name="calendar" size={15} />{today}
+        </p>
       </div>
-      <p class="text-content-secondary text-reading mt-1.5" aria-live="polite">
-        {#if platform.sample}
-          Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
-        {:else if !kept.loaded || !watch.view}
-          &nbsp;
-        {:else if watch.view.daySource === 'none' && !watch.view.paused}
-          No activity sources selected.
-          <a
-            href="/settings#choices"
-            class="text-accent-label font-semibold underline-offset-2 hover:underline"
-          >
-            Choose sources
-          </a>
-          for day notes.
-        {:else if !watch.view.on}
-          {platform.os === 'linux' ? 'Uuli isn’t noting your day.' : HOME_OFF.before}
-          <button
-            type="button"
-            class="text-accent-label font-semibold underline-offset-2 hover:underline"
-            onclick={() => setWatch({ action: 'on' })}
-          >
-            {platform.os === 'linux' ? 'Start noting' : HOME_OFF.button}
-          </button>
-          {HOME_OFF.after}
-        {:else if watch.view.paused}
-          {breatherLine(watch.view.pausedUntil)}
-        {:else if nowList.length}
-          <span class="text-content-primary font-semibold">
-            <Count value={nowList.length} />
-            {NOW_LINE.needs(nowList.length)}.
-          </span>
-          {#if view.line.protected}
-            {NOW_LINE.waits(sayBack(view.line.protected, now, homeClock.timeZone))}
-          {:else if restList.length}
-            The rest can wait.
-          {/if}
-        {:else if catchupList.length}
-          {catchupLine(catchupList.length)}
-        {:else}
-          {answerLine(view.line, reads, platform.words, now, homeClock.timeZone)}
-        {/if}
-      </p>
     </header>
 
     {#if invitation}
@@ -410,61 +426,116 @@
         <kbd class="ms-auto text-small text-content-muted">{platform.shortcut.label('K')}</kbd>
       </button>
     {:else}
-      <form
-        class="in-turn field focus-within:border-accent-line flex flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
-        style:--i="1"
-        aria-label="Ask Uuli"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void go();
-        }}
-      >
-        <div class="flex min-w-0 gap-2">
-          <Attachments {composer} {box} disabled={starting}>
-            <div class="flex min-w-0 flex-1 items-start gap-2">
-              <textarea
-                bind:this={box}
-                bind:value={composer.text}
-                rows="1"
-                disabled={starting}
-                onkeydown={(e) => {
-                  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-                  e.preventDefault();
-                  void go();
-                }}
-                placeholder="Ask Uuli anything"
-                aria-label="Start a chat with Uuli"
-                class="composer-scroll text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none self-stretch bg-transparent py-1.5 pe-2 outline-none [field-sizing:content]"
-              ></textarea>
-              {#if !composer.text && !composer.files.length && !starting}
+      <div class="flex flex-col gap-2">
+        <form
+          class="in-turn border-border-control bg-surface-card shadow-1 focus-within:border-accent-line flex flex-col gap-2 rounded-16 border pt-3 ps-4 pe-2 pb-2 transition-colors"
+          style:--i="1"
+          aria-label="Ask Uuli"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void go();
+          }}
+        >
+          <div class="flex min-w-0 items-end gap-2">
+            <Attachments {composer} {box} toolbar disabled={starting}>
+              <div class="flex min-w-0 flex-1 items-start gap-2">
+                <textarea
+                  bind:this={box}
+                  bind:value={composer.text}
+                  rows="1"
+                  disabled={starting}
+                  onkeydown={(e) => {
+                    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+                    e.preventDefault();
+                    void go();
+                  }}
+                  placeholder={project
+                    ? 'What would you like to do in ' + project.name + '?'
+                    : 'Ask Uuli anything'}
+                  aria-label="Start a chat with Uuli"
+                  class="composer-scroll text-reading placeholder:text-content-muted min-h-14 max-h-40 min-w-0 flex-1 resize-none self-stretch bg-transparent py-1.5 pe-2 outline-none [field-sizing:content]"
+                ></textarea>
+                {#if project && !composer.text && !composer.files.length && !starting}
+                  <button
+                    type="button"
+                    aria-keyshortcuts={platform.shortcut.aria('N')}
+                    class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
+                    onclick={() => void emptyChat()}
+                  >
+                    <span class="hidden sm:inline">New chat</span>
+                    <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
+                      {platform.shortcut.label('N')}
+                    </kbd>
+                  </button>
+                {/if}
+              </div>
+              {#snippet actions()}
                 <button
-                  type="button"
-                  aria-keyshortcuts={platform.shortcut.aria('N')}
-                  class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
-                  onclick={() => void startChat('', undefined, undefined, homeChoice)}
+                  type="submit"
+                  class="text-action-primary-label bg-action-primary hover:bg-action-primary-hover disabled:bg-surface-inset disabled:text-content-muted pressable flex size-8 items-center justify-center rounded-10"
+                  disabled={starting || (!composer.text.trim() && !composer.files.length)}
+                  aria-label="Start the chat"
+                  title="Start the chat"
                 >
-                  <span class="hidden sm:inline">New chat</span>
-                  <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
-                    {platform.shortcut.label('N')}
-                  </kbd>
+                  <Icon name="send" size={17} stroke={2} />
                 </button>
-              {/if}
+              {/snippet}
+            </Attachments>
+          </div>
+          <ModelPicker disabled={starting} bind:home={homeChoice} />
+        </form>
+        <div bind:this={homeRequests.slot} class="empty:hidden"></div>
+        <StartHere
+          bind:returning
+          bind:open={
+            () => panel,
+            (value) => {
+              panel = value;
+              if (value) detail = undefined;
+            }
+          }
+          busy={starting}
+          text={composer.text}
+          choice={homeChoice}
+          attached={!!composer.files.length}
+          empty={!composer.text && !composer.files.length}
+          {focus}
+          {suggest}
+          bind:selected={homeDraft.project}
+        >
+          {#snippet ideas()}
+            <div class="in-turn" style:--i="2">
+              <IdeaDeck filled={button === 'idea'} bind:showing={ideaShowing}>
+                {#snippet empty()}
+                  {#if canSuggest && kept.loaded && !nowList.length && !scams.length && !clashes.length && !catchupList.length && !boxed}
+                    <SamplePoll {suggest} />
+                  {/if}
+                {/snippet}
+              </IdeaDeck>
             </div>
-            {#snippet actions()}
-              <button
-                type="submit"
-                class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
-                disabled={starting || (!composer.text.trim() && !composer.files.length)}
-                aria-label="Start the chat"
-                title="Start the chat"
-              >
-                <Icon name="send" size={17} stroke={2} />
-              </button>
-            {/snippet}
-          </Attachments>
-        </div>
-        <ModelPicker disabled={starting} bind:home={homeChoice} />
-      </form>
+          {/snippet}
+        </StartHere>
+        {#if needsReviewMode}
+          <p class="text-small text-content-secondary px-2">
+            Start in Ask me so earlier approvals stay out of this project.
+            <button
+              type="button"
+              class="pressable text-accent-label ms-1 font-medium"
+              onclick={() => {
+                if (homeChoice)
+                  homeChoice = {
+                    profile: homeChoice.profile,
+                    override: homeChoice.override,
+                    mode: 'ask'
+                  };
+                focus();
+              }}
+            >
+              Switch to Ask me
+            </button>
+          </p>
+        {/if}
+      </div>
     {/if}
     {#if boxed}
       <div class="card flex flex-col gap-2 px-3 py-2.5">
@@ -473,235 +544,343 @@
       </div>
     {/if}
 
-    <div class="day grid items-start gap-6">
-      {#if examples.length || platform.os === 'darwin'}
-        <aside
-          class="support in-turn grid min-w-0 gap-6"
-          style:--i="2"
-          aria-label="Suggestions and shortcuts"
+    {#if scams.length}
+      <section class="flex flex-col gap-2" aria-label="Messages that look like scams">
+        {#each scams.slice(0, 1) as k (k.id)}{@render scam(k)}{/each}
+      </section>
+    {/if}
+
+    {#if clashes.length}
+      <section class="flex flex-col gap-3" aria-label="Things that overlap">
+        {#each clashes.slice(0, 2) as c (clashKey(c))}
+          <div out:leave>
+            <ClashCard {c} onchange={loadClash} />
+          </div>
+        {/each}
+      </section>
+    {/if}
+
+    {#if !platform.sample}
+      <nav aria-label="Your workspace" class="shortcuts grid gap-3">
+        {#each [{ href: '/list', icon: 'list' as const, name: 'Tasks', hint: kept.loaded && waiting ? waiting + ' waiting on you' : 'View your list' }, { href: '/today', icon: 'day' as const, name: 'Your Day', hint: watch.view?.paused ? 'Paused' : watch.view?.daySource === 'none' ? 'No sources selected' : watch.view && !watch.view.on ? 'Day tracking is off' : 'View your timeline' }] as link}
+          <a
+            class="pressable flex items-center gap-3 rounded-12 border border-border-subtle bg-surface-card hover:bg-surface-card-hover px-4 py-3"
+            href={link.href}
+          >
+            <Icon name={link.icon} class="text-content-secondary" size={19} />
+            <span class="text-body font-medium">{link.name}</span>
+            <span class="ms-auto text-small text-content-secondary">{link.hint}</span>
+            <Icon name="chevron-right" class="text-content-muted" size={15} />
+          </a>
+        {/each}
+      </nav>
+      <div
+        class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-small text-content-secondary"
+      >
+        {#if returning && canSuggest && !panel}
+          <button
+            type="button"
+            class="pressable hover:text-accent-label py-2"
+            onclick={() => {
+              detail = undefined;
+              panel = 'make';
+            }}
+          >
+            Explore ideas
+          </button>
+        {/if}
+        {#if showLearn}
+          <button
+            type="button"
+            aria-expanded={detail === 'learn'}
+            class="pressable hover:text-accent-label flex items-center gap-2 py-1"
+            onclick={() => {
+              panel = undefined;
+              detail = detail === 'learn' ? undefined : 'learn';
+            }}
+          >
+            {#if firstVisit && !learning.progress.completed.includes('agents')}
+              <span aria-hidden="true" class="flex -space-x-1.5">
+                {#each agents as face}<span class="rounded-full ring-2 ring-surface-card">
+                    <AgentFace agent={face} size={26} />
+                  </span>{/each}
+              </span> Meet your agents ·
+            {/if}
+            Learn Uuli
+          </button>
+        {/if}
+        <button
+          type="button"
+          aria-expanded={briefing}
+          class="pressable flex items-center gap-1 hover:text-accent-label py-2"
+          onclick={() => {
+            panel = undefined;
+            detail = briefing ? undefined : 'briefing';
+          }}
         >
-          {#if examples.length}
-            <section class="suggestions min-w-0">
-              <h2 class="text-body font-semibold">Try asking</h2>
-              <ul aria-label="Things to ask">
-                {#each examples as e (e.text)}
-                  <li>
-                    <button
-                      type="button"
-                      class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex w-full items-center justify-between gap-2 rounded-8 text-start"
-                      onclick={() => example(e)}
-                    >
-                      {e.text}
-                      <Icon name="arrow-right" size={15} class="text-content-muted shrink-0" />
-                    </button>
-                  </li>
-                {/each}
-              </ul>
-            </section>
+          Daily briefing <Icon name="chevron-down" class={briefing ? 'rotate-180' : ''} size={14} />
+        </button>
+      </div>
+      {#if detail === 'learn' && showLearn}<Learn suggest={canSuggest ? suggest : undefined} />{/if}
+    {/if}
+    {#if briefing}
+      <p class="text-content-secondary text-body mt-1.5" aria-live="polite">
+        {#if platform.sample}
+          Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
+        {:else if !kept.loaded || !watch.view}
+          &nbsp;
+        {:else if watch.view.daySource === 'none' && !watch.view.paused}
+          No activity sources selected.
+          <a
+            href="/settings#choices"
+            class="text-accent-label font-semibold underline-offset-2 hover:underline"
+          >
+            Choose sources
+          </a>
+          for day notes.
+        {:else if !watch.view.on}
+          {platform.os === 'linux' ? 'Uuli isn’t noting your day.' : HOME_OFF.before}
+          <button
+            type="button"
+            class="text-accent-label font-semibold underline-offset-2 hover:underline"
+            onclick={() => setWatch({ action: 'on' })}
+          >
+            {platform.os === 'linux' ? 'Start noting' : HOME_OFF.button}
+          </button>
+          {HOME_OFF.after}
+        {:else if watch.view.paused}
+          {breatherLine(watch.view.pausedUntil)}
+        {:else if nowList.length}
+          <span class="text-content-primary font-semibold">
+            <Count value={nowList.length} />
+            {NOW_LINE.needs(nowList.length)}.
+          </span>
+          {#if view.line.protected}
+            {NOW_LINE.waits(sayBack(view.line.protected, now, homeClock.timeZone))}
+          {:else if restList.length}
+            The rest can wait.
           {/if}
-          {#if platform.os === 'darwin'}<HomeVoice />{/if}
-        </aside>
-      {/if}
-      <div class="primary flex min-w-0 flex-col gap-7">
-        <div class="in-turn" style:--i="2">
-          <IdeaDeck filled={button === 'idea'} bind:showing={ideaShowing} />
-        </div>
-
-        <div class="in-turn flex flex-col gap-7" style:--i="3">
-          {#if scams.length}
-            <section class="flex flex-col gap-2" aria-label="Messages that look like scams">
-              {#each scams.slice(0, 1) as k (k.id)}{@render scam(k)}{/each}
-            </section>
-          {/if}
-
-          {#if clashes.length}
-            <section class="flex flex-col gap-3" aria-label="Things that overlap">
-              {#each clashes.slice(0, 2) as c (clashKey(c))}
-                <div out:leave>
-                  <ClashCard {c} onchange={loadClash} />
-                </div>
-              {/each}
-            </section>
-          {/if}
-
-          {#if nowList.length}
-            <section class="flex flex-col gap-3" aria-label="Now">
-              <div use:smoothHeight>
-                <div class="flex flex-col gap-3">
-                  {#each nowList as e, i (e.k.id)}
-                    <div
-                      animate:flip={FLIP}
-                      in:receive={{ key: e.k.id }}
-                      out:send={{ key: e.k.id }}
-                    >
-                      {#if i === 0}
-                        <!-- The one to do next, shown whole. -->
-                        {#if isWaiting(e.k)}
-                          {@render ask(e)}
-                        {:else}
-                          <div class="card p-2">{@render row(e, true)}</div>
-                        {/if}
-                      {:else}
-                        {#if i === 1}
-                          <h2 class="text-content-muted text-small px-2.5 pt-1 pb-1.5 font-sans">
-                            Then
-                          </h2>
-                        {/if}
-                        {@render row(e, false)}
-                      {/if}
-                    </div>
-                  {/each}
-                </div>
-              </div>
-            </section>
-          {:else if kept.loaded && reads && watch.view?.on && !watch.view.paused}
-            <!-- "Clear" only when every read the user can turn on here is on; else what is off, and its fix. -->
-            <p
-              class="text-content-muted text-body flex items-center gap-2.5 px-1"
-              in:fade={{ duration: ms(240), delay: ms(160) }}
-            >
-              {#if gap}
-                <Icon name="info" size={16} class="mt-1 shrink-0 self-start" />
-                <span>
-                  {gap.text}
-                  <ReadFix {gap} />
-                </span>
-              {:else if !catchupList.length}
-                <Icon name="check" size={16} />
-                {view.line.protected
-                  ? 'Enjoy it. Uuli keeps noting what comes in.'
-                  : 'You are clear. New asks land here as they arrive.'}
-              {/if}
-            </p>
-          {/if}
-
-          {#if catchupList.length}
-            <section class="flex flex-col gap-2" aria-label="Before Uuli started">
-              <h2 class="text-content-muted text-small px-2.5 font-sans">
-                Before Uuli started
-                <Count value={catchupList.length} class="ms-1" />
-              </h2>
-              <div class="card flex flex-col p-1.5" use:smoothHeight>
-                {#each catchupList.slice(0, MOST) as e (e.k.id)}
-                  <div animate:flip={FLIP} in:receive={{ key: e.k.id }} out:send={{ key: e.k.id }}>
-                    {@render row(e, false)}
-                  </div>
-                {/each}
-                <a
-                  href="/list#catch-up"
-                  class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
-                >
-                  {catchupList.length > MOST
-                    ? `All ${catchupList.length} in Tasks`
-                    : 'Keep or clear them in Tasks'}
-                  <Icon name="arrow-right" size={14} />
-                </a>
-              </div>
-            </section>
-          {/if}
-
-          <!-- A question from Uuli waits for a quiet moment: it shows only when Now is not full. -->
-          {#if asks.length && view.askRoom}
-            <div out:leave>
-              <QuestionCard questions={asks.slice(0, 1)} calm onchange={loadAsks} />
-            </div>
-          {:else if asksRead && view.askRoom}
-            <!-- With nothing to check about what matters, Uuli goes on getting to know the person:
-             a few short questions a visit, each one tap or a skip. -->
-            <ScaleQuestion
-              most={3}
-              intro="A few quick questions, so Uuli knows how to help you. Tap how true each one is."
-            />
-          {/if}
-
-          {#if restList.length || quietList.length}
-            <section class="flex flex-col gap-2 px-1" aria-label="Everything else">
-              <div class="flex flex-wrap items-center gap-x-6 gap-y-1.5">
-                {#if restList.length}
-                  <ShowLine open={showing === 'rest'} onclick={() => toggle('rest')}>
-                    {view.rest}
-                  </ShowLine>
-                {/if}
-                {#if quietList.length}
-                  <ShowLine open={showing === 'quiet'} onclick={() => toggle('quiet')}>
-                    <Count value={quietList.length} /> kept quiet.
-                  </ShowLine>
-                {/if}
-              </div>
-              {#if showing && shown.length}
-                <div class="-mx-1" transition:slide={{ duration: ms(200) }}>
-                  <div class="card flex flex-col p-1.5">
-                    {#if showing === 'quiet'}
-                      <p class="text-content-muted text-small px-2.5 pt-1.5 pb-1">
-                        Uuli is sure {quietList.length === 1 ? "this doesn't" : "these don't"} need you.
-                      </p>
-                    {/if}
-                    {#each shown.slice(0, MOST) as e (e.k.id)}
+        {:else if catchupList.length}
+          {catchupLine(catchupList.length)}
+        {:else}
+          {answerLine(view.line, reads, platform.words, now, homeClock.timeZone)}
+        {/if}
+      </p>
+      <div class="day grid items-start gap-6">
+        <div class="primary flex min-w-0 flex-col gap-7">
+          <div class="in-turn flex flex-col gap-7" style:--i="3">
+            {#if nowList.length}
+              <section class="flex flex-col gap-3" aria-label="Now">
+                <h2 class="text-heading font-semibold">
+                  Needs your attention <span class="text-small font-normal text-content-muted">
+                    <Count value={nowList.length} />
+                  </span>
+                </h2>
+                <div use:smoothHeight>
+                  <div class="flex flex-col gap-3">
+                    {#each nowList as e, i (e.k.id)}
                       <div
                         animate:flip={FLIP}
                         in:receive={{ key: e.k.id }}
                         out:send={{ key: e.k.id }}
                       >
-                        {@render row(e, false)}
+                        {#if i === 0}
+                          <!-- The one to do next, shown whole. -->
+                          {#if isWaiting(e.k)}
+                            {@render ask(e)}
+                          {:else}
+                            <div class="card p-2">{@render row(e, true)}</div>
+                          {/if}
+                        {:else}
+                          {#if i === 1}
+                            <h2 class="text-content-muted text-small px-2.5 pt-1 pb-1.5 font-sans">
+                              Then
+                            </h2>
+                          {/if}
+                          {@render row(e, false)}
+                        {/if}
                       </div>
                     {/each}
-                    {#if shown.length > MOST}
-                      <a
-                        href="/list"
-                        class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
-                      >
-                        All {shown.length}
-                        {things(shown.length)} in Tasks <Icon name="arrow-right" size={14} />
-                      </a>
-                    {/if}
                   </div>
                 </div>
-              {/if}
-            </section>
-          {/if}
-        </div>
-      </div>
-      {#if view.dates.length || nudges.length}
-        <section
-          class="agenda in-turn grid min-w-0 gap-3"
-          style:--i="3"
-          aria-label="Today and reminders"
-        >
-          {#if view.dates.length}
-            <a href="/list#dates" class="group grid gap-3">
-              <h2
-                class="text-body group-hover:text-accent-label flex items-center gap-2 font-semibold"
+              </section>
+            {:else if kept.loaded && reads && watch.view?.on && !watch.view.paused}
+              <!-- "Clear" only when every read the user can turn on here is on; else what is off, and its fix. -->
+              <p
+                class="text-content-muted text-body flex items-center gap-2.5 px-1"
+                in:fade={{ duration: ms(240), delay: ms(160) }}
               >
-                <Icon name="calendar" size={16} class="text-content-muted" />
-                Today
-                <Icon name="chevron-right" size={15} class="text-content-muted ms-auto" />
-              </h2>
-              {#each view.dates.slice(0, 2) as entry}
-                {@const due = dueFrom(entry.k.due, entry.k.due_day)}
-                <span
-                  class="text-small text-content-secondary flex items-baseline justify-between gap-3"
-                >
-                  <span class="min-w-0 wrap-anywhere">{entry.k.title}</span>
-                  {#if due && 'at' in due}<span class="text-content-muted shrink-0 tabular-nums">
-                      {zonedClock(new Date(due.at), homeClock.timeZone)}
-                    </span>{/if}
-                </span>
-              {/each}
-              {#if view.dates.length > 2}<span class="text-accent-label text-small">
-                  And {view.dates.length - 2} more
-                </span>{/if}
-            </a>
-          {/if}
+                {#if gap}
+                  <Icon name="info" size={16} class="mt-1 shrink-0 self-start" />
+                  <span>
+                    {gap.text}
+                    <ReadFix {gap} />
+                  </span>
+                {:else if !catchupList.length}
+                  <Icon name="check" size={16} />
+                  {view.line.protected
+                    ? 'Enjoy it. Uuli keeps noting what comes in.'
+                    : 'You are clear. New asks land here as they arrive.'}
+                {/if}
+              </p>
+            {/if}
 
-          <!-- What matters that is due again by the rhythm the person picked: one nudge, quiet. -->
-          {#if nudges.length}
-            <div out:leave>
-              <NudgeRow c={nudges[0]} more={nudges.length - 1} onchange={loadNudges} />
-            </div>
-          {/if}
-        </section>
-      {/if}
-    </div>
+            {#if catchupList.length}
+              <section class="flex flex-col gap-2" aria-label="Before Uuli started">
+                <h2 class="text-content-muted text-small px-2.5 font-sans">
+                  Before Uuli started
+                  <Count value={catchupList.length} class="ms-1" />
+                </h2>
+                <div class="card flex flex-col p-1.5" use:smoothHeight>
+                  {#each catchupList.slice(0, MOST) as e (e.k.id)}
+                    <div
+                      animate:flip={FLIP}
+                      in:receive={{ key: e.k.id }}
+                      out:send={{ key: e.k.id }}
+                    >
+                      {@render row(e, false)}
+                    </div>
+                  {/each}
+                  <a
+                    href="/list#catch-up"
+                    class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
+                  >
+                    {catchupList.length > MOST
+                      ? `All ${catchupList.length} in Tasks`
+                      : 'Keep or clear them in Tasks'}
+                    <Icon name="arrow-right" size={14} />
+                  </a>
+                </div>
+              </section>
+            {/if}
+
+            <!-- A question from Uuli waits for a quiet moment: it shows only when Now is not full. -->
+            {#if asks.length && view.askRoom}
+              <div out:leave>
+                <QuestionCard questions={asks.slice(0, 1)} calm onchange={loadAsks} />
+              </div>
+            {:else if asksRead && view.askRoom}
+              <!-- With nothing to check about what matters, Uuli goes on getting to know the person:
+             a few short questions a visit, each one tap or a skip. -->
+              <ScaleQuestion most={3} intro="Help Uuli get to know you" />
+            {/if}
+
+            {#if restList.length || quietList.length}
+              <section class="flex flex-col gap-2 px-1" aria-label="Everything else">
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+                  {#if restList.length}
+                    <ShowLine open={showing === 'rest'} onclick={() => toggle('rest')}>
+                      {view.rest}
+                    </ShowLine>
+                  {/if}
+                  {#if quietList.length}
+                    <ShowLine open={showing === 'quiet'} onclick={() => toggle('quiet')}>
+                      <Count value={quietList.length} /> kept quiet.
+                    </ShowLine>
+                  {/if}
+                </div>
+                {#if showing && shown.length}
+                  <div class="-mx-1" transition:slide={{ duration: ms(200) }}>
+                    <div class="card flex flex-col p-1.5">
+                      {#if showing === 'quiet'}
+                        <p class="text-content-muted text-small px-2.5 pt-1.5 pb-1">
+                          Uuli is sure {quietList.length === 1 ? "this doesn't" : "these don't"} need
+                          you.
+                        </p>
+                      {/if}
+                      {#each shown.slice(0, MOST) as e (e.k.id)}
+                        <div
+                          animate:flip={FLIP}
+                          in:receive={{ key: e.k.id }}
+                          out:send={{ key: e.k.id }}
+                        >
+                          {@render row(e, false)}
+                        </div>
+                      {/each}
+                      {#if shown.length > MOST}
+                        <a
+                          href="/list"
+                          class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
+                        >
+                          All {shown.length}
+                          {things(shown.length)} in Tasks <Icon name="arrow-right" size={14} />
+                        </a>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+              </section>
+            {/if}
+          </div>
+        </div>
+        {#if examples.length || platform.os === 'darwin' || view.dates.length || nudges.length}
+          <aside
+            class="support in-turn grid min-w-0 gap-6"
+            style:--i="2"
+            aria-label="Suggestions and shortcuts"
+          >
+            {#if view.dates.length || nudges.length}
+              <section class="grid min-w-0 gap-3" style:--i="3" aria-label="Today and reminders">
+                {#if view.dates.length}
+                  <a href="/list#dates" class="group grid gap-3">
+                    <h2
+                      class="text-body group-hover:text-accent-label flex items-center gap-2 font-semibold"
+                    >
+                      <Icon name="calendar" size={16} class="text-content-muted" />
+                      Today
+                      <Icon name="chevron-right" size={15} class="text-content-muted ms-auto" />
+                    </h2>
+                    {#each view.dates.slice(0, 2) as entry}
+                      {@const due = dueFrom(entry.k.due, entry.k.due_day)}
+                      <span
+                        class="text-small text-content-secondary flex items-baseline justify-between gap-3 border-s-2 border-accent-line ps-3"
+                      >
+                        <span class="min-w-0 wrap-anywhere">{entry.k.title}</span>
+                        {#if due && 'at' in due}<span
+                            class="text-content-muted shrink-0 tabular-nums"
+                          >
+                            {zonedClock(new Date(due.at), homeClock.timeZone)}
+                          </span>{/if}
+                      </span>
+                    {/each}
+                    {#if view.dates.length > 2}<span class="text-accent-label text-small">
+                        And {view.dates.length - 2} more
+                      </span>{/if}
+                  </a>
+                {/if}
+
+                <!-- What matters that is due again by the rhythm the person picked: one nudge, quiet. -->
+                {#if nudges.length}
+                  <div out:leave>
+                    <NudgeRow c={nudges[0]} more={nudges.length - 1} onchange={loadNudges} />
+                  </div>
+                {/if}
+              </section>
+            {/if}
+            {#if examples.length}
+              <section class="suggestions min-w-0">
+                <h2 class="text-body font-semibold">Try asking</h2>
+                <ul aria-label="Things to ask">
+                  {#each examples as e (e.text)}
+                    <li>
+                      <button
+                        type="button"
+                        class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex w-full items-center justify-between gap-2 rounded-8 text-start"
+                        onclick={() => example(e)}
+                      >
+                        {e.text}
+                        <Icon name="arrow-right" size={15} class="text-content-muted shrink-0" />
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              </section>
+            {/if}
+            {#if platform.os === 'darwin'}<HomeVoice />{/if}
+          </aside>
+        {/if}
+      </div>
+    {/if}
   </div>
 </main>
 
@@ -710,55 +889,29 @@
     container-type: inline-size;
   }
   .dashboard {
-    max-inline-size: 69rem;
+    max-inline-size: 56.5rem;
+    padding-block-start: clamp(2rem, 8vh, 6rem);
+  }
+  .shortcuts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   }
   .day {
     grid-template-columns: minmax(0, 1fr);
   }
-  .primary:not(:has(> div > *)),
-  .primary > div:not(:has(> *)),
-  .suggestions h2,
-  .suggestions :global(svg) {
+  .primary > div:not(:has(> *)) {
     display: none;
   }
   .suggestions ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    margin-inline: -0.5rem;
+    margin-block-start: 0.25rem;
   }
   .suggestions button {
-    padding: 0.375rem 0.75rem;
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 999px;
+    padding: 0.5rem;
   }
-  /* Only split the sheet when there is work to put beside the suggestions. */
-  @container (min-width: 50rem) {
-    .day:has(.primary > div > *):has(.support, .agenda) {
-      grid-template-columns: minmax(0, 1fr) clamp(16rem, 28cqi, 19rem);
-      grid-template-rows: auto 1fr;
-      column-gap: 2rem;
-    }
-    .primary {
-      grid-column: 1;
-      grid-row: 1 / 3;
-    }
-    .day:has(.primary > div > *) .suggestions {
-      h2 {
-        display: block;
-        margin-block-end: 0.5rem;
-      }
-      ul {
-        display: block;
-        margin-inline: -0.625rem;
-      }
-      button {
-        border: none;
-        padding: 0.625rem;
-        border-radius: var(--radius-8);
-      }
-      :global(svg) {
-        display: block;
-      }
+  @container (inline-size >= 46rem) {
+    .day:has(.support) {
+      grid-template-columns: minmax(0, 1.8fr) minmax(17rem, 1fr);
+      column-gap: 1.75rem;
     }
   }
 </style>

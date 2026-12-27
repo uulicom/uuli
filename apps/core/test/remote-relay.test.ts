@@ -146,6 +146,46 @@ test(
     await until(() => !!phone.status().peers[0]?.connected);
     // Configure a real chat over the encrypted channel before its first message.
     const configured = (await phone.send(mac, { type: 'chats.create', setup: {} })).chatId!;
+    const line = crypto.randomUUID();
+    const source = '<html><title>Garden list</title><script>window.Uuli?.store({})</script></html>';
+    await mem.db.query("insert into chat_messages(chat_id,id,role,text) values($1,$2,'uuli',$3)", [
+      configured,
+      line,
+      '~~~html\n' + source + '\n~~~'
+    ]);
+    await phone.send(mac, { type: 'artifacts.save', chatId: configured, line, index: 0 });
+    const artifact = (await phone.send(mac, { type: 'artifacts.list' })).artifacts![0];
+    assert.ok(artifact.live);
+    const ref = { id: artifact.id, chatId: configured };
+    assert.equal(
+      (await phone.send(mac, { ...ref, type: 'artifacts.read', offset: 0 })).artifactPart?.text,
+      source
+    );
+    const { artifacts } = await import('#lib/server/artifacts.ts');
+    await phone.send(mac, {
+      ...ref,
+      type: 'artifacts.sync',
+      revision: 0,
+      edits: [{ key: 'watered', value: 'true' }]
+    });
+    assert.equal(
+      (await artifacts({ ...ref, type: 'artifacts.sync', revision: -1, edits: [] })).artifactState
+        ?.values.watered,
+      'true'
+    );
+    await artifacts({
+      ...ref,
+      type: 'artifacts.sync',
+      revision: 1,
+      edits: [{ key: 'watered', value: 'false' }]
+    });
+    assert.equal(
+      (await phone.send(mac, { ...ref, type: 'artifacts.sync', revision: 1, edits: [] }))
+        .artifactState?.values.watered,
+      'false'
+    );
+    await phone.send(mac, { ...ref, type: 'artifacts.remove' });
+    assert.deepEqual((await phone.send(mac, { type: 'artifacts.list' })).artifacts, []);
     const initial = (await phone.send(mac, { type: 'workspace.read', chatId: configured }))
       .workspace!;
     assert.ok(initial.modes.includes('plan'));

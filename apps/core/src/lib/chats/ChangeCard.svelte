@@ -3,6 +3,8 @@
   import Confirm from '#lib/ui/Confirm.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import MediaPreview from './MediaPreview.svelte';
+  import CreationCard from './CreationCard.svelte';
+  import { seedName } from './creations.ts';
   import FilePreview from './FilePreview.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -366,6 +368,7 @@
     <ul class="flex flex-col gap-1.5">
       {#each group.items as i (i.id)}
         {@const preview = i.kind === 'create'}
+        {@const draft = seedName(i.shown.split('.').at(-1)?.toLowerCase() ?? '')}
         {@const showPath =
           !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
         {@const toggle =
@@ -522,6 +525,9 @@
                 </Button>
               {/if}
             </div>
+          {/if}
+          {#if draft && !set.expired && set.mode === 'ask' && !i.previewOnly && i.state === 'applied' && ['create', 'edit', 'write'].includes(i.kind) && /[\\/]Uuli Drafts[\\/]/i.test(i.shown) && work.chat === chat}
+            <CreationCard {chat} item={i.id} file={draft} />
           {/if}
           {#if i.why && i.state === 'waiting' && !review}
             <p class="text-status-caution-label text-caption">{i.why}</p>

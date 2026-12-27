@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { page } from '$app/state';
+  import { replaceState } from '$app/navigation';
   import Icon from '#lib/ui/Icon.svelte';
   import WorkStart from './WorkStart.svelte';
   import WorkSession from './WorkSession.svelte';
@@ -33,6 +35,27 @@
   let busy = $state(false);
   let activeOffer = $state.raw<WorkOffer>();
   let starting = $state('');
+  let continuing = $state('');
+  let consumedFor = '';
+  let startFresh = $state('');
+  // Consume the Home shortcut only after the target chat has loaded. This
+  // opens a review, never the checkout itself or a provider request.
+  $effect(() => {
+    if (page.params.id !== chat || page.url.searchParams.get('continueWork') !== '1') {
+      consumedFor = '';
+      return;
+    }
+    if (!view || consumedFor === chat) return;
+    consumedFor = chat;
+    const url = new URL(page.url.href);
+    url.searchParams.delete('continueWork');
+    replaceState(url, page.state);
+    if (!session) {
+      startFresh = '';
+      continuing = chat;
+      starting = chat;
+    }
+  });
   const view = $derived(work.chat === chat ? work.view : null);
   const session = $derived(view?.session ?? null);
 
@@ -73,7 +96,7 @@
       if (r?.value.warning) toast(r.value.warning);
       if (r?.value.ok && body.continue === true && !r.value.continued)
         toast('Your choice was saved. The chat couldn’t continue automatically.');
-      if (r?.value.ok && target === chat) starting = '';
+      if (r?.value.ok && target === chat) starting = continuing = '';
       if (r?.value.view && target === chat) work.take(target, r.value.view);
       else await read();
       if (r?.value.ok && body.renew === true && target === chat)
@@ -116,9 +139,10 @@
       />{/key}
   {/key}
 {:else if view?.offers.length}
-  {#each view.offers as o (chat + o.path + o.mode + o.purpose)}
+  {#each view.offers as o (JSON.stringify( [chat, o.path, o.mode, o.purpose, o.resume, continuing === chat] ))}
     <WorkStart
       offer={o}
+      continuing={continuing === chat && o.path === view.project?.path}
       {busy}
       active={activeOffer === o}
       post={(body) => post(body, o)}
@@ -126,9 +150,35 @@
     />
   {/each}
 {:else if view?.project}
-  {#if starting === chat}
-    {#key chat + view.project.path + view.project.mode + view.project.purpose}
-      <WorkStart offer={view.project} {busy} {post} cancel={() => (starting = '')} />
+  {#if starting === chat && continuing === chat && view.project.resumeUnavailable && startFresh !== chat}
+    <div
+      class="card text-small mx-auto mb-2 flex w-full max-w-[44rem] flex-col gap-2 px-4 py-3"
+      role="status"
+    >
+      <strong>Uuli can’t reopen this working copy.</strong>
+      <p class="text-content-secondary wrap-anywhere">
+        Restore <bdi>{view.project.resumeUnavailable}</bdi> and its original branch, then try again. A
+        new copy won’t include changes from the missing one.
+      </p>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="quiet" size="sm" onclick={() => (starting = continuing = '')}>
+          Not now
+        </Button>
+        <Button variant="quiet" size="sm" onclick={() => (startFresh = chat)}>
+          Review a new copy
+        </Button>
+        <Button variant="primary" size="sm" onclick={() => void read()}>Try again</Button>
+      </div>
+    </div>
+  {:else if starting === chat}
+    {#key JSON.stringify( [chat, view.project.path, view.project.mode, view.project.purpose, view.project.resume, continuing === chat] )}
+      <WorkStart
+        offer={view.project}
+        continuing={continuing === chat}
+        {busy}
+        {post}
+        cancel={() => (starting = continuing = '')}
+      />
     {/key}
   {:else}
     {@const offer = view.project}
@@ -167,7 +217,7 @@
         !offer.requestId
           ? 'Options'
           : view.project.isolated && view.project.resume
-            ? 'Resume worktree'
+            ? 'Resume working copy'
             : 'Start work session'} · {view.project.shown.split('/').at(-1)}
       </Button>
       {#if offer.mode === 'auto' && !offer.resume && offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
@@ -179,4 +229,16 @@
       {/if}
     </div>
   {/if}
+{:else if view && continuing === chat}
+  <div
+    class="card text-small mx-auto mb-2 flex w-full max-w-[44rem] items-center gap-2 px-4 py-2"
+    role="status"
+  >
+    <span class="flex-1">
+      Uuli couldn’t verify this project. Check file access and reconnect the drive or restore the
+      Git folder to its original location.
+    </span>
+    <Button variant="quiet" size="sm" onclick={() => void read()}>Try again</Button>
+    <Button variant="quiet" size="sm" onclick={() => (starting = continuing = '')}>Dismiss</Button>
+  </div>
 {/if}

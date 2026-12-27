@@ -405,6 +405,7 @@ pub async fn artifact(
     window: WebviewWindow,
     id: String,
     html: Option<String>,
+    packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
 ) -> Result<(i32, Option<String>), ()> {
@@ -419,9 +420,30 @@ pub async fn artifact(
     {
         return Err(());
     }
+    let script = packet
+        .as_deref()
+        .map(super::artifact_store::exchange)
+        .transpose()?;
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     window
         .with_webview(move |host| {
+            if let Some(script) = script {
+                use javascriptcore::ValueExt;
+                VIEWS.with_borrow(|views| {
+                    if let Some(view) = views.get(&id) {
+                        view.page.evaluate_javascript(
+                            &script,
+                            None,
+                            None,
+                            gio::Cancellable::NONE,
+                            move |r| {
+                                let _ = tx.try_send((2, r.ok().map(|s| s.to_str().to_string())));
+                            },
+                        );
+                    }
+                });
+                return;
+            }
             let _ = tx.try_send(place(
                 &host.inner(),
                 id,

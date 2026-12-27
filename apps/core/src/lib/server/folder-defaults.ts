@@ -20,12 +20,14 @@ export const previousTreesKey = (chat: string) => 'chat-previous-worktrees:' + c
 export const treeKey = (chat: string) => 'chat-worktree:' + chat;
 export const workDefault = 'work-session-isolated';
 
-export async function isolateByDefault(chat: string) {
+// The review card can suggest a copy without making the chat eligible for
+// automatic work. Auto still requires the existing explicit mode and scope.
+export async function isolateByDefault(chat?: string, purpose: 'review' | 'auto' = 'auto') {
   const mem = await memory();
-  const choice = await mem.getSetting<boolean>(isolationKey(chat));
-  return typeof choice === 'boolean'
-    ? choice
-    : (await mem.getSetting<boolean>(workDefault)) === true;
+  const choice = chat && (await mem.getSetting<boolean>(isolationKey(chat)));
+  if (typeof choice === 'boolean') return choice;
+  const setting = await mem.getSetting<boolean>(workDefault);
+  return typeof setting === 'boolean' ? setting : purpose === 'review';
 }
 
 // Mount device numbers can change on reboot. Read each path once so an old

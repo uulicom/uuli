@@ -48,6 +48,12 @@ export interface ChatBatch {
   proposedPermissions?: WorkerPermissionProposal;
   requestedBy?: string;
   needsProject?: boolean;
+  offerProject?: boolean;
+  requiresCopy?: boolean;
+  preferCopy?: boolean;
+  resetMode?: boolean;
+  sourceLine?: string;
+  providerSpec?: WorkerSpec;
   projectName?: string;
   folder?: string;
   specialists?: {
@@ -55,6 +61,7 @@ export interface ChatBatch {
     label: string;
     instructions: string;
     profile?: boolean;
+    provider?: string;
     icon?: string;
     spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
@@ -171,7 +178,12 @@ export interface PermitAsk {
     nativeWork?: 'Codex' | 'Claude' | 'Antigravity' | 'Grok Build';
     developer?: { selected?: boolean };
     nativeCommand?: true;
-    repeat?: { prefix?: string; flags?: string; selected?: 'session' | 'prefix' };
+    repeat?: {
+      prefix?: string;
+      flags?: string;
+      suggestSession?: true;
+      selected?: 'session' | 'prefix';
+    };
     macCommand?: true;
     commands?: true;
     downloads?: true;

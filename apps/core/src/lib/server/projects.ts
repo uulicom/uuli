@@ -2,11 +2,16 @@ import { error } from '@sveltejs/kit';
 import { memory, type Tx } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, realpath, writeFile, readFile } from 'node:fs/promises';
 import { join, basename, isAbsolute } from 'node:path';
 import { run } from '@uuli/platform';
 import { z } from 'zod';
-import { projectSlug, type Project, type ProjectChat } from '../chats/projects.ts';
+import {
+  projectSlug,
+  type Project,
+  type ProjectChat,
+  type ReturningChat
+} from '../chats/projects.ts';
 import { readHome } from './homes.ts';
 import { addable } from './live/write-scope.ts';
 import { sessionOf } from './live/session.ts';
@@ -72,6 +77,46 @@ export async function projectAt(value: string) {
 export async function registeredProject(value: string) {
   return !!(await projectAt(value));
 }
+
+// Home only needs the name of the saved branch. Verify the checkout in its original
+// chat on selection. Do not open repositories or return draft contents here.
+export async function returningWork(): Promise<{ chats: ReturningChat[]; enabled: boolean }> {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  const hidden = { chats: [], enabled: false };
+  if (!access || access.privateMode) return hidden;
+  const { rows } = await mem.db.query<{
+    id: string;
+    title: string;
+    title_private: boolean | null;
+    created_at: Date;
+    updated_at: Date;
+    project: string | null;
+    branch: string | null;
+    draft: boolean;
+  }>(`select c.id,c.title,c.title_private,c.created_at,c.updated_at,
+    p.value#>>'{}' as project, t.value->>'branch' as branch,
+    exists(select 1 from unfinished u where u.chat_id=c.id) as draft
+    from chats c
+    left join settings p on p.key='chat-project:'||c.id
+    left join settings t on t.key='chat-worktree:'||c.id
+    where c.archived_at is null and c.title_private is not true
+      and coalesce(c.context,'') not like 'handoff:%'
+      and (exists(select 1 from chat_messages m where m.chat_id=c.id) or t.value is not null or exists(select 1 from unfinished u where u.chat_id=c.id))
+    order by c.updated_at desc limit 60`);
+  const chats = (await shownChats(rows))
+    .filter((c) => !c.private)
+    .map((c) => ({
+      id: c.id,
+      title: c.title || 'Untitled chat',
+      updatedAt: new Date(c.updated_at).getTime(),
+      draft: c.draft,
+      ...(c.project ? { project: idOf(c.project) } : {}),
+      ...(c.branch && access.liveReads && access.liveWrites ? { branch: c.branch } : {})
+    }));
+  if (JSON.stringify(access) !== JSON.stringify(await mem.getSetting('access'))) return hidden;
+  return { chats, enabled: true };
+}
 export async function library() {
   const mem = await memory();
   const data = await mem.db.query<{ value: Project }>(
@@ -113,7 +158,18 @@ export async function library() {
 
 // Only initialize an exclusively created, empty directory. Never inherit Git redirects,
 // global templates, signing settings or hooks from another checkout.
-export async function createRoot(title: string, access: AccessChoice | null) {
+export async function createRoot(
+  title: string,
+  access: AccessChoice | null,
+  seed?: { name: string; bytes: Buffer }
+) {
+  if (
+    seed &&
+    !/^(?:index\.html|draft\.(?:svg|md|txt|csv|docx|xlsx|pptx|pdf|png|jpe?g|webp|gif|wav|mp4|webm|mov|m4v))$/.test(
+      seed.name
+    )
+  )
+    error(400, 'Choose a supported draft.');
   const home = readHome(),
     slug = projectSlug(title);
   if (!home || !slug) error(400, 'Enter a project name with letters or numbers.');
@@ -155,6 +211,15 @@ export async function createRoot(title: string, access: AccessChoice | null) {
   };
   try {
     await git('init', '--template=', '--initial-branch=main', '.');
+    if (seed) {
+      // The approved snapshot must be present in every isolated checkout of the initial commit.
+      const path = join(dir, seed.name);
+      if ((await realpath(dir)) !== dir) throw Error();
+      await writeFile(path, seed.bytes, { flag: 'wx', mode: 0o600 });
+      await git('-c', 'core.autocrlf=false', 'add', '--', seed.name);
+      if (!(await lstat(path)).isFile() || !(await readFile(path)).equals(seed.bytes))
+        throw Error();
+    }
     await git(
       '-c',
       'user.name=Uuli',
@@ -173,6 +238,37 @@ export async function createRoot(title: string, access: AccessChoice | null) {
     );
   }
   return dir;
+}
+export async function saveSeededProject(
+  title: string,
+  access: AccessChoice,
+  seed: { name: string; bytes: Buffer }
+) {
+  const projectName = name.parse(title);
+  return savePaths([await createRoot(projectName, access, seed)], access, projectName);
+}
+export async function linkSeededProject(chat: string, project: string, switchToAsk?: true) {
+  const mem = await memory();
+  const saved = await mem.getSetting<Project>(key(project));
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (
+    !saved?.code ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false ||
+    !addable(saved.path, access).ok
+  )
+    error(409);
+  const switched = await mem.db.transaction(async (tx) => {
+    // Creating the project can take several seconds. Never replace another selection
+    // that has since landed in this chat.
+    await tx.query('select id from chats where id=$1 for update', [chat]);
+    if ((await tx.query('select key from settings where key=$1', [projectKey(chat)])).rows.length)
+      error(409);
+    return attach(tx, chat, saved, switchToAsk);
+  });
+  if (switched) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
 }
 async function savePaths(paths: string[], access: AccessChoice | null, title?: string) {
   const db = (await memory()).db;
@@ -198,9 +294,75 @@ async function savePaths(paths: string[], access: AccessChoice | null, title?: s
   return { id: items[0].id };
 }
 // Check before creating a directory for a chat, then check again under the link transaction.
-export async function checkNewProject(chat: string) {
+export async function checkNewProject(chat: string, switchToAsk = false) {
   const mem = await memory();
-  await mem.db.transaction((tx) => checkLink(tx, chat, null, false));
+  await mem.db.transaction((tx) => checkLink(tx, chat, null, switchToAsk));
+}
+const launchProject = z.union([
+  z.strictObject({
+    id,
+    base: z.enum(['main', 'local', 'head']),
+    switchToAsk: z.literal(true).optional()
+  }),
+  z.strictObject({ name, draft: id.optional(), switchToAsk: z.literal(true).optional() })
+]);
+export type LaunchProject = z.infer<typeof launchProject>;
+
+async function buildAccess() {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false
+  )
+    error(409, 'Allow file access and edits in Settings to start a working copy.');
+  const { worktreeMissing } = await import('./live/worktree.ts');
+  if (worktreeMissing())
+    error(
+      409,
+      'This computer can’t start a separate Git copy. Check Git and the work session settings.'
+    );
+  return access;
+}
+async function buildProject(id: string) {
+  const access = await buildAccess();
+  const p = await (await memory()).getSetting<Project>(key(id));
+  if (!p?.code || idOf(p.path) !== id) error(409, 'Choose a local Git project.');
+  const root = addable(p.path, access);
+  if (!root.ok || root.kind !== 'code')
+    error(409, 'Reopen the working folder or choose another Git project.');
+  return { p, root, access };
+}
+export async function reviewProjectBase(project: string) {
+  if (!id.safeParse(project).success) error(400);
+  const { root, access } = await buildProject(project);
+  const { preferredBase } = await import('./live/worktree.ts');
+  return preferredBase(root.path, access);
+}
+
+// Called only after the handoff code, project scope and selection have been checked.
+export async function resolveLaunchProject(chat: string, raw: unknown) {
+  const parsed = launchProject.safeParse(raw);
+  if (!parsed.success) error(400, 'Check the project name or choose an existing project.');
+  const choice = parsed.data;
+  let project: string;
+  if ('id' in choice) project = choice.id;
+  else {
+    await buildAccess();
+    await checkNewProject(chat, choice.switchToAsk);
+    const created = choice.draft
+      ? await (await import('./creations.ts')).createDraftProject(chat, choice.name, choice.draft)
+      : await changeProject({ action: 'create', name: choice.name });
+    if (!created.id) error(409, 'Couldn’t prepare this project.');
+    project = created.id;
+  }
+  const { p } = await buildProject(project);
+  return {
+    path: p.path,
+    base: 'base' in choice ? choice.base : 'local',
+    attach: (tx: Tx) => attach(tx, chat, p, choice.switchToAsk)
+  };
 }
 async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: boolean) {
   const current = (

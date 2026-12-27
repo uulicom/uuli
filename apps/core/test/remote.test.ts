@@ -472,6 +472,20 @@ test('single-agent handoffs retain their brief, and changed handoffs need a new 
     decision: 'deny',
     approvalId: first.approvalId
   } as const;
+  for (const copy of [
+    { needsProject: true },
+    { requiresCopy: true, base: 'local main', project: '~/Code/Sketch' }
+  ]) {
+    removeHandoff(id);
+    showHandoff(id, chatId, { ...batch, ...copy });
+    // Neither generation of the phone UI can approve a build as a plain chat.
+    assert.deepEqual(await ask({ type: 'permits.list' }), { permits: [] });
+    const [desktop] = (await ask({ type: 'permits.list', watch: true })).permits!;
+    assert.equal(desktop.review, 'desktop');
+    assert.ok(!desktop.detail.includes(task.brief));
+    await assert.rejects(ask({ ...decision, decision: 'allow', approvalId: desktop.approvalId }));
+    await assert.rejects(ask({ ...decision, decision: 'allow' }));
+  }
   removeHandoff(id);
   showHandoff(id, chatId, { ...batch, tasks: [task, { ...task, title: 'Draft' }] });
   const [group] = (await ask({ type: 'permits.list', watch: true })).permits!;

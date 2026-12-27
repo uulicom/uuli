@@ -9,7 +9,7 @@ import type { Proposal } from '../live/start-chats.ts';
 import { reviewSelection } from './chain-schema.ts';
 
 export const waiting =
-  'Handoff proposal saved and waiting for the user to click Launch. Stop here and wait. Do not claim runs started or completed, or extrapolate results.';
+  'Handoff proposal saved and waiting for the user to start work on the card. Stop here and wait. Do not claim runs started or completed, or extrapolate results.';
 
 export async function saveProposal(source: string, proposal: Proposal) {
   const id = 'handoff-' + randomUUID();
@@ -40,7 +40,7 @@ export async function restoreHandoffs() {
 }
 
 const statusNotes: Record<string, string> = {
-  waiting: 'A handoff is waiting for Launch. It has no results.',
+  waiting: 'A handoff is waiting for the user to start it. It has no results.',
   declined: 'The user declined a handoff. No workers started for it.',
   launching: 'Launch was requested. Check worker status before reporting results.',
   partial: 'Only some requested workers started. Check worker status before reporting results.',
@@ -70,8 +70,8 @@ export async function proposalReceipt(id: string) {
   switch (rows[0]?.status) {
     case 'waiting':
       if (rows[0].needs_project === 'true')
-        return 'I saved the steps. Choose or create a project, then review the handoff and click Launch.';
-      return 'I saved the handoff for review. Click Launch to start the selected workers or Dismiss to cancel.';
+        return 'I saved the steps. Review the project and start the team when you’re ready.';
+      return 'I saved the handoff for review. Start the selected work on the card or dismiss it.';
     case 'declined':
       return 'You cancelled the handoff. No workers started.';
     case 'interrupted':
@@ -88,10 +88,63 @@ export async function proposalReceipt(id: string) {
   }
 }
 
-export async function answerHandoff(id: string, code: string, allow: boolean, selection?: unknown) {
+// Keep a second window or phone from changing this card while the first is preparing a copy.
+// Only the conditional database claim below can actually start workers.
+const preparing = new Set<string>();
+export async function answerHandoff(
+  id: string,
+  code: string,
+  allow: boolean,
+  selection?: unknown,
+  project?: unknown
+) {
+  if (preparing.has(id)) return false;
+  preparing.add(id);
+  try {
+    if (project === undefined) return await claimLaunch(id, code, allow, selection);
+    const view = handoffCard(id, code);
+    if (!allow || !view?.chat || (!view.chats?.needsProject && !view.chats?.offerProject))
+      return false;
+    const choice = reviewSelection({ ...view.chats, base: 'pending' }, selection);
+    if (!choice?.worktrees || choice.developer) return false;
+    const chat = view.chat;
+    const batch = await prepare(id, code, chat, async (proposal) => {
+      const { validWorkers } = await import('../live/start-chats.ts');
+      if (!(await validWorkers(proposal, choice)))
+        error(
+          409,
+          'Review the briefs and check that the selected AI profiles are still connected.'
+        );
+      const { resolveLaunchProject } = await import('../projects.ts');
+      return resolveLaunchProject(chat, project);
+    });
+    try {
+      return await claimLaunch(id, code, true, selection, batch);
+    } finally {
+      // The project is linked. If launch revalidation failed, only show the updated review
+      // with a fresh code. Never emit another card during a successful launch.
+      if (handoffCard(id, code) === view) {
+        removeHandoff(id);
+        showHandoff(id, chat, batch, view.created);
+      }
+    }
+  } finally {
+    preparing.delete(id);
+  }
+}
+
+async function claimLaunch(
+  id: string,
+  code: string,
+  allow: boolean,
+  selection?: unknown,
+  prepared?: Proposal['batch']
+) {
   const view = handoffCard(id, code);
   if (!view?.chats || (!allow && selection !== undefined)) return false;
-  const choice = allow ? reviewSelection(view.chats, selection) : undefined;
+  const batch = prepared ?? view.chats;
+  if (allow && batch.needsProject) return false;
+  const choice = allow ? reviewSelection(batch, selection) : undefined;
   if (allow && !choice) return false;
   const { db } = await memory();
   let launch: (() => Promise<'started' | 'failed' | 'partial'>) | undefined;
@@ -100,11 +153,16 @@ export async function answerHandoff(id: string, code: string, allow: boolean, se
       "select proposal,source from workflow_proposals where id=$1 and status='waiting'",
       [id]
     );
-    if (!rows.length) return false;
+    if (
+      !rows.length ||
+      !isDeepStrictEqual(JSON.parse(JSON.stringify(batch)), rows[0].proposal.batch)
+    )
+      return false;
     const { prepareLaunch } = await import('../live/start-chats.ts');
     launch = await prepareLaunch(rows[0].source, rows[0].proposal, choice).catch(() => undefined);
     if (!launch) return 'stale';
   }
+  if (handoffCard(id, code) !== view) return false;
   // Claim exactly once, even if two windows approved the same review concurrently.
   const claim = await db.query<{ source: string }>(
     "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' returning source",
@@ -112,7 +170,7 @@ export async function answerHandoff(id: string, code: string, allow: boolean, se
   );
   if (!claim.rows.length) return false;
   removeHandoff(id);
-  await permitAudit({ ...view, chats: { ...view.chats, choice } })(allow ? 'allowed' : 'declined');
+  await permitAudit({ ...view, chats: { ...batch, choice } })(allow ? 'allowed' : 'declined');
   const outcome = launch ? await launch().catch(() => 'failed' as const) : 'declined';
   if (allow) await db.query('update workflow_proposals set status=$2 where id=$1', [id, outcome]);
   record('chat.handoff', { outcome });
@@ -138,19 +196,50 @@ export async function prepareProject(
   attach: (tx: Tx) => Promise<void>
 ) {
   const view = handoffCard(id, code);
-  if (!view?.chats?.needsProject || view.chat !== parent) error(409, 'Reopen the pending handoff.');
+  if (preparing.has(id) || !view?.chats?.needsProject) error(409, 'Reopen the pending handoff.');
+  preparing.add(id);
+  try {
+    const batch = await prepare(id, code, parent, async () => ({ path, attach }));
+    removeHandoff(id);
+    showHandoff(id, parent, batch, view.created);
+  } finally {
+    preparing.delete(id);
+  }
+}
+
+async function prepare(
+  id: string,
+  code: string,
+  parent: string,
+  resolve: (proposal: Proposal) => Promise<{
+    path: string;
+    base?: string;
+    attach: (tx: Tx) => Promise<boolean | void>;
+  }>
+) {
+  const view = handoffCard(id, code);
+  if ((!view?.chats?.needsProject && !view?.chats?.offerProject) || view.chat !== parent)
+    error(409, 'Reopen the pending handoff.');
   const { db } = await memory();
   const { rows } = await db.query<{ source: string; proposal: Proposal }>(
     "select source,proposal from workflow_proposals where id=$1 and status='waiting'",
     [id]
   );
   const row = rows[0];
-  if (!row?.proposal.batch.needsProject || row.proposal.parent !== parent)
+  if (
+    !row ||
+    (!row.proposal.batch.needsProject && !row.proposal.batch.offerProject) ||
+    row.proposal.parent !== parent ||
+    !isDeepStrictEqual(JSON.parse(JSON.stringify(view.chats)), row.proposal.batch)
+  )
     error(409, 'The handoff has changed.');
   const { destination } = await import('../live/start-chats.ts');
   const current = await destination(parent, row.source);
   if (!current || !isDeepStrictEqual(JSON.parse(JSON.stringify(current)), row.proposal.where))
     error(409, 'The chat changed. Ask for a fresh handoff.');
+  if (current.hidden || current.developer || handoffCard(id, code) !== view)
+    error(409, 'Review this handoff again.');
+  const { path, base, attach } = await resolve(row.proposal);
   const where = await destination(parent, row.source, undefined, path);
   if (
     !where ||
@@ -161,21 +250,39 @@ export async function prepareProject(
     where.developer
   )
     error(409, 'Choose a Git project with file access and isolated worktrees enabled.');
+  if (base && where.base !== base)
+    error(409, 'The starting branch changed. Choose the project again to review it.');
+  const after = await destination(parent, row.source);
+  if (
+    !after ||
+    !isDeepStrictEqual(JSON.parse(JSON.stringify(after)), row.proposal.where) ||
+    handoffCard(id, code) !== view
+  )
+    error(409, 'The chat changed. Ask for a fresh handoff.');
   const batch = {
     ...row.proposal.batch,
+    // Persist the reviewed workspace requirement, even when a text-only task was
+    // upgraded to a build. A restored review must never dispatch it as plain chat.
+    ...(!row.proposal.batch.tasks.some((t) => t.chain) && { requiresCopy: true }),
     needsProject: undefined,
+    offerProject: undefined,
+    sourceLine: undefined,
+    resetMode: undefined,
     project: path,
     developer: undefined,
     base: { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
-  await db.transaction(async (tx) => {
+  const switched = await db.transaction(async (tx) => {
     const claim = await tx.query(
-      "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal->'batch'->>'needsProject'='true' returning id",
-      [id, JSON.stringify({ ...row.proposal, where, batch })]
+      "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal=$3::jsonb returning id",
+      [id, JSON.stringify({ ...row.proposal, where, batch }), JSON.stringify(row.proposal)]
     );
     if (!claim.rows.length) error(409, 'The handoff has already changed.');
-    await attach(tx);
+    return attach(tx);
   });
-  removeHandoff(id);
-  showHandoff(id, parent, batch, view.created);
+  if (switched) {
+    const { logApproval } = await import('../approval-history.ts');
+    await logApproval(parent, 'chat-mode', 'revoked', 'chat');
+  }
+  return batch;
 }

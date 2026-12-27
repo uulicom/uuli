@@ -111,6 +111,13 @@ export const settings = [
     'theme color colour display contrast mac automatic night day'
   ),
   entry(
+    'overview',
+    'learn-uuli',
+    'Show Learn Uuli on Home',
+    'Show or hide lessons without losing your progress.',
+    'education tutorials tips getting started guide practice restore'
+  ),
+  entry(
     'memory',
     'writing',
     'Make drafts sound like you',

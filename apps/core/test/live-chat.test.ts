@@ -1681,3 +1681,25 @@ test(
     }
   }
 );
+
+test('Home starters reach an ordinary chat as a draft or a reviewable proposal without choosing a project', async () => {
+  const { createChat, say } = await import('#lib/server/chats.ts');
+  const { starters } = await import('#lib/ideas/starts.ts');
+  const { projectKey } = await import('#lib/server/folder-defaults.ts');
+  const mem = await memory();
+  await mem.setSetting('access', { ...ACCESS, liveWrites: true });
+  for (const [request, team] of [
+    [starters.make[0].text, false],
+    [starters.team[0].text, true]
+  ] as const) {
+    const { id } = await createChat({});
+    const fake = fakeCli(() => ({ text: 'I have a suggestion.' }));
+    useCliRunner(fake.runner);
+    await say(id, request);
+    const prompt = fake.runs.map((run) => JSON.stringify([systemOf(run), run.input])).join(' ');
+    assert.ok(prompt.includes('self-contained fenced html'), 'eligible in-chat draft guidance');
+    assert.ok(prompt.includes('projectName'), 'one reviewed build without folder setup');
+    assert.equal(prompt.includes('For ordered delegation'), team);
+    assert.equal(await mem.getSetting(projectKey(id)), null);
+  }
+});

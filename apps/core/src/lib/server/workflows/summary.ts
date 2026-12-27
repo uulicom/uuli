@@ -76,7 +76,7 @@ function localSummary(runs: Result[]) {
     .join(' ');
 }
 
-async function visible(tx: Tx, notice: Notice) {
+export async function visibleSummary(tx: Tx, notice: Pick<Notice, 'run' | 'parent'>) {
   const {
     rows: [settings]
   } = await tx.query<{ value: AccessChoice }>("select value from settings where key='access'");
@@ -176,7 +176,7 @@ async function writeSummary(notice: Notice, runs: Result[], context: string | nu
 }
 
 async function deliver(db: Db, notice: Notice) {
-  const parent = await visible(db, notice);
+  const parent = await visibleSummary(db, notice);
   if (!parent) return;
   const { rows: runs } = await db.query<Result>(
     `
@@ -235,7 +235,7 @@ async function deliver(db: Db, notice: Notice) {
       and context is not distinct from $2 for no key update`,
       [notice.parent, parent.context]
     );
-    if (!saved.rows.length || !(await visible(tx, notice))) return;
+    if (!saved.rows.length || !(await visibleSummary(tx, notice))) return;
     const current = await tx.query(
       `select 1 from workflow_runs r join unnest($1::text[], $2::int[]) as v(id,version)
       on v.id=r.id and v.version=r.version`,

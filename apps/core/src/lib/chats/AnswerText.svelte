@@ -3,15 +3,26 @@
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
   import MediaPreview from './MediaPreview.svelte';
+  import CreationCard from './CreationCard.svelte';
+  import { restoredVersion } from './creations.ts';
   import { answerParts } from '#lib/ui/markdown.ts';
   import { choicesFor, type Target } from './passages.ts';
 
   let {
     line,
+    chat,
+    trail,
     text,
     open,
     edited = false
-  }: { line: string; text: string; open: (target: Target) => void; edited?: boolean } = $props();
+  }: {
+    line: string;
+    chat?: string;
+    trail?: unknown;
+    text: string;
+    open: (target: Target) => void;
+    edited?: boolean;
+  } = $props();
   const parts = $derived(edited ? [] : answerParts(text));
   let preview = $state<{ line: string; index: number; source: string }>();
   let body: HTMLElement;
@@ -104,7 +115,18 @@
   >
     {#if edited}{text}{:else}
       {#each parts as part, index}
-        {#if 'drawing' in part}
+        {#if chat && !('html' in part)}
+          {#key line + '-' + index}
+            <CreationCard
+              {chat}
+              {line}
+              {index}
+              restored={restoredVersion(trail, index)}
+              source={'page' in part ? part.page : part.drawing}
+              file={'page' in part ? 'index.html' : 'draft.svg'}
+            />
+          {/key}
+        {:else if 'drawing' in part}
           <div class="my-3 min-w-0">
             <MediaPreview
               setId=""

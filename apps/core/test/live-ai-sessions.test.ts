@@ -299,3 +299,33 @@ test('each call is recorded, and diagnostics keep no words', async () => {
     'Reading an AI session'
   );
 });
+
+test('the exact Home reference opens through the chat gate and stays pinned across pages', async () => {
+  const mem = await memory();
+  const access = { ...ACCESS, sources: { agents: true } };
+  await mem.setSetting('access', access);
+  const reference = '.claude/projects/wheel/' + id(200) + '.jsonl';
+  const cwd = join(home, 'code/wheel');
+  put(
+    reference,
+    session(cwd, ['user', 'First wheel drawing'], ['assistant', 'wheel '.repeat(12000) + REPLY])
+  );
+  const { discoverContinuations } = await import('../src/lib/server/project-discovery.ts');
+  const signal = new AbortController().signal;
+  const item = (await discoverContinuations(signal)).items.find((row) => row.name === 'wheel');
+  assert.ok(item);
+  const pinned = 'resume:' + item.token;
+  const result = await call('read_ai_session', { id: pinned }, access);
+  assert.ok(result.others);
+  assert.match(result.text, /<their_words_[0-9a-f]{24}>/);
+  assert.ok(result.text.includes(REPLY));
+  assert.ok(result.text.includes('id "' + pinned + '"'));
+  const before = /and before "([^"]+)"/.exec(result.text)?.[1];
+  assert.ok(before);
+  const earlier = await call('read_ai_session', { id: pinned, before }, access);
+  assert.match(earlier.text, /First wheel drawing/);
+  put(reference, session(cwd, ['user', 'A different session at the same path']));
+  const stale = await call('read_ai_session', { id: pinned, before }, access);
+  assert.match(stale.text, /choose it again from Home/);
+  assert.doesNotMatch(stale.text, /different session/);
+});

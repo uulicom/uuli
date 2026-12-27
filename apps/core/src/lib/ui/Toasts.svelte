@@ -45,7 +45,14 @@
       out:fly={{ y: 8, duration: ms(160) }}
     >
       <span>{t.text}</span>
-      {#if t.undo}
+      {#if t.view}<a
+          class="text-accent-label pressable rounded-8 px-2.5 py-1 font-semibold"
+          href={t.view}
+          onclick={() => dismiss(t.id)}
+        >
+          View
+        </a>
+      {:else if t.undo}
         <button
           type="button"
           class="text-accent-label hover:bg-accent-surface pressable rounded-8 px-2.5 py-1 font-semibold"

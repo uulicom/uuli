@@ -1,3 +1,4 @@
+import { artifactActions, artifacts } from '../artifacts.ts';
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { z } from 'zod';
@@ -44,6 +45,7 @@ const MAX_REPLY = 112 * 1024;
 const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
+  ...artifactActions,
   ...companionActions,
   z.strictObject({
     type: z.literal('alerts.set'),
@@ -138,7 +140,13 @@ async function visible(ids: string[]) {
 // Changes to project, mode, scope or permissions stay in the desktop review.
 function handoff(ask: PermitAsk) {
   const batch = ask.chats;
-  if (!batch || batch.needsProject || batch.tasks.length !== 1 || !ask.id.startsWith('handoff-'))
+  if (
+    !batch ||
+    batch.needsProject ||
+    batch.requiresCopy ||
+    batch.tasks.length !== 1 ||
+    !ask.id.startsWith('handoff-')
+  )
     return;
   const [task] = batch.tasks;
   if (task.preview || task.chain || task.sharedBranch || task.sourceTask) return;
@@ -668,6 +676,16 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
       case 'alerts.seen':
         if (!alerts) throw Error();
         return alerts.action(peer, action);
+      case 'artifacts.list':
+      case 'artifacts.versions':
+      case 'artifacts.draft':
+      case 'artifacts.project':
+      case 'artifacts.export':
+      case 'artifacts.save':
+      case 'artifacts.read':
+      case 'artifacts.sync':
+      case 'artifacts.remove':
+        return artifacts(action, () => ready(peer), 'phone');
       case 'chats.list': {
         const previous = lists.get(peer.deviceId);
         const sub = {

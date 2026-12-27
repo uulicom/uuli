@@ -79,6 +79,9 @@ function repeatable(command: string) {
 // Only digests live in memory. Session and approval generation prevent reuse
 // after an end, revocation, account change or replacement of the checkout.
 const remembered = new Set<string>();
+// A hint is never a grant. Count successful one-time approvals under the same
+// exact scope as a session choice. No new database, command text or path.
+const approvedOnce = new Map<string, number>();
 type Choice = NonNullable<NonNullable<PermitAsk['local']>['repeat']>;
 export function nativeApproval(scope: string[], command: string) {
   if (!repeatable(command)) return;
@@ -89,14 +92,29 @@ export function nativeApproval(scope: string[], command: string) {
       .digest('hex');
   const exact = digest('session', command);
   const family = prefix && digest('prefix', prefix);
-  const choice: Choice = { prefix, flags: prefix && flags.get(prefix) };
+  const suggestible = prefix === 'git status' || prefix === 'git diff' || prefix === 'git log';
+  const choice: Choice = {
+    prefix,
+    flags: prefix && flags.get(prefix),
+    ...(suggestible && approvedOnce.get(exact) === 2 ? { suggestSession: true } : {})
+  };
   return {
     choice,
     allowed: remembered.has(exact) || !!(family && remembered.has(family)),
+    declined() {
+      approvedOnce.delete(exact);
+    },
     remember() {
+      if (!choice.selected && suggestible) {
+        // Show it only on the next card. A third "once" is a choice, too.
+        approvedOnce.set(exact, Math.min(3, (approvedOnce.get(exact) ?? 0) + 1));
+        if (approvedOnce.size > 512) approvedOnce.delete(approvedOnce.keys().next().value!);
+        return;
+      }
       const key =
         choice.selected === 'session' ? exact : choice.selected === 'prefix' ? family : undefined;
       if (!key) return;
+      approvedOnce.delete(exact);
       remembered.add(key);
       if (remembered.size > 512) remembered.delete(remembered.values().next().value!);
     }
