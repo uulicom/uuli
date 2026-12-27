@@ -215,6 +215,30 @@ export const aiEvents = {
     failures: count,
     retryInMs: count
   }),
+  'acp.failure': z.strictObject({
+    agent: z.enum([
+      'acp-agy',
+      'acp-opencode',
+      'acp-cursor',
+      'acp-gemini',
+      'acp-kiro',
+      'acp-pi',
+      'acp-other'
+    ]),
+    reason: z.enum([
+      'verify',
+      'start',
+      'initialize',
+      'session',
+      'auth',
+      'save',
+      'model',
+      'prompt',
+      'reply',
+      'timeout'
+    ]),
+    ms: count
+  }),
   'provider.check': z.strictObject({
     provider,
     ms: count,

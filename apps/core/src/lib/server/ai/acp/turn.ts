@@ -4,13 +4,18 @@ import { sessionOf, type Session } from '../../live/session.ts';
 import { acpDriver } from './acp-driver.ts';
 import { windowsBridge, type WindowsBridge } from './windows.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
-import { registration, agentSignal, managedTools, verifyLaunch } from './registry.ts';
+import type { Fields } from '../../diagnostic-events.ts';
+import { acpCategory, registration, agentSignal, managedTools, verifyLaunch } from './registry.ts';
 
 export async function registeredTurn(
-  t: AgyTurn,
+  t: AgyTurn & { acpChatReply?: boolean },
   run: CliRunner,
   session?: Session | null,
-  worker = false
+  worker = false,
+  progress?: (
+    agent: Fields<'acp.failure'>['agent'],
+    reason: Fields<'acp.failure'>['reason']
+  ) => void
 ) {
   const id = t.agent.profileDir;
   if (t.agent.cli !== 'acp' || t.native || !id) throw Error('Unavailable ACP target');
@@ -21,7 +26,10 @@ export async function registeredTurn(
   if (t.pictures.length && !entry.connection.images) throw Error('No image capability');
   if (t.model && !entry.connection.models.includes(t.model)) throw Error('Unknown model');
   const signal = AbortSignal.any([lease, ...(t.signal ? [t.signal] : [])]);
+  const stage = (reason: Fields<'acp.failure'>['reason']) => progress?.(acpCategory(entry), reason);
+  stage('verify');
   await verifyLaunch(entry);
+  stage('start');
   const current = () =>
     !signal.aborted &&
     (!session ||
@@ -30,6 +38,7 @@ export async function registeredTurn(
   if (!current()) throw Error('Session ended.');
   const context = {
     ...t,
+    acpChatReply: t.acpChatReply && !worker && !t.guest,
     signal,
     cwd: session?.worktree ? session.folder : t.cwd,
     live: managedTools(entry.connection) ? t.live : undefined
@@ -54,7 +63,7 @@ export async function registeredTurn(
       signal,
       acp: entry,
       acpBridge: bridge,
-      driver: acpDriver(context, t.model, undefined, current, bridge),
+      driver: acpDriver(context, t.model, undefined, current, bridge, stage),
       onLine: t.onLine,
       turnTime: t.turnTime
     });

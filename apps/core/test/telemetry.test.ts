@@ -431,3 +431,57 @@ test('activity uses a separate scope and rechecks permission before the signed r
   assert.equal(await postActivity(ok, true), 'preview');
   assert.equal(calls, 1);
 });
+
+test('ACP reports keep only fixed failure categories through chat deduplication', async () => {
+  const db = openHistory(join(dir, 'acp-incident'));
+  try {
+    const { validate } = await import('#lib/server/diagnostic-events.ts');
+    const chat = failure(Date.now());
+    const data = { agent: 'acp-other', reason: 'reply', ms: 123 };
+    const row = validate({
+      ...chat,
+      span: randomUUID(),
+      event: 'acp.failure',
+      reference: 'AABBCC112233',
+      data
+    })!;
+    assert.ok(row);
+    for (const extra of [
+      { agent: 'Example private name' },
+      { reason: 'sensitive error' },
+      { path: '/private/example' },
+      { prompt: 'sensitive' },
+      { reply: 'sensitive' },
+      { args: [] }
+    ]) {
+      assert.equal(db.add({ ...row, data: { ...data, ...extra } }), false);
+    }
+    const local = validate({
+      ...chat,
+      event: 'provider.action',
+      data: { provider: 'acp', operation: 'login', ms: 123, reason: 'failed' }
+    })!;
+    for (const item of [row, local, chat]) assert.ok(db.add(item));
+    const reporter = new Reporter(db, target, ok);
+    reporter.observe(row);
+    assert.equal(reporter.scheduled.size, 0);
+    reporter.apply(enabled);
+    reporter.observe(row);
+    reporter.observe(chat);
+    assert.equal(reporter.scheduled.size, 1);
+    assert.equal(await reporter.enqueue(chat), true);
+    const report = reporter.state.queue[0].report;
+    assert.deepEqual(report.summary, {
+      primaryEvent: 'chat.failed',
+      provider: 'acp-other',
+      reason: 'reply',
+      durationMs: 123
+    });
+    assert.deepEqual(report.events.map((e) => e.event).sort(), ['acp.failure', 'chat.failed']);
+    assert.doesNotMatch(JSON.stringify(report), /sensitive|private|Example/);
+    reporter.apply({ ...enabled, enabled: false });
+    assert.equal(reporter.state.queue.length, 0);
+  } finally {
+    db.close();
+  }
+});

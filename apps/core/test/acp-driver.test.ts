@@ -421,7 +421,24 @@ test(
     assert.equal(row.costUsd, 0.0123);
     assert.equal(typeof row.ms, 'number');
     assert.doesNotMatch(JSON.stringify(row), /Fixture agent|What color|green|fake-agent/);
+    useCliRunner(async (run) => {
+      const h = mockServer(success, false, { method: 'session/new', code: -32000 });
+      const ok = await run.driver!(h.host);
+      return { code: ok ? 0 : 1, stdout: h.summary.stdout(), stderr: '', timedOut: false };
+    });
+    const again = await prepare(registered.id);
+    await assert.rejects(withHistory(diagnostics, () => connect(again.token, signal)));
     const rows = diagnostics.read(0);
+    assert.ok(
+      rows.some(
+        (r) =>
+          r.event === 'acp.failure' &&
+          'agent' in r.data &&
+          r.data.agent === 'acp-other' &&
+          'reason' in r.data &&
+          r.data.reason === 'auth'
+      )
+    );
     assert.ok(
       rows.some(
         (r) => r.event === 'provider.action' && 'provider' in r.data && r.data.provider === 'acp'
@@ -437,7 +454,15 @@ test(
       JSON.stringify(rows),
       ...Object.values(exported).map((x) => strFromU8(x))
     ]) {
-      for (const secret of ['Fixture agent', path, 'What color?', review.token, registered.id])
+      for (const secret of [
+        'Fixture agent',
+        path,
+        'What color?',
+        'untrusted provider output',
+        again.token,
+        review.token,
+        registered.id
+      ])
         assert.ok(!value.includes(secret));
     }
     writeFileSync(path, 'changed');
@@ -577,4 +602,58 @@ test('a Windows provider stuck starting its stdio child never receives the promp
   assert.equal(await trial, false);
   assert.equal(bridge.session.ready, false);
   assert.equal(frames.length, 2);
+});
+
+test('only a completed single ACP chat message can stand in for a structured answer', async () => {
+  const { agyAnswer } = await import('#lib/server/ai/antigravity.ts');
+  async function run(
+    text: string,
+    opts: { strict?: boolean; stop?: string; tool?: boolean; prior?: boolean } = {}
+  ) {
+    const h = mockServer((frame, send) => {
+      if (opts.tool)
+        send(update({ sessionUpdate: 'tool_call', toolCallId: 'tool', status: 'completed' }));
+      if (opts.prior)
+        send(
+          update({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'first',
+            content: { type: 'text', text: 'Progress' }
+          })
+        );
+      for (const part of [text.slice(0, 3), text.slice(3)])
+        send(
+          update({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'last',
+            content: { type: 'text', text: part }
+          })
+        );
+      send({ id: frame.id, result: { stopReason: opts.stop ?? 'end_turn' } });
+    });
+    await acpDriver({ ...turn, schema: '{}', acpChatReply: !opts.strict })(h.host);
+    return agyAnswer(h.summary.stdout(), true);
+  }
+  assert.deepEqual(await run('Hello there.'), {
+    ok: true,
+    value: { answer: 'Hello there.', sources: [] }
+  });
+  const value = { answer: 'Hi', sources: [1], permissions: [] };
+  assert.deepEqual(await run('```json\n' + JSON.stringify(value) + '\n```'), { ok: true, value });
+  for (const opts of [
+    { strict: true },
+    { tool: true },
+    { prior: true },
+    { stop: 'cancelled' },
+    { stop: 'max_tokens' }
+  ])
+    assert.equal((await run('Hello there.', opts)).ok, false);
+  for (const text of [
+    '',
+    '{"answer":"unfinished',
+    '```json\ninvalid\n```',
+    '[1,',
+    'Progress {"answer":'
+  ])
+    assert.equal((await run(text)).ok, false);
 });

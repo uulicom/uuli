@@ -24,6 +24,26 @@ export function macKiro(program: AcpLaunch) {
   );
 }
 
+// Profile names, command names and agentInfo are never diagnostic labels.
+export function acpCategory(program: AcpLaunch) {
+  switch (program.preset) {
+    case 'agy':
+      return 'acp-agy';
+    case 'opencode':
+      return 'acp-opencode';
+    case 'cursor-agent':
+      return 'acp-cursor';
+    case 'gemini':
+      return 'acp-gemini';
+    case 'kiro-cli':
+      return 'acp-kiro';
+    case 'pi':
+      return 'acp-pi';
+    default:
+      return 'acp-other';
+  }
+}
+
 const specs = [
   [
     'agy',

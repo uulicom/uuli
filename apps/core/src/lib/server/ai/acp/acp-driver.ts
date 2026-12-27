@@ -115,11 +115,12 @@ async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, sign
 // Translate both transports into one stream adapter. Never copy thoughts,
 // untrusted error messages, or the contents of tool results into the transcript.
 export function acpDriver(
-  t: AgyTurn,
+  t: AgyTurn & { acpChatReply?: boolean },
   model?: string,
   effort?: string,
   currentSession = () => true,
-  bridge?: WindowsBridge
+  bridge?: WindowsBridge,
+  stage?: (reason: 'initialize' | 'session' | 'model' | 'prompt' | 'auth' | 'reply') => void
 ): ChatDriver {
   return async (host) => {
     const { signal, emit } = host;
@@ -148,7 +149,9 @@ export function acpDriver(
       index = 0,
       prompting = false,
       success = false,
-      failedStream = false;
+      failedStream = false,
+      multipleMessages = false,
+      sawTool = false;
     const cancel = () => {
       bridge?.session.prompt(false);
       if (sid) front.send({ method: 'session/cancel', params: { sessionId: sid } });
@@ -173,7 +176,10 @@ export function acpDriver(
     };
     front.message = (frame) => {
       const params = obj(frame.params);
-      if (frame.error) return streamError(frame.error);
+      if (frame.error) {
+        if (obj(frame.error).code === -32000) stage?.('auth');
+        return streamError(frame.error);
+      }
       const current =
         prompting &&
         !!sid &&
@@ -187,6 +193,7 @@ export function acpDriver(
             id: frame.id,
             error: { code: -32601, message: 'Unsupported request' }
           });
+        sawTool = true;
         const tool = obj(params.toolCall);
         const options = Array.isArray(params.options) ? params.options.map(obj) : [];
         const once = options.find((o) => o.kind === 'allow_once');
@@ -237,7 +244,10 @@ export function acpDriver(
       if (kind === 'agent_message_chunk' && content.type === 'text') {
         // Commentary before a tool belongs to progress, not the final JSON reply.
         const next = str(update.messageId);
-        if (next && messageId && next !== messageId) answer = '';
+        if (next && messageId && next !== messageId) {
+          multipleMessages = true;
+          answer = '';
+        }
         messageId = next || messageId;
         const text = str(content.text);
         if (answer.length + text.length > 2_000_000) return cancel();
@@ -246,6 +256,7 @@ export function acpDriver(
       } else if (kind === 'agent_thought_chunk') {
         step({ step_type: 'AGENT_RESPONSE', thinking_delta: '…' });
       } else if (kind === 'tool_call' || kind === 'tool_call_update') {
+        sawTool = true;
         const id = str(update.toolCallId);
         if (!id) return;
         if (id.length > 512 || tools.size > 512 || reviewed.size > 8192) return cancel();
@@ -281,6 +292,7 @@ export function acpDriver(
         emit({ type: 'context.window', used: update.used, limit: update.size });
     };
     try {
+      stage?.('initialize');
       await initialize(front);
       if (!front.capabilities) return false;
       if (
@@ -292,6 +304,7 @@ export function acpDriver(
       )
         return false;
       const resume = t.native?.thread?.resume;
+      stage?.('session');
       const session = await front.request(
         resume ? 'session/load' : 'session/new',
         {
@@ -315,6 +328,7 @@ export function acpDriver(
       if (bridge && t.live && !bridge.session.ready) return false;
       sid = resume || str(session.sessionId);
       if (!sid || (resume && session.sessionId && session.sessionId !== sid)) return false;
+      stage?.('model');
       const wanted = model && effort ? model + '-' + effort : model;
       const catalog = !preset ? capabilities(undefined, front.capabilities, session) : undefined;
       if (catalog && wanted && !catalog.models.includes(wanted)) return false;
@@ -354,7 +368,10 @@ export function acpDriver(
                 ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
                 : 'Answer using only this conversation. No tools, file or command access is available.'
               : '',
-            resume ? t.native?.thread?.prompt : t.prompt
+            resume ? t.native?.thread?.prompt : t.prompt,
+            !preset && t.acpChatReply && t.schema
+              ? 'Return one JSON object with answer and sources, even for a greeting. Use [] for no sources. No code fences or commentary.'
+              : ''
           ]
             .filter(Boolean)
             .join('\n\n')
@@ -369,14 +386,33 @@ export function acpDriver(
       bridge?.session.prompt(true);
       emit({ event: 'init', conversation_id: sid });
       const started = performance.now();
+      stage?.('prompt');
       const result = await front.request('session/prompt', { sessionId: sid, prompt }, 0);
       prompting = false;
       bridge?.session.prompt(false);
       if (signal.aborted || !active(t) || !currentSession()) return false;
+      if (result.stopReason === 'end_turn') stage?.('reply');
       const usage = obj(result.usage);
       const finished =
         result.stopReason === 'end_turn' && !permissions.size && !bridge?.session.pending;
+      const fenced = answer.trimStart().startsWith('```');
       if (t.schema) answer = answer.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+      // ACP can return a complete Markdown message without a JSON envelope.
+      // Never infer an answer from tool progress, fragments or a broken envelope.
+      if (
+        !preset &&
+        t.acpChatReply &&
+        t.schema &&
+        finished &&
+        !sawTool &&
+        !multipleMessages &&
+        !failedStream &&
+        !fenced &&
+        answer &&
+        !/[{}]|```|^\[|^"/.test(answer)
+      ) {
+        answer = JSON.stringify({ answer, sources: [] });
+      }
       emit({
         event: 'result',
         result: {

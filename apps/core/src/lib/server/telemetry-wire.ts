@@ -23,12 +23,16 @@ export const deviceSchema = z
   .refine((v) => !v.distro || v.platform === 'linux');
 export const summarySchema = z.strictObject({
   primaryEvent: envelope.shape.event,
-  provider: events['ai.started'].shape.provider.optional(),
+  provider: z
+    .union([events['ai.started'].shape.provider, events['acp.failure'].shape.agent])
+    .optional(),
   model: events['ai.started'].shape.model.optional(),
   cliVersion: version.optional(),
   reason: z
     .union([
       events['ai.ended'].shape.reason,
+      events['acp.failure'].shape.reason,
+      events['provider.check'].shape.reason,
       events['chat.failed'].shape.reason,
       events['mcp.live'].shape.reason,
       events['startup.failed'].shape.reason.unwrap(),

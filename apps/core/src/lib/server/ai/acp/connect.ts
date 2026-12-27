@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
+import { record } from '../../diagnostics.ts';
 import { recorded } from '../ledger.ts';
 import { openGate } from '../../gate/index.ts';
 import { sharingSignal } from '../../mcp-grants.ts';
@@ -10,6 +11,7 @@ import { windowsBridge, type WindowsBridge } from './windows.ts';
 import { Front, initialize, obj, str } from './acp-protocol.ts';
 import type { ChatDriver } from '../chat-driver.ts';
 import {
+  acpCategory,
   asAgent,
   capabilities,
   enabled,
@@ -105,6 +107,35 @@ export async function connect(token: string, signal: AbortSignal) {
   const stop = AbortSignal.any([signal, sharingSignal()]);
   if (!(await permitted())) throw new ConnectionFailure('private');
   if (stop.aborted) throw Error();
+  const start = performance.now();
+  try {
+    await testAndSave(program, id, stop, permitted);
+  } catch (error) {
+    if (
+      error instanceof ConnectionFailure &&
+      error.issue !== 'private' &&
+      error.issue !== 'review' &&
+      !stop.aborted
+    )
+      record(
+        'acp.failure',
+        {
+          agent: acpCategory(program),
+          reason: error.issue,
+          ms: Math.round(performance.now() - start)
+        },
+        'error'
+      );
+    throw error;
+  }
+}
+
+async function testAndSave(
+  program: AcpLaunch,
+  id: string | undefined,
+  stop: AbortSignal,
+  permitted: () => Promise<boolean>
+) {
   let issue: ConnectionIssue = 'verify';
   const gate = await openGate('provider-login');
   const result = await recorded(

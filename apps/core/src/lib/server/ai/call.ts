@@ -209,6 +209,8 @@ interface CallOptions {
   agent: AgentChoice;
   /** The answer's JSON schema. Without one the answer is text. */
   schema?: Record<string, unknown>;
+  /** Only ordinary ACP chat accepts a single complete text message as an answer. */
+  acpChatReply?: boolean;
   /** The model to ask for. Absent: the one pinned on `agent`, else the CLI's default. */
   model?: string;
   /** Model-specific reasoning level, checked against this login's choices. */
@@ -355,6 +357,20 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
             : result.why === 'failed' && !clock.sent
               ? 'blocked'
               : result.why;
+      if (
+        clock.acp &&
+        !['ok', 'cancelled', 'canceled', 'blocked', 'permission_denied', 'limit'].includes(reason)
+      ) {
+        record(
+          'acp.failure',
+          {
+            ...clock.acp,
+            reason: reason === 'timeout' ? 'timeout' : clock.acp.reason,
+            ms: Math.round(performance.now() - started)
+          },
+          'error'
+        );
+      }
       const since = (at?: number) => (at === undefined ? null : Math.round(at - clock.start));
       const metadata = clock.result as
         { duration_api_ms?: unknown; num_turns?: unknown } | undefined;
@@ -1262,6 +1278,7 @@ function rememberStep(heard: Heard[], event: Record<string, unknown>) {
 
 /** When a call started, first heard back and first wrote text, and the CLI's own result line. */
 interface Clock {
+  acp?: Omit<import('../diagnostic-events.ts').Fields<'acp.failure'>, 'ms'>;
   metrics?: ReturnType<typeof beginDevCall>;
   start: number;
   firstLine?: number;
@@ -1568,6 +1585,7 @@ async function send<T>(
         mode: t?.mode,
         guest: !!t?.guest,
         interactive: interactiveChat(req) && !t?.guest,
+        acpChatReply: req.acpChatReply && req.purpose === 'chat' && !req.workerTurn && !t?.guest,
         bindInput: req.bindInput,
         native,
         schema,
@@ -1580,7 +1598,15 @@ async function send<T>(
       };
       let out =
         req.agent.cli === 'acp'
-          ? await registeredTurn(options, runCli, t?.write?.session, req.workerTurn)
+          ? await registeredTurn(
+              options,
+              runCli,
+              t?.write?.session,
+              req.workerTurn,
+              (agent, reason) => {
+                clock.acp = { agent, reason };
+              }
+            )
           : await agyTurn(options, runCli);
       if (t && out.code === 0 && !(await settledAgyActions(t))) out = { ...out, code: 1 };
       let meta = agyResultMeta(out.stdout);
