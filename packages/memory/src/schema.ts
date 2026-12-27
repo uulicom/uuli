@@ -805,6 +805,8 @@ create index if not exists egress_agent on egress(agent_id,at);
 
 create index if not exists unfinished_chat on unfinished (chat_id);
 
+alter table egress add column if not exists cost_usd double precision;
+
 `;
 
 /** A vector as the text a `vector(n)` column takes in a query parameter (`$n::vector`). */

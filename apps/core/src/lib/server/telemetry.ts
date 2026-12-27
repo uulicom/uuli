@@ -38,8 +38,11 @@ async function preferences() {
   const privateMode = (await mem.getSetting<AccessChoice>('access'))?.privateMode === true;
   return { saved, privateMode };
 }
-// Keep local diagnostics out of both primary reports and their context.
-const localOnly = (row: Row) => row.event === 'chat.checkpoint';
+// Keep local-only diagnostics out of both primary reports and their context.
+const localOnly = (row: Row) =>
+  row.event === 'chat.checkpoint' ||
+  ('provider' in row.data && row.data.provider === 'acp') ||
+  ('by' in row.data && row.data.by === 'acp');
 const priority = (event: Row['event']) =>
   ['chat.failed', 'startup.failed', 'app.crash'].includes(event) ? 2 : 1;
 

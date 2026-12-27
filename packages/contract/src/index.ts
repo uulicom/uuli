@@ -211,11 +211,11 @@ const allDeep: Exclude<keyof DeepChoice, (typeof DEEP_SWITCHES)[number]> extends
   ? true
   : never = true;
 
-export type AgentCli = 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | 'lmstudio';
+export type AgentCli = 'claude' | 'codex' | 'grok' | 'agy' | 'acp' | 'ollama' | 'lmstudio';
 
 export interface AgentChoice {
   cli: AgentCli;
-  /** The profile folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME, ~/.gemini/antigravity-cli, ~/.ollama or ~/.lmstudio). Absent: the CLI's default. */
+  /** The profile folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME, ~/.gemini/antigravity-cli, ~/.ollama or ~/.lmstudio). For ACP this is an opaque registration key. Absent: the CLI's default. */
   profileDir?: string;
   /** The model every call asks for unless it names its own. Absent: the CLI's default. */
   model?: string;

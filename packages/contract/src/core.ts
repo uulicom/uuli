@@ -181,6 +181,8 @@ export interface ToolUse {
 import type { WorkflowAttribution } from './workflows.ts';
 
 export interface TokenCounts {
+  /** Cost explicitly reported by the provider, when available. */
+  costUsd?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   /** Total reported, including input served from cache. Missing is different from zero. */

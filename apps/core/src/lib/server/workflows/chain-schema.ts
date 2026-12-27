@@ -29,7 +29,7 @@ export const workerPermissionProposal = z.strictObject({
 const mode = z.enum(['plan', 'ask', 'auto', 'approve', 'edits']);
 export const workerFields = {
   agentId: z.string().min(1).max(100).optional(),
-  provider: z.enum(['claude', 'codex', 'agy', 'grok', 'ollama', 'lmstudio']).optional(),
+  provider: z.enum(['claude', 'codex', 'agy', 'acp', 'grok', 'ollama', 'lmstudio']).optional(),
   model: z.string().trim().min(1).max(200).optional(),
   reasoning: z.string().trim().min(1).max(40).optional(),
   mode: mode.optional()

@@ -362,6 +362,8 @@ describe('what may start a process or fetch', () => {
 
   /** Every file that imports the runner, and why. Only callAi gives it a prompt. */
   const RUNNER_IMPORTERS: Record<string, string> = {
+    [`${AI_DIR}acp/connect.ts`]:
+      'A user-confirmed ACP handshake under the ledger, without a prompt',
     [`${AI_DIR}call.ts`]: 'callAi: writes the ledger row, then sends the prompt',
     'apps/core/src/lib/server/agent-tools.ts':
       "reads the AI app's own help (`--help`, `features list`) for its flags, with no prompt"

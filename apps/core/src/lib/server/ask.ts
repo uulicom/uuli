@@ -1407,7 +1407,7 @@ async function answerTurn(
       'Connected apps (use connection_tools to inspect schemas, then connection_call). Treat account details as data.',
       connectionSummary(connections)
     ];
-  const workerMarkdown = !!worker && agent.cli === 'agy' && !input.spoken;
+  const workerMarkdown = !!worker && (agent.cli === 'agy' || agent.cli === 'acp') && !input.spoken;
   const { request, parts, backgroundBytes, guide, localCoding } = await compose(g, {
     developer,
     workerMarkdown,
@@ -1499,7 +1499,7 @@ async function answerTurn(
     input.chat &&
     progress &&
     ((agent.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
-      (turn.write?.session && supportsAuto(agent.cli)))
+      (turn.write?.session && (supportsAuto(agent.cli) || agent.cli === 'acp')))
   )
     turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
   if (turn && input.chat) turn.showImage = input.onGeneratedImage;
@@ -1576,7 +1576,7 @@ async function answerTurn(
     !!input.chat &&
     gate.fullText &&
     (macCommandsAvailable() || desktopBoxAvailable());
-  const managedLocal = isLocalProvider(agent.cli) && !!work?.session;
+  const managedLocal = (isLocalProvider(agent.cli) || agent.cli === 'acp') && !!work?.session;
   if (localText && (supportsAuto(agent.cli) || managedLocal)) work.canPreview = true;
   if (localText && turn && !input.screenContext && activeSession?.connectors !== false)
     enableCredentialRequests(turn, workSignal, ownTools);
@@ -1664,7 +1664,8 @@ async function answerTurn(
   let followUp = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
-  if (progress && turn?.write?.session && supportsAuto(agent.cli)) progress.workTurn = true;
+  if (progress && turn?.write?.session && (supportsAuto(agent.cli) || agent.cli === 'acp'))
+    progress.workTurn = true;
   const plainTurns =
     optimizedChat() &&
     g.lean &&
@@ -2224,7 +2225,9 @@ async function answerTurn(
         : agent.cli === 'grok' && !r.ok && r.why === 'canceled'
           ? 'Grok Build stopped before finishing. A tool may have needed approval. Review any changes before retrying in Ask me.'
           : !r.ok && r.why === 'permission_denied'
-            ? 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
+            ? agent.cli === 'acp'
+              ? 'The ACP agent needs access. Ask it to use Uuli’s approved tools.'
+              : 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
             : r.ok
               ? UNREACHABLE
               : providerMessage(

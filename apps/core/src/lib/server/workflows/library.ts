@@ -23,7 +23,7 @@ const stageSchema = z.object({
   targetOverride: z
     .object({
       profileId: z.string().optional(),
-      cli: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']),
+      cli: z.enum(['claude', 'codex', 'grok', 'agy', 'acp', 'ollama', 'lmstudio']),
       model: z.string().optional(),
       effort: z.string().optional(),
       mode: z.enum(['auto', 'approve', 'edits', 'ask', 'plan'])

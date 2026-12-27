@@ -165,7 +165,7 @@ function handoff(ask: PermitAsk) {
   const [task] = batch.tasks;
   if (task.preview || task.chain || task.sharedBranch || task.sourceTask) return;
   const agent = batch.specialists?.find((entry) => entry.id === task.agentId);
-  if (task.agentId && !agent) return;
+  if ((task.agentId && !agent) || agent?.provider === 'ACP') return;
   const detail = [
     agent?.label || batch.provider,
     batch.project,

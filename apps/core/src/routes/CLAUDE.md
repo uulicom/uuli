@@ -1,5 +1,7 @@
 # apps/core/src/routes
 
+- [api/acp/](api/acp/CLAUDE.md) owns desktop ACP discovery, confirmation, connection tests and removal.
+
 The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+layout.ts`: `ssr = false`); the server routes do the work in `lib/server/`.
 
 - `(app)/`: the dashboard's screens, one folder each (home, list, today, chats, drafts, matters, memory, buckets, mirror, organize, people, defender, settings). Their contract is `docs/design-2026-11-20.md`; what each holds is in `apps/core/CLAUDE.md`.

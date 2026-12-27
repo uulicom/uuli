@@ -151,7 +151,7 @@ export const featureEvents = {
     outcome: z.enum(['generated', 'recovered', 'fallback', 'disabled', 'failed'])
   }),
   'reveal.result': z.strictObject({
-    by: z.enum(['local', 'claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']),
+    by: z.enum(['local', 'claude', 'codex', 'grok', 'agy', 'acp', 'ollama', 'lmstudio']),
     ms: count,
     chapters: count,
     observations: count,
