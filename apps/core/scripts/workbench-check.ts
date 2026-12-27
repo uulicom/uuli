@@ -110,6 +110,7 @@ try {
         context: null
       };
       let project = true;
+      let multipleFiles = false;
       let remote = false;
       let runs = 0;
       let writes = 0;
@@ -215,22 +216,21 @@ try {
                 { op: '+', old: null, new: 1, text: 'const basil = 2;' }
               ]
             });
+          const files = multipleFiles ? ['src/reminders.ts', 'src/dates.ts'] : ['src/reminders.ts'];
           return json({
             git: true,
-            files: [
-              {
-                path: 'src/reminders.ts',
-                revision: '1',
-                status: 'M',
-                added: 1,
-                removed: 1,
-                unstaged: true
-              }
-            ],
-            turns: [{ turnId: 'abc', added: 1, removed: 1 }],
-            total: 1,
-            added: 1,
-            removed: 1
+            files: files.map((path) => ({
+              path,
+              revision: '1',
+              status: 'M',
+              added: 1,
+              removed: 1,
+              unstaged: true
+            })),
+            turns: [{ turnId: 'abc', added: files.length, removed: files.length }],
+            total: files.length,
+            added: files.length,
+            removed: files.length
           });
         }
         if (key.endsWith('/revert')) {
@@ -352,6 +352,7 @@ try {
         const fileWidth = () =>
           splitter.evaluate((s) => s.parentElement!.getBoundingClientRect().width);
         await splitter.waitFor();
+        assert.equal(await page.getByLabel('Filter files').count(), 0);
         const initial = await fileWidth();
         const grip = await splitter.boundingBox();
         assert(grip);
@@ -372,6 +373,7 @@ try {
         assert.equal(await splitter.count(), 0);
         await button('Files').click();
         assert.equal(await fileWidth(), initial + 48);
+        multipleFiles = true;
         await load();
         await splitter.waitFor();
         assert.equal(await fileWidth(), initial + 48);
@@ -399,6 +401,13 @@ try {
         // Widen the right dock after using the narrow file picker. Restore the saved
         // file width, then check that the inner divider leaves the outer one alone.
         await page.setViewportSize({ width: 1920, height: 1080 });
+        // The resize observer schedules the new workbench bounds for the next paint.
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            )
+        );
         const outer = await resize.boundingBox();
         assert(outer);
         await page.mouse.move(outer.x + 4, outer.y + 20);
