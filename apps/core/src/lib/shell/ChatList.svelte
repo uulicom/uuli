@@ -1226,7 +1226,10 @@
       aria-label={jumpLabel}
       aria-keyshortcuts={keys.aria('K')}
       aria-haspopup="dialog"
-      onclick={() => (palette.open = true)}
+      onclick={() => {
+        palette.query = '';
+        palette.open = true;
+      }}
     >
       <Icon name="search" size={17} />
     </button>

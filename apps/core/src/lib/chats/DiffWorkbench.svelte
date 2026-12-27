@@ -33,8 +33,11 @@
     turn = $state(''),
     query = $state('');
   let mode = $state<'unified' | 'split'>('unified');
-  let hidden = $state(false),
-    collapsed = $state<string[]>([]);
+  let width = $state(0);
+  const narrow = $derived(width < 680);
+  let hidden = $state<boolean>();
+  const showFiles = $derived(hidden === undefined ? !narrow : !hidden);
+  let collapsed = $state<string[]>([]);
   let editing = $state(false),
     busy = $state(false),
     loading = $state(false);
@@ -171,7 +174,7 @@
       ) {
         // Keep the mounted canvas and its scroll position when the file is unchanged.
         file = choice;
-      } else if (!more || !detail) void select(choice);
+      } else if (!more || !detail) await select(choice);
     } catch (e) {
       loading = false;
       if (!aborted(e)) failure = problem(e);
@@ -265,7 +268,19 @@
         next.turnId ? 'turn' : next.branch ? 'branch' : 'working',
         next.turnId ?? '',
         next.file
-      );
+      ).then(() => {
+        if (
+          next.revert &&
+          next.turnId &&
+          active &&
+          previousRequest === next &&
+          turn === next.turnId &&
+          !failure &&
+          !pending &&
+          listing
+        )
+          void prepare();
+      });
     });
   });
   onDestroy(() => controller?.abort());
@@ -280,18 +295,21 @@
 {/snippet}
 <section
   aria-label="Review changes"
+  bind:clientWidth={width}
   inert={!active}
   class="absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden"
   class:invisible={!active}
 >
-  <header class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle">
+  <header
+    class="change-summary flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle"
+  >
     <Button
       size="sm"
       variant="quiet"
       aria-label="Files"
-      aria-expanded={!hidden}
-      title={hidden ? 'Show files' : 'Hide files'}
-      onclick={() => (hidden = !hidden)}
+      aria-expanded={showFiles}
+      title={showFiles ? 'Hide files' : 'Show files'}
+      onclick={() => (hidden = showFiles)}
     >
       <Icon name="list" size={18} />
     </Button>
@@ -374,9 +392,9 @@
     </div>
   {/if}
   {#if listing?.total}
-    <div class="flex flex-1 min-h-0">
-      {#if !hidden}
-        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3">
+    <div class="relative flex flex-1 min-h-0">
+      {#if showFiles}
+        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3" class:overlay={narrow}>
           <input
             class="field text-small w-full h-8 px-3"
             type="search"
@@ -407,11 +425,14 @@
               {#if !collapsed.includes(folder) || query}
                 {#each items as item (item.path)}
                   <button
-                    class="entry text-small pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-2 rounded-8 text-start"
+                    class="entry change-file text-small pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-2 rounded-8 text-start"
                     aria-current={item.path === file?.path ? 'true' : undefined}
                     disabled={pending || loading}
                     title={item.path}
-                    onclick={() => select(item)}
+                    onclick={() => {
+                      if (narrow) hidden = true;
+                      void select(item);
+                    }}
                   >
                     <span
                       title={keys[item.status]}
@@ -604,9 +625,11 @@
     color: var(--color-accent-label);
     font-weight: 600;
   }
-  @media (max-width: 46rem) {
-    aside {
-      inline-size: min(42vw, 14rem);
-    }
+  aside.overlay {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    z-index: 10;
+    background: var(--color-surface-page);
   }
 </style>

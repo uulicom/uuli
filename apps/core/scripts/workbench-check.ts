@@ -1,0 +1,378 @@
+// Browser-only smoke test of the real layout, chat page, workbench and palette.
+// The fixture intercepts every request. No user data, repository or shell is opened.
+import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright-core';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import tailwind from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const files: Record<string, string> = {
+  'entry.js': `
+    import './src/app.css'
+    import {mount} from 'svelte'
+    import Fixture from './Fixture.svelte'
+    import {platform} from '#lib/platform.svelte.ts'
+    import {loadChats} from '#lib/chats/store.svelte.ts'
+    export async function start(){
+       await platform.load()
+       await loadChats()
+       mount(Fixture,{target:document.body})
+    }
+  `,
+  'Fixture.svelte': `
+    <script>
+      import Layout from './src/routes/(app)/+layout.svelte'
+      import Chat from './src/routes/(app)/chats/[id]/+page.svelte'
+    </script>
+    <Layout><Chat/></Layout>
+  `,
+  'router.js': `
+    export const page={params:{id:'chat'},url:new URL(location.href),state:{}}
+    export const afterNavigate=()=>{}
+    export const goto=async path=>{document.body.dataset.destination=path}
+    export const replaceState=()=>{}
+  `
+};
+const bundle = await build({
+  root,
+  configFile: false,
+  define: {
+    __UULI_BUILD__: JSON.stringify('test'),
+    __UULI_LOCAL_REVEAL_DIAGNOSTICS__: false,
+    __UULI_VERSION__: JSON.stringify('0.0.20')
+  },
+  resolve: {
+    alias: {
+      '#lib': root + 'src/lib',
+      '$app/state': root + 'router.js',
+      '$app/navigation': root + 'router.js'
+    }
+  },
+  plugins: [
+    svelte({ configFile: false }),
+    tailwind(),
+    {
+      name: 'fixture',
+      resolveId(id) {
+        if (id.startsWith('./') && files[id.slice(2)]) return root + id.slice(2);
+        if (id.startsWith(root) && files[id.slice(root.length)]) return id;
+      },
+      load(id) {
+        if (id.startsWith(root)) return files[id.slice(root.length)];
+      }
+    }
+  ],
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    rolldownOptions: {
+      input: root + 'entry.js',
+      preserveEntrySignatures: 'strict',
+      output: { entryFileNames: 'entry.js' }
+    }
+  },
+  logLevel: 'error'
+});
+assert('output' in bundle);
+const { output } = bundle;
+const origin = 'http://127.0.0.1/';
+const shots = process.env.WORKBENCH_SHOTS;
+if (shots) await mkdir(shots, { recursive: true });
+const browser = await (process.env.WORKBENCH_WEBKIT ? webkit : chromium).launch({
+  executablePath: process.env.WORKBENCH_WEBKIT
+    ? process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH
+    : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+});
+try {
+  for (const os of ['darwin', 'win32', 'linux'])
+    for (const scale of os === 'win32' ? [1, 1.25, 1.5] : [1]) {
+      const mac = os === 'darwin';
+      const mod = mac ? 'Meta' : 'Control';
+      const page = await browser.newPage({
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: 'reduce',
+        deviceScaleFactor: scale
+      });
+      page.setDefaultTimeout(5000);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => {
+        errors.push(e.message);
+        console.error(e.stack);
+      });
+      const row = {
+        id: 'chat',
+        title: 'Watering reminders',
+        updated_at: '2026-01-15T09:30:00.000Z',
+        project: 'garden',
+        context: null
+      };
+      let project = true;
+      let writes = 0;
+      await page.route('**/*', async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.origin + '/' !== origin) return route.abort();
+        const key = url.pathname;
+        if (key === '/chats/chat')
+          return route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html><html><body style="height:100vh"></body></html>'
+          });
+        const chunk = output.find((item) => '/' + item.fileName === key);
+        if (chunk)
+          return route.fulfill(
+            chunk.type === 'chunk'
+              ? { contentType: 'application/javascript', body: chunk.code }
+              : { body: Buffer.from(chunk.source) }
+          );
+        const json = (value: unknown) => route.fulfill({ json: value });
+        if (key === '/api/platform')
+          return json({
+            os,
+            worktreeDesktop: true,
+            macDesktop: mac,
+            linuxDesktop: os === 'linux',
+            machine: mac ? 'Mac' : os === 'linux' ? 'computer' : 'PC',
+            features: {},
+            sample: false
+          });
+        if (key === '/api/chats')
+          return json({ chats: [row], active: {}, links: {}, rows: {}, servers: [] });
+        if (key === '/api/chats/chat')
+          return json({
+            chat: row,
+            messages: [
+              { id: 'q', role: 'you', text: 'Show me the difference in my reminder schedule.' },
+              {
+                id: 'a',
+                role: 'uuli',
+                text: 'Basil now gets a reminder every two days. The other reminders are unchanged.'
+              }
+            ]
+          });
+        if (key === '/api/chats/chat/work') {
+          if (req.method() === 'POST') return json({ ok: true, expires: Date.now() + 60000 });
+          return json({
+            session: null,
+            offers: [],
+            project: project ? { path: '/Garden', shown: 'Garden' } : null
+          });
+        }
+        if (key === '/api/projects')
+          return json({
+            projects: [{ id: 'garden', name: 'Garden', path: '~/Garden', code: true }],
+            chats: project ? [row] : [],
+            defaults: {}
+          });
+        if (key === '/api/chat-models')
+          return json({
+            profiles: ['codex', 'claude'].map((cli) => ({
+              cli,
+              id: cli,
+              label: 'Default',
+              models: [],
+              inherited: {},
+              saved: {}
+            })),
+            primary: 'codex',
+            choice: null
+          });
+        if (key === '/api/chats/chat/diffs') {
+          if (req.method() !== 'GET') writes++;
+          if (url.searchParams.get('path'))
+            return json({
+              lines: [
+                { op: '-', old: 1, new: null, text: 'const basil = 3;' },
+                { op: '+', old: null, new: 1, text: 'const basil = 2;' }
+              ]
+            });
+          return json({
+            git: true,
+            files: [
+              {
+                path: 'src/reminders.ts',
+                revision: '1',
+                status: 'M',
+                added: 1,
+                removed: 1,
+                unstaged: true
+              }
+            ],
+            turns: [{ turnId: 'abc', added: 1, removed: 1 }],
+            total: 1,
+            added: 1,
+            removed: 1
+          });
+        }
+        if (key.endsWith('/revert')) {
+          if (req.method() !== 'GET') writes++;
+          return json({ files: [{ path: 'src/reminders.ts', status: 'M' }], revision: '1' });
+        }
+        if (key === '/api/unfinished') return json([]);
+        if (key === '/api/agents/faces') return json([]);
+        if (key === '/api/hosts') return json({ aliases: [], host: null });
+        if (key === '/api/watch') return json({ on: false, paused: false, collecting: false });
+        if (key === '/api/keepers/events') return route.abort();
+        return route.fulfill({ status: 404, json: {} });
+      });
+      async function load() {
+        await page.goto(origin + 'chats/chat');
+        const css = output.find((asset) => asset.fileName.endsWith('.css'));
+        assert(css?.type === 'asset');
+        await page.addStyleTag({ content: String(css.source) });
+        await page.evaluate(async () => {
+          const fake = window as unknown as {
+            __TAURI_INTERNALS__: {
+              metadata: { currentWindow: { label: string } };
+              invoke: (name: string, args: { since: number }) => Promise<unknown>;
+            };
+          };
+          fake.__TAURI_INTERNALS__ = {
+            metadata: { currentWindow: { label: 'fixture' } },
+            invoke: async (name, args) => {
+              if (name === 'pty_list') return { tabs: [], shells: ['bash'] };
+              if (name === 'pty_create')
+                return {
+                  ptyId: 't',
+                  title: 'bash',
+                  worktreePath: '/Garden',
+                  cols: 90,
+                  rows: 16,
+                  alive: true
+                };
+              if (name === 'pty_attach') {
+                if (args.since) await new Promise((next) => setTimeout(next, 100));
+                return {
+                  next: 1,
+                  exitCode: null,
+                  data: args.since ? '' : btoa('Garden\r\n\x1b[32mTests passed\x1b[0m\r\n$ ')
+                };
+              }
+            }
+          };
+          const entry = '/entry.js';
+          await (await import(entry)).start();
+        });
+      }
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const box = page.getByRole('dialog').getByRole('combobox');
+      async function capture(name: string) {
+        if (shots)
+          await page.screenshot({ path: shots + '/' + os + '-' + scale + '-' + name + '.png' });
+      }
+      try {
+        await load();
+        await button('Open commands').waitFor();
+        await page.keyboard.press(mod + '+k');
+        await box.fill('x');
+        await page.keyboard.press('Backspace');
+        await button('Chats & projects').waitFor();
+        await page.keyboard.press('Backspace');
+        await button('Chats & projects').waitFor({ state: 'hidden' });
+        await box.fill('grdn');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(
+          () => document.body.dataset.destination === '/projects?id=garden'
+        );
+        await page.keyboard.press(mod + '+j');
+        await page.locator('.xterm').waitFor();
+        await capture('terminal');
+        await page.keyboard.press(mod + '+k');
+        await box.fill('checks');
+        await page.keyboard.press('Enter');
+        await button('bash 1 Output').click();
+        await page.locator('.xterm').waitFor();
+        await page.keyboard.press(mod + '+Shift+d');
+        await page.getByText('src/reminders.ts', { exact: true }).first().waitFor();
+        await button('Dock on right').click();
+        const resize = button('Resize workbench');
+        await resize.focus();
+        await page.keyboard.press('ArrowLeft');
+        await page.waitForFunction(
+          () => document.querySelector('[aria-label=Workbench]')?.clientWidth === 477
+        );
+        const bounds = await resize.boundingBox();
+        assert(bounds);
+        await page.mouse.move(bounds.x + 4, bounds.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(bounds.x + 28, bounds.y + 20);
+        await page.mouse.up();
+        await page.waitForFunction(
+          () => document.querySelector('[aria-label=Workbench]')?.clientWidth === 453
+        );
+        for (const width of [1280, 1920]) {
+          await page.setViewportSize({
+            width: Math.round(width / scale),
+            height: Math.round((width === 1280 ? 800 : 1080) / scale)
+          });
+          for (const mode of ['light', 'dark']) {
+            await page.evaluate(
+              (theme) => document.documentElement.classList.toggle('dark', theme === 'dark'),
+              mode
+            );
+            await page.evaluate(
+              () =>
+                new Promise<void>((done) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => done()))
+                )
+            );
+            await capture('diff-' + width + '-' + mode);
+            const overflow = await page.evaluate(() =>
+              [
+                ...document.querySelectorAll<HTMLElement>(
+                  '#screen,.bench-frame,.chat-header,[aria-label=Workbench],[aria-label="Workbench panels"],[aria-label="Project chat"],.change-summary'
+                )
+              ]
+                .filter((e) => e.scrollWidth > e.clientWidth + 1)
+                .map((e) => e.getAttribute('aria-label') || e.className)
+            );
+            assert.deepEqual(overflow, []);
+          }
+        }
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.keyboard.press(mod + '+k');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowUp');
+        assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-toggle-terminal');
+        await box.fill('cmpct');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-density=compact]').waitFor();
+        await page.keyboard.press(mod + '+Shift+p');
+        await page
+          .getByText('Open a file from chat or start a project preview to see it here.')
+          .waitFor();
+        await page.keyboard.press(mod + '+k');
+        await box.fill('revert');
+        await page.getByText('Revert last turn').waitFor();
+        await page.keyboard.press('Enter');
+        await button('Revert turn').waitFor();
+        assert.equal(writes, 0);
+        await page.keyboard.press('Escape');
+        await button('Revert turn').waitFor({ state: 'hidden' });
+        await page.keyboard.press(mod + '+k');
+        await box.waitFor();
+        await capture('palette');
+        await page.keyboard.press('Escape');
+        await box.waitFor({ state: 'hidden' });
+        await load();
+        await button('Dock at bottom').waitFor();
+        project = false;
+        await load();
+        await page.getByText('Show me the difference in my reminder schedule.').waitFor();
+        assert.equal(await page.locator('[aria-label=Workbench]').count(), 0);
+        assert.deepEqual(errors, []);
+        console.log(os + ' ' + scale + ' passed');
+      } catch (err) {
+        await capture('failure');
+        console.error((await page.locator('body').innerText()).slice(-1200));
+        throw err;
+      } finally {
+        await page.close();
+      }
+    }
+} finally {
+  await browser.close();
+}

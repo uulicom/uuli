@@ -171,15 +171,32 @@
    * the thinking line. Send now restarts the reply with all queued messages.
    */
   import ServerLogSession from '#lib/chats/ServerLogSession.svelte';
+  import BuilderWorkbench from '#lib/chats/BuilderWorkbench.svelte';
+  import { library as projectLibrary } from '#lib/chats/projects.svelte.ts';
+  import { palette } from '#lib/shell/palette.svelte.ts';
+  import type { Command } from '#lib/ui/commands.ts';
+  import type { DiffPage } from '#lib/chats/diff-types.ts';
   import PreviewStrip from '#lib/chats/PreviewStrip.svelte';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
   setPreviewTabs(previews);
   const id = $derived(page.params.id ?? '');
+  let bench = $state<ReturnType<typeof BuilderWorkbench>>();
+  let benchWidth = $state(0),
+    benchHeight = $state(0),
+    expanded = $state(false),
+    covered = $state(false);
+  const projectId = $derived(projectLibrary.chats.find((c) => c.id === id)?.project);
+  $effect.pre(() => {
+    id;
+    previews.tabs = [];
+    previews.active = '';
+    expanded = false;
+  });
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
-    const shown = previews.reviewing || previews.current?.log ? null : id;
+    const shown = covered ? null : id;
     permits.shownIn = shown;
     return () => {
       if (permits.shownIn === shown) permits.shownIn = null;
@@ -1100,6 +1117,7 @@
   const openReview: OpenChanges = (request = {}) => {
     if (!reviewSpace) return toast('Open a project to review changes.');
     review = { space: reviewSpace, request };
+    expanded = true;
     previews.active = 'changes';
   };
   setContext<OpenChanges>(reviewKey, openReview);
@@ -1412,6 +1430,105 @@
       !chat.archived_at &&
       !!(work.view?.session || work.view?.project)
   );
+  let changed = $state.raw<DiffPage>();
+  $effect(() => {
+    changed = undefined;
+    if (!palette.open || !terminalAvailable) return;
+    const abort = new AbortController();
+    const path = '/api/chats/' + encodeURIComponent(id) + '/diffs?scope=working';
+    void fetch(path, { signal: abort.signal, cache: 'no-store' })
+      .then(async (r) => {
+        const result = r.ok ? ((await r.json()) as DiffPage) : undefined;
+        if (!abort.signal.aborted) changed = result;
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  });
+  const chatCommands = $derived.by<Command[]>(() => {
+    const mac = platform.os === 'darwin';
+    const rows: Command[] = [];
+    if (terminalAvailable) {
+      rows.push(
+        {
+          id: 'toggle-terminal',
+          label: 'Toggle terminal',
+          icon: 'terminal',
+          keys: mac ? '⌘J' : 'Ctrl+J',
+          run: () => {
+            if (workspaceTools && previews.active !== 'terminal') workspaceTools.openTerminal();
+            else terminalDrawer?.toggle();
+          }
+        },
+        {
+          id: 'open-diffs',
+          label: 'Open diffs',
+          words: 'review changes',
+          icon: 'layers',
+          keys: mac ? '⌘⇧D' : 'Ctrl+Shift+D',
+          run: () => bench?.show('changes')
+        },
+        {
+          id: 'open-preview',
+          label: 'Open preview',
+          icon: 'eye',
+          keys: mac ? '⌘⇧P' : 'Ctrl+Shift+P',
+          run: () => bench?.show('preview')
+        },
+        {
+          id: 'open-checks',
+          label: 'Show checks & logs',
+          icon: 'activity',
+          run: () => bench?.show('checks')
+        }
+      );
+      const turnId = changed?.turns[0]?.turnId;
+      if (turnId)
+        rows.push({
+          id: 'revert-turn',
+          label: 'Revert last turn',
+          hint: 'Review first',
+          icon: 'undo',
+          run: () => openReview({ turnId, revert: true })
+        });
+      for (const file of changed?.files ?? [])
+        rows.push({
+          id: 'diff-' + file.path,
+          icon: 'file',
+          label: file.path,
+          hint: 'Changes',
+          run: () => openReview({ file: file.path })
+        });
+    }
+    rows.push({
+      id: 'find-in-chat',
+      label: 'Find in chat',
+      icon: 'search',
+      run: () => {
+        previews.active = '';
+        void tick().then(() => finder?.open());
+      }
+    });
+    if (!guest && !addressed.length) rows.push(...(modelPicker?.providerCommands() ?? []));
+    return rows;
+  });
+  $effect(() => {
+    const chatId = id;
+    palette.context = {
+      chat: chatId,
+      get label() {
+        return chats.titles[chatId] || chat?.title || 'New chat';
+      },
+      get project() {
+        return terminalAvailable;
+      },
+      get rows() {
+        return chatCommands;
+      }
+    };
+    return () => {
+      if (palette.context?.chat === chatId) palette.context = undefined;
+    };
+  });
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
 </script>
@@ -1919,43 +2036,165 @@
     {/key}
   </header>
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
-  <PreviewStrip
-    changes={changesAvailable}
-    mac={platform.os === 'darwin'}
-    count={work.view?.session?.files.length}
-  />
-  <div class="relative min-h-0 flex-1">
-    {#if review && review.space === reviewSpace}
-      {#key review.space}
-        <DiffWorkbench
-          chat={id}
-          request={review.request}
-          completed={thinking ? null : (lastLine?.id ?? '')}
-          active={previews.reviewing}
-          oninsert={insertExcerpt}
-          onchange={() => void work.load(id)}
-        />
-      {/key}
-    {/if}
-    {#each previews.tabs as tab (tab.id)}
-      {#if tab.log}
-        <div
-          class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
-          class:hidden={previews.active !== tab.id}
+  {#if terminalAvailable}
+    <nav
+      aria-label="Project chat"
+      class="@container flex min-w-0 items-center gap-1.5 flex-wrap text-small shrink-0 border-b border-border-subtle bg-surface-card px-3 py-1.5 text-content-secondary"
+    >
+      <button
+        type="button"
+        class="bench-tab"
+        aria-current={!covered ? 'page' : undefined}
+        onclick={() => (previews.active = '')}
+      >
+        <Icon name="chat" size={16} /> Chat
+      </button>
+      <button
+        type="button"
+        class="bench-tab"
+        title="Review changes"
+        aria-current={covered && previews.reviewing ? 'page' : undefined}
+        onclick={() => {
+          expanded = true;
+          previews.active = 'changes';
+        }}
+      >
+        <Icon name="layers" size={16} /> Changes
+        {#if work.view?.session?.files.length}<span
+            class="text-caption rounded-6 bg-surface-inset px-1.5 tabular-nums"
+          >
+            {work.view.session.files.length}
+          </span>{/if}
+      </button>
+      {#if covered}
+        {#each bench?.fullTabs() ?? [] as tab}
+          <button
+            type="button"
+            class="bench-tab"
+            aria-label={tab.label}
+            title={tab.label}
+            aria-current={previews.tool === tab.id ? 'page' : undefined}
+            onclick={() => bench?.show(tab.id, true)}
+          >
+            <Icon name={tab.icon} size={16} />
+            <span class="hidden @min-[820px]:block">{tab.label}</span>
+          </button>
+        {/each}
+      {/if}
+      <div class="ms-auto"></div>
+      <button
+        type="button"
+        class="bench-tab"
+        aria-label="Open commands"
+        title="Open commands"
+        onclick={() => (palette.open = true)}
+      >
+        <Icon name="search" size={15} /><kbd class="hidden @min-[460px]:block text-caption">
+          {platform.os === 'darwin' ? '⌘K' : 'Ctrl+K'}
+        </kbd>
+      </button>
+      {#if covered && bench?.canSplit()}
+        <button
+          type="button"
+          class="bench-tab"
+          aria-label="Show beside chat"
+          title="Show beside chat"
+          onclick={() => bench?.split()}
         >
-          <ServerLogSession id={tab.id} active={previews.active === tab.id} />
+          <Icon name="dock-small" size={17} />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="bench-tab"
+          aria-label="Toggle workbench"
+          aria-pressed={!!previews.active}
+          title={previews.active ? 'Close workbench' : 'Open workbench'}
+          onclick={() => bench?.toggle()}
+        >
+          <Icon name={covered ? 'x' : 'dock-right'} size={17} />
+        </button>
+      {/if}
+    </nav>
+  {:else}
+    <PreviewStrip
+      changes={changesAvailable}
+      mac={platform.os === 'darwin'}
+      count={work.view?.session?.files.length}
+    />
+  {/if}
+  <div
+    class="bench-frame relative min-h-0 min-w-0 flex flex-col-reverse flex-1"
+    bind:clientWidth={benchWidth}
+    bind:clientHeight={benchHeight}
+  >
+    <BuilderWorkbench
+      bind:this={bench}
+      chat={id}
+      project={projectId ?? ''}
+      enabled={terminalAvailable}
+      width={benchWidth}
+      height={benchHeight}
+      bind:expanded
+      bind:covered
+      outputs={terminalDrawer?.outputs()}
+      onTerminal={() => terminalDrawer?.show()}
+    >
+      {#if review && review.space === reviewSpace}
+        {#key review.space}
+          <DiffWorkbench
+            chat={id}
+            request={review.request}
+            completed={thinking ? null : (lastLine?.id ?? '')}
+            active={previews.reviewing}
+            oninsert={insertExcerpt}
+            onchange={() => void work.load(id)}
+          />
+        {/key}
+      {/if}
+      {#each previews.tabs as tab (tab.id)}
+        {#if tab.log}
+          <div
+            class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
+            class:hidden={previews.active !== tab.id}
+          >
+            <ServerLogSession id={tab.id} active={previews.active === tab.id} />
+          </div>
+        {/if}
+      {/each}
+      {#if previews.current && !previews.current.log}
+        <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
+          {#key previews.current.id}{@render previews.current.body(true)}{/key}
         </div>
       {/if}
-    {/each}
-    {#if previews.current && !previews.current.log}
-      <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
-        {#key previews.current.id}{@render previews.current.body(true)}{/key}
-      </div>
-    {/if}
+      {#if terminalAvailable}
+        {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
+          <TerminalDrawer
+            bind:this={terminalDrawer}
+            chat={id}
+            session={work.view?.session?.id ?? ''}
+            shown={previews.active === 'terminal'}
+            onvisibility={(open) => {
+              if (open) {
+                previews.active = 'terminal';
+              } else if (previews.active === 'terminal') previews.active = '';
+            }}
+            openPreferred={workspaceTools?.openTerminal}
+            onFresh={async (project) => {
+              const target = id;
+              previews.active = '';
+              await tick();
+              if (workBar && target === id) await workBar.reviewFresh(project);
+            }}
+            onInsert={insertExcerpt}
+          />
+        {/key}
+      {/if}
+    </BuilderWorkbench>
     <div
-      class="flex h-full min-h-0 flex-col"
-      inert={!!previews.current || previews.reviewing}
-      class:invisible={!!previews.current || previews.reviewing}
+      class="relative flex flex-1 min-w-0 min-h-0 flex-col"
+      inert={covered}
+      class:invisible={covered}
     >
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
@@ -2050,7 +2289,7 @@
             />{/key}{/if}
         <div
           bind:this={content}
-          class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+          class="chat-messages @container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
         >
           {#each timeline as l (l.key ?? l.id)}
             <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
@@ -3174,23 +3413,6 @@
       </div>
     </div>
   </div>
-  {#if terminalAvailable}
-    {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
-      <TerminalDrawer
-        bind:this={terminalDrawer}
-        chat={id}
-        session={work.view?.session?.id ?? ''}
-        openPreferred={workspaceTools?.openTerminal}
-        onFresh={async (project) => {
-          const target = id;
-          previews.active = '';
-          await tick();
-          if (workBar && target === id) await workBar.reviewFresh(project);
-        }}
-        onInsert={insertExcerpt}
-      />
-    {/key}
-  {/if}
 </main>
 {#if content}
   {#key id}
@@ -3224,6 +3446,27 @@
 {/if}
 
 <style>
+  .bench-frame:has(> :global(.split-right)) {
+    flex-direction: row-reverse;
+  }
+  .bench-tab {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding-inline: 0.5rem;
+    min-block-size: 2rem;
+    border-radius: var(--radius-8);
+    font-weight: 500;
+  }
+  .bench-tab:hover {
+    background: var(--color-surface-card-hover);
+  }
+  .bench-tab[aria-current],
+  .bench-tab[aria-pressed='true'] {
+    color: var(--color-accent-label);
+    background: var(--color-surface-page);
+    box-shadow: inset 0 0 0 1px var(--color-accent-line);
+  }
   /* Linux has its own system title bar. Leave the message history readable
      when a workflow, work session and composer share a short window. */
   .linux-chat .chat-header {

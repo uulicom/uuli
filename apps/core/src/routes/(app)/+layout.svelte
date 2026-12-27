@@ -22,6 +22,7 @@
   import { refreshKept } from '#lib/keepers/store.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import PermitLayer from '#lib/permits/PermitLayer.svelte';
+  import { density } from '#lib/settings/density.svelte.ts';
   import Palette from '#lib/shell/Palette.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
@@ -143,14 +144,17 @@
       return;
     }
     // Command K on the Mac, Ctrl+K on Windows and Linux.
-    if (!platform.shortcut.held(e)) return;
-    if (e.key === 'k') {
+    if (
+      !platform.shortcut.held(e) ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.repeat ||
+      document.querySelector('dialog[open],[aria-modal="true"]')
+    )
+      return;
+    if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      const search = document.querySelector<HTMLInputElement>('#settings-search');
-      if (search && !palette.open) {
-        search.focus();
-        search.select();
-      } else palette.open = !palette.open;
+      palette.open = !palette.open;
     } else if (e.key === 'n') {
       e.preventDefault();
       palette.open = false;
@@ -194,7 +198,7 @@
     transition:fade={{ duration: ms(120) }}
   ></button>
 {/if}
-<div class="flex h-full" inert={palette.open}>
+<div class="flex h-full" data-density={density.value} inert={palette.open}>
   {#if page.url.pathname === '/settings'}<SettingsNav open={menu} {back} />{:else}<Sidebar
       open={menu}
     />{/if}
@@ -218,7 +222,7 @@
   <TelemetryConsent daily={notice} busy={saving} choose={answerNotice} />
 {/if}
 <WorktreeCleanup />
-<Palette />
+<Palette pair={() => (linkPhone = true)} />
 <HudActivity />
 <PermitLayer />
 <Toasts />
