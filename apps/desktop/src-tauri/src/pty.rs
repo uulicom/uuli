@@ -60,6 +60,8 @@ impl Remote {
             "USER",
             "USERPROFILE",
             "SystemRoot",
+            #[cfg(windows)]
+            "ProgramData",
             "PATH",
             "SSH_AUTH_SOCK",
             "TMPDIR",
@@ -777,6 +779,23 @@ pub async fn pty_close(window: WebviewWindow, grant: Grant, pty_id: String) -> R
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[cfg(windows)]
+    #[test]
+    fn remote_pty_preserves_the_windows_openssh_system_folder() {
+        let remote = Remote {
+            binding: "fixture".into(),
+            alias: "example".into(),
+            program: "ssh.exe".into(),
+            args: vec![],
+            folder: "~/demo".into(),
+            open: true,
+        };
+        let program_data = std::env::var_os("ProgramData").expect("Windows system data");
+        let cmd = remote.command();
+        assert_eq!(cmd.get_env("ProgramData"), Some(program_data.as_os_str()));
+        assert!(cmd.get_env("CARGO_MANIFEST_DIR").is_none());
+    }
 
     fn sample(path: &Path) -> Scope {
         #[cfg(windows)]

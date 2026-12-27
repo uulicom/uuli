@@ -3,7 +3,7 @@ import { lstat, mkdir, writeFile, readFile, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory, uuliHome } from '@uuli/memory';
-import { openSSH, sshPath } from '@uuli/platform';
+import { openSSH, sshPath, needsGitKeyscan } from '@uuli/platform';
 import { activeDeadline } from '../decision-time.ts';
 import { projectKey } from '../folder-defaults.ts';
 import { addable } from '../live/write-scope.ts';
@@ -153,34 +153,46 @@ export function collect(child: Process, opt: Options = {}) {
 }
 export async function probe(d: Destination) {
   if (!(await allowed()) || !safeName(d.hostname) || !safeName(d.alias)) throw fail();
-  return ledger(d.alias, async () => {
-    const resp = await collect(
-      openSSH('ssh-keyscan', ['-T', '5', '-t', 'ed25519', '-p', String(d.port), d.hostname]),
-      { limit: 16384, timeout: 8000, signal: sharingSignal() }
-    );
-    if (resp.code !== 0) throw fail();
-    // Some OpenSSH builds write the SSH banner to stdout as a comment.
-    // Multiple addresses may repeat a key, but never choose between distinct keys.
-    const names = new Set([
-      d.hostname.toLowerCase(),
-      '[' + d.hostname.toLowerCase() + ']:' + d.port
-    ]);
-    let key: string | undefined;
-    for (const row of resp.stdout.split(/\r?\n/)) {
-      const line = row.trim();
-      if (!line || line.startsWith('#')) continue;
-      const [name, kind, value, extra] = line.split(/\s+/);
-      if (!names.has(name.toLowerCase()) || kind !== 'ssh-ed25519' || !value || extra) throw fail();
-      const next = kind + ' ' + value;
-      if (key && key !== next) throw fail();
-      key = next;
-    }
-    if (!key) throw fail();
-    const fingerprint = hostKey(key);
-    const existing = await (await memory()).getSetting<string>('ssh-pin:' + hostId(d));
-    if (existing && existing !== fingerprint) throw Error('Host key changed. Connection blocked.');
-    return { fingerprint, key };
-  });
+  const signal = sharingSignal();
+  const scan = (program: 'ssh-keyscan' | 'git-ssh-keyscan') =>
+    ledger(d.alias, async () => {
+      if (signal.aborted) throw fail();
+      const resp = await collect(
+        openSSH(program, ['-T', '5', '-t', 'ed25519', '-p', String(d.port), d.hostname]),
+        { limit: 16384, timeout: 8000, signal }
+      );
+      if (program === 'ssh-keyscan' && needsGitKeyscan(resp)) return null;
+      if (resp.code !== 0) throw fail();
+      // Some OpenSSH builds write the SSH banner to stdout as a comment.
+      // Multiple addresses may repeat a key, but never choose between distinct keys.
+      const names = new Set([
+        d.hostname.toLowerCase(),
+        '[' + d.hostname.toLowerCase() + ']:' + d.port
+      ]);
+      let key: string | undefined;
+      for (const row of resp.stdout.split(/\r?\n/)) {
+        const line = row.trim();
+        if (!line || line.startsWith('#')) continue;
+        const [name, kind, value, extra] = line.split(/\s+/);
+        if (!names.has(name.toLowerCase()) || kind !== 'ssh-ed25519' || !value || extra)
+          throw fail();
+        const next = kind + ' ' + value;
+        if (key && key !== next) throw fail();
+        key = next;
+      }
+      if (!key) throw fail();
+      const fingerprint = hostKey(key);
+      const existing = await (await memory()).getSetting<string>('ssh-pin:' + hostId(d));
+      if (existing && existing !== fingerprint)
+        throw Error('Host key changed. Connection blocked.');
+      return { fingerprint, key };
+    });
+  const native = await scan('ssh-keyscan');
+  if (native) return native;
+  if (signal.aborted || !(await allowed())) throw fail();
+  const next = await scan('git-ssh-keyscan');
+  if (!next) throw fail();
+  return next;
 }
 // Never evaluate remote path input as a command. The terminal uses a login shell
 // only after cd succeeds. Agent launches can request an empty, private directory.

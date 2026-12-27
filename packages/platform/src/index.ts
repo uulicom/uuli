@@ -92,5 +92,5 @@ export { directInterface } from './actions/tailscale.ts';
 export async function checkpointGit(folder: string, common: string, registration: string) {
   return (await import('./actions/checkpoint-git.ts')).checkpointGit(folder, common, registration);
 }
-export { openSSH, sshPath } from './ssh.ts';
+export { openSSH, sshPath, needsGitKeyscan } from './ssh.ts';
 export { tailscaleStatus } from './actions/tailscale.ts';

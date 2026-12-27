@@ -18,6 +18,7 @@ const calls: { program: string; args: string[] }[] = [];
 const first = Buffer.alloc(51, 1).toString('base64');
 let serverKey = first;
 let keyscanOutput: string | undefined;
+let scannerIncompatible = false;
 function openSSH(program: string, args: string[]) {
   calls.push({ program, args });
   const child = Object.assign(new EventEmitter(), {
@@ -27,8 +28,14 @@ function openSSH(program: string, args: string[]) {
     kill: () => false
   });
   setImmediate(() => {
+    if (scannerIncompatible && program === 'ssh-keyscan') {
+      child.stdout.end();
+      child.stderr.end('choose_kex: unsupported KEX method example\r\n');
+      child.emit('close', 1);
+      return;
+    }
     child.stdout.end(
-      program === 'ssh-keyscan'
+      program === 'ssh-keyscan' || program === 'git-ssh-keyscan'
         ? (keyscanOutput ?? 'box.invalid ssh-ed25519 ' + serverKey + '\n')
         : args.at(-1)?.includes('rev-parse')
           ? 'true\n'
@@ -39,7 +46,14 @@ function openSSH(program: string, args: string[]) {
   });
   return child;
 }
-mock.module('@uuli/platform', { exports: { ...platform, openSSH } });
+mock.module('@uuli/platform', {
+  exports: {
+    ...platform,
+    openSSH,
+    needsGitKeyscan: (result: Parameters<typeof platform.needsGitKeyscan>[0]) =>
+      platform.needsGitKeyscan(result, 'win32')
+  }
+});
 const { parseAliases, parsePeers } = await import('#lib/server/hosts/ssh-discovery.ts');
 const {
   probe,
@@ -178,6 +192,38 @@ test('keyscan accepts Mac banner comments and repeated keys, rejects ambiguous o
     keyscanOutput = undefined;
   }
 });
+test('a Windows fallback scan uses the same target, ledger and pinned key checks', async () => {
+  const m = await memory();
+  await m.setSetting('access', access);
+  const d = { ...destination, alias: 'orchard' };
+  const start = calls.length;
+  scannerIncompatible = true;
+  try {
+    keyscanOutput = 'box.invalid ssh-ed25519 ' + first + '\n';
+    const info = await probe(d);
+    assert.equal(info.key, 'ssh-ed25519 ' + first);
+    assert.deepEqual(
+      calls.slice(start).map((c) => c.program),
+      ['ssh-keyscan', 'git-ssh-keyscan']
+    );
+    assert.deepEqual(calls[start].args, calls[start + 1].args);
+    const rows = await m.egress({ limit: 10 });
+    assert.equal(
+      rows.filter((r) => r.purpose === 'remote-ssh' && r.to === 'ssh:orchard').length,
+      2
+    );
+    await connectHost('orchard-chat', { ...d, kind: 'ssh', ...info, folder: '~/Garden' });
+    keyscanOutput = 'other.invalid ssh-ed25519 ' + first + '\n';
+    await assert.rejects(probe(d));
+    keyscanOutput = 'box.invalid ssh-ed25519 ' + Buffer.alloc(51, 3).toString('base64') + '\n';
+    await assert.rejects(probe(d), /Host key changed/);
+  } finally {
+    scannerIncompatible = false;
+    keyscanOutput = undefined;
+    await disconnectHost('orchard-chat');
+  }
+});
+
 test('host approval binds the exact account, remote folder and local project and respects active terminal leases', async () => {
   const { POST } = await import('../src/routes/api/hosts/+server.ts');
   const { createChat } = await import('#lib/server/chats.ts');
