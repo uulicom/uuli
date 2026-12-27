@@ -464,10 +464,24 @@ fn install_package(update: &Update, path: &Path) -> Option<fs::File> {
     sealed_file(path, size, digest.into())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn package_digest(mut package: impl std::io::Read) -> std::io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match package.read(&mut buffer) {
+            Ok(0) => return Ok(digest.finalize().into()),
+            Ok(n) => digest.update(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn sealed_file(path: &Path, size: u64, expected: [u8; 32]) -> Option<fs::File> {
     use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
-    use sha2::{Digest, Sha256};
     use std::io::{copy, Read, Seek};
     let mut package = fs::File::from(
         memfd_create(
@@ -488,9 +502,7 @@ fn sealed_file(path: &Path, size: u64, expected: [u8; 32]) -> Option<fs::File> {
     )
     .ok()?;
     package.rewind().ok()?;
-    let mut digest = Sha256::new();
-    copy(&mut package, &mut digest).ok()?;
-    let actual: [u8; 32] = digest.finalize().into();
+    let actual = package_digest(&mut package).ok()?;
     (actual == expected).then_some(package)
 }
 
@@ -687,6 +699,15 @@ mod tests {
         assert_eq!(launch.phase, Phase::Failed);
         launch.choose("open", None);
         assert_eq!(launch.phase, Phase::Open);
+    }
+
+    #[test]
+    fn linux_package_digest_includes_the_final_partial_buffer() {
+        use sha2::{Digest, Sha256};
+        let mut data = vec![0; 128 * 1024];
+        data.extend_from_slice(b"last bytes");
+        let expected: [u8; 32] = Sha256::digest(&data).into();
+        assert_eq!(package_digest(data.as_slice()).unwrap(), expected);
     }
 
     #[cfg(target_os = "linux")]
