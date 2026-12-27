@@ -94,6 +94,8 @@ A command past its limit is stopped with SIGTERM (`runAction`); the app in front
 
 ## Starting programs on Windows
 
+- `src/ssh.ts` and the native SSH terminal preserve `ProgramData` on Windows. When the system scanner reports an unsupported key exchange with no key, retry discovery only with Git for Windows’ `usr/bin/ssh-keyscan.exe` under the system drive’s Program Files. Reject redirected paths. Keep the system SSH client for connections and require the same reviewed ED25519 fingerprint.
+
 Windows reads a path that starts with `/` (`/usr/bin/mdls`), or with a single `\`, from the root of the current drive, and any signed-in account may create a folder there. So another account could put a program at `C:\usr\bin\mdls.exe` for Uuli to run as this user. On Windows, therefore:
 
 - `run` never starts such a path (`rootedWithoutDrive` in `src/exec.ts`). It answers as for a program that is not there (`ok: false`, `code: null`) and logs one line per path. The funnel's runner is this `run`; the core's Mac-only helpers (Defender, People, the agent icon's Mac commands, setup) call it too.
