@@ -472,9 +472,15 @@ async function snapshotRepo(folder: string) {
   return { tree: { source: folder, folder, common, branch: 'uuli/snapshot' }, allowed };
 }
 
+export function checkoutRegistration(folder: string, common: string) {
+  const marker = join(folder, '.git');
+  if (commonDir(folder) !== common) return null;
+  return common === marker ? common : markerTarget(marker);
+}
+
 // Copy Git's stat cache so only dirty and untracked paths need live file checks.
 // Unreferenced trees expire with Git GC. Never update a checkout's own index.
-export async function snapshotWorktreeTree(folder: string) {
+export async function snapshotWorktreeTree(folder: string, include?: (file: string) => boolean) {
   let scratch: string | undefined;
   try {
     const repo = await snapshotRepo(folder);
@@ -486,7 +492,8 @@ export async function snapshotWorktreeTree(folder: string) {
     const index = join(gitDir, 'index');
     const info = lstatSync(index, { throwIfNoEntry: false });
     // An empty first commit can have no index yet.
-    if (!info ? os !== 'win32' : !info.isFile() || realpathSync(index) !== index) return;
+    if (!info ? !include && os !== 'win32' : !info.isFile() || realpathSync(index) !== index)
+      return;
     scratch = await mkdtemp(
       join(
         process.platform === 'win32' ? realpathSync.native(tmpdir()) : realpathSync(tmpdir()),
@@ -514,7 +521,9 @@ export async function snapshotWorktreeTree(folder: string) {
       '-z'
     );
     if (paths === null) return;
-    const files = paths.split('\0').filter(repo.allowed);
+    const files = paths
+      .split('\0')
+      .filter((file) => (!include || include(file)) && repo.allowed(file));
     if (files.length) {
       const list = join(scratch, 'paths');
       await writeFile(list, files.join('\0') + '\0');
