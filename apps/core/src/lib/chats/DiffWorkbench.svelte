@@ -10,6 +10,7 @@
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import { filePane, minFiles } from './workbench.ts';
   import DiffCanvas from './DiffCanvas.svelte';
+  import ToolbarMenu from './ToolbarMenu.svelte';
   import { stackConflict } from './stack-conflict.svelte.ts';
   import type { OpenChanges } from './diff-review.ts';
   import type { DiffDetail, DiffFile, DiffPage, DiffScope, RevertPreview } from './diff-types.ts';
@@ -328,7 +329,7 @@
   class:invisible={!active}
 >
   <header
-    class="change-summary flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle"
+    class="change-summary flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.25 border-b border-border-subtle"
   >
     <Button
       size="sm"
@@ -349,7 +350,7 @@
         </span>{/if}
       <Dropdown
         label="Compare changes"
-        class="w-auto max-w-[17rem]"
+        class="w-auto max-w-[min(100%,17rem)]"
         disabled={pending || loading}
         value={scope === 'turn' ? turn : scope}
         options={[
@@ -466,13 +467,15 @@
           class:overlay={narrow}
           style:inline-size={narrow ? undefined : pane.size + 'px'}
         >
-          <input
-            class="field text-small w-full h-8 px-3"
-            type="search"
-            aria-label="Filter files"
-            placeholder="Filter files…"
-            bind:value={query}
-          />
+          {#if listing.total > 1 || query}
+            <input
+              class="field text-small w-full h-8 px-3"
+              type="search"
+              aria-label="Filter files"
+              placeholder="Filter files…"
+              bind:value={query}
+            />
+          {/if}
           <div class="flex-1 overflow-y-auto overscroll-contain">
             {#snippet fileList()}
               {#each groups as [folder, items] (folder)}
@@ -587,10 +590,12 @@
           {/if}
         </aside>
       {/if}
-      <section class="bg-surface-card min-w-0 flex flex-1 flex-col">
+      <section class="@container bg-surface-card min-w-0 flex flex-1 flex-col overflow-y-auto">
         {#if file}
-          <div class="border-b border-border-subtle flex flex-wrap items-center gap-2 px-4 py-2">
-            <div class="flex min-w-0 flex-auto items-center gap-2">
+          <div
+            class="border-b border-border-subtle flex shrink-0 flex-wrap items-center gap-2 px-2.5 py-1.25"
+          >
+            <div class="flex min-w-0 flex-1 basis-16 items-center gap-2">
               <Icon
                 name={file.binary ? 'image' : 'file'}
                 size={16}
@@ -600,6 +605,15 @@
                 {file.path}
               </span>
             </div>
+            {#if !listing.remote && detail?.lines.length && !detail.binary}
+              <ToolbarMenu label="How to comment" class="size-7 rounded-8 text-content-secondary">
+                {#snippet trigger()}<Icon name="chat" size={15} />{/snippet}
+                <p class="p-2">
+                  Click or drag line numbers to comment. With the keyboard, tab to a line number and
+                  press Enter. Use Add to chat to put the comment in your draft.
+                </p>
+              </ToolbarMenu>
+            {/if}
             {#if scope === 'working' && listing.git && !listing.remote}
               {#if file.staged}<Button
                   size="sm"

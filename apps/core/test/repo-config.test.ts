@@ -129,6 +129,30 @@ test('unsupported capabilities, credentials, ambiguous paths and command text fa
       JSON.stringify(extra)
     );
 });
+test('action errors identify the field and offer a supported example without quoting invalid input', () => {
+  const dir = repo('Invalid action');
+  const action = { id: 'version', name: 'Version', runIn: 'terminal', command: 'node --version' };
+  assert.ok(parseRepoConfig('uuli.json', { actions: [action] }));
+  for (const source of ['uuli.json', 't3.json'] as const) {
+    for (const command of [
+      'echo my-private-value',
+      'my-private-value run',
+      'node --token my-private-value'
+    ]) {
+      write(dir, { actions: [action, { ...action, id: 'other', name: 'Other', command }] }, source);
+      const result = readRepoConfig(dir);
+      assert.ok(result && 'problem' in result);
+      assert.match(result.problem, /actions\[1\]\.command/);
+      assert.match(result.problem, /"command": "node --version"/);
+      assert.match(
+        result.problem,
+        command.startsWith('node ') ? /simple arguments/ : /support this program/
+      );
+      assert.doesNotMatch(JSON.stringify(result), /my-private-value/);
+    }
+    unlinkSync(join(dir, source));
+  }
+});
 test('T3 is read only and used only when both native locations are absent', () => {
   const dir = repo('Sources');
   write(dir, { dev: 'npm run dev' }, 't3.json');

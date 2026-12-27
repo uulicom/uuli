@@ -5,11 +5,12 @@ export interface ChatCommands {
   project: boolean;
   rows: Command[];
 }
-// Whether the "Ask or jump" box is open. The sidebar's field and Command K both open it.
+// Shared by the search button, keyboard shortcut and current screen.
 export const palette = $state<{
   open: boolean;
   folder?: string;
   context?: ChatCommands;
+  projectActions?: { name: string; open: () => void };
   newChat?: boolean;
   query?: string;
 }>({

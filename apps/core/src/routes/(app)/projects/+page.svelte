@@ -1,7 +1,7 @@
 <script lang="ts">
   import { dateWords, dayOf } from '@uuli/contract';
   import Dropdown from '#lib/ui/Dropdown.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { get } from '#lib/api.ts';
@@ -21,11 +21,13 @@
   import ProjectDiscovery from '#lib/chats/ProjectDiscovery.svelte';
   import ProjectSessions from '#lib/chats/ProjectSessions.svelte';
   import ProjectConfig from '#lib/chats/ProjectConfig.svelte';
+  import ProjectActionOverview from '#lib/chats/ProjectActionOverview.svelte';
   import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
   import ProjectIconEditor from '#lib/chats/ProjectIconEditor.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import Button from '#lib/ui/Button.svelte';
+  import Button, { LOOK } from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { palette } from '#lib/shell/palette.svelte.ts';
   const params = $derived(page.url.searchParams);
   const id = $derived(params.get('id'));
   const current = $derived(library.projects.find((p) => p.id === id));
@@ -43,6 +45,27 @@
     busy = $state(false),
     searchBox = $state<HTMLInputElement>();
   let hits = $state<string[]>([]);
+  let actionProject = $state<string>();
+  let actionsButton = $state<HTMLButtonElement>();
+  function openActions() {
+    if (current) actionProject = current.id;
+  }
+  async function closeActions() {
+    actionProject = undefined;
+    await tick();
+    actionsButton?.focus();
+  }
+  $effect(() => {
+    if (!current) return;
+    const target = current.id;
+    const show = () => {
+      if (current?.id === target) openActions();
+    };
+    palette.projectActions = { name: current.name, open: show };
+    return () => {
+      if (palette.projectActions?.open === show) palette.projectActions = undefined;
+    };
+  });
   onMount(() => {
     void refreshProjects();
     void loadFolders();
@@ -56,6 +79,7 @@
     if (page.url) {
       query = filter = chat = folder = '';
       pinned = settings = editor = open = false;
+      actionProject = undefined;
     }
   });
   $effect(() => {
@@ -93,6 +117,7 @@
   );
   const folderNames = $derived([...new Set(inProject.map((c) => c.folder_id || '-'))]);
   const byId = $derived(new Map(library.projects.map((p) => [p.id, p])));
+  const matches = $derived(pinned ? visible.filter((c) => byId.get(c.project)?.pinned) : visible);
   const when = (s: string) => dateWords(dayOf(new Date(s)));
   async function act(change: () => Promise<unknown>, success = '') {
     if (busy) return;
@@ -118,13 +143,37 @@
 </script>
 
 <svelte:head><title>{current?.name ?? 'Projects'} · Uuli</title></svelte:head>
+{#snippet search()}
+  <label
+    class="field flex min-w-0 flex-1 items-center gap-2 px-3 text-content-secondary focus-within:border-accent-line focus-within:ring-2 focus-within:ring-accent-surface {current
+      ? 'h-11'
+      : 'h-9 border-border-subtle bg-surface-card text-small'}"
+  >
+    <Icon name="search" /><input
+      class="min-w-0 flex-1 text-content-primary outline-none"
+      type="search"
+      bind:this={searchBox}
+      bind:value={query}
+      aria-label={current ? 'Search project chats' : 'Search projects and chats'}
+      aria-keyshortcuts="/"
+      placeholder={current ? 'Search chats in ' + current.name : 'Search projects'}
+      title={current ? undefined : 'Search by project, path, folder or chat'}
+    /><kbd class="rounded-6 border border-border-subtle px-1.5 text-caption">/</kbd>
+  </label>
+{/snippet}
 <svelte:window
   onkeydown={(e) => {
     if (
       e.key === '/' &&
       !e.metaKey &&
       !e.ctrlKey &&
-      !(e.target as Element)?.closest('input,select,textarea,[contenteditable],[role=dialog]') &&
+      !e.altKey &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !(e.target as Element)?.closest(
+        'input,select,textarea,[contenteditable],[role=dialog],dialog'
+      ) &&
+      !document.querySelector('dialog[open],[aria-modal="true"]') &&
       searchBox
     ) {
       e.preventDefault();
@@ -141,7 +190,9 @@
       </a><Icon name="chevron-right" size={14} /><span class="truncate">{current.name}</span>
     </div>{/if}
   <div
-    class="mx-auto flex max-w-[58rem] flex-col gap-5 px-4 py-7 @min-[36rem]:px-8 @min-[50rem]:py-10"
+    class="mx-auto flex flex-col gap-5 px-4 pb-7 @min-[36rem]:px-8 {current
+      ? 'max-w-[58rem] pt-7 @min-[50rem]:py-10'
+      : 'max-w-[66rem] pt-10 @min-[50rem]:pt-16'}"
   >
     {#if library.problem}<p role="alert">
         {library.problem}
@@ -176,15 +227,50 @@
               </p>
             </div>
           </div>
-          <Button {busy} onclick={() => act(() => newProjectChat(current!.id))}>
-            <Icon name="plus" />New chat
-          </Button>
-        {:else}
-          <h1 class="font-display text-2xl font-bold">Projects</h1>
           <div class="flex flex-wrap items-center gap-2">
-            <Button variant="quiet" onclick={() => (open = true)}>
+            <button
+              type="button"
+              bind:this={actionsButton}
+              aria-haspopup="dialog"
+              class="pressable inline-flex h-8.5 items-center gap-2 rounded-10 px-3.5 {LOOK.secondary}"
+              onclick={openActions}
+            >
+              <Icon name="branch" />Project actions
+            </button>
+            <Button {busy} onclick={() => act(() => newProjectChat(current!.id))}>
+              <Icon name="plus" />New chat
+            </Button>
+          </div>
+        {:else}
+          <h1 class="me-auto font-display text-2xl font-bold">Projects</h1>
+          <div
+            class="flex min-w-0 basis-full items-center gap-2 @min-[36rem]:basis-[19rem] @min-[50rem]:border-e @min-[50rem]:border-border-subtle @min-[50rem]:pe-3.5"
+          >
+            {@render search()}
+            <button
+              type="button"
+              aria-pressed={pinned}
+              aria-label="Pinned only"
+              title={pinned ? 'Show all projects' : 'Pinned only'}
+              class="pressable grid size-9 shrink-0 place-items-center rounded-10 border border-border-subtle text-content-secondary hover:bg-surface-inset aria-pressed:border-accent-line aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
+              onclick={() => (pinned = !pinned)}
+            >
+              <Icon name="pushpin" size={16} />
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              class="h-9 bg-surface-card"
+              variant="secondary"
+              aria-haspopup="dialog"
+              onclick={() => (open = true)}
+            >
               <Icon name="folder" />Open folder
-            </Button><Button onclick={() => goto('/projects?new')}>
+            </Button><Button
+              class="h-9"
+              aria-haspopup="dialog"
+              onclick={() => goto('/projects?new')}
+            >
               <Icon name="plus" />New project
             </Button>
           </div>
@@ -204,11 +290,13 @@
             </button>
           {/each}
         </div>
-        {#key current.id}<ProjectConfig
-            path={current.path}
-            name={current.name}
-            ondone={refreshProjects}
-          />{/key}
+        {#key current.id}
+          {#if actionProject === current.id}
+            <ProjectActionOverview project={current} onclose={closeActions} />
+          {:else}
+            <ProjectConfig path={current.path} name={current.name} ondone={refreshProjects} />
+          {/if}
+        {/key}
       {/if}
       {#if current && settings}
         <section class="grid gap-4">
@@ -304,48 +392,36 @@
           </div>
         </section>
       {:else}
-        <div class="flex flex-wrap items-center gap-3">
-          <label class="field flex min-w-0 flex-1 items-center gap-2 px-3 text-content-secondary">
-            <Icon name="search" /><input
-              class="h-11 min-w-0 flex-1 text-content-primary outline-none"
-              type="search"
-              bind:this={searchBox}
-              bind:value={query}
-              aria-label={current ? 'Search project chats' : 'Search projects and chats'}
-              placeholder={current
-                ? 'Search chats in ' + current.name
-                : 'Search by project, path, folder or chat…'}
-            /><kbd class="rounded-6 bg-surface-inset px-1.5 text-small">/</kbd>
-          </label>
-          {#if current && folderNames.length > 1}
-            <Dropdown
-              label="Filter by folder"
-              class="max-w-48"
-              bind:value={filter}
-              options={[
-                { value: '', label: 'All folders' },
-                ...folderNames.map((f) => ({ value: f, label: paths.get(f) ?? 'Outside folders' }))
-              ]}
-            />
-          {/if}
-        </div>
-        {#if !current}
+        {#if current}
+          <div class="flex flex-wrap items-center gap-3">
+            {@render search()}
+            {#if folderNames.length > 1}
+              <Dropdown
+                label="Filter by folder"
+                class="max-w-48"
+                bind:value={filter}
+                options={[
+                  { value: '', label: 'All folders' },
+                  ...folderNames.map((f) => ({
+                    value: f,
+                    label: paths.get(f) ?? 'Outside folders'
+                  }))
+                ]}
+              />
+            {/if}
+          </div>
+        {:else}
           <div>
-            <div class="mb-1 flex items-center justify-between text-small text-content-secondary">
-              <span aria-live="polite">
-                {items.length}
-                {items.length === 1 ? 'project' : 'projects'}
-              </span>
-              <Button
-                variant="quiet"
-                size="sm"
-                aria-pressed={pinned}
-                onclick={() => (pinned = !pinned)}
-              >
-                <Icon name="pushpin" size={15} />{pinned ? 'Show all' : 'Pinned only'}
-              </Button>
-            </div>
-            {#each items as p (p.id)}
+            <span class="sr-only" aria-live="polite">
+              {items.length}
+              {items.length === 1 ? 'project' : 'projects'}
+            </span>
+            {#each items as p, i (p.id)}
+              {#if !i || items[i - 1].pinned !== p.pinned}
+                <h2 class="text-small ps-2 pt-2 pb-1 font-sans font-semibold {i ? 'mt-6' : ''}">
+                  {p.pinned ? 'Pinned' : 'Recent'}
+                </h2>
+              {/if}
               {@const linked = library.chats.filter((c) => c.project === p.id)}
               <div class="group flex items-center border-b border-border-subtle py-1">
                 <a href={projectHref(p.id)} class="{row} flex-1">
@@ -390,21 +466,30 @@
                     ? 'Try a different name or path.'
                     : 'Open a working folder or find projects from your connected AI tools. Chats can stay in their folders.'}
                 </p>
-                <Button variant="secondary" onclick={() => goto('/projects?discover')}>
-                  Find on computer
-                </Button>
+                {#if query || pinned}
+                  <Button
+                    variant="secondary"
+                    onclick={() => {
+                      query = '';
+                      pinned = false;
+                      searchBox?.focus();
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                {/if}
               </div>
             {/each}
           </div>
         {/if}
-        {#if current || (query.trim() && visible.length)}
+        {#if current || (query.trim() && matches.length)}
           <div>
             <h2 class="mb-1 text-small font-semibold text-content-secondary" aria-live="polite">
               {current
                 ? visible.length + ' ' + (visible.length === 1 ? 'chat' : 'chats')
                 : 'Matching chats'}
             </h2>
-            {#each visible.filter((c) => !pinned || byId.get(c.project)?.pinned) as c (c.id)}
+            {#each matches as c (c.id)}
               {@const p = byId.get(c.project)}
               <a class={row} href={'/chats/' + c.id}>
                 <Icon name="chat-bubble" />
@@ -434,6 +519,7 @@
 </div>
 {#if open || params.has('new')}<ProjectPicker
     start={open ? 'open' : 'create'}
+    discover={() => goto('/projects?discover')}
     {close}
     choose={async (id) => {
       await goto(projectHref(id));

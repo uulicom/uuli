@@ -19,6 +19,7 @@
     expanded = $bindable(false),
     covered = $bindable(false),
     onTerminal,
+    count,
     outputs = [],
     children
   }: {
@@ -31,6 +32,7 @@
     expanded?: boolean;
     covered?: boolean;
     onTerminal: () => void;
+    count?: number;
     outputs?: { id: string; label: string; activate: () => void }[];
     children: Snippet;
   } = $props();
@@ -194,8 +196,9 @@
     class:border-t={!full && !right}
     class:border-s={!full && right}
     class:border-border-subtle={!full}
-    style:width={!full && right ? size + 'px' : undefined}
-    style:height={!full && !right ? size + 'px' : undefined}
+    style:inline-size={!full && right ? size + 'px' : undefined}
+    style:block-size={!full && !right ? size + 'px' : undefined}
+    style:min-block-size={!full && !right ? 'min(14rem, 50%)' : undefined}
   >
     {#if !full}
       <button
@@ -211,7 +214,7 @@
       ></button>
       <nav
         aria-label="Workbench panels"
-        class="@container flex min-w-0 shrink-0 items-center gap-1 p-1.5 border-b border-border-subtle text-small bg-surface-card"
+        class="@container flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto p-1.5 border-b border-border-subtle text-small bg-surface-card"
       >
         {#each tools as tool}
           {@const active = tool.id === selected}
@@ -229,6 +232,9 @@
             <span class="truncate hidden {active ? '@min-[360px]:block' : '@min-[580px]:block'}">
               {tool.label}
             </span>
+            {#if tool.id === 'changes' && count}
+              <span class="rounded-6 bg-surface-inset px-1 text-caption tabular-nums">{count}</span>
+            {/if}
           </button>
         {/each}
         <div class="ms-auto"></div>

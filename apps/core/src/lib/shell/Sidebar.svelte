@@ -13,6 +13,11 @@
   import { get } from '#lib/api.ts';
   import AgentShortcut from './AgentShortcut.svelte';
   import type { SidebarFace } from './chat-agents.ts';
+  import SearchButton from './SearchButton.svelte';
+  import { palette } from './palette.svelte.ts';
+  import { chats } from '#lib/chats/store.svelte.ts';
+  import { folders, loadFolders } from '#lib/chats/folders.svelte.ts';
+  import { sidebar } from '#lib/chats/sidebar-runs.svelte.ts';
   import ChatList from './ChatList.svelte';
   import { placeNotices, placesFor, type Notice, type Place } from './places.ts';
 
@@ -70,6 +75,25 @@
       : page.url.pathname === '/agents' && page.url.searchParams.get('tab') === 'connections'
         ? href === '/agents?tab=connections'
         : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
+
+  // A folder or run is useful history even before a first conversation.
+  $effect(() => {
+    void loadFolders();
+  });
+  const emptyHome = $derived(
+    here('/home') &&
+      !platform.sample &&
+      !chats.list.length &&
+      !folders.list.length &&
+      !sidebar.runs.length &&
+      !Object.keys(chats.thinking).length
+  );
+  const projectView = $derived(here('/projects') && !palette.newChat);
+  const railOnly = $derived(
+    !palette.newChat &&
+      !palette.folder &&
+      ((emptyHome && !open) || (projectView && !page.url.searchParams.has('id')))
+  );
 
   const notices = $derived(placeNotices(waitingCount(), kept.open));
   // Chats that are simply here when the app opens do not play in; a new one is news.
@@ -186,18 +210,20 @@
   class="relative z-30 flex h-full shrink-0 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
-  style:inline-size="{width}px"
+  style:inline-size={railOnly ? 'auto' : width + 'px'}
   aria-label="Uuli"
 >
   <!-- Keep the whole grip in the sidebar padding so a native preview never covers it. -->
-  <InlineResize
-    label="Resize the sidebar"
-    minimum={MIN}
-    {limit}
-    {width}
-    resize={keep}
-    bind:dragging
-  />
+  {#if !railOnly}
+    <InlineResize
+      label="Resize the sidebar"
+      minimum={MIN}
+      {limit}
+      {width}
+      resize={keep}
+      bind:dragging
+    />
+  {/if}
   <!-- Only Mac window controls and the narrow drawer's menu need the first row. -->
   <nav
     aria-label="Uuli shortcuts"
@@ -257,12 +283,18 @@
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {#if railOnly}
+        <div class="my-0.5 w-6 shrink-0 border-t border-border-subtle"></div>
+        <SearchButton rail />
+      {/if}
       <div class="flex-1"></div>
     </Breather>
     <div class="relative z-40"><KeepAwake /></div>
     {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
-  {#if here('/projects')}<ProjectsSidebar />{:else}<ChatList {faces} hereMark={here_mark} />{/if}
+  {#if !railOnly}
+    {#if projectView}<ProjectsSidebar />{:else}<ChatList {faces} hereMark={here_mark} />{/if}
+  {/if}
 </aside>
 {#if editing}<CustomizeSidebar {primary} {more} {change} close={() => (editing = false)} />{/if}
 

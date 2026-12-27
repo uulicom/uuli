@@ -108,7 +108,7 @@
         event.target.closest('input,textarea,select,[contenteditable]'))
     )
       return;
-    if (event.key === 'n' || event.key === 'p') {
+    if (data.hunks.length > 1 && (event.key === 'n' || event.key === 'p')) {
       event.preventDefault();
       move(event.key === 'n' ? 1 : -1);
     }
@@ -123,6 +123,7 @@
     editing = true;
     await tick();
     field?.focus();
+    field?.form?.scrollIntoView({ block: 'nearest' });
   }
   function cancel() {
     note = '';
@@ -210,21 +211,21 @@
     {/if}
   </div>
 {/snippet}
-<div
-  class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-1 text-caption text-content-secondary"
->
-  {#if readOnly}
-    <span>Read only</span>
-  {:else if pointer !== undefined}
-    <span class="font-semibold text-accent-label tabular-nums">{rangeLabel}</span>
-  {:else}
-    <span>Click or drag line numbers to comment</span>
-  {/if}
-  {#if data.hunks.length}
-    <div class="flex items-center gap-1">
+{#if data.hunks.length > 1}
+  <div
+    class="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-border-subtle px-3 py-1 text-caption text-content-secondary"
+  >
+    {#if readOnly}
+      <span>Read only</span>
+    {:else if pointer !== undefined}
+      <span class="font-semibold text-accent-label tabular-nums">{rangeLabel}</span>
+    {:else}
+      <span class="hidden @min-[27rem]:block">Click or drag line numbers to comment</span>
+    {/if}
+    <div class="ms-auto flex items-center gap-1">
       <span class="tabular-nums" aria-live="polite">
         {active + 1} of {data.hunks.length}
-        {data.hunks.length === 1 ? 'change' : 'changes'}
+        changes
       </span>
       <Button
         variant="quiet"
@@ -245,14 +246,20 @@
         <Icon name="chevron-down" size={14} />
       </Button>
     </div>
-  {/if}
-</div>
+  </div>
+{:else if pointer !== undefined}
+  <span
+    class="pointer-events-none absolute end-2 bottom-1 rounded-6 bg-surface-page px-2 py-1 text-caption font-semibold text-accent-label tabular-nums"
+  >
+    {rangeLabel}
+  </span>
+{/if}
 <div
   bind:this={viewport}
   class:select-none={pointer !== undefined}
   bind:clientHeight={height}
   onscroll={scrolled}
-  class="min-h-0 flex-1 overflow-auto overscroll-contain font-mono text-small"
+  class="min-h-12 flex-1 overflow-auto overscroll-contain font-mono text-small"
   role="region"
   aria-label="Changed lines"
   dir="ltr"

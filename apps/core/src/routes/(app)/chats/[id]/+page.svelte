@@ -52,7 +52,8 @@
   import { suggestedPreference } from '#lib/settings/preferences.ts';
   import { dateWords, isDay, messageTime, longDayWords, type AgentCli } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
-  import { goto } from '$app/navigation';
+  import { goto, replaceState } from '$app/navigation';
+  import { DropdownMenu } from 'bits-ui';
   import { page } from '$app/state';
   import { onMount, tick, untrack, setContext } from 'svelte';
   import { creationComposer, type CreationComposer } from '#lib/chats/creations.ts';
@@ -188,6 +189,27 @@
     benchHeight = $state(0),
     expanded = $state(false),
     covered = $state(false);
+  // Switching between a dock and full review can wrap the header. Measure after layout
+  // so a second resize never competes with the first in the same observer callback.
+  function measureWorkbench(node: HTMLElement) {
+    let frame: number;
+    function measure() {
+      benchWidth = node.clientWidth;
+      benchHeight = node.clientHeight;
+    }
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    measure();
+    observer.observe(node);
+    return {
+      destroy() {
+        cancelAnimationFrame(frame);
+        observer.disconnect();
+      }
+    };
+  }
   const projectId = $derived(projectLibrary.chats.find((c) => c.id === id)?.project);
   $effect.pre(() => {
     id;
@@ -551,6 +573,7 @@
   let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
+  let boxWidth = $state(0);
   let form = $state<HTMLFormElement | undefined>();
   let voicePrompt = $state(false);
   let transcript = $state('');
@@ -595,6 +618,12 @@
   }
   /** The answer whose "That's wrong" field is open, and what is typed in it. */
   let wrong = $state('');
+  let correctionField = $state<HTMLInputElement>();
+  async function toggleCorrection(line: string) {
+    wrong = wrong === line ? '' : line;
+    await tick();
+    if (wrong === line) correctionField?.focus();
+  }
   const truth = $derived(unfinished('correction:' + id + ':' + wrong));
   let saving = $state(false);
   /** Answers corrected since the chat opened: their row says so. */
@@ -765,6 +794,7 @@
   $effect(() => {
     void text;
     void composer.files.length;
+    void boxWidth;
     if (!box) return;
     box.style.blockSize = 'auto';
     box.style.blockSize = `${Math.min(box.scrollHeight, 152)}px`;
@@ -1504,8 +1534,8 @@
         },
         {
           id: 'open-diffs',
-          label: 'Open diffs',
-          words: 'review changes',
+          label: 'Open Changes',
+          words: 'diffs review changes',
           icon: 'layers',
           keys: mac ? '⌘⇧D' : 'Ctrl+Shift+D',
           run: () => bench?.show('changes')
@@ -1542,23 +1572,6 @@
             run: () => bench?.show('checks')
           }
         );
-        for (const option of projectActions?.commands() ?? []) {
-          const task = option.id.startsWith('action:');
-          rows.push({
-            id: 'project-' + option.id,
-            label: option.name,
-            hint: task ? 'Project action' : undefined,
-            words:
-              option.id === 'new-session'
-                ? 'new stacked worktree branch'
-                : task
-                  ? 'run check'
-                  : undefined,
-            keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
-            icon: task ? 'play' : 'branch',
-            run: () => projectActions?.run(option.id)
-          });
-        }
         const turnId = !changed?.remote && changed?.turns[0]?.turnId;
         if (turnId)
           rows.push({
@@ -1587,6 +1600,28 @@
           hint: 'Changes',
           run: () => openReview({ file: file.path })
         });
+    }
+    for (const option of projectActions?.commands() ?? []) {
+      const task = option.id.startsWith('action:');
+      rows.push({
+        id: 'project-' + option.id,
+        label: option.name,
+        hint: task
+          ? (projectActions?.project()?.name ?? 'Project action')
+          : option.id === 'move'
+            ? 'Review first'
+            : (option.hint ??
+              (option.id === 'actions' ? projectActions?.project()?.name : undefined)),
+        words:
+          option.id === 'new-session'
+            ? 'new stacked worktree branch'
+            : task
+              ? 'run check'
+              : undefined,
+        keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
+        icon: task ? 'play' : 'branch',
+        run: () => projectActions?.run(option.id)
+      });
     }
     rows.push({
       id: 'find-in-chat',
@@ -1618,6 +1653,28 @@
       if (palette.context?.chat === chatId) palette.context = undefined;
     };
   });
+  // A link from Projects opens only the review for the current chat and host.
+  $effect(() => {
+    if (
+      !projectActions ||
+      (!localProject && !remote) ||
+      page.url.searchParams.get('projectActions') !== '1'
+    )
+      return;
+    const url = new URL(page.url.href);
+    url.searchParams.delete('projectActions');
+    replaceState(url, page.state);
+    untrack(() => void projectActions?.run('actions'));
+  });
+  const menuTools = $derived(
+    chatCommands.filter(
+      ({ id }) =>
+        ['hosts', 'open-preview', 'open-checks'].includes(id) ||
+        (id.startsWith('project-') && id !== 'project-actions')
+    )
+  );
+  const MENU_ITEM =
+    'flex min-h-9 items-center gap-2 rounded-8 px-2.5 py-1.5 text-start wrap-anywhere data-highlighted:bg-surface-inset data-disabled:opacity-50';
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
 </script>
@@ -1686,25 +1743,11 @@
   {/if}
 {/snippet}
 
-{#snippet correction(l: Line, actions: LineAction[])}
-  {#if !corrected.includes(l.id)}
-    {#if actions.includes('wrong')}
-      <button
-        type="button"
-        class={QUIET_ACTION}
-        aria-expanded={wrong === l.id}
-        onclick={() => {
-          wrong = wrong === l.id ? '' : l.id;
-        }}
-      >
-        <Icon name="pencil" size={14} /> That's wrong
-      </button>
-    {/if}
-  {/if}
-{/snippet}
-
-{#snippet keepActions(l: ThreadLine, actions: LineAction[])}
-  {#if actions.includes('copy')}
+{#snippet keepActions(l: ThreadLine, actions: LineAction[], reply = false)}
+  {@const mine = l.role === 'you'}
+  {@const handoff = reply && invite && chat?.folder_id && !l.failed}
+  {@const correct = reply && actions.includes('wrong') && !corrected.includes(l.id)}
+  {#if !mine && actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
         <span class="pop-in text-status-success-label flex">
@@ -1715,37 +1758,75 @@
         <Icon name="copy" size={14} /> Copy
       {/if}
     </button>
+  {:else if mine && copied === l.id}
+    <span class="text-caption text-status-success-label" role="status">Copied</span>
   {/if}
-  {#if actions.includes('run')}
-    <button type="button" class={QUIET_ACTION} onclick={() => repeat(l)}>
-      <Icon name="refresh" size={14} /> Run again
-    </button>
-  {/if}
-  {#each ['savedNote', 'savedTask'] as const as kind}
-    {#if actions.includes(kind)}
-      {@const saved = l.trail?.[kind]}
-      {@const note = kind === 'savedNote'}
-      <button
+  {#if actions.some((a) => a !== 'wrong') || correct || handoff}
+    {@const label = mine
+      ? 'More for your message'
+      : l.post
+        ? 'More for this update'
+        : 'More for this reply'}
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
         type="button"
-        class={QUIET_ACTION}
-        aria-pressed={!!saved}
-        title={saved ? (note ? 'Undo Remember This' : 'Undo Add to Tasks') : undefined}
-        disabled={l.id.startsWith('local-') || l.post?.line === '' || savingLine[kind + l.id]}
-        onclick={() => void saveLine(id, l.id, kind, saved?.id, undefined, l.post)}
+        aria-label={label}
+        title={label}
+        class="pressable grid size-7 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover data-[state=open]:bg-accent-surface"
       >
-        {#if saved}
-          <span class="pop-in text-accent-label flex">
-            <Icon name="check" size={14} stroke={2.4} />
-          </span>
-          {note ? 'Remembered' : 'Added to Tasks'}
-        {:else}
-          <Icon name={note ? 'bookmark' : 'plus'} size={14} />{note
-            ? 'Remember This'
-            : 'Add to Tasks'}
-        {/if}
-      </button>
-    {/if}
-  {/each}
+        <Icon name="dots" size={18} stroke={3} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={mine ? 'end' : 'start'}
+          onCloseAutoFocus={(event) => {
+            if (wrong === l.id || document.activeElement === box) event.preventDefault();
+          }}
+          sideOffset={4}
+          collisionPadding={10}
+          class="z-50 w-52 max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
+        >
+          {#if mine && actions.includes('copy')}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void copy(l.id, l.text)}>
+              <Icon name="copy" size={16} /> Copy
+            </DropdownMenu.Item>
+          {/if}
+          {#if actions.includes('run')}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => repeat(l)}>
+              <Icon name="refresh" size={16} /> Run again
+            </DropdownMenu.Item>
+          {/if}
+          {#each ['savedNote', 'savedTask'] as const as kind}
+            {#if actions.includes(kind)}
+              {@const saved = l.trail?.[kind]}
+              {@const note = kind === 'savedNote'}
+              <DropdownMenu.Item
+                class={MENU_ITEM}
+                disabled={l.id.startsWith('local-') ||
+                  l.post?.line === '' ||
+                  savingLine[kind + l.id]}
+                onSelect={() => void saveLine(id, l.id, kind, saved?.id, undefined, l.post)}
+              >
+                <Icon name={saved ? 'undo' : note ? 'bookmark' : 'plus'} size={16} />
+                {#if saved}{note ? 'Remembered' : 'Added to Tasks'} · Undo
+                {:else}{note ? 'Remember This' : 'Add to Tasks'}{/if}
+              </DropdownMenu.Item>
+            {/if}
+          {/each}
+          {#if handoff}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void invite?.handoff(l.text)}>
+              <Icon name="flow" size={16} /> Hand off…
+            </DropdownMenu.Item>
+          {/if}
+          {#if correct}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void toggleCorrection(l.id)}>
+              <Icon name="pencil" size={16} /> That's wrong
+            </DropdownMenu.Item>
+          {/if}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  {/if}
 {/snippet}
 
 {#snippet notedLines(l: Line)}
@@ -2079,30 +2160,180 @@
           {/if}
           {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
         {/if}
-        {#if terminalAvailable || (chat && !chat.archived_at && !roomContext?.startsWith('handoff:'))}
-          <div class="flex items-center gap-1 flex-wrap min-w-0 col-span-full">
-            {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:') && localProject}{#key id}<ChatProject
-                  chat={id}
-                />{/key}{/if}
-            {#if terminalAvailable}{#key id}<HostPicker
-                  chat={id}
-                  compact
-                  onhost={(h) => (hostChoice = { chat: id, alias: h?.alias })}
-                />{/key}{/if}
+        {#if chat && !chat.archived_at && (platform.projectDesktop || !roomContext?.startsWith('handoff:'))}
+          <div class="col-span-full flex min-w-0 flex-wrap items-center gap-1 text-small">
+            {#if !roomContext?.startsWith('handoff:') && localProject}
+              <ChatProject
+                chat={id}
+                actionProject={projectActions?.project()}
+                onactions={platform.projectDesktop
+                  ? () => void projectActions?.run('actions')
+                  : undefined}
+              />
+            {/if}
+            {#if terminalAvailable}
+              <HostPicker
+                chat={id}
+                compact
+                onhost={(h) => (hostChoice = { chat: id, alias: h?.alias })}
+              />
+              {@const offer = workBar?.starter()}
+              {#if offer && localProject}
+                <button
+                  type="button"
+                  class="pressable inline-flex min-h-7 items-center gap-1.5 rounded-8 bg-accent-surface px-2.5 font-medium text-accent-label hover:bg-surface-inset"
+                  title={offer.shown}
+                  onclick={() => {
+                    if (covered) previews.active = '';
+                    void workBar?.reviewStart();
+                  }}
+                >
+                  <Icon name="plus" size={15} />Start work session
+                </button>
+              {/if}
+            {/if}
+            {#if platform.projectDesktop}
+              <nav
+                aria-label="Project chat"
+                class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1"
+              >
+                {#if terminalAvailable && hostReady && (!previews.tool || covered)}
+                  {#if covered}
+                    <button type="button" class="bench-tab" onclick={() => (previews.active = '')}>
+                      <Icon name="chat" size={16} /> Chat
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="bench-tab"
+                    title="Review changes"
+                    aria-label="Changes"
+                    aria-current={covered && previews.reviewing ? 'page' : undefined}
+                    onclick={() => bench?.show('changes', true)}
+                  >
+                    <Icon name="layers" size={16} />
+                    <span class="hidden @min-[36rem]:block">Changes</span>
+                    {#if work.view?.session?.files.length}<span
+                        class="text-caption rounded-6 bg-surface-inset px-1.5 tabular-nums"
+                      >
+                        {work.view.session.files.length}
+                      </span>{/if}
+                  </button>
+                  {#if covered}
+                    {#each bench?.fullTabs() ?? [] as tab}
+                      <button
+                        type="button"
+                        class="bench-tab"
+                        aria-label={tab.label}
+                        title={tab.label}
+                        aria-current={previews.tool === tab.id ? 'page' : undefined}
+                        onclick={() => bench?.show(tab.id, true)}
+                      >
+                        <Icon name={tab.icon} size={16} />
+                        <span class="hidden @min-[68rem]:block">{tab.label}</span>
+                      </button>
+                    {/each}
+                    {#if bench?.canSplit()}
+                      <button
+                        type="button"
+                        class="bench-tab"
+                        aria-label="Show beside chat"
+                        title="Show beside chat"
+                        onclick={() => bench?.split()}
+                      >
+                        <Icon name="dock-small" size={17} />
+                      </button>
+                    {/if}
+                  {:else if !work.view?.session?.isolated}
+                    <button
+                      type="button"
+                      class="bench-tab"
+                      title={platform.os === 'darwin'
+                        ? 'Toggle terminal (⌘J)'
+                        : 'Toggle terminal (Ctrl+J)'}
+                      aria-label="Terminal"
+                      onclick={() => terminalDrawer?.toggle()}
+                    >
+                      <Icon name="terminal" size={16} /><span class="hidden @min-[36rem]:block">
+                        Terminal
+                      </span>
+                    </button>
+                  {/if}
+                  <span aria-hidden="true" class="mx-1 h-4 border-s border-border-subtle"></span>
+                {/if}
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger
+                    type="button"
+                    aria-label="Tools"
+                    class="pressable inline-flex min-h-8 items-center gap-1.5 rounded-8 px-2 font-medium hover:bg-surface-card-hover data-[state=open]:bg-accent-surface"
+                  >
+                    Tools
+                    {#if projectActions?.pending()}<span
+                        class="size-1.5 rounded-full bg-accent"
+                        title="Project settings need review"
+                      ></span>{/if}
+                    <Icon name="chevron-down" size={14} />
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      align="end"
+                      sideOffset={4}
+                      collisionPadding={10}
+                      class="z-50 w-72 max-w-[calc(100vw-1.25rem)] max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
+                    >
+                      <DropdownMenu.Item
+                        class={MENU_ITEM}
+                        onSelect={() => void projectActions?.run('actions')}
+                      >
+                        <Icon name="branch" size={16} />Project actions
+                        {#if projectActions?.pending()}<span
+                            class="ms-auto size-1.5 rounded-full bg-accent"
+                          ></span>{/if}
+                      </DropdownMenu.Item>
+                      {#each menuTools as option (option.id)}
+                        <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void option.run()}>
+                          <Icon name={option.icon} size={16} class="shrink-0" />{option.label}
+                          {#if option.keys}<kbd
+                              class="ms-auto text-caption text-content-muted"
+                              aria-hidden="true"
+                            >
+                              {option.keys}
+                            </kbd>{/if}
+                        </DropdownMenu.Item>
+                      {/each}
+                      {#if terminalAvailable && hostReady}
+                        <DropdownMenu.Item class={MENU_ITEM} onSelect={() => bench?.toggle()}>
+                          <Icon name={previews.tool ? 'x' : 'dock-right'} size={16} />
+                          {previews.tool ? 'Close workbench' : 'Open workbench'}
+                        </DropdownMenu.Item>
+                      {/if}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              </nav>
+              <ProjectActions
+                bind:this={projectActions}
+                chat={id}
+                session={work.chat === id ? (work.view?.session?.id ?? '') : ''}
+                local={localProject}
+                remote={hostReady ? hostChoice?.alias : undefined}
+                onhosts={terminalAvailable ? () => pickHost() : undefined}
+                onrun={async (action) => {
+                  const target = terminalDrawer;
+                  if (!target || !localProject) throw Error();
+                  await target.runAction(action);
+                  if (target === terminalDrawer && localProject) {
+                    expanded = false;
+                    previews.active = 'terminal';
+                  }
+                }}
+                onchanges={() => openReview()}
+                onrefresh={() => void work.load(id)}
+              />
+            {/if}
           </div>
         {/if}
         <div class="more flex items-center">
-          {#if terminalAvailable && hostReady && !work.view?.session?.isolated}
-            <button
-              type="button"
-              class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-accent-surface hover:text-accent-label"
-              title={platform.os === 'darwin' ? 'Toggle terminal (⌘J)' : 'Toggle terminal (Ctrl+J)'}
-              aria-label="Toggle terminal"
-              onclick={() => terminalDrawer?.toggle()}
-            >
-              <Icon name="terminal" size={19} />
-            </button>
-          {/if}
           <ChatMenu
             archived={!!chat?.archived_at}
             archive={chat
@@ -2134,107 +2365,7 @@
     {/key}
   </header>
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
-  {#if terminalAvailable}
-    <nav
-      aria-label="Project chat"
-      class="@container flex min-w-0 items-center gap-0.5 flex-wrap text-small shrink-0 border-b border-border-subtle bg-surface-card px-3 py-1.5 text-content-secondary"
-    >
-      <button
-        type="button"
-        class="bench-tab"
-        aria-current={!covered ? 'page' : undefined}
-        onclick={() => (previews.active = '')}
-      >
-        <Icon name="chat" size={16} /> Chat
-      </button>
-      <button
-        type="button"
-        class="bench-tab"
-        title="Review changes"
-        aria-current={covered && previews.reviewing ? 'page' : undefined}
-        onclick={() => {
-          expanded = true;
-          previews.active = 'changes';
-        }}
-      >
-        <Icon name="layers" size={16} /> Changes
-        {#if work.view?.session?.files.length}<span
-            class="text-caption rounded-6 bg-surface-inset px-1.5 tabular-nums"
-          >
-            {work.view.session.files.length}
-          </span>{/if}
-      </button>
-      {#if covered}
-        {#each bench?.fullTabs() ?? [] as tab}
-          <button
-            type="button"
-            class="bench-tab"
-            aria-label={tab.label}
-            title={tab.label}
-            aria-current={previews.tool === tab.id ? 'page' : undefined}
-            onclick={() => bench?.show(tab.id, true)}
-          >
-            <Icon name={tab.icon} size={16} />
-            <span class="hidden @min-[820px]:block">{tab.label}</span>
-          </button>
-        {/each}
-      {/if}
-      <div class="ms-auto"></div>
-      {#if localProject}
-        {#key id}
-          <ProjectActions
-            bind:this={projectActions}
-            chat={id}
-            session={work.view?.session?.id ?? ''}
-            onrun={async (action) => {
-              const target = terminalDrawer;
-              if (!target || !localProject) throw Error();
-              await target.runAction(action);
-              if (target === terminalDrawer && localProject) {
-                expanded = false;
-                previews.active = 'terminal';
-              }
-            }}
-            onchanges={() => openReview()}
-            onrefresh={() => void work.load(id)}
-          />
-        {/key}
-      {/if}
-      <button
-        type="button"
-        class="bench-tab"
-        aria-label="Open commands"
-        title="Open commands"
-        onclick={() => (palette.open = true)}
-      >
-        <Icon name="search" size={15} /><kbd class="hidden @min-[584px]:block text-caption">
-          {platform.os === 'darwin' ? '⌘K' : 'Ctrl+K'}
-        </kbd>
-      </button>
-      {#if covered && bench?.canSplit()}
-        <button
-          type="button"
-          class="bench-tab"
-          aria-label="Show beside chat"
-          title="Show beside chat"
-          onclick={() => bench?.split()}
-        >
-          <Icon name="dock-small" size={17} />
-        </button>
-      {:else}
-        <button
-          type="button"
-          class="bench-tab"
-          aria-label="Toggle workbench"
-          aria-pressed={!!previews.active}
-          title={previews.active ? 'Close workbench' : 'Open workbench'}
-          onclick={() => bench?.toggle()}
-        >
-          <Icon name={covered ? 'x' : 'dock-right'} size={17} />
-        </button>
-      {/if}
-    </nav>
-  {:else}
+  {#if !terminalAvailable}
     <PreviewStrip
       changes={changesAvailable}
       mac={platform.os === 'darwin'}
@@ -2243,8 +2374,7 @@
   {/if}
   <div
     class="bench-frame relative min-h-0 min-w-0 flex flex-col-reverse flex-1"
-    bind:clientWidth={benchWidth}
-    bind:clientHeight={benchHeight}
+    use:measureWorkbench
   >
     <BuilderWorkbench
       bind:this={bench}
@@ -2256,6 +2386,7 @@
       height={benchHeight}
       bind:expanded
       bind:covered
+      count={work.view?.session?.files.length}
       outputs={terminalDrawer?.outputs()}
       onTerminal={() => terminalDrawer?.show()}
     >
@@ -2311,7 +2442,7 @@
       {/if}
     </BuilderWorkbench>
     <div
-      class="relative flex flex-1 min-w-0 min-h-0 flex-col"
+      class="relative flex flex-1 min-w-0 min-h-0 flex-col [container-type:size]"
       inert={covered}
       class:invisible={covered}
     >
@@ -2403,6 +2534,7 @@
       >
         {#if lines.some(isPrompt)}{#key id}<PromptNav
               view={scroller}
+              {content}
               {box}
               jumped={() => tail?.jumped()}
             />{/key}{/if}
@@ -2867,12 +2999,8 @@
                             </button>
                           </div>
                         {/if}
-                        {@render correction(l, actions)}
                       {/if}
                     </div>
-                  {/if}
-                  {#if !l.trail?.steps.length}
-                    {@render correction(l, actions)}
                   {/if}
                   {#if debugOn}
                     <TurnTraceLink chat={id} message={l.id} />
@@ -2914,17 +3042,10 @@
                   {/if}
                   {#if actions.length}
                     <div class="-ms-2 flex flex-wrap items-center gap-0.5">
-                      <span class="mx-2">{@render timestamp(l)}</span>
-                      {@render keepActions(l, actions)}
-                      {#if invite && chat?.folder_id && !l.failed}
-                        <button
-                          type="button"
-                          class="rounded-8 px-2 py-1 text-small text-content-secondary hover:bg-surface-inset hover:text-accent-label"
-                          onclick={() => void invite?.handoff(l.text)}
-                        >
-                          Hand off…
-                        </button>
-                      {/if}
+                      {#if Number.isFinite(sentTime(l))}<span class="mx-2">
+                          {@render timestamp(l)}
+                        </span>{/if}
+                      {@render keepActions(l, actions, true)}
                       {#if corrected.includes(l.id)}
                         <span class="text-content-muted text-small px-2" aria-live="polite">
                           Uuli will remember you said this.
@@ -2959,10 +3080,9 @@
                           void sayWrong(l.id);
                         }}
                       >
-                        <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
                         <input
+                          bind:this={correctionField}
                           bind:value={truth.text}
-                          autofocus
                           disabled={saving}
                           placeholder="What's true?"
                           aria-label="What's true?"
@@ -3189,7 +3309,7 @@
       </div>
 
       <div
-        class="chat-composer max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
+        class="chat-composer max-h-[min(50vh,70%)] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >
         {#snippet activity()}
           {#if liveLine}
@@ -3260,6 +3380,7 @@
         <div hidden={!localProject && work.failed !== id}>
           <WorkBar
             bind:this={workBar}
+            headerStart={terminalAvailable && localProject}
             chat={id}
             answers={lines.length * 2 + (thinking ? 1 : 0)}
             answering={!!liveLine}
@@ -3279,7 +3400,7 @@
         {/if}
         <form
           bind:this={form}
-          class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+          class="field bg-surface-card! focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 px-3.5 pt-2.5 pb-2"
           onsubmit={(e) => {
             e.preventDefault();
             submit();
@@ -3305,145 +3426,189 @@
               {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
             </div>
           {/if}
-          <div class="flex flex-wrap items-center gap-2">
-            {#if composer.reference}
-              <div
-                class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
-              >
-                <details class="min-w-0 flex-1">
-                  <summary class="cursor-pointer font-medium">
-                    {composer.reference.provider} session
-                  </summary>
-                  <p class="py-1 wrap-anywhere text-content-secondary">
-                    {composer.reference.line.trim()}
-                  </p>
-                </details>
-                <button
-                  type="button"
-                  class="pressable rounded-6 p-0.5"
-                  aria-label="Remove session reference"
-                  onclick={() => composer.detach()}
-                >
-                  <Icon name="x" size={15} />
-                </button>
-              </div>
-            {:else if !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
-              {#key id + ':' + chat.folder_id}
-                {@const original = unfinished('chat:' + id)}
-                <AgentInvite
-                  bind:this={invite}
-                  conversation={discussion.library}
-                  reviewable={reviewable &&
-                    !composer.files.length &&
-                    !composer.entry?.original &&
-                    !invitation}
-                  change={(value) => {
-                    composer.text = value;
-                  }}
-                  parent={id}
-                  folder={chat.folder_id ?? ''}
-                  context={chat.context}
-                  {box}
-                  {text}
-                  answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
-                  clear={() => original.clear()}
-                />
-              {/key}
-            {/if}
-            {#if platform.can('live-commands') && chat?.folder_id && !text && !composer.files.length && !thinking}
+          {#if composer.reference}
+            <div
+              class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
+            >
+              <details class="min-w-0 flex-1">
+                <summary class="cursor-pointer font-medium">
+                  {composer.reference.provider} session
+                </summary>
+                <p class="py-1 wrap-anywhere text-content-secondary">
+                  {composer.reference.line.trim()}
+                </p>
+              </details>
               <button
                 type="button"
-                class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
-                onclick={async () => {
-                  composer.text = '/';
-                  await tick();
-                  box?.focus();
-                }}
+                class="pressable rounded-6 p-0.5"
+                aria-label="Remove session reference"
+                onclick={() => composer.detach()}
               >
-                / Workflow
+                <Icon name="x" size={15} />
               </button>
-            {:else if chat?.folder_id && workflowPrefix !== undefined}
-              <div
-                role="group"
-                aria-label="Review a workflow"
-                class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
-              >
-                {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
-                  <a
-                    class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
-                    href={'/agents?folder=' +
-                      encodeURIComponent(chat.folder_id) +
-                      '&workflow=' +
-                      encodeURIComponent(w.id)}
-                  >
-                    /{w.slug} · Review {w.name} →
-                  </a>
-                {:else}
-                  <a class="text-content-link" href={agentsLink(chat.folder_id, 'workflows')}>
-                    View workflows
-                  </a>
-                {/each}
-              </div>
-            {/if}
-          </div>
+            </div>
+          {/if}
+          {#if chat?.folder_id && workflowPrefix !== undefined}
+            <div
+              role="group"
+              aria-label="Review a workflow"
+              class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
+            >
+              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
+                <a
+                  class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
+                  href={'/agents?folder=' +
+                    encodeURIComponent(chat.folder_id) +
+                    '&workflow=' +
+                    encodeURIComponent(w.id)}
+                >
+                  /{w.slug} · Review {w.name} →
+                </a>
+              {:else}
+                <a class="text-content-link" href={agentsLink(chat.folder_id, 'workflows')}>
+                  View workflows
+                </a>
+              {/each}
+            </div>
+          {/if}
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-          <div class="flex min-w-0 gap-2">
-            <Attachments {composer} {box} onremove={clearWarning}>
-              <textarea
-                bind:this={box}
-                bind:value={composer.text}
-                oninput={prepareReply}
-                rows="1"
-                placeholder={listening
-                  ? 'Listening…'
-                  : recipient
-                    ? 'Message ' + recipient.name + '…'
-                    : 'Message Uuli'}
-                aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
-                class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
-                onkeydown={typing}></textarea>
-              {#snippet actions()}
-                <button
-                  type="button"
-                  class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
-                    ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
-                    : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-                  aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
-                  title="Hold to talk, release to review"
-                  disabled={transcribing || !!transcript}
-                  aria-pressed={listening}
-                  onpointerdown={holdStart}
-                  onpointerup={holdEnd}
-                  onpointerleave={holdEnd}
-                  onpointercancel={holdEnd}
-                  onkeydown={(e) => micKey(e, true)}
-                  onkeyup={(e) => micKey(e, false)}
-                  onblur={holdEnd}
-                >
-                  <Icon name="mic" size={18} />
-                </button>
-                <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
-                <Button
-                  type="submit"
-                  variant={wrong ? 'quiet' : 'primary'}
-                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                  disabled={platform.sample ||
-                    !!discussion.busy ||
-                    !!restrictedGuest ||
-                    !!setup ||
-                    checkingLogin ||
-                    sampling ||
-                    savingModel ||
-                    (!!missingChoice && !guest && !addressed.length) ||
-                    (!text.trim() && !composer.files.length)}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                >
-                  <Icon name="send" size={17} stroke={2} />
-                </Button>
-              {/snippet}
-            </Attachments>
-          </div>
+          <Attachments {composer} {box} onremove={clearWarning}>
+            <textarea
+              bind:this={box}
+              bind:clientWidth={boxWidth}
+              bind:value={composer.text}
+              oninput={prepareReply}
+              rows="1"
+              placeholder={listening
+                ? 'Listening…'
+                : recipient
+                  ? 'Message ' + recipient.name + '…'
+                  : 'Message Uuli'}
+              aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
+              class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-h-13 max-h-[max(3.25rem,calc(70cqh-6rem))] min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+              onkeydown={typing}></textarea>
+            {#snippet controls()}
+              <div class="min-w-0 [&:not(:has(>*))]:hidden" hidden={!!guest || !!addressed.length}>
+                {#key id}<ModelPicker
+                    bind:this={modelPicker}
+                    chat={id}
+                    agentChat={!!room}
+                    disabled={thinking}
+                    bind:saving={savingModel}
+                    failure={lastLine?.failed ? lastLine.id : undefined}
+                    onchange={(cli, notice, usage, limited) => {
+                      limitedChat = limited ? id : undefined;
+                      plan = usage ? { chat: id, usage } : undefined;
+                      chatAI = cli;
+                      signInId = notice;
+                    }}
+                  />{/key}
+              </div>
+
+              <div
+                class="invite-row flex min-w-0 flex-wrap items-center gap-2 [&:not(:has(>*))]:hidden"
+              >
+                {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
+                  {#key id + ':' + chat.folder_id}
+                    {@const original = unfinished('chat:' + id)}
+                    <AgentInvite
+                      bind:this={invite}
+                      conversation={discussion.library}
+                      reviewable={reviewable &&
+                        !composer.files.length &&
+                        !composer.entry?.original &&
+                        !invitation}
+                      change={(value) => {
+                        composer.text = value;
+                      }}
+                      parent={id}
+                      folder={chat.folder_id ?? ''}
+                      context={chat.context}
+                      {box}
+                      {text}
+                      answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
+                      clear={() => original.clear()}
+                    />
+                  {/key}
+                {/if}
+                {#if platform.can('live-commands') && chat?.folder_id && !text && !composer.files.length && !thinking}
+                  <button
+                    type="button"
+                    class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
+                    onclick={async () => {
+                      composer.text = '/';
+                      await tick();
+                      box?.focus();
+                    }}
+                  >
+                    / Workflow
+                  </button>
+                {/if}
+              </div>
+              <div class="flex-auto min-w-0 text-end text-caption">
+                {#key id}
+                  <ContextMeter
+                    {lines}
+                    {thinking}
+                    live={progress?.contextReport}
+                    oncompact={async (answer, focus, signal) => {
+                      const chatId = id;
+                      await postChat(
+                        '/api/chats/' + encodeURIComponent(chatId),
+                        'POST',
+                        {
+                          compact: { answer, focus }
+                        },
+                        undefined,
+                        signal
+                      );
+                      await refresh(chats, chatId);
+                    }}
+                  />
+                {/key}
+              </div>
+            {/snippet}
+            {#snippet actions()}
+              <button
+                type="button"
+                class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
+                  ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
+                  : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+                aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+                title="Hold to talk, release to review"
+                disabled={transcribing || !!transcript}
+                aria-pressed={listening}
+                onpointerdown={holdStart}
+                onpointerup={holdEnd}
+                onpointerleave={holdEnd}
+                onpointercancel={holdEnd}
+                onkeydown={(e) => micKey(e, true)}
+                onkeyup={(e) => micKey(e, false)}
+                onblur={holdEnd}
+              >
+                <Icon name="mic" size={18} />
+              </button>
+              <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
+              <Button
+                type="submit"
+                variant={wrong ? 'quiet' : 'primary'}
+                class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+                disabled={platform.sample ||
+                  !!discussion.busy ||
+                  !!restrictedGuest ||
+                  !!setup ||
+                  checkingLogin ||
+                  sampling ||
+                  savingModel ||
+                  (!!missingChoice && !guest && !addressed.length) ||
+                  (!text.trim() && !composer.files.length)}
+                aria-label={sendLabel}
+                title={sendLabel}
+              >
+                <Icon name="send" size={17} stroke={2} />
+              </Button>
+            {/snippet}
+          </Attachments>
           {#if !addressed.length && room && specialist && members.length > 1}
             <div class="flex items-center gap-2 text-small text-content-secondary">
               <ChatRecipient
@@ -3467,30 +3632,14 @@
               /> Include summary and up to six recent messages with guest questions
             </label>
           {/if}
-          <div hidden={!!guest || !!addressed.length}>
-            {#key id}<ModelPicker
-                bind:this={modelPicker}
-                chat={id}
-                agentChat={!!room}
-                disabled={thinking}
-                bind:saving={savingModel}
-                failure={lastLine?.failed ? lastLine.id : undefined}
-                onchange={(cli, notice, usage, limited) => {
-                  limitedChat = limited ? id : undefined;
-                  plan = usage ? { chat: id, usage } : undefined;
-                  chatAI = cli;
-                  signInId = notice;
-                }}
-              />{/key}
-          </div>
         </form>
         <div
-          class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
+          class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center [&:not(:has(>*))]:hidden"
         >
           {#if composerWarning}
             <span class="text-status-danger-label" role="status">{composerWarning}</span>
           {:else if thinking}
-            Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+            <span>Enter queues your message. {platform.shortcut.label('Enter')} sends it now.</span>
           {:else if platform.sample}
             <LinkLine line={NO_AI_LINE} />
           {:else if selected?.privateMode}
@@ -3519,24 +3668,6 @@
             </span>
           {/if}
           {#key id}
-            <ContextMeter
-              {lines}
-              {thinking}
-              live={progress?.contextReport}
-              oncompact={async (answer, focus, signal) => {
-                const chatId = id;
-                await postChat(
-                  '/api/chats/' + encodeURIComponent(chatId),
-                  'POST',
-                  {
-                    compact: { answer, focus }
-                  },
-                  undefined,
-                  signal
-                );
-                await refresh(chats, chatId);
-              }}
-            />
             {#if !guest && plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
               <PlanMeters usage={plan.usage} />
             {/if}
@@ -3581,6 +3712,10 @@
   .bench-frame:has(> :global(.split-right)) {
     flex-direction: row-reverse;
   }
+  .invite-row {
+    border-inline-start: 1px solid var(--color-border-subtle);
+    padding-inline-start: 0.5rem;
+  }
   .bench-tab {
     display: flex;
     align-items: center;
@@ -3598,8 +3733,7 @@
   .bench-tab:hover {
     background: var(--color-surface-card-hover);
   }
-  .bench-tab[aria-current],
-  .bench-tab[aria-pressed='true'] {
+  .bench-tab[aria-current] {
     color: var(--color-accent-label);
     background: var(--color-surface-page);
     box-shadow: inset 0 0 0 1px var(--color-accent-line);

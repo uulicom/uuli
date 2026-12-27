@@ -14,11 +14,14 @@
   import { FIND_HEADING, findable, type FindAnswer, type FindHit, type FindKind } from './find.ts';
   import { findSettings, sectionFor } from '../settings/catalog.ts';
   import { placesFor } from './places.ts';
+  import { projects as projectPlace } from './shortcuts.ts';
   import { palette } from './palette.svelte.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
   import { get } from '#lib/api.ts';
   import {
+    chatGroups,
+    commandMatches,
     paletteChats,
     type PaletteAgent,
     paletteDefault,
@@ -137,7 +140,7 @@
   const tree = $derived(folderTree(folders.list));
   const paths = $derived(new Map(tree.map(({ f, path }) => [f.id, path])));
   async function reveal(folder: string) {
-    if (location.pathname === '/settings') await goto('/home');
+    if (location.pathname === '/settings' || location.pathname === '/projects') await goto('/home');
     palette.folder = folder;
   }
   let input = $state<HTMLInputElement | undefined>();
@@ -186,13 +189,61 @@
     };
   }
 
+  // Only explicit navigation and create commands are shared across screens.
+  // Never promote repository commands to app-wide shortcuts.
+  function destinations(q: string): Command[] {
+    const rows: Command[] = [];
+    if (!searchOnly)
+      rows.push({
+        id: 'new',
+        icon: 'plus',
+        label: 'New chat',
+        keys: platform.shortcut.label('N'),
+        run: () => {
+          palette.newChat = true;
+        }
+      });
+    const overview = palette.projectActions;
+    if (overview)
+      rows.push({
+        id: 'project-actions',
+        label: 'Project actions',
+        icon: 'branch',
+        hint: overview.name,
+        run: overview.open
+      });
+    rows.push(
+      { id: 'new-project', label: 'New project', icon: 'plus', run: () => goto('/projects?new=1') },
+      { id: 'add-task', label: 'Add task', icon: 'plus', run: () => goto('/list?add=1') }
+    );
+    for (const p of [projectPlace, ...placesFor(platform.words.system)]) {
+      const word = p.words.find((w) => w.includes(q));
+      if (!q || word || p.label.toLowerCase().includes(q))
+        rows.push({
+          id: p.href,
+          icon: p.icon,
+          label: p.label,
+          words: word,
+          run: () => goto(p.href)
+        });
+    }
+    return q ? ranked(rows, q) : rows;
+  }
+
   const results = $derived.by<Result[]>(() => {
     const q = text.trim().toLowerCase();
     const has = (s: string) => !q || s.toLowerCase().includes(q);
     const out: Result[] = [];
     if (!palette.open) return out;
+    const nav = destinations(q);
     if (scope) {
-      const commands: Command[] = [...scope.rows, ...common];
+      if (!q) {
+        for (const { heading, rows } of chatGroups(scope.rows, nav))
+          rows.forEach((row, i) => out.push(i ? row : { ...row, heading }));
+        out.push(...common);
+        return out;
+      }
+      const commands: Command[] = [...nav, ...scope.rows, ...common];
       if (scope.project)
         for (const c of branches) {
           if (c.branch)
@@ -217,10 +268,21 @@
           run: () => goto('/agents?' + query)
         });
       }
-      out.push(...ranked(commands, q).slice(0, 60));
+      out.push(...commandMatches(commands, q).slice(0, 60));
+      // Only match already-visible titles here. Broader searches require going up a level.
+      showProjects();
+      showChats(
+        paletteChats(
+          chats.list.filter((c) => !c.private && !c.archived_at),
+          q,
+          new Map()
+        ).titles,
+        'Chats'
+      );
+      showSettings();
       out.push({
         id: 'all',
-        label: q ? 'Search everywhere for “' + text.trim() + '”' : 'Search chats and projects',
+        label: 'Search everywhere for “' + text.trim() + '”',
         icon: 'search',
         stays: true,
         run: allChats
@@ -241,7 +303,11 @@
         })
       );
     }
-    if (q) out.push(...ranked(common, q));
+    if (q) {
+      const context =
+        palette.context?.rows.filter((r) => ['project-actions', 'open-diffs'].includes(r.id)) ?? [];
+      out.push(...ranked([...nav, ...context, ...common], q));
+    }
     const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
     const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
     const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
@@ -259,7 +325,7 @@
         })
       );
     }
-    if (matching) {
+    function showProjects() {
       projects.projects
         .filter((p) => has(p.name) || has(p.path) || Number.isFinite(matchScore(p.name, q)))
         .slice(0, 5)
@@ -274,6 +340,9 @@
             run: () => goto(projectHref(p.id))
           })
         );
+    }
+    if (matching) {
+      showProjects();
       showChats(matching.titles, 'Chats');
       tree
         .filter(({ f }) => has(f.name))
@@ -304,42 +373,25 @@
           });
         });
     }
-    const beforePlaces = out.length;
-    for (const p of placesFor(platform.words.system))
-      if (has(p.label) || p.words.some(has))
-        out.push({
-          heading: q && out.length === beforePlaces ? 'Places' : undefined,
-          id: p.href,
-          icon: p.icon,
-          label: p.label,
-          hint: 'Go to',
-          run: () => goto(p.href)
-        });
-    if (q.length >= 3)
-      for (const item of findSettings(
-        q,
-        import.meta.env.DEV,
-        platform.os,
-        platform.macDesktop
-      ).slice(0, 3)) {
-        out.push({
-          id: 'setting-' + item.id,
-          icon: sectionFor(item.section)[2],
-          label: item.title,
-          hint: 'Settings',
-          run: () => goto('/settings#' + item.id)
-        });
-      }
-    if (!q && !searchOnly)
-      out.push({
-        id: 'new',
-        icon: 'plus',
-        label: 'New chat',
-        hint: platform.shortcut.label('N'),
-        run: () => {
-          palette.newChat = true;
+    if (!q) nav.forEach((row, i) => out.push(i ? row : { ...row, heading: 'Go to' }));
+    function showSettings() {
+      if (q.length >= 3)
+        for (const item of findSettings(
+          q,
+          import.meta.env.DEV,
+          platform.os,
+          platform.macDesktop
+        ).slice(0, 3)) {
+          out.push({
+            id: 'setting-' + item.id,
+            icon: sectionFor(item.section)[2],
+            label: item.title,
+            hint: 'Settings',
+            run: () => goto('/settings#' + item.id)
+          });
         }
-      });
+    }
+    showSettings();
     const v = watch.view;
     if (v?.on && !v.paused && has('take a breather pause'))
       out.push({
@@ -549,7 +601,7 @@
             ? 'Find something or jump to a screen'
             : 'Ask Uuli, find something, or jump to a screen'}
           placeholder={scope
-            ? 'Find a command, agent or provider'
+            ? 'Find a command, chat, project or setting'
             : searchOnly
               ? 'Search on this computer'
               : 'Find a chat, project or command'}
@@ -621,7 +673,9 @@
           id="palette-results"
           role="listbox"
           bind:this={listBox}
-          class="relative flex max-h-[26rem] flex-col overflow-y-auto p-1.5"
+          class="relative flex flex-col overflow-y-auto p-1.5 {scope && !text.trim()
+            ? 'max-h-[24.75rem]'
+            : 'max-h-[26rem]'}"
         >
           {#if at >= 0}
             <li

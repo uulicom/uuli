@@ -110,6 +110,7 @@ try {
         context: null
       };
       let project = true;
+      let multipleFiles = false;
       let remote = false;
       let runs = 0;
       let writes = 0;
@@ -215,22 +216,21 @@ try {
                 { op: '+', old: null, new: 1, text: 'const basil = 2;' }
               ]
             });
+          const files = multipleFiles ? ['src/reminders.ts', 'src/dates.ts'] : ['src/reminders.ts'];
           return json({
             git: true,
-            files: [
-              {
-                path: 'src/reminders.ts',
-                revision: '1',
-                status: 'M',
-                added: 1,
-                removed: 1,
-                unstaged: true
-              }
-            ],
-            turns: [{ turnId: 'abc', added: 1, removed: 1 }],
-            total: 1,
-            added: 1,
-            removed: 1
+            files: files.map((path) => ({
+              path,
+              revision: '1',
+              status: 'M',
+              added: 1,
+              removed: 1,
+              unstaged: true
+            })),
+            turns: [{ turnId: 'abc', added: files.length, removed: files.length }],
+            total: files.length,
+            added: files.length,
+            removed: files.length
           });
         }
         if (key.endsWith('/revert')) {
@@ -301,13 +301,38 @@ try {
       }
       try {
         await load();
-        await button('Run tests').waitFor();
+        const tools = button('Tools');
+        await tools.click();
+        await page.getByRole('menuitem', { name: /Run tests/ }).waitFor();
+        await page.keyboard.press('Escape');
+        await button('Search').click();
+        await page.getByText('In this chat', { exact: true }).waitFor();
+        await page.getByText('Go to', { exact: true }).waitFor();
+        const checkNavigation = async () => {
+          for (const [q, id] of Object.entries({
+            'new chat': 'new',
+            'new project': 'new-project',
+            'add task': 'add-task',
+            projects: '/projects',
+            settings: '/settings',
+            changes: 'open-diffs',
+            diffs: 'open-diffs',
+            'project actions': 'project-actions'
+          })) {
+            await box.fill(q);
+            assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-' + id, q);
+          }
+          assert.equal(runs, 0);
+        };
+        await checkNavigation();
+        await page.keyboard.press('Escape');
         await page.keyboard.press(mod + '+k');
         await box.fill('x');
         await page.keyboard.press('Backspace');
         await button('Chats & projects').waitFor();
         await page.keyboard.press('Backspace');
         await button('Chats & projects').waitFor({ state: 'hidden' });
+        await checkNavigation();
         await box.fill('grdn');
         await page.keyboard.press('Enter');
         await page.waitForFunction(
@@ -327,6 +352,7 @@ try {
         const fileWidth = () =>
           splitter.evaluate((s) => s.parentElement!.getBoundingClientRect().width);
         await splitter.waitFor();
+        assert.equal(await page.getByLabel('Filter files').count(), 0);
         const initial = await fileWidth();
         const grip = await splitter.boundingBox();
         assert(grip);
@@ -347,6 +373,7 @@ try {
         assert.equal(await splitter.count(), 0);
         await button('Files').click();
         assert.equal(await fileWidth(), initial + 48);
+        multipleFiles = true;
         await load();
         await splitter.waitFor();
         assert.equal(await fileWidth(), initial + 48);
@@ -374,6 +401,13 @@ try {
         // Widen the right dock after using the narrow file picker. Restore the saved
         // file width, then check that the inner divider leaves the outer one alone.
         await page.setViewportSize({ width: 1920, height: 1080 });
+        // The resize observer schedules the new workbench bounds for the next paint.
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            )
+        );
         const outer = await resize.boundingBox();
         assert(outer);
         await page.mouse.move(outer.x + 4, outer.y + 20);
@@ -490,7 +524,10 @@ try {
         remote = true;
         await load();
         await page.getByText(/Uses this host’s login/).waitFor();
-        assert.equal(await button('Run tests').count(), 0);
+        await tools.click();
+        await page.getByRole('menuitem', { name: /Project actions/ }).waitFor();
+        assert.equal(await page.getByRole('menuitem', { name: /Run tests/ }).count(), 0);
+        await page.keyboard.press('Escape');
         assert.equal(
           await page
             .getByText(/Start work session/)

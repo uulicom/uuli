@@ -12,6 +12,7 @@
     suggestion = '',
     choose,
     close,
+    discover,
     codeOnly = false,
     current = '',
     previous = '',
@@ -21,6 +22,7 @@
     suggestion?: string;
     choose: (id: string) => Promise<void>;
     close: () => void;
+    discover?: () => void;
     codeOnly?: boolean;
     current?: string;
     previous?: string;
@@ -174,14 +176,14 @@
       </div>
     {:else}
       <form
-        class="grid gap-4"
+        class="grid grid-cols-1 gap-4"
         onsubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
         {#if step === 'create'}
-          <label class="grid gap-2">
+          <label class="grid grid-cols-1 gap-2">
             <b class="font-semibold">Project name</b><input
               class="field h-9 px-3"
               bind:value={name}
@@ -191,7 +193,7 @@
           </label>
           <div class="flex items-center gap-3">
             <ProjectIcon name={name || 'Project'} size={36} />
-            <div>
+            <div class="min-w-0">
               <p class="font-medium">Working folder</p>
               <p class="font-mono text-small wrap-anywhere text-content-secondary">
                 {projectPath(name)}
@@ -203,7 +205,7 @@
             published.
           </p>
         {:else}
-          <label class="grid gap-2">
+          <label class="grid grid-cols-1 gap-2">
             Working folder<input
               class="field h-9 px-3"
               bind:value={path}
@@ -211,14 +213,21 @@
               spellcheck="false"
             />
           </label>
-          <Button variant="secondary" onclick={browse} disabled={busy}>
-            <Icon name="folder" />Browse…
-          </Button>
+          <div class="flex flex-wrap gap-2">
+            <Button class="flex-1" variant="secondary" onclick={browse} disabled={busy}>
+              <Icon name="folder" />Browse…
+            </Button>
+            {#if discover}
+              <Button class="flex-1" variant="secondary" onclick={discover} disabled={busy}>
+                <Icon name="search" />Find on computer
+              </Button>
+            {/if}
+          </div>
           <p class="text-small text-content-secondary">
             Review any repository settings before applying them. No commands will run.
           </p>
         {/if}
-        <div class="flex items-center justify-end gap-2">
+        <div class="flex flex-wrap items-center justify-end gap-2">
           <Button
             variant="quiet"
             onclick={() => {

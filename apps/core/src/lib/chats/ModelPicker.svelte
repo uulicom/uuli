@@ -309,9 +309,11 @@
 
 {#if data?.primary}
   <div
-    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 border-t {defaults
-      ? 'px-4 py-3'
-      : 'me-2 pt-1.5'}"
+    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 {defaults
+      ? 'border-t px-4 py-3'
+      : chat
+        ? ''
+        : 'border-t me-2 pt-1.5'}"
   >
     {#if defaults}
       <div class="min-w-0 flex-1 basis-52">

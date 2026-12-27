@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dimension, filePane, dockKey, readDock } from '#lib/chats/workbench.ts';
-import { backToSearch, matchScore, ranked } from '#lib/ui/commands.ts';
+import { chatGroups, commandMatches } from '#lib/shell/palette-words.ts';
+import { backToSearch, matchScore, ranked, type Command } from '#lib/ui/commands.ts';
 
 const key = (partial: Partial<KeyboardEvent>) => partial as KeyboardEvent;
 test('Only empty, deliberate Backspace goes up to chats and projects', () => {
@@ -67,4 +68,58 @@ test('Changes fits the file list to this dock without losing the stored preferen
   for (const invalid of [null, '500', -8, 0, 10001]) {
     assert.equal(readDock(JSON.stringify({ fileWidth: invalid })).fileWidth, undefined);
   }
+});
+
+const command = (id: string, label = id, words?: string): Command => ({
+  id,
+  label,
+  words,
+  icon: 'branch',
+  run: () => assert.fail('Finding a command never runs it')
+});
+test('Chat commands leave room for navigation while retaining every other command', () => {
+  const commands = [
+    'toggle-terminal',
+    'open-diffs',
+    'hosts',
+    'open-preview',
+    'project-actions',
+    'project-action:tests',
+    'project-action:docs',
+    'find-in-chat'
+  ].map((id) => command(id));
+  const nav = ['new', 'new-project', 'add-task', '/projects', '/list', '/settings'].map((id) =>
+    command(id)
+  );
+  const [local, go, more] = chatGroups(commands, nav);
+  assert.deepEqual(
+    local.rows.map((r) => r.id),
+    ['toggle-terminal', 'open-diffs', 'open-preview', 'project-actions', 'project-action:tests']
+  );
+  assert.deepEqual(
+    go.rows.map((r) => r.id),
+    ['new', '/projects', '/list', '/settings']
+  );
+  assert.deepEqual(
+    more.rows.map((r) => r.id),
+    ['hosts', 'project-action:docs', 'find-in-chat']
+  );
+  assert.deepEqual(
+    chatGroups([command('find-in-chat')], [])[0].rows.map((r) => r.id),
+    ['find-in-chat']
+  );
+});
+test('A task with a built-in name cannot take over Changes or Project actions', () => {
+  const commands = [
+    command('project-action:move', 'Changes'),
+    command('project-move', 'Move uncommitted changes'),
+    command('project-action:diffs', 'Diffs'),
+    command('project-action:other', 'Project actions'),
+    command('open-diffs', 'Open Changes', 'diffs review changes'),
+    command('project-actions', 'Project actions')
+  ];
+  for (const q of ['changes', ' DIFFS ', 'open changes'])
+    assert.equal(commandMatches(commands, q)[0].id, 'open-diffs');
+  assert.equal(commandMatches(commands, 'Project actions')[0].id, 'project-actions');
+  assert.equal(commandMatches(commands, 'move changes')[0].id, 'project-move');
 });

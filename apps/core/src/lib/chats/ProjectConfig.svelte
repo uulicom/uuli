@@ -1,11 +1,30 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Refused, send } from '../api.ts';
   import Icon from '../ui/Icon.svelte';
   import Button from '../ui/Button.svelte';
   import { toast } from '../ui/toast.svelte.ts';
-  import { repoRows, repoDiff, type RepoReview } from './repo-config.ts';
+  import {
+    repoRows,
+    repoDiff,
+    projectActions,
+    type ApprovedAction,
+    type RepoReview
+  } from './repo-config.ts';
 
-  let { path, name, ondone }: { path: string; name: string; ondone?: () => void } = $props();
+  let {
+    path,
+    name,
+    ondone,
+    showActions = false,
+    actionList
+  }: {
+    path: string;
+    name: string;
+    ondone?: () => void;
+    showActions?: boolean;
+    actionList?: Snippet<[ApprovedAction[]]>;
+  } = $props();
   let review = $state<RepoReview>();
   let open = $state(false);
   let busy = $state(false);
@@ -17,6 +36,26 @@
   const blocked = $derived(review?.state === 'blocked');
   const rows = $derived(repoRows(review?.config));
   const diff = $derived(repoDiff(review?.config, review?.previous));
+  const tasks = $derived(
+    applied && !review?.problem && review?.config && review.revision
+      ? projectActions(review.config, review.revision)
+      : []
+  );
+  const example = JSON.stringify(
+    {
+      actions: [
+        {
+          id: 'version',
+          name: 'Node version',
+          command: 'node --version',
+          runIn: 'terminal',
+          confirm: true
+        }
+      ]
+    },
+    null,
+    2
+  );
 
   async function refresh(
     current: string,
@@ -50,7 +89,9 @@
     } catch (e) {
       if (request === serial)
         message =
-          e instanceof Refused && e.status === 404 ? '' : 'Couldn’t check repository settings.';
+          e instanceof Refused && e.status === 404
+            ? 'Open the original folder in Projects to review its settings.'
+            : 'Couldn’t check repository settings.';
     } finally {
       if (request === serial) busy = false;
     }
@@ -109,6 +150,27 @@
   </dl>
 {/snippet}
 
+{#if showActions && !message}
+  {#if !review}
+    <p role="status" class="text-small text-content-secondary">Checking repository settings…</p>
+  {:else if review.state === 'none' && review.problem}
+    <p role="status" class="text-small">{review.problem}</p>
+  {:else if tasks.length}
+    {@render actionList?.(tasks)}
+  {:else if review.state === 'none' || (applied && !review.problem)}
+    <p class="text-small text-content-secondary">
+      No project actions yet. Add an <code>actions</code> list to
+      <code class="wrap-anywhere">{path}/{review.source ?? 'uuli.json'}</code>.
+    </p>
+  {/if}
+  {#if review && !tasks.length && (blocked || (!review.problem && !review.config?.actions?.length && !review.config?.checks.length))}
+    <details class="text-small">
+      <summary class="font-semibold text-accent-label">View a valid example</summary>
+      <pre
+        class="mt-2 rounded-10 bg-surface-inset p-3 whitespace-pre-wrap wrap-anywhere">{example}</pre>
+    </details>
+  {/if}
+{/if}
 {#if message}
   <div class="flex items-center gap-2 text-small" role="alert">
     {message}<Button variant="quiet" size="sm" onclick={() => refresh(path)}>Try again</Button>
@@ -126,7 +188,7 @@
             : 'Setup available'}
       </span>
       <Button variant="quiet" size="sm" onclick={() => (open = true)}>
-        {applied ? 'View settings' : 'Review'}
+        {applied ? 'View settings' : 'Review ' + review.source}
       </Button>
     </div>
   {:else}
@@ -146,16 +208,16 @@
           </p>
           <h3 class="font-heading text-reading font-semibold">
             {blocked
-              ? 'This configuration can’t be applied'
+              ? 'Check ' + review.source
               : applied
                 ? 'Saved repository settings'
-                : changed
-                  ? 'Review repository changes'
-                  : 'Apply repository config'}
+                : 'Review ' + review.source}
           </h3>
         </div>
       </div>
-      <p class="text-small font-mono text-content-secondary [overflow-wrap:anywhere]">{path}</p>
+      <p class="text-small font-mono text-content-secondary [overflow-wrap:anywhere]">
+        {path}/{review.source}
+      </p>
       {#if review.problem}<p class="text-small" role="status">{review.problem}</p>{/if}
       {#if review.config}
         {#if changed && diff.length}

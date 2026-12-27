@@ -25,7 +25,9 @@ const { memory } = await import('@uuli/memory');
 const { startSignIn } = await import('#lib/server/sign-in.ts');
 const { changeProject, projectAt } = await import('#lib/server/projects.ts');
 const { createChat } = await import('#lib/server/chats.ts');
-const { projectKey } = await import('#lib/server/folder-defaults.ts');
+const { projectKey, treeKey } = await import('#lib/server/folder-defaults.ts');
+const { selectionKey } = await import('#lib/server/hosts/selection.ts');
+const { beginWork } = await import('#lib/server/live/worktree.ts');
 const { stopSession, sessionOf } = await import('#lib/server/live/session.ts');
 const { workspaceRequest, orderStack } = await import('#lib/server/live/workspace-group.ts');
 const { reviewDiff, changeDiff } = await import('#lib/server/live/checkpoint-review.ts');
@@ -179,6 +181,159 @@ test('a terminal launch uses only the latest approved settings and confirmation'
   assert.equal(await terminalScope(chat, '', undefined, task), null);
   assert.ok((await view('actions')).pending);
 });
+test('a missing chat project offers a choice and a verified empty project stays available', async () => {
+  const a = await fixture('No tasks');
+  const chat = (await createChat({})).id;
+  const result = await workspaceRequest(chat, { op: 'actions' }, () => false);
+  assert.ok(!result.ok && result.chooseProject);
+  const view = await a.view('actions');
+  assert.deepEqual(view.actions, []);
+  assert.equal(view.path, a.path);
+  assert.equal(view.registration, undefined);
+  assert.equal(view.pending, false);
+});
+test(
+  'reviewing the original folder preserves the session, branch and uncommitted changes',
+  supported,
+  async () => {
+    await mem.setSetting('access', access);
+    const path = '~/Herbs';
+    const root = join(home, 'Herbs');
+    mkdirSync(root);
+    git(root, 'init', '-b', 'main');
+    const invalid = JSON.stringify({ actions: [{ ...action, command: 'echo hello' }] });
+    put(root, 'uuli.json', invalid);
+    commit(root, 'Start');
+    const chat = (await createChat({})).id;
+    const api = (op: string, fields: object = {}) =>
+      workspaceRequest(chat, { op, ...fields }, () => false);
+    const start = await beginWork(chat, path, 'local', undefined, false);
+    assert.ok(start.ok, JSON.stringify(start));
+    try {
+      const tree = start.session.worktree!;
+      put(tree.folder, 'draft.txt', 'Keep this edit');
+      const before = await api('actions');
+      assert.ok(before.ok && before.view?.registration);
+      assert.equal(before.view.path, path);
+      assert.equal(before.view.copy?.branch, tree.branch);
+      assert.equal(before.view.sessionOnly, true);
+      assert.deepEqual(before.view.actions, []);
+      assert.equal(await projectAt(path), undefined);
+      const token = before.view.registration;
+      assert.equal((await api('register', { token, path: '~/Other' })).ok, false);
+      assert.equal((await api('register', { token: '0'.repeat(64) })).ok, false);
+      await mem.setSetting('access', { ...access, privateMode: true });
+      assert.equal((await api('register', { token })).ok, false);
+      await mem.setSetting('access', access);
+      assert.equal(await projectAt(path), undefined);
+      const added = await api('register', { token });
+      assert.ok(added.ok && added.view);
+      assert.equal((await projectAt(path))?.path, path);
+      assert.equal(await projectAt(before.view.copy!.path), undefined);
+      assert.equal(added.view.registration, undefined);
+      assert.equal(added.view.config, 'uuli.json');
+      assert.equal(added.view.copy?.source, 'uuli.json');
+      assert.match(added.view.copy?.problem ?? '', /Both files/);
+      const review = await reviewRepository(path, 'inspect');
+      assert.equal(review.state, 'blocked');
+      assert.match(review.problem ?? '', /actions\[0\]\.command/);
+      assert.equal(review.previous, undefined);
+      assert.equal(get(root, 'uuli.json'), invalid);
+      assert.equal(get(tree.folder, 'uuli.json'), invalid);
+      assert.equal(get(tree.folder, 'draft.txt'), 'Keep this edit');
+      assert.deepEqual(sessionOf(chat), start.session);
+      assert.equal(git(tree.folder, 'branch', '--show-current'), tree.branch);
+      assert.equal(await mem.getSetting(projectKey(chat)), null);
+      assert.equal((await api('view')).ok, false);
+      const valid = JSON.stringify({ actions: [{ ...action, command: 'node --version' }] });
+      put(root, 'uuli.json', valid);
+      const pending = await reviewRepository(path, 'inspect');
+      assert.equal(pending.state, 'pending');
+      await reviewRepository(path, 'apply', pending.revision);
+      const task = { id: action.id, revision: pending.revision!, confirmed: true };
+      assert.equal(await terminalScope(chat, start.session.id, undefined, task), null);
+      put(tree.folder, 'uuli.json', valid);
+      const ready = await api('actions');
+      assert.ok(ready.ok && ready.view && ready.view.actions[0].command === 'node --version');
+      const grant = await terminalScope(chat, start.session.id, undefined, task);
+      assert.ok(grant && typeof grant === 'object' && 'payload' in grant);
+      assert.equal(JSON.parse(grant.payload).scope.launch.cwd, tree.folder);
+      stopSession(chat);
+      const saved = await api('actions');
+      assert.ok(saved.ok && saved.view?.copy?.branch === tree.branch);
+    } finally {
+      stopSession(chat);
+    }
+  }
+);
+test(
+  'a different working copy, stale identity and remote host cannot supply local actions',
+  supported,
+  async () => {
+    const a = await fixture('Plants');
+    const other = await fixture('Flowers');
+    const content = JSON.stringify({ actions: [action] });
+    put(a.root, 'uuli.json', content);
+    const review = await reviewRepository(a.path, 'inspect');
+    await reviewRepository(a.path, 'apply', review.revision);
+    const tree = await a.start('feat/select');
+    try {
+      const missing = await a.view('actions');
+      assert.deepEqual(missing.actions, []);
+      assert.ok(missing.copy?.problem);
+      put(
+        tree.folder,
+        'uuli.json',
+        JSON.stringify({ actions: [{ ...action, command: 'npm run other' }] })
+      );
+      const changed = await a.view('actions');
+      assert.deepEqual(changed.actions, []);
+      assert.ok(changed.copy?.problem);
+      assert.equal(JSON.stringify(changed).includes('npm run other'), false);
+      put(tree.folder, 'uuli.json', content);
+      assert.equal((await a.view('actions')).actions[0].command, action.command);
+      await mem.setSetting(projectKey(a.chat), other.path);
+      const mismatch = await a.api('actions');
+      assert.ok(!mismatch.ok && mismatch.message.includes('different projects'));
+      assert.deepEqual(
+        mismatch.targets?.map((t) => t.path),
+        [a.path, other.path]
+      );
+      assert.equal(
+        await terminalScope(a.chat, sessionOf(a.chat)!.id, undefined, {
+          id: action.id,
+          revision: review.revision!,
+          confirmed: true
+        }),
+        null
+      );
+      await mem.setSetting(projectKey(a.chat), a.path);
+      for (const extra of [
+        { liveReads: false },
+        { liveWrites: false },
+        { aiReadsText: false },
+        { privateMode: true },
+        { titlesOnly: [a.path] },
+        { titlesOnly: [tree.folder] }
+      ]) {
+        await mem.setSetting('access', { ...access, ...extra });
+        assert.equal((await a.api('actions')).ok, false);
+      }
+      await mem.setSetting('access', access);
+      await mem.setSetting(selectionKey(a.chat), { alias: 'staging' });
+      assert.equal((await a.api('actions')).ok, false);
+      await mem.setSetting(selectionKey(a.chat), null);
+      stopSession(a.chat);
+      await mem.setSetting(treeKey(a.chat), {
+        ...tree,
+        identity: { ...tree.identity, folder: 'changed' }
+      });
+      assert.equal((await a.api('actions')).ok, false);
+    } finally {
+      stopSession(a.chat);
+    }
+  }
+);
 test(
   'two coordinated worktrees appear as scoped diff groups, and unlinking revokes the companion',
   supported,

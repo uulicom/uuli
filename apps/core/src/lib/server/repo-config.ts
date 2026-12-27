@@ -14,7 +14,7 @@ import type { AccessChoice } from '@uuli/contract';
 import type { FolderDefaults } from '../chats/models.ts';
 import {
   configSources,
-  parseRepoConfig,
+  validateRepoConfig,
   repoDevelopment,
   type ConfigSource,
   type RepoConfig,
@@ -28,8 +28,6 @@ import { logApproval } from './approval-history.ts';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const maxBytes = 64 * 1024;
-const blocked =
-  'Check the file format, commands, paths and fields. Remove secrets, credentials in URLs and permission flags.';
 type Candidate = { source: ConfigSource; revision: string; config: RepoConfig };
 type Saved = FolderDefaults & {
   identity: string;
@@ -72,9 +70,9 @@ export function readRepoConfig(
         const input = JSON.parse(
           new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(0, st.size))
         );
-        const config = parseRepoConfig(source, input);
-        if (!config) return { source, problem: blocked };
-        return { source, config, revision: hash(JSON.stringify([source, input])) };
+        const result = validateRepoConfig(source, input);
+        if ('problem' in result) return { source, problem: result.problem };
+        return { source, config: result.config, revision: hash(JSON.stringify([source, input])) };
       } finally {
         closeSync(fd);
       }
@@ -127,12 +125,16 @@ export async function reviewRepository(
 ): Promise<RepoReview> {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.liveReads || access.privateMode) return { state: 'none' };
+  if (!access?.liveReads || access.privateMode)
+    return { state: 'none', problem: 'Check file access and Private mode in Settings.' };
   const root = addable(path, access);
   if (!root.ok || root.shown !== path || root.kind !== 'code' || titlesOnlyAt(root.path, access))
-    return { state: 'none' };
+    return {
+      state: 'none',
+      problem: 'Check the local Git folder and its file access in Settings.'
+    };
   const saved = await savedFor(path, root.path);
-  if (!saved) return { state: 'none' };
+  if (!saved) return { state: 'none', problem: 'Check the original Git folder and try again.' };
   const read = readRepoConfig(root.path);
   if (action === 'forget' && revision && saved.approved?.revision === revision) {
     await mem.db.query("delete from settings where key=$1 and value->'approved'->>'revision'=$2", [
