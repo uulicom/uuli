@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { projectPath, projectSlug } from './projects.ts';
   import ProjectConfig from './ProjectConfig.svelte';
   import { library as projects, refreshProjects } from './projects.svelte.ts';
   import Connections from './Connections.svelte';
@@ -83,6 +84,7 @@
   let source = $state(initial.project ?? '');
   const tabs = ['General', 'Development environment', 'CLI access'] as const;
   const enabled = $derived(platform.macDesktop && !ids);
+  const canIsolate = $derived(platform.worktreeHandoffs);
   const workSessions = $derived(platform.can('live-commands'));
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
@@ -258,10 +260,31 @@
     if (value && active) profile = active.id;
     mode = value;
   }
-  async function submit() {
+  type StartPlan = { kind: 'create' | 'initialize' | 'commit'; revision: string };
+  let plan = $state<StartPlan & { path: string }>();
+  const isolated = $derived(checkout === 'new' || (!checkout && globalIsolation !== false));
+
+  function newProject() {
+    project = projectPath(folder.name);
+    checkout = 'new';
+    failure = '';
+    void submit('new');
+  }
+
+  function cancelStart() {
+    if (busy) return;
+    plan = undefined;
+    if (approveFresh) {
+      approveFresh = false;
+      trusted = undefined;
+    }
+  }
+
+  async function submit(intent: 'new' | 'check' | 'save' = 'save') {
     if (busy || (!ids && !data)) return;
     busy = true;
     failure = '';
+    let prepared = false;
     try {
       if (ids) {
         const selected: FolderDefaults = {};
@@ -344,19 +367,74 @@
         if (project.trim()) next.project = project.trim();
         if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
-        await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', {
+        const url = '/api/chats/folders/' + encodeURIComponent(folder.id);
+        if (
+          canIsolate &&
+          next.project &&
+          isolated &&
+          (plan ||
+            next.project !== initial.project ||
+            (checkout === 'new' && initial.isolated !== true) ||
+            approveFresh ||
+            intent !== 'save')
+        ) {
+          const path = next.project;
+          const approved = plan?.path === path;
+          const result = await send<StartPlan | { problem: string } | { ready: true }>(
+            url,
+            'POST',
+            {
+              startProject: true,
+              project: path,
+              revision: plan?.path === path ? plan.revision : undefined
+            }
+          );
+          plan = undefined;
+          if (project.trim() !== path || !isolated) return;
+          if ('problem' in result) {
+            failure = result.problem;
+            return;
+          }
+          if ('kind' in result) {
+            plan = { ...result, path };
+            return;
+          }
+          if (intent === 'new') {
+            failure = 'There’s already a project here. Save to use it or enter a different path.';
+            return;
+          }
+          if (intent === 'check') {
+            toast('This project is ready for isolated chats.');
+            return;
+          }
+          if (approved) {
+            prepared = true;
+            next.isolated = true;
+            checkout = 'new';
+          }
+        }
+        await send(url, 'PUT', {
           ...next,
           ...(developer
             ? { developer: developerApproval(initial, approveFresh, approvedConnections) }
             : {})
         });
+        if (next.project) void refreshProjects();
         folders.accessRevision++;
-        toast('Folder settings saved.');
+        toast(
+          prepared ? 'Project ready. New chats will use isolated copies.' : 'Folder settings saved.'
+        );
       }
       busy = false;
       dirty = false;
       close();
     } catch (e) {
+      plan = undefined;
+      if (prepared) {
+        failure =
+          'The project is ready, but these settings didn’t save. Check them and save again.';
+        return;
+      }
       failure =
         e instanceof Refused && e.status === 409 && initial.developer
           ? 'Check the project folder. Reopen Folder Settings and enable Developer Mode again.'
@@ -634,6 +712,27 @@
                       </Button>
                     {/if}
                   </div>
+                  {#if canIsolate && !project.trim() && projectSlug(folder.name)}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      class="self-start"
+                      disabled={busy || choosing}
+                      onclick={newProject}
+                    >
+                      <Icon name="plus" size={15} />New project
+                    </Button>
+                  {:else if canIsolate && project.trim() && isolated && !dirty}
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      class="self-start"
+                      disabled={busy || choosing}
+                      onclick={() => submit('check')}
+                    >
+                      Check project setup
+                    </Button>
+                  {/if}
                   {#if projects.projects.length}<Dropdown
                       label="Choose a project"
                       value=""
@@ -662,7 +761,12 @@
                     />
                   {/if}
                   <p class="text-caption">
-                    Leave blank to use Uuli’s default. File access settings still apply.
+                    {#if canIsolate && isolated}
+                      Enter a new path or choose an existing folder. Uuli will ask before creating
+                      anything.
+                    {:else}
+                      Leave blank to use Uuli’s default. File access settings still apply.
+                    {/if}
                   </p>
                 </div>
                 {@render developerPanel()}
@@ -690,20 +794,20 @@
                       An isolated worktree gives each chat its own Git branch. Direct checkout
                       shares files across chats and works with or without Git.
                     </p>
-                    <span class="mt-2">Connected tools during work</span>
-                    <Dropdown
-                      label="Connected tools during work"
-                      value={connections}
-                      onchange={(v) => (connections = v)}
-                      options={[
-                        { value: '', label: 'Uuli default · Use profile settings' },
-                        { value: 'profile', label: 'Use profile settings' },
-                        { value: 'off', label: 'Off during work sessions' }
-                      ]}
-                    />
-                    <p class="text-caption">
-                      Applies to new sessions. Your saved tool permissions stay intact.
-                    </p>
+                    {#if workSessions}<span class="mt-2">Connected tools during work</span>
+                      <Dropdown
+                        label="Connected tools during work"
+                        value={connections}
+                        onchange={(v) => (connections = v)}
+                        options={[
+                          { value: '', label: 'Uuli default · Use profile settings' },
+                          { value: 'profile', label: 'Use profile settings' },
+                          { value: 'off', label: 'Off during work sessions' }
+                        ]}
+                      />
+                      <p class="text-caption">
+                        Applies to new sessions. Your saved tool permissions stay intact.
+                      </p>{/if}
                   </div>
                 {/snippet}
                 {#if workSessions && developer}
@@ -713,7 +817,7 @@
                     </summary>
                     {@render sessionSettings()}
                   </details>
-                {:else if workSessions}
+                {:else if canIsolate}
                   {@render sessionSettings()}
                 {/if}
                 {#if enabled && project.trim()}
@@ -962,7 +1066,7 @@
           {#if tab !== 'CLI access' || dirty}<Button
               {busy}
               disabled={!data || !dirty || choosing}
-              onclick={submit}
+              onclick={() => submit()}
             >
               Save settings
             </Button>{/if}
@@ -970,6 +1074,27 @@
       </div>
     </footer>
   </div>
+  {#if plan}
+    <Confirm
+      title={plan.kind === 'create' ? 'Create this project?' : 'Set up isolated chats?'}
+      confirm={plan.kind === 'create' ? 'Create and save' : 'Set up and save'}
+      danger={false}
+      {busy}
+      onconfirm={submit}
+      oncancel={cancelStart}
+    >
+      <p class="font-medium wrap-anywhere">{plan.path}</p>
+      <p>
+        {#if plan.kind === 'create'}Uuli will create the folder and set up Git with an empty first
+          commit.
+        {:else if plan.kind === 'initialize'}Uuli will set up Git in this folder with an empty first
+          commit.
+        {:else}Uuli will add an empty first commit to this Git project.{/if}
+        Each new chat will get its own working copy.
+      </p>
+      <p>Everything stays on this computer.</p>
+    </Confirm>
+  {/if}
   {#if confirmDeveloper && active}
     <Confirm
       title="Enable Developer Mode for this folder?"
