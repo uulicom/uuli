@@ -193,6 +193,15 @@ export async function createRoot(
     )
       error(409, 'Choose a local folder without symbolic links.');
   }
+  await initializeRoot(dir, seed);
+  return dir;
+}
+
+// Only for directories we exclusively created, never an existing checkout.
+export function initializeEmptyRoot(dir: string) {
+  return initializeRoot(dir);
+}
+async function initializeRoot(dir: string, seed?: { name: string; bytes: Buffer }) {
   const env = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
@@ -237,7 +246,6 @@ export async function createRoot(
       'Could not initialize Git. Check your Git installation, then open the folder to try again.'
     );
   }
-  return dir;
 }
 export async function saveSeededProject(
   title: string,
