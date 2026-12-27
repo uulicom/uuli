@@ -255,10 +255,16 @@ test(
     await desktop.confirm(mobile.status().deviceId);
     await ready.promise;
     const id = desktop.status().deviceId;
+    // The v4 reply carries both public keys, the encapsulation and two signatures.
+    // Bound that single bootstrap packet separately from the ready and chat frames.
+    assert.equal(JSON.parse(packets[0]).seq, 0);
+    assert.ok(packets[0].length < 20_000);
+    const beforeRead = packets.length;
     const thread = await mobile.send(id, { type: 'chats.read', chatId: chat });
     const media = thread.messages?.at(-1)?.media?.[0];
     assert.equal(media?.name, 'Preview.png');
-    assert.ok(packets.every((p) => p.length < 10000));
+    assert.ok(packets.length > beforeRead);
+    assert.ok(packets.slice(1).every((p) => JSON.parse(p).seq > 0 && p.length < 10000));
     const parts: Buffer[] = [];
     for (let offset = 0; offset < bytes.length; offset += 72 * 1024) {
       const result = await mobile.send(id, {
