@@ -1,0 +1,742 @@
+// User terminals belong to the desktop process. The core signs a short-lived checkout
+// grant with this launch's key. Neither the path nor a shell command comes from an agent.
+use crate::server;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use hmac::{Hmac, KeyInit, Mac};
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use std::{
+    collections::VecDeque,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::WebviewWindow;
+
+const HISTORY: usize = 2 * 1024 * 1024;
+const CHUNK: usize = 128 * 1024;
+const LIMIT: usize = 16;
+const DENIED: &str = "Check this chat’s project and file access.";
+const CLOSED: &str = "The terminal closed.";
+const FAILED: &str = "Couldn’t start this shell. Check the installation and project folder.";
+type Result<T> = std::result::Result<T, &'static str>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Deserialize)]
+pub struct Grant {
+    payload: String,
+    signature: String,
+}
+
+#[derive(Clone, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Scope {
+    chat: String,
+    session: String,
+    project_id: String,
+    worktree_path: PathBuf,
+    identity: String,
+}
+
+#[derive(Deserialize)]
+struct Ticket {
+    expires: u64,
+    scope: Scope,
+}
+
+impl Grant {
+    fn verify(&self, key: &str, now: u64, path: &str) -> Result<Scope> {
+        if self.payload.len() > 32768 || self.signature.len() != 44 {
+            return Err(DENIED);
+        }
+        let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| DENIED)?;
+        mac.update(b"uuli-terminal-v1\0");
+        mac.update(self.payload.as_bytes());
+        mac.verify_slice(&STANDARD.decode(&self.signature).map_err(|_| DENIED)?)
+            .map_err(|_| DENIED)?;
+        let ticket: Ticket = serde_json::from_str(&self.payload).map_err(|_| DENIED)?;
+        if ticket.expires <= now
+            || ticket.expires > now + 65_000
+            || path != format!("/chats/{}", ticket.scope.chat)
+            || !ticket.scope.worktree_path.is_absolute()
+        {
+            return Err(DENIED);
+        }
+        Ok(ticket.scope)
+    }
+    fn scope(&self, window: &WebviewWindow) -> Result<Scope> {
+        let url = window.url().map_err(|_| DENIED)?;
+        if window.label() != crate::MAIN
+            || url.scheme() != "http"
+            || url.host_str() != Some("127.0.0.1")
+            || url.port() != Some(PORT.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(DENIED);
+        }
+        self.verify(
+            server::key().ok_or(DENIED)?,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| DENIED)?
+                .as_millis() as u64,
+            url.path(),
+        )
+    }
+}
+
+static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+pub fn set_server(url: &tauri::Url) {
+    PORT.store(
+        url.port().unwrap_or_default(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[derive(Default)]
+struct History {
+    bytes: VecDeque<u8>,
+    end: u64,
+    exit: Option<u32>,
+    eof: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    data: String,
+    next: u64,
+    reset: bool,
+    exit_code: Option<u32>,
+}
+impl History {
+    fn push(&mut self, data: &[u8]) {
+        self.end += data.len() as u64;
+        let count = (self.bytes.len() + data.len()).saturating_sub(HISTORY);
+        self.bytes.drain(..count.min(self.bytes.len()));
+        self.bytes
+            .extend(&data[data.len().saturating_sub(HISTORY)..]);
+    }
+    fn frame(&self, since: u64) -> Frame {
+        let first = self.end - self.bytes.len() as u64;
+        let reset = since < first || since > self.end;
+        let offset = if reset { first } else { since };
+        let data: Vec<_> = self
+            .bytes
+            .range((offset - first) as usize..)
+            .take(CHUNK)
+            .copied()
+            .collect();
+        let next = offset + data.len() as u64;
+        Frame {
+            data: STANDARD.encode(data),
+            next,
+            reset,
+            exit_code: if self.eof && next == self.end {
+                self.exit
+            } else {
+                None
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Tab {
+    pty_id: String,
+    project_id: String,
+    worktree_path: PathBuf,
+    title: String,
+    pid: u32,
+    cols: u16,
+    rows: u16,
+    alive: bool,
+    exit_code: Option<u32>,
+}
+
+#[derive(Clone)]
+struct Shell {
+    name: String,
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+fn shells() -> Vec<Shell> {
+    let selected = std::env::var_os("SHELL").map(PathBuf::from);
+    let fallback = if cfg!(target_os = "macos") {
+        "/bin/zsh"
+    } else {
+        "/bin/bash"
+    };
+    selected
+        .into_iter()
+        .chain([PathBuf::from(fallback), PathBuf::from("/bin/sh")])
+        .filter(|p| p.is_absolute() && p.is_file())
+        .take(1)
+        .map(|path| Shell {
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            path,
+        })
+        .collect()
+}
+#[cfg(windows)]
+fn shells() -> Vec<Shell> {
+    let mut choices = Vec::new();
+    for (name, base, file) in [
+        ("PowerShell 7", "ProgramFiles", r"PowerShell\7\pwsh.exe"),
+        (
+            "Windows PowerShell",
+            "SystemRoot",
+            r"System32\WindowsPowerShell\v1.0\powershell.exe",
+        ),
+        ("Git Bash", "ProgramFiles", r"Git\bin\bash.exe"),
+        ("Git Bash", "LOCALAPPDATA", r"Programs\Git\bin\bash.exe"),
+        ("WSL", "SystemRoot", r"System32\wsl.exe"),
+    ] {
+        if let Some(dir) = std::env::var_os(base) {
+            let path = PathBuf::from(dir).join(file);
+            if path.is_absolute()
+                && path.is_file()
+                && !choices.iter().any(|c: &Shell| c.name == name)
+            {
+                choices.push(Shell {
+                    name: name.to_string(),
+                    path,
+                });
+            }
+        }
+    }
+    choices
+}
+fn command(shell: &Shell, folder: &Path) -> CommandBuilder {
+    let mut command = CommandBuilder::new(&shell.path);
+    // Keep shell preferences but never propagate desktop configuration or sign-in material.
+    let private: Vec<_> = command
+        .iter_full_env_as_str()
+        .map(|(k, _)| k.to_owned())
+        .filter(|k| k.to_ascii_uppercase().starts_with("UULI_") || k.starts_with("VITE_UULI_"))
+        .collect();
+    for key in private {
+        command.env_remove(key);
+    }
+    command.cwd(folder);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    command.env("PWD", folder);
+    #[cfg(unix)]
+    command.arg(if cfg!(test) { "-i" } else { "-l" });
+    #[cfg(windows)]
+    match shell.name.as_str() {
+        "Git Bash" => {
+            command.env("CHERE_INVOKING", "1");
+            command.args(["--login", "-i"]);
+        }
+        "WSL" => {
+            command.arg("--cd");
+            command.arg(folder);
+        }
+        _ => {
+            command.arg("-NoLogo");
+            if cfg!(test) {
+                command.arg("-NoProfile");
+            }
+        }
+    }
+    command
+}
+
+fn dimensions(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        cols: cols.clamp(2, 1000),
+        rows: rows.clamp(1, 500),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+type Process = Box<dyn Child + Send + Sync>;
+struct Session {
+    scope: Scope,
+    info: Mutex<Tab>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    input: Mutex<Box<dyn Write + Send>>,
+    child: Mutex<Option<Process>>,
+    output: Arc<(Mutex<History>, Condvar)>,
+    #[cfg(windows)]
+    job: Mutex<Option<server::Job>>,
+}
+
+impl Session {
+    fn spawn(scope: Scope, shell: Shell, size: PtySize) -> Result<Arc<Self>> {
+        let id = server::new_key().map_err(|_| FAILED)?;
+        let folder = &scope.worktree_path;
+        // Recheck the resolved path here too. Never start in a redirected parent
+        // or follow a checkout link swapped in after the core granted access.
+        let canonical = folder.canonicalize().map_err(|_| DENIED)?;
+        #[cfg(windows)]
+        let canonical = {
+            let s = canonical.to_str().ok_or(DENIED)?;
+            PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(s))
+        };
+        if canonical != *folder || !folder.is_dir() {
+            return Err(DENIED);
+        }
+        let pair = native_pty_system().openpty(size).map_err(|_| FAILED)?;
+        let mut read = pair.master.try_clone_reader().map_err(|_| FAILED)?;
+        let input = pair.master.take_writer().map_err(|_| FAILED)?;
+        let mut child = pair
+            .slave
+            .spawn_command(command(&shell, folder))
+            .map_err(|_| FAILED)?;
+        drop(pair.slave);
+        let Some(pid) = child.process_id() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(FAILED);
+        };
+        #[cfg(windows)]
+        let Some(job) = child.as_raw_handle().and_then(server::terminal_job) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(FAILED);
+        };
+        let output = Arc::new((Mutex::new(History::default()), Condvar::new()));
+        let tab = Arc::new(Self {
+            info: Mutex::new(Tab {
+                pty_id: id,
+                project_id: scope.project_id.clone(),
+                worktree_path: folder.clone(),
+                title: shell.name,
+                pid,
+                cols: size.cols,
+                rows: size.rows,
+                alive: true,
+                exit_code: None,
+            }),
+            scope,
+            master: Mutex::new(Some(pair.master)),
+            input: Mutex::new(input),
+            child: Mutex::new(Some(child)),
+            output: output.clone(),
+            #[cfg(windows)]
+            job: Mutex::new(Some(job)),
+        });
+        thread::spawn(move || {
+            let mut buf = [0; 16384];
+            loop {
+                match read.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        lock(&output.0).push(&buf[..n]);
+                        output.1.notify_all();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            lock(&output.0).eof = true;
+            output.1.notify_all();
+        });
+        let monitor = Arc::downgrade(&tab);
+        thread::spawn(move || {
+            while let Some(session) = monitor.upgrade() {
+                if session.reap(false) {
+                    break;
+                }
+                drop(session);
+                thread::sleep(Duration::from_millis(120));
+            }
+        });
+        Ok(tab)
+    }
+    fn reap(&self, stop: bool) -> bool {
+        let mut slot = lock(&self.child);
+        let Some(child) = slot.as_mut() else {
+            return true;
+        };
+        let exit = match child.try_wait() {
+            Ok(Some(status)) => status.exit_code(),
+            Ok(None) if !stop => return false,
+            _ => {
+                #[cfg(unix)]
+                if let Some(pid) = child.process_id() {
+                    terminate_session(pid as i32);
+                }
+                #[cfg(windows)]
+                lock(&self.job).take();
+                let _ = child.kill();
+                child.wait().map_or(1, |s| s.exit_code())
+            }
+        };
+        slot.take();
+        #[cfg(windows)]
+        lock(&self.job).take();
+        lock(&self.master).take();
+        let mut info = lock(&self.info);
+        info.alive = false;
+        info.exit_code = Some(exit);
+        lock(&self.output.0).exit = Some(exit);
+        self.output.1.notify_all();
+        true
+    }
+    fn frame(&self, since: u64) -> Frame {
+        let (m, cv) = self.output.as_ref();
+        let buffer = lock(m);
+        let (buffer, _) = cv
+            .wait_timeout_while(buffer, Duration::from_millis(900), |b| {
+                b.end == since && !(b.eof && b.exit.is_some())
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        buffer.frame(since)
+    }
+    fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        let size = dimensions(cols, rows);
+        let master = lock(&self.master);
+        master
+            .as_ref()
+            .ok_or(CLOSED)?
+            .resize(size)
+            .map_err(|_| CLOSED)?;
+        let mut info = lock(&self.info);
+        info.cols = size.cols;
+        info.rows = size.rows;
+        Ok(())
+    }
+    fn input(&self, data: String) -> Result<()> {
+        if data.len() > 64 * 1024 {
+            return Err("Paste a smaller selection.");
+        }
+        let mut writer = lock(&self.input);
+        writer
+            .write_all(data.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|_| CLOSED)
+    }
+}
+
+// A login shell can give each job a different process group. The whole terminal
+// session has one SID, held by our unreaped child until after this function returns.
+#[cfg(unix)]
+fn terminate_session(pid: i32) {
+    if pid <= 1 {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let candidates = {
+        let mut pids = vec![0i32; 65536];
+        // SAFETY: The output buffer is writable for the given number of bytes.
+        let n = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr().cast(),
+                (pids.len() * size_of::<i32>()) as i32,
+            )
+        };
+        pids.truncate(n.max(0) as usize);
+        pids
+    };
+    #[cfg(target_os = "linux")]
+    let candidates = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok());
+    for other in candidates {
+        // SAFETY: Only signal live members of the PTY's own session.
+        unsafe {
+            if other > 1 && other != pid && libc::getsid(other) == pid {
+                libc::kill(other, libc::SIGKILL);
+            }
+        }
+    }
+    // SAFETY: portable-pty makes the child a session leader before exec.
+    unsafe {
+        if libc::getsid(pid) == pid {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+}
+
+static TABS: Mutex<Vec<Arc<Session>>> = Mutex::new(Vec::new());
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn shutdown() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let tabs = std::mem::take(&mut *lock(&TABS));
+    for tab in tabs {
+        tab.reap(true);
+    }
+}
+
+fn find(scope: &Scope, id: &str) -> Result<Arc<Session>> {
+    lock(&TABS)
+        .iter()
+        .find(|s| s.scope == *scope && lock(&s.info).pty_id == id)
+        .cloned()
+        .ok_or(CLOSED)
+}
+#[derive(Serialize)]
+pub struct Listing {
+    tabs: Vec<Tab>,
+    shells: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn pty_list(window: WebviewWindow, grant: Grant) -> Result<Listing> {
+    let scope = grant.scope(&window)?;
+    Ok(Listing {
+        tabs: lock(&TABS)
+            .iter()
+            .filter(|s| s.scope == scope)
+            .map(|s| lock(&s.info).clone())
+            .collect(),
+        shells: shells().into_iter().map(|s| s.name).collect(),
+    })
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| FAILED)?
+}
+
+#[tauri::command]
+pub async fn pty_create(
+    window: WebviewWindow,
+    grant: Grant,
+    shell: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<Tab> {
+    let scope = grant.scope(&window)?;
+    blocking(move || {
+        let shell = shells()
+            .into_iter()
+            .find(|s| shell.as_ref().is_none_or(|name| *name == s.name))
+            .ok_or(FAILED)?;
+        let mut tabs = lock(&TABS);
+        if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CLOSED);
+        }
+        if tabs.len() >= LIMIT {
+            return Err("Close a terminal tab before opening another.");
+        }
+        let session = Session::spawn(scope, shell, dimensions(cols, rows))?;
+        let tab = lock(&session.info).clone();
+        tabs.push(session);
+        Ok(tab)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pty_attach(
+    window: WebviewWindow,
+    grant: Grant,
+    pty_id: String,
+    since: u64,
+) -> Result<Frame> {
+    let session = find(&grant.scope(&window)?, &pty_id)?;
+    blocking(move || Ok(session.frame(since))).await
+}
+
+#[tauri::command]
+pub async fn pty_resize(
+    window: WebviewWindow,
+    grant: Grant,
+    pty_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<()> {
+    let session = find(&grant.scope(&window)?, &pty_id)?;
+    blocking(move || session.resize(cols, rows)).await
+}
+#[tauri::command]
+pub async fn pty_write(
+    window: WebviewWindow,
+    grant: Grant,
+    pty_id: String,
+    data: String,
+) -> Result<()> {
+    let session = find(&grant.scope(&window)?, &pty_id)?;
+    blocking(move || session.input(data)).await
+}
+#[tauri::command]
+pub async fn pty_close(window: WebviewWindow, grant: Grant, pty_id: String) -> Result<()> {
+    let session = find(&grant.scope(&window)?, &pty_id)?;
+    blocking(move || {
+        session.reap(true);
+        lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn sample(path: &Path) -> Scope {
+        #[cfg(windows)]
+        let path = Path::new(
+            path.to_str()
+                .unwrap()
+                .strip_prefix(r"\\?\")
+                .unwrap_or(path.to_str().unwrap()),
+        );
+        Scope {
+            chat: "test".into(),
+            session: "one".into(),
+            project_id: "sample".into(),
+            worktree_path: path.into(),
+            identity: "folder-v1".into(),
+        }
+    }
+    #[test]
+    fn only_the_signed_chat_and_checkout_can_use_a_fresh_grant() {
+        let tmp = tempfile::tempdir().unwrap();
+        let payload = serde_json::json!({"expires":53000,"scope":{
+            "chat":"test","session":"one","projectId":"sample",
+            "worktreePath":tmp.path(),"identity":"folder-v1"
+        }})
+        .to_string();
+        let mut signer = Hmac::<Sha256>::new_from_slice(b"one launch").unwrap();
+        signer.update(b"uuli-terminal-v1\0");
+        signer.update(payload.as_bytes());
+        let mut ticket = Grant {
+            payload,
+            signature: STANDARD.encode(signer.finalize().into_bytes()),
+        };
+        assert_eq!(
+            ticket.verify("one launch", 500, "/chats/test").unwrap(),
+            sample(tmp.path())
+        );
+        assert!(ticket.verify("one launch", 53000, "/chats/test").is_err());
+        assert!(ticket.verify("next launch", 500, "/chats/test").is_err());
+        assert!(ticket.verify("one launch", 500, "/chats/other").is_err());
+        ticket.payload = ticket.payload.replace("sample", "other");
+        assert!(ticket.verify("one launch", 500, "/chats/test").is_err());
+    }
+    #[test]
+    fn overflow_replays_a_bounded_suffix_in_order() {
+        let mut h = History::default();
+        h.push(&vec![1; HISTORY]);
+        h.push(&[2, 3, 4]);
+        assert_eq!(h.bytes.len(), HISTORY);
+        let first = h.frame(0);
+        assert!(first.reset);
+        assert_eq!(first.next, 3 + CHUNK as u64);
+        let last = h.frame(HISTORY as u64);
+        assert_eq!(last.data, STANDARD.encode([2, 3, 4]));
+        assert!(!last.reset);
+        assert_eq!(h.frame(last.next).data, "");
+    }
+
+    fn interactive() -> Shell {
+        #[cfg(unix)]
+        return Shell {
+            name: "sh".into(),
+            path: "/bin/sh".into(),
+        };
+        #[cfg(windows)]
+        return shells()
+            .into_iter()
+            .find(|s| s.name == "Windows PowerShell")
+            .expect("PowerShell");
+    }
+    fn await_text(tab: &Session, token: &str) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut data = Vec::new();
+        let mut since = 0;
+        while Instant::now() < deadline {
+            let f = tab.frame(since);
+            since = f.next;
+            data.extend(STANDARD.decode(f.data).unwrap());
+            if String::from_utf8_lossy(&data).contains(token) {
+                return;
+            }
+            if f.exit_code.is_some() {
+                break;
+            }
+        }
+        tab.reap(true);
+        panic!("shell output did not contain the expected response");
+    }
+    #[test]
+    fn tab_echo_resize_reattach_and_close() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().canonicalize().unwrap();
+        let tab = Session::spawn(sample(&path), interactive(), dimensions(80, 20)).unwrap();
+        tab.resize(93, 27).unwrap();
+        assert_eq!(lock(&tab.info).rows, 27);
+        #[cfg(unix)]
+        let write = "printf 'replay%s\\n' '-tested'; stty size; touch terminal-result\r";
+        #[cfg(windows)]
+        let write = "Set-Content terminal-result ok; Write-Host ('replay'+'-tested')\r";
+        tab.input(write.into()).unwrap();
+        await_text(&tab, "replay-tested");
+        #[cfg(unix)]
+        await_text(&tab, "27 93");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !path.join("terminal-result").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(path.join("terminal-result").exists());
+        let initial = STANDARD.decode(tab.frame(0).data).unwrap();
+        assert!(STANDARD
+            .decode(tab.frame(0).data)
+            .unwrap()
+            .starts_with(&initial));
+        assert!(tab.reap(true));
+        assert!(!lock(&tab.info).alive);
+        assert!(lock(&tab.child).is_none());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_tab_ends_its_background_job() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().canonicalize().unwrap();
+        let tab = Session::spawn(sample(&path), interactive(), dimensions(80, 20)).unwrap();
+        tab.input("sleep 30 & echo $! > job-pid; printf 'ready%s\\n' '-checked'\r".into())
+            .unwrap();
+        await_text(&tab, "ready-checked");
+        let pid: i32 = std::fs::read_to_string(path.join("job-pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: getsid reads the test process's session, without modifying it.
+        assert_eq!(unsafe { libc::getsid(pid) }, lock(&tab.info).pid as i32);
+        tab.reap(true);
+        let until = Instant::now() + Duration::from_secs(4);
+        // SAFETY: signal zero only checks the lifetime of our child process.
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: signal zero again, after waiting for the OS to reap the process.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+    #[test]
+    fn natural_exit_is_retained_after_disconnect() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tab = Session::spawn(
+            sample(&tmp.path().canonicalize().unwrap()),
+            interactive(),
+            dimensions(80, 20),
+        )
+        .unwrap();
+        tab.input("exit 7\r".into()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while lock(&tab.info).alive && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        tab.reap(true);
+        assert_eq!(lock(&tab.info).exit_code, Some(7));
+    }
+}

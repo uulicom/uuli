@@ -15,7 +15,11 @@
     loadDefaults
   } from './worktree-apps.svelte.ts';
 
-  let { chat, session }: { chat: string; session: WorkSession } = $props();
+  let {
+    chat,
+    session,
+    toggleTerminal
+  }: { chat: string; session: WorkSession; toggleTerminal: () => void } = $props();
   let open = $state({ terminal: false, editor: false, branch: false });
   let busy = $state(false);
   onMount(() => {
@@ -93,7 +97,14 @@
 <div class="launchers flex items-center gap-1.5">
   {#each launchers as kind}
     {@const name = defaults[kind]}
-    {@const title = name ? 'Open in ' + name : 'No supported ' + kind + ' found'}
+    {@const terminal = kind === 'terminal'}
+    {@const title = terminal
+      ? platform.os === 'darwin'
+        ? 'Toggle terminal (⌘J)'
+        : 'Toggle terminal (Ctrl+J)'
+      : name
+        ? 'Open in ' + name
+        : 'No supported ' + kind + ' found'}
     {@const list = choices.apps?.[kind]}
     <div class="flex rounded-8 {open[kind] ? 'bg-accent-surface text-accent-label' : ''}">
       <button
@@ -102,9 +113,9 @@
         onpointerenter={discoverApps}
         onfocus={discoverApps}
         aria-label={title}
-        disabled={busy || !preferences.ready || !name}
+        disabled={busy || (!terminal && (!preferences.ready || !name))}
         class="pressable grid size-8 place-items-center rounded-s-8 hover:bg-accent-surface hover:text-accent-label disabled:opacity-50"
-        onclick={() => launch(name)}
+        onclick={() => (terminal ? toggleTerminal() : launch(name))}
       >
         <Icon
           name={kind === 'terminal' ? 'terminal' : name === 'Finder' ? 'folder' : 'code'}

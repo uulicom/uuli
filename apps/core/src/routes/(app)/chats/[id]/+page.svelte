@@ -37,6 +37,7 @@
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
+  import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
@@ -1368,6 +1369,18 @@
         (lastLine.text.includes('```') &&
           answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
   );
+  let terminalDrawer = $state<TerminalDrawer>();
+  const terminalAvailable = $derived(
+    platform.projectDesktop &&
+      work.chat === id &&
+      !!chat &&
+      !chat.archived_at &&
+      !!(work.view?.session || work.view?.project)
+  );
+  function insertExcerpt(value: string) {
+    composer.text = [composer.text, value].filter(Boolean).join('\n\n');
+    box?.focus();
+  }
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
 </script>
@@ -1823,6 +1836,7 @@
             {#key work.view.session.id}<WorkspaceTools
                 chat={id}
                 session={work.view.session}
+                toggleTerminal={() => terminalDrawer?.toggle()}
               />{/key}
           {/if}
           {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
@@ -1830,7 +1844,18 @@
         {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
               chat={id}
             />{/key}{/if}
-        <div class="more">
+        <div class="more flex items-center">
+          {#if terminalAvailable && !work.view?.session?.isolated}
+            <button
+              type="button"
+              class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-accent-surface hover:text-accent-label"
+              title={platform.os === 'darwin' ? 'Toggle terminal (⌘J)' : 'Toggle terminal (Ctrl+J)'}
+              aria-label="Toggle terminal"
+              onclick={() => terminalDrawer?.toggle()}
+            >
+              <Icon name="terminal" size={19} />
+            </button>
+          {/if}
           <ChatMenu
             archived={!!chat?.archived_at}
             archive={chat
@@ -3098,6 +3123,16 @@
       </div>
     </div>
   </div>
+  {#if terminalAvailable}
+    {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
+      <TerminalDrawer
+        bind:this={terminalDrawer}
+        chat={id}
+        session={work.view?.session?.id ?? ''}
+        onInsert={insertExcerpt}
+      />
+    {/key}
+  {/if}
 </main>
 {#if content}
   {#key id}
