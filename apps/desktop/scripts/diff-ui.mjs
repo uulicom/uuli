@@ -37,12 +37,14 @@ const { output: bundle } = await build({
             previews.active = 'changes';
             let draft = $state('Existing draft');
             const request = {};
+            let completed = $state('one');
+            window.finishTurn = () => completed='three';
           </script>
           <main style="height:100vh" class="flex flex-col bg-surface-page text-content-primary">
             <header class="px-5 py-3 bg-surface-card font-display text-heading font-semibold">Build a watering schedule for my garden</header>
             <PreviewStrip changes count={5}/>
             <div class="relative min-h-0 flex-1">
-              <Diff chat="garden" {request} active={previews.reviewing}
+              <Diff chat="garden" {request} {completed} active={previews.reviewing}
                 oninsert={text => {draft += ' ' + text; previews.active = '';}} onchange={()=>{}}/>
               <textarea aria-label="Chat draft" inert={previews.reviewing} class:invisible={previews.reviewing} bind:value={draft}></textarea>
             </div>
@@ -107,6 +109,7 @@ try {
     old: t[0] === '+' ? null : a++,
     new: t[0] === '-' ? null : d++
   }));
+  let color = 'blue';
   const calls = [];
   await page.route('**/api/chats/**', (route) => {
     const r = route.request(),
@@ -131,7 +134,7 @@ try {
                 old: null,
                 new: i + 1
               }))
-            : lines,
+            : [...lines.slice(0, -1), { ...lines.at(-1), text: color }],
         binary: false,
         truncated: false
       };
@@ -141,7 +144,7 @@ try {
         base: 'main',
         added: 121,
         removed: 12,
-        files,
+        files: files.map((f, i) => (i ? f : { ...f, revision: color })),
         total: files.length,
         turns: [
           { turnId: 'one', added: 121, removed: 12, filesChanged: 5, createdAt: '2026-12-27' }
@@ -170,6 +173,17 @@ try {
   await page.locator('.line').first().waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: output + '/wave1-light.png' });
+  const current = (color) =>
+    page.getByText(color, { exact: true }).first().waitFor({ timeout: 3000 });
+  await current('blue');
+  await click('Chat');
+  color = 'green';
+  await click('Changes 5');
+  await current('green');
+  await page.screenshot({ path: output + '/second-turn.png' });
+  color = 'purple';
+  await page.evaluate(() => window.finishTurn());
+  await current('purple');
   await page.keyboard.press('n');
   await page.getByText('2 of 3 changes').waitFor();
   await page.keyboard.press('p');
@@ -190,7 +204,9 @@ try {
     .fill('Can we keep the weekly default for indoor plants?');
   await page.screenshot({ path: output + '/wave1-dark.png' });
   await click('Chat');
+  color = 'orange';
   await page.keyboard.press('Control+Shift+D');
+  await page.getByText('Changes will refresh when you finish your comment.').waitFor();
   assert.match(
     await page.getByRole('textbox', { name: 'Review comment' }).inputValue(),
     /indoor plants/
@@ -201,6 +217,7 @@ try {
     /Existing draft.*indoor plants[^]*lines 3 to 4/
   );
   await click('Changes 5');
+  await current('orange');
   assert.equal(await page.getByRole('textbox', { name: 'Review comment' }).count(), 0);
   await page.getByText('schedule.ts', { exact: true }).click();
   await page.getByText('const number = 0').first().waitFor();
@@ -213,6 +230,7 @@ try {
   await click('Chat');
   await page.keyboard.press('n');
   await click('Changes 5');
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Refresh"]')?.disabled);
   assert.equal(await region.evaluate((el) => el.scrollTop), scroll);
   await click('Unstage');
   assert.equal(calls[0].action, 'unstage');
@@ -231,6 +249,10 @@ try {
   await page.getByText('Turn reverted.').waitFor();
   await page.keyboard.press('Control+Shift+D');
   await page.getByRole('textbox', { name: 'Chat draft' }).waitFor();
+  files.length = 0;
+  await click('Changes 5');
+  await page.getByText('No changes in this view.').waitFor();
+  assert.equal(await page.locator('.line').count(), 0);
   console.log('Diff review passed. Screenshots saved to', output);
 } finally {
   await b?.close();
