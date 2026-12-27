@@ -2,6 +2,7 @@
 // answered while you were elsewhere shows a dot. Within one chat Uuli answers one turn at a time:
 // what is sent while it answers waits its turn, unless the user sends it now, and then it joins the
 // answer being written. The server keeps the turns; the page shows them.
+import { archivedFamilies } from './chat-move.ts';
 import { withMarkers, type Attachment } from './attachments.ts';
 import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
@@ -17,6 +18,7 @@ import { runSave } from '#lib/ui/undo.ts';
 import {
   answerReadFolder,
   createChat,
+  hasChatActivity,
   refresh,
   sendLine,
   sendWaitingNow,
@@ -126,6 +128,16 @@ export function watchActivity(events: EventSource | null = null) {
     clearInterval(timer);
     window.removeEventListener('focus', check);
   };
+}
+
+// Returning to Chats must not reopen a placeholder the sidebar just hid.
+export function newestChatPath() {
+  const hidden = archivedFamilies(chats.list);
+  const next = chats.list.find(
+    (row) =>
+      !hidden.has(row.id) && (hasChatActivity(chats, row) || unfinished('chat:' + row.id).entry)
+  );
+  return next ? '/chats/' + next.id : '/home';
 }
 
 let listRevision = 0;
