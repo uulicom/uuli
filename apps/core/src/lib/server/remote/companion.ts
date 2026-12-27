@@ -18,7 +18,7 @@ import { faster, type ChatChoice } from '../../chats/models.ts';
 import { listView } from '../../keepers/views.ts';
 import { board } from '../../keepers/list-board.ts';
 import { listFolders } from '../chat-folders.ts';
-import { catalog, chatChoiceKey, checkedChoice } from '../chat-models.ts';
+import { catalog as desktopCatalog, chatChoiceKey, checkedChoice } from '../chat-models.ts';
 import { createChat, waiting } from '../chats.ts';
 import { logApproval } from '../approval-history.ts';
 import { sessionOf, setPreset } from '../live/session.ts';
@@ -103,6 +103,11 @@ export async function folders() {
   }));
 }
 
+// Local, user-named programs have no corresponding remote provider contract.
+async function catalog(chat?: string) {
+  const c = await desktopCatalog(chat);
+  return { ...c, profiles: c.profiles.filter((p) => p.cli !== 'acp') };
+}
 type Catalog = Awaited<ReturnType<typeof catalog>>;
 const targets = (c: Catalog) =>
   c.profiles

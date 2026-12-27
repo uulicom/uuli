@@ -851,6 +851,7 @@ export async function POST({ request, url }) {
     codex: 'Codex',
     grok: 'Grok Build',
     agy: 'Antigravity',
+    acp: 'ACP',
     lmstudio: 'LM Studio',
     ollama: 'Ollama'
   }[agent.cli];

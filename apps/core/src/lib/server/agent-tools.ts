@@ -257,6 +257,7 @@ export function chatServers(agent: AgentChoice) {
   if (
     agent.cli === 'grok' ||
     agent.cli === 'agy' ||
+    agent.cli === 'acp' ||
     agent.cli === 'ollama' ||
     agent.cli === 'lmstudio'
   )
@@ -383,7 +384,13 @@ function agyServers(): Record<string, unknown> {
 
 /** The MCP servers that login's config names, `uuli` and disabled ones included, for Settings. */
 export function toolServers(agent: AgentChoice): string[] {
-  if (agent.cli === 'grok' || agent.cli === 'ollama' || agent.cli === 'lmstudio') return [];
+  if (
+    agent.cli === 'acp' ||
+    agent.cli === 'grok' ||
+    agent.cli === 'ollama' ||
+    agent.cli === 'lmstudio'
+  )
+    return [];
   if (agent.cli === 'agy') return Object.keys(agyServers()).sort();
   return Object.keys(agent.cli === 'claude' ? claudeServers(agent) : codexServers(agent)).sort();
 }
@@ -581,6 +588,7 @@ async function readOwnSetupFlags(agent: AgentChoice): Promise<OwnSetupAnswer> {
   if (
     agent.cli === 'grok' ||
     agent.cli === 'agy' ||
+    agent.cli === 'acp' ||
     agent.cli === 'ollama' ||
     agent.cli === 'lmstudio'
   )

@@ -82,6 +82,10 @@ function describe(ask: PermitAsk) {
       batch.tasks.some((t) => t.sharedBranch || t.sourceTask || t.preview)
     )
       return;
+    // Local ACP connection labels and program details stay on the desktop.
+    const local = (id?: string) =>
+      !!id && batch.specialists?.some((a) => a.id === id && a.provider === 'ACP');
+    if (batch.tasks.some((t) => local(t.agentId) || t.chain?.some((s) => local(s.agentId)))) return;
     const ordered = batch.tasks.some((t) => t.chain);
     // Keep the reviewed workers and their exact briefs. A launch never opts
     // into requested command, automatic save or developer privileges.

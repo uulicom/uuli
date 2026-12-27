@@ -38,6 +38,10 @@ async function preferences() {
   const privateMode = (await mem.getSetting<AccessChoice>('access'))?.privateMode === true;
   return { saved, privateMode };
 }
+// Keep ACP diagnostics local until the collector accepts this provider.
+const localOnly = (row: Row) =>
+  ('provider' in row.data && row.data.provider === 'acp') ||
+  ('by' in row.data && row.data.by === 'acp');
 const priority = (event: Row['event']) =>
   ['chat.failed', 'startup.failed', 'app.crash'].includes(event) ? 2 : 1;
 
@@ -111,7 +115,7 @@ export class Reporter {
     this.state.queue = this.state.queue.filter(({ at }) => at > now - 7 * DAY_MS && at <= now);
   }
   observe(row: Row) {
-    if (!this.consent.enabled || Date.parse(row.at) < this.consent.since) return;
+    if (localOnly(row) || !this.consent.enabled || Date.parse(row.at) < this.consent.since) return;
     if (row.event === 'app.resources') this.resources = row.data;
     if (this.consent.performance && metric(row)) {
       if (this.perf.length === 200) {
@@ -128,6 +132,7 @@ export class Reporter {
       this.scheduled.set(row.request, { row, due: this.now() + 12_000 });
   }
   async enqueue(row: Row, tier: Tier = 'crash') {
+    if (localOnly(row)) return false;
     const signal = this.controller.signal;
     const sample = await device(this.resources);
     if (signal.aborted) return false;
@@ -141,7 +146,15 @@ export class Reporter {
       return false;
     const rows =
       tier === 'perf' ? this.perf : this.db.slice(row, tier === 'manual' ? 0 : this.consent.since);
-    const report = payload(this.target, sample, tier, row, rows, this.session, now);
+    const report = payload(
+      this.target,
+      sample,
+      tier,
+      row,
+      rows.filter((r) => !localOnly(r)),
+      this.session,
+      now
+    );
     if (tier !== 'perf') this.state.recent.push({ at: now, key });
     if (this.state.queue.length >= 20) this.state.queue.shift();
     this.state.queue.push({ at: now, next: now, attempt: 0, report });

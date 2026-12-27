@@ -82,6 +82,15 @@
           : 'Nothing'
       ]
     ];
+    if (r.costUsd !== undefined)
+      lines.push([
+        'Reported cost',
+        r.costUsd.toLocaleString(undefined, {
+          style: 'currency',
+          currency: 'USD',
+          maximumFractionDigits: 6
+        })
+      ]);
     if (r.inputTokens !== undefined) lines.push(['Input tokens', r.inputTokens.toLocaleString()]);
     if (r.outputTokens !== undefined)
       lines.push(['Output tokens', r.outputTokens.toLocaleString()]);

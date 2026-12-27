@@ -131,6 +131,7 @@ const AI_APPS: Record<string, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
+  acp: 'ACP',
   lmstudio: 'LM Studio',
   ollama: 'Ollama'
 };
@@ -151,6 +152,7 @@ const REGISTRIES: Record<string, string> = {
 export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
+  if (to === 'acp') return profile ? 'To ACP · ' + profile.slice(0, 8) : 'To ACP';
   if (to === 'mcp') return profile ? 'To ' + profile : 'To an AI you connected';
   if (to === 'phone-direct') return 'Directly to your phone';
   if (to === 'relay.uuli.com') return 'Through Uuli Relay';

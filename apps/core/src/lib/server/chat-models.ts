@@ -1,3 +1,4 @@
+import { acpProfiles } from './ai/acp/registry.ts';
 import { lstatSync } from 'node:fs';
 import { os } from '@uuli/platform';
 import { isLocalProvider } from './gate/provider.ts';
@@ -74,7 +75,7 @@ async function profiles(primary: AgentChoice) {
         ).rows.map((r) => r.key)
       : (await grants()).map((g) => g.id)
   );
-  return agents.flatMap((a) =>
+  const local = agents.flatMap((a) =>
     !a.path
       ? []
       : a.profiles.flatMap((p) => {
@@ -94,6 +95,7 @@ async function profiles(primary: AgentChoice) {
           return [{ id, label: p.label, agent: id === idOf(primary) ? primary : agent }];
         })
   );
+  return [...local, ...(await acpProfiles())];
 }
 
 async function details(agent: AgentChoice, label: string): Promise<ChatProfile> {
@@ -172,12 +174,19 @@ export async function checkedChoice(
   const { profile, override, mode } = object(raw);
   const { profiles, primary } = await catalog();
   const p = profiles.find((p) => p.id === profile);
-  if (!p || (settings && primary !== profile)) error(409, 'Check your AI profile in Settings.');
+  if (!p || (context === 'worker' && p.chatOnly) || (settings && primary !== profile))
+    error(409, 'Check your AI profile in Settings.');
   const choice: ChatChoice = { profile: p.id };
   if (inheritAuto && mode === undefined && supportsAuto(p.cli)) choice.mode = 'auto';
   if (mode !== undefined) {
     const selected = modes.find((entry) => entry.value === mode);
-    if (!selected || settings || !supportsAuto(p.cli)) error(400, 'Choose a mode for this chat.');
+    if (
+      !selected ||
+      settings ||
+      (!supportsAuto(p.cli) &&
+        !(p.cli === 'acp' && !p.chatOnly && ['plan', 'ask'].includes(selected.value)))
+    )
+      error(400, 'Choose a mode for this chat.');
     choice.mode = selected.value;
   }
   if (!settings && override === undefined) return choice;

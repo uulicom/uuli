@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ownProfileDir } from '../agent-env.ts';
 
-export const linuxClaudeLauncher = String.raw`
+const kernel = String.raw`
 import ctypes as c, errno, os, stat, struct, sys
 from os.path import realpath
 lib = c.CDLL(None, use_errno=True)
@@ -46,11 +46,30 @@ def grant(path, rights, expected=None):
     check(lib.syscall(445, rules, 1, struct.pack('=Qi', rights, handle), 0))
     os.close(handle)
 
+`;
+export const linuxClaudeLauncher =
+  kernel +
+  String.raw`
 exe, login = sys.argv[1:3]
 st = os.lstat(login)
 if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or st.st_mode & 0o077: sys.exit(1)
 grant(exe, execute | read)
 grant(login, read, st)
+` +
+  runtime();
+export const linuxAcpLauncher =
+  kernel +
+  String.raw`
+import json
+exe = sys.argv[1]
+grant(exe, execute | read)
+for path in json.loads(sys.argv[2]):
+    if os.path.isdir(path): grant(path, read | listing)
+    elif os.path.isfile(path): grant(path, read)
+` +
+  runtime();
+function runtime() {
+  return String.raw`
 grant(os.getcwd(), read | listing | write | mkdir | create | rmdir | unlink | link | refer | truncate)
 for path in ('/usr/lib', '/usr/lib64', '/usr/share/zoneinfo', '/etc/ssl/certs', '/etc/pki/tls/certs'):
     if os.path.isdir(path): grant(realpath(path), read | listing)
@@ -66,6 +85,7 @@ check(lib.syscall(446, rules, 0))
 os.close(rules)
 os.execv(exe, [exe, *sys.argv[3:]])
 `;
+}
 
 export function linuxClaude(executable: string, cwd: string, env: NodeJS.ProcessEnv) {
   const profile = join(homedir(), '.claude');

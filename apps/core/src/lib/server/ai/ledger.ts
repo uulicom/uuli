@@ -80,6 +80,7 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   await finish({
     ok: out.ok,
     tokens: out.tokens,
+    costUsd: out.costUsd,
     inputTokens: out.inputTokens,
     outputTokens: out.outputTokens,
     cacheReadTokens: out.cacheReadTokens,

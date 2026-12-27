@@ -119,6 +119,9 @@ export async function profilesForSettings() {
   const agent = access?.agent && profileOf(access.agent);
   const primary = agent && profileId(agent);
   const rows: (Grant | { id: string; label: string; level: 'local' })[] = await grants();
+  const { acpProfiles } = await import('./ai/acp/registry.ts');
+  for (const p of await acpProfiles())
+    rows.push({ id: p.id, label: 'ACP · ' + p.label, level: 'local' });
   if (agent && primary && !rows.some((row) => row.id === primary))
     rows.push({
       id: primary,

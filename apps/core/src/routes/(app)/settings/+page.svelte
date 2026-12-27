@@ -67,6 +67,7 @@
   import FolderModes from '#lib/settings/FolderModes.svelte';
   import KeptPrivate from '#lib/settings/KeptPrivate.svelte';
   import RuleReaders from '#lib/settings/RuleReaders.svelte';
+  import AcpProviders from '#lib/settings/AcpProviders.svelte';
   import OwnSetup from '#lib/settings/OwnSetup.svelte';
   import WhatLeft from '#lib/settings/WhatLeft.svelte';
   import WhatUuliLearns from '#lib/settings/WhatUuliLearns.svelte';
@@ -925,6 +926,7 @@
               </Button>
             </details>
           </section>
+          <AcpProviders onchange={() => profileRevision++} />
           <section class="grid gap-3">
             <h2 class="text-heading font-semibold">Sharing & tools</h2>
             <div id="names" tabindex="-1"><AiKnowsNames /></div>

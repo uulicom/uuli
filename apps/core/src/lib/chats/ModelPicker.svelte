@@ -113,7 +113,12 @@
 
   let verified = $state('');
   export async function checkLogin() {
-    if (!platform.linuxDesktop || active?.cli === 'ollama' || active?.cli === 'lmstudio')
+    if (
+      !platform.linuxDesktop ||
+      active?.cli === 'acp' ||
+      active?.cli === 'ollama' ||
+      active?.cli === 'lmstudio'
+    )
       return true;
     if (!active && chat && !checking && !saving) await refresh(chat);
     if (!chat || !active || checking || saving) {

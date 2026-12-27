@@ -1,5 +1,6 @@
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
+import { registeredTurn } from './acp/turn.ts';
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan, foregroundCall, workerLimited } from './plan-usage.ts';
@@ -528,6 +529,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     interactiveChat(asked) &&
     asked.agent.cli !== 'grok' &&
     asked.agent.cli !== 'agy' &&
+    asked.agent.cli !== 'acp' &&
     asked.agent.cli !== 'ollama' &&
     asked.agent.cli !== 'lmstudio'
       ? 'When a decision needs the user, ask through ' +
@@ -882,9 +884,11 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
                   ? 'Claude'
                   : asked.agent.cli === 'agy'
                     ? 'Antigravity'
-                    : asked.agent.cli === 'grok'
-                      ? 'Grok Build'
-                      : 'Codex',
+                    : asked.agent.cli === 'acp'
+                      ? 'ACP'
+                      : asked.agent.cli === 'grok'
+                        ? 'Grok Build'
+                        : 'Codex',
                 questions,
                 signal
               );
@@ -1474,6 +1478,7 @@ async function send<T>(
     const own =
       req.agent.cli === 'grok' ||
       req.agent.cli === 'agy' ||
+      req.agent.cli === 'acp' ||
       req.agent.cli === 'ollama' ||
       req.agent.cli === 'lmstudio' ||
       req.preview
@@ -1521,7 +1526,7 @@ async function send<T>(
       if (out.ok) completed = out.value;
       return out;
     }
-    if (req.agent.cli === 'agy') {
+    if (req.agent.cli === 'agy' || req.agent.cli === 'acp') {
       let timer = turnTime;
       let idleDrop = false;
       const dashFree = dashFreeEvents();
@@ -1544,7 +1549,8 @@ async function send<T>(
         }
         req.onLine?.(native?.trusted ? event : dashFree(event));
       };
-      if (interactiveChat(req)) void refreshAgyPlanUsage(req.agent, req.model).catch(() => {});
+      if (req.agent.cli === 'agy' && interactiveChat(req))
+        void refreshAgyPlanUsage(req.agent, req.model).catch(() => {});
       const onLine = agyStreamAdapter(forwardEvent, {
         structured: schema !== null,
         model: req.model,
@@ -1572,12 +1578,16 @@ async function send<T>(
         turnTime,
         onLine
       };
-      let out = await agyTurn(options, runCli);
+      let out =
+        req.agent.cli === 'acp'
+          ? await registeredTurn(options, runCli, t?.write?.session, req.workerTurn)
+          : await agyTurn(options, runCli);
       if (t && out.code === 0 && !(await settledAgyActions(t))) out = { ...out, code: 1 };
       let meta = agyResultMeta(out.stdout);
       // Native Auto could have acted before a stream drop. Only a restricted
       // worker with no writes, approvals or new input can repeat this request.
       clock.retryClean = !!(
+        req.agent.cli === 'agy' &&
         req.workerTurn &&
         (out.timedOut || idleDrop) &&
         !req.signal?.aborted &&
@@ -1695,7 +1705,7 @@ async function send<T>(
         clock.keepReadThread = true;
       return {
         ...sent,
-        ...tokenCounts(totals.usage, 'agy', true),
+        ...tokenCounts(totals.usage, req.agent.cli, true),
         ...(used !== null ? { toolsUsed: used } : {})
       };
     }

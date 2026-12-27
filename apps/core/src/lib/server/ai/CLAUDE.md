@@ -1,5 +1,7 @@
 # ai
 
+- [acp/](acp/CLAUDE.md) shares stdio framing with Antigravity. Registered programs use a new isolated process for each request.
+
 - `../../chats/providers.ts` lists the chat transport, supported features and attachment budgets for each provider. `provider-driver.ts` adds discovery from bounded profile files, `agy models` and local model lists. `../gate/provider.ts` separates cloud providers (`isCloudProvider`) from verified on-device providers (`isLocalProvider`).
 - `antigravity.ts` checks for isolated ACP support before interactive chat. `agy-acp.ts` reuses only an initialized front process and starts one worker per session. A new or explicitly resumed session gets the current turn's MCP token. Sandbox ordinary chats. Allow only the verified checkout for native work and route reviewable actions through Uuli. Older CLIs, restricted guests and background structured tasks retain isolated stream-json settings. Never fall back to another transport after sending a prompt.
 - `agy-receipts.ts` returns an in-turn receipt before Antigravity's three-minute MCP deadline. Collect it with `wait_for_review`. The underlying action, permissions and ledger entry stay with the original call.

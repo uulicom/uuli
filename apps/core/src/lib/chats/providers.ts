@@ -76,6 +76,17 @@ export const providers = {
     imageBytes: 10 * 1024 * 1024,
     patch: 32
   },
+  acp: {
+    transport: 'cli',
+    isLocal: false,
+    supportsNativeWork: false,
+    supportsThreadResume: false,
+    supportsStructuredOutput: true,
+    contextWindow: () => 32_768,
+    images: () => 20,
+    imageBytes: 10 * 1024 * 1024,
+    patch: 32
+  },
   ollama: local,
   lmstudio: local
 } as const satisfies Record<AgentCli, ProviderCapabilities>;
