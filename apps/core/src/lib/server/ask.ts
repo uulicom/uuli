@@ -1107,10 +1107,50 @@ export interface ChatPrompt extends BuiltPrompt {
   system: string;
 }
 
+// Keep prompt previews and live turns on the same draft and project instructions.
+async function addBuildInstructions(input: AskInput, g: Gathered) {
+  const { gate } = g;
+  const canStartChats =
+    g.list &&
+    input.line &&
+    !input.context?.startsWith('handoff:') &&
+    gate.fullText &&
+    !g.live?.makeIdea &&
+    !g.access?.privateMode &&
+    !input.attachments?.length &&
+    !input.screenContext;
+  // These are presentation choices, never action grants. Do not load a roster
+  // or send local project names just to make an ordinary draft.
+  const ordinary =
+    input.chat &&
+    gate.fullText &&
+    !input.spoken &&
+    !input.screenContext &&
+    !input.context?.startsWith('handoff:') &&
+    !input.context?.startsWith(IDEA_CONTEXT) &&
+    !g.live?.makeIdea &&
+    !sessionOf(input.chat);
+  if (ordinary && input.chat && currentTarget()?.mode !== 'plan') {
+    const linked = !!(await (await memory()).getSetting<string>(projectKey(input.chat)));
+    if (!linked)
+      (g.assignment ??= []).push(
+        'For a small standalone interactive page, poll, printable design or SVG requested in chat, show one complete self-contained fenced html or svg block with a short <title> stable across revisions. Use no external resources. For interactive pages with progress to remember, use const state=window.Uuli?.store({}) and stable string keys per item. When revising, preserve keys and value formats even if you rename items or the page. Give new items new keys. Never ask for saved progress. state.get(key) reads JSON values, state.set(key,value) writes, state.remove(key) deletes and state.subscribe(key,callback) delivers current and later values. Keep a working in-memory fallback outside My Artifacts. Never add this API to code samples, project files or websites. Keep the implementation concise, with reusable styles and simple native controls. Skip unrequested features and lengthy explanations. Respect requests for specific files, code, teams or formats.'
+      );
+    if (canStartChats && g.live?.writes && g.live.files)
+      (g.assignment ??= []).push(
+        linked
+          ? 'For project changes needing a working copy, offer_work_session for "." then stop. For team work use handoff_work in the linked project.'
+          : 'For a substantial new build needing multiple files or checks, propose handoff_work with a short goal-based projectName, one self-contained task for this AI unless a team was requested, and only needed requestedPermissions (autoSave for edits, narrow commandPrefixes for checks). Uuli offers a working copy and resumes on approval. For existing work identify the project first. Ask one concrete question if ambiguous. Never propose a build for advice or an in-chat draft.'
+      );
+  }
+  return canStartChats;
+}
+
 /** Exactly what a chat sends its AI for this input, with learning off. Empty question: text ''. */
 export async function chatPrompt(input: AskInput): Promise<ChatPrompt> {
   const g = await gather(input, { trace: false });
   if (!g) return { text: '', withheld: [], pieces: 0, system: SYSTEM };
+  await addBuildInstructions(input, g);
   const { request } = await compose(g, {
     spoken: input.spoken,
     restarted: input.restarted
@@ -1270,39 +1310,7 @@ async function answerTurn(
     (target?.mode === 'auto' || reviewMode) &&
     (await (await import('./live/developer-chat.ts')).developerChat(input.chat, agent, reviewMode))
   );
-  const canStartChats =
-    g.list &&
-    input.line &&
-    !input.context?.startsWith('handoff:') &&
-    gate.fullText &&
-    !g.live?.makeIdea &&
-    !g.access?.privateMode &&
-    !input.attachments?.length &&
-    !input.screenContext;
-  // These are presentation choices, never action grants. Do not load a roster
-  // or send local project names just to make an ordinary draft.
-  const ordinary =
-    input.chat &&
-    gate.fullText &&
-    !input.spoken &&
-    !input.screenContext &&
-    !input.context?.startsWith('handoff:') &&
-    !input.context?.startsWith(IDEA_CONTEXT) &&
-    !g.live?.makeIdea &&
-    !sessionOf(input.chat);
-  if (ordinary && input.chat && target?.mode !== 'plan') {
-    const linked = !!(await (await memory()).getSetting<string>(projectKey(input.chat)));
-    if (!linked)
-      (g.assignment ??= []).push(
-        'For a small standalone interactive page, poll, printable design or SVG requested in chat, show one complete self-contained fenced html or svg block with a short <title> stable across revisions. Use no external resources. For interactive pages with progress to remember, use const state=window.Uuli?.store({}) and stable string keys per item. When revising, preserve keys and value formats even if you rename items or the page. Give new items new keys. Never ask for saved progress. state.get(key) reads JSON values, state.set(key,value) writes, state.remove(key) deletes and state.subscribe(key,callback) delivers current and later values. Keep a working in-memory fallback outside My Artifacts. Never add this API to code samples, project files or websites. Keep the implementation concise, with reusable styles and simple native controls. Skip unrequested features and lengthy explanations. Respect requests for specific files, code, teams or formats.'
-      );
-    if (canStartChats && g.live?.writes && g.live.files)
-      (g.assignment ??= []).push(
-        linked
-          ? 'For project changes needing a working copy, offer_work_session for "." then stop. For team work use handoff_work in the linked project.'
-          : 'For a substantial new build needing multiple files or checks, propose handoff_work with a short goal-based projectName, one self-contained task for this AI unless a team was requested, and only needed requestedPermissions (autoSave for edits, narrow commandPrefixes for checks). Uuli offers a working copy and resumes on approval. For existing work identify the project first. Ask one concrete question if ambiguous. Never propose a build for advice or an in-chat draft.'
-      );
-  }
+  const canStartChats = await addBuildInstructions(input, g);
   if (
     canStartChats &&
     input.chat &&

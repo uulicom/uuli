@@ -1,5 +1,6 @@
 <script lang="ts">
   import PageThumbnail from '#lib/chats/PageThumbnail.svelte';
+  import { dateWords, dayOf } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { replaceState } from '$app/navigation';
   import { page } from '$app/state';
@@ -227,7 +228,7 @@
               </span>
               <span class="mt-4 block truncate font-semibold">{item.title}</span>
               <span class="text-caption text-content-secondary">
-                Saved {new Date(item.saved).toLocaleDateString()}
+                Saved {dateWords(dayOf(new Date(item.saved)))}
               </span>
             </button>
             <div class="mt-4 flex flex-wrap items-center gap-2">

@@ -2,6 +2,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
   import { get, send } from '#lib/api.ts';
+  import { dateWords } from '@uuli/contract';
   import { ago } from '#lib/keepers/types.ts';
   import type { Artifact } from '@uuli/remote-protocol';
   import { savedPages } from '#lib/chats/artifact-client.ts';
@@ -210,14 +211,7 @@
     <span class="flex min-w-0 items-center gap-1.5 text-caption text-content-muted">
       <span class="truncate">{row.hint}</span>
       <span class="shrink-0">
-        · {expanded
-          ? new Date(row.when).toLocaleString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit'
-            })
-          : ago(new Date(row.when).toISOString())}
+        · {expanded ? dateWords(new Date(row.when)) : ago(new Date(row.when).toISOString())}
       </span>
     </span>
     {#if expanded && row.path}<span

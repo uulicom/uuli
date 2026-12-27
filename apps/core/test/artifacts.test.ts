@@ -134,11 +134,15 @@ test('Saved pages and per-key edits survive reopen across the encrypted phone ch
   });
   assert.ok(part.artifactPart?.text.startsWith('<html>'));
   assert.equal(await readArtifact(item, call), source);
+  // Only run the injected bridge and the known fixture code in the test VM.
+  function bridgeScript(page: string, original: string) {
+    assert.ok(page.startsWith('<script>') && page.endsWith('</script>' + original));
+    return page.slice('<script>'.length, -('</script>'.length + original.length));
+  }
   async function client(request: ArtifactRequest, card = false) {
     const session = card ? await livePreview(item, request) : artifactSession(item, request);
     const page = 'source' in session ? session.source : await session.prepare(source);
-    assert.ok(page.endsWith(source));
-    const script = page.slice(8, page.indexOf('</script>'));
+    const script = bridgeScript(page, source);
     const context: any = { crypto };
     context.parent = context.window = context;
     runInNewContext(script, context);
@@ -172,8 +176,8 @@ test('Saved pages and per-key edits survive reopen across the encrypted phone ch
   // A revision has a new title and new bytes. Only explicit desktop review can
   // copy the earlier progress. Both copies remain accessible on an existing phone.
   const newer = crypto.randomUUID();
-  const revised =
-    '<html><title>Weekend packing list</title><script>window.packed=window.Uuli?.store({tent:false,coat:false})</script></html>';
+  const setup = 'window.packed=window.Uuli?.store({tent:false,coat:false})';
+  const revised = `<html><title>Weekend packing list</title><script>${setup}</script></html>`;
   await reply(newer, revised);
   const page = { chatId: chat, line: newer, index: 1 };
   const versionsOf = async () => (await call({ type: 'artifacts.versions', ...page })).versions!;
@@ -219,8 +223,8 @@ test('Saved pages and per-key edits survive reopen across the encrypted phone ch
     const session = await livePreview(copy, request);
     const context: any = { crypto };
     context.parent = context.window = context;
-    for (const script of session.source.matchAll(/<script>([\s\S]*?)<\/script>/g))
-      runInNewContext(script[1], context);
+    runInNewContext(bridgeScript(session.source, revised), context);
+    runInNewContext(setup, context);
     return {
       store: context.packed,
       tick: () => session.tick(async (packet) => context.__artifactExchange(JSON.parse(packet)))
