@@ -86,7 +86,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged).
 - `github-profile.ts` scopes the GitHub CLI login to one folder’s work.
-- `pull-request.ts`, `github.ts` and `pull-watch.ts` handle GitHub approval, publishing and check monitoring in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
+- `pull-request.ts`, `github.ts` `pull-watch.ts`, `review-feedback.ts` and `forges/` handle code host approval, publishing and check monitoring in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.
 - `inputs.ts` checks saved output ownership, scope and bytes for follow-up work in the isolated file generator. `media.ts` renders a versioned change snapshot, with `video.ts` checking video containers. See `docs/decisions/2026-12-20_chat-file-previews.md`.

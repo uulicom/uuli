@@ -38,6 +38,8 @@ function approval(fields: unknown) {
 }
 
 async function context(chat: string, member?: string) {
+  const { remoteHost } = await import('../hosts/ssh-transport.ts');
+  requireState(!(await remoteHost(chat)), 'Switch to this computer for local file actions.');
   const space = await checkpointSpace(chat, member);
   requireState(space, 'Open a project with file access enabled to review changes.');
   return space;
@@ -117,6 +119,9 @@ function token(scope: DiffScope, turnId: string | undefined, revision: string) {
   return approval([scope, scope === 'turn' ? turnId : null, revision]);
 }
 export async function reviewDiff(chat: string, query: Query): Promise<DiffPage | DiffDetail> {
+  const { remoteHost } = await import('../hosts/ssh-transport.ts');
+  const host = await remoteHost(chat);
+  if (host) return (await import('../hosts/remote-diff.ts')).remoteDiff(chat, host, query);
   requireState(!query.member || query.scope !== 'turn');
   const space = await context(chat, query.member);
   const { path, revision, scope, turnId } = query;

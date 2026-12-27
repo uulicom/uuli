@@ -271,7 +271,7 @@
       }
       notice = '';
       query = '';
-      member = '';
+      member = next.member ?? '';
       folded = false;
       collapsed = [];
       void refresh(

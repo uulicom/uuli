@@ -245,6 +245,9 @@ export async function POST({ params, request }) {
   const chat = await getChat(params.id);
   if (!chat) error(404);
   if (body.workspace !== undefined) {
+    const { remoteHost } = await import('#lib/server/hosts/ssh-transport.ts');
+    if (await remoteHost(params.id).catch(() => true))
+      error(409, 'Switch to this computer to manage local worktrees.');
     const { workspaceRequest } = await import('#lib/server/live/workspace-group.ts');
     return json(
       await workspaceRequest(
