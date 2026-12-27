@@ -247,7 +247,13 @@ fn command(shell: &Shell, folder: &Path) -> CommandBuilder {
         _ => {
             command.arg("-NoLogo");
             if cfg!(test) {
-                command.arg("-NoProfile");
+                // Test sessions must not write command history or source a user profile.
+                command.args([
+                    "-NoProfile",
+                    "-NoExit",
+                    "-Command",
+                    "Remove-Module PSReadLine -ErrorAction SilentlyContinue",
+                ]);
             }
         }
     }
@@ -292,6 +298,16 @@ impl Session {
         let pair = native_pty_system().openpty(size).map_err(|_| FAILED)?;
         let mut read = pair.master.try_clone_reader().map_err(|_| FAILED)?;
         let input = pair.master.take_writer().map_err(|_| FAILED)?;
+        #[cfg(windows)]
+        let input = {
+            // portable-pty 0.9 requests PSEUDOCONSOLE_INHERIT_CURSOR. ConPTY
+            // blocks startup on ESC[6n. Each new pane starts at row 1, column 1.
+            // Supply that one fixed reply before spawning the shell. Never turn
+            // later terminal output or scrollback into input.
+            let mut input = input;
+            input.write_all(b"\x1b[1;1R").map_err(|_| FAILED)?;
+            input
+        };
         let mut child = pair
             .slave
             .spawn_command(command(&shell, folder))
@@ -679,6 +695,8 @@ mod tests {
         let write = "printf 'replay%s\\n' '-tested'; stty size; touch terminal-result\r";
         #[cfg(windows)]
         let write = "Set-Content terminal-result ok; Write-Host ('replay'+'-tested')\r";
+        #[cfg(windows)]
+        await_text(&tab, "PS ");
         tab.input(write.into()).unwrap();
         await_text(&tab, "replay-tested");
         #[cfg(unix)]
@@ -731,6 +749,8 @@ mod tests {
             dimensions(80, 20),
         )
         .unwrap();
+        #[cfg(windows)]
+        await_text(&tab, "PS ");
         tab.input("exit 7\r".into()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         while lock(&tab.info).alive && Instant::now() < deadline {
