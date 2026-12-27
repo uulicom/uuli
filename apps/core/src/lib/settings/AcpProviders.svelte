@@ -34,6 +34,17 @@
   let review = $state<(AcpSpec & { token: string; runtime?: string }) | null>(null);
   let remove = $state<Saved | null>(null);
   const api = '/api/acp';
+  type ConnectionIssue = import('#lib/server/ai/acp/connect.ts').ConnectionIssue;
+  const issues: Record<ConnectionIssue, string> = {
+    review: 'This review expired. Review the agent again.',
+    private: 'Private mode is on. Turn it off to connect an agent.',
+    verify: 'Uuli couldn’t verify this program. Check the installation and review it again.',
+    start: 'Uuli couldn’t start the agent. Open its CLI once, then try again.',
+    initialize: 'The agent didn’t finish starting ACP. Check its version and launch arguments.',
+    session: 'The agent started ACP but couldn’t open a session. Try a new session in its CLI.',
+    auth: 'The agent needs you to sign in. Sign in through its CLI, then try again.',
+    save: 'The agent responded, but Uuli couldn’t save the connection. Check for a duplicate name.'
+  };
   const post = <T,>(body: unknown) => send<T>(api, 'POST', body, { 'x-uuli-settings': 'acp' });
   const load = async () => {
     catalog = await get<Catalog | null>(api);
@@ -68,7 +79,15 @@
     try {
       if (remove) await post({ action: 'remove', id: remove.id });
       else if (review) {
-        await post({ action: 'connect', confirmed: true, token: review.token });
+        const result = await post<{ ok: true } | { ok: false; issue: ConnectionIssue }>({
+          action: 'connect',
+          confirmed: true,
+          token: review.token
+        });
+        if (!result.ok) {
+          message = issues[result.issue];
+          return;
+        }
         custom = false;
         name = binary = badge = args = '';
       }
@@ -78,9 +97,7 @@
     } catch {
       message = remove
         ? 'Could not remove the connection.'
-        : catalog?.windows
-          ? 'Check that Private mode is off and the .exe supports ACP without other files.'
-          : 'Unable to connect. Check your sign-in, ACP support and Private mode.';
+        : 'Couldn’t finish the connection. Review the agent and try again.';
     } finally {
       busy = false;
       review = null;

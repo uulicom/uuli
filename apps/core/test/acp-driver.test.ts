@@ -4,7 +4,15 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { join } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
-import { writeFileSync } from 'node:fs';
+import {
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync
+} from 'node:fs';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '#lib/server/ai/chat-driver.ts';
 import type { AgyTurn } from '#lib/server/ai/antigravity.ts';
@@ -77,7 +85,8 @@ const turn: AgyTurn = {
 };
 function mockServer(
   receive: (frame: Frame, reply: (r: Frame) => void, crash: () => void) => void,
-  stallNew = false
+  stallNew = false,
+  failure?: { method: string; code: number }
 ) {
   const summary = new DriverSummary(),
     frames: Frame[] = [],
@@ -100,7 +109,12 @@ function mockServer(
           const frame = JSON.parse(String(chunk));
           frames.push(frame);
           queueMicrotask(() => {
-            if (frame.method === 'initialize')
+            if (failure?.method === frame.method && failure)
+              reply({
+                id: frame.id,
+                error: { code: failure.code, message: 'untrusted provider output' }
+              });
+            else if (frame.method === 'initialize')
               reply({
                 id: frame.id,
                 result: {
@@ -161,6 +175,66 @@ function success(frame: Frame, send: (r: Frame) => void) {
     result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } }
   });
 }
+
+test('all ACP agents distinguish initialization, authentication and session failures without returning provider text', async () => {
+  for (const [method, code, issue] of [
+    ['initialize', -32601, 'initialize'],
+    ['session/new', -32000, 'auth'],
+    ['session/new', -32603, 'session']
+  ] as const) {
+    const h = mockServer(() => assert.fail(), false, { method, code });
+    const stages: string[] = [];
+    assert.equal(
+      await probe(
+        home,
+        () => assert.fail(),
+        undefined,
+        (stage) => stages.push(stage)
+      )(h.host),
+      false
+    );
+    assert.equal(stages.at(-1), issue);
+    assert.equal(h.frames.length, method === 'initialize' ? 1 : 2);
+  }
+});
+
+test(
+  'Mac Kiro uses a private home and grants only the verified preset its own database path',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { pinLaunch, detectAcp } = await import('#lib/server/ai/acp/registry.ts');
+    const folder = realpathSync(process.env.HOME!);
+    const data = 'Library/Application Support/kiro-cli';
+    mkdirSync(join(folder, data), { recursive: true });
+    const db = join(folder, data, 'data.sqlite3');
+    writeFileSync(db, 'fixture', { mode: 0o600 });
+    const binary = join(folder, 'kiro-cli');
+    writeFileSync(binary, 'fixture', { mode: 0o700 });
+    const args = (await detectAcp()).find((x) => x.preset === 'kiro-cli')!.args;
+    assert.deepEqual(args, ['acp', '--agent-engine', 'v2']);
+    const custom = await pinLaunch({ name: 'Kiro', binary, args });
+    const preset = { ...custom, preset: 'kiro-cli' as const };
+    const scratch = realpathSync(mkdtempSync(join(home, 'scratch-')));
+    const env = { HOME: folder };
+    assert.ok(!acpLaunch(custom, scratch, env).prefix.includes('KIRO_DB=' + db));
+    assert.equal(env.HOME, folder);
+    assert.ok(
+      !acpLaunch({ ...preset, args: ['acp'] }, scratch, env).prefix.includes('KIRO_DB=' + db)
+    );
+    assert.equal(env.HOME, folder);
+    const { prefix } = acpLaunch(preset, scratch, env);
+    assert.ok(env.HOME.startsWith(scratch + '/kiro-'));
+    assert.equal(readlinkSync(join(env.HOME, data, 'data.sqlite3')), db);
+    assert.ok(prefix.includes('KIRO_DB=' + db));
+    const profile = prefix[prefix.indexOf('-p') + 1];
+    assert.match(profile, /allow file-read\* \(literal \(param "KIRO_DB"/);
+    assert.doesNotMatch(profile, /file-write.*KIRO_DB/);
+    unlinkSync(db);
+    symlinkSync(binary, db);
+    assert.throws(() => acpLaunch(preset, scratch, env));
+  }
+);
 
 test('prompt-free probe and legacy catalogs accept only bounded identifiers', async () => {
   const h = mockServer(() => assert.fail());

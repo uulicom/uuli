@@ -4,12 +4,25 @@ import { access, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { memory } from '@uuli/memory';
-import { findTool } from '@uuli/platform';
+import { findTool, run as runTool } from '@uuli/platform';
 import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
 import type { ModelOption } from '../../../chats/models.ts';
 import { windowsHelper } from './windows.ts';
 import { obj, str, type Row } from './acp-protocol.ts';
+
+// Kiro 3 defaults to a separately launched runtime. V2 speaks ACP in the
+// reviewed executable, without allowing any child programs in the sandbox.
+const kiroMacArgs = ['acp', '--agent-engine', 'v2'] as const;
+export function macKiro(program: AcpLaunch) {
+  return (
+    process.platform === 'darwin' &&
+    program.preset === 'kiro-cli' &&
+    program.pins.length === 1 &&
+    program.args.length === kiroMacArgs.length &&
+    kiroMacArgs.every((arg, i) => program.args[i] === arg)
+  );
+}
 
 const specs = [
   [
@@ -27,7 +40,7 @@ const specs = [
   ['opencode', 'OpenCode', ['acp']],
   ['cursor-agent', 'Cursor', ['acp']],
   ['gemini', 'Gemini CLI', ['--acp']],
-  ['kiro-cli', 'Kiro', ['acp']],
+  ['kiro-cli', 'Kiro', process.platform === 'darwin' ? kiroMacArgs : ['acp']],
   ['pi', 'Pi', ['acp']]
 ] as const;
 
@@ -201,6 +214,25 @@ export function unchanged(program: AcpLaunch) {
 }
 
 export async function verifyLaunch(program: AcpLaunch) {
+  if (macKiro(program)) {
+    // A same-named executable on PATH must not receive access to Kiro's login.
+    const signed = await runTool(
+      '/usr/bin/codesign',
+      [
+        '--verify',
+        '--strict',
+        '-R=anchor apple generic and identifier "kiro-cli-chat" and certificate leaf[subject.OU] = "94KV3E626L"',
+        program.binary
+      ],
+      {
+        cwd: '/',
+        env: { PATH: '/usr/bin:/bin', HOME: '/var/empty' },
+        timeoutMs: 10000,
+        maxBuffer: 4096
+      }
+    );
+    if (!signed.ok) throw Error('Could not verify Kiro CLI.');
+  }
   if (!unchanged(program)) throw Error('Test this agent again.');
   for (const pin of program.pins) {
     if ((await pinFile(pin.path)).hash !== pin.hash) throw Error('Agent changed.');
