@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get, send } from '#lib/api.ts';
+  import { acpConnectionIssue } from './words.ts';
   import type { AcpSpec, AcpConnection } from '#lib/server/ai/acp/registry.ts';
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
@@ -35,16 +36,6 @@
   let remove = $state<Saved | null>(null);
   const api = '/api/acp';
   type ConnectionIssue = import('#lib/server/ai/acp/connect.ts').ConnectionIssue;
-  const issues: Record<ConnectionIssue, string> = {
-    review: 'This review expired. Review the agent again.',
-    private: 'Private mode is on. Turn it off to connect an agent.',
-    verify: 'Uuli couldn’t verify this program. Check the installation and review it again.',
-    start: 'Uuli couldn’t start the agent. Open its CLI once, then try again.',
-    initialize: 'The agent didn’t finish starting ACP. Check its version and launch arguments.',
-    session: 'The agent started ACP but couldn’t open a session. Try a new session in its CLI.',
-    auth: 'The agent needs you to sign in. Sign in through its CLI, then try again.',
-    save: 'The agent responded, but Uuli couldn’t save the connection. Check for a duplicate name.'
-  };
   const post = <T,>(body: unknown) => send<T>(api, 'POST', body, { 'x-uuli-settings': 'acp' });
   const load = async () => {
     catalog = await get<Catalog | null>(api);
@@ -85,7 +76,7 @@
           token: review.token
         });
         if (!result.ok) {
-          message = issues[result.issue];
+          message = acpConnectionIssue(result.issue, catalog?.windows === true);
           return;
         }
         custom = false;

@@ -14,6 +14,7 @@ import {
   unlinkSync
 } from 'node:fs';
 import { useThrowawayHome } from './home.ts';
+import { acpConnectionIssue } from '#lib/settings/words.ts';
 import type { DriverHost } from '#lib/server/ai/chat-driver.ts';
 import type { AgyTurn } from '#lib/server/ai/antigravity.ts';
 
@@ -176,6 +177,18 @@ function success(frame: Frame, send: (r: Frame) => void) {
   });
 }
 
+test('Windows ACP guidance accounts for an isolated login at each connection stage', () => {
+  for (const issue of ['start', 'initialize', 'session', 'auth'] as const) {
+    const message = acpConnectionIssue(issue, true);
+    assert.match(message, /Windows sandbox/);
+    assert.match(message, /saved login/);
+    assert.doesNotMatch(message, /CLI|try again/);
+  }
+  assert.match(acpConnectionIssue('auth', false), /Sign in through its CLI/);
+  for (const issue of ['review', 'private', 'verify', 'save'] as const)
+    assert.equal(acpConnectionIssue(issue, true), acpConnectionIssue(issue, false));
+});
+
 test('all ACP agents distinguish initialization, authentication and session failures without returning provider text', async () => {
   for (const [method, code, issue] of [
     ['initialize', -32601, 'initialize'],
@@ -204,7 +217,9 @@ test(
   async () => {
     const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
     const { pinLaunch, detectAcp } = await import('#lib/server/ai/acp/registry.ts');
-    const folder = realpathSync(process.env.HOME!);
+    const login = join(home, 'login');
+    assert.equal(process.env.HOME, login);
+    const folder = realpathSync(login);
     const data = 'Library/Application Support/kiro-cli';
     mkdirSync(join(folder, data), { recursive: true });
     const db = join(folder, data, 'data.sqlite3');
