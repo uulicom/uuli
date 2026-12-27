@@ -1,4 +1,5 @@
 import type { RawItem } from '@uuli/contract';
+import { breathe } from '@uuli/memory';
 import { featureEvents } from './diagnostic-features.ts';
 import { record } from './diagnostics.ts';
 
@@ -27,9 +28,12 @@ export function scanReporter() {
 
 // PostgreSQL text and JSONB cannot store U+0000 or unpaired UTF-16 surrogates.
 // Normalize before deriving identities, topics, handles and fingerprints.
-export function sanitizeScan(items: RawItem[]): RawItem[] {
+export async function sanitizeScan(items: RawItem[]): Promise<RawItem[]> {
   const report = scanReporter();
-  return items.map((item) => {
+  const out: RawItem[] = [];
+  for (const item of items) {
+    // A scanner can hand back thousands of records at once. Share the thread with requests.
+    if (out.length % 64 === 0) await breathe();
     let changed = false;
     function clean(value: string) {
       const result = value.replaceAll('\0', '\uFFFD').toWellFormed();
@@ -37,8 +41,11 @@ export function sanitizeScan(items: RawItem[]): RawItem[] {
       return result;
     }
     const copy = { ...item };
-    for (const [key, value] of Object.entries(item))
-      if (typeof value === 'string') Object.assign(copy, { [key]: clean(value) });
+    for (const [key, value] of Object.entries(item)) {
+      if (typeof value !== 'string') continue;
+      const text = clean(value);
+      if (text !== value) Object.assign(copy, { [key]: text });
+    }
     if (item.tokens) copy.tokens = item.tokens.map(clean);
     if (item.facts)
       copy.facts = Object.fromEntries(
@@ -47,8 +54,8 @@ export function sanitizeScan(items: RawItem[]): RawItem[] {
           typeof value === 'string' ? clean(value) : value
         ])
       );
-    if (!changed) return item;
-    report(item.source, item.kind, 'repaired', 'none');
-    return copy;
-  });
+    if (changed) report(item.source, item.kind, 'repaired', 'none');
+    out.push(changed ? copy : item);
+  }
+  return out;
 }
