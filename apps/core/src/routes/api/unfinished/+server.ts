@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { markChatRetained } from '#lib/server/chats.ts';
 import { memory } from '@uuli/memory';
 
 // Only the signed-in app can read these. No draft words in URLs or chat history.
@@ -31,6 +32,8 @@ export async function POST({ request }) {
   )
     error(400);
   const { db } = await memory();
+  // Files stay in the editor. Persist only that the user interacted with this chat.
+  if (kind === 'chat' && (body?.trim() || data.hasAttachments === true)) await markChatRetained(id);
   if (body === null) {
     await db.query('delete from unfinished where slot=$1', [slot]);
   } else {

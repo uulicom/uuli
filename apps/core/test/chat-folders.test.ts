@@ -19,7 +19,8 @@ after(() => {
 });
 
 const { memory } = await import('@uuli/memory');
-const { createChat, getChat, listChats } = await import('../src/lib/server/chats.ts');
+const { createChat, getChat, listChats, markChatRetained, touchEmptyChat, pruneEmptyChats } =
+  await import('../src/lib/server/chats.ts');
 const {
   archiveChats,
   createFolder,
@@ -274,8 +275,7 @@ test('a reset of what Uuli gathered keeps chats and their folders', async () => 
   assert.equal((await row(a))?.folder_id, f!.id);
 });
 
-// A new chat left without a line stayed in the list for good.
-test('a new chat clears chats left with no line, and keeps one just opened', async () => {
+test('opening a new chat never sweeps a draft or another recent chat', async () => {
   const { POST } = await import('../src/routes/api/chats/+server.ts');
   const kept = await chat('Kept');
   const left = (await createChat({})).id;
@@ -286,7 +286,7 @@ test('a new chat clears chats left with no line, and keeps one just opened', asy
   } as never);
   const made = ((await r.json()) as { chat: { id: string } }).chat.id;
   const ids = (await listChats()).map((c) => c.id).sort();
-  assert.deepEqual(ids, [kept, fresh, made].sort(), 'only the old empty chat went');
+  assert.deepEqual(ids, [kept, left, fresh, made].sort());
   assert.equal((await row(made))?.count, 0);
 });
 
@@ -297,7 +297,7 @@ test('renaming a blank chat keeps it in its folder through cleanup, even with th
   const folder = (await createFolder('Cooking'))!.id;
   for (const title of ['Baking', 'New chat']) {
     const { id } = await createChat({ folder });
-    await db.query("update chats set updated_at=now()-interval '1 hour' where id=$1", [id]);
+    await db.query("update chats set updated_at=now()-interval '25 hours' where id=$1", [id]);
     assert.equal(await renameChat(id, title), true);
     await deleteChat(id, { onlyEmpty: true });
     await POST({
@@ -305,12 +305,94 @@ test('renaming a blank chat keeps it in its folder through cleanup, even with th
     } as never);
     const found = (await (await GET()).json()).chats.find((c: { id: string }) => c.id === id);
     assert.equal(found.title_renamed, true);
+    assert.equal(found.retained, true);
     assert.equal(found.title, title);
     assert.equal(found.folder_id, folder);
     assert.equal(found.count, 0);
     await deleteChat(id);
     assert.equal(await row(id), undefined);
   }
+});
+
+test('only an untouched chat left for 24 hours expires, even without another new chat', async () => {
+  const { hasStoredActivity } = await import('#lib/chats/activity.ts');
+  const folder = (await createFolder('Workshop'))!.id;
+  const empty = async () => (await createChat({ folder, context: 'agent:builtin-pm' })).id;
+  const [
+    abandoned,
+    recent,
+    open,
+    typed,
+    draft,
+    project,
+    tree,
+    previous,
+    approved,
+    root,
+    archived,
+    moved
+  ] = await Promise.all(Array.from({ length: 12 }, empty));
+  const child = (await createChat({ folder, context: 'handoff:' + root })).id;
+  const named = (await createChat({ title: 'Baking' })).id;
+  const sent = await empty();
+  await db.query(
+    "insert into chat_messages (id,chat_id,role,text) values ('one',$1,'you','Hello')",
+    [sent]
+  );
+  await db.query("insert into unfinished(slot,chat_id,body) values ($1,$2,'A draft')", [
+    'chat:' + draft,
+    draft
+  ]);
+  await db.query(
+    "insert into approval_history(id,chat_id,category,decision,scope) values ('first',$1,'example','allowed','chat')",
+    [approved]
+  );
+  const mem = await memory();
+  await mem.setSetting('chat-project:' + project, 'example');
+  await mem.setSetting('chat-worktree:' + tree, 'example');
+  await mem.setSetting('chat-previous-worktrees:' + previous, []);
+  await archiveChats([archived]);
+  await moveChats([moved], null);
+  await db.query("update chats set updated_at=now()-interval '25 hours'");
+  await db.query("update chats set updated_at=now()-interval '23 hours' where id=$1", [recent]);
+  await touchEmptyChat(open);
+  await markChatRetained(typed);
+  const visible = [
+    typed,
+    draft,
+    project,
+    tree,
+    previous,
+    approved,
+    root,
+    child,
+    named,
+    sent,
+    moved
+  ];
+  const rows = await listChats();
+  for (const id of visible)
+    assert.equal(hasStoredActivity(rows.find((c) => c.id === id)!), true, id);
+  for (const id of [abandoned, recent, open])
+    assert.equal(hasStoredActivity(rows.find((c) => c.id === id)!), false, id);
+  await pruneEmptyChats();
+  assert.deepEqual(
+    (await listChats()).map((c) => c.id).sort(),
+    [...visible, archived, recent, open].sort()
+  );
+  await db.query("update chats set last_viewed_at=now()-interval '24 hours' where id=$1", [open]);
+  await pruneEmptyChats();
+  assert.equal(await row(open), undefined);
+});
+
+test('a batch of new placeholders cannot displace saved conversations at the list cap', async () => {
+  const kept = await chat('Keep this');
+  await db.query(
+    "insert into chats(id,title) select 'blank-'||n, 'New chat' from generate_series(1,501) n"
+  );
+  const rows = await listChats();
+  assert.ok(rows.some((c) => c.id === kept && c.retained));
+  assert.equal(rows.filter((c) => !c.retained).length, 500);
 });
 
 test('worker moves require their actual parent, but workers archive and delete independently', async () => {

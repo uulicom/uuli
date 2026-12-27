@@ -43,7 +43,7 @@ test('Home, two empty chats and two cards keep separate drafts outside history a
   const { exportBody } = await import('#lib/server/export.ts');
   assert.ok(!JSON.stringify(await exportBody()).includes('Second reply'));
   await create({ request: request({}) } as Parameters<typeof create>[0]);
-  assert.equal(await getChat('empty'), null);
+  assert.ok(await getChat('empty'), 'creating a chat does not purge another window’s placeholder');
   assert.ok(await getChat('b'));
   await save('home', null);
   await deleteChat('a');

@@ -565,6 +565,7 @@ export function verifyRequest(
     case 'artifacts.sync':
       check(id(a.chatId) && id(a.id) && json(a).length <= 65536);
       break;
+    case 'chat.retain':
     case 'chats.read':
     case 'cancel_turn':
       check(id(a.chatId));
