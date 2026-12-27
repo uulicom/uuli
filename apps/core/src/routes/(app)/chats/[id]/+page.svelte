@@ -2137,7 +2137,7 @@
   {#if terminalAvailable}
     <nav
       aria-label="Project chat"
-      class="@container flex min-w-0 items-center gap-1.5 flex-wrap text-small shrink-0 border-b border-border-subtle bg-surface-card px-3 py-1.5 text-content-secondary"
+      class="@container flex min-w-0 items-center gap-0.5 flex-wrap text-small shrink-0 border-b border-border-subtle bg-surface-card px-3 py-1.5 text-content-secondary"
     >
       <button
         type="button"
@@ -2207,7 +2207,7 @@
         title="Open commands"
         onclick={() => (palette.open = true)}
       >
-        <Icon name="search" size={15} /><kbd class="hidden @min-[460px]:block text-caption">
+        <Icon name="search" size={15} /><kbd class="hidden @min-[584px]:block text-caption">
           {platform.os === 'darwin' ? '⌘K' : 'Ctrl+K'}
         </kbd>
       </button>
@@ -3589,6 +3589,11 @@
     min-block-size: 2rem;
     border-radius: var(--radius-8);
     font-weight: 500;
+  }
+  @container (max-width: 584px) {
+    .bench-tab {
+      padding-inline: 0.375rem;
+    }
   }
   .bench-tab:hover {
     background: var(--color-surface-card-hover);

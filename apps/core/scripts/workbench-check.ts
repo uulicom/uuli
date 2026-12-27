@@ -356,6 +356,36 @@ try {
                 )
             );
             await capture('diff-' + width + '-' + mode);
+            const contrasts = await page.evaluate(() => {
+              const paint = document.createElement('canvas').getContext('2d')!;
+              function luminance() {
+                const [r, g, b] = paint.getImageData(0, 0, 1, 1).data.slice(0, 3);
+                const linear = (v: number) =>
+                  v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+                return 0.05 + linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+              }
+              const fill = (color: string) => {
+                paint.fillStyle = color;
+                paint.fillRect(0, 0, 1, 1);
+              };
+              return [
+                ...document.querySelectorAll<HTMLElement>(
+                  '.cell .sign,.cell button.number,.cell .hljs-keyword,.cell .hljs-number'
+                )
+              ].map((item) => {
+                const stack: string[] = [];
+                for (let el: HTMLElement | null = item; el; el = el.parentElement) {
+                  stack.unshift(getComputedStyle(el).backgroundColor);
+                }
+                fill('white');
+                stack.forEach(fill);
+                const background = luminance();
+                fill(getComputedStyle(item).color);
+                const ratio = luminance() / background;
+                return Math.max(ratio, 1 / ratio);
+              });
+            });
+            assert(contrasts.length >= 6 && Math.min(...contrasts) >= 4.5, mode + ' ' + contrasts);
             const overflow = await page.evaluate(() =>
               [
                 ...document.querySelectorAll<HTMLElement>(

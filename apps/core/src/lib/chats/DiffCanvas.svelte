@@ -340,6 +340,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .cell {
+    --color-code-keyword: var(--color-accent-label);
     display: flex;
     white-space: pre;
     tab-size: 4;
@@ -364,6 +365,10 @@
   .marked {
     background: color-mix(in srgb, var(--tone) 22%, transparent);
     border-radius: 3px;
+  }
+  /* The second tint beneath changed words needs the strongest ink. */
+  .marked :global(span) {
+    color: var(--color-content-primary);
   }
   .sign {
     color: var(--tone);
