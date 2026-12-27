@@ -1,5 +1,6 @@
 import { acpLaunch } from './acp/launch.ts';
 import type { AcpLaunch } from './acp/registry.ts';
+import { powerClock } from '../live/power.ts';
 import { activeDeadline } from '../decision-time.ts';
 import { createInterface } from 'node:readline';
 import { DriverSummary } from './driver-summary.ts';
@@ -902,6 +903,19 @@ function runProcess(
           env,
           stdio: ['pipe', 'pipe', 'pipe']
         });
+        // Do not interrupt a provider on wake. A child which exited during sleep
+        // can still have final output queued for its normal close handler.
+        const unregister = powerClock.on((event) => {
+          if (event !== 'system:did-wake' || !proc.pid || proc.exitCode !== null || proc.signalCode)
+            return;
+          try {
+            process.kill(proc.pid, 0);
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'ESRCH')
+              record('desktop.runtime', { event: 'child-exited' });
+          }
+        });
+        proc.once('close', unregister);
         if (front) proc.once('close', () => releaseProviderTemp(front));
         return proc;
       } catch (error) {

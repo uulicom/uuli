@@ -143,7 +143,9 @@ export const events = {
     outcome: z.enum(['done', 'failed']),
     files: count.optional()
   }),
-  'desktop.runtime': z.strictObject({ event: z.enum(['sleep', 'wake', 'checkpoint-failed']) }),
+  'desktop.runtime': z.strictObject({
+    event: z.enum(['sleep', 'wake', 'checkpoint-failed', 'child-exited'])
+  }),
   'chat.worktreeOpen': z.strictObject({ outcome: z.enum(['opened', 'failed', 'stale']) }),
   'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),

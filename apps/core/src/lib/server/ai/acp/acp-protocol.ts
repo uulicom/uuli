@@ -1,5 +1,6 @@
 // JSON-RPC over stdio. No process can be reused across registered providers.
 
+import { activeDeadline } from '../../decision-time.ts';
 import { sharingSignal } from '../../mcp-grants.ts';
 import type { DriverHost } from '../chat-driver.ts';
 import { parseObject } from '../tools-used.ts';
@@ -83,14 +84,14 @@ export class Front {
   async request(method: string, params: Row, timeout = 20_000) {
     if (this.stopped || this.waiting) throw failure();
     const id = ++this.next;
-    const timer = timeout ? setTimeout(this.stop, timeout) : undefined;
+    const timer = timeout ? activeDeadline(timeout, this.stop) : undefined;
     try {
       return await new Promise<Row>((resolve, reject) => {
         this.waiting = { id, resolve, reject };
         this.send({ id, method, params });
       });
     } finally {
-      clearTimeout(timer);
+      timer?.stop();
     }
   }
   park(key: string, host: DriverHost) {

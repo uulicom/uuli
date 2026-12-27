@@ -1,9 +1,15 @@
-import { createHash } from 'node:crypto';
-import { mkdir, writeFile, readFile, mkdtemp } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, writeFile, readFile, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory, uuliHome } from '@uuli/memory';
 import { openSSH, sshPath } from '@uuli/platform';
+import { activeDeadline } from '../decision-time.ts';
+import { projectKey } from '../folder-defaults.ts';
+import { addable } from '../live/write-scope.ts';
+import { checkoutIdentity } from '../live/checkout-identity.ts';
+import { sharingSignal } from '../mcp-grants.ts';
+import { selectionKey, binding, terminalState } from './selection.ts';
 import { openGate } from '../gate/index.ts';
 import { recorded } from '../ai/ledger.ts';
 import { macDesktop, worktreeDesktop } from '../homes.ts';
@@ -13,13 +19,12 @@ import type { Destination, SSHHost } from './types.ts';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const quote = (word: string) => "'" + word.replaceAll("'", "'\\''") + "'";
 const fail = () => Error('Check the project host, sign-in and verified host key.');
-import { selectionKey, binding } from './selection.ts';
 export { selectionKey };
 export const safeFolder = (s: string) =>
   /^~?\//.test(s) && !/[\x00-\x1f\x7f]/.test(s) && s.length <= 1024;
 export function hostKey(line: string) {
-  const [kind, value] = line.split(' ');
-  if (kind !== 'ssh-ed25519' || !/^[A-Za-z0-9+/]{60,100}={0,2}$/.test(value)) throw fail();
+  if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(line)) throw fail();
+  const value = line.slice('ssh-ed25519 '.length);
   return (
     'SHA256:' +
     createHash('sha256').update(Buffer.from(value, 'base64')).digest('base64').replace(/=+$/, '')
@@ -30,9 +35,26 @@ export async function allowed() {
   const a = await (await memory()).getSetting<AccessChoice>('access');
   return !!(a?.liveReads && a.liveWrites && !a.privateMode);
 }
-export async function remoteHost(chat: string): Promise<SSHHost | null> {
-  const h = await (await memory()).getSetting<SSHHost>(selectionKey(chat));
-  if (!h) return null;
+export async function projectBinding(chat: string) {
+  const m = await memory();
+  const access = await m.getSetting<AccessChoice>('access');
+  const path = await m.getSetting<string>(projectKey(chat));
+  const root = access && path && addable(path, access);
+  if (!root || !root.ok || root.kind !== 'code') return null;
+  if (
+    !(
+      await m.db.query(
+        "select 1 from chats where id=$1 and archived_at is null and coalesce(context,'') not like 'handoff:%'",
+        [chat]
+      )
+    ).rows.length
+  )
+    return null;
+  const identity = checkoutIdentity(root.path);
+  return identity ? digest(JSON.stringify([root.path, identity])) : null;
+}
+
+async function validate(chat: string, h: SSHHost, connecting = false) {
   if (
     !(await allowed()) ||
     h.kind !== 'ssh' ||
@@ -43,16 +65,24 @@ export async function remoteHost(chat: string): Promise<SSHHost | null> {
     !Number.isInteger(h.port) ||
     h.port < 1 ||
     h.port > 65535 ||
-    h.fingerprint !== hostKey(h.key)
+    h.fingerprint !== hostKey(h.key) ||
+    (h.project !== undefined && (!h.project || h.project !== (await projectBinding(chat))))
   )
     throw fail();
+  const pin = await (await memory()).getSetting<string>('ssh-pin:' + hostId(h));
+  if (pin !== h.fingerprint && (!connecting || pin)) throw fail();
+}
+export async function remoteHost(chat: string): Promise<SSHHost | null> {
+  const h = await (await memory()).getSetting<SSHHost>(selectionKey(chat));
+  if (!h) return null;
+  await validate(chat, h);
   return h;
 }
 function hostId(h: Destination) {
   return digest(JSON.stringify([h.alias, h.hostname, h.port, h.user ?? '']));
 }
 function matches(a: SSHHost | null, b: SSHHost) {
-  return a && hostId(a) === hostId(b) && a.folder === b.folder && a.key === b.key;
+  return a && binding(a) === binding(b) && a.fingerprint === b.fingerprint;
 }
 async function authorized(chat: string, h: SSHHost) {
   if (!matches(await remoteHost(chat), h)) throw fail();
@@ -86,11 +116,15 @@ export function collect(child: Process, opt: Options = {}) {
     let size = 0;
     const out: Buffer[] = [],
       err: Buffer[] = [];
+    let stopped = false;
     const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      timer.stop();
       child.kill('SIGKILL');
       reject(fail());
     };
-    const timer = setTimeout(stop, opt.timeout ?? 15000);
+    const timer = activeDeadline(opt.timeout ?? 15000, stop);
     for (const [stream, chunks] of [
       [child.stdout, out],
       [child.stderr, err]
@@ -103,7 +137,7 @@ export function collect(child: Process, opt: Options = {}) {
     }
     child.on('error', () => reject(fail()));
     child.once('close', (code) => {
-      clearTimeout(timer);
+      timer.stop();
       opt.signal?.removeEventListener('abort', stop);
       resolve({
         stdout: Buffer.concat(out).toString(),
@@ -122,7 +156,7 @@ export async function probe(d: Destination) {
   return ledger(d.alias, async () => {
     const resp = await collect(
       openSSH('ssh-keyscan', ['-T', '5', '-t', 'ed25519', '-p', String(d.port), d.hostname]),
-      { limit: 16384, timeout: 8000 }
+      { limit: 16384, timeout: 8000, signal: sharingSignal() }
     );
     const key = resp.stdout.trim().split(/\s+/).slice(1, 3).join(' ');
     const fingerprint = hostKey(key);
@@ -157,6 +191,12 @@ export function sshArgs(host: SSHHost, known: string, socket?: string) {
     '-o',
     'StrictHostKeyChecking=yes',
     '-o',
+    'HostKeyAlgorithms=ssh-ed25519',
+    '-o',
+    'VerifyHostKeyDNS=no',
+    '-o',
+    'CheckHostIP=no',
+    '-o',
     'BatchMode=yes',
     '-o',
     'ForwardAgent=no',
@@ -185,13 +225,14 @@ export function sshArgs(host: SSHHost, known: string, socket?: string) {
 async function args(host: SSHHost) {
   const dir = join(uuliHome(), 'ssh-hosts');
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!(await lstat(dir)).isDirectory()) throw fail();
   const key = digest(hostId(host) + host.key);
   const known = join(dir, key);
   const line = hostId(host) + ' ' + host.key + '\n';
   try {
     await writeFile(known, line, { mode: 0o600, flag: 'wx' });
   } catch {
-    if ((await readFile(known, 'utf8')) !== line) throw fail();
+    if (!(await lstat(known)).isFile() || (await readFile(known, 'utf8')) !== line) throw fail();
   }
   const socket =
     process.platform === 'win32'
@@ -200,7 +241,7 @@ async function args(host: SSHHost) {
   return sshArgs(host, known, socket);
 }
 export async function connectHost(chat: string, host: SSHHost) {
-  if (!(await allowed())) throw fail();
+  await validate(chat, host, true);
   const response = await ledger(host.alias, async () =>
     collect(
       openSSH('ssh', [
@@ -208,11 +249,13 @@ export async function connectHost(chat: string, host: SSHHost) {
         '-T',
         host.hostname,
         remoteLine(host.folder, ['git', 'rev-parse', '--is-inside-work-tree'])
-      ])
+      ]),
+      { signal: sharingSignal() }
     )
   );
   if (response.code || response.stdout.trim() !== 'true') throw fail();
   const m = await memory();
+  await validate(chat, host, true);
   await m.setSetting('ssh-pin:' + hostId(host), host.fingerprint);
   await m.setSetting(selectionKey(chat), host);
   active.set(chat, { host, state: 'Connected' });
@@ -223,6 +266,7 @@ export async function disconnectHost(chat: string) {
 }
 export async function terminalSSH(chat: string, host: SSHHost, launch: boolean) {
   const make = async () => {
+    await authorized(chat, host);
     const options = await args(host);
     await authorized(chat, host);
     return {
@@ -238,35 +282,51 @@ export async function remoteProcess(
   chat: string,
   host: SSHHost,
   argv: string[],
-  opt: Pick<Options, 'temporary'> = {}
+  opt: Pick<Options, 'temporary' | 'signal'> = {}
 ) {
-  if (!argv.length) throw fail();
+  if (!argv.length || opt.signal?.aborted) throw fail();
+  const sharing = sharingSignal();
+  const id = randomUUID();
   const started = Promise.withResolvers<Process>();
   void ledger(host.alias, async () => {
-    const options = await args(host);
-    await authorized(chat, host);
-    const proc = openSSH('ssh', [
-      ...options,
-      '-T',
-      host.hostname,
-      remoteLine(host.folder, argv, opt.temporary)
-    ]);
-    const entry = { host, state: 'Connected' as 'Connected' | 'Reconnecting' | 'Offline' };
-    active.set(chat, entry);
-    await new Promise<void>((resolve, reject) => {
-      proc.once('error', () => {
-        entry.state = 'Offline';
-        reject(fail());
-      });
-      proc.once('close', (code) => {
-        if (code === 255) {
-          entry.state = 'Offline';
-          reject(fail());
-        } else resolve();
-      });
-      // Hand off stdio now. The ledger remains in flight until this child exits.
-      started.resolve(proc);
-    });
+    if (!(await terminalState(id, chat, true, binding(host)))) throw fail();
+    try {
+      const options = await args(host);
+      await authorized(chat, host);
+      if (sharing.aborted || opt.signal?.aborted) throw fail();
+      const proc = openSSH('ssh', [
+        ...options,
+        '-T',
+        host.hostname,
+        remoteLine(host.folder, argv, opt.temporary)
+      ]);
+      const entry = { host, state: 'Connected' as 'Connected' | 'Reconnecting' | 'Offline' };
+      active.set(chat, entry);
+      const stop = () => proc.kill('SIGKILL');
+      sharing.addEventListener('abort', stop, { once: true });
+      opt.signal?.addEventListener('abort', stop, { once: true });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          proc.once('error', () => {
+            entry.state = 'Offline';
+            reject(fail());
+          });
+          proc.once('close', (code) => {
+            if (code === 255 || code === null) {
+              entry.state = 'Offline';
+              reject(fail());
+            } else resolve();
+          });
+          // Hand off stdio now. The ledger remains in flight until this child exits.
+          started.resolve(proc);
+        });
+      } finally {
+        sharing.removeEventListener('abort', stop);
+        opt.signal?.removeEventListener('abort', stop);
+      }
+    } finally {
+      await terminalState(id, chat, false, null);
+    }
   }).catch(started.reject);
   return started.promise;
 }
@@ -278,18 +338,37 @@ export async function remoteCommand(
 ) {
   return collect(await remoteProcess(chat, host, argv, opt), opt);
 }
-export function reconcileSSH() {
+async function checkConnection(chat: string, host: SSHHost) {
+  // A healthy local master can still be holding a dead network connection.
+  // Check the socket first, then verify the route using the pinned key.
+  if (process.platform !== 'win32') {
+    await authorized(chat, host);
+    const options = await args(host);
+    await collect(openSSH('ssh', [...options, '-O', 'check', host.hostname]), {
+      timeout: 3000,
+      limit: 4096,
+      signal: sharingSignal()
+    });
+  }
+  return remoteCommand(chat, host, ['true'], { timeout: 10000, limit: 1024 });
+}
+
+export async function reconcileSSH() {
+  const checks: Promise<void>[] = [];
   for (const [chat, e] of active) {
     if (e.state !== 'Connected') continue;
     e.state = 'Reconnecting';
-    void remoteCommand(chat, e.host, ['true'], { timeout: 10000, limit: 1024 })
-      .then((result) => {
-        const current = active.get(chat);
-        if (current && matches(e.host, current.host))
-          current.state = result.code ? 'Offline' : 'Connected';
-      })
-      .catch(() => {
-        e.state = 'Offline';
-      });
+    checks.push(
+      checkConnection(chat, e.host)
+        .then((result) => {
+          const current = active.get(chat);
+          if (current && matches(e.host, current.host))
+            current.state = result.code ? 'Offline' : 'Connected';
+        })
+        .catch(() => {
+          e.state = 'Offline';
+        })
+    );
   }
+  await Promise.all(checks);
 }

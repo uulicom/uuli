@@ -1,7 +1,7 @@
 // A browser subscription never owns a worker. Progress messages are complete,
 // replaceable views. Replaying one never appends the same token a second time.
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
-import { mkdir, rename, writeFile, readFile, unlink, readdir } from 'node:fs/promises';
+import { lstat, mkdir, rename, writeFile, readFile, unlink, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { record } from '../diagnostics.ts';
 import { uuliHome } from '@uuli/memory';
@@ -23,7 +23,14 @@ function difference(a: string, b: string): Undo {
     a.charCodeAt(a.length - suffix - 1) === b.charCodeAt(b.length - suffix - 1)
   )
     suffix++;
-  return { prefix, suffix, old: a.slice(prefix, a.length - suffix) };
+  // Detach slices from long transcripts so V8 cannot retain 5,000 whole views.
+  // Keep UTF-16 units intact even when the boundary splits a surrogate pair.
+  const old = a.slice(prefix, a.length - suffix);
+  return {
+    prefix,
+    suffix,
+    old: old.length > 12 ? Buffer.from(old, 'utf16le').toString('utf16le') : old
+  };
 }
 function reverse(value: string, event: Undo) {
   return value.slice(0, event.prefix) + event.old + value.slice(value.length - event.suffix);
@@ -33,6 +40,7 @@ let prepared: Promise<string> | undefined;
 // checkpoints from a previous core crash. Stay inside Uuli's data folder.
 async function prepare(dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!(await lstat(dir)).isDirectory()) throw Error('Invalid checkpoint directory.');
   for (const file of await readdir(dir)) {
     if (/^[a-f0-9-]{36}\.(?:ring|tmp)$/.test(file)) await unlink(join(dir, file)).catch(() => {});
   }

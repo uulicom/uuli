@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises';
+import { open, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tailscaleStatus } from '@uuli/platform';
 import { readHome } from '../homes.ts';
@@ -61,7 +61,10 @@ export async function discover(ssh: boolean, tailscale: boolean) {
   const out: Destination[] = [];
   const home = readHome();
   if (ssh && home) {
-    const f = await open(join(home, '.ssh', 'config'), 'r').catch(() => null);
+    const path = join(home, '.ssh', 'config');
+    const file = await lstat(path).catch(() => null);
+    const f =
+      file?.isFile() && file.size <= 512 * 1024 ? await open(path, 'r').catch(() => null) : null;
     if (f)
       try {
         const stats = await f.stat();

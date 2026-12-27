@@ -9,14 +9,14 @@ import {
   disconnectHost,
   hostStatus,
   probe,
+  projectBinding,
   safeFolder,
   selectionKey
 } from '#lib/server/hosts/ssh-transport.ts';
 import type { SSHHost } from '#lib/server/hosts/types.ts';
-import { projectKey } from '#lib/server/folder-defaults.ts';
 import { sessionOf } from '#lib/server/live/session.ts';
 import { startingWork } from '#lib/server/live/worktree.ts';
-import { switching, terminalActive } from '#lib/server/hosts/selection.ts';
+import { binding, switching, terminalActive } from '#lib/server/hosts/selection.ts';
 import { previewActive } from '#lib/server/live/dev-server.ts';
 async function idle(chat: string, change: () => Promise<void>) {
   await withIdleChat(chat, async () => {
@@ -46,8 +46,9 @@ async function idle(chat: string, change: () => Promise<void>) {
     }
   });
 }
-import { addable } from '#lib/server/live/write-scope.ts';
-import type { AccessChoice } from '@uuli/contract';
+// One short-lived review per chat. A changed alias, user, folder or checkout
+// requires the user to review again, even if it resolves to the same host key.
+const reviews = new Map<string, { host: SSHHost; until: number }>();
 const headers = { 'cache-control': 'no-store' };
 const preferences = 'project-hosts:discovery';
 const sources = z.strictObject({ ssh: z.boolean(), tailscale: z.boolean() });
@@ -110,6 +111,7 @@ export async function POST({ request }) {
     return json({}, { headers });
   }
   if (b.action === 'local') {
+    reviews.delete(b.chat);
     await idle(b.chat, () => disconnectHost(b.chat));
     return json({}, { headers });
   }
@@ -117,29 +119,30 @@ export async function POST({ request }) {
   if (!d) error(403);
   let result = {};
   await idle(b.chat, async () => {
-    const path = await m.getSetting<string>(projectKey(b.chat));
-    const access = await m.getSetting<AccessChoice>('access');
-    const root = access && path && addable(path, access);
+    const project = await projectBinding(b.chat);
+    if (!project) error(403);
+    const previous = reviews.get(b.chat);
+    reviews.delete(b.chat);
     if (
-      !root ||
-      !root.ok ||
-      root.kind !== 'code' ||
-      !(
-        await m.db.query(
-          "select 1 from chats where id=$1 and archived_at is null and coalesce(context,'') not like 'handoff:%'",
-          [b.chat]
-        )
-      ).rows.length
+      b.action === 'connect' &&
+      (!previous ||
+        previous.until < Date.now() ||
+        previous.host.fingerprint !== b.fingerprint ||
+        binding(previous.host) !==
+          binding({ ...previous.host, ...d, user: d.user, folder: b.folder, project }))
     )
-      error(403);
+      error(409);
     try {
       const { fingerprint, key } = await probe(d);
+      const host: SSHHost = { kind: 'ssh', ...d, key, fingerprint, folder: b.folder, project };
       if (b.action === 'probe') {
+        for (const [id, review] of reviews) if (review.until < Date.now()) reviews.delete(id);
+        reviews.set(b.chat, { host, until: Date.now() + 5 * 60_000 });
         result = { fingerprint, hostname: d.hostname, port: d.port, user: d.user };
         return;
       }
       if (fingerprint !== b.fingerprint) error(409);
-      await connectHost(b.chat, { kind: 'ssh', ...d, key, fingerprint, folder: b.folder });
+      await connectHost(b.chat, host);
     } catch (e) {
       if (e instanceof Error && e.message === 'Host key changed. Connection blocked.') error(412);
       error(409);

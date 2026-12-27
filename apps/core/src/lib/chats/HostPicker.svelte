@@ -102,6 +102,10 @@
         checked = false;
       } else location.reload();
     } catch (e) {
+      if (action === 'connect') {
+        pending = undefined;
+        checked = false;
+      }
       issue =
         e instanceof Refused && e.status === 423
           ? 'Close terminals, work sessions and previews in this chat before changing hosts.'
@@ -201,6 +205,7 @@
               <label class="grid gap-2">
                 Remote Git folder<input
                   class="rounded-8 border border-border-control bg-surface-inset p-2"
+                  disabled={busy}
                   bind:value={folder}
                   placeholder="~/projects/garden"
                 />

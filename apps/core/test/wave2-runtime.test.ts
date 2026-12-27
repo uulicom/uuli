@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, rename, writeFile, readFile, readdir } from 'node:fs/promises';
 import { useThrowawayHome } from './home.ts';
 import { AwakeClock, powerClock } from '#lib/server/live/power.ts';
 import { TurnTime } from '#lib/server/ai/turn-time.ts';
 import { activeDeadline } from '#lib/server/decision-time.ts';
 
-useThrowawayHome('runtime-fixture', { scan: true });
+const home = join(useThrowawayHome('runtime-fixture', { scan: true }), 'home');
 const { memory, uuliHome } = await import('@uuli/memory');
 const homes = await import('#lib/server/homes.ts');
 mock.module('#lib/server/homes.ts', { exports: { ...homes, macDesktop: () => true } });
@@ -46,6 +46,10 @@ const {
   disconnectHost,
   remoteHost,
   remoteCommand,
+  remoteProcess,
+  reconcileSSH,
+  hostKey,
+  collect,
   remoteLine,
   terminalSSH,
   hostStatus
@@ -72,6 +76,7 @@ test('discovery parses data only, including a Tailscale DNS peer', () => {
     [{ alias: 'box.example.ts.net', hostname: 'box.example.ts.net', port: 22 }]
   );
   assert.deepEqual(parsePeers('invalid'), []);
+  assert.throws(() => hostKey('ssh-ed25519 ' + first + '\nother data'));
   assert.throws(() => remoteLine('relative', ['true']));
   assert.throws(() => remoteLine('/ok', ['bad\0']));
   assert.equal(
@@ -102,10 +107,28 @@ test('SSH requires the verified ED25519 key, chosen chat, permission and a remot
   const rows = await m.egress({ limit: 20 });
   assert.equal(rows.filter((r) => r.purpose === 'remote-ssh' && r.to === 'ssh:box').length, 4);
   assert.doesNotMatch(JSON.stringify(rows), /Plant room|box.invalid|builder|README/);
+  const beforeWake = calls.length;
+  const wake = reconcileSSH();
+  assert.equal(hostStatus('garden'), 'Reconnecting');
+  await wake;
+  assert.equal(hostStatus('garden'), 'Connected');
+  if (process.platform !== 'win32') assert.ok(calls[beforeWake].args.includes('-O'));
+  assert.equal(calls.at(-1)?.args.at(-1), remoteLine(host.folder, ['true']));
   serverKey = Buffer.alloc(51, 2).toString('base64');
   await assert.rejects(probe(destination), /Host key changed/);
   assert.equal(calls.at(-1)?.program, 'ssh-keyscan');
   const n = calls.length;
+  await assert.rejects(remoteProcess('garden', host, ['true'], { signal: AbortSignal.abort() }));
+  switching.add('garden');
+  await assert.rejects(remoteCommand('garden', host, ['true']));
+  switching.delete('garden');
+  await assert.rejects(
+    connectHost('garden', {
+      ...host,
+      key: 'ssh-ed25519 ' + serverKey,
+      fingerprint: hostKey('ssh-ed25519 ' + serverKey)
+    })
+  );
   await assert.rejects(remoteCommand('another', host, ['git', 'status']));
   await assert.rejects(remoteCommand('garden', { ...host, folder: '/' }, ['git', 'status']));
   await m.db.query('alter table egress rename to egress_unavailable');
@@ -131,6 +154,98 @@ test('SSH requires the verified ED25519 key, chosen chat, permission and a remot
   switching.add('garden');
   assert.equal(await terminalState('local', 'garden', true, null), false);
   switching.delete('garden');
+});
+test('host approval binds the exact account, remote folder and local project and respects active terminal leases', async () => {
+  const { POST } = await import('../src/routes/api/hosts/+server.ts');
+  const { createChat } = await import('#lib/server/chats.ts');
+  const { projectKey } = await import('#lib/server/folder-defaults.ts');
+  const m = await memory();
+  await m.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  serverKey = first;
+  await mkdir(join(home, '.ssh'), { recursive: true });
+  await mkdir(join(home, 'Garden', '.git'), { recursive: true });
+  const config = join(home, '.ssh', 'config');
+  const writeAlias = (user: string) =>
+    writeFile(config, 'Host box\n HostName box.invalid\n Port 2255\n User ' + user + '\n');
+  await writeAlias('builder');
+  const request = (data: object) =>
+    POST({
+      request: new Request('http://localhost/api/hosts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(data)
+      })
+    } as Parameters<typeof POST>[0]);
+  const proposal = { action: 'probe', chat, alias: 'box', folder: '~/Plant room' };
+  const review = async () => ({
+    ...proposal,
+    action: 'connect',
+    fingerprint: (await (await request(proposal)).json()).fingerprint
+  });
+  await request({ action: 'sources', ssh: true, tailscale: false });
+  await assert.rejects(request(proposal), { status: 403 });
+  await m.setSetting(projectKey(chat), '~/Garden');
+  const account = await review();
+  await writeAlias('someone');
+  const n = calls.length;
+  await assert.rejects(request(account), { status: 409 });
+  assert.equal(calls.length, n);
+  await writeAlias('builder');
+  const approved = await review();
+  await assert.rejects(request({ ...approved, folder: '/other' }), { status: 409 });
+  await assert.rejects(request(approved), { status: 409 });
+  await request(await review());
+  const host = await remoteHost(chat);
+  assert.ok(host?.project);
+  const opening = terminalState('leased', chat, true, binding(host));
+  assert.equal(terminalActive(chat), true);
+  assert.equal(await opening, true);
+  await assert.rejects(request({ action: 'local', chat }), { status: 423 });
+  await terminalState('leased', chat, false, null);
+  await rename(join(home, 'Garden'), join(home, 'Old'));
+  await mkdir(join(home, 'Garden', '.git'), { recursive: true });
+  await assert.rejects(remoteHost(chat));
+  await assert.rejects(remoteCommand(chat, host, ['true']));
+  await request({ action: 'local', chat });
+  assert.equal(await remoteHost(chat), null);
+});
+test('SSH output timeout pauses during sleep while revocation remains immediate', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let killed = 0;
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    stdin: new PassThrough(),
+    kill: () => ++killed
+  });
+  const result = collect(child as unknown as Parameters<typeof collect>[0], { timeout: 100 });
+  t.mock.timers.tick(60);
+  powerClock.event('system:will-sleep');
+  try {
+    t.mock.timers.tick(900000);
+    assert.equal(killed, 0);
+    const cancel = new AbortController();
+    const stopped = collect(
+      Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        kill: () => true
+      }) as unknown as Parameters<typeof collect>[0],
+      { signal: cancel.signal }
+    );
+    cancel.abort();
+    await assert.rejects(stopped);
+  } finally {
+    powerClock.event('system:did-wake');
+  }
+  t.mock.timers.tick(39);
+  assert.equal(killed, 0);
+  t.mock.timers.tick(1);
+  assert.equal(killed, 1);
+  await assert.rejects(result);
+  child.emit('close', null);
 });
 test('reload replays contiguous complete views, checkpoints stay private, and only finish stops the run', async () => {
   const ring = new SessionSupervisor<{ draft: string }>();

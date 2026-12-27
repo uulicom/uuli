@@ -12,12 +12,22 @@ export const terminalActive = (chat: string) => [...terminals.values()].includes
 export function binding(h: SSHHost | null) {
   return h
     ? createHash('sha256')
-        .update(JSON.stringify([h.hostname, h.port, h.user ?? '', h.key, h.folder, h.alias]))
+        .update(
+          JSON.stringify([
+            h.hostname,
+            h.port,
+            h.user ?? '',
+            h.key,
+            h.folder,
+            h.alias,
+            h.project ?? ''
+          ])
+        )
         .digest('hex')
     : null;
 }
-// Called only with the launch key from native code. The identifier is a new,
-// random value issued per PTY, independent from any visible terminal ID.
+// A lease covers either a native PTY or the lifetime of one SSH command.
+// Native lease IDs arrive from the signed shell, never the web page.
 export async function terminalState(
   id: string,
   chat: string,
@@ -28,8 +38,20 @@ export async function terminalState(
     if (terminals.get(id) === chat) terminals.delete(id);
     return true;
   }
-  const host = await (await memory()).getSetting<SSHHost>(selectionKey(chat));
-  if (switching.has(chat) || expected !== binding(host) || terminals.has(id)) return false;
+  // Claim before the first await so a switch cannot complete between reading
+  // the stored host and checking its project and permissions.
+  if (switching.has(chat) || terminals.has(id)) return false;
   terminals.set(id, chat);
-  return true;
+  let valid = false;
+  try {
+    const host = expected
+      ? await (await import('./ssh-transport.ts')).remoteHost(chat)
+      : await (await memory()).getSetting<SSHHost>(selectionKey(chat));
+    valid = terminals.get(id) === chat && expected === binding(host);
+    return valid;
+  } catch {
+    return false;
+  } finally {
+    if (!valid && terminals.get(id) === chat) terminals.delete(id);
+  }
 }
