@@ -78,6 +78,12 @@ export function visibleRows(top: number, height: number, count: number) {
   return { start, end: Math.min(count, Math.ceil((top + height) / rowHeight) + 8) };
 }
 
+export function appendExcerpt(draft: string, excerpt: string) {
+  if (!draft) return excerpt;
+  const gap = draft.endsWith('\n\n') ? '' : draft.endsWith('\n') ? '\n' : '\n\n';
+  return draft + gap + excerpt;
+}
+
 export function reviewNote(
   file: string,
   lines: ReviewLine[],

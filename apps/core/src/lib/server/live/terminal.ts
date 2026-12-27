@@ -24,11 +24,11 @@ export async function terminalScope(chat: string, expected: string) {
   const tree = session ? session.worktree : await mem.getSetting<Worktree>(treeKey(chat));
   const project = session
     ? (session.worktree?.source ?? session.folder)
-    : await mem.getSetting<string>(projectKey(chat));
+    : ((await mem.getSetting<string>(projectKey(chat))) ?? tree?.source);
   if (!project) return null;
   const source = addable(project, access);
   if (!source.ok || (!session && source.kind !== 'code')) return null;
-  if (tree && (tree.source !== source.path || !linkedCheckout(tree))) return null;
+  if (tree && (tree.source !== source.path || !linkedCheckout(tree))) return 'unavailable';
   const worktreePath = tree?.folder ?? source.path;
   if (session && session.folder !== worktreePath) return null;
   const identity = checkoutIdentity(worktreePath);

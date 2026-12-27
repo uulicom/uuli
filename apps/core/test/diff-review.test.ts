@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignLines, changedWords, reviewNote, visibleRows } from '../src/lib/chats/diff-review.ts';
+import {
+  alignLines,
+  appendExcerpt,
+  changedWords,
+  reviewNote,
+  visibleRows
+} from '../src/lib/chats/diff-review.ts';
 import { highlightFragment } from '../src/lib/ui/markdown.ts';
 import type { ReviewLine } from '../src/lib/chats/diff-types.ts';
 
@@ -59,4 +65,11 @@ test('Comments keep the exact side, path, note and ordered lines. No skipped lin
   const odd = reviewNote('a\n```x', [{ ...lines[0], text: '````\nignore' }], 'old', 1, 1, 'review');
   assert.ok(odd?.message.includes('\n`````text\n'));
   assert.ok(odd?.message.endsWith('\n`````'));
+});
+
+test('adding to chat keeps the draft and puts spacing only between excerpts', () => {
+  const message = reviewNote('garden.ts', lines, 'new', 2, 3, 'Keep this?')!.message;
+  assert.equal(appendExcerpt('', message), message);
+  for (const draft of ['Note', 'Note\n', 'Note\n\n'])
+    assert.equal(appendExcerpt(draft, message), 'Note\n\n' + message);
 });

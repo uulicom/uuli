@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { Refused } from '../api.ts';
   import { platform } from '../platform.svelte.ts';
   import Icon from '../ui/Icon.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
@@ -9,10 +10,12 @@
   let {
     chat,
     session,
+    openPreferred,
     onInsert
   }: {
     chat: string;
     session: string;
+    openPreferred?: () => void;
     onInsert: (text: string) => void;
   } = $props();
   const client = $derived(terminalClient(chat, session));
@@ -43,9 +46,11 @@
   }
   function problem(e: unknown) {
     message =
-      typeof e === 'string'
-        ? e
-        : 'Check this chat’s project and file access, then reopen the terminal.';
+      e instanceof Refused && e.status === 409
+        ? 'Uuli couldn’t verify the previous worktree. Start a new work session to open a fresh one.'
+        : typeof e === 'string'
+          ? e
+          : 'Check this chat’s project and file access, then reopen the terminal.';
   }
   async function add(divide = false, shell?: string) {
     if (busy || ended || !ready) return;
@@ -127,8 +132,10 @@
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      if (action === 'toggle') void toggle();
-      else void add(action === 'split');
+      if (action === 'toggle') {
+        if (!opened && openPreferred) openPreferred();
+        else void toggle();
+      } else void add(action === 'split');
     }
     window.addEventListener('keydown', keys, true);
     return () => window.removeEventListener('keydown', keys, true);

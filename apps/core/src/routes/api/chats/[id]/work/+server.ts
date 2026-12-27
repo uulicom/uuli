@@ -225,8 +225,9 @@ export async function POST({ params, request }) {
     const { terminalScope } = await import('#lib/server/live/terminal.ts');
     const grant =
       typeof body.session === 'string' ? await terminalScope(params.id, body.session) : null;
-    if (!grant) {
+    if (!grant || grant === 'unavailable') {
       record('chat.worktreeOpen', { outcome: 'stale' });
+      if (grant === 'unavailable') error(409, 'This worktree is no longer available.');
       error(403, 'Check this chat’s project and file access.');
     }
     return json(grant, { headers: { 'cache-control': 'no-store' } });
