@@ -3,6 +3,7 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { AskAnswer, AskInput } from '../ask.ts';
 import { chatAccess } from '../chat-context.ts';
+import { activeDeadline } from '../decision-time.ts';
 import { sharingSignal } from '../mcp-grants.ts';
 import { openGate } from '../gate/index.ts';
 import { recorded } from '../ai/ledger.ts';
@@ -158,11 +159,13 @@ export async function remoteAnswer(input: AskInput, host: SSHHost): Promise<AskA
   } finally {
     closePermitCall(call);
   }
-  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(300000)]);
-  progress?.asking(agent.cli, false, undefined, profile?.name);
-  progress?.shaped();
+  const deadline = new AbortController();
+  const timer = activeDeadline(300000, () => deadline.abort());
+  const signal = AbortSignal.any([lifetime, deadline.signal]);
   let ok = false;
   try {
+    progress?.asking(agent.cli, false, undefined, profile?.name);
+    progress?.shaped();
     const row = await recorded(
       {
         gate,
@@ -199,6 +202,7 @@ export async function remoteAnswer(input: AskInput, host: SSHHost): Promise<AskA
       'The remote agent didn’t finish. Check the connection, installation and sign-in on the host before retrying.'
     );
   } finally {
+    timer.stop();
     progress?.answered(ok);
   }
 }
