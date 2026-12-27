@@ -592,7 +592,8 @@ test(
     const alerts = mobileAlerts(
       {
         peers: () => [device],
-        send: async (_, kind, route) => {
+        send: async (_, kind, route, preview) => {
+          assert.ok((await preview?.())?.body);
           assert.equal(kind, 'reply');
           pushed.push(route.handle);
         }

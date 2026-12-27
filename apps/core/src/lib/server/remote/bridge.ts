@@ -45,9 +45,23 @@ const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
   ...companionActions,
+  z.strictObject({ type: z.literal('alerts.test') }),
   z.strictObject({
     type: z.literal('alerts.set'),
-    mode: z.enum(['off', 'decisions', 'grouped', 'all'])
+    mode: z.enum(['off', 'decisions', 'grouped', 'all']),
+    previewKey: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    sandboxToken: z
+      .string()
+      .regex(/^(?:[0-9a-f]{2}){32,512}$/)
+      .optional()
+  }),
+  z.strictObject({
+    type: z.literal('alerts.activity'),
+    token: z.string().regex(/^(?:[0-9a-f]{2}){32,512}$/),
+    chatId: chatId.optional()
   }),
   z.strictObject({ type: z.literal('alerts.open'), handle: z.uuid() }),
   z.strictObject({
@@ -528,7 +542,53 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
     inboxes.delete(device);
     unsubscribe(device);
   }
+  const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  function untrack(id: string) {
+    clearTimeout(watches.get(id));
+    watches.delete(id);
+  }
+  function follow(peer: Peer, token: string, chat?: string) {
+    const sender = transport?.sandbox;
+    if (!sender) throw Error();
+    const id = peer.deviceId;
+    sender.track(id, token);
+    const update = sender.update;
+    untrack(id);
+    const expires = Date.now() + 8 * 3600000;
+    let last = -1,
+      refresh = 0;
+    function schedule() {
+      const timer = setTimeout(async () => {
+        const valid = () => watches.get(id) === timer && ready(peer);
+        if (!valid()) return;
+        try {
+          await assertActive(valid);
+          const count = Math.min(99, (await availableCards(true)).length);
+          const busy = chat && (await visible([chat])).has(chat) && waiting(chat).thinking;
+          if (!valid()) return;
+          const end = Date.now() >= expires || (!count && !busy);
+          if (end || count !== last || Date.now() >= refresh) {
+            await update(id, end ? null : count);
+            if (!valid()) return;
+            if (end) {
+              untrack(id);
+              return;
+            }
+            last = count;
+            refresh = Date.now() + 75000;
+          }
+        } catch {
+          if (valid()) untrack(id);
+          return;
+        }
+        if (valid()) schedule();
+      }, 4000);
+      watches.set(id, timer);
+    }
+    schedule();
+  }
   function forget(device: string) {
+    untrack(device);
     disconnect(device);
     lists.delete(device);
     threads.delete(device);
@@ -663,7 +723,17 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
       await assertActive(() => ready(peer));
     }
     switch (action.type) {
+      case 'alerts.test':
+        if (!transport?.sandbox) throw Error();
+        await transport.sandbox.test(peer.deviceId);
+        return {};
+      case 'alerts.activity':
+        follow(peer, action.token, action.chatId);
+        return {};
       case 'alerts.set':
+        if (!action.sandboxToken) untrack(peer.deviceId);
+        if (!alerts) throw Error();
+        return alerts.action(peer, action);
       case 'alerts.open':
       case 'alerts.seen':
         if (!alerts) throw Error();
@@ -693,7 +763,8 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
           incrementalChats: true,
           canDeleteChats: true,
           liveApprovals: true,
-          ...(alerts ? { alerts: true } : {})
+          ...(alerts ? { alerts: true } : {}),
+          ...(transport?.sandbox ? { sandboxPush: true, canTestPush: true } : {})
         };
       }
       case 'chats.reviewDelete':
@@ -943,6 +1014,7 @@ export function desktopBridge(active: Access, wake: Wake, transport?: AlertTrans
       sidebars.clear();
       lists.clear();
       threads.clear();
+      for (const id of watches.keys()) untrack(id);
       alerts?.close();
       inboxes.clear();
       for (const device of watching.keys()) unsubscribe(device);

@@ -48,9 +48,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
 exec 3<>"$pipe"
-echo 'Uuli Dev  ·  Staging relay  ·  Live only  ·  Control-C to stop'
+echo 'Uuli Dev  ·  Tailscale + staging relay  ·  Live only  ·  Control-C to stop'
 echo '← into Mac    → out of Mac    B = payload bytes    ms = local request time'
-echo 'Open Uuli Stage or choose Staging relay in Uuli Dev on your phone to see activity.'
+echo 'Open Uuli Stage or Uuli Dev. Phone numbers are temporary labels for this connection.'
 echo
 while IFS= read -r line <&3; do
   printf '%s\n' "$line"

@@ -5,6 +5,7 @@ import { join, delimiter } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { RemoteClient, type Action, type Media, type RemoteOptions } from '@uuli/remote-protocol';
 import { PNG } from 'pngjs';
+import { devPush } from '../src/lib/server/remote/dev-push.ts';
 import { useThrowawayHome } from './home.ts';
 
 const run = process.env.UULI_LOCAL_RELAY_TEST === '1';
@@ -89,9 +90,18 @@ test(
     useCliRunner(fakeCli(() => ({ text: 'The show starts at six.' })).runner);
     models.useEmbedder(ownAxes());
     models.useReactor(async () => null);
+    const deliveries: string[] = [];
+    const transport = devPush(
+      () => desktop.status().peers,
+      async (body, valid) => {
+        assert.ok(valid());
+        deliveries.push(JSON.parse(Buffer.from(body).toString()).kind);
+      }
+    );
     const bridge = desktopBridge(
       () => true,
-      async () => {}
+      async () => {},
+      transport
     );
     t.after(() => {
       bridge.close();
@@ -144,6 +154,15 @@ test(
     await assert.rejects(phone.send(mac, { type: 'tasks.list' }));
     await desktop.confirm(mobile);
     await until(() => !!phone.status().peers[0]?.connected);
+    await phone.send(mac, {
+      type: 'alerts.set',
+      mode: 'grouped',
+      previewKey: 'cd'.repeat(32),
+      sandboxToken: 'ab'.repeat(32)
+    });
+    await phone.send(mac, { type: 'alerts.test' });
+    assert.deepEqual(deliveries, ['test']);
+    await phone.send(mac, { type: 'alerts.set', mode: 'off' });
     // Configure a real chat over the encrypted channel before its first message.
     const configured = (await phone.send(mac, { type: 'chats.create', setup: {} })).chatId!;
     const initial = (await phone.send(mac, { type: 'workspace.read', chatId: configured }))

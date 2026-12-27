@@ -423,3 +423,49 @@ test('legacy relays and unconfirmed offline preferences reconcile once without e
     client.stop();
   }
 });
+
+test('ten phones block a new offer but not a reconnect, and unlink frees one slot', async (t) => {
+  const stored = {
+    keys: generate(),
+    id: crypto.randomUUID(),
+    receipts: {},
+    peers: Array.from({ length: 9 }, () => identity(generate(), crypto.randomUUID(), 'Phone'))
+  };
+  const desktop = new RemoteClient({
+    ...options('desktop'),
+    load: async () => JSON.stringify(stored)
+  });
+  const config = options('mobile');
+  config.io.connect = async (_url, _opts, handlers) => {
+    const socket = desktop.accept({
+      send: (data) => handlers.message(data),
+      close() {},
+      blobToken: b64(new Uint8Array(32))
+    });
+    return { send: (data) => socket.message(data), close() {} };
+  };
+  let phone = new RemoteClient(config);
+  t.after(() => {
+    phone.stop();
+    desktop.stop();
+  });
+  await desktop.start();
+  await phone.start();
+  assert.equal(desktop.pairingFull, false);
+  await phone.pair(desktop.offer());
+  await until(() => !!desktop.status().pending);
+  assert.equal(desktop.status().pending!.code, phone.status().pending!.code);
+  await desktop.confirm(phone.status().deviceId);
+  await until(() => !!phone.status().peers[0]?.connected);
+  assert.equal(desktop.status().peers.length, 10);
+  assert.equal(desktop.pairingFull, true);
+  assert.throws(() => desktop.offer());
+  phone.stop();
+  phone = new RemoteClient(config);
+  await phone.start();
+  await until(() => !!phone.status().peers[0]?.connected);
+  assert.equal(desktop.status().pending, undefined);
+  await desktop.revoke(stored.peers[0].deviceId);
+  assert.equal(desktop.pairingFull, false);
+  assert.ok(desktop.offer());
+});

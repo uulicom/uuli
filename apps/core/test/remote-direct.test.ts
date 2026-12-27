@@ -14,7 +14,7 @@ import {
 import WebSocket from 'ws';
 import { listenDirect, phonePort } from '../src/lib/server/remote/network.ts';
 import { partOf, uploads } from '../src/lib/server/remote/uploads.ts';
-import { installedRelay } from '../src/lib/server/remote/lifetime.ts';
+import { dailyRelay, installedRelay } from '../src/lib/server/remote/lifetime.ts';
 import { change, choice } from '../src/lib/server/remote/service.ts';
 
 test('direct setup accepts only Tailscale or Off, with no offline delivery', () => {
@@ -27,7 +27,7 @@ test('direct setup accepts only Tailscale or Off, with no offline delivery', () 
   assert.equal(choice.safeParse({ action: 'email', email: 'sample@example.test' }).success, false);
 });
 
-test('staging uses strict commands and refuses requests outside Mac daily Dev', async () => {
+test('staging uses strict commands and refuses requests outside daily Dev', async () => {
   const stage = (command: unknown) => choice.safeParse({ action: 'staging', command }).success;
   assert.ok(stage({ action: 'configure', mode: 'relay', offlineDrops: false }));
   assert.ok(stage({ action: 'verify', email: 'sample@example.test', code: '012345' }));
@@ -220,13 +220,15 @@ test(
         changed() {}
       };
     }
+    const received: string[] = [];
     const media: Media[] = [];
     mac = new RemoteClient({
       ...options('desktop'),
       record,
       direct: listener.direct,
       active: () => active,
-      action: async (_, files) => {
+      action: async (action, files) => {
+        received.push(action.type);
         media.push(...files);
         return { chatId: 'river' };
       }
@@ -251,6 +253,25 @@ test(
     await mac.confirm(phone.status().deviceId);
     for (let i = 0; i < 100 && !phone.status().peers[0]?.connected; i++) await wait(20);
     assert.equal(phone.status().peers[0]?.transport, 'direct');
+    const token = 'ab'.repeat(32);
+    await phone.send(id, {
+      type: 'alerts.set',
+      mode: 'grouped',
+      previewKey: 'cd'.repeat(32),
+      sandboxToken: token
+    });
+    await phone.send(id, { type: 'alerts.test' });
+    await phone.send(id, { type: 'alerts.activity', token });
+    await phone.send(id, { type: 'alerts.seen', item: crypto.randomUUID() });
+    await phone.send(id, { type: 'alerts.open', handle: crypto.randomUUID() });
+    assert.deepEqual(received, [
+      'alerts.set',
+      'alerts.test',
+      'alerts.activity',
+      'alerts.seen',
+      'alerts.open'
+    ]);
+    assert.ok(!wire.some((m) => m.includes(token) || m.includes('cd'.repeat(32))));
     const file = {
       filename: 'parade.txt',
       mimeType: 'text/plain',
@@ -323,4 +344,25 @@ test('partial uploads require the same verified phone, an exact range and a live
   store.put(peer, part, bytes);
   store.forget(peer);
   assert.equal(store.put(peer, last, Buffer.from([1])), 0);
+});
+
+test('guest staging is confined to daily desktop profiles', () => {
+  const env = {
+    VITE_UULI_DESKTOP_DEV: 'daily',
+    UULI_APP: '1',
+    UULI_HOME: 'fixture',
+    UULI_RESOURCES: 'fixture'
+  };
+  for (const os of ['win32', 'linux'] as const) {
+    assert.equal(dailyRelay(env, os, true), true);
+    assert.equal(dailyRelay(env, os, false), false);
+    for (const change of [
+      { UULI_SCAN_HOME: 'fixture' },
+      { UULI_APP: '' },
+      { VITE_UULI_DESKTOP_DEV: 'fresh' },
+      { UULI_HOME: '' },
+      { UULI_RESOURCES: '' }
+    ])
+      assert.equal(dailyRelay({ ...env, ...change }, os, true), false);
+  }
 });

@@ -115,7 +115,7 @@ test(
     await until('Relay disconnected');
     assert.match(output, /→ +WebSocket sent +30 B/);
     assert.match(output, /← +WebSocket received +30 B/);
-    assert.match(output, /Phone +chats.send/);
+    assert.match(output, /Relay #1 +Phone +chats.send/);
     assert.match(output, /Progress update/);
     assert.match(output, /Turn finished/);
     assert.match(output, /Attachment response +144 B/);

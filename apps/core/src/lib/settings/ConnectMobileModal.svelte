@@ -101,10 +101,14 @@
 
   async function showCode() {
     clearTimeout(expiration);
+    qr = '';
     expired = false;
+    if (view?.pairingLimit) return;
     const offer = await phoneRequest({ action: 'offer' });
-    if (stop || !offer.qr) throw Error();
+    if (stop) return;
     view = offer;
+    if (offer.pairingLimit) return;
+    if (!offer.qr) throw Error();
     qr = offer.qr;
     expiration = setTimeout(() => {
       if (busy || stop) return;
@@ -218,6 +222,11 @@
         const next = await phoneRequest();
         if (busy || stop || connected || generation !== current) return;
         view = next;
+        if (next.pairingLimit) {
+          clearTimeout(expiration);
+          qr = '';
+          expired = false;
+        }
         issue = '';
         if (next.paused || next.mode === 'off') {
           qr = '';
@@ -430,6 +439,12 @@
       <p>The code expired. Scan a new one to continue.</p>
       <Button onclick={() => start(true)}>New QR code</Button>
     {:else}
+      {#if view?.pairingLimit}
+        <p role="status" class="text-small text-content-secondary">
+          {hosted ? relayName : 'Tailscale'} has reached its limit of {view.pairingLimit} paired phones.
+          Unlink a phone you no longer use to pair another.
+        </p>
+      {/if}
       {#each view?.peers ?? [] as peer (peer.deviceId)}
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -443,7 +458,7 @@
       {/each}
       {#if !ready && view?.peers.length}
         <Button onclick={resume}>Enable phone access</Button>
-      {:else}
+      {:else if !view?.pairingLimit}
         <Button onclick={() => start(true)}>
           {ready && view?.peers.length
             ? 'Link another phone'

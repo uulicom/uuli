@@ -14,7 +14,7 @@ type Operation = 'account' | 'session' | 'frame' | 'blob' | 'push';
 
 export function phoneLedger(
   active: () => boolean,
-  hosts: { authUrl?: string; relayUrl?: string } = {}
+  hosts: { authUrl?: string; relayUrl?: string; devPush?: boolean } = {}
 ) {
   const auth = hosts.authUrl ? new URL(hosts.authUrl).host : 'auth.uuli.com';
   const relay = hosts.relayUrl ? new URL(hosts.relayUrl).host : 'relay.uuli.com';
@@ -26,7 +26,14 @@ export function phoneLedger(
   ): Promise<T> {
     try {
       if (!Number.isSafeInteger(bytes) || bytes < 0 || !active()) throw Error();
-      const to = via === 'direct' ? 'phone-direct' : operation === 'account' ? auth : relay;
+      const to =
+        operation === 'push' && hosts.devPush
+          ? 'uuli-push-dev.uuli.workers.dev'
+          : via === 'direct'
+            ? 'phone-direct'
+            : operation === 'account'
+              ? auth
+              : relay;
       const result = await recorded(
         {
           gate: await openGate(`remote-${operation}` as const),

@@ -164,7 +164,9 @@ export type Action =
   | { type: 'tasks.detail'; id: string }
   | { type: 'tasks.change'; id: string; change: TaskChange }
   | { type: 'capture'; kind: 'task' | 'note'; text: string; due?: string }
-  | { type: 'alerts.set'; mode: AlertMode }
+  | { type: 'alerts.set'; mode: AlertMode; sandboxToken?: string; previewKey?: string }
+  | { type: 'alerts.test' }
+  | { type: 'alerts.activity'; token: string; chatId?: string }
   | { type: 'alerts.open'; handle: string }
   | { type: 'alerts.seen'; item: string }
   | { type: 'permits.list'; watch?: true }
@@ -186,6 +188,8 @@ export type Result = {
   listDelta?: ListDelta;
   messageDelta?: RowDelta<Message>;
   alerts?: boolean;
+  sandboxPush?: boolean;
+  canTestPush?: boolean;
   alertItem?: string;
   liveApprovals?: true;
   workspace?: PhoneWorkspace;
