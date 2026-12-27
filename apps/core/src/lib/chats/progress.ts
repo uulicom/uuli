@@ -17,6 +17,11 @@ export const AI_NAME = {
   ollama: 'Ollama'
 } as const satisfies Record<AgentCli, string>;
 
+/** Use the name saved with this turn, never the next turn's profile. */
+export function activityName(cli: AgentCli, acpName?: string) {
+  return cli === 'acp' && acpName ? acpName : AI_NAME[cli];
+}
+
 export function signInMessage(cli: AgentCli) {
   return `Uuli couldn’t use your ${AI_NAME[cli]} sign-in. Sign in again in Uuli, then retry.`;
 }
@@ -45,6 +50,8 @@ export interface Step {
   native?: { command?: string; paths?: string[]; output?: string; exit?: number };
   /** The AI actually asked for this answer, even if the user later changes providers. */
   provider?: AgentCli;
+  /** Reviewed display name for a registered ACP agent. Older turns have only the CLI. */
+  acpName?: string;
   /** The requested model, when the provider was given one. */
   model?: string;
   kind:
@@ -86,6 +93,7 @@ export interface ChatUpdate {
   text: string;
   at: number;
   provider: AgentCli;
+  acpName?: string;
 }
 
 /** Safe for the sidebar, including private chats. No tool names or chat text. */

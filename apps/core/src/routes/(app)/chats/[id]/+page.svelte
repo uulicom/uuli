@@ -78,6 +78,7 @@
   import { MEANING } from '#lib/chats/reactions.ts';
   import {
     AI_NAME,
+    activityName,
     signInMessage,
     ACTIVITY_PAGE,
     activityRows,
@@ -245,9 +246,8 @@
   let modelPicker = $state<ReturnType<typeof ModelPicker>>();
   const missingChoice = $derived(modelPicker?.missingChoice(id));
   const setup = $derived(watch.view?.chatSetup);
-  const currentAI = $derived(
-    progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
-  );
+  const activeAsk = $derived(progress?.steps.findLast((s) => s.provider));
+  const currentAI = $derived(activeAsk?.provider ?? chatAI ?? selected?.agent);
   $effect(() => {
     void id;
     let generation = 0;
@@ -2085,17 +2085,18 @@
                   <PermitCard ask={l.permit} />
                 </div>
               {:else if l.post}
+                {@const author = specialist?.name ?? activityName(l.post.provider, l.post.acpName)}
                 <article
                   data-chat-update={l.id}
                   class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
-                  aria-label={(specialist?.name ?? AI_NAME[l.post.provider]) + ' update'}
+                  aria-label={author + ' update'}
                 >
                   <header
                     class="text-caption text-content-muted flex flex-wrap items-center gap-1.5"
                   >
                     {#if specialist}<AgentFace agent={specialist} size={22} />{/if}
                     <span class="text-accent-label font-semibold">
-                      {specialist?.name ?? AI_NAME[l.post.provider]}
+                      {author}
                     </span>
                     <span>Update</span>
                     <span aria-hidden="true">·</span>
@@ -2437,7 +2438,7 @@
                     </details>
                   {/if}
                   {#if l.trail?.steps.length}
-                    {@const used = l.trail.steps.find((s) => s.provider)?.provider}
+                    {@const used = l.trail.steps.findLast((s) => s.provider)}
                     <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
                     <div>
                       <button
@@ -2456,8 +2457,8 @@
                           <Icon name="chevron-right" size={12} stroke={2} />
                         </span>
                         <span class="text-start">
-                          {used ? AI_NAME[used] : 'Activity'} · {took(l.trail.ms)} · {l.trail.steps
-                            .length}
+                          {used?.provider ? activityName(used.provider, used.acpName) : 'Activity'} ·
+                          {took(l.trail.ms)} · {l.trail.steps.length}
                           {l.trail.steps.length === 1 ? 'step' : 'steps'}
                         </span>
                       </button>
@@ -2840,7 +2841,7 @@
                 : awaitingApproval
                   ? (controlWait ?? 'Waiting for approval')
                   : quiet >= 60000 && currentAI
-                    ? 'Still waiting on ' + AI_NAME[currentAI] + '…'
+                    ? 'Still waiting on ' + activityName(currentAI, activeAsk?.acpName) + '…'
                     : 'Working'} · {took(elapsed)}
               {#if !awaitingApproval && quiet >= 60000}
                 · Last activity {took(quiet)} ago

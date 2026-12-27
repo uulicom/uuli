@@ -154,6 +154,7 @@ export type ThreadLine = Line & {
     line: string;
     update: string;
     provider: ChatUpdate['provider'];
+    acpName?: string;
     at: number;
     seq?: number;
   };
@@ -218,7 +219,14 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
       id,
       role: 'uuli',
       text: post.text,
-      post: { line: owner, update, provider: post.provider, at: post.at, seq: post.seq },
+      post: {
+        line: owner,
+        update,
+        provider: post.provider,
+        ...(post.acpName ? { acpName: post.acpName } : {}),
+        at: post.at,
+        seq: post.seq
+      },
       trail: {
         steps: [],
         ms: 0,

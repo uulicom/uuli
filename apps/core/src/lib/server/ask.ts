@@ -23,6 +23,7 @@ import { memberCheckoutIntent, previewIntent } from './live/preview-intent.ts';
 import { NATIVE_CLI_RULE } from './live/cli-rule.ts';
 import { macCommandsAvailable } from './live/mac-command.ts';
 import { AI_NAME } from '../chats/progress.ts';
+import { registration } from './ai/acp/registry.ts';
 import { useCompactPrompt } from './ai/compact.ts';
 import { permissionState, planChoice } from './permission-state.ts';
 import { desktopDev, optimizedChat, readHome } from './homes.ts';
@@ -1556,7 +1557,14 @@ async function answerTurn(
       ...(!gate.fullText ? { limited: true } : {})
     };
   }
-  progress?.asking(agent.cli, ownTools, target?.model ?? agent.model);
+  progress?.asking(
+    agent.cli,
+    ownTools,
+    target?.model ?? agent.model,
+    agent.cli === 'acp'
+      ? (await registration(agent.profileDir).catch(() => undefined))?.name
+      : undefined
+  );
   progress?.shaped();
   const canSetUp =
     currentTarget()?.mode !== 'plan' &&
