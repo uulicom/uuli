@@ -3,7 +3,7 @@
   import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
   import type { Project } from '#lib/chats/projects.ts';
   import { goto } from '$app/navigation';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { fade, fly, scale } from 'svelte/transition';
   import { chats, startChat } from '#lib/chats/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -27,6 +27,55 @@
   } from './palette-words.ts';
   import { setWatch, watch } from './watch.svelte.ts';
 
+  import CommandPalette from '../ui/CommandPalette.svelte';
+  import { backToSearch, ranked, matchScore, type Command } from '../ui/commands.ts';
+  import { density, chooseDensity } from '../settings/density.svelte.ts';
+  import type { ReturningChat } from '../chats/projects.ts';
+
+  let { pair }: { pair: () => void } = $props();
+  let local = $state(false);
+  let branches = $state.raw<ReturningChat[]>([]);
+  const scope = $derived(local ? palette.context : undefined);
+  const common = $derived.by<Command[]>(() => {
+    const commands: Command[] = [
+      {
+        id: 'cmd-density',
+        icon: 'compact',
+        label: 'Toggle compact density',
+        hint: density.value === 'compact' ? 'Use comfortable' : 'Use compact',
+        run: () => chooseDensity(density.value === 'compact' ? 'comfortable' : 'compact')
+      }
+    ];
+    if (platform.phoneDesktop)
+      commands.push({
+        id: 'cmd-pair',
+        icon: 'phone',
+        label: 'Pair mobile device',
+        keys: platform.os === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L',
+        run: pair
+      });
+    return commands;
+  });
+  function allChats() {
+    local = false;
+    highlighted = undefined;
+    preview = null;
+    void tick().then(() => input?.focus());
+  }
+  $effect(() => {
+    if (!palette.open || !palette.context?.project) return;
+    let active = true;
+    branches = [];
+    void get<{ chats: ReturningChat[] }>('/api/projects?returning')
+      .then((data) => {
+        if (active) branches = data.chats.filter((c) => c.branch);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
+
   /**
    * Ask or jump (Command K): one box that finds as you type, takes you to any screen or chat by
    * name, or starts a chat with whatever you typed. The fastest way to anything, without leaving
@@ -43,6 +92,7 @@
     icon: IconName;
     label: string;
     hint?: string;
+    keys?: string;
     /** A date beside the hint. */
     when?: string;
     /** The heading of the group this row starts. */
@@ -50,7 +100,7 @@
     heading?: string;
     /** Pressing it opens a preview in the box, so the box stays open. */
     stays?: true;
-    run: () => void | Promise<unknown>;
+    run: () => unknown;
   }
 
   const ICON: Record<FindKind, IconName> = {
@@ -102,7 +152,7 @@
   $effect(() => {
     const q = text.trim();
     searchFailed = false;
-    if (!palette.open || !findable(q)) {
+    if (!palette.open || scope || !findable(q)) {
       found = null;
       return;
     }
@@ -141,6 +191,57 @@
     const has = (s: string) => !q || s.toLowerCase().includes(q);
     const out: Result[] = [];
     if (!palette.open) return out;
+    if (scope) {
+      const commands: Command[] = [...scope.rows, ...common];
+      if (scope.project)
+        for (const c of branches) {
+          if (c.branch)
+            commands.push({
+              id: 'branch-' + c.id,
+              label: c.branch,
+              hint: c.title,
+              words: c.title,
+              icon: 'branch',
+              run: () => goto('/chats/' + encodeURIComponent(c.id))
+            });
+        }
+      for (const a of agents) {
+        const query = new URLSearchParams({ agent: a.id });
+        if (a.folderId) query.set('folder', a.folderId);
+        commands.push({
+          id: 'agent-' + a.id,
+          label: a.name,
+          words: a.role,
+          hint: a.role || 'Agent',
+          icon: 'people',
+          run: () => goto('/agents?' + query)
+        });
+      }
+      out.push(...ranked(commands, q).slice(0, 60));
+      out.push({
+        id: 'all',
+        label: q ? 'Search everywhere for “' + text.trim() + '”' : 'Search chats and projects',
+        icon: 'search',
+        stays: true,
+        run: allChats
+      });
+      return out;
+    }
+    if (!q) {
+      showChats(chats.list.filter((c) => !c.archived_at).slice(0, 4), 'Recent chats');
+      projects.projects.slice(0, 3).forEach((p, i) =>
+        out.push({
+          id: 'project-' + p.id,
+          icon: 'box',
+          project: p,
+          label: p.name,
+          heading: i === 0 ? 'Projects' : undefined,
+          hint: p.path,
+          run: () => goto(projectHref(p.id))
+        })
+      );
+    }
+    if (q) out.push(...ranked(common, q));
     const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
     const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
     const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
@@ -160,7 +261,7 @@
     }
     if (matching) {
       projects.projects
-        .filter((p) => has(p.name) || has(p.path))
+        .filter((p) => has(p.name) || has(p.path) || Number.isFinite(matchScore(p.name, q)))
         .slice(0, 5)
         .forEach((p, i) =>
           out.push({
@@ -188,7 +289,7 @@
           })
         );
       agents
-        .filter((a) => has(a.name) || has(a.role))
+        .filter((a) => has(a.role) || Number.isFinite(matchScore(a.name, q)))
         .slice(0, 5)
         .forEach((a, i) => {
           const query = new URLSearchParams({ agent: a.id });
@@ -258,9 +359,8 @@
           return setWatch({ action: 'resume' });
         }
       });
-    if (!matching)
-      showChats(chats.list.filter((c) => !c.archived_at).slice(0, Math.max(0, 12 - out.length)));
-    else showChats(matching.body, 'In chats');
+    if (!q) out.push(...common);
+    if (matching) showChats(matching.body, 'In chats');
     for (const group of answered?.groups ?? []) {
       group.hits
         .slice(0, 4)
@@ -285,7 +385,7 @@
   });
   // Pin synchronous hits and deliberate navigation while the local search catches up.
   $effect(() => {
-    if (!palette.open || !text.trim() || highlighted) return;
+    if (!palette.open || scope || !text.trim() || highlighted) return;
     const first = results[restAt];
     if (first && first.id !== 'ask') highlighted = first.id;
   });
@@ -294,6 +394,7 @@
     if (palette.open) {
       highlighted = undefined;
       void refreshProjects();
+      local = palette.query === undefined && untrack(() => !!palette.context);
       text = palette.query ?? '';
       found = null;
       preview = null;
@@ -362,6 +463,11 @@
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
       (e.target instanceof HTMLElement && e.target.isContentEditable);
+    if (scope && !preview && backToSearch(e, text)) {
+      e.preventDefault();
+      allChats();
+      return;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       const dialog = e.currentTarget as HTMLElement;
@@ -396,7 +502,7 @@
       const down = e.key === 'ArrowDown';
       const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
       highlighted = results[next].id;
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
       pick(results[at]);
     }
@@ -422,11 +528,14 @@
         ? 'Find something or jump to a screen'
         : 'Ask Uuli, find something, or jump to a screen'}
       tabindex="-1"
-      class="bg-surface-card border-border-control shadow-3 relative flex w-full max-w-[40rem] flex-col overflow-hidden rounded-16 border"
+      class="bg-surface-card border-border-control shadow-3 relative flex w-full max-h-[82vh] max-w-[40rem] flex-col overflow-hidden rounded-16 border"
       in:fly={{ y: -8, duration: ms(140) }}
       out:scale={{ start: 0.98, duration: ms(90) }}
       onkeydown={key}
     >
+      {#if scope}
+        <CommandPalette label={scope.label} back={allChats} />
+      {/if}
       <div class="border-border-subtle flex items-center gap-3 border-b px-4">
         <Icon name="search" class="text-content-muted" />
         <input
@@ -439,18 +548,17 @@
           aria-label={searchOnly
             ? 'Find something or jump to a screen'
             : 'Ask Uuli, find something, or jump to a screen'}
-          placeholder={searchOnly ? 'Search on this computer' : 'Find, ask, or jump to a screen'}
+          placeholder={scope
+            ? 'Find a command, agent or provider'
+            : searchOnly
+              ? 'Search on this computer'
+              : 'Find a chat, project or command'}
           class="text-reading placeholder:text-content-muted h-13 min-w-0 flex-1 bg-transparent outline-none"
           oninput={() => {
             highlighted = undefined;
             preview = null;
           }}
         />
-        <kbd
-          class="text-content-muted text-caption border-border-subtle rounded-6 border px-1.5 py-0.5"
-        >
-          esc
-        </kbd>
       </div>
       {#if preview}
         {@const p = preview}
@@ -580,6 +688,13 @@
                   class={i === at ? 'text-accent-label' : ''}
                 />{/if}
               <span class="min-w-0 flex-1 truncate">{r.label}</span>
+              {#if r.keys}
+                <kbd
+                  class="rounded-6 border border-border-subtle bg-surface-inset px-1.5 py-0.5 font-sans text-caption text-content-secondary"
+                >
+                  {r.keys}
+                </kbd>
+              {/if}
               {#if r.hint}
                 <span class="text-content-muted text-caption max-w-[11rem] shrink-0 truncate">
                   {r.hint}
@@ -595,6 +710,12 @@
               </li>{/if}
           {/each}
         </ul>
+        <div
+          class="flex items-center gap-2 px-4 py-2 text-caption text-content-muted border-t border-border-subtle"
+        >
+          <span>↑ ↓ Navigate</span><span>↵ Select</span>
+          <span class="ms-auto">Esc Close</span>
+        </div>
       {/if}
     </div>
   </div>

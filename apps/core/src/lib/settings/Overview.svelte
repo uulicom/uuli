@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AppearanceDensity from './AppearanceDensity.svelte';
   import DesktopStartup from './DesktopStartup.svelte';
   import { onMount } from 'svelte';
   import { get, READ_FAILED } from '#lib/api.ts';
@@ -120,6 +121,7 @@
       bind:value={() => appearance.choice, chooseAppearance}
     />
   </section>
+  <AppearanceDensity />
   {#if !platform.sample}
     <section id="learn-uuli" tabindex="-1" class="flex items-center justify-between gap-3 p-4">
       <div>

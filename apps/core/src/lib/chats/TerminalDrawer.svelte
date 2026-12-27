@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Refused } from '../api.ts';
+  import type { ApprovedAction } from './repo-config.ts';
   import { platform } from '../platform.svelte.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -18,6 +19,8 @@
     chat,
     session,
     openPreferred,
+    onvisibility,
+    shown = true,
     onFresh,
     onInsert
   }: {
@@ -25,6 +28,8 @@
     session: string;
     onFresh: (project: string) => void;
     openPreferred?: () => void;
+    onvisibility?: (open: boolean) => void;
+    shown?: boolean;
     onInsert: (text: string) => void;
   } = $props();
   let recovery = $state<TerminalRecovery>();
@@ -88,6 +93,27 @@
       busy = false;
     }
   }
+  export async function runAction(action: ApprovedAction) {
+    if (busy || ended || original) throw Error();
+    busy = true;
+    try {
+      const listing = await client.list();
+      if (ended) throw Error();
+      const tab = await client.create(undefined, action);
+      shells = listing.shells;
+      tabs = [...listing.tabs, tab];
+      ready = true;
+      opened = true;
+      onvisibility?.(true);
+      message = '';
+      if (action.runIn === 'terminal' || !listing.tabs.some((t) => t.ptyId === active)) {
+        panes = [tab.ptyId];
+        active = tab.ptyId;
+      }
+    } finally {
+      busy = false;
+    }
+  }
   async function close(id: string) {
     if (busy) return;
     busy = true;
@@ -97,19 +123,40 @@
       tabs = tabs.filter((t) => t.ptyId !== id);
       panes = panes.filter((p) => p !== id);
       if (id === active) select(panes[0] ?? tabs.at(-1)?.ptyId ?? '');
-      if (!tabs.length) opened = false;
+      if (!tabs.length) hide();
     } catch (e) {
       problem(e);
     } finally {
       busy = false;
     }
   }
-  export async function toggle() {
-    if (opened) {
-      opened = false;
-      return;
-    }
-    await openTerminal();
+  function hide() {
+    opened = false;
+    onvisibility?.(false);
+  }
+  export function outputs() {
+    if (!ready || !opened || original) return [];
+    return tabs.map((tab, i) => ({
+      id: tab.ptyId,
+      label: tab.title + ' ' + (i + 1),
+      activate: () => {
+        if (!tabs.includes(tab)) return;
+        select(tab.ptyId);
+        show();
+      }
+    }));
+  }
+  $effect(() => {
+    // Reopening an original folder requires the explicit choice again.
+    if (!shown && original) opened = false;
+  });
+  export function show() {
+    if (opened) return onvisibility?.(true);
+    void openTerminal();
+  }
+  export function toggle() {
+    if (opened && shown) hide();
+    else show();
   }
   async function openTerminal(choice?: string) {
     if (busy || ended) return;
@@ -118,6 +165,7 @@
     shellMenu = false;
     ready = false;
     opened = true;
+    onvisibility?.(true);
     message = '';
     busy = true;
     try {
@@ -146,16 +194,16 @@
       if (
         !e.isTrusted ||
         e.defaultPrevented ||
-        document.querySelector('dialog[open], [role="dialog"][data-state="open"]')
+        document.querySelector('dialog[open],[aria-modal=true],[role="dialog"][data-state="open"]')
       )
         return;
       const action = shortcut(e, mac);
-      if (!action || (!opened && action !== 'toggle')) return;
+      if (!action || ((!opened || !shown) && action !== 'toggle')) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
       if (action === 'toggle') {
-        if (!opened && openPreferred) openPreferred();
+        if ((!opened || !shown) && openPreferred) openPreferred();
         else void toggle();
       } else void add(action === 'split');
     }
@@ -167,7 +215,10 @@
 {#if opened}
   <section
     aria-label="Terminal"
-    class="flex h-[clamp(11rem,34vh,28rem)] min-w-0 shrink-0 flex-col border-t border-border-subtle bg-surface-sunken text-small"
+    class="flex min-w-0 shrink-0 flex-col border-border-subtle bg-surface-sunken text-small {onvisibility
+      ? 'absolute inset-0'
+      : 'h-[clamp(11rem,34vh,28rem)] border-t'}"
+    class:hidden={!shown}
   >
     <div
       class="flex min-h-10 items-center gap-1 border-b border-border-subtle bg-surface-card px-2"
@@ -253,14 +304,16 @@
       >
         <Icon name="split-terminal" size={17} />
       </button>
-      <button
-        class={button}
-        title={mac ? 'Hide terminal (⌘J)' : 'Hide terminal (Ctrl+J)'}
-        aria-label="Hide terminal"
-        onclick={toggle}
-      >
-        <Icon name="chevron-down" size={17} />
-      </button>
+      {#if !onvisibility}
+        <button
+          class={button}
+          title={mac ? 'Hide terminal (⌘J)' : 'Hide terminal (Ctrl+J)'}
+          aria-label="Hide terminal"
+          onclick={toggle}
+        >
+          <Icon name="chevron-down" size={17} />
+        </button>
+      {/if}
     </div>
     {#if recovery}
       {@const target = recovery}
@@ -288,7 +341,7 @@
               size="sm"
               disabled={busy}
               onclick={() => {
-                opened = false;
+                hide();
                 onFresh(target.project);
               }}
             >
@@ -308,7 +361,7 @@
           {tab}
           {client}
           {onInsert}
-          active={tab.ptyId === active}
+          active={shown && tab.ptyId === active}
           activate={() => (active = tab.ptyId)}
           exited={(code) => {
             tab.exitCode = code;

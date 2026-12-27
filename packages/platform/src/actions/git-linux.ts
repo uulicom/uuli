@@ -69,7 +69,8 @@ def grant(path, access, make=False, fresh=False):
     check(lib.syscall(445, rules, 1, struct.pack("=Qi", access, fd), 0))
     os.close(fd)
 
-mode, src, common, dest, scratch = sys.argv[1:6]
+mode, src, common, dest, scratch, namespace = sys.argv[1:7]
+if namespace not in ("uuli","feat"): sys.exit(1)
 git = "/usr/bin/git"
 grant(git, execute | read)
 for folder in ("/usr/lib", "/usr/lib64", "/usr/share/git-core"):
@@ -84,7 +85,7 @@ grant(common, ro)
 if mode == "create":
     grant(join(common, "worktrees"), ro | rw, make=True)
     for parent in (common, join(common, "logs")):
-        grant(join(parent, "refs", "heads", "uuli"), ro | files, make=True)
+        grant(join(parent, "refs", "heads", namespace), ro | files, make=True)
     if os.path.lexists(join(common, "worktrees", basename(dest))): sys.exit(1)
     grant(dest, ro | rw | link | refer, fresh=True)
 elif mode in ("remove", "unregister"):
@@ -103,7 +104,7 @@ else:
 check(lib.syscall(446, rules, 0))
 os.close(rules)
 os.environ.update(GIT_EXEC_PATH="/usr/bin", GIT_COMMITTER_NAME="Uuli", GIT_COMMITTER_EMAIL="uuli@localhost")
-os.execv(git, [git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *sys.argv[6:]])
+os.execv(git, [git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *sys.argv[7:]])
 `;
 
 type Target = { source: string; folder: string; common: string; branch: string };
@@ -125,7 +126,7 @@ export function linuxWorktreeCommand(
     if (
       basename(dirname(folder)) !== 'Uuli Worktrees' ||
       !/^[a-zA-Z0-9_-]{1,48}-[a-f0-9]{12}$/.test(name) ||
-      branch !== 'uuli/' + name ||
+      (branch !== 'uuli/' + name && !/^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch)) ||
       folder === source
     )
       return null;
@@ -168,5 +169,17 @@ export function linuxWorktreeCommand(
       return null;
     if (verb === 'worktree' && args[args.indexOf(verb) + 1] !== 'list') return null;
   }
-  return [python, '-I', '-S', '-c', launcher, mode, source, common, folder, scratch ?? ''];
+  return [
+    python,
+    '-I',
+    '-S',
+    '-c',
+    launcher,
+    mode,
+    source,
+    common,
+    folder,
+    scratch ?? '',
+    branch.startsWith('feat/') ? 'feat' : 'uuli'
+  ];
 }

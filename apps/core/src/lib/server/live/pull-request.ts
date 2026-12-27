@@ -1,3 +1,5 @@
+import { forge } from './forges/index.ts';
+import { reviewURL, reviewNumber, forgeName } from '../../chats/forge.ts';
 import { linkPull } from './resources.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -10,7 +12,7 @@ import { openMatcher } from '../gate/match.ts';
 import type { Session } from './session.ts';
 import { effectiveSession } from './mode.ts';
 import { validRef } from './repo.ts';
-import { commonDir, linked } from './worktree.ts';
+import { commonDir, linked, featureBranch } from './worktree.ts';
 import { steps, recordPublished } from './journal.ts';
 import { checkout, nativeRange } from './commit.ts';
 import { macCommandsAvailable, reviewable } from './mac-command.ts';
@@ -18,7 +20,7 @@ import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
 import { githubCall, load, save } from './pull-watch.ts';
-import { directRequest } from './pull-policy.ts';
+import { directRequest, matchesReview } from './pull-policy.ts';
 import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
 import type { LinkedPull } from '../../chats/resources.ts';
 
@@ -65,7 +67,8 @@ export async function publish(
     return said('Start an isolated worktree in Uuli with commands enabled.');
   if (busy.has(chat)) return said('A pull request is already being prepared.');
   busy.add(chat);
-  let phase = 'Check the origin and your GitHub CLI sign-in.';
+  let phase = 'Check the origin and your code host sign-in.';
+  let host = 'GitHub';
   try {
     const signal = AbortSignal.any([
       turn.signal,
@@ -102,8 +105,22 @@ export async function publish(
           : !!tree && tree.branch === branch && active.worktree?.branch === branch && linked(tree))
       );
     };
-    if (!(await valid()) || (!native && !/^uuli\/[\w.-]+$/.test(branch))) return said(stopped);
+    if (
+      !(await valid()) ||
+      (!native && !/^uuli\/[\w.-]+$/.test(branch) && !featureBranch.test(branch))
+    )
+      return said(stopped);
 
+    const previous = await load(chat);
+    if (previous?.state === 'uncertain')
+      return said('Verify the previous merge on the code host before dismissing it in chat.');
+    if (previous && watching(previous.state))
+      return said(
+        'Already watching ' +
+          reviewNumber(previous.repo, previous.number) +
+          '. Stop that watch in chat before changing its scope.'
+      );
+    const prior = previous?.branch === branch ? previous : undefined;
     const history = steps().filter(
       (s) =>
         s.chat === chat && s.ok && !s.undone && s.path === folder && s.commit?.branch === branch
@@ -112,26 +129,30 @@ export async function publish(
     let parent = sha;
     for (const item of history.reverse())
       if (item.commit?.sha === parent) {
+        // A follow-up must start at the revision the user already published.
+        if (item.published || parent === prior?.sha) break;
         publishing.push(item.id);
         parent = item.commit.parent;
       }
     if (
       !native &&
-      (!/^[a-f0-9]{40}$/.test(sha) || parent === sha || !/^[a-f0-9]{40}$/.test(parent))
+      (!/^[a-f0-9]{40}$/.test(sha) ||
+        (parent === sha && sha !== prior?.sha) ||
+        !/^[a-f0-9]{40}$/.test(parent))
     )
       return said(
         'First commit the requested files using the commit tool. Only commits made by this chat can be published.'
       );
-    const previous = await load(chat);
-    if (previous?.state === 'uncertain')
-      return said('Verify the previous merge on GitHub before dismissing it in chat.');
-    if (previous && watching(previous.state))
+    const repo = await github.origin(folder, true);
+    const adapter = forge(repo);
+    host = forgeName[adapter.kind];
+    const gitHub = adapter.kind === 'github';
+    const noun = adapter.kind === 'gitlab' ? 'merge request' : 'pull request';
+    if (!gitHub && step === 'ci')
       return said(
-        'Already watching PR #' +
-          previous.number +
-          '. Stop that watch in chat before changing its scope.'
+        'Post-merge Actions monitoring is only available on GitHub. Choose checks or merge.'
       );
-    const repo = await github.origin(folder);
+
     if (update === undefined && work.directPush && step === 'create') {
       const links = await pullLinks(chat);
       const request = work.directPush;
@@ -143,6 +164,10 @@ export async function publish(
       );
       if (matches.length === 1) update = matches[0].number;
     }
+    if (update !== undefined && !gitHub)
+      return said(
+        'Use open to update a review on this managed branch. Review the branch and new commit before pushing.'
+      );
     if (update !== undefined) {
       if (step !== 'create' || !Number.isSafeInteger(update) || update < 1)
         return said('Supply the checked-out PR number. An update only pushes commits.');
@@ -160,20 +185,30 @@ export async function publish(
         signal
       });
     }
-    const range = native ? await nativeRange(folder, sha, tree?.initial) : undefined;
-    if (native && !range)
+    if (prior && (prior.repo !== repo || prior.profile !== profile)) return said(stopped);
+    const range =
+      native && sha !== prior?.sha
+        ? await nativeRange(folder, sha, prior?.sha ?? tree?.initial)
+        : undefined;
+    if (native && sha !== prior?.sha && !range)
       return said(
         'No new commits verified on the checkout base. Check the branch and local history.'
       );
     if (range) parent = range.base;
+    if (prior && prior.sha !== parent) return said(stopped);
     if (!reviewable({ command: title, reason: repo, cwd: branch, ms: 0 }) || /[\r\n]/.test(title))
       return said('Choose a short, plain pull request title.');
     const matcher = await openMatcher();
     if (
       (await matcher.judge([title, repo, branch].map((text) => ({ text })))).some((v) => v !== null)
     )
-      return said('Your privacy rules blocked the GitHub request.');
+      return said('Your privacy rules blocked this request.');
+    const parentBranch = tree?.parentBranch;
+    if (parentBranch && (!validRef(parentBranch) || parentBranch.startsWith('refs/')))
+      return said(stopped);
     const auto =
+      gitHub &&
+      !parentBranch &&
       !native &&
       session.preset?.mode === 'auto' &&
       session.preset.profile === profile &&
@@ -182,12 +217,17 @@ export async function publish(
     if (!auto) {
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
-        const pullRequest: { suggested: PullStep; selected?: PullStep } = { suggested: step };
+        const pullRequest: { suggested: PullStep; selected?: PullStep; service?: string } = {
+          suggested: step,
+          ...(!gitHub ? { service: host } : {})
+        };
         const ok = await askLocal(
           call,
           {
             pullRequest,
-            title: 'Create a pull request?',
+            title: prior
+              ? 'Update ' + reviewNumber(repo, prior.number) + '?'
+              : 'Create a ' + noun + '?',
             detail: repo
           },
           {
@@ -195,13 +235,14 @@ export async function publish(
             Branch: branch,
             Commit: sha,
             ...(range ? { Base: range.base, Commits: range.count, Files: range.paths } : {}),
-            Destination: 'Default branch of ' + repo
+            Destination: parentBranch ? repo + ' · ' + parentBranch : 'Default branch of ' + repo
           },
           signal
         );
         if (!ok || !pullRequest.selected)
           return said('The request was declined or expired. Do not retry.');
         step = pullRequest.selected;
+        if (!gitHub && step === 'ci') return said(stopped);
       } finally {
         closePermitCall(call);
       }
@@ -211,70 +252,97 @@ export async function publish(
       (await valid()) &&
       (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
       (await checkout(folder).then((local) => local.branch === branch && local.parent === sha)) &&
-      (await github.origin(folder)) === repo;
+      (await github.origin(folder, true)) === repo;
     if (!(await stillValid())) return said(stopped);
-    const result = await githubCall(chat, Buffer.byteLength(title + branch + repo), async () => {
-      const account = await github.account();
-      const base = await github.destination(repo);
-      if (base === branch || !(await github.compareBase(repo, base, parent)))
-        return said(
-          'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
+    const result = await githubCall(
+      chat,
+      Buffer.byteLength(title + branch + repo),
+      async () => {
+        const account = await adapter.authStatus();
+        const base = parentBranch ?? (await adapter.destination());
+        if (prior) {
+          if (prior.base !== base || prior.account !== account) return said(stopped);
+          const view = await adapter.getChecks(prior);
+          if (view.state !== 'OPEN' || !matchesReview(prior, view)) return said(stopped);
+        }
+        if (base === branch || (!prior && !(await adapter.compareBase(base, parent))))
+          return said(
+            'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
+          );
+        if (!(await stillValid()) || (await adapter.authStatus()) !== account) return said(stopped);
+        // A change of monitoring scope for the same revision needs no new push.
+        if (sha !== prior?.sha) {
+          phase = 'Could not confirm the push. Check the remote branch before retrying.';
+          await adapter.updateReview(common, sha, branch, prior?.sha ?? '0'.repeat(40));
+          for (const id of publishing) recordPublished(id);
+          phase = 'Branch pushed. Check the review before retrying.';
+          if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+            return said('Branch pushed. ' + stopped);
+          if (prior) {
+            const updated = { ...prior, sha };
+            const view = await adapter.getChecks(updated);
+            if (view.state !== 'OPEN' || !matchesReview(updated, view)) return said(phase);
+          }
+        }
+        const number = prior?.number ?? (await adapter.createReview(branch, base, sha, title));
+        phase = reviewNumber(repo, number) + ' exists. Monitoring could not start.';
+        if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+          return said(
+            phase +
+              (host === 'GitHub'
+                ? ' Check the GitHub CLI login in Folder settings > CLI access.'
+                : ' Check your ' + host + ' CLI login.')
+          );
+        await save(chat, {
+          repo,
+          number,
+          branch,
+          sha,
+          base,
+          account,
+          auto,
+          profile,
+          step,
+          merge: merges(step),
+          state: step === 'create' ? 'created' : 'waiting',
+          until: Date.now() + 86400000
+        });
+        await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
+          work.macCommand?.decision('Could not keep a separate link to the PR.');
+        });
+        const text =
+          reviewNumber(repo, number) +
+          ' on ' +
+          host +
+          '. ' +
+          {
+            create: 'Leave the review open without monitoring.',
+            checks: 'Watching checks only.',
+            merge: 'Watching to merge when green.',
+            ci: 'Watching to merge when green and monitor post-merge CI.'
+          }[step];
+        work.macCommand?.decision(text);
+        return actionResult(
+          text +
+            ' ' +
+            reviewURL(repo, number) +
+            (step === 'create'
+              ? ' Do not poll or merge.'
+              : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
+          'changed'
         );
-      if (!(await stillValid()) || (await github.account()) !== account) return said(stopped);
-      phase = 'Could not confirm the push. Check the branch on GitHub before retrying.';
-      await github.push(common, repo, sha, branch, native ? '0'.repeat(40) : undefined);
-      for (const id of publishing) recordPublished(id);
-      phase = 'Branch pushed. Check GitHub for the PR before retrying.';
-      if (!(await stillValid()) || (await github.account()) !== account)
-        return said('Branch pushed. ' + stopped);
-      const number = await github.openPull(repo, branch, base, sha, title);
-      phase = 'PR #' + number + ' exists. Monitoring could not start.';
-      if (!(await stillValid()))
-        return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
-      await save(chat, {
-        repo,
-        number,
-        branch,
-        sha,
-        base,
-        account,
-        auto,
-        profile,
-        step,
-        merge: merges(step),
-        state: step === 'create' ? 'created' : 'waiting',
-        until: Date.now() + 86400000
-      });
-      await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
-        work.macCommand?.decision('Could not keep a separate link to the PR.');
-      });
-      const text =
-        'PR #' +
-        number +
-        ' on GitHub. ' +
-        {
-          create: 'PR only. Leave it open without monitoring.',
-          checks: 'Watching checks only.',
-          merge: 'Watching to merge when green.',
-          ci: 'Watching to merge when green and monitor post-merge CI.'
-        }[step];
-      work.macCommand?.decision(text);
-      return actionResult(
-        text +
-          ' https://github.com/' +
-          repo +
-          '/pull/' +
-          number +
-          (step === 'create'
-            ? ' Do not poll or merge.'
-            : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
-        'changed'
-      );
-    });
+      },
+      repo
+    );
     return result;
   } catch {
     record('chat.pull', { outcome: 'error' }, 'warn');
-    return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
+    return said(
+      phase +
+        (host === 'GitHub'
+          ? ' Check the GitHub CLI login in Folder settings > CLI access.'
+          : ' Check your ' + host + ' CLI login.')
+    );
   } finally {
     busy.delete(chat);
   }
@@ -601,8 +669,7 @@ export async function pullStatus(chat: string) {
   }
   return said(
     job
-      ? 'PR #' +
-          job.number +
+      ? reviewNumber(job.repo, job.number) +
           '. ' +
           pullLabels[job.state] +
           '. ' +

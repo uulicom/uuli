@@ -2,7 +2,13 @@ import type { ReviewLine } from './diff-types.ts';
 
 export type Side = 'old' | 'new';
 export type DiffRow = { old?: ReviewLine; new?: ReviewLine; peer?: ReviewLine; gap?: string };
-export type OpenChanges = (request?: { turnId?: string; branch?: boolean; file?: string }) => void;
+export type OpenChanges = (request?: {
+  turnId?: string;
+  revert?: boolean;
+  branch?: boolean;
+  file?: string;
+  member?: string;
+}) => void;
 export const reviewKey = Symbol('reviewChanges');
 
 export function alignLines(lines: ReviewLine[], split: boolean) {

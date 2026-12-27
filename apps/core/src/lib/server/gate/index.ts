@@ -95,6 +95,7 @@ export const EXITS = {
   'remote-push': OWN_WORDS,
   telemetry: OWN_WORDS,
   'provider-login': OWN_WORDS,
+  'remote-ssh': OWN_WORDS,
   models: OWN_WORDS,
   'connector-upload': OWN_WORDS,
   'open-brain': OWN_WORDS,

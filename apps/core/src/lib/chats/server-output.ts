@@ -17,7 +17,7 @@ export function readLog(
   return send<Output>(
     '/api/chats/' + encodeURIComponent(s.chat) + '/work',
     'POST',
-    { session: s.session, previewOutput: s.token, action, revision },
+    { session: s.session, previewOutput: s.token, action, lastEventSeq: revision },
     undefined,
     signal
   );

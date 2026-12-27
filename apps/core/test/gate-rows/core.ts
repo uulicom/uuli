@@ -98,6 +98,7 @@ const viaValue =
     exit: Exit,
     to:
       | 'login:claude'
+      | 'ssh:example'
       | 'mcp'
       | 'elevenlabs'
       | 'Linear'
@@ -194,6 +195,7 @@ export const BUILDERS = {
   telemetry: viaValue('telemetry', 'telemetry.uuli.com'),
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
+  'remote-ssh': viaValue('remote-ssh', 'ssh:example'),
   models: viaValue('models', 'models.uuli.com'),
   'connector-upload': viaValue('connector-upload', 'Linear'),
   'open-brain': viaValue('open-brain', 'open-brain'),

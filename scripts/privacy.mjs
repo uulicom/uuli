@@ -2,6 +2,8 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { EXITS } from '../apps/core/src/lib/server/gate/index.ts';
 import { purposeLabel } from '../apps/core/src/lib/server/ai/purposes.ts';
 const destinations = {
+  'live:pull_request': 'Your selected GitHub, GitLab or Azure DevOps repository',
+  'remote-ssh': 'Your verified SSH host',
   'remote-session': 'Uuli Relay or your phone directly',
   'remote-frame': 'Your paired phone',
   'remote-blob': 'Uuli Relay or your phone directly',
@@ -22,6 +24,7 @@ const destinations = {
   page: 'Page host'
 };
 const phoneLimits = {
+  'remote-ssh': 'Connection requests, terminal input, approved prompts and Git commands',
   'remote-session': 'Account routing, device identifiers and public keys',
   'remote-frame': 'Encrypted messages, status and approval cards',
   'remote-blob': 'Encrypted attachment transfers and deletion requests',

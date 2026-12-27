@@ -11,6 +11,7 @@
     type TerminalTab
   } from './terminal-client.ts';
   import Icon from '../ui/Icon.svelte';
+  import { dockKey } from './workbench.ts';
   import { toast } from '../ui/toast.svelte.ts';
 
   let {
@@ -112,7 +113,11 @@
       fit();
       terminal.onSelectionChange(() => (selected = terminal.hasSelection()));
       terminal.attachCustomKeyEventHandler(
-        (e) => e.isTrusted && !shortcut(e, platform.os === 'darwin')
+        (e) =>
+          e.isTrusted &&
+          !shortcut(e, platform.os === 'darwin') &&
+          !dockKey(e, platform.os === 'darwin') &&
+          !(e.code === 'KeyK' && platform.shortcut.held(e))
       );
       // Replay and escape sequences must never produce input. Only forward data
       // while xterm is handling a genuine local keyboard, paste or mouse event.

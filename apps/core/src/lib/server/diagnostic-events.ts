@@ -128,9 +128,23 @@ export const events = {
     outcome: z.enum(['moved', 'active', 'separate-worker', 'missing-folder'])
   }),
   'chat.checkpoint': z.strictObject({
-    action: z.enum(['capture', 'stage', 'unstage', 'discard', 'revert', 'prune']),
+    action: z.enum([
+      'capture',
+      'stage',
+      'unstage',
+      'discard',
+      'revert',
+      'prune',
+      'link',
+      'branch',
+      'move',
+      'rebase'
+    ]),
     outcome: z.enum(['done', 'failed']),
     files: count.optional()
+  }),
+  'desktop.runtime': z.strictObject({
+    event: z.enum(['sleep', 'wake', 'checkpoint-failed', 'child-exited'])
   }),
   'chat.worktreeOpen': z.strictObject({ outcome: z.enum(['opened', 'failed', 'stale']) }),
   'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),

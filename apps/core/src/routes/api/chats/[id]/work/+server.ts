@@ -222,11 +222,19 @@ export async function GET({ params, url }) {
 export async function POST({ params, request }) {
   const body = (await request.json()) as Record<string, unknown>;
   if (body.terminal === true) {
-    const { terminalScope } = await import('#lib/server/live/terminal.ts');
+    const { terminalScope, actionRequest } = await import('#lib/server/live/terminal.ts');
+    const task = actionRequest.optional().safeParse(body.projectAction);
+    if (!task.success) error(400);
     const grant =
       typeof body.session === 'string' &&
       (body.original === undefined || typeof body.original === 'string')
-        ? await terminalScope(params.id, body.session, body.original)
+        ? await terminalScope(
+            params.id,
+            body.session,
+            body.original,
+            task.data,
+            body.openTerminal === true
+          )
         : null;
     if (!grant || grant === 'unavailable') {
       record('chat.worktreeOpen', { outcome: 'stale' });
@@ -242,6 +250,21 @@ export async function POST({ params, request }) {
   }
   const chat = await getChat(params.id);
   if (!chat) error(404);
+  if (body.workspace !== undefined) {
+    const { remoteHost } = await import('#lib/server/hosts/ssh-transport.ts');
+    if (await remoteHost(params.id).catch(() => true))
+      error(409, 'Switch to this computer to manage local worktrees.');
+    const { workspaceRequest } = await import('#lib/server/live/workspace-group.ts');
+    return json(
+      await workspaceRequest(
+        params.id,
+        body.workspace,
+        (id) => !!waiting(id).thinking,
+        request.signal
+      ),
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const last = chat.messages.at(-1);
   const line = last?.id;
   const latest =
@@ -321,7 +344,11 @@ export async function POST({ params, request }) {
       body.action === 'stop' || body.action === 'dismiss' || body.action === 'tail'
         ? body.action
         : undefined,
-      typeof body.revision === 'number' ? body.revision : undefined
+      typeof body.lastEventSeq === 'number'
+        ? body.lastEventSeq
+        : typeof body.revision === 'number'
+          ? body.revision
+          : undefined
     );
     return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }

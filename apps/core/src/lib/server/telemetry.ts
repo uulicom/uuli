@@ -40,6 +40,7 @@ async function preferences() {
 }
 // Keep local-only diagnostics out of both primary reports and their context.
 const localOnly = (row: Row) =>
+  row.event === 'desktop.runtime' ||
   row.event === 'chat.checkpoint' ||
   ('provider' in row.data && row.data.provider === 'acp') ||
   ('by' in row.data && row.data.by === 'acp');

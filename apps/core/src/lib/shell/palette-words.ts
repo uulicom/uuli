@@ -1,3 +1,4 @@
+import { matchScore } from '../ui/commands.ts';
 // The words Command K says around what it found: the dates beside rows, whether the typed words
 // read as a question and the question a new chat starts with.
 import { dateWords, dayOf } from '@uuli/contract';
@@ -115,7 +116,10 @@ export function paletteChats(
   const matches = chats.flatMap((chat) => {
     const name = chat.title.toLowerCase();
     const titleMatch = name.includes(q);
-    if (!titleMatch && !snippets.has(chat.id)) return [];
+    if (!titleMatch && !snippets.has(chat.id)) {
+      const score = matchScore(name, q);
+      return Number.isFinite(score) ? [{ chat, name, score: 5 + score }] : [];
+    }
     return [{ chat, name, score: titleMatch ? rank(name, q) : 4 }];
   });
   matches.sort(

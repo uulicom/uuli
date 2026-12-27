@@ -3,6 +3,7 @@ import { mock, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 import type { Session } from '../src/lib/server/live/session.ts';
+import type { PullView } from '../src/lib/server/live/pull-policy.ts';
 useThrowawayHome('publish');
 const mac = await import('../src/lib/server/live/mac-command.ts');
 const git = await import('../src/lib/server/live/commit.ts');
@@ -20,6 +21,10 @@ const calls: string[] = [];
 let remote = parent;
 let login = '7';
 let beforePush: (() => void) | undefined;
+const absent = '0'.repeat(40);
+let managed = absent;
+let reviewed: Partial<PullView> = {};
+const leases: (string | undefined)[] = [];
 mock.module('../src/lib/server/live/mac-command.ts', {
   namedExports: { ...mac, macCommandsAvailable: () => true }
 });
@@ -32,14 +37,19 @@ mock.module('../src/lib/server/live/worktree.ts', {
     commonDir: () => '/tmp/git',
     linked: () => true,
     pristine: async () => true,
-    checkoutFetched: async () => true
+    checkoutFetched: async () => true,
+    previewHead: async () => sha
   }
 });
 mock.module('../src/lib/server/live/commit.ts', {
   namedExports: {
     ...git,
     checkout: async () => ({ branch: session.worktree?.branch ?? branch, parent: sha }),
-    nativeRange: async () => ({ base: parent, count: '2', paths: '"map.md"' })
+    nativeRange: async (_folder: string, _head: string, base = parent) => ({
+      base,
+      count: '2',
+      paths: '"map.md"'
+    })
   }
 });
 mock.module('../src/lib/server/live/github.ts', {
@@ -50,13 +60,33 @@ mock.module('../src/lib/server/live/github.ts', {
     signedInUser: async () => ({ id: login, login: 'mapmaker' }),
     updateTarget: async () => ({ branch: 'fix/paths', sha: remote }),
     destination: async () => 'main',
+    viewPull: async () => ({
+      number: 42,
+      state: 'OPEN',
+      isCrossRepository: false,
+      headRefName: session.worktree?.branch,
+      headRefOid: managed,
+      baseRefName: 'main',
+      statusCheckRollup: [],
+      ...reviewed
+    }),
+    forgeOutput: async (_tool: string, args: string[]) => {
+      if (args[0] === 'api' && args[1].endsWith('/check-runs?per_page=100'))
+        return JSON.stringify([{ id: 3, head_sha: sha, conclusion: 'failure' }]);
+      if (args[0] === 'run' && args.includes('--log-failed')) return 'Map test failed';
+      throw Error('Unexpected request');
+    },
     compareBase: async (_repo: string, _base: string, base: string) => base === parent,
     push: async (_common: string, _repo: string, head: string, ref: string, expected?: string) => {
       beforePush?.();
       if (expected && ref === 'fix/paths') {
         if (expected !== remote) throw new Error('changed');
         remote = head;
-      } else if (expected) assert.equal(expected, '0'.repeat(40));
+      } else {
+        leases.push(expected);
+        if (expected !== managed) throw Error('Branch moved');
+        managed = head;
+      }
       calls.push('push ' + head + ' ' + ref);
     },
     openPull: async () => {
@@ -161,11 +191,13 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
   calls.length = 0;
   turn.write!.typed = 'Open a PR and merge when green';
   assert.match((await call()).notes.join(' '), /PR #42/);
-  assert.deepEqual(calls, ['push ' + sha + ' ' + branch, 'open']);
+  // Rescoping the same reviewed revision does not republish or open a duplicate.
+  assert.deepEqual(calls, []);
+  assert.deepEqual(leases, [absent]);
   assert.ok(steps().find((s) => s.id === step.id)?.published);
   assert.equal((await load(chat))?.merge, true);
   assert.match((await call()).notes.join(' '), /Already watching/);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 0);
 });
 
 test('direct push intent only authorizes this PR and never arbitrary commands', () => {
@@ -195,8 +227,11 @@ test('direct push intent only authorizes this PR and never arbitrary commands', 
   }
 });
 
-async function fixture() {
+async function fixture(ref = branch) {
   calls.length = 0;
+  leases.length = 0;
+  managed = absent;
+  reviewed = {};
   remote = parent;
   login = '7';
   beforePush = undefined;
@@ -210,7 +245,7 @@ async function fixture() {
     id: 'test',
     chat,
     folder: '/tmp/orchard',
-    worktree: { branch, folder: '/tmp/orchard', common: '/tmp/git' },
+    worktree: { branch: ref, folder: '/tmp/orchard', common: '/tmp/git' },
     commandsFine: true,
     fetchesFine: new Date().toISOString(),
     preset: { mode: 'auto', profile }
@@ -248,7 +283,7 @@ async function fixture() {
       after: null,
       bytes: 0
     });
-    recordDone(step.id, true, { commit: { sha, branch, parent: from } });
+    recordDone(step.id, true, { commit: { sha, branch: ref, parent: from } });
     return step.id;
   };
   const id = commit(parent, 'a'.repeat(40));
@@ -265,6 +300,88 @@ async function review(allow: boolean, change?: () => void) {
   change?.();
   assert.ok(answerPermit(card.id, card.code, allow));
 }
+
+async function managedReview(ref: string) {
+  const f = await fixture(ref);
+  delete f.turn.write!.directPush;
+  f.turn.write!.typed = 'Open a PR';
+  const open = () => publish({ ...f.turn }, 'Map labels', 'create');
+  const initial = await open();
+  assert.equal(initial.actionOutcome, 'changed', initial.notes.join(' '));
+  assert.deepEqual(calls, ['push ' + sha + ' ' + ref, 'open']);
+  calls.length = 0;
+  return { ...f, open, first: sha };
+}
+
+test('managed review updates stop at the published commit, keep the PR and lease every push', async () => {
+  for (const ref of [branch, 'feat/orchard']) {
+    const { chat, open, commit, first } = await managedReview(ref);
+    const fix = commit(first, 'c'.repeat(40));
+    const tests = commit(sha, 'd'.repeat(40));
+    const result = await open();
+    assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+    assert.deepEqual(leases, [absent, first]);
+    assert.deepEqual(calls, ['push ' + sha + ' ' + ref]);
+    assert.equal((await load(chat))?.sha, sha);
+    for (const id of [fix, tests]) assert.ok(steps().find((s) => s.id === id)?.published);
+  }
+});
+
+test('a changed or deleted managed review cannot be treated as a fresh branch', async () => {
+  const { chat, open, commit, first } = await managedReview(branch);
+  const fix = commit(first, 'c'.repeat(40));
+  for (const drift of [
+    { headRefOid: 'f'.repeat(40) },
+    { headRefName: 'other' },
+    { baseRefName: 'other' },
+    { number: 43 },
+    { isCrossRepository: true },
+    { state: 'CLOSED' }
+  ]) {
+    reviewed = drift;
+    assert.match((await open()).notes.join(' '), /changed/);
+  }
+  reviewed = {};
+  login = '8';
+  assert.match((await open()).notes.join(' '), /changed/);
+  login = '7';
+  assert.deepEqual(leases, [absent]);
+  beforePush = () => {
+    managed = absent;
+  };
+  assert.match((await open()).notes.join(' '), /confirm the push/);
+  assert.deepEqual(leases, [absent, first]);
+  assert.deepEqual(calls, []);
+  assert.equal((await load(chat))?.sha, first);
+  assert.ok(!steps().find((s) => s.id === fix)?.published);
+});
+
+test('a requested review can still expose failing checks for that exact revision', async () => {
+  const { chat } = await managedReview(branch);
+  const { reviewFeedback, selectedFeedback } =
+    await import('../src/lib/server/live/review-feedback.ts');
+  const { pollPulls, save } = await import('../src/lib/server/live/pull-watch.ts');
+  const job = (await load(chat))!;
+  reviewed = {
+    reviewDecision: 'CHANGES_REQUESTED',
+    statusCheckRollup: [{ conclusion: 'FAILURE' }, { state: 'ERROR' }, { conclusion: 'SUCCESS' }]
+  };
+  await save(chat, { ...job, state: 'waiting', step: 'checks' });
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'review');
+  assert.equal((await load(chat))?.failedCount, 2);
+  const request = { number: job.number, sha, kind: 'checks' };
+  const feedback = await reviewFeedback(chat, request);
+  assert.equal(feedback.rows[0]?.body, 'Map test failed');
+  const selection = { ...request, ids: [feedback.rows[0].id] };
+  assert.match((await selectedFeedback(chat, selection)).body, /Map test failed/);
+  session = { ...session, id: 'another-session' };
+  await assert.rejects(selectedFeedback(chat, selection));
+  reviewed.number = 43;
+  await assert.rejects(reviewFeedback(chat, request));
+  reviewed = { statusCheckRollup: [{ conclusion: 'SUCCESS' }] };
+  await assert.rejects(reviewFeedback(chat, request));
+});
 
 test('Auto uses the linked branch and CLI without a token card, logs once and can push a subsequent commit', async () => {
   const { update, receipts, commit, turn, id, mem, chat } = await fixture();
@@ -360,13 +477,13 @@ test('native commits on an ordinary branch need review of the current Git range'
   sha = 'd'.repeat(40);
   turn.write!.typed = 'Open a PR';
   delete turn.write!.directPush;
-  const publishNative = async (change = false) => {
+  const publishNative = async (change = false, expectedBase = parent) => {
     const pending = publish(turn, 'Update maps', 'create');
     for (let n = 0; n < 100 && !permitAsks().length; n++)
       await new Promise((r) => setTimeout(r, 20));
     const card = permitAsks()[0];
     assert.ok(card.local?.pullRequest);
-    for (const value of ['fix/orchard', sha, parent, '2', '"map.md"'])
+    for (const value of ['fix/orchard', sha, expectedBase, '2', '"map.md"'])
       assert.ok(card.fields.some((f) => f.value === value));
     if (change) sha = 'e'.repeat(40);
     assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'create'));
@@ -376,4 +493,13 @@ test('native commits on an ordinary branch need review of the current Git range'
   assert.deepEqual(calls, []);
   assert.equal((await publishNative()).actionOutcome, 'changed');
   assert.deepEqual(calls, ['push ' + sha + ' fix/orchard', 'open']);
+  const first = sha;
+  sha = 'f'.repeat(40);
+  assert.equal((await publishNative(false, first)).actionOutcome, 'changed');
+  assert.deepEqual(leases, [absent, first]);
+  assert.deepEqual(calls, [
+    'push ' + first + ' fix/orchard',
+    'open',
+    'push ' + sha + ' fix/orchard'
+  ]);
 });

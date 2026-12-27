@@ -86,7 +86,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged).
 - `github-profile.ts` scopes the GitHub CLI login to one folder’s work.
-- `pull-request.ts`, `github.ts` and `pull-watch.ts` handle GitHub approval, publishing and check monitoring in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
+- `pull-request.ts`, `github.ts` `pull-watch.ts`, `review-feedback.ts` and `forges/` handle code host approval, publishing and check monitoring in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.
 - `inputs.ts` checks saved output ownership, scope and bytes for follow-up work in the isolated file generator. `media.ts` renders a versioned change snapshot, with `video.ts` checking video containers. See `docs/decisions/2026-12-20_chat-file-previews.md`.
@@ -127,3 +127,5 @@ Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai
 - `checkpoint-space.ts` checks access, checkout identity and eligible files. Git uses the private index in `worktree.ts`. Non-Git copies use `snapshot.ts` with a 50,000-file and 512 MiB limit.
 - `checkpoint-diff.ts` and `checkpoint-review.ts` supply paged file lists, line context, image previews and revision-checked actions. Discard restores the index version on disk. Revert only touches paths changed by the selected turn. Replaced files go to the local set-aside folder. See `docs/decisions/2026-12-27_turn-checkpoints.md`.
 - `test/checkpoints.test.ts` uses disposable repositories, including a partially staged edit, a stale approval and a failure halfway through a restore.
+
+- `session-supervisor.ts` holds replayable views for live turns and masked preview logs. `power.ts` pauses worker budgets through OS sleep. See `docs/decisions/2026-12-27_background-work-and-replay.md`.

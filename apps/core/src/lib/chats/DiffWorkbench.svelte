@@ -6,6 +6,7 @@
   import Icon from '../ui/Icon.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import DiffCanvas from './DiffCanvas.svelte';
+  import { stackConflict } from './stack-conflict.svelte.ts';
   import type { OpenChanges } from './diff-review.ts';
   import type { DiffDetail, DiffFile, DiffPage, DiffScope, RevertPreview } from './diff-types.ts';
 
@@ -27,14 +28,21 @@
   const root = $derived('/api/chats/' + encodeURIComponent(chat));
 
   let listing = $state.raw<DiffPage>();
+  let member = $state(''),
+    folded = $state(false);
+  const conflict = $derived(stackConflict.value?.chat === chat ? stackConflict.value : undefined);
+  const label = $derived(listing?.members?.find((m) => m.id === member)?.name);
   let file = $state.raw<DiffFile>();
   let detail = $state.raw<DiffDetail>();
   let scope = $state<DiffScope>('working'),
     turn = $state(''),
     query = $state('');
   let mode = $state<'unified' | 'split'>('unified');
-  let hidden = $state(false),
-    collapsed = $state<string[]>([]);
+  let width = $state(0);
+  const narrow = $derived(width < 680);
+  let hidden = $state<boolean>();
+  const showFiles = $derived(hidden === undefined ? !narrow : !hidden);
+  let collapsed = $state<string[]>([]);
   let editing = $state(false),
     busy = $state(false),
     loading = $state(false);
@@ -66,6 +74,7 @@
   const pending = $derived(busy || editing || !!preview || discard);
   function search() {
     const params = new URLSearchParams({ scope });
+    if (member && scope !== 'turn') params.set('member', member);
     if (scope === 'turn') params.set('turnId', turn);
     return params;
   }
@@ -125,6 +134,7 @@
     failure = '';
     detailFailure = '';
     if (!more && !background) {
+      if (next === 'turn') member = '';
       if (next !== scope || id !== turn) query = '';
       listing = undefined;
       file = undefined;
@@ -171,7 +181,7 @@
       ) {
         // Keep the mounted canvas and its scroll position when the file is unchanged.
         file = choice;
-      } else if (!more || !detail) void select(choice);
+      } else if (!more || !detail) await select(choice);
     } catch (e) {
       loading = false;
       if (!aborted(e)) failure = problem(e);
@@ -205,6 +215,7 @@
             })
           : await fetchData<{ ok: true; setAside?: string }>(base, {
               action,
+              member: member || undefined,
               path: file!.path,
               revision: file!.revision
             });
@@ -260,12 +271,28 @@
       }
       notice = '';
       query = '';
+      member = next.member ?? '';
+      folded = false;
       collapsed = [];
       void refresh(
         next.turnId ? 'turn' : next.branch ? 'branch' : 'working',
         next.turnId ?? '',
         next.file
-      );
+      ).then(() => {
+        if (
+          next.revert &&
+          !member &&
+          !listing?.remote &&
+          next.turnId &&
+          active &&
+          previousRequest === next &&
+          turn === next.turnId &&
+          !failure &&
+          !pending &&
+          listing
+        )
+          void prepare();
+      });
     });
   });
   onDestroy(() => controller?.abort());
@@ -280,22 +307,28 @@
 {/snippet}
 <section
   aria-label="Review changes"
+  bind:clientWidth={width}
   inert={!active}
   class="absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden"
   class:invisible={!active}
 >
-  <header class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle">
+  <header
+    class="change-summary flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle"
+  >
     <Button
       size="sm"
       variant="quiet"
       aria-label="Files"
-      aria-expanded={!hidden}
-      title={hidden ? 'Show files' : 'Hide files'}
-      onclick={() => (hidden = !hidden)}
+      aria-expanded={showFiles}
+      title={showFiles ? 'Hide files' : 'Show files'}
+      onclick={() => (hidden = showFiles)}
     >
       <Icon name="list" size={18} />
     </Button>
     {#if listing}
+      {#if listing.remote}<span class="text-caption text-content-secondary">
+          {listing.remote} · read only
+        </span>{/if}
       <Dropdown
         label="Compare changes"
         class="w-auto max-w-[17rem]"
@@ -329,7 +362,7 @@
       </div>
     {/if}
     <div class="ms-auto flex items-center gap-1">
-      {#if scope === 'turn' && listing?.total}
+      {#if scope === 'turn' && listing?.total && !listing.remote}
         <Button variant="quiet" size="sm" disabled={pending || loading} onclick={prepare}>
           <Icon name="undo" size={14} />Revert to before this turn
         </Button>
@@ -349,12 +382,46 @@
       </Button>
     </div>
   </header>
+  {#if conflict && !listing?.remote}
+    <div
+      role="status"
+      class="px-4 py-3 bg-surface-card border-b border-border-subtle text-small space-y-1"
+    >
+      <div class="flex items-center gap-2">
+        <strong class="flex-1">Rebase paused · {conflict.branch}</strong><Button
+          size="sm"
+          variant="quiet"
+          onclick={() => (stackConflict.value = undefined)}
+        >
+          Dismiss
+        </Button>
+      </div>
+      <p>
+        These files changed on both {conflict.parent} and {conflict.branch}. Resolve the overlap in
+        Git before trying again. No branches moved.
+      </p>
+      <ul class="text-caption text-content-secondary font-mono max-h-28 overflow-y-auto">
+        {#each conflict.files as path}<li>{path}</li>{/each}
+      </ul>
+    </div>
+  {/if}
   {#if failure || detailFailure}
     <div
       role="alert"
       class="flex items-center gap-3 px-4 py-2 text-small text-status-caution-label"
     >
       {failure || detailFailure}
+      {#if member}<Button
+          size="sm"
+          variant="secondary"
+          onclick={() => {
+            member = '';
+            folded = false;
+            void refresh('working', '');
+          }}
+        >
+          Primary repository
+        </Button>{/if}
       {#if scope !== 'working'}<Button
           size="sm"
           variant="secondary"
@@ -373,10 +440,10 @@
       {notice}
     </div>
   {/if}
-  {#if listing?.total}
-    <div class="flex flex-1 min-h-0">
-      {#if !hidden}
-        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3">
+  {#if listing && (listing.total || listing.members?.length)}
+    <div class="relative flex flex-1 min-h-0">
+      {#if showFiles}
+        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3" class:overlay={narrow}>
           <input
             class="field text-small w-full h-8 px-3"
             type="search"
@@ -385,64 +452,105 @@
             bind:value={query}
           />
           <div class="flex-1 overflow-y-auto overscroll-contain">
-            {#each groups as [folder, items] (folder)}
-              {#if folder}
-                <button
-                  class="flex w-full items-center gap-1 truncate py-2 px-1 text-caption text-content-secondary hover:text-content-primary"
-                  aria-expanded={!collapsed.includes(folder) || !!query}
-                  title={folder}
-                  onclick={() =>
-                    (collapsed = collapsed.includes(folder)
-                      ? collapsed.filter((v) => v !== folder)
-                      : [...collapsed, folder])}
-                >
-                  <Icon
-                    name={collapsed.includes(folder) && !query ? 'chevron-right' : 'chevron-down'}
-                    size={13}
-                    class="shrink-0"
-                  />
-                  <span class="truncate">{folder.slice(0, -1)}</span>
-                </button>
-              {/if}
-              {#if !collapsed.includes(folder) || query}
-                {#each items as item (item.path)}
+            {#snippet fileList()}
+              {#each groups as [folder, items] (folder)}
+                {#if folder}
                   <button
-                    class="entry text-small pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-2 rounded-8 text-start"
-                    aria-current={item.path === file?.path ? 'true' : undefined}
-                    disabled={pending || loading}
-                    title={item.path}
-                    onclick={() => select(item)}
+                    class="flex w-full items-center gap-1 truncate py-2 px-1 text-caption text-content-secondary hover:text-content-primary"
+                    aria-expanded={!collapsed.includes(folder) || !!query}
+                    title={folder}
+                    onclick={() =>
+                      (collapsed = collapsed.includes(folder)
+                        ? collapsed.filter((v) => v !== folder)
+                        : [...collapsed, folder])}
                   >
-                    <span
-                      title={keys[item.status]}
-                      class="text-caption font-mono text-content-secondary"
-                    >
-                      {item.status}
-                    </span>
-                    <span class="min-w-0 flex-1 truncate">{item.path.slice(folder.length)}</span>
-                    {#if item.staged}<Icon
-                        name="check"
-                        size={13}
-                        class="text-status-success-label"
-                      />{/if}
-                    {#if !item.binary}{@render stats(item)}{/if}
+                    <Icon
+                      name={collapsed.includes(folder) && !query ? 'chevron-right' : 'chevron-down'}
+                      size={13}
+                      class="shrink-0"
+                    />
+                    <span class="truncate">{folder.slice(0, -1)}</span>
                   </button>
-                {/each}
+                {/if}
+                {#if !collapsed.includes(folder) || query}
+                  {#each items as item (item.path)}
+                    <button
+                      class="entry change-file text-small pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-2 rounded-8 text-start"
+                      aria-current={item.path === file?.path ? 'true' : undefined}
+                      disabled={pending || loading}
+                      title={item.path}
+                      onclick={() => {
+                        if (narrow) hidden = true;
+                        void select(item);
+                      }}
+                    >
+                      <span
+                        title={keys[item.status]}
+                        class="text-caption font-mono text-content-secondary"
+                      >
+                        {item.status}
+                      </span>
+                      <span class="min-w-0 flex-1 truncate">{item.path.slice(folder.length)}</span>
+                      {#if item.staged}<Icon
+                          name="check"
+                          size={13}
+                          class="text-status-success-label"
+                        />{/if}
+                      {#if !item.binary}{@render stats(item)}{/if}
+                    </button>
+                  {/each}
+                {/if}
+              {/each}
+              {#if !matched.length}<p class="p-2 text-small text-content-secondary">
+                  {listing?.total ? 'No matches in these files.' : 'No changes in this view.'}
+                </p>{/if}
+              {#if listing && listing.files.length < listing.total}
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  disabled={pending}
+                  busy={loading}
+                  onclick={() => refresh(scope, turn, file?.path, 'more')}
+                >
+                  Load more ({listing.files.length} of {listing.total})
+                </Button>
               {/if}
-            {/each}
-            {#if !matched.length}<p class="p-2 text-small text-content-secondary">
-                No matches in these files.
-              </p>{/if}
-            {#if listing.files.length < listing.total}
-              <Button
-                variant="quiet"
-                size="sm"
-                disabled={pending}
-                busy={loading}
-                onclick={() => refresh(scope, turn, file?.path, 'more')}
-              >
-                Load more ({listing.files.length} of {listing.total})
-              </Button>
+            {/snippet}
+            {#if listing.members && !listing.remote}
+              {#each listing.members as repo (repo.id)}
+                {@const open = member === repo.id && !folded}
+                <button
+                  type="button"
+                  class="pressable hover:bg-surface-card-hover text-small rounded-8 w-full flex gap-2 items-center p-2 font-semibold text-start"
+                  aria-expanded={open}
+                  disabled={pending || loading}
+                  onclick={() => {
+                    if (member === repo.id) {
+                      folded = !folded;
+                      return;
+                    }
+                    member = repo.id;
+                    folded = false;
+                    query = '';
+                    collapsed = [];
+                    void refresh(scope, '');
+                  }}
+                >
+                  <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} /><span
+                    class="truncate flex-1"
+                  >
+                    {repo.name}
+                  </span>
+                  {#if open}<span class="text-caption text-content-secondary tabular-nums">
+                      {listing.total}
+                    </span>{/if}
+                </button>
+                {#if open}<div class="ps-2 mb-2 border-s border-border-subtle">
+                    {@render fileList()}
+                  </div>{/if}
+              {/each}
+            {:else}
+              {@render fileList()}
             {/if}
           </div>
         </aside>
@@ -460,7 +568,7 @@
                 {file.path}
               </span>
             </div>
-            {#if scope === 'working' && listing.git}
+            {#if scope === 'working' && listing.git && !listing.remote}
               {#if file.staged}<Button
                   size="sm"
                   variant="quiet"
@@ -525,9 +633,10 @@
               {#key detail}<DiffCanvas
                   file={file.path}
                   lines={detail.lines}
+                  readOnly={!!listing.remote}
                   split={mode === 'split'}
                   bind:editing
-                  {oninsert}
+                  oninsert={(s) => oninsert(label ? 'Repository ' + label + '\n' + s : s)}
                 />{/key}
             {:else}
               <p class="m-auto text-small text-content-secondary">No text changes to show.</p>
@@ -535,6 +644,8 @@
           {:else if !detailFailure}<p role="status" class="m-auto text-content-muted">
               Loading file…
             </p>{/if}
+        {:else if listing.members}
+          <p class="m-auto text-small text-content-secondary">No changes in {label}.</p>
         {/if}
       </section>
     </div>
@@ -548,7 +659,7 @@
           : 'Your first saved turn will appear here.'}
     </div>
   {/if}
-  {#if active && preview}
+  {#if active && preview && !listing?.remote}
     <Confirm
       wide
       contained
@@ -604,9 +715,11 @@
     color: var(--color-accent-label);
     font-weight: 600;
   }
-  @media (max-width: 46rem) {
-    aside {
-      inline-size: min(42vw, 14rem);
-    }
+  aside.overlay {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    z-index: 10;
+    background: var(--color-surface-page);
   }
 </style>

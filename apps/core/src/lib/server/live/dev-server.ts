@@ -296,6 +296,11 @@ const servers = (state.uuliServers ??= new Map<number, Server>());
 // A launch can be active before it has a visible endpoint, including across a Dev reload.
 const discovering = (state.uuliDiscovering ??= new Set<Server>());
 const jobs = (state.uuliLaunchJobs ??= new Map<string, LaunchJob>());
+export const previewActive = (chat: string) =>
+  [...logs.values()].some((row) => row.chat === chat && row.stop) ||
+  [...servers.values(), ...discovering].some((s) => s.chat === chat && active(s));
+export const previewCount = () =>
+  jobs.size + [...servers.values(), ...discovering].filter(active).length;
 export const previewsRunning = () =>
   jobs.size > 0 || [...servers.values(), ...discovering].some(active);
 function pendingStatus(job: NonNullable<ReturnType<typeof jobs.get>>) {
@@ -360,6 +365,17 @@ async function listeners(port: number) {
   return run('/usr/sbin/lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-F', 'pgn'], {
     timeoutMs: 2500
   });
+}
+// Check only child PIDs tracked by this process. Never signal a PID on wake.
+export function reconcilePreviews() {
+  for (const s of launches()) {
+    if (!s.group || !active(s)) continue;
+    try {
+      process.kill(s.group, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') s.ready = false;
+    }
+  }
 }
 function active(s: Server) {
   return !s.exit && !s.controller.signal.aborted;
@@ -632,7 +648,7 @@ export function supervise(
   const s: Server = {
     ...spec,
     folder: session.folder,
-    evidence: previewLog(values),
+    evidence: previewLog(values, true),
     trusted: settings?.trusted === true,
     inspect: {
       review: !!(
@@ -1356,7 +1372,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     if (privateSettings && install) await checkPreviewFiles(session.worktree, paths);
     if (trusted && install) {
       stage = 'install';
-      const log = previewLog();
+      const log = previewLog([], true);
       const release = track({
         chat: session.chat,
         session: id,

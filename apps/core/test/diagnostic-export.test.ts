@@ -121,6 +121,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'chat.stopped',
       'chat.checkpoint',
       'chat.commitSelection',
+      'desktop.runtime',
       'chat.worktreeOpen',
       'voice.state',
       'chat.failed',
@@ -149,6 +150,8 @@ test('the same closed schema guards storage, report and clear', async () => {
       }
     }
     record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
+    // @ts-expect-error runtime events never accept host aliases or session paths
+    record('desktop.runtime', { event: 'wake', alias: secret, path: secret });
     // @ts-expect-error worktree paths stay out of diagnostics
     record('chat.checkpoint', { action: 'revert', outcome: 'done', path: secret });
     // @ts-expect-error worktree actions never log paths
@@ -348,6 +351,22 @@ test('a handoff stores and exports only the batch outcome', async (t) => {
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.handoff/);
+});
+test('workspace actions keep only a local action and result', async (t) => {
+  const db = openHistory(join(root, 'workspace'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    for (const action of ['move', 'link', 'branch', 'rebase'] as const) {
+      record('chat.checkpoint', { action, outcome: 'done' });
+      // @ts-expect-error branch names never enter diagnostics
+      record('chat.checkpoint', { action, outcome: 'failed', branch: secret });
+    }
+  });
+  assert.equal(db.read(0).length, 4);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /rebase/);
 });
 test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
   const db = openHistory(join(root, 'saving'));

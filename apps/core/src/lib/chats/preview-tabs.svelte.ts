@@ -11,6 +11,19 @@ export class PreviewTabs {
   reviewing = $derived(this.active === 'changes');
   current = $derived(this.tabs.find((tab) => tab.id === this.active));
 
+  tool = $derived<import('./workbench.ts').Tool | ''>(
+    this.current
+      ? this.current.log
+        ? 'checks'
+        : 'preview'
+      : this.active === 'terminal' ||
+          this.active === 'checks' ||
+          this.active === 'preview' ||
+          this.active === 'changes'
+        ? this.active
+        : ''
+  );
+
   show(tab: Preview) {
     if (!this.tabs.some((t) => t.id === tab.id)) this.tabs = [...this.tabs, tab];
     this.active = tab.id;

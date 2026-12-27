@@ -39,15 +39,31 @@ export type PullView = {
     status?: string;
   }[];
 };
+export function matchesReview(job: PullStatus, view: PullView) {
+  return (
+    view.number === job.number &&
+    view.headRefName === job.branch &&
+    view.baseRefName === job.base &&
+    view.headRefOid === job.sha &&
+    view.isCrossRepository === false
+  );
+}
+const failedResults = new Set([
+  'FAILURE',
+  'ERROR',
+  'TIMED_OUT',
+  'CANCELLED',
+  'ACTION_REQUIRED',
+  'STARTUP_FAILURE',
+  'STALE'
+]);
+// A blocked review can also have failed checks. Count them independently of merge readiness.
+export function failedChecks(view: PullView) {
+  return view.statusCheckRollup.filter((c) => failedResults.has(c.conclusion || c.state || ''))
+    .length;
+}
 export function nextState(job: PullStatus, view: PullView): PullState | 'merge' {
-  if (
-    view.number !== job.number ||
-    view.headRefName !== job.branch ||
-    view.baseRefName !== job.base ||
-    view.headRefOid !== job.sha ||
-    view.isCrossRepository !== false
-  )
-    return 'changed';
+  if (!matchesReview(job, view)) return 'changed';
   if (view.state === 'MERGED') return 'merged';
   if (view.state !== 'OPEN') return 'closed';
   if (
@@ -58,20 +74,7 @@ export function nextState(job: PullStatus, view: PullView): PullState | 'merge' 
     return 'review';
   const checks = view.statusCheckRollup;
   const results = checks.map((c) => c.conclusion || c.state || '');
-  if (
-    results.some((s) =>
-      [
-        'FAILURE',
-        'ERROR',
-        'TIMED_OUT',
-        'CANCELLED',
-        'ACTION_REQUIRED',
-        'STARTUP_FAILURE',
-        'STALE'
-      ].includes(s)
-    )
-  )
-    return 'failed';
+  if (failedChecks(view)) return 'failed';
   if (
     !checks.length ||
     (job.repo.toLowerCase() === 'uulicom/uuli' &&

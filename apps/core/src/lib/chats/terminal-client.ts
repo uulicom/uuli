@@ -1,5 +1,6 @@
 import { send } from '../api.ts';
 import type { ITheme } from '@xterm/xterm';
+import type { ApprovedAction } from './repo-config.ts';
 
 export interface TerminalTab {
   ptyId: string;
@@ -33,20 +34,23 @@ export function terminalClient(chat: string, session: string, original?: string)
   async function invoke<T>(name: string, args: Record<string, unknown> = {}) {
     const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
     if (!desktop) throw new Error('Open this chat in the desktop app.');
-    if (!grant || grant.expires < Date.now() + 5000) {
-      pending ??= send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
-        terminal: true,
-        session,
-        original
-      })
-        .then((result) => {
+    const opening = name === 'pty_create';
+    if (opening || !grant || grant.expires < Date.now() + 5000) {
+      const request = () =>
+        send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
+          terminal: true,
+          ...(opening ? { openTerminal: true } : {}),
+          session,
+          original
+        }).then((result) => {
           if ('recovery' in result) throw new MissingWorktree(result.recovery);
           return result;
-        })
-        .finally(() => {
-          pending = undefined;
         });
-      grant = await pending;
+      if (opening) grant = await request();
+      else
+        grant = await (pending ??= request().finally(() => {
+          pending = undefined;
+        }));
     }
     return desktop.invoke<T>(name, { ...args, grant });
   }
@@ -55,12 +59,30 @@ export function terminalClient(chat: string, session: string, original?: string)
       grant = undefined;
       return invoke<Listing>('pty_list');
     },
-    async create(shell?: string) {
+    async create(shell?: string, task?: ApprovedAction) {
       let terminalOutcome = 'failed';
       try {
         // Recheck the checkout at each launch, even when another tab is running.
         grant = undefined;
-        const tab = await invoke<TerminalTab>('pty_create', { shell, cols: 90, rows: 16 });
+        let tab: TerminalTab;
+        if (task) {
+          const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
+          if (!desktop) throw Error();
+          const ticket = await send<Grant>(api, 'POST', {
+            terminal: true,
+            session,
+            projectAction: {
+              id: task.id,
+              revision: task.revision,
+              confirmed: task.confirm === true
+            }
+          });
+          tab = await desktop.invoke<TerminalTab>('pty_create', {
+            grant: ticket,
+            cols: 90,
+            rows: 16
+          });
+        } else tab = await invoke<TerminalTab>('pty_create', { shell, cols: 90, rows: 16 });
         terminalOutcome = 'opened';
         return tab;
       } finally {

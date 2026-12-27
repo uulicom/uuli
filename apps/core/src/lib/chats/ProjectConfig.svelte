@@ -178,8 +178,8 @@
           <details class="text-small">
             <summary class="font-semibold text-accent-label">How T3 settings map to Uuli</summary>
             <p class="mt-2">
-              Uuli imports setup, dev services, scripts as checks and worktree preferences. The
-              original t3.json stays untouched.
+              Uuli imports setup, dev services, scripts as checks, actions and worktree preferences.
+              The original t3.json stays untouched.
             </p>
           </details>
         {:else}
@@ -191,6 +191,12 @@
                 2
               )}</pre>
           </details>
+        {/if}
+        {#if review.config.actions?.length || review.config.checks.length}
+          <p class="text-small text-content-secondary">
+            Running a project action uses your terminal account. Scripts can access your files and
+            network. Review the code before you run it.
+          </p>
         {/if}
         {#if review.config.worktree?.copyFiles.length}
           <p class="text-small text-content-secondary">

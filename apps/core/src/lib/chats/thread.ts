@@ -487,7 +487,8 @@ export async function sendLine(
   id: string,
   text: string,
   now = false,
-  files: Attachment[] = []
+  files: Attachment[] = [],
+  review?: import('./pull-status.ts').ReviewPick
 ) {
   const busy = !!state.thinking[id];
   const line: Line = {
@@ -516,7 +517,9 @@ export async function sendLine(
   const said = await runSend(
     async () => {
       try {
-        const body = files.length ? await attachmentForm(text, now, files) : { text, now };
+        const body = files.length
+          ? await attachmentForm(text, now, files)
+          : { text, now, ...(review ? { review } : {}) };
         return await send<{ reply?: Line; accepted?: string }>(chatPath(id), 'POST', body, {
           Prefer: 'respond-async'
         });

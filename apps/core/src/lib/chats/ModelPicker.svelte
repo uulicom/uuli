@@ -250,6 +250,20 @@
       await refresh(chat);
     }
   }
+  export function providerCommands(): import('../ui/commands.ts').Command[] {
+    if (!data || !chat || locked || agentChat) return [];
+    return data.profiles
+      .filter((p) => p.id !== active?.id)
+      .map((p) => ({
+        id: 'provider-' + p.id,
+        label: AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label),
+        hint: p.signInId ? 'Sign in' : 'Switch provider',
+        icon: 'sparkle',
+        run: () => {
+          if (!locked) switchProfile(p.id);
+        }
+      }));
+  }
   function switchProfile(profile: string) {
     const next = data?.profiles.find((p) => p.id === profile);
     if (!data || !next) return;

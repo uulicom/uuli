@@ -1,3 +1,4 @@
+import { powerClock } from '../live/power.ts';
 import { watchDecisions } from '../decision-time.ts';
 
 // Interactive chat ends on completion, disconnect, revocation or Stop.
@@ -20,6 +21,7 @@ export class TurnTime {
   private idleErrors = 0;
 
   private unregister?: () => void;
+  private powerOff?: () => void;
   private readonly scope?: string;
   private finishing = false;
   private readonly initialLimit?: number;
@@ -65,7 +67,7 @@ export class TurnTime {
     const report = typeof name === 'string' && /(?:^|__|\/)report_handoff$/.test(name);
     if (!report || !this.finishing) this.commands.set(id, report);
   }
-  constructor(now = () => performance.now(), idleLimitMs?: number, scope?: string) {
+  constructor(now = powerClock.now, idleLimitMs?: number, scope?: string) {
     this.scope = scope;
     this.initialLimit = idleLimitMs;
     this.now = now;
@@ -75,12 +77,16 @@ export class TurnTime {
     if (this.idleLimitMs && expire && !this.finished) {
       if (this.scope) this.unregister = watchDecisions(this.scope, () => this.pauseIdle());
       this.expire = expire;
+      this.powerOff = powerClock.on((event) => {
+        if (event === 'system:will-sleep') clearTimeout(this.timer);
+        else this.check();
+      });
       this.check();
     }
   }
   // One timer per worker, not one per token. Tool completion starts a fresh window.
   private check = () => {
-    if (!this.expire || !this.idleLimitMs) return;
+    if (powerClock.sleeping || !this.expire || !this.idleLimitMs) return;
     clearTimeout(this.timer);
     const elapsed = this.now() - (this.last?.at ?? this.startedAt);
     const remaining = this.busy ? this.idleLimitMs : this.idleLimitMs - elapsed;
@@ -112,6 +118,7 @@ export class TurnTime {
     if (this.finished) return;
     this.finished = true;
     this.unregister?.();
+    this.powerOff?.();
     clearTimeout(this.timer);
     this.expire = undefined;
     this.idle =

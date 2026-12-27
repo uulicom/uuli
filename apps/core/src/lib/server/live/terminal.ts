@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { projectActions } from '../../chats/repo-config.ts';
+import { readRepoConfig, reviewRepository } from '../repo-config.ts';
+import { titlesOnlyAt } from './scope.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { projectKey, treeKey } from '../folder-defaults.ts';
@@ -9,6 +14,7 @@ import { canRecoverTerminal } from './session.ts';
 import { checkoutIdentity, matchesCheckoutIdentity } from './checkout-identity.ts';
 import { effectiveSession } from './mode.ts';
 import { commonDir, startingWork, linkedCheckout, type Worktree } from './worktree.ts';
+import { remoteHost, terminalSSH } from '../hosts/ssh-transport.ts';
 import { addable } from './write-scope.ts';
 
 // Never infer consent from a failed checkout check. Only an absent folder
@@ -21,7 +27,18 @@ function missing(folder: string) {
   }
 }
 
-export async function terminalScope(chat: string, expected: string, original?: string) {
+export const actionRequest = z.strictObject({
+  id: z.string().max(48),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  confirmed: z.boolean()
+});
+export async function terminalScope(
+  chat: string,
+  expected: string,
+  original?: string,
+  action?: z.infer<typeof actionRequest>,
+  openTerminal = false
+) {
   if (!macDesktop() && !worktreeDesktop()) return null;
   const mem = await memory();
   const active = await mem.db.query('select 1 from chats where id=$1 and archived_at is null', [
@@ -78,7 +95,47 @@ export async function terminalScope(chat: string, expected: string, original?: s
   const identity = checkoutIdentity(worktreePath, reviewedRoot);
   if (!identity) return null;
   const key = process.platform === 'win32' ? source.shown.toLowerCase() : source.shown;
+  const host = await remoteHost(chat);
+  if (host && action) return null;
+  let launch;
+  if (action) {
+    if (original || !access.aiReadsText || titlesOnlyAt(worktreePath, access)) return null;
+    const review = await reviewRepository(source.shown, 'inspect');
+    if (
+      review.state !== 'applied' ||
+      review.problem ||
+      review.revision !== action.revision ||
+      !review.config
+    )
+      return null;
+    const current = readRepoConfig(worktreePath);
+    if (!current || !('revision' in current) || current.revision !== review.revision) return null;
+    const task = projectActions(review.config, review.revision).find((t) => t.id === action.id);
+    if (!task || (task.confirm && !action.confirmed)) return null;
+    let cwd = worktreePath;
+    for (const part of task.cwd?.split('/') ?? []) {
+      if (part === '.') continue;
+      cwd = join(cwd, part);
+      if (
+        !checkoutIdentity(cwd) ||
+        lstatSync(join(cwd, '.git'), { throwIfNoEntry: false }) ||
+        titlesOnlyAt(cwd, access)
+      )
+        return null;
+    }
+    launch = { name: task.name, command: task.command, cwd };
+  }
   return terminalGrant({
+    ...(launch ? { launch } : {}),
+    ...(host
+      ? {
+          remote: {
+            ...(await terminalSSH(chat, host, openTerminal)),
+            folder: host.folder,
+            open: openTerminal
+          }
+        }
+      : {}),
     chat,
     session: expected,
     projectId: createHash('sha256').update(key).digest('hex'),

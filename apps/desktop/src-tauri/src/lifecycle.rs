@@ -259,16 +259,8 @@ pub use linux::{close, install_quit};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicBool, Ordering},
-    };
+    use std::path::PathBuf;
     use tauri::AppHandle;
-    use tauri_plugin_dialog::MessageDialogResult;
-
-    static ASKING: AtomicBool = AtomicBool::new(false);
-    const KEEP: &str = "Keep running";
-    const QUIT: &str = "Quit Uuli";
 
     fn path(app: &AppHandle) -> io::Result<PathBuf> {
         let dir = if crate::desktop_dev(app) {
@@ -305,35 +297,7 @@ mod linux {
             app.exit(0);
             return;
         }
-        if let Some(keep) = preference(app) {
-            return apply(app, keep);
-        }
-        let Some(window) = app.get_webview_window(crate::MAIN) else {
-            app.exit(0);
-            return;
-        };
-        if ASKING.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let handle = app.clone();
-        app.dialog().message("Keep Uuli running when you close the window? It will minimize so work can continue. Return with Alt+Tab or press Ctrl+Q in Uuli to quit. Change this anytime in Settings.")
-            .title("Closing Uuli")
-            .buttons(MessageDialogButtons::YesNoCancelCustom(KEEP.into(), QUIT.into(), "Cancel".into()))
-            .parent(&window)
-            .show_with_result(move |result| {
-                ASKING.store(false, Ordering::Release);
-                let keep = match result {
-                    MessageDialogResult::Yes => true,
-                    MessageDialogResult::No => false,
-                    MessageDialogResult::Custom(label) if label == KEEP => true,
-                    MessageDialogResult::Custom(label) if label == QUIT => false,
-                    _ => return,
-                };
-                if remember(&handle, keep).is_err() {
-                    crate::say("could not remember the window preference");
-                }
-                apply(&handle, keep);
-            });
+        apply(app, preference(app).unwrap_or(true));
     }
 
     // A local shortcut, also available on Wayland without a tray host.

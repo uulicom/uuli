@@ -62,7 +62,8 @@
                 'Uuli couldn’t check or download the update. Try again later.'}
             {:else if v.phase === 'current'}You’re up to date.
             {:else if v.phase === 'idle'}No checks yet this session.
-            {:else if v.now}Uuli will restart as soon as active work finishes.
+            {:else if v.now}Uuli will restart once runs finish and you close open terminals and
+              previews.
             {:else if v.scheduled !== null}Scheduled for {when(v.scheduled)}. Keep Uuli open.
             {:else if v.phase === 'ready'}{platform.os === 'linux'
                 ? 'Your system will ask for permission to install and restart Uuli.'
@@ -103,7 +104,7 @@
                   Install tonight
                 </Button>{/if}
               <Button size="sm" disabled={updates.saving} onclick={() => choose('now')}>
-                Install now
+                Install update when current runs finish
               </Button>
             </div>
           {/if}

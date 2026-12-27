@@ -108,7 +108,7 @@ export const settings = [
     'appearance',
     'Appearance',
     'Follow your system or choose light or dark mode.',
-    'theme color colour display contrast mac automatic night day'
+    'theme color colour display contrast mac automatic night day density compact comfortable spacing'
   ),
   entry(
     'overview',
