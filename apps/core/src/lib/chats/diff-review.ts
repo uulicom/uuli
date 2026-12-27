@@ -7,6 +7,7 @@ export type OpenChanges = (request?: {
   revert?: boolean;
   branch?: boolean;
   file?: string;
+  member?: string;
 }) => void;
 export const reviewKey = Symbol('reviewChanges');
 

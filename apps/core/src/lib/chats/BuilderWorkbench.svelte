@@ -13,6 +13,7 @@
     chat,
     project,
     enabled,
+    local,
     width,
     height,
     expanded = $bindable(false),
@@ -24,6 +25,7 @@
     chat: string;
     project: string;
     enabled: boolean;
+    local: boolean;
     width: number;
     height: number;
     expanded?: boolean;
@@ -34,12 +36,15 @@
   } = $props();
   const previews = getPreviewTabs()!;
   const mac = $derived(platform.os === 'darwin');
-  const tools = $derived<{ id: Tool; label: string; icon: IconName; keys?: string }[]>([
+  const allTools = $derived<{ id: Tool; label: string; icon: IconName; keys?: string }[]>([
     { id: 'preview', label: 'Preview', icon: 'eye', keys: mac ? '⌘⇧P' : 'Ctrl+Shift+P' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal', keys: mac ? '⌘J' : 'Ctrl+J' },
     { id: 'changes', label: 'Changes', icon: 'layers', keys: mac ? '⌘⇧D' : 'Ctrl+Shift+D' },
     { id: 'checks', label: 'Checks & logs', icon: 'activity' }
   ]);
+  const tools = $derived(
+    allTools.filter((t) => local || t.id === 'changes' || t.id === 'terminal')
+  );
   const selected = $derived(previews.tool);
   const storage = $derived(enabled && project ? 'uuli.workbench.' + project : '');
   let dock = $state(readDock());
@@ -56,8 +61,9 @@
       /* This window only. */
     }
     const layout = readDock(raw);
+    if (!local && layout.open !== 'changes') layout.open = '';
     dock = layout;
-    last = layout.open || 'preview';
+    last = layout.open || (local ? 'preview' : 'changes');
     if (!enabled) {
       untrack(() => {
         if (!previews.current && !previews.reviewing) previews.active = '';
@@ -112,7 +118,7 @@
     expanded = false;
   }
   export function show(tool: Tool, fullTab = false) {
-    if (!enabled) return;
+    if (!enabled || !tools.some((t) => t.id === tool)) return;
     expanded = fullTab;
     if (tool === 'terminal') return onTerminal();
     if (selected === tool) return;
@@ -160,7 +166,12 @@
     if (!enabled || e.repeat || palette.open || !e.isTrusted) return;
     const tool = dockKey(e, mac);
     // TerminalDrawer handles J and the user's external terminal preference.
-    if (!tool || tool === 'terminal' || document.querySelector('dialog[open],[aria-modal="true"]'))
+    if (
+      !tool ||
+      !tools.some((t) => t.id === tool) ||
+      tool === 'terminal' ||
+      document.querySelector('dialog[open],[aria-modal="true"]')
+    )
       return;
     e.preventDefault();
     toggle(tool);
@@ -281,7 +292,7 @@
                 onclick={() => {
                   const panel = selected;
                   previews.close(tab.id);
-                  if (previews.tool !== panel) previews.active = panel;
+                  if (previews.tool !== panel) previews.active = local ? panel : '';
                 }}
               >
                 <Icon name="x" size={14} />
@@ -292,7 +303,7 @@
       {/if}
     {/if}
     <div class="relative min-w-0 min-h-0 flex-1">
-      {#if enabled && (previews.active === 'checks' || previews.active === 'preview')}
+      {#if local && (previews.active === 'checks' || previews.active === 'preview')}
         <div class="h-full overflow-y-auto p-4 text-small text-content-secondary">
           {#if selected === 'checks'}
             {#if pull}<p class="mb-2 font-medium text-content-primary">

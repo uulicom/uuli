@@ -110,6 +110,8 @@ try {
         context: null
       };
       let project = true;
+      let remote = false;
+      let runs = 0;
       let writes = 0;
       await page.route('**/*', async (route) => {
         const req = route.request();
@@ -154,7 +156,31 @@ try {
             ]
           });
         if (key === '/api/chats/chat/work') {
-          if (req.method() === 'POST') return json({ ok: true, expires: Date.now() + 60000 });
+          if (req.method() === 'POST') {
+            const body = req.postDataJSON();
+            if (body.workspace)
+              return json({
+                ok: true,
+                view: {
+                  name: 'Garden',
+                  actions: [
+                    {
+                      id: 'tests',
+                      name: 'Run tests',
+                      command: 'npm test',
+                      revision: 'v1',
+                      runIn: 'terminal'
+                    }
+                  ]
+                }
+              });
+            if (body.projectAction) {
+              assert.equal(body.projectAction.id, 'tests');
+              runs++;
+              return json({ task: 'Run tests', expires: Date.now() + 60000 });
+            }
+            return json({ ok: true, expires: Date.now() + 60000 });
+          }
           return json({
             session: null,
             offers: [],
@@ -213,7 +239,14 @@ try {
         }
         if (key === '/api/unfinished') return json([]);
         if (key === '/api/agents/faces') return json([]);
-        if (key === '/api/hosts') return json({ aliases: [], host: null });
+        if (key === '/api/hosts')
+          return json({
+            aliases: ['greenhouse'],
+            permitted: true,
+            ssh: true,
+            status: 'Online',
+            host: remote ? { alias: 'greenhouse', folder: '~/Garden' } : null
+          });
         if (key === '/api/watch') return json({ on: false, paused: false, collecting: false });
         if (key === '/api/keepers/events') return route.abort();
         return route.fulfill({ status: 404, json: {} });
@@ -227,7 +260,10 @@ try {
           const fake = window as unknown as {
             __TAURI_INTERNALS__: {
               metadata: { currentWindow: { label: string } };
-              invoke: (name: string, args: { since: number }) => Promise<unknown>;
+              invoke: (
+                name: string,
+                args: { since: number; grant?: { task?: string } }
+              ) => Promise<unknown>;
             };
           };
           fake.__TAURI_INTERNALS__ = {
@@ -237,7 +273,7 @@ try {
               if (name === 'pty_create')
                 return {
                   ptyId: 't',
-                  title: 'bash',
+                  title: args.grant?.task ?? 'bash',
                   worktreePath: '/Garden',
                   cols: 90,
                   rows: 16,
@@ -265,7 +301,7 @@ try {
       }
       try {
         await load();
-        await button('Open commands').waitFor();
+        await button('Run tests').waitFor();
         await page.keyboard.press(mod + '+k');
         await box.fill('x');
         await page.keyboard.press('Backspace');
@@ -337,6 +373,11 @@ try {
         await page.keyboard.press('ArrowDown');
         await page.keyboard.press('ArrowUp');
         assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-toggle-terminal');
+        await box.fill('run tests');
+        await page.keyboard.press('Enter');
+        await button('Run tests 1').waitFor();
+        assert.equal(runs, 1);
+        await page.keyboard.press(mod + '+k');
         await box.fill('cmpct');
         await page.keyboard.press('Enter');
         await page.locator('[data-density=compact]').waitFor();
@@ -359,6 +400,29 @@ try {
         await box.waitFor({ state: 'hidden' });
         await load();
         await button('Dock at bottom').waitFor();
+        remote = true;
+        await load();
+        await page.getByText(/Uses this host’s login/).waitFor();
+        assert.equal(await button('Run tests').count(), 0);
+        assert.equal(
+          await page
+            .getByText(/Start work session/)
+            .first()
+            .isVisible(),
+          false
+        );
+        await page.keyboard.press(mod + '+k');
+        await box.fill('greenhouse');
+        await page.getByRole('option', { name: /greenhouse/ }).waitFor();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press(mod + '+Shift+p');
+        assert.equal(
+          await page
+            .getByText('Open a file from chat or start a project preview to see it here.')
+            .isVisible(),
+          false
+        );
+        remote = false;
         project = false;
         await load();
         await page.getByText('Show me the difference in my reminder schedule.').waitFor();

@@ -171,6 +171,8 @@
    * the thinking line. Send now restarts the reply with all queued messages.
    */
   import ServerLogSession from '#lib/chats/ServerLogSession.svelte';
+  import HostPicker from '#lib/chats/HostPicker.svelte';
+  import ProjectActions from '#lib/chats/ProjectActions.svelte';
   import BuilderWorkbench from '#lib/chats/BuilderWorkbench.svelte';
   import { library as projectLibrary } from '#lib/chats/projects.svelte.ts';
   import { palette } from '#lib/shell/palette.svelte.ts';
@@ -1430,16 +1432,57 @@
       !chat.archived_at &&
       !!(work.view?.session || work.view?.project)
   );
+  let projectActions = $state<ReturnType<typeof ProjectActions>>();
+  let hostChoice = $state.raw<{ chat: string; alias?: string }>();
+  $effect.pre(() => {
+    id;
+    if (!terminalAvailable) hostChoice = undefined;
+  });
+  const hostReady = $derived(hostChoice?.chat === id);
+  const remote = $derived(terminalAvailable && hostReady && !!hostChoice?.alias);
+  const localProject = $derived(
+    !platform.projectDesktop ||
+      (work.chat === id && !!work.view && (!terminalAvailable || (hostReady && !remote)))
+  );
+  let aliases = $state.raw<string[]>([]);
   let changed = $state.raw<DiffPage>();
+  let companions = $state.raw<{ id: string; name: string; files: DiffPage['files'] }[]>([]);
+  function pickHost(alias?: string) {
+    window.dispatchEvent(new CustomEvent('uuli:hosts', { detail: { alias } }));
+  }
   $effect(() => {
     changed = undefined;
-    if (!palette.open || !terminalAvailable) return;
+    aliases = [];
+    companions = [];
+    if (!palette.open || !terminalAvailable || !hostReady) return;
     const abort = new AbortController();
+    const options = { signal: abort.signal, cache: 'no-store' as const };
     const path = '/api/chats/' + encodeURIComponent(id) + '/diffs?scope=working';
-    void fetch(path, { signal: abort.signal, cache: 'no-store' })
+    const local = localProject;
+    void fetch('/api/hosts?chat=' + encodeURIComponent(id), options)
       .then(async (r) => {
-        const result = r.ok ? ((await r.json()) as DiffPage) : undefined;
-        if (!abort.signal.aborted) changed = result;
+        const result = r.ok ? ((await r.json()) as { aliases: string[] }) : undefined;
+        if (!abort.signal.aborted && result) aliases = result.aliases;
+      })
+      .catch(() => {});
+    void fetch(path, options)
+      .then(async (r) => {
+        if (!r.ok) return;
+        const result = (await r.json()) as DiffPage;
+        if (abort.signal.aborted) return;
+        changed = result;
+        // Read approved companion lists one at a time. Stop as soon as the palette closes.
+        if (local && !result.remote)
+          for (const member of result.members ?? []) {
+            const response = await fetch(
+              path + '&member=' + encodeURIComponent(member.id),
+              options
+            );
+            if (!response.ok) continue;
+            const page = (await response.json()) as DiffPage;
+            if (abort.signal.aborted) return;
+            companions = [...companions, { ...member, files: page.files }];
+          }
       })
       .catch(() => {});
     return () => abort.abort();
@@ -1447,7 +1490,7 @@
   const chatCommands = $derived.by<Command[]>(() => {
     const mac = platform.os === 'darwin';
     const rows: Command[] = [];
-    if (terminalAvailable) {
+    if (terminalAvailable && hostReady) {
       rows.push(
         {
           id: 'toggle-terminal',
@@ -1468,28 +1511,74 @@
           run: () => bench?.show('changes')
         },
         {
-          id: 'open-preview',
-          label: 'Open preview',
-          icon: 'eye',
-          keys: mac ? '⌘⇧P' : 'Ctrl+Shift+P',
-          run: () => bench?.show('preview')
-        },
-        {
-          id: 'open-checks',
-          label: 'Show checks & logs',
-          icon: 'activity',
-          run: () => bench?.show('checks')
+          id: 'hosts',
+          label: 'Project hosts',
+          words: 'ssh tailscale remote',
+          icon: 'server',
+          run: () => pickHost()
         }
       );
-      const turnId = changed?.turns[0]?.turnId;
-      if (turnId)
+      for (const alias of aliases)
         rows.push({
-          id: 'revert-turn',
-          label: 'Revert last turn',
-          hint: 'Review first',
-          icon: 'undo',
-          run: () => openReview({ turnId, revert: true })
+          id: 'host-' + alias,
+          label: alias,
+          icon: 'server',
+          hint: 'Remote host',
+          run: () => pickHost(alias)
         });
+      if (localProject) {
+        rows.push(
+          {
+            id: 'open-preview',
+            label: 'Open preview',
+            icon: 'eye',
+            keys: mac ? '⌘⇧P' : 'Ctrl+Shift+P',
+            run: () => bench?.show('preview')
+          },
+          {
+            id: 'open-checks',
+            label: 'Show checks & logs',
+            icon: 'activity',
+            run: () => bench?.show('checks')
+          }
+        );
+        for (const option of projectActions?.commands() ?? []) {
+          const task = option.id.startsWith('action:');
+          rows.push({
+            id: 'project-' + option.id,
+            label: option.name,
+            hint: task ? 'Project action' : undefined,
+            words:
+              option.id === 'new-session'
+                ? 'new stacked worktree branch'
+                : task
+                  ? 'run check'
+                  : undefined,
+            keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
+            icon: task ? 'play' : 'branch',
+            run: () => projectActions?.run(option.id)
+          });
+        }
+        const turnId = !changed?.remote && changed?.turns[0]?.turnId;
+        if (turnId)
+          rows.push({
+            id: 'revert-turn',
+            label: 'Revert last turn',
+            hint: 'Review first',
+            icon: 'undo',
+            run: () => openReview({ turnId, revert: true })
+          });
+        for (const repo of companions)
+          for (const file of repo.files)
+            rows.push({
+              id: 'member-' + repo.id + '-' + file.path,
+              icon: 'file',
+              label: file.path,
+              hint: repo.name,
+              words: repo.name,
+              run: () => openReview({ file: file.path, member: repo.id })
+            });
+      }
       for (const file of changed?.files ?? [])
         rows.push({
           id: 'diff-' + file.path,
@@ -1979,7 +2068,7 @@
             </span>
           {/if}
         </h1>
-        {#if platform.projectDesktop}
+        {#if platform.projectDesktop && localProject}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
                 bind:this={workspaceTools}
@@ -1990,11 +2079,20 @@
           {/if}
           {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
         {/if}
-        {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
-              chat={id}
-            />{/key}{/if}
+        {#if terminalAvailable || (chat && !chat.archived_at && !roomContext?.startsWith('handoff:'))}
+          <div class="flex items-center gap-1 flex-wrap min-w-0 col-span-full">
+            {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:') && localProject}{#key id}<ChatProject
+                  chat={id}
+                />{/key}{/if}
+            {#if terminalAvailable}{#key id}<HostPicker
+                  chat={id}
+                  compact
+                  onhost={(h) => (hostChoice = { chat: id, alias: h?.alias })}
+                />{/key}{/if}
+          </div>
+        {/if}
         <div class="more flex items-center">
-          {#if terminalAvailable && !work.view?.session?.isolated}
+          {#if terminalAvailable && hostReady && !work.view?.session?.isolated}
             <button
               type="button"
               class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-accent-surface hover:text-accent-label"
@@ -2082,6 +2180,26 @@
         {/each}
       {/if}
       <div class="ms-auto"></div>
+      {#if localProject}
+        {#key id}
+          <ProjectActions
+            bind:this={projectActions}
+            chat={id}
+            session={work.view?.session?.id ?? ''}
+            onrun={async (action) => {
+              const target = terminalDrawer;
+              if (!target || !localProject) throw Error();
+              await target.runAction(action);
+              if (target === terminalDrawer && localProject) {
+                expanded = false;
+                previews.active = 'terminal';
+              }
+            }}
+            onchanges={() => openReview()}
+            onrefresh={() => void work.load(id)}
+          />
+        {/key}
+      {/if}
       <button
         type="button"
         class="bench-tab"
@@ -2132,7 +2250,8 @@
       bind:this={bench}
       chat={id}
       project={projectId ?? ''}
-      enabled={terminalAvailable}
+      enabled={terminalAvailable && hostReady}
+      local={localProject}
       width={benchWidth}
       height={benchHeight}
       bind:expanded
@@ -2153,7 +2272,7 @@
         {/key}
       {/if}
       {#each previews.tabs as tab (tab.id)}
-        {#if tab.log}
+        {#if tab.log && localProject}
           <div
             class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
             class:hidden={previews.active !== tab.id}
@@ -2167,7 +2286,7 @@
           {#key previews.current.id}{@render previews.current.body(true)}{/key}
         </div>
       {/if}
-      {#if terminalAvailable}
+      {#if terminalAvailable && hostReady}
         {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
           <TerminalDrawer
             bind:this={terminalDrawer}
@@ -3126,14 +3245,27 @@
           </ActionCard>
         {/if}
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-        {#if platform.macDesktop}<PullBar chat={id} />{/if}
-        <WorkBar
-          bind:this={workBar}
-          chat={id}
-          answers={lines.length * 2 + (thinking ? 1 : 0)}
-          answering={!!liveLine}
-          activity={liveLine || updateCount ? activity : undefined}
-        />
+        {#if remote}
+          <p class="text-small text-content-secondary mx-auto max-w-[44rem] mb-2">
+            Remote · Uses this host’s login and model defaults. You approve each send. Only your
+            question goes to the host.
+          </p>
+        {/if}
+        {#if localProject && platform.macDesktop}<PullBar chat={id} />{/if}
+        {#if !localProject && (liveLine || updateCount)}
+          <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center gap-2">
+            {@render activity()}
+          </div>
+        {/if}
+        <div hidden={!localProject && work.failed !== id}>
+          <WorkBar
+            bind:this={workBar}
+            chat={id}
+            answers={lines.length * 2 + (thinking ? 1 : 0)}
+            answering={!!liveLine}
+            activity={liveLine || updateCount ? activity : undefined}
+          />
+        </div>
         {#if quickChanges}
           <div
             class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
