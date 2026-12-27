@@ -119,3 +119,66 @@ test('the update notice appears only after setup and remembers either answer', a
     assert.equal(await dailyNotice(), null);
   }
 });
+
+test('a verified release sends only the build and a proof, once a day', async (t) => {
+  const { readRelease } = await import('#lib/server/telemetry-release.ts');
+  const original = process.env;
+  process.env = {
+    ...original,
+    VITE_UULI_DESKTOP_DEV: '',
+    UULI_TELEMETRY_URL: '',
+    UULI_SCAN_HOME: '',
+    UULI_APP: '1'
+  };
+  t.after(() => {
+    process.env = original;
+  });
+  await emptyMemory();
+  const db = await memory();
+  await db.setSetting('access', { privateMode: false });
+  const calls: { url: string; init: RequestInit }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return url.endsWith('/challenge')
+      ? Response.json({
+          nonce: '2'.repeat(32),
+          issuedAt: Date.now(),
+          difficulty: 8,
+          sig: 'a'.repeat(64)
+        })
+      : new Response(null, { status: 204 });
+  });
+  assert.equal((await dailyStatus()).mode, 'off');
+  assert.ok(readRelease(['a'.repeat(64), 'b'.repeat(64), 'aabbccddeeff', '0.0.19'].join(' ')));
+  assert.equal((await dailyStatus()).mode, 'live');
+  assert.equal(await countDay(), false);
+  assert.equal(await setDaily(true, false), true);
+  await db.setSetting('access', { privateMode: true });
+  assert.equal(await countDay(), false);
+  assert.equal(calls.length, 0);
+  await db.setSetting('access', { privateMode: false });
+  assert.equal(await countDay(), true);
+  assert.equal(await countDay(), false);
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    ['https://telemetry.uuli.com/v1/active/challenge', 'https://telemetry.uuli.com/v1/active']
+  );
+  assert.deepEqual(Object.keys(JSON.parse(String(calls[0].init.body))).sort(), [
+    'build',
+    'platform',
+    'version'
+  ]);
+  assert.equal(calls[1].init.body, undefined);
+  assert.deepEqual(Object.keys(calls[1].init.headers as object).sort(), [
+    'X-Uuli-Build',
+    'X-Uuli-Challenge',
+    'X-Uuli-Platform',
+    'X-Uuli-Pow',
+    'X-Uuli-Sig',
+    'X-Uuli-Version'
+  ]);
+  for (const { init } of calls) assert.equal(init.credentials, 'omit');
+  const rows = await db.egress({ limit: 10 });
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.equal(row.purpose, 'telemetry');
+});
