@@ -7,8 +7,8 @@ import { existsSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnv } from '@uuli/funnel';
-import { run } from '@uuli/platform';
-import { readHome } from '../homes.ts';
+import { forgeProgram, forgeEnvironment, os, run, type RunResult } from '@uuli/platform';
+import { readHome, worktreeDesktop } from '../homes.ts';
 import { changesDir, recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
 
 const SAFE = [
@@ -23,12 +23,70 @@ const SAFE = [
   '--no-pager'
 ];
 
-const git = (repo: string, args: string[], input?: string) =>
-  run('git', ['-C', repo, '--git-dir=.git', ...SAFE, ...args], {
+const git = async (repo: string, args: string[], input?: string): Promise<RunResult> => {
+  if (worktreeDesktop()) {
+    const refused = { ok: false, stdout: '', stderr: '', code: null, timedOut: false };
+    const program = forgeProgram('git');
+    if (!program) return refused;
+    const { cwd, env } = forgeEnvironment();
+    const filters: string[] = [];
+    const local = (argv: string[], text?: string) =>
+      run(
+        program.file,
+        [
+          '-C',
+          repo,
+          '--git-dir=.git',
+          ...SAFE,
+          '-c',
+          'core.hooksPath=' + program.file,
+          '-c',
+          'maintenance.auto=false',
+          '-c',
+          'gc.auto=0',
+          '-c',
+          'submodule.recurse=false',
+          ...filters,
+          ...argv
+        ],
+        {
+          cwd,
+          env: {
+            ...env,
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_OPTIONAL_LOCKS: '0',
+            GIT_NO_LAZY_FETCH: '1',
+            GIT_ALLOW_PROTOCOL: ''
+          },
+          timeoutMs: 30_000,
+          ...(text !== undefined ? { input: text } : {})
+        }
+      );
+    // Git for Windows commonly registers LFS system-wide. Leave ordinary
+    // files usable, but refuse filtered content without executing the filter.
+    if (['status', 'add', 'commit', 'diff'].some((v) => args.includes(v))) {
+      const drivers = await local([
+        'config',
+        '--null',
+        '--name-only',
+        '--get-regexp',
+        '^filter[.].*[.](clean|process)$'
+      ]);
+      if (!drivers.ok && drivers.code !== 1) return refused;
+      for (const key of drivers.stdout.split('\0').filter(Boolean)) {
+        if (!/^filter[.][a-zA-Z0-9_-]+[.](clean|process)$/.test(key) || filters.length >= 128)
+          return refused;
+        filters.push('-c', key + '=', '-c', key.slice(0, key.lastIndexOf('.')) + '.required=true');
+      }
+    }
+    return local(args, input);
+  }
+  return run('git', ['-C', repo, '--git-dir=.git', ...SAFE, ...args], {
     env: { ...gitEnv(readHome() ?? homedir()), GPG_TTY: '', SSH_ASKPASS: '', GIT_ASKPASS: '' },
     timeoutMs: 30_000,
     ...(input !== undefined ? { input } : {})
   });
+};
 
 export const COMMIT_WORDS = {
   signs:
@@ -51,7 +109,8 @@ export const COMMIT_WORDS = {
  */
 export async function signingWithoutPrompt(repo: string): Promise<boolean | 'off'> {
   const on = await git(repo, ['config', '--bool', '--get', 'commit.gpgsign']);
-  if (on.stdout.trim() !== 'true') return 'off';
+  if (on.code === 1 || (on.ok && on.stdout.trim() === 'false')) return 'off';
+  if (!on.ok || on.stdout.trim() !== 'true' || os === 'win32') return false;
   const format = (await git(repo, ['config', '--get', 'gpg.format'])).stdout.trim() || 'openpgp';
   const key = (await git(repo, ['config', '--get', 'user.signingkey'])).stdout.trim();
   if (format === 'ssh') {

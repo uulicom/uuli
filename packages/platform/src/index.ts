@@ -20,6 +20,7 @@ export {
   type UserFolderKind,
   type Where
 } from './dirs.ts';
+export { forgeProgram, forgeEnvironment, type ForgeTool } from './forge-tools.ts';
 export { run, type RunOptions, type RunResult } from './exec.ts';
 export { startSupervised, type Supervised, type SupervisedOptions } from './supervised.ts';
 export { runGrouped, type GroupedOptions, type GroupedResult } from './grouped.ts';

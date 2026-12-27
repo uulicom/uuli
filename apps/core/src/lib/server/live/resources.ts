@@ -6,7 +6,7 @@ import {
   type LinkedPull,
   type ChatResources
 } from '../../chats/resources.ts';
-import { macCommandsAvailable } from './mac-command.ts';
+import { reviewsAvailable } from './pull-watch.ts';
 import { sessionOf } from './session.ts';
 import { previewActivity, previewNotices, previewRows, stopPreview } from './dev-server.ts';
 import { detect, projectURL } from '../../chats/forge.ts';
@@ -21,9 +21,9 @@ export async function linkPull(chat: string, pull: LinkedPull) {
   await (await memory()).mergeSetting(prefix + chat, { [pull.repo + '#' + pull.number]: pull });
 }
 export async function resources(): Promise<ChatResources> {
-  const mac = macCommandsAvailable();
-  if (!mac && !desktopBoxAvailable()) return { links: {}, servers: [] };
-  const { rows } = mac
+  const reviews = reviewsAvailable();
+  if (!reviews && !desktopBoxAvailable()) return { links: {}, servers: [] };
+  const { rows } = reviews
     ? await (
         await memory()
       ).db.query<{ key: string; value: Record<string, LinkedPull> }>(

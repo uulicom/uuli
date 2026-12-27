@@ -18,6 +18,11 @@ mock.module('@uuli/platform', {
   }
 });
 let enabled = true;
+let desktop = false;
+const homes = await import('../src/lib/server/homes.ts');
+mock.module('../src/lib/server/homes.ts', {
+  exports: { ...homes, worktreeDesktop: () => desktop }
+});
 mock.module('../src/lib/server/live/desktop-box.ts', {
   exports: {
     desktopBoxAvailable: () => enabled,
@@ -109,8 +114,29 @@ test('a desktop helper permits isolated work without activating installs or Mac 
     'folder_settings'
   ])
     assert.ok(!list.includes(name), name);
+  desktop = true;
+  assert.ok(!(await names()).includes('pull_request'));
+  turn.write.session.commandsFine = true;
+  const offered = (await rpc(turn.token, 'tools/list')).tools;
+  const review = offered.find((tool: { name: string }) => tool.name === 'pull_request');
+  assert.deepEqual(review.inputSchema.properties.action.enum, ['open', 'status']);
+  assert.ok(offered.some((tool: { name: string }) => tool.name === 'commit'));
+  for (const name of ['request_mac_command', 'install_tool', 'folder_settings'])
+    assert.ok(!(await names()).includes(name));
+  const tree = turn.write.session.worktree;
+  delete turn.write.session.worktree;
+  assert.ok(!(await names()).includes('pull_request'));
+  assert.ok(!(await names()).includes('commit'));
+  turn.write.session.worktree = tree;
   enabled = false;
   const unavailable = await names();
-  for (const name of ['run_command', 'run_check', 'dev_server', 'install_tool'])
+  for (const name of [
+    'run_command',
+    'run_check',
+    'dev_server',
+    'install_tool',
+    'commit',
+    'pull_request'
+  ])
     assert.ok(!unavailable.includes(name), name);
 });

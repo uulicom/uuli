@@ -83,7 +83,7 @@ import { closeTurn, localUrl, type LiveTurn } from '../live/turn.ts';
 import { ownerNames } from '../owner.ts';
 import { connectedTools, localCommands, localSkills } from './chat-instructions.ts';
 import { NATIVE_CLI_RULE } from '../live/cli-rule.ts';
-import { MAC_COMMAND_RULE } from '../live/mac-command.ts';
+import { macCommandsAvailable, MAC_COMMAND_RULE } from '../live/mac-command.ts';
 import { writeRuleFor } from '../live/writes.ts';
 import { LIST_TOOLS_RULE, RULE_TOOLS_RULE } from '../live/list-rule.ts';
 import { CALENDAR_TOOLS_RULE } from '../live/calendar-rule.ts';
@@ -611,7 +611,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
           ].join(' ')
         : workflow('writes', writeRuleFor(live.write.drafts))
       : '',
-    live?.write?.macCommand && !live.native && !brief ? MAC_COMMAND_RULE : '',
+    live?.write?.macCommand && !live.native && !brief && macCommandsAvailable()
+      ? MAC_COMMAND_RULE
+      : '',
     // A chat's list tools (docs/decisions/2026-12-07_chat-edits-the-list.md).
     brief && live.list
       ? 'For privacy changes use rule tools first. Respect readers, exceptions and discreet wording in everything shared, including calendar entries. Check list_rules and ask if unsure. Never add a Private line after rule tools. Use list_items for IDs. Change items once per request. Keep exact dates and zones. Mark draft words said="in_a_draft". For list, rule and event changes quote the user’s current words in because.'

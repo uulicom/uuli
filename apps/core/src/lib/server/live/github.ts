@@ -1,61 +1,66 @@
 import { detect, kindOf, projectURL } from '../../chats/forge.ts';
 import { githubEnv, validLogin } from './github-profile.ts';
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run } from '@uuli/platform';
-import { macCommandEnv } from './mac-command.ts';
+import { forgeEnvironment, forgeProgram, os, run, type ForgeTool } from '@uuli/platform';
 import { completeDraft, installer, githubRepo, type PullView } from './pull-policy.ts';
 import type { PullStatus } from '../../chats/pull-status.ts';
 
-const env = () => ({
-  ...macCommandEnv(),
-  GH_HOST: 'github.com',
-  GH_PROMPT_DISABLED: '1',
-  GIT_TERMINAL_PROMPT: '0',
-  GCM_INTERACTIVE: 'never',
-  GH_NO_UPDATE_NOTIFIER: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_NO_REPLACE_OBJECTS: '1'
-});
-const binary = (tool: 'gh' | 'glab' | 'az' = 'gh') => {
-  const gh = ['/opt/homebrew/bin/' + tool, '/usr/local/bin/' + tool, '/usr/bin/' + tool].find((p) =>
-    existsSync(p)
+function program(tool: ForgeTool) {
+  const target = forgeProgram(tool);
+  if (!target) throw new Error('Code host CLI unavailable');
+  return target;
+}
+
+// Git always passes its credential helper to sh, including on Windows.
+// Only fixed program paths and fixed flags are ever part of that command.
+function helper(tool: Exclude<ForgeTool, 'git'>) {
+  const { file, prefix } = program(tool);
+  const executable = [file.replaceAll('\\', '/'), ...prefix].map((s) => "'" + s + "'").join(' ');
+  if (tool !== 'az') return 'credential.helper=!' + executable + ' auth git-credential';
+  return (
+    'credential.helper=!f() { test "$1" = get || exit 0; t=$(' +
+    executable +
+    ' account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken --output tsv --only-show-errors) || exit 1; test -n "$t" || exit 1; printf "username=AzureDevOps\\npassword=%s\\n" "$t"; }; f'
   );
-  if (!gh) throw new Error('GitHub CLI unavailable');
-  return gh;
-};
-async function output(file: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
-  if (
-    file !== '/usr/bin/git' &&
-    !['gh', 'glab', 'az'].some((t) =>
-      ['/opt/homebrew/bin/', '/usr/local/bin/', '/usr/bin/'].some((dir) => file === dir + t)
-    )
-  )
-    throw new Error('Unsupported executable');
-  const r = await run(file, args, {
-    cwd: '/',
-    env: { ...env(), ...githubEnv(), ...extra },
+}
+
+async function output(tool: ForgeTool, args: string[], extra: NodeJS.ProcessEnv = {}) {
+  const { file, prefix } = program(tool);
+  const { cwd, env } = forgeEnvironment();
+  const r = await run(file, [...prefix, ...args], {
+    cwd,
+    env: {
+      ...env,
+      ...githubEnv(),
+      GH_HOST: 'github.com',
+      GH_PROMPT_DISABLED: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      GIT_CONFIG_GLOBAL: os === 'win32' ? 'NUL' : '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_ALLOW_PROTOCOL: 'https',
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no',
+      AZURE_CORE_COLLECT_TELEMETRY: 'false',
+      GLAB_CHECK_UPDATE: 'false',
+      ...extra
+    },
     timeoutMs: 45000
   });
-  if (!r.ok) throw new Error('GitHub operation failed');
+  if (!r.ok) throw new Error('Code host operation failed');
   return r.stdout.trim();
 }
-export const forgeOutput = (tool: 'gh' | 'glab' | 'az', args: string[]) =>
-  output(binary(tool), args, {
-    AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no',
-    AZURE_CORE_COLLECT_TELEMETRY: 'false',
-    GLAB_CHECK_UPDATE: 'false'
-  });
+export const forgeOutput = (tool: 'gh' | 'glab' | 'az', args: string[]) => output(tool, args);
 const api = async (path: string, ...args: string[]) =>
-  JSON.parse(await output(binary(), ['api', path, ...args]));
-export const account = () => output(binary(), ['api', 'user', '--jq', '.id']);
+  JSON.parse(await output('gh', ['api', path, ...args]));
+export const account = () => output('gh', ['api', 'user', '--jq', '.id']);
 export async function origin(folder: string, allForges = false) {
   const parse = allForges ? detect : githubRepo;
   const git = (...args: string[]) =>
-    output('/usr/bin/git', [
+    output('git', [
       '-C',
       folder,
       '-c',
@@ -114,7 +119,7 @@ export async function verifiedPull(repo: string, number: number, sha: string) {
     githubRepo('https://github.com/' + repo) !== repo
   )
     return false;
-  const result = await output(binary(), [
+  const result = await output('gh', [
     'api',
     'repos/' + repo + '/pulls/' + number,
     '--jq',
@@ -224,22 +229,16 @@ export async function push(
     throw Error('Unverified destination');
   const dir = await mkdtemp(join(tmpdir(), 'uuli-publish-'));
   try {
-    await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
+    await output('git', ['init', '--bare', '--template=', dir]);
     if (expected) await writeFile(join(dir, 'pre-push'), checkUpdate, { flag: 'wx', mode: 0o700 });
     await output(
-      '/usr/bin/git',
+      'git',
       [
         '--git-dir=' + dir,
         '-c',
         'core.hooksPath=' + (expected ? dir : '/dev/null'),
         '-c',
-        kind === 'ado'
-          ? 'credential.helper=!f() { test "$1" = get || exit 0; t=$(' +
-            binary('az') +
-            ' account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken --output tsv --only-show-errors) || exit 1; test -n "$t" || exit 1; printf "username=AzureDevOps\\npassword=%s\\n" "$t"; }; f'
-          : 'credential.helper=!' +
-            binary(kind === 'gitlab' ? 'glab' : 'gh') +
-            ' auth git-credential',
+        helper(kind === 'ado' ? 'az' : kind === 'gitlab' ? 'glab' : 'gh'),
         '-c',
         'credential.useHttpPath=true',
         '-c',
@@ -301,7 +300,7 @@ export async function openPull(
 }
 export async function viewPull(job: PullStatus): Promise<PullView> {
   return JSON.parse(
-    await output(binary(), [
+    await output('gh', [
       'pr',
       'view',
       String(job.number),
@@ -380,15 +379,15 @@ export async function fetchMerge(common: string, repo: string, sha: string) {
 async function fetchObject(common: string, repo: string, ref: string) {
   const dir = await mkdtemp(join(tmpdir(), 'uuli-fetch-'));
   try {
-    await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
+    await output('git', ['init', '--bare', '--template=', dir]);
     const git = ['--git-dir=' + dir, '-c', 'core.hooksPath=/dev/null'];
     const objects = { GIT_OBJECT_DIRECTORY: join(common, 'objects') };
     await output(
-      '/usr/bin/git',
+      'git',
       [
         ...git,
         '-c',
-        'credential.helper=!' + binary() + ' auth git-credential',
+        helper('gh'),
         'fetch',
         '--no-auto-maintenance',
         '--no-tags',
@@ -398,11 +397,7 @@ async function fetchObject(common: string, repo: string, ref: string) {
       ],
       objects
     );
-    return await output(
-      '/usr/bin/git',
-      [...git, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'],
-      objects
-    );
+    return await output('git', [...git, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'], objects);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -411,7 +406,7 @@ async function fetchObject(common: string, repo: string, ref: string) {
 // Only project login metadata leaves gh. Never request token fields.
 export async function logins() {
   const rows: unknown = JSON.parse(
-    await output(binary(), [
+    await output('gh', [
       'auth',
       'status',
       '--hostname',
