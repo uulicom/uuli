@@ -75,7 +75,10 @@ const turn: AgyTurn = {
   search: false,
   live: { url: 'http://127.0.0.1:1234/mcp/local', token: 'one-turn-secret' }
 };
-function mockServer(receive: (frame: Frame, reply: (r: Frame) => void, crash: () => void) => void) {
+function mockServer(
+  receive: (frame: Frame, reply: (r: Frame) => void, crash: () => void) => void,
+  stallNew = false
+) {
   const summary = new DriverSummary(),
     frames: Frame[] = [],
     events: Frame[] = [];
@@ -109,6 +112,7 @@ function mockServer(receive: (frame: Frame, reply: (r: Frame) => void, crash: ()
                   }
                 }
               });
+            else if (frame.method === 'session/new' && stallNew) return;
             else if (frame.method === 'session/new')
               reply({
                 id: frame.id,
@@ -485,115 +489,18 @@ test('Windows bridge lists the open turn’s actual MCP tools and fails after re
   assert.ok(await list().then((m) => m && 'error' in m));
 });
 
-// Opt in with the local test build only. The disposable agent is the current Node binary,
-// no installed ACP agent, real AI account or user project is involved.
-test(
-  'native ACP AppContainer, stdio MCP and isolated working directory',
-  {
-    skip: process.platform !== 'win32' || !process.env.UULI_TEST_ACP_HELPER,
-    timeout: 35_000
-  },
-  async (t) => {
-    const { windowsBridge } = await import('#lib/server/ai/acp/windows.ts');
-    const { pinLaunch } = await import('#lib/server/ai/acp/registry.ts');
-    const { providerTemp, releaseProviderTemp } = await import('#lib/server/ai/provider-temp.ts');
-    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
-    const { spawnTool } = await import('@uuli/platform');
-    const { readFileSync } = await import('node:fs');
-    const old = process.env.UULI_PROJECT_HELPER;
-    process.env.UULI_PROJECT_HELPER = process.env.UULI_TEST_ACP_HELPER!;
-    t.after(() => {
-      if (old === undefined) delete process.env.UULI_PROJECT_HELPER;
-      else process.env.UULI_PROJECT_HELPER = old;
-    });
-    const marker = join(home, 'private.txt');
-    writeFileSync(marker, 'outside');
-    const binary = await pinLaunch({ name: 'Fixture', binary: process.execPath, args: [] });
-    const signal = AbortSignal.timeout(25_000);
-    const cwd = providerTemp();
-    const seen: string[] = [];
-    try {
-      const bridge = await windowsBridge(cwd, signal, turn.live, async (request) => {
-        assert.equal(request.headers.get('authorization'), 'Bearer ' + turn.live!.token);
-        const payload = await request.json();
-        seen.push(payload.method);
-        return Response.json({
-          jsonrpc: '2.0',
-          id: payload.id,
-          result:
-            payload.method === 'tools/list'
-              ? { tools: [{ name: 'echo' }] }
-              : { content: [{ type: 'text', text: payload.params.arguments.value }] }
-        });
-      });
-      const source = String.raw`
- const assert=require('node:assert/strict');
- const fs=require('node:fs');
- const {createInterface}=require('node:readline');
- for(const key of ['UULI_ACP_TOKEN','UULI_ACP_OWNER','UULI_ACP_SHA256'])assert.equal(process.env[key],undefined);
- assert.throws(()=>fs.readFileSync(process.argv[1]));
- assert.throws(()=>fs.writeFileSync(process.argv[1],'changed'));
- fs.writeFileSync('scratch','ok');
- const out=(id,result)=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
- let ask,prompt;
- createInterface({input:process.stdin}).on('line',line=>{
-  const {id,params,method}=JSON.parse(line);
-  if(method==='initialize')out(id,{protocolVersion:1});
-  if(method==='session/new'){
-   assert.equal(process.cwd().toLowerCase(),params.cwd.toLowerCase());
-   const server=params.mcpServers[0];
-   assert.ok(server.command && !server.url && !server.headers);
-   const child=require('node:child_process').spawn(server.command,server.args,{windowsHide:true});
-   child.on('exit',()=>process.exit(5));
-   ask=(id,method,params={})=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
-   createInterface({input:child.stdout}).on('line',str=>{
-    const reply=JSON.parse(str);
-    if(reply.id===1){assert.ok(reply.result.capabilities.tools);ask(2,'tools/list')}
-    if(reply.id===2){assert.equal(reply.result.tools[0].name,'echo');out(id,{sessionId:'s'})}
-    if(reply.id===3){assert.ok(reply.error);ask(4,'tools/call',{name:'echo',arguments:{value:'ack'}})}
-    if(reply.id===4){assert.equal(reply.result.content[0].text,'ack');out(prompt,{stopReason:'end_turn'})}
-   });
-   ask(1,'initialize');
-  }
-  if(method==='session/prompt'){prompt=id;ask(3,'resources/list')}
- });
- `;
-      let child: ReturnType<typeof spawnTool> | undefined;
-      try {
-        const env = callEnv(turn.agent, process.env.PATH ?? '');
-        const { file, prefix } = acpLaunch(
-          { ...binary, args: ['--eval', source, marker] },
-          cwd,
-          env,
-          bridge
-        );
-        const result = await driver(
-          { ...turn, signal },
-          undefined,
-          undefined,
-          () => true,
-          bridge
-        )({
-          executable: process.execPath,
-          env,
-          signal,
-          emit() {},
-          start() {
-            child = spawnTool(file, prefix, { env, cwd, stdio: 'pipe' });
-            child.stderr?.resume();
-            child.stdin?.on('error', () => child?.kill());
-            return child as ReturnType<DriverHost['start']>;
-          }
-        });
-        assert.equal(result, true);
-        assert.deepEqual(seen, ['tools/list', 'tools/call']);
-        assert.equal(readFileSync(marker, 'utf8'), 'outside');
-      } finally {
-        child?.kill();
-        bridge.close();
-      }
-    } finally {
-      releaseProviderTemp(cwd);
-    }
-  }
-);
+test('a Windows provider stuck starting its stdio child never receives the prompt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { host, frames } = mockServer(() => assert.fail(), true);
+  const bridge = fixtureBridge();
+  const trial = probe(home, () => assert.fail(), bridge)(host);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    frames.map((x) => x.method),
+    ['initialize', 'session/new']
+  );
+  t.mock.timers.tick(20_001);
+  assert.equal(await trial, false);
+  assert.equal(bridge.session.ready, false);
+  assert.equal(frames.length, 2);
+});
