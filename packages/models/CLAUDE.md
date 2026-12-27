@@ -37,6 +37,7 @@ Local models through `@huggingface/transformers` on onnxruntime-node: `Xenova/bg
   - **A lighter tokenizer.** `lightenTokenizers()` swaps transformers.js's letter-by-letter tree of word pieces for a set of the pieces; the tokens are identical (`test/light.test.ts`). The raw word list from tokenizer.json is let go once read (`letGoOfWordList`).
   - **One tokenizer per distinct tokenizer.json** in a thread (`tokenizerFor`), so models fine-tuned from the same base share it. The embedding thread has its own.
 - Uuli's own voice (`docs/decisions/2026-12-04_uuli-speaks-with-its-own-voice.md`): Kyutai's Pocket TTS in `assets/pocket-tts`, fetched once by `npm run fetch-voice -w @uuli/models` (add `-- --target win32-x64` and the like for another system's program), each file checked against a pinned SHA-256.
+  - `scripts/voice-download.ts` reuses the local English config only when its hash matches the voice pack in `runtime.json`. A fresh fetch verifies both the upstream bytes and the localized result. Keep both pins in sync when updating the model.
   - `<platform>-<arch>/pocket-tts`: Kyutai's program, release v4.0.1, MIT.
   - `model/`: the English model with voice copying, its tokenizer, and Kyutai's `english.yaml` pointed at them by relative paths; CC BY 4.0, credited in `NOTICE.txt`. The model sits behind Kyutai's terms page: accept them once on huggingface.co/kyutai/pocket-tts and sign in (`uvx hf auth login` or `HF_TOKEN`) before fetching.
   - `voices/uuli.safetensors`: Uuli's approved voice for public distribution.

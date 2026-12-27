@@ -30,6 +30,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureVoiceConfig, fetchPinned } from './voice-download.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'pocket-tts');
 
@@ -95,31 +96,14 @@ function hfToken() {
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
-async function download(what, { url, sha256: want, gated }) {
+async function download(what, pin) {
   const headers = {};
-  const token = gated ? hfToken() : null;
-  if (gated && !token)
-    throw new Error(`No Hugging Face sign-in on this computer.\n${HOW_TO_ACCESS}`);
-  if (token) headers.authorization = `Bearer ${token}`;
-  let r;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      r = await fetch(url, { headers, redirect: 'follow' });
-      break;
-    } catch (e) {
-      // A dropped connection: try twice more before giving up.
-      if (attempt === 3) throw new Error(`${what}: ${e instanceof Error ? e.message : e} (${url})`);
-      await new Promise((res) => setTimeout(res, 2000 * attempt));
-    }
+  if (pin.gated) {
+    const token = hfToken();
+    if (!token) throw new Error(`No Hugging Face sign-in on this computer.\n${HOW_TO_ACCESS}`);
+    headers.authorization = `Bearer ${token}`;
   }
-  if (r.status === 401 || r.status === 403)
-    throw new Error(`Hugging Face refused ${what} (${r.status}).\n${HOW_TO_ACCESS}`);
-  if (!r.ok) throw new Error(`${what}: ${r.status} ${r.statusText} from ${url}`);
-  const buf = Buffer.from(await r.arrayBuffer());
-  const got = sha256(buf);
-  if (got !== want)
-    throw new Error(`${what} is not the pinned file: sha256 ${got}, expected ${want}`);
-  return buf;
+  return fetchPinned(what, pin, { headers, accessHelp: pin.gated ? HOW_TO_ACCESS : undefined });
 }
 
 /** The file already there, if it is the pinned one. */
@@ -180,16 +164,7 @@ async function fetchModel() {
     console.log(`  ${file}: ${spec.url}`);
     writeFileSync(path, await download(what, spec));
   }
-  // Kyutai's config, pointed at the two files beside it. Paths are relative: the program runs
-  // in this folder, so the app can move.
-  const config = (await download('the config', CONFIG)).toString('utf8');
-  const local = config
-    .replace(/^weights_path: .*$/m, 'weights_path: model.safetensors')
-    .replace(/^weights_path_without_voice_cloning: .*\n/m, '')
-    .replace(/^(\s*)tokenizer_path: .*$/m, '$1tokenizer_path: tokenizer.json');
-  if (/hf:\/\//.test(local))
-    throw new Error('The config still names a file online; update fetch-voice.mjs.');
-  writeFileSync(join(dir, 'english.yaml'), local);
+  await ensureVoiceConfig(join(dir, 'english.yaml'), () => download('the config', CONFIG));
 }
 
 const args = process.argv.slice(2);
