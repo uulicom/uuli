@@ -1,6 +1,7 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, tick } from 'svelte';
+  import { Portal } from 'bits-ui';
   import { Refused } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import UsageRing from './UsageRing.svelte';
@@ -150,135 +151,142 @@
   </button>
 {/if}
 
-<dialog
-  bind:this={dialog}
-  onkeydown={cycle}
-  aria-labelledby="compact-title"
-  class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
-  oncancel={(event) => {
-    event.preventDefault();
-    cancel();
-  }}
-  onclose={() => {
-    focus = failure = answer = '';
-    if (keyboardOpen) trigger?.focus();
-    else trigger?.blur();
-  }}
->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h2 class="text-heading font-semibold" id="compact-title">Compact context</h2>
-    {#if report?.window && percent !== undefined}
-      <div class="flex items-center gap-2.5 text-end tabular-nums">
-        <div>
-          <p class="text-small font-medium">
-            {report.provider === 'claude' ? '≈' : ''}{percent}% left
-          </p>
-          <p class="text-caption text-content-secondary">
-            {report.provider === 'claude' ? '≈' : ''}{report.window.used.toLocaleString()} of {report.window.limit.toLocaleString()}
-            tokens
-          </p>
-        </div>
-        <span class={low ? 'text-status-caution-label' : 'text-accent-label'}>
-          <UsageRing left={percent} size={44} />
-        </span>
-      </div>
-    {/if}
-  </div>
-  {#if report?.window}
-    <section class="border-border-subtle mt-4 border-t pt-3 text-small" aria-label="Context usage">
-      {#if rows.length}
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="font-medium">What's using context</h3>
-          <button
-            type="button"
-            class="text-caption text-accent-label hover:bg-surface-card-hover rounded-6 inline-flex items-center gap-1 px-1.5 py-1"
-            aria-expanded={explain}
-            aria-label={report.provider === 'codex'
-              ? 'About Uuli’s Codex estimates'
-              : report.provider === 'agy'
-                ? 'About Antigravity’s estimates'
-                : 'About Claude’s estimates'}
-            onclick={() => (explain = !explain)}
-          >
-            {report.provider === 'codex'
-              ? 'Estimate'
-              : report.provider === 'agy'
-                ? 'Antigravity estimate'
-                : 'Claude estimate'}
-            <Icon name="info" size={15} />
-          </button>
-        </div>
-        {#if explain}
-          <p class="text-caption text-content-secondary bg-surface-card-hover rounded-8 mt-1 p-2">
-            {#if report.provider === 'codex'}
-              Codex gives us the total, but we wish it shared the breakdown too. 😉 Uuli estimates
-              each category from the text it sends and the reply size. Unattributed context is what
-              remains after those estimates. It can include provider instructions, tools, images and
-              estimation error.
-            {:else}
-              Claude estimates these categories locally. Tool results and Uuli background can count
-              toward the conversation. The estimates may not add up to the total.
-            {/if}
-          </p>
-        {/if}
-        <dl class="mt-2 grid gap-1.5">
-          {#each rows as row}
-            <div class="flex items-center justify-between gap-3">
-              <dt class="text-content-secondary">{row.label}</dt>
-              <dd class="tabular-nums">{row.tokens.toLocaleString()}</dd>
-            </div>
-          {/each}
-        </dl>
-      {:else}
-        <p class="text-caption text-content-secondary">No breakdown was recorded for this reply.</p>
-      {/if}
-      {#if report.window.reserve}
-        <p class="text-caption text-content-secondary mt-2">
-          Claude reserves about {report.window.reserve.toLocaleString()} tokens for compaction.
-        </p>
-      {/if}
-    </section>
-  {/if}
-  <div class="bg-accent-surface rounded-8 mt-4 px-3 py-2.5">
-    <div class="flex flex-wrap items-center justify-between gap-1 text-small font-medium">
-      <span class="inline-flex items-center gap-1.5">
-        <Icon name="memory" size={16} /> Uuli memory
-      </span>
-      <span class="text-accent-label text-caption">Outside context</span>
-    </div>
-    <p class="text-caption text-content-secondary mt-1">
-      Memory stored on your {platform.words.computer} uses no context. Only the details Uuli includes
-      in a prompt or returns from a lookup count.
-    </p>
-  </div>
-  <form
-    class="mt-4 grid gap-4"
-    onsubmit={(event) => {
+<Portal>
+  <dialog
+    bind:this={dialog}
+    onkeydown={cycle}
+    aria-labelledby="compact-title"
+    class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
+    oncancel={(event) => {
       event.preventDefault();
-      void compact();
+      cancel();
+    }}
+    onclose={() => {
+      focus = failure = answer = '';
+      if (keyboardOpen) trigger?.focus();
+      else trigger?.blur();
     }}
   >
-    <label class="grid gap-2">
-      <span class="flex items-baseline gap-2 font-medium">
-        What to keep <span class="text-caption text-content-secondary font-normal">Optional</span>
-      </span>
-      <textarea
-        bind:this={field}
-        bind:value={focus}
-        readonly={busy}
-        rows="3"
-        maxlength="4000"
-        class="field min-h-20 w-full resize-y px-3 py-2"
-        placeholder="Decisions, open questions and next steps"></textarea>
-    </label>
-    {#if failure}<p role="alert" class="text-small text-status-danger-label">{failure}</p>{/if}
-    <div class="flex flex-wrap justify-end gap-2">
-      <Button variant="quiet" onclick={cancel}>Cancel</Button>
-      <Button type="submit" {busy}>
-        {#if !busy}<Icon name="compact" size={16} stroke={2} />{/if}{busy
-          ? 'Compacting…'
-          : 'Compact'}
-      </Button>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-heading font-semibold" id="compact-title">Compact context</h2>
+      {#if report?.window && percent !== undefined}
+        <div class="flex items-center gap-2.5 text-end tabular-nums">
+          <div>
+            <p class="text-small font-medium">
+              {report.provider === 'claude' ? '≈' : ''}{percent}% left
+            </p>
+            <p class="text-caption text-content-secondary">
+              {report.provider === 'claude' ? '≈' : ''}{report.window.used.toLocaleString()} of {report.window.limit.toLocaleString()}
+              tokens
+            </p>
+          </div>
+          <span class={low ? 'text-status-caution-label' : 'text-accent-label'}>
+            <UsageRing left={percent} size={44} />
+          </span>
+        </div>
+      {/if}
     </div>
-  </form>
-</dialog>
+    {#if report?.window}
+      <section
+        class="border-border-subtle mt-4 border-t pt-3 text-small"
+        aria-label="Context usage"
+      >
+        {#if rows.length}
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-medium">What's using context</h3>
+            <button
+              type="button"
+              class="text-caption text-accent-label hover:bg-surface-card-hover rounded-6 inline-flex items-center gap-1 px-1.5 py-1"
+              aria-expanded={explain}
+              aria-label={report.provider === 'codex'
+                ? 'About Uuli’s Codex estimates'
+                : report.provider === 'agy'
+                  ? 'About Antigravity’s estimates'
+                  : 'About Claude’s estimates'}
+              onclick={() => (explain = !explain)}
+            >
+              {report.provider === 'codex'
+                ? 'Estimate'
+                : report.provider === 'agy'
+                  ? 'Antigravity estimate'
+                  : 'Claude estimate'}
+              <Icon name="info" size={15} />
+            </button>
+          </div>
+          {#if explain}
+            <p class="text-caption text-content-secondary bg-surface-card-hover rounded-8 mt-1 p-2">
+              {#if report.provider === 'codex'}
+                Codex gives us the total, but we wish it shared the breakdown too. 😉 Uuli estimates
+                each category from the text it sends and the reply size. Unattributed context is
+                what remains after those estimates. It can include provider instructions, tools,
+                images and estimation error.
+              {:else}
+                Claude estimates these categories locally. Tool results and Uuli background can
+                count toward the conversation. The estimates may not add up to the total.
+              {/if}
+            </p>
+          {/if}
+          <dl class="mt-2 grid gap-1.5">
+            {#each rows as row}
+              <div class="flex items-center justify-between gap-3">
+                <dt class="text-content-secondary">{row.label}</dt>
+                <dd class="tabular-nums">{row.tokens.toLocaleString()}</dd>
+              </div>
+            {/each}
+          </dl>
+        {:else}
+          <p class="text-caption text-content-secondary">
+            No breakdown was recorded for this reply.
+          </p>
+        {/if}
+        {#if report.window.reserve}
+          <p class="text-caption text-content-secondary mt-2">
+            Claude reserves about {report.window.reserve.toLocaleString()} tokens for compaction.
+          </p>
+        {/if}
+      </section>
+    {/if}
+    <div class="bg-accent-surface rounded-8 mt-4 px-3 py-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-small font-medium">
+        <span class="inline-flex items-center gap-1.5">
+          <Icon name="memory" size={16} /> Uuli memory
+        </span>
+        <span class="text-accent-label text-caption">Outside context</span>
+      </div>
+      <p class="text-caption text-content-secondary mt-1">
+        Memory stored on your {platform.words.computer} uses no context. Only the details Uuli includes
+        in a prompt or returns from a lookup count.
+      </p>
+    </div>
+    <form
+      class="mt-4 grid gap-4"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void compact();
+      }}
+    >
+      <label class="grid gap-2">
+        <span class="flex items-baseline gap-2 font-medium">
+          What to keep <span class="text-caption text-content-secondary font-normal">Optional</span>
+        </span>
+        <textarea
+          bind:this={field}
+          bind:value={focus}
+          readonly={busy}
+          rows="3"
+          maxlength="4000"
+          class="field min-h-20 w-full resize-y px-3 py-2"
+          placeholder="Decisions, open questions and next steps"></textarea>
+      </label>
+      {#if failure}<p role="alert" class="text-small text-status-danger-label">{failure}</p>{/if}
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="quiet" onclick={cancel}>Cancel</Button>
+        <Button type="submit" {busy}>
+          {#if !busy}<Icon name="compact" size={16} stroke={2} />{/if}{busy
+            ? 'Compacting…'
+            : 'Compact'}
+        </Button>
+      </div>
+    </form>
+  </dialog>
+</Portal>

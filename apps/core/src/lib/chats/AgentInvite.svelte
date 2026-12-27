@@ -306,7 +306,7 @@
       else show();
     }}
   >
-    <Icon name="at" size={15} />Bring in an agent
+    <Icon name="at" size={15} />Invite agent
   </button>
   {#if open}
     <Portal>
@@ -317,7 +317,7 @@
         aria-label="Choose an agent"
       >
         <div class="mb-1.5 flex items-center justify-between gap-2 px-2 py-1.5">
-          <strong>Bring in an agent</strong>
+          <strong>Invite agent</strong>
           {#if library?.profiles.length}<button
               type="button"
               class="flex items-center gap-1 text-accent-label"
