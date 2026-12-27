@@ -8,7 +8,7 @@ import { concatBytes, randomBytes } from '@noble/hashes/utils.js';
 
 export const suite = 'ETSI-103744-1.2.2-CatKDF-HKDF-SHA256-X25519-MLKEM768';
 export const seedSize = 96;
-type Use = 'session' | 'drop';
+type Use = 'session' | 'drop' | 'box';
 
 function sized(value: Uint8Array, size: number) {
   if (value.length !== size) throw Error('Invalid hybrid key size');
@@ -25,7 +25,7 @@ function field(value: Uint8Array) {
 function combine(ec: Uint8Array, pq: Uint8Array, ma: Uint8Array, mb: Uint8Array, use: Use) {
   const secret = concatBytes(ec, pq);
   try {
-    const info = new TextEncoder().encode('uuli/3/' + use + '/' + suite);
+    const info = new TextEncoder().encode('uuli/4/' + use + '/' + suite);
     const context = sha256(concatBytes(field(info), field(ma), field(mb)));
     // Sections 7.4.2 and 8.2.3. No PSK, absent label, 32-byte output.
     return hkdf(sha256, secret, new Uint8Array(32), context, 32);

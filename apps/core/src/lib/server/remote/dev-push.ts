@@ -1,4 +1,4 @@
-import { createCipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import type { AlertRoute, Peer } from '@uuli/remote-protocol';
 import type { AlertTransport } from './alerts.ts';
 
@@ -6,8 +6,15 @@ type Store = {
   read(id: string): Promise<string | null>;
   write(id: string, value?: string): Promise<void>;
 };
+// Only store fingerprints alongside the token so the record fits one credential.
+const fingerprint = (value: string) => createHash('sha256').update(value).digest('base64url');
 const address = (peer: Peer, token: string, key?: string) =>
-  JSON.stringify([peer.identityPubKey, peer.dhPubKey, token, ...(key ? [key] : [])]);
+  JSON.stringify([
+    fingerprint(peer.identityPubKey),
+    fingerprint(peer.dhPubKey),
+    token,
+    ...(key ? [key] : [])
+  ]);
 
 function seal(key: string, route: AlertRoute, details: { title: string; body: string }) {
   const text = Buffer.from(JSON.stringify(details));
