@@ -1,5 +1,7 @@
 # live
 
+- `terminal.ts` rechecks the chat, worktree identity and file permissions before asking `../sign-in.ts` for a one-minute terminal grant. No command or folder arrives from the client.
+
 - `calendar.ts` signals waiting cards after saving them. `../remote/calendar.ts` checks which complete add-event cards are still visible. Only one answer runs per card.
 
 Claude and Codex work sessions and persistent Codex chats can call `share_update` to post a milestone in its own thread and continue. The callback belongs to that turn and returns only an acknowledgement. See `docs/decisions/2026-12-17_chat-updates-stay-with-the-answer.md`.

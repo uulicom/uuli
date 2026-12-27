@@ -1,5 +1,7 @@
 # apps/core
 
+- `src/lib/chats/TerminalDrawer.svelte`, `TerminalPane.svelte` and `terminal-client.ts` handle interactive desktop terminals. Run `node apps/core/scripts/terminal-check.ts` with Playwright Chromium for the simulated desktop checks.
+
 Uuli's app: one SvelteKit 3 server (adapter-node) on 127.0.0.1:4600 that serves the UI, runs the pipeline, holds memory and answers MCP.
 
 - The server answers only requests addressed to this Mac (`local-only.ts`: a Host other than `127.0.0.1`, `localhost` or `[::1]` gets a 403 before any route runs).

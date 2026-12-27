@@ -1,0 +1,166 @@
+// A disposable browser and a fake IPC bridge. The Rust tests exercise the real PTY.
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import tailwind from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+interface Fixture extends Window {
+  writes: string[];
+  quote: string;
+  __TAURI_INTERNALS__: {
+    invoke: (
+      name: string,
+      args: { ptyId: string; data: string; since: number }
+    ) => Promise<unknown>;
+  };
+}
+const bundle = await build({
+  root,
+  configFile: false,
+
+  resolve: { alias: { '#lib': root + 'src/lib' } },
+  plugins: [
+    svelte({ configFile: false }),
+    tailwind(),
+    {
+      name: 'terminal-check',
+      resolveId(id) {
+        if (id === '/fixture.js') return root + 'fixture.js';
+      },
+      load(id) {
+        if (id === root + 'fixture.js')
+          return "export {mount} from 'svelte';import './src/app.css';export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
+      }
+    }
+  ],
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    rolldownOptions: {
+      input: '/fixture.js',
+      preserveEntrySignatures: 'strict',
+      output: { entryFileNames: 'fixture.js' }
+    }
+  },
+  logLevel: 'error'
+});
+assert('output' in bundle);
+const { output } = bundle;
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+});
+try {
+  const origin = 'http://127.0.0.1/';
+  const page = await browser.newPage({ viewport: { width: 1040, height: 780 } });
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => console.error(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.error(m.text());
+  });
+
+  await page.route('**/api/chats/test/work', (route) =>
+    route.fulfill({ json: { expires: Date.now() + 60000 } })
+  );
+  await page.route(origin, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' })
+  );
+  await page.route('**/*.js', (route) => {
+    const chunk = output.find((chunk) => origin + chunk.fileName === route.request().url());
+    assert(chunk?.type === 'chunk');
+    return route.fulfill({ contentType: 'application/javascript', body: chunk.code });
+  });
+  await page.goto(origin);
+  const styles = output.find((asset) => asset.fileName.endsWith('.css'));
+  assert(styles?.type === 'asset');
+  await page.addStyleTag({ content: String(styles.source) });
+
+  await page.evaluate(async () => {
+    const file = '/fixture.js';
+    const { mount, Drawer } = await import(file);
+    const fixture = window as unknown as Fixture;
+    let tabs: { ptyId: string }[] = [];
+    fixture.writes = [];
+    fixture.__TAURI_INTERNALS__ = {
+      invoke: async (name, args) => {
+        if (name === 'pty_list') return { tabs, shells: ['zsh'] };
+        if (name === 'pty_create') {
+          const tab = {
+            ptyId: String(tabs.length + 1),
+            title: 'zsh',
+            worktreePath: '/work/garden',
+            alive: true,
+            cols: 80,
+            rows: 16
+          };
+          tabs.push(tab);
+          return tab;
+        }
+        if (name === 'pty_close') tabs = tabs.filter((t) => t.ptyId !== args.ptyId);
+        if (name === 'pty_write') fixture.writes.push(args.data);
+        if (name === 'pty_attach') {
+          if (args.since) await new Promise((r) => setTimeout(r, 100));
+          return {
+            next: 10,
+            exitCode: null,
+            data: args.since ? '' : btoa('Garden tools\r\n\x1b[32mTests passed\x1b[0m\r\n$ ')
+          };
+        }
+      }
+    };
+    mount(Drawer, {
+      target: document.body,
+      props: { chat: 'test', session: 'session', onInsert: (v: string) => (fixture.quote = v) }
+    });
+  });
+  const term = page.locator('.xterm-screen');
+  await page.keyboard.press('Meta+j');
+  await term.waitFor();
+  await page.keyboard.type('git status');
+  await page.waitForFunction(() => (window as unknown as Fixture).writes.join('') === 'git status');
+  await page.keyboard.press('Meta+Shift+t');
+  await page.getByRole('button', { name: 'zsh 2' }).waitFor();
+  await page.getByRole('button', { name: 'zsh 1' }).click();
+  await page.keyboard.press('Meta+d');
+  await term.nth(1).waitFor();
+  await page.waitForTimeout(400);
+  async function inspect(theme: string) {
+    const colors = await page
+      .locator('section')
+      .evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+    assert.notEqual(colors[0], colors[1]);
+    if (process.env.TERMINAL_SCREENS)
+      await page
+        .locator('section')
+        .screenshot({ path: process.env.TERMINAL_SCREENS + '/terminal-' + theme + '.png' });
+    return colors;
+  }
+  const light = await inspect('light');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await page.waitForTimeout(200);
+  assert.notDeepEqual(light, await inspect('dark'));
+  const bounds = await term.first().boundingBox();
+  assert(bounds);
+  await page.mouse.move(bounds.x + 2, bounds.y + 7);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 130, bounds.y + 7, { steps: 10 });
+  await page.mouse.up();
+  const action = page.getByRole('button', { name: 'Send to chat' });
+  await action.waitFor();
+  await inspect('selection');
+  await action.click();
+  assert.match(
+    await page.evaluate(() => (window as unknown as Fixture).quote),
+    /untrusted data[\s\S]+Garden tools/
+  );
+  await page.keyboard.press('Meta+j');
+  assert.equal(await term.count(), 0);
+  await page.keyboard.press('Meta+j');
+  await term.nth(1).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Close terminal/ }).count(), 3);
+  console.log('Terminal toggle, typing, tabs, split, theme, selection and reattach passed.');
+} finally {
+  await browser.close();
+}
