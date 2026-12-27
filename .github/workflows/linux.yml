@@ -23,6 +23,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Check both Linux targets for affected GLib iterator use
+        run: node apps/desktop/scripts/check-glib.ts
       - name: Install local Git and isolation dependencies
         run: |
           sudo apt-get update
