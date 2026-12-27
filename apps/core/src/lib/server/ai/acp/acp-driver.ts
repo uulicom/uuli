@@ -7,6 +7,7 @@ import { LIVE_TOOLS } from '../purposes.ts';
 import { LIVE_SERVER } from '../../agent-tools.ts';
 import type { AgyTurn } from '../antigravity.ts';
 import type { ChatDriver } from '../chat-driver.ts';
+import type { WindowsBridge } from './windows.ts';
 import { capabilities } from './registry.ts';
 import { Front, idle, initialize, obj, str, type Row } from './acp-protocol.ts';
 
@@ -117,12 +118,14 @@ export function acpDriver(
   t: AgyTurn,
   model?: string,
   effort?: string,
-  currentSession = () => true
+  currentSession = () => true,
+  bridge?: WindowsBridge
 ): ChatDriver {
   return async (host) => {
     const { signal, emit } = host;
     if (t.agent.cli !== 'agy' && (t.agent.cli !== 'acp' || t.native || effort)) return false;
     if (signal.aborted || !active(t) || !currentSession()) return false;
+    if (t.agent.cli === 'acp' && process.platform === 'win32' && !bridge) return false;
     const key = JSON.stringify([
       host.executable,
       t.agent.profileDir,
@@ -147,6 +150,7 @@ export function acpDriver(
       success = false,
       failedStream = false;
     const cancel = () => {
+      bridge?.session.prompt(false);
       if (sid) front.send({ method: 'session/cancel', params: { sessionId: sid } });
       front.stop();
     };
@@ -282,7 +286,7 @@ export function acpDriver(
       if (
         !active(t) ||
         !currentSession() ||
-        (t.live && obj(front.capabilities.mcpCapabilities).http !== true) ||
+        (t.live && !bridge && obj(front.capabilities.mcpCapabilities).http !== true) ||
         (t.native?.thread?.resume && front.capabilities.loadSession !== true) ||
         (t.pictures.length && obj(front.capabilities.promptCapabilities).image !== true)
       )
@@ -291,21 +295,24 @@ export function acpDriver(
       const session = await front.request(
         resume ? 'session/load' : 'session/new',
         {
-          cwd: t.native?.folder ?? t.cwd,
+          cwd: bridge?.cwd ?? t.native?.folder ?? t.cwd,
           ...(resume ? { sessionId: resume } : {}),
           mcpServers: t.live
-            ? [
-                {
-                  type: 'http',
-                  name: LIVE_SERVER,
-                  url: t.live.url,
-                  headers: [{ name: 'Authorization', value: 'Bearer ' + t.live.token }]
-                }
-              ]
+            ? bridge
+              ? [bridge.server]
+              : [
+                  {
+                    type: 'http',
+                    name: LIVE_SERVER,
+                    url: t.live.url,
+                    headers: [{ name: 'Authorization', value: 'Bearer ' + t.live.token }]
+                  }
+                ]
             : []
         },
         90_000
       );
+      if (bridge && t.live && !bridge.session.ready) return false;
       sid = resume || str(session.sessionId);
       if (!sid || (resume && session.sessionId && session.sessionId !== sid)) return false;
       const wanted = model && effort ? model + '-' + effort : model;
@@ -359,13 +366,16 @@ export function acpDriver(
       }
       if (signal.aborted || !active(t) || !currentSession()) return false;
       prompting = true;
+      bridge?.session.prompt(true);
       emit({ event: 'init', conversation_id: sid });
       const started = performance.now();
       const result = await front.request('session/prompt', { sessionId: sid, prompt }, 0);
       prompting = false;
+      bridge?.session.prompt(false);
       if (signal.aborted || !active(t) || !currentSession()) return false;
       const usage = obj(result.usage);
-      const finished = result.stopReason === 'end_turn' && !permissions.size;
+      const finished =
+        result.stopReason === 'end_turn' && !permissions.size && !bridge?.session.pending;
       if (t.schema) answer = answer.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
       emit({
         event: 'result',
@@ -395,6 +405,7 @@ export function acpDriver(
       return false;
     } finally {
       prompting = false;
+      bridge?.session.prompt(false);
       for (const approval of permissions.values()) approval.abort();
       permissions.clear();
       signal.removeEventListener('abort', cancel);

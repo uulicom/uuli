@@ -26,7 +26,7 @@ export async function GET() {
     preset
   }));
   const presets = (await detectAcp()).filter((p) => p.binary);
-  return reply({ connected, presets });
+  return reply({ connected, presets, windows: process.platform === 'win32' });
 }
 
 // The window lock runs first. Prompts and repository settings never reach this route.

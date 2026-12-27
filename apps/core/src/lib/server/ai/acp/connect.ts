@@ -6,6 +6,7 @@ import { openGate } from '../../gate/index.ts';
 import { sharingSignal } from '../../mcp-grants.ts';
 import { runCli } from '../run.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
+import { windowsBridge, type WindowsBridge } from './windows.ts';
 import { Front, initialize, str } from './acp-protocol.ts';
 import type { ChatDriver } from '../chat-driver.ts';
 import {
@@ -21,7 +22,11 @@ import {
   type AcpConnection
 } from './registry.ts';
 
-export function probe(cwd: string, receive: (info: AcpConnection) => void): ChatDriver {
+export function probe(
+  cwd: string,
+  receive: (info: AcpConnection) => void,
+  bridge?: WindowsBridge
+): ChatDriver {
   return async (host) => {
     if (host.signal.aborted) return false;
     const front = new Front(host);
@@ -37,9 +42,13 @@ export function probe(cwd: string, receive: (info: AcpConnection) => void): Chat
     try {
       const info = await initialize(front);
       if (!front.capabilities || host.signal.aborted) return false;
-      const session = await front.request('session/new', { cwd, mcpServers: [] });
+      const session = await front.request('session/new', {
+        cwd: bridge?.cwd ?? cwd,
+        mcpServers: bridge ? [bridge.server] : []
+      });
       if (!str(session.sessionId) || host.signal.aborted) return false;
-      receive(capabilities(info, front.capabilities, session));
+      const detected = capabilities(info, front.capabilities, session);
+      receive(bridge ? { ...detected, http: false, stdio: bridge.session.ready } : detected);
       return true;
     } catch {
       return false;
@@ -83,7 +92,9 @@ export async function connect(token: string, signal: AbortSignal) {
       await verifyLaunch(program);
       const cwd = providerTemp();
       let details: AcpConnection | undefined;
+      let bridge: WindowsBridge | undefined;
       try {
+        if (process.platform === 'win32') bridge = await windowsBridge(cwd, stop);
         const out = await runCli({
           cli: 'acp',
           agent: asAgent(id ?? 'probe'),
@@ -93,10 +104,12 @@ export async function connect(token: string, signal: AbortSignal) {
           ms: 25_000,
           signal: stop,
           acp: program,
-          driver: probe(cwd, (info) => (details = info))
+          acpBridge: bridge,
+          driver: probe(cwd, (info) => (details = info), bridge)
         });
         return { ok: out.code === 0 && !!details, tokens: null, details };
       } finally {
+        bridge?.close();
         releaseProviderTemp(cwd);
       }
     }

@@ -22,7 +22,7 @@
     badge?: string;
     connection: AcpConnection;
   };
-  type Catalog = { presets: AcpSpec[]; connected: Saved[] };
+  type Catalog = { windows: boolean; presets: AcpSpec[]; connected: Saved[] };
   let catalog = $state<Catalog | null>(null);
   let busy = $state(false),
     custom = $state(false),
@@ -78,7 +78,9 @@
     } catch {
       message = remove
         ? 'Could not remove the connection.'
-        : 'Unable to connect. Check your sign-in, ACP support and Private mode.';
+        : catalog?.windows
+          ? 'Check that Private mode is off and the .exe supports ACP without other files.'
+          : 'Unable to connect. Check your sign-in, ACP support and Private mode.';
     } finally {
       busy = false;
       review = null;
@@ -96,6 +98,7 @@
         <p class="text-small text-content-secondary">
           Use agents that speak the Agent Client Protocol (ACP) in chat and Ask Uuli. Agents with
           Uuli tool access can also join handoffs.
+          {#if catalog.windows}Choose a standalone .exe that works without saved sign-in files.{/if}
         </p>
       </div>
       {#each catalog.connected as item (item.id)}
@@ -107,7 +110,9 @@
           <div class="min-w-0 flex-1">
             <div class="font-medium wrap-anywhere">{item.name}</div>
             <div class="text-small text-content-secondary">
-              {item.connection.version || 'Version unknown'} · {item.connection.http
+              {item.connection.version || 'Version unknown'} · {(
+                catalog.windows ? item.connection.stdio : item.connection.http
+              )
                 ? 'Uuli tools'
                 : 'Chat only'}{item.connection.images ? ' · Images' : ''}
             </div>
@@ -208,7 +213,12 @@
       contact its own services. Only connect software you trust. This agent uses your existing AI
       sharing settings.
     </p>
-    {#if review.preset}<p>The program can read its own local sign-in and settings.</p>{/if}
+    {#if catalog?.windows}<p>
+        Windows runs a separate copy with internet access. It can’t read your existing sign-in or
+        personal files directly.
+      </p>{:else if review.preset}<p>
+        The program can read its own local sign-in and settings.
+      </p>{/if}
     <pre
       class="my-3 max-h-[28vh] overflow-auto text-small whitespace-pre-wrap wrap-anywhere"
       dir="ltr">{JSON.stringify(
@@ -217,8 +227,8 @@
         2
       )}</pre>
     <p>
-      The test checks the version and capabilities without sending a chat. Sign in with the agent
-      first.
+      The test checks the version and capabilities without sending a chat.
+      {#if !catalog?.windows}Sign in with the agent first.{/if}
     </p>
   </Confirm>
 {:else if remove}
