@@ -9,16 +9,26 @@ import { chatChoiceKey, idOf } from '../chat-models.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
+import { desktopBoxAvailable } from './desktop-box.ts';
+import { worktreeDesktop } from '../homes.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { failedChecks, matchesReview, nextState, installer, pushResult } from './pull-policy.ts';
 import * as github from './github.ts';
 import { watching, type PullStatus } from '../../chats/pull-status.ts';
 import type { ChatChoice } from '../../chats/models.ts';
 
+export function guestReviews() {
+  return worktreeDesktop() && desktopBoxAvailable();
+}
+export function reviewsAvailable() {
+  return macCommandsAvailable() || guestReviews();
+}
+
 export type Job = PullStatus & {
   account: string;
   profile: string;
   auto: boolean;
+  reviewedOnGuest?: true;
   mergedAt?: number;
   retryAt?: number;
   errors?: number;
@@ -38,14 +48,25 @@ export async function githubCall<T>(
   fn: () => Promise<T>,
   repo?: string
 ) {
-  if (repo && kindOf(repo) !== 'github') return githubLedger(bytes, fn, forgeName[kindOf(repo)]);
+  if (repo && kindOf(repo) !== 'github')
+    return recordCall(bytes, fn, forgeName[kindOf(repo)], true);
   const login = await githubLogin(chat);
-  if (!login) return githubLedger(bytes, fn);
-  return githubLedger(bytes, () => withGithubLogin(login, github.signedInUser, fn));
+  return recordCall(
+    bytes,
+    login ? () => withGithubLogin(login, github.signedInUser, fn) : fn,
+    'GitHub',
+    !!repo
+  );
 }
 export async function githubLedger<T>(bytes: number, fn: () => Promise<T>, to = 'GitHub') {
+  return recordCall(bytes, fn, to, false);
+}
+// Only scoped review operations can use the guest desktop. Mac-only workflow
+// sources, checkout, previews and native command sign-ins keep their original gate.
+async function recordCall<T>(bytes: number, fn: () => Promise<T>, to: string, review: boolean) {
   const gate = await openGate('live:pull_request');
-  if (!gate.fullText || !macCommandsAvailable()) throw new Error('Access changed');
+  if (!gate.fullText || !(review ? reviewsAvailable() : macCommandsAvailable()))
+    throw new Error('Access changed');
   const row = await recorded(
     { gate, to, profile: null, model: null, tools: false, bytes, pieces: 1 },
     async () => ({ ok: true, tokens: null, value: await fn() })
@@ -54,6 +75,8 @@ export async function githubLedger<T>(bytes: number, fn: () => Promise<T>, to = 
   return row.out.value;
 }
 export async function allowed(chat: string, job: Job) {
+  if (!macCommandsAvailable() && (!guestReviews() || !job.reviewedOnGuest || job.auto))
+    return false;
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
@@ -107,20 +130,31 @@ export async function approveReviewedPull(
     job.number !== expected.number ||
     job.base !== expected.base ||
     job.sha !== expected.sha ||
-    !macCommandsAvailable() ||
+    !reviewsAvailable() ||
     !(await allowed(chat, job))
   )
     return false;
   const { sessionOf } = await import('./session.ts');
   const { previewHead, worktreeDirty } = await import('./worktree.ts');
   const session = sessionOf(chat);
-  if (
-    !session?.worktree ||
-    session.worktree.branch !== job.branch ||
-    (await previewHead(session.worktree)) !== job.sha ||
-    (await worktreeDirty(session.worktree)) !== false
-  )
-    return false;
+  if (!session?.worktree || session.worktree.branch !== job.branch) return false;
+  const tree = session.worktree;
+  const current = async () => {
+    const active = sessionOf(chat);
+    if (active?.id !== session.id) return false;
+    if (
+      !macCommandsAvailable() &&
+      (!guestReviews() ||
+        !active.commandsFine ||
+        active.folder !== tree.folder ||
+        active.worktree?.common !== tree.common ||
+        active.worktree.branch !== tree.branch ||
+        (await github.origin(tree.folder, true).catch(() => null)) !== job.repo)
+    )
+      return false;
+    return (await previewHead(tree)) === job.sha && (await worktreeDirty(tree)) === false;
+  };
+  if (!(await current())) return false;
   const approved = {
     ...job,
     merge: true,
@@ -139,7 +173,7 @@ export async function approveReviewedPull(
   );
   if (
     !green ||
-    sessionOf(chat)?.id !== session.id ||
+    !(await current()) ||
     !(await allowed(chat, job)) ||
     !(await logApproval(chat, 'pull-request:merge', 'allowed', 'once'))
   )
@@ -203,7 +237,8 @@ async function monitor(chat: string, job: Job) {
             };
         }
         return ci;
-      }
+      },
+      job.repo
     );
     const retryAt = now + (elapsed < 600000 ? 30000 : 120000);
     return change(chat, job, result.state, {
@@ -283,7 +318,7 @@ async function poll(chat: string, job: Job) {
 }
 let busy = false;
 export async function pollPulls() {
-  if (busy || !macCommandsAvailable()) return;
+  if (busy || !reviewsAvailable()) return;
   busy = true;
   try {
     const rows = await (
@@ -297,7 +332,7 @@ export async function pollPulls() {
   }
 }
 export function startPulls() {
-  if (!macCommandsAvailable()) return;
+  if (!reviewsAvailable()) return;
   const host = globalThis as typeof globalThis & { uuliPullTimer?: ReturnType<typeof setInterval> };
   clearInterval(host.uuliPullTimer);
   host.uuliPullTimer = setInterval(
@@ -308,7 +343,7 @@ export function startPulls() {
 }
 
 export async function visiblePulls() {
-  if (!macCommandsAvailable()) return {};
+  if (!reviewsAvailable()) return {};
   const rows = await (
     await memory()
   ).db.query<{ key: string; value: Job }>(

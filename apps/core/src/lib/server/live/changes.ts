@@ -13,7 +13,8 @@ import {
   readFileSync,
   writeFileSync
 } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { gitFileName } from './worktree-paths.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { checkout, gitStatus, isRepo, undoCommit } from './commit.ts';
 import { counts, shownDiff, type DiffLine } from './diff.ts';
@@ -745,6 +746,7 @@ export async function undoSet(set: ChangeSet): Promise<{ undone: number; left: s
 
 /** Never stage a directory, a link or another checkout into the parent repo. */
 export function projectPath(folder: string, rel: string): boolean {
+  if (sep === '\\' && !gitFileName(rel)) return false;
   const parts = rel.split('/');
   let dir = folder;
   const target = join(folder, rel);
@@ -787,6 +789,8 @@ export function commandVersion(path: string) {
 export async function sessionFiles(session: Session, purpose: 'tool' | 'review' = 'tool') {
   const native = purpose === 'review' && session.preset?.native;
   const { chat, folder } = session;
+  // Match Git's POSIX status paths without treating a literal backslash on Unix as a separator.
+  const gitPath = (path: string) => relative(folder, path).split(sep).join('/');
   const checkedRoot = () => {
     if (!native) return true;
     return matchesCheckoutIdentity(folder, native.root);
@@ -835,7 +839,7 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
     if (!set.sessionId && set.at >= session.started) {
       for (const item of set.items) {
         if (item.previewOnly || item.state !== 'applied' || item.kind === 'commit') continue;
-        for (const f of item.changed ?? [relative(folder, item.path)]) {
+        for (const f of item.changed ?? [gitPath(item.path)]) {
           reviewable.delete(f);
           unrecorded.delete(f);
           skipped.set(f, 'Uuli couldn’t verify which session made this change.');
@@ -867,8 +871,8 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
           unrecorded.delete(path);
         }
       } else {
-        record(relative(folder, i.path), i.kind === 'move' ? null : i.last, i.dirty);
-        if (i.to) record(relative(folder, i.to), i.last, i.dirty);
+        record(gitPath(i.path), i.kind === 'move' ? null : i.last, i.dirty);
+        if (i.to) record(gitPath(i.to), i.last, i.dirty);
       }
     }
   }

@@ -276,8 +276,8 @@ export async function POST({ params, request }) {
     typeof body.sha === 'string' &&
     typeof body.state === 'string'
   ) {
-    if (!macCommandsAvailable()) return json({ ok: false });
-    const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
+    const { reviewsAvailable, stopWatch } = await import('#lib/server/live/pull-watch.ts');
+    if (!reviewsAvailable()) return json({ ok: false });
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
   }
   if (typeof body.reviewChanges === 'string') {

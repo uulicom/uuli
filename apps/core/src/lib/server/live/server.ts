@@ -76,6 +76,7 @@ import { inspectFields, inspectPreview } from './preview-inspect.ts';
 import { browsers, requestBrowser } from './preview-browser.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
+import { guestReviews } from './pull-watch.ts';
 import { publish, pullStatus } from './pull-request.ts';
 import { helpTopics } from '../ai/chat-instructions.ts';
 import { MAC_COMMAND_RULE } from './mac-command.ts';
@@ -2463,6 +2464,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       },
       ({ name }) => answer(turn, 'run_check', () => runCheck(turn, name))
     );
+  const managedReview =
+    guest &&
+    guestReviews() &&
+    !turn.native &&
+    !!turn.write.macCommand &&
+    !!turn.write.session?.worktree &&
+    !!turn.write.session.commandsFine;
   if (turn.write.macCommand) {
     if (turn.write.session?.worktree)
       server.registerTool(
@@ -2556,15 +2564,22 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           );
         }
       );
-    if (!guest && (turn.write.session?.worktree || turn.native))
+    if (managedReview || (!guest && (turn.write.session?.worktree || turn.native)))
       server.registerTool(
         'pull_request' satisfies LiveTool,
         {
           title: 'Manage a pull or merge request',
           description:
-            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            (guest
+              ? 'Use only open and status. Publishing requires separate approval every time. '
+              : 'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. ') +
+            'For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
-            action: z.enum(['open', 'status', 'checkout', 'update']),
+            action: z.enum(
+              guest
+                ? (['open', 'status'] as const)
+                : (['open', 'status', 'checkout', 'update'] as const)
+            ),
             number: z.number().int().positive().max(2147483647).optional(),
             title: z.string().trim().min(1).max(120).optional(),
             stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
@@ -2677,7 +2692,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
             : runCommand(turn, command, cwd, seconds)
         )
     );
-  if (os !== 'win32' && (!turn.native || turn.native.reviewMode === 'ask'))
+  if ((os !== 'win32' || managedReview) && (!turn.native || turn.native.reviewMode === 'ask'))
     server.registerTool(
       'commit' satisfies LiveTool,
       {

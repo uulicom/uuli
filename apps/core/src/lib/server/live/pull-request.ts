@@ -1,3 +1,4 @@
+import { forgeProgram } from '@uuli/platform';
 import { forge } from './forges/index.ts';
 import { reviewURL, reviewNumber, forgeName } from '../../chats/forge.ts';
 import { linkPull } from './resources.ts';
@@ -19,7 +20,7 @@ import { macCommandsAvailable, reviewable } from './mac-command.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
-import { githubCall, load, save } from './pull-watch.ts';
+import { githubCall, guestReviews, load, save } from './pull-watch.ts';
 import { directRequest, matchesReview } from './pull-policy.ts';
 import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
 import type { LinkedPull } from '../../chats/resources.ts';
@@ -56,13 +57,14 @@ export async function publish(
   const tree = session?.worktree;
   const native = turn.native;
   const chat = turn.chat;
+  const guest = !macCommandsAvailable();
   if (
     !work?.macCommand ||
     !session ||
     (!tree && !native) ||
     !chat ||
     chat !== work.chat ||
-    !macCommandsAvailable()
+    (guest && (!guestReviews() || !tree || native || update !== undefined))
   )
     return said('Start an isolated worktree in Uuli with commands enabled.');
   if (busy.has(chat)) return said('A pull request is already being prepared.');
@@ -76,6 +78,14 @@ export async function publish(
       ...(cancel ? [cancel] : [])
     ]);
     const { folder } = session;
+    if (guest) {
+      if (!tree || !session.commandsFine || tree.folder !== folder || !linked(tree))
+        return said(stopped);
+      if (!forgeProgram('git')) {
+        record('chat.pull', { outcome: 'error' }, 'warn');
+        return said('Install Git in its standard location before opening a code review.');
+      }
+    }
     const { branch, parent: sha } = await checkout(folder);
     const common = tree?.common ?? commonDir(folder);
     if (!common || !validRef(branch) || branch === 'HEAD' || branch.startsWith('refs/'))
@@ -86,6 +96,10 @@ export async function publish(
       const active: Session | null = await effectiveSession(chat);
       const choice = await (await memory()).getSetting<{ profile: string }>(chatChoiceKey(chat));
       return (
+        (!guest ||
+          (guestReviews() &&
+            active?.worktree?.common === common &&
+            active.worktree.folder === folder)) &&
         !signal.aborted &&
         !turn.closed &&
         access?.agent &&
@@ -147,13 +161,26 @@ export async function publish(
     const adapter = forge(repo);
     host = forgeName[adapter.kind];
     const gitHub = adapter.kind === 'github';
+    if (guest) {
+      const tool = gitHub ? 'gh' : adapter.kind === 'gitlab' ? 'glab' : 'az';
+      if (!forgeProgram(tool)) {
+        record('chat.pull', { outcome: 'error' }, 'warn');
+        return said(
+          'Install the ' +
+            (tool === 'az'
+              ? 'Azure CLI (az) and its Azure DevOps extension'
+              : host + ' CLI (' + tool + ')') +
+            ' in its standard location and sign in before opening a review.'
+        );
+      }
+    }
     const noun = adapter.kind === 'gitlab' ? 'merge request' : 'pull request';
     if (!gitHub && step === 'ci')
       return said(
         'Post-merge Actions monitoring is only available on GitHub. Choose checks or merge.'
       );
 
-    if (update === undefined && work.directPush && step === 'create') {
+    if (!guest && update === undefined && work.directPush && step === 'create') {
       const links = await pullLinks(chat);
       const request = work.directPush;
       const matches = links.filter(
@@ -207,6 +234,7 @@ export async function publish(
     if (parentBranch && (!validRef(parentBranch) || parentBranch.startsWith('refs/')))
       return said(stopped);
     const auto =
+      !guest &&
       gitHub &&
       !parentBranch &&
       !native &&
@@ -289,7 +317,7 @@ export async function publish(
         if (!(await stillValid()) || (await adapter.authStatus()) !== account)
           return said(
             phase +
-              (host === 'GitHub'
+              (host === 'GitHub' && !guest
                 ? ' Check the GitHub CLI login in Folder settings > CLI access.'
                 : ' Check your ' + host + ' CLI login.')
           );
@@ -301,6 +329,7 @@ export async function publish(
           base,
           account,
           auto,
+          ...(guest ? { reviewedOnGuest: true as const } : {}),
           profile,
           step,
           merge: merges(step),
@@ -339,7 +368,7 @@ export async function publish(
     record('chat.pull', { outcome: 'error' }, 'warn');
     return said(
       phase +
-        (host === 'GitHub'
+        (host === 'GitHub' && !guest
           ? ' Check the GitHub CLI login in Folder settings > CLI access.'
           : ' Check your ' + host + ' CLI login.')
     );

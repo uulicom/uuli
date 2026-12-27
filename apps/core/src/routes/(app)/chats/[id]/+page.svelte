@@ -3371,7 +3371,9 @@
             question goes to the host.
           </p>
         {/if}
-        {#if localProject && platform.macDesktop}<PullBar chat={id} />{/if}
+        {#if localProject && (platform.macDesktop || platform.projectCommands)}<PullBar
+            chat={id}
+          />{/if}
         {#if !localProject && (liveLine || updateCount)}
           <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center gap-2">
             {@render activity()}
