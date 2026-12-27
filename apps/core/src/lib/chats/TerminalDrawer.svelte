@@ -266,21 +266,24 @@
       {@const target = recovery}
       <div class="min-h-0 overflow-y-auto px-5 py-4">
         <div class="mx-auto flex max-w-[40rem] flex-col gap-2">
-          <h3 class="font-semibold text-content-primary">The previous working copy is missing</h3>
+          <h3 class="font-semibold text-content-primary">Your previous work session is closed.</h3>
           <p class="text-content-secondary">
-            A fresh isolated copy starts from the project’s current commit. Edits left in the
-            missing copy won’t carry over.
+            {target.original
+              ? 'Continue working in the primary project folder, or create a new work session?'
+              : 'Create a new work session?'}
           </p>
-          {#if target.original}
-            <p class="text-content-secondary">
-              Commands in the original folder can change your files directly in <bdi
-                class="break-all font-mono text-content-primary"
-              >
-                {target.project}
-              </bdi>.
-            </p>
-          {/if}
           <div class="mt-1 flex flex-wrap gap-2">
+            {#if target.original}
+              <Button
+                size="sm"
+                variant="secondary"
+                title={'Continue in ' + target.project}
+                disabled={busy}
+                onclick={() => void openTerminal(target.original)}
+              >
+                Continue
+              </Button>
+            {/if}
             <Button
               size="sm"
               disabled={busy}
@@ -289,18 +292,8 @@
                 onFresh(target.project);
               }}
             >
-              Review a fresh copy
+              Create New Work Session
             </Button>
-            {#if target.original}
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onclick={() => void openTerminal(target.original)}
-              >
-                Open original folder
-              </Button>
-            {/if}
           </div>
         </div>
       </div>

@@ -233,7 +233,10 @@ try {
   missing = false;
   recovery = true;
   await page.keyboard.press('Meta+j');
-  const fresh = page.getByRole('button', { name: 'Review a fresh copy' });
+  await page.getByText('Your previous work session is closed.', { exact: true }).waitFor();
+  const fresh = page.getByRole('button', { name: 'Create New Work Session' });
+  const resume = page.getByRole('button', { name: 'Continue', exact: true });
+  assert.equal(await resume.getAttribute('title'), 'Continue in ~/Garden');
   await fresh.waitFor();
   assert.equal(await term.count(), 0);
   if (process.env.TERMINAL_SCREENS)
@@ -244,7 +247,7 @@ try {
   assert.equal(await page.locator('body').getAttribute('data-fresh'), '~/Garden');
   assert.equal(originalRequests, 0);
   await page.keyboard.press('Meta+j');
-  await page.getByRole('button', { name: 'Open original folder' }).click();
+  await resume.click();
   await page.getByText('Original folder', { exact: true }).waitFor();
   await term.first().waitFor();
   assert.equal(originalRequests, 1);
