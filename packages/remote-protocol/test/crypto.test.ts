@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as etsi from '../etsi.ts';
 import {
+  verify as nativeVerify,
   createDecipheriv,
   createPublicKey,
   generateKeyPairSync,
@@ -47,14 +48,15 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
     dhKey = b64(new Uint8Array(32).fill(2));
   const sessionId = b64(new Uint8Array(32).fill(3));
   const message = { text: 'hello' };
-  const signed = sign({ signingKey, dhKey }, 'action', message);
+  const keys = generate({ signingKey, dhKey });
+  const signed = sign(keys, 'action', message);
   assert.equal(
-    signed.signature,
-    'l_PtOlYde2CGJxMPadRYZEhoiqp56tAc_5-_oLN1NHOt3kuN0jWXYFXB91hQ06vuPS90_rjWqlqY6ZDTKHRBAw'
+    b64(bytes(signed.signature, 3373).subarray(0, 64)),
+    'hl3u-WND4-Kgdjtk97HFhG91HNGXLp2O90esd5Kh2FUXcilo3bZbg3Jh6sB_6TIPMiGNyZrQXU8387lC7v0mDA'
   );
   // The v2 signing domain must not be accepted after an in-place upgrade.
   assert.throws(() =>
-    verify(identity({ signingKey, dhKey }, crypto.randomUUID(), 'Test'), 'action', {
+    verify(identity(keys, crypto.randomUUID(), 'Test'), 'action', {
       ...signed,
       signature:
         'NdSSWAw3VDtgZMdiQcFeOPIF6WGDwAKeoxEDi6XXUMyBrAzYumk7Alj26XnZi0J_hQBWO_7xSCO_N3tv37bTDA'
@@ -62,7 +64,7 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
   );
   // The v1 signing domain must not be accepted with an existing device identity.
   assert.throws(() =>
-    verify(identity({ signingKey, dhKey }, crypto.randomUUID(), 'Test'), 'action', {
+    verify(identity(keys, crypto.randomUUID(), 'Test'), 'action', {
       ...signed,
       signature:
         'GkG-n1CE88-R1-weaNuSQm6RpwIcYDO1nuEN3histoG5otXRsMUXPRrTQkHIPWFVO8m4jhJZMX7EW2D6F7ZQBQ'
@@ -70,8 +72,8 @@ test('native signing, directional keys and AEAD use the same bytes', () => {
   );
   const channel = session('phone', 'desktop', bytes(signingKey), sessionId, true);
   const frame = channel.encrypt(message);
-  assert.equal(frame.ciphertext, 'HpDLgRstfNOTb9oCaGdw_Q');
-  assert.equal(frame.tag, 'xn4urSBtU-Kb6zV4ZTxrdg');
+  assert.equal(frame.ciphertext, 'URY02PopN4SfsPSupqaLwA');
+  assert.equal(frame.tag, 'oBbOP5iane6mlzs-YPRrIQ');
 });
 test('a box is for one desktop and one claimed sender', () => {
   const message = { text: 'unpublished flyer' };
@@ -103,9 +105,15 @@ test('handshake binds both identity keys and ephemeral keys, rotates on reconnec
   assert.throws(() => source.encrypt('later'));
   const bad = initiate(generate(), phone, mac);
   assert.throws(() => answer(macKeys, mac, phone.deviceId, bad.hello, phone));
-  const qr = offer(macKeys, mac, 'account');
+  const qr = offer(mac, 'account');
   assert.throws(() => scan(qr.qr, 'other'));
-  const attempt = initiate(phoneKeys, phone, mac, scan(qr.qr, 'account').nonce);
+  const attempt = initiate(
+    phoneKeys,
+    phone,
+    scan(qr.qr, 'account').peer,
+    scan(qr.qr, 'account').nonce,
+    true
+  );
   assert.throws(() => answer(macKeys, mac, phone.deviceId, attempt.hello, undefined));
   assert.throws(() =>
     answer(macKeys, mac, phone.deviceId, attempt.hello, undefined, { ...qr, expiresAt: 0 })
@@ -313,7 +321,7 @@ test('file hash, size, authentication tag, nonce and key all have to match', () 
   assert.throws(() => encryptFile({ ...media, bytes: new Uint8Array(FILE_LIMIT + 1) }));
 });
 
-test('v3 attachments interoperate with the platform RFC 8439 implementation', () => {
+test('v4 attachments interoperate with the platform RFC 8439 implementation', () => {
   const original = new TextEncoder().encode('Synthetic attachment');
   const { manifest, data } = encryptFile({
     filename: 'sample.txt',
@@ -333,7 +341,7 @@ test('v3 attachments interoperate with the platform RFC 8439 implementation', ()
   );
 });
 
-test('v3 carries a fresh ETSI hybrid public key and a signed encapsulation on each connection', () => {
+test('v4 carries a fresh ETSI hybrid public key and a signed encapsulation on each connection', () => {
   const a = initiate(phoneKeys, phone, mac),
     b = initiate(phoneKeys, phone, mac);
   const hello = JSON.parse(a.hello.payload);
@@ -372,7 +380,7 @@ test('ETSI CatKDF agrees with an independent OpenSSL responder', () => {
   for (const use of ['session', 'drop'] as const) {
     const hash = createHash('sha256');
     const info = Buffer.from(
-      'uuli/3/' + use + '/ETSI-103744-1.2.2-CatKDF-HKDF-SHA256-X25519-MLKEM768'
+      'uuli/4/' + use + '/ETSI-103744-1.2.2-CatKDF-HKDF-SHA256-X25519-MLKEM768'
     );
     for (const item of [info, a.publicKey, reply]) {
       const n = Buffer.alloc(4);
@@ -405,4 +413,43 @@ test('reject incompatible signed suites and malformed shares', () => {
   assert.throws(() => etsi.encapsulate(ma, 'session'));
   assert.throws(() => etsi.decapsulate(new Uint8Array(1120), new Uint8Array(96), 'session'));
   a.destroy();
+});
+
+test('OpenSSL verifies each v4 signature and both components are required', () => {
+  const signed = sign(phoneKeys, 'action', { op: 'check' });
+  const sig = bytes(signed.signature, 3373),
+    pub = bytes(phone.identityPubKey, 1984);
+  const data = Buffer.from(JSON.stringify(['uuli/4', 'action', signed.payload]));
+  for (const [header, raw, proof] of [
+    ['302a300506032b6570032100', pub.subarray(0, 32), sig.subarray(0, 64)],
+    ['308207b2300b0609608648016503040312038207a100', pub.subarray(32), sig.subarray(64)]
+  ] as const) {
+    const key = createPublicKey({
+      key: Buffer.concat([Buffer.from(header, 'hex'), raw]),
+      type: 'spki',
+      format: 'der'
+    });
+    assert.ok(nativeVerify(null, data, key, proof));
+    assert.throws(() => verify(phone, 'action', { ...signed, signature: b64(proof) }));
+  }
+  for (const i of [0, 64]) {
+    const altered = sig.slice();
+    altered[i] ^= 1;
+    assert.throws(() => verify(phone, 'action', { ...signed, signature: b64(altered) }));
+  }
+});
+
+test('the QR binds both public keys without exposing the pairing secret in the signed greeting', () => {
+  const invitation = offer(mac);
+  assert.ok(invitation.qr.length < 1024);
+  const scanned = scan(invitation.qr);
+  for (const field of ['identityPubKey', 'dhPubKey'] as const) {
+    const mismatch = { ...scanned.peer, [field]: b64(new Uint8Array(32)) };
+    const start = initiate(phoneKeys, phone, mismatch, scanned.nonce, true);
+    assert.ok(!start.hello.payload.includes(scanned.nonce));
+    const response = answer(macKeys, mac, phone.deviceId, start.hello, undefined, invitation);
+    assert.throws(() => start.finish(response.reply));
+    start.destroy();
+    response.channel.close();
+  }
 });
