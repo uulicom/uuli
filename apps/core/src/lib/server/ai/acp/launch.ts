@@ -1,16 +1,16 @@
-import { realpathSync, existsSync } from 'node:fs';
+import { realpathSync, existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { linuxAcpLauncher } from '../claude-linux.ts';
 import { isolatedWindowsProgram, type WindowsBridge } from './windows.ts';
-import { unchanged, type AcpLaunch } from './registry.ts';
+import { macKiro, unchanged, type AcpLaunch } from './registry.ts';
 
 const profiles: Record<string, string[]> = {
   agy: ['.gemini/antigravity-cli'],
   opencode: ['.config/opencode', '.local/share/opencode/auth.json'],
   'cursor-agent': ['.cursor/cli-config.json', '.config/cursor'],
   gemini: ['.gemini/oauth_creds.json', '.gemini/google_accounts.json'],
-  'kiro-cli': ['.local/share/kiro-cli'],
+  'kiro-cli': process.platform === 'linux' ? ['.local/share/kiro-cli'] : [],
   pi: ['.pi/agent/auth.json', '.pi/agent/models.json']
 };
 
@@ -70,6 +70,32 @@ export function acpLaunch(
     '(allow file-write* file-read* (subpath (param "PRIVATE")) (literal "/dev/null"))'
   ];
   const params = ['-D', 'PROGRAM=' + target, '-D', 'HOME=' + home, '-D', 'PRIVATE=' + scratch];
+  if (macKiro(program)) {
+    // Kiro needs writable settings. Use a fresh home and link only the user's
+    // single database read-only. Never copy credentials into the scratch area.
+    const data = 'Library/Application Support/kiro-cli';
+    const db = join(home, data, 'data.sqlite3');
+    const info = lstatSync(db);
+    if (
+      !info.isFile() ||
+      info.uid !== process.getuid?.() ||
+      info.nlink !== 1 ||
+      (info.mode & 0o022) !== 0 ||
+      realpathSync(db) !== db
+    )
+      throw Error('Unavailable Kiro login.');
+    const temporary = mkdtempSync(join(scratch, 'kiro-'));
+    mkdirSync(join(temporary, data), { recursive: true, mode: 0o700 });
+    symlinkSync(db, join(temporary, data, 'data.sqlite3'));
+    env.HOME = temporary;
+    env.KIRO_HOME = join(temporary, '.kiro');
+    params.push('-D', 'KIRO_DB=' + db);
+    // SQLite checks the parent before following the link.
+    constraints.push(
+      '(allow file-read-metadata (literal "/Users"))',
+      '(allow file-read* (literal (param "KIRO_DB")))'
+    );
+  }
   for (const [i, file] of reads.entries()) {
     params.push('-D', 'READ' + i + '=' + file);
     constraints.push('(allow file-read* (subpath (param "READ' + i + '")))');

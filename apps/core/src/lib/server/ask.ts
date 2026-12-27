@@ -1707,6 +1707,7 @@ async function answerTurn(
   }
   const call = {
     ...request,
+    acpChatReply: agent.cli === 'acp' && !!input.chat && !input.spoken && !worker,
     backgroundBytes,
     onGeneratedImage: input.onGeneratedImage,
     onThreadReuse: () => {
@@ -2220,23 +2221,25 @@ async function answerTurn(
       ? workerTimeout
         ? 'This worker timed out while waiting for the AI to respond. Check any changes before retrying.'
         : 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
-      : agent.cli === 'agy' && (r.ok || r.why === 'unreadable' || r.why === 'canceled')
-        ? 'Antigravity ended this turn before writing a reply. Try again to continue.'
-        : agent.cli === 'grok' && !r.ok && r.why === 'canceled'
-          ? 'Grok Build stopped before finishing. A tool may have needed approval. Review any changes before retrying in Ask me.'
-          : !r.ok && r.why === 'permission_denied'
-            ? agent.cli === 'acp'
-              ? 'The ACP agent needs access. Ask it to use Uuli’s approved tools.'
-              : 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
-            : r.ok
-              ? UNREACHABLE
-              : providerMessage(
-                  agent,
-                  r.why,
-                  turn?.native
-                    ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
-                    : UNREACHABLE
-                );
+      : agent.cli === 'acp' && (r.ok || r.why === 'unreadable')
+        ? 'The agent finished, but Uuli couldn’t read its reply. Try again.'
+        : agent.cli === 'agy' && (r.ok || r.why === 'unreadable' || r.why === 'canceled')
+          ? 'Antigravity ended this turn before writing a reply. Try again to continue.'
+          : agent.cli === 'grok' && !r.ok && r.why === 'canceled'
+            ? 'Grok Build stopped before finishing. A tool may have needed approval. Review any changes before retrying in Ask me.'
+            : !r.ok && r.why === 'permission_denied'
+              ? agent.cli === 'acp'
+                ? 'The ACP agent needs access. Ask it to use Uuli’s approved tools.'
+                : 'Antigravity stopped because access was denied. Try again, or ask it to use Uuli’s file tools for folders outside this worktree.'
+              : r.ok
+                ? UNREACHABLE
+                : providerMessage(
+                    agent,
+                    r.why,
+                    turn?.native
+                      ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
+                      : UNREACHABLE
+                  );
   if (workerTimeout && worker && !delivered) {
     worker.report = { ...worker.report, outcome: 'failed', summary: failure };
   }

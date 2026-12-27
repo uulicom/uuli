@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { connect, prepare } from '#lib/server/ai/acp/connect.ts';
+import { connect, prepare, ConnectionFailure } from '#lib/server/ai/acp/connect.ts';
 import {
   detectAcp,
   disconnect,
@@ -49,7 +49,9 @@ export async function POST({ request }: { request: Request }) {
     if (data.action === 'remove') await disconnect(data.id);
     else await connect(data.token, request.signal);
     return reply({ ok: true });
-  } catch {
+  } catch (cause) {
+    if (data.action === 'connect' && cause instanceof ConnectionFailure)
+      return reply({ ok: false, issue: cause.issue });
     error(
       409,
       data.action === 'prepare'

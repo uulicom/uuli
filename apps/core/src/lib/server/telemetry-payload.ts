@@ -57,6 +57,17 @@ function summary(primary: Row, rows: Row[]) {
   const cli = same.find((r) => r.event === 'cli.version');
   const data: Record<string, unknown> = {};
   Object.assign(data, cli?.data, start?.data, ai?.data, primary.data);
+  // Keep the underlying failure visible when chat.failed wins deduplication.
+  const failure = same.find((r) => r.event === 'acp.failure');
+  if (failure) {
+    const acp = events['acp.failure'].parse(failure.data);
+    return {
+      primaryEvent: primary.event,
+      provider: acp.agent,
+      reason: acp.reason,
+      durationMs: acp.ms
+    };
+  }
   const frame = primary.frames?.[0];
   const native =
     primary.event === 'app.crash' ? events['app.crash'].safeParse(primary.data).data : undefined;
@@ -100,6 +111,7 @@ export function payload(
       .filter((r) => !(r.at === primary.at && r.span === primary.span && r.event === primary.event))
       .sort(
         (a, b) =>
+          Number(b.event === 'acp.failure') - Number(a.event === 'acp.failure') ||
           Number(b.event === 'reveal.outcome') - Number(a.event === 'reveal.outcome') ||
           Number(!!b.reference) - Number(!!a.reference)
       )

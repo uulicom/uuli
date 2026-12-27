@@ -4,7 +4,15 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { join } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
-import { writeFileSync } from 'node:fs';
+import {
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync
+} from 'node:fs';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '#lib/server/ai/chat-driver.ts';
 import type { AgyTurn } from '#lib/server/ai/antigravity.ts';
@@ -77,7 +85,8 @@ const turn: AgyTurn = {
 };
 function mockServer(
   receive: (frame: Frame, reply: (r: Frame) => void, crash: () => void) => void,
-  stallNew = false
+  stallNew = false,
+  failure?: { method: string; code: number }
 ) {
   const summary = new DriverSummary(),
     frames: Frame[] = [],
@@ -100,7 +109,12 @@ function mockServer(
           const frame = JSON.parse(String(chunk));
           frames.push(frame);
           queueMicrotask(() => {
-            if (frame.method === 'initialize')
+            if (failure?.method === frame.method && failure)
+              reply({
+                id: frame.id,
+                error: { code: failure.code, message: 'untrusted provider output' }
+              });
+            else if (frame.method === 'initialize')
               reply({
                 id: frame.id,
                 result: {
@@ -161,6 +175,66 @@ function success(frame: Frame, send: (r: Frame) => void) {
     result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } }
   });
 }
+
+test('all ACP agents distinguish initialization, authentication and session failures without returning provider text', async () => {
+  for (const [method, code, issue] of [
+    ['initialize', -32601, 'initialize'],
+    ['session/new', -32000, 'auth'],
+    ['session/new', -32603, 'session']
+  ] as const) {
+    const h = mockServer(() => assert.fail(), false, { method, code });
+    const stages: string[] = [];
+    assert.equal(
+      await probe(
+        home,
+        () => assert.fail(),
+        undefined,
+        (stage) => stages.push(stage)
+      )(h.host),
+      false
+    );
+    assert.equal(stages.at(-1), issue);
+    assert.equal(h.frames.length, method === 'initialize' ? 1 : 2);
+  }
+});
+
+test(
+  'Mac Kiro uses a private home and grants only the verified preset its own database path',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { pinLaunch, detectAcp } = await import('#lib/server/ai/acp/registry.ts');
+    const folder = realpathSync(process.env.HOME!);
+    const data = 'Library/Application Support/kiro-cli';
+    mkdirSync(join(folder, data), { recursive: true });
+    const db = join(folder, data, 'data.sqlite3');
+    writeFileSync(db, 'fixture', { mode: 0o600 });
+    const binary = join(folder, 'kiro-cli');
+    writeFileSync(binary, 'fixture', { mode: 0o700 });
+    const args = (await detectAcp()).find((x) => x.preset === 'kiro-cli')!.args;
+    assert.deepEqual(args, ['acp', '--agent-engine', 'v2']);
+    const custom = await pinLaunch({ name: 'Kiro', binary, args });
+    const preset = { ...custom, preset: 'kiro-cli' as const };
+    const scratch = realpathSync(mkdtempSync(join(home, 'scratch-')));
+    const env = { HOME: folder };
+    assert.ok(!acpLaunch(custom, scratch, env).prefix.includes('KIRO_DB=' + db));
+    assert.equal(env.HOME, folder);
+    assert.ok(
+      !acpLaunch({ ...preset, args: ['acp'] }, scratch, env).prefix.includes('KIRO_DB=' + db)
+    );
+    assert.equal(env.HOME, folder);
+    const { prefix } = acpLaunch(preset, scratch, env);
+    assert.ok(env.HOME.startsWith(scratch + '/kiro-'));
+    assert.equal(readlinkSync(join(env.HOME, data, 'data.sqlite3')), db);
+    assert.ok(prefix.includes('KIRO_DB=' + db));
+    const profile = prefix[prefix.indexOf('-p') + 1];
+    assert.match(profile, /allow file-read\* \(literal \(param "KIRO_DB"/);
+    assert.doesNotMatch(profile, /file-write.*KIRO_DB/);
+    unlinkSync(db);
+    symlinkSync(binary, db);
+    assert.throws(() => acpLaunch(preset, scratch, env));
+  }
+);
 
 test('prompt-free probe and legacy catalogs accept only bounded identifiers', async () => {
   const h = mockServer(() => assert.fail());
@@ -347,7 +421,24 @@ test(
     assert.equal(row.costUsd, 0.0123);
     assert.equal(typeof row.ms, 'number');
     assert.doesNotMatch(JSON.stringify(row), /Fixture agent|What color|green|fake-agent/);
+    useCliRunner(async (run) => {
+      const h = mockServer(success, false, { method: 'session/new', code: -32000 });
+      const ok = await run.driver!(h.host);
+      return { code: ok ? 0 : 1, stdout: h.summary.stdout(), stderr: '', timedOut: false };
+    });
+    const again = await prepare(registered.id);
+    await assert.rejects(withHistory(diagnostics, () => connect(again.token, signal)));
     const rows = diagnostics.read(0);
+    assert.ok(
+      rows.some(
+        (r) =>
+          r.event === 'acp.failure' &&
+          'agent' in r.data &&
+          r.data.agent === 'acp-other' &&
+          'reason' in r.data &&
+          r.data.reason === 'auth'
+      )
+    );
     assert.ok(
       rows.some(
         (r) => r.event === 'provider.action' && 'provider' in r.data && r.data.provider === 'acp'
@@ -363,7 +454,15 @@ test(
       JSON.stringify(rows),
       ...Object.values(exported).map((x) => strFromU8(x))
     ]) {
-      for (const secret of ['Fixture agent', path, 'What color?', review.token, registered.id])
+      for (const secret of [
+        'Fixture agent',
+        path,
+        'What color?',
+        'untrusted provider output',
+        again.token,
+        review.token,
+        registered.id
+      ])
         assert.ok(!value.includes(secret));
     }
     writeFileSync(path, 'changed');
@@ -503,4 +602,58 @@ test('a Windows provider stuck starting its stdio child never receives the promp
   assert.equal(await trial, false);
   assert.equal(bridge.session.ready, false);
   assert.equal(frames.length, 2);
+});
+
+test('only a completed single ACP chat message can stand in for a structured answer', async () => {
+  const { agyAnswer } = await import('#lib/server/ai/antigravity.ts');
+  async function run(
+    text: string,
+    opts: { strict?: boolean; stop?: string; tool?: boolean; prior?: boolean } = {}
+  ) {
+    const h = mockServer((frame, send) => {
+      if (opts.tool)
+        send(update({ sessionUpdate: 'tool_call', toolCallId: 'tool', status: 'completed' }));
+      if (opts.prior)
+        send(
+          update({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'first',
+            content: { type: 'text', text: 'Progress' }
+          })
+        );
+      for (const part of [text.slice(0, 3), text.slice(3)])
+        send(
+          update({
+            sessionUpdate: 'agent_message_chunk',
+            messageId: 'last',
+            content: { type: 'text', text: part }
+          })
+        );
+      send({ id: frame.id, result: { stopReason: opts.stop ?? 'end_turn' } });
+    });
+    await acpDriver({ ...turn, schema: '{}', acpChatReply: !opts.strict })(h.host);
+    return agyAnswer(h.summary.stdout(), true);
+  }
+  assert.deepEqual(await run('Hello there.'), {
+    ok: true,
+    value: { answer: 'Hello there.', sources: [] }
+  });
+  const value = { answer: 'Hi', sources: [1], permissions: [] };
+  assert.deepEqual(await run('```json\n' + JSON.stringify(value) + '\n```'), { ok: true, value });
+  for (const opts of [
+    { strict: true },
+    { tool: true },
+    { prior: true },
+    { stop: 'cancelled' },
+    { stop: 'max_tokens' }
+  ])
+    assert.equal((await run('Hello there.', opts)).ok, false);
+  for (const text of [
+    '',
+    '{"answer":"unfinished',
+    '```json\ninvalid\n```',
+    '[1,',
+    'Progress {"answer":'
+  ])
+    assert.equal((await run(text)).ok, false);
 });
