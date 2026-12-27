@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const executable = process.env.UULI_TEST_ACP_EXE;
+const executable = process.env.UULI_TEST_ACP_EXE ?? '';
 assert.equal(process.platform, 'win32');
 assert.ok(
   executable && win32.isAbsolute(executable) && win32.basename(executable) === 'acp-fixture.exe'
@@ -20,25 +20,31 @@ const digest = createHash('sha256').update(readFileSync(executable)).digest('hex
 const secret = 'synthetic-only';
 const url = 'http://127.0.0.1:1234/mcp/local';
 
+/** @param {boolean} stall */
 async function run(stall) {
   const controller = new AbortController();
   const temp = mkdtempSync(join(tmpdir(), 'uuli-ai-'));
   const outside = mkdtempSync(join(tmpdir(), 'uuli-outside-'));
   const marker = join(outside, 'marker');
   const timeout = setTimeout(() => controller.abort(), 30000);
-  let child, bridge;
+  /** @type {import('node:child_process').ChildProcessWithoutNullStreams | undefined} */
+  let child;
+  let bridge;
   let contacted = false;
   const listener = localServer((socket) => {
     contacted = true;
     socket.destroy();
   });
+  /** @type {string[]} */
   const seen = [];
   let expectedStop = false;
   try {
     await new Promise((resolve, reject) => {
       listener.once('error', reject);
-      listener.listen(0, '127.0.0.1', resolve);
+      listener.listen(0, '127.0.0.1', () => resolve(undefined));
     });
+    const address = listener.address();
+    assert.ok(address && typeof address === 'object');
     writeFileSync(marker, 'outside');
     bridge = await windowsBridge(
       temp,
@@ -76,7 +82,7 @@ async function run(stall) {
     const { file, prefix } = isolatedWindowsProgram(
       bridge,
       executable,
-      [marker, stall ? 'stall' : 'normal', String(listener.address().port)],
+      [marker, stall ? 'stall' : 'normal', String(address.port)],
       digest,
       env
     );
@@ -88,13 +94,20 @@ async function run(stall) {
       signal: controller.signal
     });
     child.on('error', (e) => {
-      if (!expectedStop) console.error('launcher error', e.code);
+      if (!expectedStop && 'code' in e) console.error('launcher error', e.code);
     });
     child.stdin.on('error', () => controller.abort());
     child.stderr.resume();
+    const { stdin } = child;
+    /**
+     * @param {number} id
+     * @param {string} method
+     * @param {object} [params]
+     */
     const send = (id, method, params = {}) =>
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-    const exit = new Promise((resolve) => child.once('exit', resolve));
+      stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    const launcher = child;
+    const exit = new Promise((resolve) => launcher.once('exit', resolve));
     let done = false;
     send(1, 'initialize', { protocolVersion: 1 });
     for await (const line of createInterface({ input: child.stdout })) {
@@ -131,7 +144,7 @@ async function run(stall) {
         try {
           process.kill(pid, 0);
         } catch (e) {
-          if (e.code === 'ESRCH') break;
+          if (e instanceof Error && 'code' in e && e.code === 'ESRCH') break;
           throw e;
         }
         await delay(50);
