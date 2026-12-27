@@ -134,13 +134,20 @@ test('action errors identify the field and offer a supported example without quo
   const action = { id: 'version', name: 'Version', runIn: 'terminal', command: 'node --version' };
   assert.ok(parseRepoConfig('uuli.json', { actions: [action] }));
   for (const source of ['uuli.json', 't3.json'] as const) {
-    for (const command of ['echo my-private-value', 'node --token my-private-value']) {
+    for (const command of [
+      'echo my-private-value',
+      'my-private-value run',
+      'node --token my-private-value'
+    ]) {
       write(dir, { actions: [action, { ...action, id: 'other', name: 'Other', command }] }, source);
       const result = readRepoConfig(dir);
       assert.ok(result && 'problem' in result);
       assert.match(result.problem, /actions\[1\]\.command/);
       assert.match(result.problem, /"command": "node --version"/);
-      if (command.startsWith('echo')) assert.match(result.problem, /support echo/);
+      assert.match(
+        result.problem,
+        command.startsWith('node ') ? /simple arguments/ : /support this program/
+      );
       assert.doesNotMatch(JSON.stringify(result), /my-private-value/);
     }
     unlinkSync(join(dir, source));

@@ -45,15 +45,16 @@ const checkCommand = z
   );
 const check = z.strictObject({ name: label, command: checkCommand });
 // A project can name a task, never an interpreter, shell expression or credential.
+const actionProgram =
+  /^(?:npm|yarn|pnpm|bun|node|deno|cargo|go|python3?|pytest|make|dotnet|gradle|mvn|swift|ruby|uv|just|task)(?= |$)/;
 const task = z.strictObject({
   id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/),
   name: label,
   command: z
     .string()
     .max(300)
-    .regex(
-      /^(?:npm|yarn|pnpm|bun|node|deno|cargo|go|python3?|pytest|make|dotnet|gradle|mvn|swift|ruby|uv|just|task)(?: [a-zA-Z0-9_./:@-]+)+$/
-    )
+    .regex(actionProgram)
+    .regex(/^[a-z0-9]+(?: [a-zA-Z0-9_./:@-]+)+$/)
     .refine(
       (v) =>
         !/(?:\.\.|\/\/|^\w+ (?:-c|-e|--eval)\b|passw|secret|token|credential|api[_-]?key|auth|gh[pousr]_|github_pat_|sk-|AKIA|AIza|[a-zA-Z0-9]{32})/i.test(
@@ -151,9 +152,9 @@ function rejected(error: z.ZodError, input: unknown) {
     if (field === 'command') {
       const command = (input as { actions: { command?: unknown }[] }).actions[index]?.command;
       const reason =
-        typeof command === 'string' && /^echo(?:\s|$)/.test(command)
-          ? 'Uuli doesn’t support echo.'
-          : 'Use a supported program with simple arguments and no shell expressions or secrets.';
+        typeof command === 'string' && !actionProgram.test(command)
+          ? 'Uuli doesn’t support this program.'
+          : 'Use simple arguments without shell expressions or secrets.';
       return {
         problem: at + '.command is invalid. ' + reason + ' Try "command": "node --version".'
       };
