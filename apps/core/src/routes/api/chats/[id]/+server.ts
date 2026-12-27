@@ -12,6 +12,8 @@ import { record } from '#lib/server/diagnostics.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
+  chatListChanged,
+  touchEmptyChat,
   compactContext,
   deleteChat,
   editChatDraft,
@@ -183,7 +185,12 @@ export async function POST({ params, request }) {
     readFolder?: { answer?: unknown; path?: unknown; yes?: unknown; continue?: unknown };
     titlePrivate?: unknown;
     rename?: unknown;
+    viewingPlaceholder?: boolean;
   };
+  if (body.viewingPlaceholder === true) {
+    await touchEmptyChat(params.id);
+    return json({ ok: true });
+  }
   if (body.saveCsv) {
     const { line, index } = body.saveCsv;
     if (
@@ -273,6 +280,7 @@ export async function POST({ params, request }) {
       if (!title || title.length > 120 || title.includes('\0'))
         error(400, 'Choose a name up to 120 characters.');
       if (!(await renameChat(params.id, title))) error(404);
+      chatListChanged();
       record('chat.rename', { outcome: 'saved' });
       return json({ ok: true });
     } catch (e) {
