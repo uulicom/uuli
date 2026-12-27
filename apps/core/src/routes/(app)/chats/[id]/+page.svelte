@@ -1504,8 +1504,8 @@
         },
         {
           id: 'open-diffs',
-          label: 'Open diffs',
-          words: 'review changes',
+          label: 'Open Changes',
+          words: 'diffs review changes',
           icon: 'layers',
           keys: mac ? '⌘⇧D' : 'Ctrl+Shift+D',
           run: () => bench?.show('changes')
@@ -1542,23 +1542,6 @@
             run: () => bench?.show('checks')
           }
         );
-        for (const option of projectActions?.commands() ?? []) {
-          const task = option.id.startsWith('action:');
-          rows.push({
-            id: 'project-' + option.id,
-            label: option.name,
-            hint: task ? 'Project action' : undefined,
-            words:
-              option.id === 'new-session'
-                ? 'new stacked worktree branch'
-                : task
-                  ? 'run check'
-                  : undefined,
-            keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
-            icon: task ? 'play' : 'branch',
-            run: () => projectActions?.run(option.id)
-          });
-        }
         const turnId = !changed?.remote && changed?.turns[0]?.turnId;
         if (turnId)
           rows.push({
@@ -1587,6 +1570,28 @@
           hint: 'Changes',
           run: () => openReview({ file: file.path })
         });
+    }
+    for (const option of projectActions?.commands() ?? []) {
+      const task = option.id.startsWith('action:');
+      rows.push({
+        id: 'project-' + option.id,
+        label: option.name,
+        hint: task
+          ? (projectActions?.project()?.name ?? 'Project action')
+          : option.id === 'move'
+            ? 'Review first'
+            : (option.hint ??
+              (option.id === 'actions' ? projectActions?.project()?.name : undefined)),
+        words:
+          option.id === 'new-session'
+            ? 'new stacked worktree branch'
+            : task
+              ? 'run check'
+              : undefined,
+        keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
+        icon: task ? 'play' : 'branch',
+        run: () => projectActions?.run(option.id)
+      });
     }
     rows.push({
       id: 'find-in-chat',

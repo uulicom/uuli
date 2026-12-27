@@ -564,11 +564,7 @@
         >
           <Icon name="x" />
         </button>
-      {:else}<kbd
-          class="text-content-muted text-caption border-border-control hidden rounded-6 border px-1.5 py-0.5 sm:block"
-        >
-          {platform.shortcut.label('K')}
-        </kbd>{/if}
+      {/if}
     </div>
   </header>
   {#if query.trim()}

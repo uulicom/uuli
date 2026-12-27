@@ -9,7 +9,7 @@ const chats: Place = {
   words: [],
   help: 'Open chats and runs'
 };
-const projects: Place = {
+export const projects: Place = {
   href: '/projects',
   label: 'Projects',
   icon: 'box',

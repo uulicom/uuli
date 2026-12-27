@@ -1,10 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { palette } from '#lib/shell/palette.svelte.ts';
+  import SearchButton from '#lib/shell/SearchButton.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import ProjectIcon from './ProjectIcon.svelte';
   import { library, projectHref } from './projects.svelte.ts';
-  import { platform } from '#lib/platform.svelte.ts';
   const link =
     'flex h-9 shrink-0 items-center gap-2 rounded-8 px-2 hover:bg-surface-card-hover aria-[current=page]:bg-accent-surface aria-[current=page]:text-accent-label aria-[current=page]:font-semibold';
 </script>
@@ -22,14 +21,7 @@
       <Icon name="plus" />
     </a>
   </div>
-  <button
-    class="mb-2 flex h-9 shrink-0 items-center gap-2 rounded-10 border border-border-subtle bg-surface-card px-2 text-start hover:border-border-control"
-    onclick={() => (palette.open = true)}
-  >
-    <Icon name="search" /><span class="flex-1 truncate">Ask or jump to…</span><kbd>
-      {platform.os === 'darwin' ? '⌘K' : 'Ctrl K'}
-    </kbd>
-  </button>
+  <div class="mb-2 flex"><SearchButton /></div>
   <a
     href="/projects"
     aria-current={!page.url.searchParams.has('id') ? 'page' : undefined}

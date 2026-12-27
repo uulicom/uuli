@@ -301,13 +301,38 @@ try {
       }
       try {
         await load();
-        await button('Run tests').waitFor();
+        const tools = button('Tools');
+        await tools.click();
+        await page.getByRole('menuitem', { name: /Run tests/ }).waitFor();
+        await page.keyboard.press('Escape');
+        await button('Search').click();
+        await page.getByText('In this chat', { exact: true }).waitFor();
+        await page.getByText('Go to', { exact: true }).waitFor();
+        const checkNavigation = async () => {
+          for (const [q, id] of Object.entries({
+            'new chat': 'new',
+            'new project': 'new-project',
+            'add task': 'add-task',
+            projects: '/projects',
+            settings: '/settings',
+            changes: 'open-diffs',
+            diffs: 'open-diffs',
+            'project actions': 'project-actions'
+          })) {
+            await box.fill(q);
+            assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-' + id, q);
+          }
+          assert.equal(runs, 0);
+        };
+        await checkNavigation();
+        await page.keyboard.press('Escape');
         await page.keyboard.press(mod + '+k');
         await box.fill('x');
         await page.keyboard.press('Backspace');
         await button('Chats & projects').waitFor();
         await page.keyboard.press('Backspace');
         await button('Chats & projects').waitFor({ state: 'hidden' });
+        await checkNavigation();
         await box.fill('grdn');
         await page.keyboard.press('Enter');
         await page.waitForFunction(
@@ -490,7 +515,10 @@ try {
         remote = true;
         await load();
         await page.getByText(/Uses this host’s login/).waitFor();
-        assert.equal(await button('Run tests').count(), 0);
+        await tools.click();
+        await page.getByRole('menuitem', { name: /Project actions/ }).waitFor();
+        assert.equal(await page.getByRole('menuitem', { name: /Run tests/ }).count(), 0);
+        await page.keyboard.press('Escape');
         assert.equal(
           await page
             .getByText(/Start work session/)

@@ -2,7 +2,7 @@
   import { watch } from './watch.svelte.ts';
   import { chatSetupAction } from '#lib/no-ai.ts';
   const setup = $derived(chatSetupAction(watch.view?.chatSetup));
-  const jumpLabel = $derived(setup ? 'Find or jump to…' : 'Ask or jump to…');
+  import SearchButton from './SearchButton.svelte';
   import {
     arrange,
     layoutOf,
@@ -42,7 +42,6 @@
     deleteChats,
     deleteFolder,
     folders,
-    loadFolders,
     moveChats,
     moveFolder,
     renameFolder,
@@ -93,10 +92,6 @@
     now = Date.now();
     const timer = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(timer);
-  });
-
-  $effect(() => {
-    void loadFolders();
   });
 
   // What is picked. A folder is picked with the chats in it; unpick one of them and it stays behind.
@@ -219,7 +214,6 @@
     if (expanded.has(id)) expanded.delete(id);
     else expanded.add(id);
   }
-  const keys = $derived(platform.shortcut);
   const activeFolder = $derived(
     page.url.pathname.startsWith('/folders/')
       ? page.params.id
@@ -1218,25 +1212,16 @@
   role="group"
   aria-label="Chats"
 >
-  <div class="absolute end-3 top-2 flex items-center gap-2">
-    <button
-      type="button"
-      class="pressable grid size-8 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover"
-      title={jumpLabel + ' · ' + keys.label('K')}
-      aria-label={jumpLabel}
-      aria-keyshortcuts={keys.aria('K')}
-      aria-haspopup="dialog"
-      onclick={() => {
-        palette.query = '';
-        palette.open = true;
-      }}
-    >
-      <Icon name="search" size={17} />
-    </button>
+  <div
+    class="absolute end-3 top-2 flex items-center gap-2 {platform.os === 'darwin'
+      ? 'start-[6.25rem]'
+      : 'start-3 max-sm:start-12'}"
+  >
+    <SearchButton />
     <NewChatMenu
       primary
       destination={activeFolder ?? undefined}
-      class="pressable bg-accent-surface text-accent-label hover:bg-surface-card-hover text-small flex h-8 items-center justify-center gap-1 rounded-10 px-2.5 font-semibold"
+      class="pressable bg-accent-surface text-accent-label hover:bg-surface-card-hover text-small flex h-8 shrink-0 items-center justify-center gap-1 rounded-10 px-2.5 font-semibold"
       disabled={starting}
       start={newChatHere}
     />
@@ -1282,21 +1267,27 @@
         </label>
       {/if}
       <h2 class="text-content-muted text-caption min-w-0 flex-1 font-sans font-medium {shift}">
-        {searching ? 'Search' : selecting ? 'Select chats' : 'Folders'}
+        {searching
+          ? 'Search'
+          : selecting
+            ? 'Select chats'
+            : folders.list.length
+              ? 'Folders'
+              : 'Recent'}
       </h2>
       {#if !selecting}
         <button
           type="button"
           class={HEAD_BUTTON}
-          aria-label="Search chats"
+          aria-label="Filter chats"
           aria-pressed={searching}
-          title="Search chats, the Archive too"
+          title="Filter chats, including the Archive"
           onclick={() => {
             searching = !searching;
             if (!searching) query = '';
           }}
         >
-          <Icon name="search" size={14} />
+          <Icon name="filter" size={15} />
         </button>
         <button
           type="button"

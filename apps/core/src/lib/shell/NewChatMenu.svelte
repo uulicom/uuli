@@ -48,12 +48,14 @@
       dest = initial?.id ?? destination;
       inspect = false;
     }
+    // Keep a shortcut-opened menu mounted on screens with a folded sidebar.
+    if (!next && primary && !launching) palette.newChat = false;
     open = next;
   }
   $effect(() => {
-    if (primary && palette.newChat) {
-      palette.newChat = false;
-      if (!disabled) change(true);
+    if (primary && palette.newChat && !open && !launching) {
+      if (disabled) palette.newChat = false;
+      else change(true);
     }
   });
 
@@ -229,5 +231,12 @@
 </DropdownMenu.Root>
 
 {#if launching && folder}
-  <ParallelChats folder={folder.id} library={launching} close={() => (launching = undefined)} />
+  <ParallelChats
+    folder={folder.id}
+    library={launching}
+    close={() => {
+      launching = undefined;
+      if (primary) palette.newChat = false;
+    }}
+  />
 {/if}
