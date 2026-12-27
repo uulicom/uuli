@@ -59,6 +59,24 @@ function fixture(t: TestContext, empty = false) {
   return { root, source, common, branch, folder, tree, git, sha, run, create };
 }
 
+test('named Windows worktree branches use the reviewed feat namespace only', async (t) => {
+  const { source, folder, tree, run, git, sha } = fixture(t);
+  const create = (name: string) => {
+    tree.branch = name;
+    return run(
+      source,
+      ['worktree', 'add', '--quiet', '--no-track', '-b', name, '--', folder, sha],
+      'create'
+    );
+  };
+  for (const name of ['main', 'feat/../main', 'feat/.hidden', 'feat/other/nested', 'feat/UPPER'])
+    await assert.rejects(create(name));
+  assert.equal(await create('feat/snooze'), '');
+  assert.equal(git(folder, 'branch', '--show-current'), 'feat/snooze');
+  assert.equal(git(source, 'rev-parse', 'feat/snooze'), sha);
+  assert.equal(git(source, 'branch', '--show-current'), 'main');
+});
+
 for (const empty of [true, false])
   test(
     'linked Windows checkout works with native Git ' +

@@ -37,8 +37,8 @@ function approval(fields: unknown) {
   return createHmac('sha256', macKey).update(JSON.stringify(fields)).digest('hex');
 }
 
-async function context(chat: string) {
-  const space = await checkpointSpace(chat);
+async function context(chat: string, member?: string) {
+  const space = await checkpointSpace(chat, member);
   requireState(space, 'Open a project with file access enabled to review changes.');
   return space;
 }
@@ -88,6 +88,7 @@ async function source(space: Space, scope: DiffScope, rows: CheckpointRow[], tur
 }
 
 type Query = {
+  member?: string;
   scope: DiffScope;
   turnId?: string;
   offset?: number;
@@ -116,7 +117,8 @@ function token(scope: DiffScope, turnId: string | undefined, revision: string) {
   return approval([scope, scope === 'turn' ? turnId : null, revision]);
 }
 export async function reviewDiff(chat: string, query: Query): Promise<DiffPage | DiffDetail> {
-  const space = await context(chat);
+  requireState(!query.member || query.scope !== 'turn');
+  const space = await context(chat, query.member);
   const { path, revision, scope, turnId } = query;
   const hit = revision && listed.get(revision);
   if (
@@ -171,7 +173,14 @@ export async function reviewDiff(chat: string, query: Query): Promise<DiffPage |
     removed,
     filesChanged
   }));
-  return { ...page, files, base, git: !!space.git, turns };
+  return {
+    ...page,
+    files,
+    base,
+    git: !!space.git,
+    turns,
+    ...(scope !== 'turn' && space.members ? { members: space.members } : {})
+  };
 }
 
 function disk(space: Space, file: string) {
@@ -208,7 +217,7 @@ function disk(space: Space, file: string) {
 const busy = new Set<string>();
 async function idle(space: Space) {
   const { waiting } = await import('../chats.ts');
-  const latest = await context(space.chat);
+  const latest = await context(space.chat, space.member);
   requireState(latest.writable, 'Start a work session in this chat before changing files.');
   requireState(
     space.current() &&
@@ -314,9 +323,10 @@ export async function changeDiff(
   chat: string,
   action: 'stage' | 'unstage' | 'discard',
   path: string,
-  revision: string
+  revision: string,
+  member?: string
 ) {
-  const space = await context(chat);
+  const space = await context(chat, member);
   return exclusive(space, action, async () => {
     requireState(space.git && space.allowed(path));
     const { before, after, index } = await source(space, 'working', []);

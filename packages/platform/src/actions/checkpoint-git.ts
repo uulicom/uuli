@@ -1,6 +1,7 @@
 // Restricted local Git object access, including on PCs without a Git executable.
 // No local Git configuration, hooks, filters, credentials or network transport.
 import git from 'isomorphic-git';
+import { replay } from './git-stack.ts';
 import { join } from 'node:path';
 import { mkdtemp, realpath, rename, rm, unlink, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -70,6 +71,13 @@ export async function checkpointGit(cwd: string, common: string, reg: string) {
   const read = async (oid: string) => filesAt(repo, oid, () => {});
   return {
     read,
+    replay: (
+      branch: string,
+      head: string,
+      base: string,
+      onto: string,
+      allowed: (file: string) => boolean
+    ) => replay(repo, branch, head, base, onto, allowed),
     index: () => repo.index(),
     blob: (oid: string) => blob(repo, oid),
     revision: async (ref: string) => {

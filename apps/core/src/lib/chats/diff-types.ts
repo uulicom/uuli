@@ -17,6 +17,8 @@ export interface DiffFile {
   revision: string;
 }
 export interface DiffPage {
+  remote?: string;
+  members?: { id: string; name: string }[];
   git: boolean;
   base: string | null;
   turns: DiffTurn[];

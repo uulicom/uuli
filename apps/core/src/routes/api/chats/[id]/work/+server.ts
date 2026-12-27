@@ -222,11 +222,13 @@ export async function GET({ params, url }) {
 export async function POST({ params, request }) {
   const body = (await request.json()) as Record<string, unknown>;
   if (body.terminal === true) {
-    const { terminalScope } = await import('#lib/server/live/terminal.ts');
+    const { terminalScope, actionRequest } = await import('#lib/server/live/terminal.ts');
+    const task = actionRequest.optional().safeParse(body.projectAction);
+    if (!task.success) error(400);
     const grant =
       typeof body.session === 'string' &&
       (body.original === undefined || typeof body.original === 'string')
-        ? await terminalScope(params.id, body.session, body.original)
+        ? await terminalScope(params.id, body.session, body.original, task.data)
         : null;
     if (!grant || grant === 'unavailable') {
       record('chat.worktreeOpen', { outcome: 'stale' });
@@ -242,6 +244,18 @@ export async function POST({ params, request }) {
   }
   const chat = await getChat(params.id);
   if (!chat) error(404);
+  if (body.workspace !== undefined) {
+    const { workspaceRequest } = await import('#lib/server/live/workspace-group.ts');
+    return json(
+      await workspaceRequest(
+        params.id,
+        body.workspace,
+        (id) => !!waiting(id).thinking,
+        request.signal
+      ),
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const last = chat.messages.at(-1);
   const line = last?.id;
   const latest =

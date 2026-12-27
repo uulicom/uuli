@@ -138,6 +138,7 @@ export function fromShell(request: Request): boolean {
 // Bind the desktop shell to the exact checkout resolved by the core. Never expose
 // the launch key to JavaScript in the WebView, the provider or the terminal.
 export function terminalGrant(scope: {
+  launch?: { name: string; command: string; cwd: string };
   chat: string;
   session: string;
   projectId: string;

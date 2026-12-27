@@ -44,6 +44,44 @@ const checkCommand = z
     /^(?:(?:npm|pnpm|bun|yarn) (?:run )?[\w-]+(?:[:.][\w-]+)*|(?:cargo|go) (?:test|check)|pytest|make (?:test|check|lint)|node --test)$/
   );
 const check = z.strictObject({ name: label, command: checkCommand });
+// A project can name a task, never an interpreter, shell expression or credential.
+const task = z.strictObject({
+  id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/),
+  name: label,
+  command: z
+    .string()
+    .max(300)
+    .regex(
+      /^(?:npm|yarn|pnpm|bun|node|deno|cargo|go|python3?|pytest|make|dotnet|gradle|mvn|swift|ruby|uv|just|task)(?: [a-zA-Z0-9_./:@-]+)+$/
+    )
+    .refine(
+      (v) =>
+        !/(?:\.\.|\/\/|^\w+ (?:-c|-e|--eval)\b|passw|secret|token|credential|api[_-]?key|auth|gh[pousr]_|github_pat_|sk-|AKIA|AIza|[a-zA-Z0-9]{32})/i.test(
+          v
+        )
+    ),
+  cwd: z
+    .string()
+    .max(240)
+    .regex(/^(?:\.\/)?[\w-]+(?:\/[\w-]+)*$|^\.$/)
+    .optional(),
+  runIn: z.enum(['terminal', 'background']),
+  shortcut: z
+    .string()
+    .regex(/^(?:CmdOrCtrl|Ctrl|Cmd)\+Shift\+[A-Z0-9]$/)
+    .optional(),
+  confirm: z.boolean().optional()
+});
+const actions = z
+  .array(task)
+  .max(24)
+  .refine((v) => new Set(v.map((t) => t.id.toLowerCase())).size === v.length)
+  .refine((v) => new Set(v.map((t) => t.name.toLowerCase())).size === v.length)
+  .refine((v) => {
+    const keys = v.flatMap((t) => (t.shortcut ? [t.shortcut.at(-1)] : []));
+    return new Set(keys).size === keys.length && !keys.some((k) => 'DPT'.includes(k!));
+  })
+  .optional();
 const worktree = z.strictObject({
   baseBranch: z
     .string()
@@ -60,6 +98,7 @@ const schema = z
     setup: install.optional(),
     services: z.array(service).max(16).default([]),
     checks: z.array(check).max(32).default([]),
+    actions,
     worktree: worktree.optional()
   })
   .refine(
@@ -69,6 +108,7 @@ const schema = z
       v.setup ||
       v.services.length ||
       v.checks.length ||
+      v.actions?.length ||
       v.worktree?.baseBranch ||
       v.worktree?.copyFiles.length
   )
@@ -78,8 +118,22 @@ const schema = z
     return !dev || !setupProblem(dev);
   });
 export type RepoConfig = z.infer<typeof schema>;
+export type ApprovedAction = z.infer<typeof task> & { revision: string };
+export function projectActions(config: RepoConfig, revision: string): ApprovedAction[] {
+  return [
+    ...(config.actions ?? []).map((a) => ({ ...a, revision })),
+    ...config.checks.map((check, i) => ({
+      ...check,
+      revision,
+      id: 'check:' + i,
+      runIn: 'terminal' as const,
+      confirm: true
+    }))
+  ];
+}
 
 const t3 = z.strictObject({
+  actions,
   setup: install.optional(),
   dev: z
     .union([devCommand, service.extend({ name: label.default('Web app') }), z.array(service)])
@@ -94,6 +148,7 @@ export function parseRepoConfig(source: ConfigSource, input: unknown): RepoConfi
     const { setup, dev, scripts, worktree } = parsed.data;
     input = {
       setup,
+      actions: parsed.data.actions,
       worktree,
       services:
         typeof dev === 'string'
@@ -184,6 +239,25 @@ export function repoRows(config?: RepoConfig) {
       command: c.command,
       icon: 'check'
     });
+  for (const a of config.actions ?? []) {
+    const key = 'action:' + a.id;
+    rows.push({ key, label: 'Action · ' + a.id, value: a.name, icon: 'code' });
+    rows.push({
+      key: key + ':command',
+      label: a.name,
+      value: a.command,
+      command: a.command,
+      icon: 'code'
+    });
+    rows.push({
+      key: key + ':run',
+      label: a.name + ' · Run in',
+      value: [a.cwd ?? '.', a.runIn, a.confirm ? 'Ask first' : 'One click', a.shortcut]
+        .filter(Boolean)
+        .join(' · '),
+      icon: 'code'
+    });
+  }
   const tree = config.worktree;
   if (tree?.baseBranch)
     rows.push({ key: 'base', label: 'Base branch', value: tree.baseBranch, icon: 'branch' });

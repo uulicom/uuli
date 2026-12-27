@@ -19,12 +19,14 @@
     lines,
     split,
     oninsert,
+    readOnly = false,
     editing = $bindable(false)
   }: {
     file: string;
     lines: ReviewLine[];
     split: boolean;
     oninsert: (message: string) => void;
+    readOnly?: boolean;
     editing?: boolean;
   } = $props();
   let viewport: HTMLDivElement;
@@ -149,7 +151,9 @@
 
 {#snippet gutter(line: ReviewLine, side: Side)}
   {@const n = line[side]}
-  {#if n !== null}
+  {#if readOnly}
+    <span class="number">{n ?? ''}</span>
+  {:else if n !== null}
     {@const selected = includesLine(side, n)}
     <button
       class="number"
@@ -209,7 +213,9 @@
 <div
   class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-1 text-caption text-content-secondary"
 >
-  {#if pointer !== undefined}
+  {#if readOnly}
+    <span>Read only</span>
+  {:else if pointer !== undefined}
     <span class="font-semibold text-accent-label tabular-nums">{rangeLabel}</span>
   {:else}
     <span>Click or drag line numbers to comment</span>
@@ -275,7 +281,7 @@
     </div>
   </div>
 </div>
-{#if editing && selection}
+{#if !readOnly && editing && selection}
   <form
     class="grid gap-2 border-t border-border-subtle bg-surface-page p-3"
     onsubmit={(e) => {

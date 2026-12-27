@@ -62,19 +62,30 @@ export function ordinary(folder: string, file: string, access: AccessChoice) {
   return !st || (st.isFile() && st.nlink === 1 && st.size <= MAX_BYTES);
 }
 
-export async function checkpointSpace(chat: string) {
+export async function checkpointSpace(chat: string, member?: string) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.aiReadsText || !access.liveWrites || access.privateMode) return;
   const active = sessionOf(chat);
-  const tree = active?.worktree ?? (!active ? await mem.getSetting<Worktree>(treeKey(chat)) : null);
+  const primary =
+    active?.worktree ?? (!active ? await mem.getSetting<Worktree>(treeKey(chat)) : null);
+  const group = primary?.companions?.length
+    ? await (await import('./workspace-group.ts')).groupFor(chat, primary)
+    : [];
+  const tree = member ? group.find((g) => g.id === member)?.tree : primary;
+  if (member && !tree) return;
+  const members =
+    primary && group.length
+      ? [{ id: '', name: basename(primary.source) }, ...group.map(({ id, name }) => ({ id, name }))]
+      : undefined;
   if (tree && !linked(tree)) return;
-  const root = active?.folder ?? tree?.folder ?? (await mem.getSetting<string>(projectKey(chat)));
+  const root = tree?.folder ?? active?.folder ?? (await mem.getSetting<string>(projectKey(chat)));
   if (!root) return;
   const project = addable(root, access);
   if (!project.ok || titlesOnlyAt(project.path, access)) return;
   const folder = project.path;
-  if ((tree && folder !== tree.folder) || (active && folder !== active.folder)) return;
+  if ((tree && folder !== tree.folder) || (active && (primary?.folder ?? folder) !== active.folder))
+    return;
   const writable =
     !!active ||
     !!tree ||
@@ -93,6 +104,7 @@ export async function checkpointSpace(chat: string) {
   if (ids.some((s) => !s)) return;
   const stamp = ids.join('|');
   const current = () =>
+    (!member || (!!primary && linked(primary) && !!tree && linked(tree))) &&
     identity().join('|') === stamp &&
     (sessionOf(chat)?.id ?? null) === (active?.id ?? null) &&
     (common ? checkoutRegistration(folder, common) === reg : !info(join(folder, '.git')));
@@ -104,7 +116,21 @@ export async function checkpointSpace(chat: string) {
   const allowed = (file: string) => ordinary(folder, file, access);
   const permitted = (file: string) =>
     visibleName(file) && !titlesOnlyAt(join(folder, file), access);
-  return { chat, folder, common, git, stamp, allowed, permitted, current, tree, active, writable };
+  return {
+    chat,
+    folder,
+    common,
+    git,
+    stamp,
+    allowed,
+    permitted,
+    current,
+    tree,
+    active,
+    writable,
+    member,
+    members
+  };
 }
 export type Space = NonNullable<Awaited<ReturnType<typeof checkpointSpace>>>;
 function localRoot() {

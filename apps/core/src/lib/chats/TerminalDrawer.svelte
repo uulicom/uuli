@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Refused } from '../api.ts';
+  import type { ApprovedAction } from './repo-config.ts';
   import { platform } from '../platform.svelte.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -88,6 +89,27 @@
       active = tab.ptyId;
     } catch (e) {
       problem(e);
+    } finally {
+      busy = false;
+    }
+  }
+  export async function runAction(action: ApprovedAction) {
+    if (busy || ended || original) throw Error();
+    busy = true;
+    try {
+      const listing = await client.list();
+      if (ended) throw Error();
+      const tab = await client.create(undefined, action);
+      shells = listing.shells;
+      tabs = [...listing.tabs, tab];
+      ready = true;
+      opened = true;
+      onvisibility?.(true);
+      message = '';
+      if (action.runIn === 'terminal' || !listing.tabs.some((t) => t.ptyId === active)) {
+        panes = [tab.ptyId];
+        active = tab.ptyId;
+      }
     } finally {
       busy = false;
     }

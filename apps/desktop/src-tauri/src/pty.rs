@@ -42,6 +42,14 @@ struct Scope {
     project_id: String,
     worktree_path: PathBuf,
     identity: String,
+    launch: Option<Launch>,
+}
+
+#[derive(Clone, Deserialize, Debug, PartialEq, Eq)]
+struct Launch {
+    name: String,
+    cwd: PathBuf,
+    command: String,
 }
 
 #[derive(Deserialize)]
@@ -217,7 +225,7 @@ fn shells() -> Vec<Shell> {
     }
     choices
 }
-fn command(shell: &Shell, folder: &Path) -> CommandBuilder {
+fn command(shell: &Shell, folder: &Path, action: Option<&str>) -> CommandBuilder {
     let mut command = CommandBuilder::new(&shell.path);
     // Keep shell preferences but never propagate desktop configuration or sign-in material.
     let private: Vec<_> = command
@@ -232,6 +240,13 @@ fn command(shell: &Shell, folder: &Path) -> CommandBuilder {
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     command.env("PWD", folder);
+    if let Some(task) = action {
+        #[cfg(unix)]
+        command.args(["-lc", task]);
+        #[cfg(windows)]
+        command.args(["-NoLogo", "-NoProfile", "-Command", task]);
+        return command;
+    }
     #[cfg(unix)]
     command.arg(if cfg!(test) { "-i" } else { "-l" });
     #[cfg(windows)]
@@ -281,9 +296,22 @@ struct Session {
 }
 
 impl Session {
-    fn spawn(scope: Scope, shell: Shell, size: PtySize) -> Result<Arc<Self>> {
+    fn spawn(mut scope: Scope, shell: Shell, size: PtySize) -> Result<Arc<Self>> {
         let id = server::new_key().map_err(|_| FAILED)?;
-        let folder = &scope.worktree_path;
+        // Only the signed create ticket carries a command. Attach, input and
+        // close remain scoped to the same project and worktree as other tabs.
+        let launch = scope.launch.take();
+        #[cfg(windows)]
+        if launch.is_some() && !matches!(shell.name.as_str(), "Windows PowerShell" | "PowerShell 7")
+        {
+            return Err(DENIED);
+        }
+        let folder = launch
+            .as_ref()
+            .map_or(&scope.worktree_path, |task| &task.cwd);
+        if !folder.starts_with(&scope.worktree_path) {
+            return Err(DENIED);
+        }
         // Recheck the resolved path here too. Never start in a redirected parent
         // or follow a checkout link swapped in after the core granted access.
         let canonical = folder.canonicalize().map_err(|_| DENIED)?;
@@ -310,7 +338,11 @@ impl Session {
         };
         let mut child = pair
             .slave
-            .spawn_command(command(&shell, folder))
+            .spawn_command(command(
+                &shell,
+                folder,
+                launch.as_ref().map(|t| t.command.as_str()),
+            ))
             .map_err(|_| FAILED)?;
         drop(pair.slave);
         let Some(pid) = child.process_id() else {
@@ -329,8 +361,8 @@ impl Session {
             info: Mutex::new(Tab {
                 pty_id: id,
                 project_id: scope.project_id.clone(),
-                worktree_path: folder.clone(),
-                title: shell.name,
+                worktree_path: scope.worktree_path.clone(),
+                title: launch.map_or(shell.name, |task| task.name),
                 pid,
                 cols: size.cols,
                 rows: size.rows,
@@ -612,6 +644,7 @@ mod tests {
             project_id: "sample".into(),
             worktree_path: path.into(),
             identity: "folder-v1".into(),
+            launch: None,
         }
     }
     #[test]
@@ -668,6 +701,23 @@ mod tests {
             .find(|s| s.name == "Windows PowerShell")
             .expect("PowerShell");
     }
+    #[test]
+    fn signed_action_runs_in_a_named_tab_and_reattaches_to_its_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = sample(&tmp.path().canonicalize().unwrap());
+        let mut scope = base.clone();
+        scope.launch = Some(Launch {
+            name: "Tests".into(),
+            cwd: base.worktree_path.clone(),
+            command: "echo project-action-ok".into(),
+        });
+        let tab = Session::spawn(scope, interactive(), dimensions(80, 24)).unwrap();
+        assert_eq!(tab.scope, base);
+        assert_eq!(lock(&tab.info).title, "Tests");
+        await_text(&tab, "project-action-ok");
+        tab.reap(true);
+    }
+
     fn await_text(tab: &Session, token: &str) {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut data = Vec::new();
