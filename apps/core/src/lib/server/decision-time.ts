@@ -1,3 +1,4 @@
+import { powerClock } from './live/power.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type Pause = () => () => void;
@@ -29,6 +30,7 @@ export function activeDeadline(ms: number, expire: () => void, scope?: string) {
     stopped = true;
     clearTimeout(timer);
     unregister?.();
+    powerOff();
   }
 
   function finish() {
@@ -48,6 +50,14 @@ export function activeDeadline(ms: number, expire: () => void, scope?: string) {
     };
   }
 
+  let resume: (() => void) | undefined;
+  const powerOff = powerClock.on((event) => {
+    if (event === 'system:will-sleep') resume = pause();
+    else {
+      resume?.();
+      resume = undefined;
+    }
+  });
   const unregister = scope ? watchDecisions(scope, pause) : undefined;
   return {
     stop,

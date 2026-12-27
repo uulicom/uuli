@@ -417,12 +417,16 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
     });
   }
 
-  return { resumePhones, change, devices };
+  // Polling the tray must never start a connection or refresh pairing credentials.
+  const connected = () =>
+    !!running?.client.status().peers.some((p) => p.connected && !blocked.has(p.deviceId));
+  return { resumePhones, change, devices, connected };
 }
 
 const direct = connection(false, directLife, directSettings);
 const relay = relayTarget && connection(true, relayLifetime, relayTarget.profile);
 export const devices = direct.devices;
+export const connectedPhones = () => direct.connected() || !!relay?.connected();
 export function change(input: z.output<typeof choice>) {
   const parsed = choice.parse(input);
   if (!('command' in parsed)) return direct.change(parsed);

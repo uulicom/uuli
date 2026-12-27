@@ -189,3 +189,4 @@ The AI app's own setup (same decision doc): `AccessChoice.agentOwnSetup` (absent
 - `approval-history.ts` records the outcome of live permission cards and direct review actions in `approval_history`. See `docs/decisions/2026-12-18_local-approval-history.md`.
 
 - `artifacts.ts` pins one generated HTML version in My Artifacts. Check the source chat on each read and write. Keep values out of prompts, diagnostics and other pages. The only transfer is a desktop user explicitly choosing to copy an earlier live page’s progress into a new save in that chat. Recheck both exact versions and the source revision in the transaction. The two stores stay independent. Removing a saved copy removes its state. Deleting its chat deletes the copy too.
+- `hosts/CLAUDE.md`. Verified SSH targets for project chats.

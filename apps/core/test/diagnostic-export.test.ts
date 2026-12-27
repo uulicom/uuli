@@ -121,6 +121,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'chat.stopped',
       'chat.checkpoint',
       'chat.commitSelection',
+      'desktop.runtime',
       'chat.worktreeOpen',
       'voice.state',
       'chat.failed',
@@ -149,6 +150,8 @@ test('the same closed schema guards storage, report and clear', async () => {
       }
     }
     record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
+    // @ts-expect-error runtime events never accept host aliases or session paths
+    record('desktop.runtime', { event: 'wake', alias: secret, path: secret });
     // @ts-expect-error worktree paths stay out of diagnostics
     record('chat.checkpoint', { action: 'revert', outcome: 'done', path: secret });
     // @ts-expect-error worktree actions never log paths

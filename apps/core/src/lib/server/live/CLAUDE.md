@@ -127,3 +127,5 @@ Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai
 - `checkpoint-space.ts` checks access, checkout identity and eligible files. Git uses the private index in `worktree.ts`. Non-Git copies use `snapshot.ts` with a 50,000-file and 512 MiB limit.
 - `checkpoint-diff.ts` and `checkpoint-review.ts` supply paged file lists, line context, image previews and revision-checked actions. Discard restores the index version on disk. Revert only touches paths changed by the selected turn. Replaced files go to the local set-aside folder. See `docs/decisions/2026-12-27_turn-checkpoints.md`.
 - `test/checkpoints.test.ts` uses disposable repositories, including a partially staged edit, a stale approval and a failure halfway through a restore.
+
+- `session-supervisor.ts` holds replayable views for live turns and masked preview logs. `power.ts` pauses worker budgets through OS sleep. See `docs/decisions/2026-12-27_background-work-and-replay.md`.

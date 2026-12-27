@@ -36,7 +36,51 @@ pub struct Grant {
 
 #[derive(Clone, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+struct Remote {
+    binding: String,
+    alias: String,
+    program: PathBuf,
+    args: Vec<String>,
+    folder: String,
+    open: bool,
+}
+
+impl Remote {
+    fn shell(&self) -> Shell {
+        Shell {
+            name: format!("SSH · {}", self.alias),
+            path: self.program.clone(),
+        }
+    }
+    fn command(&self) -> CommandBuilder {
+        let mut cmd = CommandBuilder::new(&self.program);
+        cmd.env_clear();
+        for key in [
+            "HOME",
+            "USER",
+            "USERPROFILE",
+            "SystemRoot",
+            "PATH",
+            "SSH_AUTH_SOCK",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+        ] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        cmd.env("SSH_ASKPASS_REQUIRE", "never");
+        cmd.env("TERM", "xterm-256color");
+        cmd.args(&self.args);
+        cmd
+    }
+}
+
+#[derive(Clone, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 struct Scope {
+    remote: Option<Remote>,
     chat: String,
     session: String,
     project_id: String,
@@ -79,6 +123,13 @@ impl Grant {
         Ok(ticket.scope)
     }
     fn scope(&self, window: &WebviewWindow) -> Result<Scope> {
+        let mut scope = self.for_launch(window)?;
+        if let Some(host) = &mut scope.remote {
+            host.open = false;
+        }
+        Ok(scope)
+    }
+    fn for_launch(&self, window: &WebviewWindow) -> Result<Scope> {
         let url = window.url().map_err(|_| DENIED)?;
         if window.label() != crate::MAIN
             || url.scheme() != "http"
@@ -284,7 +335,52 @@ fn dimensions(cols: u16, rows: u16) -> PtySize {
     }
 }
 type Process = Box<dyn Child + Send + Sync>;
+// Reserve a chat across native spawn and release on exit, including failed
+// spawns. A second window or paired phone cannot switch the host underneath it.
+struct Lease {
+    chat: String,
+    id: String,
+    binding: Option<String>,
+}
+impl Lease {
+    fn acquire(scope: &Scope) -> Result<Option<Self>> {
+        if PORT.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            if cfg!(test) {
+                return Ok(None);
+            }
+            return Err(DENIED);
+        }
+        let lease = Self {
+            chat: scope.chat.clone(),
+            id: server::new_key().map_err(|_| FAILED)?,
+            binding: scope.remote.as_ref().map(|r| r.binding.clone()),
+        };
+        if lease.notify(true) {
+            Ok(Some(lease))
+        } else {
+            Err(DENIED)
+        }
+    }
+    fn notify(&self, opening: bool) -> bool {
+        let port = PORT.load(std::sync::atomic::Ordering::Acquire);
+        let Some(key) = server::key() else {
+            return false;
+        };
+        let body=serde_json::json!({"id":self.id,"chat":self.chat,"binding":self.binding,"opening":opening}).to_string();
+        let head=format!("POST /api/runtime HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: uuli_key_{port}={key}\r\nX-Uuli-Shell: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+        matches!(server::request(port, head), Some((200, _)))
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if !STOPPING.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = self.notify(false);
+        }
+    }
+}
+
 struct Session {
+    lease: Mutex<Option<Lease>>,
     scope: Scope,
     info: Mutex<Tab>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -297,6 +393,17 @@ struct Session {
 
 impl Session {
     fn spawn(mut scope: Scope, shell: Shell, size: PtySize) -> Result<Arc<Self>> {
+        if let Some(remote) = &mut scope.remote {
+            if scope.launch.is_some()
+                || !remote.open
+                || !remote.program.is_absolute()
+                || remote.args.is_empty()
+            {
+                return Err(DENIED);
+            }
+            remote.open = false;
+        }
+        let lease = Lease::acquire(&scope)?;
         let id = server::new_key().map_err(|_| FAILED)?;
         // Only the signed create ticket carries a command. Attach, input and
         // close remain scoped to the same project and worktree as other tabs.
@@ -338,11 +445,10 @@ impl Session {
         };
         let mut child = pair
             .slave
-            .spawn_command(command(
-                &shell,
-                folder,
-                launch.as_ref().map(|t| t.command.as_str()),
-            ))
+            .spawn_command(match &scope.remote {
+                Some(remote) => remote.command(),
+                None => command(&shell, folder, launch.as_ref().map(|t| t.command.as_str())),
+            })
             .map_err(|_| FAILED)?;
         drop(pair.slave);
         let Some(pid) = child.process_id() else {
@@ -358,10 +464,15 @@ impl Session {
         };
         let output = Arc::new((Mutex::new(History::default()), Condvar::new()));
         let tab = Arc::new(Self {
+            lease: Mutex::new(lease),
             info: Mutex::new(Tab {
                 pty_id: id,
                 project_id: scope.project_id.clone(),
-                worktree_path: scope.worktree_path.clone(),
+                worktree_path: scope
+                    .remote
+                    .as_ref()
+                    .map(|r| PathBuf::from(&r.folder))
+                    .unwrap_or_else(|| scope.worktree_path.clone()),
                 title: launch.map_or(shell.name, |task| task.name),
                 pid,
                 cols: size.cols,
@@ -431,6 +542,8 @@ impl Session {
         let mut info = lock(&self.info);
         info.alive = false;
         info.exit_code = Some(exit);
+        drop(info);
+        lock(&self.lease).take();
         lock(&self.output.0).exit = Some(exit);
         self.output.1.notify_all();
         true
@@ -513,6 +626,33 @@ fn terminate_session(pid: i32) {
 
 static TABS: Mutex<Vec<Arc<Session>>> = Mutex::new(Vec::new());
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Serialize installer handoff with pty_create. A pending signed grant cannot
+// launch another terminal between the confirmation and installer restart.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn reserve_restart() -> bool {
+    let tabs = lock(&TABS);
+    if tabs.iter().any(|s| lock(&s.info).alive) {
+        return false;
+    }
+    RESTARTING.store(true, std::sync::atomic::Ordering::Release);
+    true
+}
+pub fn cancel_restart() {
+    RESTARTING.store(false, std::sync::atomic::Ordering::Release);
+}
+pub fn active_count() -> usize {
+    lock(&TABS)
+        .iter()
+        .filter(|tab| lock(&tab.info).alive)
+        .count()
+}
+pub fn reconcile() {
+    let tabs = lock(&TABS).clone();
+    for tab in tabs {
+        tab.reap(false);
+    }
+}
+
 pub fn shutdown() {
     STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
     let tabs = std::mem::take(&mut *lock(&TABS));
@@ -543,7 +683,10 @@ pub async fn pty_list(window: WebviewWindow, grant: Grant) -> Result<Listing> {
             .filter(|s| s.scope == scope)
             .map(|s| lock(&s.info).clone())
             .collect(),
-        shells: shells().into_iter().map(|s| s.name).collect(),
+        shells: match &scope.remote {
+            Some(r) => vec![r.shell().name],
+            None => shells().into_iter().map(|s| s.name).collect(),
+        },
     })
 }
 
@@ -561,14 +704,19 @@ pub async fn pty_create(
     cols: u16,
     rows: u16,
 ) -> Result<Tab> {
-    let scope = grant.scope(&window)?;
+    let scope = grant.for_launch(&window)?;
     blocking(move || {
-        let shell = shells()
-            .into_iter()
-            .find(|s| shell.as_ref().is_none_or(|name| *name == s.name))
-            .ok_or(FAILED)?;
+        let shell = match &scope.remote {
+            Some(r) => vec![r.shell()],
+            None => shells(),
+        }
+        .into_iter()
+        .find(|s| shell.as_ref().is_none_or(|name| *name == s.name))
+        .ok_or(FAILED)?;
         let mut tabs = lock(&TABS);
-        if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+        if RESTARTING.load(std::sync::atomic::Ordering::Acquire)
+            || STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Err(CLOSED);
         }
         if tabs.len() >= LIMIT {
@@ -640,6 +788,7 @@ mod tests {
         );
         Scope {
             chat: "test".into(),
+            remote: None,
             session: "one".into(),
             project_id: "sample".into(),
             worktree_path: path.into(),

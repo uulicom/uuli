@@ -228,7 +228,13 @@ export async function POST({ params, request }) {
     const grant =
       typeof body.session === 'string' &&
       (body.original === undefined || typeof body.original === 'string')
-        ? await terminalScope(params.id, body.session, body.original, task.data)
+        ? await terminalScope(
+            params.id,
+            body.session,
+            body.original,
+            task.data,
+            body.openTerminal === true
+          )
         : null;
     if (!grant || grant === 'unavailable') {
       record('chat.worktreeOpen', { outcome: 'stale' });
@@ -338,7 +344,11 @@ export async function POST({ params, request }) {
       body.action === 'stop' || body.action === 'dismiss' || body.action === 'tail'
         ? body.action
         : undefined,
-      typeof body.revision === 'number' ? body.revision : undefined
+      typeof body.lastEventSeq === 'number'
+        ? body.lastEventSeq
+        : typeof body.revision === 'number'
+          ? body.revision
+          : undefined
     );
     return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }

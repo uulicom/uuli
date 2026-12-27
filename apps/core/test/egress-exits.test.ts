@@ -305,6 +305,7 @@ describe('what may start a process or fetch', () => {
   const HOOKS = `${APP_SRC}/hooks.server.ts`;
   const EVAL = 'apps/core/scripts/eval.ts';
   const CONNECT = 'apps/core/src/routes/api/connect/+server.ts';
+  const SSH = 'packages/platform/src/ssh.ts';
   const SQLITE = 'packages/platform/src/sqlite.ts';
   const TOOLS = 'packages/platform/src/tools.ts';
   const SUPERVISED = 'packages/platform/src/supervised.ts';
@@ -337,6 +338,7 @@ describe('what may start a process or fetch', () => {
       "runs the app's own calendar helper (uuli-calendar, EventKit) for one change the user asked for",
     'packages/platform/src/exec.ts':
       "the platform's one runner for system tools (`run`), which never starts a Mac path on Windows",
+    [SSH]: 'System OpenSSH to a reviewed alias or its host-key probe, gated in ssh-transport',
     [SQLITE]: "reads another app's SQLite database in a short-lived Node process of its own",
     [TOOLS]:
       "starts a user's tool by name (`spawnTool`), finding a Windows `.cmd` shim: the AI runner and Connect",
@@ -399,6 +401,7 @@ describe('what may start a process or fetch', () => {
     'apps/core/src/routes/api/setup/+server.ts#run': 'osascript and open, for the permission panes',
     'packages/platform/src/exec.ts#run':
       "the system tools every package runs (the scanners', the actions'), and the AI apps' `auth status`, `login status` and `--version`",
+    [`${SSH}#openSSH`]: 'Fixed system ssh or ssh-keyscan, no local shell',
     [`${SQLITE}#inChild`]: 'this same Node, to run one SQLite query in a process of its own',
     [`${TOOLS}#spawnTool`]:
       "a user's tool by name: the AI runner's app and Connect's `mcp` commands",
@@ -955,7 +958,7 @@ describe('what may start a process or fetch', () => {
     const files = spawns.map((s) => s.slice(0, s.lastIndexOf(':')));
     assert.deepEqual(
       files,
-      [GROUPED, PROJECT_APPS, SQLITE, SUPERVISED, TOOLS],
+      [GROUPED, PROJECT_APPS, SQLITE, SSH, SUPERVISED, TOOLS],
       `spawn is imported at:\n${spawns.join('\n')}`
     );
     // What ships: the app and the packages. The developer tools are read by the AI-app check below.

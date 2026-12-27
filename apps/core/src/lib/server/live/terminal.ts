@@ -14,6 +14,7 @@ import { canRecoverTerminal } from './session.ts';
 import { checkoutIdentity, matchesCheckoutIdentity } from './checkout-identity.ts';
 import { effectiveSession } from './mode.ts';
 import { commonDir, startingWork, linkedCheckout, type Worktree } from './worktree.ts';
+import { remoteHost, terminalSSH } from '../hosts/ssh-transport.ts';
 import { addable } from './write-scope.ts';
 
 // Never infer consent from a failed checkout check. Only an absent folder
@@ -35,7 +36,8 @@ export async function terminalScope(
   chat: string,
   expected: string,
   original?: string,
-  action?: z.infer<typeof actionRequest>
+  action?: z.infer<typeof actionRequest>,
+  openTerminal = false
 ) {
   if (!macDesktop() && !worktreeDesktop()) return null;
   const mem = await memory();
@@ -93,6 +95,8 @@ export async function terminalScope(
   const identity = checkoutIdentity(worktreePath, reviewedRoot);
   if (!identity) return null;
   const key = process.platform === 'win32' ? source.shown.toLowerCase() : source.shown;
+  const host = await remoteHost(chat);
+  if (host && action) return null;
   let launch;
   if (action) {
     if (original || !access.aiReadsText || titlesOnlyAt(worktreePath, access)) return null;
@@ -123,6 +127,15 @@ export async function terminalScope(
   }
   return terminalGrant({
     ...(launch ? { launch } : {}),
+    ...(host
+      ? {
+          remote: {
+            ...(await terminalSSH(chat, host, openTerminal)),
+            folder: host.folder,
+            open: openTerminal
+          }
+        }
+      : {}),
     chat,
     session: expected,
     projectId: createHash('sha256').update(key).digest('hex'),

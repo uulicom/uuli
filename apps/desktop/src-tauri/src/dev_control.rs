@@ -63,7 +63,9 @@ pub fn watch(app: AppHandle) {
             }
             let Some(key) = server::key() else { continue };
             let head = format!("POST /api/health?window=replace HTTP/1.0\r\nHost: 127.0.0.1:4610\r\nCookie: uuli_key_4610={key}\r\nX-Uuli-Shell: {key}\r\nContent-Length: 0\r\n\r\n");
-            if matches!(server::request(4610, head), Some((200, body)) if body == "idle") {
+            if crate::pty::active_count() == 0
+                && matches!(server::request(4610, head), Some((200, body)) if body == "idle")
+            {
                 app.exit(0);
                 break;
             }

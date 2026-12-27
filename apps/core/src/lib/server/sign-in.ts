@@ -144,6 +144,14 @@ export function terminalGrant(scope: {
   projectId: string;
   worktreePath: string;
   identity: string;
+  remote?: {
+    binding: string;
+    alias: string;
+    folder: string;
+    program: string;
+    args: string[];
+    open: boolean;
+  };
 }) {
   const state = held.uuliSignIn;
   if (state?.from !== 'app' || !state.key) return null;

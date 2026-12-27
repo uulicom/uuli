@@ -22,6 +22,9 @@ pub fn watch(port: u16) {
     }
     std::thread::spawn(move || {
         for sleeping in rx {
+            if !sleeping {
+                crate::pty::reconcile();
+            }
             if let Some(key) = server::key() {
                 let _ = server::request(port, request(port, key, sleeping));
             }
@@ -48,4 +51,76 @@ mod tests {
         assert!(wake.contains("Cookie: uuli_key_4610=test-key\r\nX-Uuli-Shell: test-key\r\n"));
         assert!(super::request(4600, "test-key", true).contains("?power=sleep "));
     }
+}
+
+#[cfg(windows)]
+fn register() {}
+
+// Subclass on the owning UI thread, chain every message and keep no borrowed
+// HWND or WebView references beyond dispatch.
+#[cfg(windows)]
+pub fn attach(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::{
+            Shell::{DefSubclassProc, SetWindowSubclass},
+            WindowsAndMessaging::{
+                PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL, PBT_APMSUSPEND, WM_POWERBROADCAST,
+            },
+        },
+    };
+    unsafe extern "system" fn power(
+        hwnd: HWND,
+        msg: u32,
+        w: usize,
+        l: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        if msg == WM_POWERBROADCAST {
+            match w as u32 {
+                PBT_APMSUSPEND => signal(true),
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMECRITICAL => signal(false),
+                _ => (),
+            }
+        }
+        // SAFETY: forwarded unchanged to the next handler in the subclass chain.
+        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+    }
+    if EVENTS.get().is_none() {
+        return;
+    }
+    let native = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(hwnd) = native.hwnd() {
+            // SAFETY: callback lives for the entire process. No context pointer.
+            if unsafe { SetWindowSubclass(hwnd.0, Some(power), 1, 0) } == 0 {
+                crate::say("power observer unavailable");
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn register() {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>) else {
+        crate::say("power observer unavailable");
+        return;
+    };
+    // GIO dispatches this subscription on the GTK loop. The shell and the
+    // subscription share a lifetime, exactly like the macOS observers.
+    let subscription = bus.subscribe_to_signal(
+        Some("org.freedesktop.login1"),
+        Some("org.freedesktop.login1.Manager"),
+        Some("PrepareForSleep"),
+        Some("/org/freedesktop/login1"),
+        None,
+        gio::DBusSignalFlags::NONE,
+        |event| {
+            if let Some((sleeping,)) = event.parameters.get::<(bool,)>() {
+                signal(sleeping);
+            }
+        },
+    );
+    std::mem::forget(subscription);
 }

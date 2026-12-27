@@ -167,7 +167,14 @@ export function followAnswer(id: string): () => void {
   };
   const connect = () => {
     if (stopped || typeof EventSource === 'undefined') return;
-    const s = new EventSource(`/api/chats/${id}/progress`);
+    const key = 'answer-cursor:' + id;
+    let cursor = '';
+    try {
+      cursor = sessionStorage.getItem(key) ?? '';
+    } catch {}
+    const s = new EventSource(
+      `/api/chats/${id}/progress` + (cursor ? '?lastEventSeq=' + encodeURIComponent(cursor) : '')
+    );
     source = s;
     let first = true;
     s.onmessage = (e: MessageEvent<string>) => {
@@ -179,6 +186,9 @@ export function followAnswer(id: string): () => void {
         const next = JSON.parse(e.data) as ProgressView;
         const previous = chats.progress[id];
         chats.progress[id] = { ...next, heard: performance.now() };
+        try {
+          if (e.lastEventId) sessionStorage.setItem(key, e.lastEventId);
+        } catch {}
         // A queued turn can start without closing the stream. A review can arrive mid-answer.
         if (
           (previous?.stopLine && previous.stopLine !== next.stopLine) ||
@@ -189,7 +199,12 @@ export function followAnswer(id: string): () => void {
         // A message it cannot read: the next one says it all again.
       }
     };
-    s.addEventListener('end', () => void again());
+    s.addEventListener('end', () => {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {}
+      void again();
+    });
     s.onerror = () => {
       if (s.readyState === EventSource.CLOSED) void again();
     };

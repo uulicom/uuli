@@ -56,9 +56,57 @@ pub fn parse_lines(body: &str) -> Vec<String> {
         .collect()
 }
 
+static COUNTS: Mutex<(Option<MenuItem<Wry>>, String)> = Mutex::new((None, String::new()));
+pub fn show_counts(app: &AppHandle, summary: &str) {
+    let item = {
+        let mut state = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        state.1 = summary.into();
+        state.0.clone()
+    };
+    if let Some(item) = item {
+        let _ = item.set_text(summary);
+    }
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let name = if crate::desktop_dev(app) {
+            "Uuli Dev"
+        } else {
+            "Uuli"
+        };
+        let _ = tray.set_tooltip(Some(format!("{name} · {summary}")));
+    }
+}
+
 /// The whole menu. Each brief line opens Uuli when clicked.
 pub fn build(app: &AppHandle, lines: &[String], _login: Login) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
+    let status = MenuItem::with_id(app, "activity", "Checking activity…", false, None::<&str>)?;
+    let summary = {
+        let mut state = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 = Some(status.clone());
+        state.1.clone()
+    };
+    if !summary.is_empty() {
+        status.set_text(&summary)?;
+    }
+    menu.append(&status)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    if crate::desktop_dev(app) {
+        menu.append(&MenuItem::with_id(
+            app,
+            OPEN,
+            "Show Uuli Dev",
+            true,
+            None::<&str>,
+        )?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            QUIT,
+            "Quit Uuli Dev",
+            true,
+            None::<&str>,
+        )?)?;
+        return Ok(menu);
+    }
     for (place, line) in lines.iter().enumerate() {
         let id = format!("{LINE}{place}");
         menu.append(&MenuItem::with_id(app, id, line, true, None::<&str>)?)?;
@@ -90,7 +138,7 @@ pub fn build(app: &AppHandle, lines: &[String], _login: Login) -> tauri::Result<
     )?)?;
     menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
-        &MenuItem::with_id(app, OPEN, "Open Uuli", true, None::<&str>)?,
+        &MenuItem::with_id(app, OPEN, "Show Uuli", true, None::<&str>)?,
         #[cfg(target_os = "macos")]
         &CheckMenuItem::with_id(
             app,

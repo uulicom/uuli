@@ -38,7 +38,7 @@
       report(change?.[0] ?? 'read', 'failed');
     } finally {
       login = prefs?.login === true;
-      background = prefs?.background === true;
+      background = prefs?.background !== false;
       busy = false;
     }
   }
@@ -77,7 +77,6 @@
       <div class="min-w-0 flex-1">
         <h2 class="text-body font-semibold">Keep Uuli running on close</h2>
         <p id="close-hint" class="text-small text-content-secondary mt-1">
-          {#if prefs?.background === null}Uuli will ask the first time you close the window.{/if}
           When on, closing minimizes Uuli. Return with Alt+Tab or press Ctrl+Q in Uuli to quit.
         </p>
       </div>

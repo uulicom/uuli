@@ -34,20 +34,23 @@ export function terminalClient(chat: string, session: string, original?: string)
   async function invoke<T>(name: string, args: Record<string, unknown> = {}) {
     const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
     if (!desktop) throw new Error('Open this chat in the desktop app.');
-    if (!grant || grant.expires < Date.now() + 5000) {
-      pending ??= send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
-        terminal: true,
-        session,
-        original
-      })
-        .then((result) => {
+    const opening = name === 'pty_create';
+    if (opening || !grant || grant.expires < Date.now() + 5000) {
+      const request = () =>
+        send<Grant | { recovery: TerminalRecovery }>(api, 'POST', {
+          terminal: true,
+          ...(opening ? { openTerminal: true } : {}),
+          session,
+          original
+        }).then((result) => {
           if ('recovery' in result) throw new MissingWorktree(result.recovery);
           return result;
-        })
-        .finally(() => {
-          pending = undefined;
         });
-      grant = await pending;
+      if (opening) grant = await request();
+      else
+        grant = await (pending ??= request().finally(() => {
+          pending = undefined;
+        }));
     }
     return desktop.invoke<T>(name, { ...args, grant });
   }

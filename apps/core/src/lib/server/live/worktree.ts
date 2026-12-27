@@ -1,5 +1,6 @@
 // Worktree setup uses only folder settings and the selected local Git revision.
 // docs/decisions/2026-12-17_isolated-worktrees.md
+import { selectionKey, switching } from '../hosts/selection.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
@@ -1567,6 +1568,8 @@ export async function beginWork(
   let outcome: 'created' | 'resumed' | 'failed' = 'failed';
   try {
     const mem = await memory();
+    if (switching.has(chat) || (await mem.getSetting(selectionKey(chat))))
+      return failure('Switch to this computer before starting local work.');
     const access = await mem.getSetting<AccessChoice>('access');
     if (!access?.liveReads || !access.liveWrites || access.privateMode)
       return failure('Enable file access before starting work.');

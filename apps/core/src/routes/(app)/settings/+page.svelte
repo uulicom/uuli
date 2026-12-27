@@ -23,6 +23,7 @@
   import { tick, onDestroy } from 'svelte';
   import { flip } from 'svelte/animate';
   import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
+  import Background from '#lib/settings/Background.svelte';
   import Updates from '#lib/settings/Updates.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
@@ -44,6 +45,7 @@
   import LiveReads from '#lib/settings/LiveReads.svelte';
   import AgentConcurrency from '#lib/settings/AgentConcurrency.svelte';
   import DeveloperTools from '#lib/settings/DeveloperTools.svelte';
+  import HostPicker from '#lib/chats/HostPicker.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
   import Credentials from '#lib/settings/Credentials.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
@@ -956,6 +958,7 @@
             {#if platform.os === 'darwin'}<AppPermissions />{/if}
             <div id="files" tabindex="-1"><LiveReads bind:checked={liveReads} save /></div>
             <div id="write" tabindex="-1"><LiveWrites readsOn={liveReads} save /></div>
+            <HostPicker />
             {#if platform.os === 'darwin'}
               <div id="install" tabindex="-1"><LiveInstalls /></div>
               <div id="events" tabindex="-1"><LiveCalendar /></div>
@@ -1039,6 +1042,8 @@
             </p>{/if}
         </section>
         <section id="updates" tabindex="-1" class="grid gap-3">
+          {#if platform.os !== 'linux' && platform.projectDesktop && !platform.sample}<Background
+            />{/if}
           <Updates />
         </section>
         <div id="reactions" tabindex="-1"><Reactions /></div>

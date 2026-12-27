@@ -1,4 +1,5 @@
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { selectionKey, switching } from '../hosts/selection.ts';
 import { memory } from '@uuli/memory';
 import type { ChatChoice, ModeScope } from '../../chats/models.ts';
 import { logApproval } from '../approval-history.ts';
@@ -22,6 +23,8 @@ export async function modeScope(chat: string): Promise<ModeScope> {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   const downloads = installsOn(access);
+  if (switching.has(chat) || (await mem.getSetting(selectionKey(chat))))
+    return { downloads: false };
   const s = sessionOf(chat);
   if (s) return { session: s.id, folder: s.shown, downloads };
   if (access?.liveReads && access.liveWrites && !access.privateMode) {
@@ -59,6 +62,7 @@ export async function developerChoice(chat: string, choice: ChatChoice, old?: Ch
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
+  if (switching.has(chat) || (await mem.getSetting(selectionKey(chat)))) return;
   const project = await mem.getSetting<string>(projectKey(chat));
   const root = project && addable(project, access);
   if (!root || !root.ok) return;

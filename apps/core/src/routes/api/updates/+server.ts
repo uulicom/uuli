@@ -1,3 +1,7 @@
+import { previewsRunning } from '#lib/server/live/dev-server.ts';
+import { queueIdle } from '#lib/server/workflows/runtime.ts';
+import { liveDecisionsPending } from '#lib/server/ai/permits.ts';
+import { supervisedWork } from '#lib/server/live/session-supervisor.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -26,7 +30,15 @@ function updates() {
 
 function busy() {
   return (
-    updateGate.writes > 0 || chatsRunning() || sendsPending() || !!commandsRunning() || revealBusy()
+    supervisedWork() ||
+    previewsRunning() ||
+    !queueIdle() ||
+    liveDecisionsPending() ||
+    updateGate.writes > 0 ||
+    chatsRunning() ||
+    sendsPending() ||
+    !!commandsRunning() ||
+    revealBusy()
   );
 }
 
@@ -73,7 +85,7 @@ export const POST: RequestHandler = async ({ request }) => {
     const answer = u.report(
       phase,
       version,
-      phase !== 'downloading' && busy(),
+      phase !== 'downloading' && (body.terminals > 0 || busy()),
       Date.now(),
       body.launch === true,
       { progress, failure }
