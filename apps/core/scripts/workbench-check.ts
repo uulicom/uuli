@@ -413,7 +413,7 @@ try {
         );
         await page.keyboard.press(mod + '+k');
         await box.fill('greenhouse');
-        await page.getByRole('option', { name: /greenhouse/ }).waitFor();
+        await page.getByRole('option', { name: 'greenhouse Remote host', exact: true }).waitFor();
         await page.keyboard.press('Escape');
         await page.keyboard.press(mod + '+Shift+p');
         assert.equal(
