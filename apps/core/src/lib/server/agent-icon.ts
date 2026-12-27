@@ -13,6 +13,7 @@ const APPS: Record<AgentCli, string[]> = {
   grok: ['/Applications/Grok.app'],
   claude: ['/Applications/Claude.app'],
   codex: ['/Applications/Codex.app', '/Applications/ChatGPT.app'],
+  acp: [],
   agy: ['/Applications/Antigravity.app'],
   lmstudio: ['/Applications/LM Studio.app'],
   ollama: ['/Applications/Ollama.app']
@@ -21,6 +22,7 @@ const SITES: Record<AgentCli, string[]> = {
   grok: ['grok.com', 'x.ai'],
   claude: ['claude.ai', 'anthropic.com'],
   codex: ['chatgpt.com', 'openai.com'],
+  acp: [],
   agy: ['antigravity.google', 'google.com'],
   lmstudio: ['lmstudio.ai'],
   ollama: ['ollama.com']

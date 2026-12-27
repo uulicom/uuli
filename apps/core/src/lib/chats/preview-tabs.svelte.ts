@@ -1,14 +1,30 @@
 import { getContext, setContext, type Snippet } from 'svelte';
+import { readDock } from './workbench.ts';
 
 type Preview = { id: string; name: string } & (
   { log?: false; web: boolean; image?: boolean; body: Snippet<[boolean]> } | { log: true }
 );
 
 export class PreviewTabs {
+  dock = $state(readDock());
   answering = $state(false);
   tabs = $state.raw<Preview[]>([]);
   active = $state('');
+  reviewing = $derived(this.active === 'changes');
   current = $derived(this.tabs.find((tab) => tab.id === this.active));
+
+  tool = $derived<import('./workbench.ts').Tool | ''>(
+    this.current
+      ? this.current.log
+        ? 'checks'
+        : 'preview'
+      : this.active === 'terminal' ||
+          this.active === 'checks' ||
+          this.active === 'preview' ||
+          this.active === 'changes'
+        ? this.active
+        : ''
+  );
 
   show(tab: Preview) {
     if (!this.tabs.some((t) => t.id === tab.id)) this.tabs = [...this.tabs, tab];

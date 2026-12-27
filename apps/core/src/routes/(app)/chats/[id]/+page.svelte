@@ -37,6 +37,9 @@
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
+  import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
+  import { appendExcerpt, reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
+  import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
@@ -49,7 +52,8 @@
   import { suggestedPreference } from '#lib/settings/preferences.ts';
   import { dateWords, isDay, messageTime, longDayWords, type AgentCli } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
-  import { goto } from '$app/navigation';
+  import { goto, replaceState } from '$app/navigation';
+  import { DropdownMenu } from 'bits-ui';
   import { page } from '$app/state';
   import { onMount, tick, untrack, setContext } from 'svelte';
   import { creationComposer, type CreationComposer } from '#lib/chats/creations.ts';
@@ -75,6 +79,7 @@
   import { MEANING } from '#lib/chats/reactions.ts';
   import {
     AI_NAME,
+    activityName,
     signInMessage,
     ACTIVITY_PAGE,
     activityRows,
@@ -167,15 +172,55 @@
    * the thinking line. Send now restarts the reply with all queued messages.
    */
   import ServerLogSession from '#lib/chats/ServerLogSession.svelte';
+  import HostPicker from '#lib/chats/HostPicker.svelte';
+  import ProjectActions from '#lib/chats/ProjectActions.svelte';
+  import BuilderWorkbench from '#lib/chats/BuilderWorkbench.svelte';
+  import { library as projectLibrary } from '#lib/chats/projects.svelte.ts';
+  import { palette } from '#lib/shell/palette.svelte.ts';
+  import type { Command } from '#lib/ui/commands.ts';
+  import type { DiffPage } from '#lib/chats/diff-types.ts';
   import PreviewStrip from '#lib/chats/PreviewStrip.svelte';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
   setPreviewTabs(previews);
   const id = $derived(page.params.id ?? '');
+  let bench = $state<ReturnType<typeof BuilderWorkbench>>();
+  let benchWidth = $state(0),
+    benchHeight = $state(0),
+    expanded = $state(false),
+    covered = $state(false);
+  // Switching between a dock and full review can wrap the header. Measure after layout
+  // so a second resize never competes with the first in the same observer callback.
+  function measureWorkbench(node: HTMLElement) {
+    let frame: number;
+    function measure() {
+      benchWidth = node.clientWidth;
+      benchHeight = node.clientHeight;
+    }
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    measure();
+    observer.observe(node);
+    return {
+      destroy() {
+        cancelAnimationFrame(frame);
+        observer.disconnect();
+      }
+    };
+  }
+  const projectId = $derived(projectLibrary.chats.find((c) => c.id === id)?.project);
+  $effect.pre(() => {
+    id;
+    previews.tabs = [];
+    previews.active = '';
+    expanded = false;
+  });
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
-    const shown = previews.current?.log ? null : id;
+    const shown = covered ? null : id;
     permits.shownIn = shown;
     return () => {
       if (permits.shownIn === shown) permits.shownIn = null;
@@ -266,9 +311,8 @@
   let modelPicker = $state<ReturnType<typeof ModelPicker>>();
   const missingChoice = $derived(modelPicker?.missingChoice(id));
   const setup = $derived(watch.view?.chatSetup);
-  const currentAI = $derived(
-    progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
-  );
+  const activeAsk = $derived(progress?.steps.findLast((s) => s.provider));
+  const currentAI = $derived(activeAsk?.provider ?? chatAI ?? selected?.agent);
   $effect(() => {
     void id;
     let generation = 0;
@@ -553,6 +597,7 @@
   let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
+  let boxWidth = $state(0);
   let form = $state<HTMLFormElement | undefined>();
   let voicePrompt = $state(false);
   let transcript = $state('');
@@ -597,6 +642,12 @@
   }
   /** The answer whose "That's wrong" field is open, and what is typed in it. */
   let wrong = $state('');
+  let correctionField = $state<HTMLInputElement>();
+  async function toggleCorrection(line: string) {
+    wrong = wrong === line ? '' : line;
+    await tick();
+    if (wrong === line) correctionField?.focus();
+  }
   const truth = $derived(unfinished('correction:' + id + ':' + wrong));
   let saving = $state(false);
   /** Answers corrected since the chat opened: their row says so. */
@@ -767,6 +818,7 @@
   $effect(() => {
     void text;
     void composer.files.length;
+    void boxWidth;
     if (!box) return;
     box.style.blockSize = 'auto';
     box.style.blockSize = `${Math.min(box.scrollHeight, 152)}px`;
@@ -1112,6 +1164,38 @@
   function showPassage(target: Target) {
     void textActions?.open(target);
   }
+  const hasWorkspace = $derived(work.chat === id && !!(work.view?.session || work.view?.project));
+  const changesAvailable = $derived(platform.projectDesktop && hasWorkspace);
+  const reviewSpace = $derived(
+    changesAvailable ? JSON.stringify([id, work.view?.session?.id, work.view?.project?.path]) : ''
+  );
+  let review = $state.raw<{ space: string; request: NonNullable<Parameters<OpenChanges>[0]> }>();
+  const openReview: OpenChanges = (request = {}) => {
+    if (!reviewSpace) return toast('Open a project to review changes.');
+    review = { space: reviewSpace, request };
+    expanded = true;
+    previews.active = 'changes';
+  };
+  setContext<OpenChanges>(reviewKey, openReview);
+  $effect(() => {
+    if (!reviewSpace || (review && review.space !== reviewSpace)) {
+      if (previews.reviewing) previews.active = '';
+      review = undefined;
+    } else if (previews.reviewing && !review) {
+      review = { space: reviewSpace, request: {} };
+    }
+  });
+
+  async function insertExcerpt(value: string) {
+    const current = id;
+    previews.active = '';
+    composer.text = appendExcerpt(text, value);
+    await tick();
+    if (!box || id !== current) return;
+    box.focus();
+    box.setSelectionRange(text.length, text.length);
+    box.scrollTop = box.scrollHeight;
+  }
   async function quoteText(value: string) {
     const current = id;
     composer.text = addQuote(text, value);
@@ -1127,7 +1211,7 @@
     if (invite?.keydown(e)) return;
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    submit(undefined, e.metaKey || e.ctrlKey);
+    if (!e.repeat) submit(undefined, e.metaKey || e.ctrlKey);
   }
 
   async function holdStart() {
@@ -1392,6 +1476,229 @@
         (lastLine.text.includes('```') &&
           answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
   );
+  let workspaceTools = $state<WorkspaceTools>();
+  let workBar = $state<WorkBar>();
+  let terminalDrawer = $state<TerminalDrawer>();
+  const terminalAvailable = $derived(
+    platform.projectDesktop &&
+      work.chat === id &&
+      !!chat &&
+      !chat.archived_at &&
+      !!(work.view?.session || work.view?.project)
+  );
+  let projectActions = $state<ReturnType<typeof ProjectActions>>();
+  let hostChoice = $state.raw<{ chat: string; alias?: string }>();
+  $effect.pre(() => {
+    id;
+    if (!terminalAvailable) hostChoice = undefined;
+  });
+  const hostReady = $derived(hostChoice?.chat === id);
+  const remote = $derived(terminalAvailable && hostReady && !!hostChoice?.alias);
+  const localProject = $derived(
+    !platform.projectDesktop ||
+      (work.chat === id && !!work.view && (!terminalAvailable || (hostReady && !remote)))
+  );
+  let aliases = $state.raw<string[]>([]);
+  let changed = $state.raw<DiffPage>();
+  let companions = $state.raw<{ id: string; name: string; files: DiffPage['files'] }[]>([]);
+  function pickHost(alias?: string) {
+    window.dispatchEvent(new CustomEvent('uuli:hosts', { detail: { alias } }));
+  }
+  $effect(() => {
+    changed = undefined;
+    aliases = [];
+    companions = [];
+    if (!palette.open || !terminalAvailable || !hostReady) return;
+    const abort = new AbortController();
+    const options = { signal: abort.signal, cache: 'no-store' as const };
+    const path = '/api/chats/' + encodeURIComponent(id) + '/diffs?scope=working';
+    const local = localProject;
+    void fetch('/api/hosts?chat=' + encodeURIComponent(id), options)
+      .then(async (r) => {
+        const result = r.ok ? ((await r.json()) as { aliases: string[] }) : undefined;
+        if (!abort.signal.aborted && result) aliases = result.aliases;
+      })
+      .catch(() => {});
+    void fetch(path, options)
+      .then(async (r) => {
+        if (!r.ok) return;
+        const result = (await r.json()) as DiffPage;
+        if (abort.signal.aborted) return;
+        changed = result;
+        // Read approved companion lists one at a time. Stop as soon as the palette closes.
+        if (local && !result.remote)
+          for (const member of result.members ?? []) {
+            const response = await fetch(
+              path + '&member=' + encodeURIComponent(member.id),
+              options
+            );
+            if (!response.ok) continue;
+            const page = (await response.json()) as DiffPage;
+            if (abort.signal.aborted) return;
+            companions = [...companions, { ...member, files: page.files }];
+          }
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  });
+  const chatCommands = $derived.by<Command[]>(() => {
+    const mac = platform.os === 'darwin';
+    const rows: Command[] = [];
+    if (terminalAvailable && hostReady) {
+      rows.push(
+        {
+          id: 'toggle-terminal',
+          label: 'Toggle terminal',
+          icon: 'terminal',
+          keys: mac ? '⌘J' : 'Ctrl+J',
+          run: () => {
+            if (workspaceTools && previews.active !== 'terminal') workspaceTools.openTerminal();
+            else terminalDrawer?.toggle();
+          }
+        },
+        {
+          id: 'open-diffs',
+          label: 'Open Changes',
+          words: 'diffs review changes',
+          icon: 'layers',
+          keys: mac ? '⌘⇧D' : 'Ctrl+Shift+D',
+          run: () => bench?.show('changes')
+        },
+        {
+          id: 'hosts',
+          label: 'Project hosts',
+          words: 'ssh tailscale remote',
+          icon: 'server',
+          run: () => pickHost()
+        }
+      );
+      for (const alias of aliases)
+        rows.push({
+          id: 'host-' + alias,
+          label: alias,
+          icon: 'server',
+          hint: 'Remote host',
+          run: () => pickHost(alias)
+        });
+      if (localProject) {
+        rows.push(
+          {
+            id: 'open-preview',
+            label: 'Open preview',
+            icon: 'eye',
+            keys: mac ? '⌘⇧P' : 'Ctrl+Shift+P',
+            run: () => bench?.show('preview')
+          },
+          {
+            id: 'open-checks',
+            label: 'Show checks & logs',
+            icon: 'activity',
+            run: () => bench?.show('checks')
+          }
+        );
+        const turnId = !changed?.remote && changed?.turns[0]?.turnId;
+        if (turnId)
+          rows.push({
+            id: 'revert-turn',
+            label: 'Revert last turn',
+            hint: 'Review first',
+            icon: 'undo',
+            run: () => openReview({ turnId, revert: true })
+          });
+        for (const repo of companions)
+          for (const file of repo.files)
+            rows.push({
+              id: 'member-' + repo.id + '-' + file.path,
+              icon: 'file',
+              label: file.path,
+              hint: repo.name,
+              words: repo.name,
+              run: () => openReview({ file: file.path, member: repo.id })
+            });
+      }
+      for (const file of changed?.files ?? [])
+        rows.push({
+          id: 'diff-' + file.path,
+          icon: 'file',
+          label: file.path,
+          hint: 'Changes',
+          run: () => openReview({ file: file.path })
+        });
+    }
+    for (const option of projectActions?.commands() ?? []) {
+      const task = option.id.startsWith('action:');
+      rows.push({
+        id: 'project-' + option.id,
+        label: option.name,
+        hint: task
+          ? (projectActions?.project()?.name ?? 'Project action')
+          : option.id === 'move'
+            ? 'Review first'
+            : (option.hint ??
+              (option.id === 'actions' ? projectActions?.project()?.name : undefined)),
+        words:
+          option.id === 'new-session'
+            ? 'new stacked worktree branch'
+            : task
+              ? 'run check'
+              : undefined,
+        keys: option.shortcut?.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl'),
+        icon: task ? 'play' : 'branch',
+        run: () => projectActions?.run(option.id)
+      });
+    }
+    rows.push({
+      id: 'find-in-chat',
+      label: 'Find in chat',
+      icon: 'search',
+      run: () => {
+        previews.active = '';
+        void tick().then(() => finder?.open());
+      }
+    });
+    if (!guest && !addressed.length) rows.push(...(modelPicker?.providerCommands() ?? []));
+    return rows;
+  });
+  $effect(() => {
+    const chatId = id;
+    palette.context = {
+      chat: chatId,
+      get label() {
+        return chats.titles[chatId] || chat?.title || 'New chat';
+      },
+      get project() {
+        return terminalAvailable;
+      },
+      get rows() {
+        return chatCommands;
+      }
+    };
+    return () => {
+      if (palette.context?.chat === chatId) palette.context = undefined;
+    };
+  });
+  // A link from Projects opens only the review for the current chat and host.
+  $effect(() => {
+    if (
+      !projectActions ||
+      (!localProject && !remote) ||
+      page.url.searchParams.get('projectActions') !== '1'
+    )
+      return;
+    const url = new URL(page.url.href);
+    url.searchParams.delete('projectActions');
+    replaceState(url, page.state);
+    untrack(() => void projectActions?.run('actions'));
+  });
+  const menuTools = $derived(
+    chatCommands.filter(
+      ({ id }) =>
+        ['hosts', 'open-preview', 'open-checks'].includes(id) ||
+        (id.startsWith('project-') && id !== 'project-actions')
+    )
+  );
+  const MENU_ITEM =
+    'flex min-h-9 items-center gap-2 rounded-8 px-2.5 py-1.5 text-start wrap-anywhere data-highlighted:bg-surface-inset data-disabled:opacity-50';
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
 </script>
@@ -1460,25 +1767,11 @@
   {/if}
 {/snippet}
 
-{#snippet correction(l: Line, actions: LineAction[])}
-  {#if !corrected.includes(l.id)}
-    {#if actions.includes('wrong')}
-      <button
-        type="button"
-        class={QUIET_ACTION}
-        aria-expanded={wrong === l.id}
-        onclick={() => {
-          wrong = wrong === l.id ? '' : l.id;
-        }}
-      >
-        <Icon name="pencil" size={14} /> That's wrong
-      </button>
-    {/if}
-  {/if}
-{/snippet}
-
-{#snippet keepActions(l: ThreadLine, actions: LineAction[])}
-  {#if actions.includes('copy')}
+{#snippet keepActions(l: ThreadLine, actions: LineAction[], reply = false)}
+  {@const mine = l.role === 'you'}
+  {@const handoff = reply && invite && chat?.folder_id && !l.failed}
+  {@const correct = reply && actions.includes('wrong') && !corrected.includes(l.id)}
+  {#if !mine && actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
         <span class="pop-in text-status-success-label flex">
@@ -1489,37 +1782,75 @@
         <Icon name="copy" size={14} /> Copy
       {/if}
     </button>
+  {:else if mine && copied === l.id}
+    <span class="text-caption text-status-success-label" role="status">Copied</span>
   {/if}
-  {#if actions.includes('run')}
-    <button type="button" class={QUIET_ACTION} onclick={() => repeat(l)}>
-      <Icon name="refresh" size={14} /> Run again
-    </button>
-  {/if}
-  {#each ['savedNote', 'savedTask'] as const as kind}
-    {#if actions.includes(kind)}
-      {@const saved = l.trail?.[kind]}
-      {@const note = kind === 'savedNote'}
-      <button
+  {#if actions.some((a) => a !== 'wrong') || correct || handoff}
+    {@const label = mine
+      ? 'More for your message'
+      : l.post
+        ? 'More for this update'
+        : 'More for this reply'}
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
         type="button"
-        class={QUIET_ACTION}
-        aria-pressed={!!saved}
-        title={saved ? (note ? 'Undo Remember This' : 'Undo Add to Tasks') : undefined}
-        disabled={l.id.startsWith('local-') || l.post?.line === '' || savingLine[kind + l.id]}
-        onclick={() => void saveLine(id, l.id, kind, saved?.id, undefined, l.post)}
+        aria-label={label}
+        title={label}
+        class="pressable grid size-7 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover data-[state=open]:bg-accent-surface"
       >
-        {#if saved}
-          <span class="pop-in text-accent-label flex">
-            <Icon name="check" size={14} stroke={2.4} />
-          </span>
-          {note ? 'Remembered' : 'Added to Tasks'}
-        {:else}
-          <Icon name={note ? 'bookmark' : 'plus'} size={14} />{note
-            ? 'Remember This'
-            : 'Add to Tasks'}
-        {/if}
-      </button>
-    {/if}
-  {/each}
+        <Icon name="dots" size={18} stroke={3} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={mine ? 'end' : 'start'}
+          onCloseAutoFocus={(event) => {
+            if (wrong === l.id || document.activeElement === box) event.preventDefault();
+          }}
+          sideOffset={4}
+          collisionPadding={10}
+          class="z-50 w-52 max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
+        >
+          {#if mine && actions.includes('copy')}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void copy(l.id, l.text)}>
+              <Icon name="copy" size={16} /> Copy
+            </DropdownMenu.Item>
+          {/if}
+          {#if actions.includes('run')}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => repeat(l)}>
+              <Icon name="refresh" size={16} /> Run again
+            </DropdownMenu.Item>
+          {/if}
+          {#each ['savedNote', 'savedTask'] as const as kind}
+            {#if actions.includes(kind)}
+              {@const saved = l.trail?.[kind]}
+              {@const note = kind === 'savedNote'}
+              <DropdownMenu.Item
+                class={MENU_ITEM}
+                disabled={l.id.startsWith('local-') ||
+                  l.post?.line === '' ||
+                  savingLine[kind + l.id]}
+                onSelect={() => void saveLine(id, l.id, kind, saved?.id, undefined, l.post)}
+              >
+                <Icon name={saved ? 'undo' : note ? 'bookmark' : 'plus'} size={16} />
+                {#if saved}{note ? 'Remembered' : 'Added to Tasks'} · Undo
+                {:else}{note ? 'Remember This' : 'Add to Tasks'}{/if}
+              </DropdownMenu.Item>
+            {/if}
+          {/each}
+          {#if handoff}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void invite?.handoff(l.text)}>
+              <Icon name="flow" size={16} /> Hand off…
+            </DropdownMenu.Item>
+          {/if}
+          {#if correct}
+            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void toggleCorrection(l.id)}>
+              <Icon name="pencil" size={16} /> That's wrong
+            </DropdownMenu.Item>
+          {/if}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  {/if}
 {/snippet}
 
 {#snippet notedLines(l: Line)}
@@ -1842,19 +2173,191 @@
             </span>
           {/if}
         </h1>
-        {#if platform.projectDesktop}
+        {#if platform.projectDesktop && localProject}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
+                bind:this={workspaceTools}
                 chat={id}
                 session={work.view.session}
+                toggleTerminal={() => terminalDrawer?.toggle()}
               />{/key}
           {/if}
           {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
         {/if}
-        {#if chat && !chat.archived_at && !roomContext?.startsWith('handoff:')}{#key id}<ChatProject
-              chat={id}
-            />{/key}{/if}
-        <div class="more">
+        {#if chat && !chat.archived_at && (platform.projectDesktop || !roomContext?.startsWith('handoff:'))}
+          <div class="col-span-full flex min-w-0 flex-wrap items-center gap-1 text-small">
+            {#if !roomContext?.startsWith('handoff:') && localProject}
+              <ChatProject
+                chat={id}
+                actionProject={projectActions?.project()}
+                onactions={platform.projectDesktop
+                  ? () => void projectActions?.run('actions')
+                  : undefined}
+              />
+            {/if}
+            {#if terminalAvailable}
+              <HostPicker
+                chat={id}
+                compact
+                onhost={(h) => (hostChoice = { chat: id, alias: h?.alias })}
+              />
+              {@const offer = workBar?.starter()}
+              {#if offer && localProject}
+                <button
+                  type="button"
+                  class="pressable inline-flex min-h-7 items-center gap-1.5 rounded-8 bg-accent-surface px-2.5 font-medium text-accent-label hover:bg-surface-inset"
+                  title={offer.shown}
+                  onclick={() => {
+                    if (covered) previews.active = '';
+                    void workBar?.reviewStart();
+                  }}
+                >
+                  <Icon name="plus" size={15} />Start work session
+                </button>
+              {/if}
+            {/if}
+            {#if platform.projectDesktop}
+              <nav
+                aria-label="Project chat"
+                class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1"
+              >
+                {#if terminalAvailable && hostReady && (!previews.tool || covered)}
+                  {#if covered}
+                    <button type="button" class="bench-tab" onclick={() => (previews.active = '')}>
+                      <Icon name="chat" size={16} /> Chat
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="bench-tab"
+                    title="Review changes"
+                    aria-label="Changes"
+                    aria-current={covered && previews.reviewing ? 'page' : undefined}
+                    onclick={() => bench?.show('changes', true)}
+                  >
+                    <Icon name="layers" size={16} />
+                    <span class="hidden @min-[36rem]:block">Changes</span>
+                    {#if work.view?.session?.files.length}<span
+                        class="text-caption rounded-6 bg-surface-inset px-1.5 tabular-nums"
+                      >
+                        {work.view.session.files.length}
+                      </span>{/if}
+                  </button>
+                  {#if covered}
+                    {#each bench?.fullTabs() ?? [] as tab}
+                      <button
+                        type="button"
+                        class="bench-tab"
+                        aria-label={tab.label}
+                        title={tab.label}
+                        aria-current={previews.tool === tab.id ? 'page' : undefined}
+                        onclick={() => bench?.show(tab.id, true)}
+                      >
+                        <Icon name={tab.icon} size={16} />
+                        <span class="hidden @min-[68rem]:block">{tab.label}</span>
+                      </button>
+                    {/each}
+                    {#if bench?.canSplit()}
+                      <button
+                        type="button"
+                        class="bench-tab"
+                        aria-label="Show beside chat"
+                        title="Show beside chat"
+                        onclick={() => bench?.split()}
+                      >
+                        <Icon name="dock-small" size={17} />
+                      </button>
+                    {/if}
+                  {:else if !work.view?.session?.isolated}
+                    <button
+                      type="button"
+                      class="bench-tab"
+                      title={platform.os === 'darwin'
+                        ? 'Toggle terminal (⌘J)'
+                        : 'Toggle terminal (Ctrl+J)'}
+                      aria-label="Terminal"
+                      onclick={() => terminalDrawer?.toggle()}
+                    >
+                      <Icon name="terminal" size={16} /><span class="hidden @min-[36rem]:block">
+                        Terminal
+                      </span>
+                    </button>
+                  {/if}
+                  <span aria-hidden="true" class="mx-1 h-4 border-s border-border-subtle"></span>
+                {/if}
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger
+                    type="button"
+                    aria-label="Tools"
+                    class="pressable inline-flex min-h-8 items-center gap-1.5 rounded-8 px-2 font-medium hover:bg-surface-card-hover data-[state=open]:bg-accent-surface"
+                  >
+                    Tools
+                    {#if projectActions?.pending()}<span
+                        class="size-1.5 rounded-full bg-accent"
+                        title="Project settings need review"
+                      ></span>{/if}
+                    <Icon name="chevron-down" size={14} />
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      align="end"
+                      sideOffset={4}
+                      collisionPadding={10}
+                      class="z-50 w-72 max-w-[calc(100vw-1.25rem)] max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
+                    >
+                      <DropdownMenu.Item
+                        class={MENU_ITEM}
+                        onSelect={() => void projectActions?.run('actions')}
+                      >
+                        <Icon name="branch" size={16} />Project actions
+                        {#if projectActions?.pending()}<span
+                            class="ms-auto size-1.5 rounded-full bg-accent"
+                          ></span>{/if}
+                      </DropdownMenu.Item>
+                      {#each menuTools as option (option.id)}
+                        <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void option.run()}>
+                          <Icon name={option.icon} size={16} class="shrink-0" />{option.label}
+                          {#if option.keys}<kbd
+                              class="ms-auto text-caption text-content-muted"
+                              aria-hidden="true"
+                            >
+                              {option.keys}
+                            </kbd>{/if}
+                        </DropdownMenu.Item>
+                      {/each}
+                      {#if terminalAvailable && hostReady}
+                        <DropdownMenu.Item class={MENU_ITEM} onSelect={() => bench?.toggle()}>
+                          <Icon name={previews.tool ? 'x' : 'dock-right'} size={16} />
+                          {previews.tool ? 'Close workbench' : 'Open workbench'}
+                        </DropdownMenu.Item>
+                      {/if}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              </nav>
+              <ProjectActions
+                bind:this={projectActions}
+                chat={id}
+                session={work.chat === id ? (work.view?.session?.id ?? '') : ''}
+                local={localProject}
+                remote={hostReady ? hostChoice?.alias : undefined}
+                onhosts={terminalAvailable ? () => pickHost() : undefined}
+                onrun={async (action) => {
+                  const target = terminalDrawer;
+                  if (!target || !localProject) throw Error();
+                  await target.runAction(action);
+                  if (target === terminalDrawer && localProject) {
+                    expanded = false;
+                    previews.active = 'terminal';
+                  }
+                }}
+                onchanges={() => openReview()}
+                onrefresh={() => void work.load(id)}
+              />
+            {/if}
+          </div>
+        {/if}
+        <div class="more flex items-center">
           <ChatMenu
             archived={!!chat?.archived_at}
             archive={chat
@@ -1886,27 +2389,86 @@
     {/key}
   </header>
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
-  <PreviewStrip />
-  <div class="relative min-h-0 flex-1">
-    {#each previews.tabs as tab (tab.id)}
-      {#if tab.log}
-        <div
-          class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
-          class:hidden={previews.active !== tab.id}
-        >
-          <ServerLogSession id={tab.id} active={previews.active === tab.id} />
+  {#if !terminalAvailable}
+    <PreviewStrip
+      changes={changesAvailable}
+      mac={platform.os === 'darwin'}
+      count={work.view?.session?.files.length}
+    />
+  {/if}
+  <div
+    class="bench-frame relative min-h-0 min-w-0 flex flex-col-reverse flex-1"
+    use:measureWorkbench
+  >
+    <BuilderWorkbench
+      bind:this={bench}
+      chat={id}
+      project={projectId ?? ''}
+      enabled={terminalAvailable && hostReady}
+      local={localProject}
+      width={benchWidth}
+      height={benchHeight}
+      bind:expanded
+      bind:covered
+      count={work.view?.session?.files.length}
+      outputs={terminalDrawer?.outputs()}
+      onTerminal={() => terminalDrawer?.show()}
+    >
+      {#if review && review.space === reviewSpace}
+        {#key review.space}
+          <DiffWorkbench
+            chat={id}
+            request={review.request}
+            completed={thinking ? null : (lastLine?.id ?? '')}
+            active={previews.reviewing}
+            oninsert={insertExcerpt}
+            onchange={() => void work.load(id)}
+          />
+        {/key}
+      {/if}
+      {#each previews.tabs as tab (tab.id)}
+        {#if tab.log && localProject}
+          <div
+            class="absolute inset-0 z-10 flex min-h-0 flex-col bg-surface-page"
+            class:hidden={previews.active !== tab.id}
+          >
+            <ServerLogSession id={tab.id} active={previews.active === tab.id} />
+          </div>
+        {/if}
+      {/each}
+      {#if previews.current && !previews.current.log}
+        <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
+          {#key previews.current.id}{@render previews.current.body(true)}{/key}
         </div>
       {/if}
-    {/each}
-    {#if previews.current && !previews.current.log}
-      <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
-        {#key previews.current.id}{@render previews.current.body(true)}{/key}
-      </div>
-    {/if}
+      {#if terminalAvailable && hostReady}
+        {#key id + ':' + (work.view?.session?.id ?? work.view?.project?.path)}
+          <TerminalDrawer
+            bind:this={terminalDrawer}
+            chat={id}
+            session={work.view?.session?.id ?? ''}
+            shown={previews.active === 'terminal'}
+            onvisibility={(open) => {
+              if (open) {
+                previews.active = 'terminal';
+              } else if (previews.active === 'terminal') previews.active = '';
+            }}
+            openPreferred={workspaceTools?.openTerminal}
+            onFresh={async (project) => {
+              const target = id;
+              previews.active = '';
+              await tick();
+              if (workBar && target === id) await workBar.reviewFresh(project);
+            }}
+            onInsert={insertExcerpt}
+          />
+        {/key}
+      {/if}
+    </BuilderWorkbench>
     <div
-      class="flex h-full min-h-0 flex-col"
-      inert={!!previews.current}
-      class:invisible={!!previews.current}
+      class="relative flex flex-1 min-w-0 min-h-0 flex-col [container-type:size]"
+      inert={covered}
+      class:invisible={covered}
     >
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
@@ -1996,12 +2558,13 @@
       >
         {#if lines.some(isPrompt)}{#key id}<PromptNav
               view={scroller}
+              {content}
               {box}
               jumped={() => tail?.jumped()}
             />{/key}{/if}
         <div
           bind:this={content}
-          class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+          class="chat-messages @container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
         >
           {#each timeline as l (l.key ?? l.id)}
             <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
@@ -2020,6 +2583,7 @@
                 {@render deliveryStatus(l.delivery)}
               {:else if 'change' in l}
                 <ChangeSummary
+                  reviewable={hasWorkspace}
                   sets={[l.change]}
                   chat={id}
                   drafts={draftsIn(l.trail)}
@@ -2035,17 +2599,18 @@
                   <PermitCard ask={l.permit} />
                 </div>
               {:else if l.post}
+                {@const author = specialist?.name ?? activityName(l.post.provider, l.post.acpName)}
                 <article
                   data-chat-update={l.id}
                   class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
-                  aria-label={(specialist?.name ?? AI_NAME[l.post.provider]) + ' update'}
+                  aria-label={author + ' update'}
                 >
                   <header
                     class="text-caption text-content-muted flex flex-wrap items-center gap-1.5"
                   >
                     {#if specialist}<AgentFace agent={specialist} size={22} />{/if}
                     <span class="text-accent-label font-semibold">
-                      {specialist?.name ?? AI_NAME[l.post.provider]}
+                      {author}
                     </span>
                     <span>Update</span>
                     <span aria-hidden="true">·</span>
@@ -2387,7 +2952,7 @@
                     </details>
                   {/if}
                   {#if l.trail?.steps.length}
-                    {@const used = l.trail.steps.find((s) => s.provider)?.provider}
+                    {@const used = l.trail.steps.findLast((s) => s.provider)}
                     <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
                     <div>
                       <button
@@ -2406,8 +2971,8 @@
                           <Icon name="chevron-right" size={12} stroke={2} />
                         </span>
                         <span class="text-start">
-                          {used ? AI_NAME[used] : 'Activity'} · {took(l.trail.ms)} · {l.trail.steps
-                            .length}
+                          {used?.provider ? activityName(used.provider, used.acpName) : 'Activity'} ·
+                          {took(l.trail.ms)} · {l.trail.steps.length}
                           {l.trail.steps.length === 1 ? 'step' : 'steps'}
                         </span>
                       </button>
@@ -2458,12 +3023,8 @@
                             </button>
                           </div>
                         {/if}
-                        {@render correction(l, actions)}
                       {/if}
                     </div>
-                  {/if}
-                  {#if !l.trail?.steps.length}
-                    {@render correction(l, actions)}
                   {/if}
                   {#if debugOn}
                     <TurnTraceLink chat={id} message={l.id} />
@@ -2505,17 +3066,10 @@
                   {/if}
                   {#if actions.length}
                     <div class="-ms-2 flex flex-wrap items-center gap-0.5">
-                      <span class="mx-2">{@render timestamp(l)}</span>
-                      {@render keepActions(l, actions)}
-                      {#if invite && chat?.folder_id && !l.failed}
-                        <button
-                          type="button"
-                          class="rounded-8 px-2 py-1 text-small text-content-secondary hover:bg-surface-inset hover:text-accent-label"
-                          onclick={() => void invite?.handoff(l.text)}
-                        >
-                          Hand off…
-                        </button>
-                      {/if}
+                      {#if Number.isFinite(sentTime(l))}<span class="mx-2">
+                          {@render timestamp(l)}
+                        </span>{/if}
+                      {@render keepActions(l, actions, true)}
                       {#if corrected.includes(l.id)}
                         <span class="text-content-muted text-small px-2" aria-live="polite">
                           Uuli will remember you said this.
@@ -2550,10 +3104,9 @@
                           void sayWrong(l.id);
                         }}
                       >
-                        <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
                         <input
+                          bind:this={correctionField}
                           bind:value={truth.text}
-                          autofocus
                           disabled={saving}
                           placeholder="What's true?"
                           aria-label="What's true?"
@@ -2780,7 +3333,7 @@
       </div>
 
       <div
-        class="chat-composer max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
+        class="chat-composer max-h-[min(50vh,70%)] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >
         {#snippet activity()}
           {#if liveLine}
@@ -2790,7 +3343,7 @@
                 : awaitingApproval
                   ? (controlWait ?? 'Waiting for approval')
                   : quiet >= 60000 && currentAI
-                    ? 'Still waiting on ' + AI_NAME[currentAI] + '…'
+                    ? 'Still waiting on ' + activityName(currentAI, activeAsk?.acpName) + '…'
                     : 'Working'} · {took(elapsed)}
               {#if !awaitingApproval && quiet >= 60000}
                 · Last activity {took(quiet)} ago
@@ -2836,13 +3389,28 @@
           </ActionCard>
         {/if}
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-        {#if platform.macDesktop}<PullBar chat={id} />{/if}
-        <WorkBar
-          chat={id}
-          answers={lines.length * 2 + (thinking ? 1 : 0)}
-          answering={!!liveLine}
-          activity={liveLine || updateCount ? activity : undefined}
-        />
+        {#if remote}
+          <p class="text-small text-content-secondary mx-auto max-w-[44rem] mb-2">
+            Remote · Uses this host’s login and model defaults. You approve each send. Only your
+            question goes to the host.
+          </p>
+        {/if}
+        {#if localProject && platform.macDesktop}<PullBar chat={id} />{/if}
+        {#if !localProject && (liveLine || updateCount)}
+          <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center gap-2">
+            {@render activity()}
+          </div>
+        {/if}
+        <div hidden={!localProject && work.failed !== id}>
+          <WorkBar
+            bind:this={workBar}
+            headerStart={terminalAvailable && localProject}
+            chat={id}
+            answers={lines.length * 2 + (thinking ? 1 : 0)}
+            answering={!!liveLine}
+            activity={liveLine || updateCount ? activity : undefined}
+          />
+        </div>
         {#if quickChanges}
           <div
             class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
@@ -2856,7 +3424,7 @@
         {/if}
         <form
           bind:this={form}
-          class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+          class="field bg-surface-card! focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 px-3.5 pt-2.5 pb-2"
           onsubmit={(e) => {
             e.preventDefault();
             submit();
@@ -2882,145 +3450,189 @@
               {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
             </div>
           {/if}
-          <div class="flex flex-wrap items-center gap-2">
-            {#if composer.reference}
-              <div
-                class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
-              >
-                <details class="min-w-0 flex-1">
-                  <summary class="cursor-pointer font-medium">
-                    {composer.reference.provider} session
-                  </summary>
-                  <p class="py-1 wrap-anywhere text-content-secondary">
-                    {composer.reference.line.trim()}
-                  </p>
-                </details>
-                <button
-                  type="button"
-                  class="pressable rounded-6 p-0.5"
-                  aria-label="Remove session reference"
-                  onclick={() => composer.detach()}
-                >
-                  <Icon name="x" size={15} />
-                </button>
-              </div>
-            {:else if !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
-              {#key id + ':' + chat.folder_id}
-                {@const original = unfinished('chat:' + id)}
-                <AgentInvite
-                  bind:this={invite}
-                  conversation={discussion.library}
-                  reviewable={reviewable &&
-                    !composer.files.length &&
-                    !composer.entry?.original &&
-                    !invitation}
-                  change={(value) => {
-                    composer.text = value;
-                  }}
-                  parent={id}
-                  folder={chat.folder_id ?? ''}
-                  context={chat.context}
-                  {box}
-                  {text}
-                  answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
-                  clear={() => original.clear()}
-                />
-              {/key}
-            {/if}
-            {#if platform.can('live-commands') && chat?.folder_id && !text && !composer.files.length && !thinking}
+          {#if composer.reference}
+            <div
+              class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
+            >
+              <details class="min-w-0 flex-1">
+                <summary class="cursor-pointer font-medium">
+                  {composer.reference.provider} session
+                </summary>
+                <p class="py-1 wrap-anywhere text-content-secondary">
+                  {composer.reference.line.trim()}
+                </p>
+              </details>
               <button
                 type="button"
-                class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
-                onclick={async () => {
-                  composer.text = '/';
-                  await tick();
-                  box?.focus();
-                }}
+                class="pressable rounded-6 p-0.5"
+                aria-label="Remove session reference"
+                onclick={() => composer.detach()}
               >
-                / Workflow
+                <Icon name="x" size={15} />
               </button>
-            {:else if chat?.folder_id && workflowPrefix !== undefined}
-              <div
-                role="group"
-                aria-label="Review a workflow"
-                class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
-              >
-                {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
-                  <a
-                    class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
-                    href={'/agents?folder=' +
-                      encodeURIComponent(chat.folder_id) +
-                      '&workflow=' +
-                      encodeURIComponent(w.id)}
-                  >
-                    /{w.slug} · Review {w.name} →
-                  </a>
-                {:else}
-                  <a class="text-content-link" href={agentsLink(chat.folder_id, 'workflows')}>
-                    View workflows
-                  </a>
-                {/each}
-              </div>
-            {/if}
-          </div>
+            </div>
+          {/if}
+          {#if chat?.folder_id && workflowPrefix !== undefined}
+            <div
+              role="group"
+              aria-label="Review a workflow"
+              class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
+            >
+              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w (w.id)}
+                <a
+                  class="rounded-full bg-accent-surface text-accent-label border border-accent-line px-3 py-1 wrap-anywhere"
+                  href={'/agents?folder=' +
+                    encodeURIComponent(chat.folder_id) +
+                    '&workflow=' +
+                    encodeURIComponent(w.id)}
+                >
+                  /{w.slug} · Review {w.name} →
+                </a>
+              {:else}
+                <a class="text-content-link" href={agentsLink(chat.folder_id, 'workflows')}>
+                  View workflows
+                </a>
+              {/each}
+            </div>
+          {/if}
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-          <div class="flex min-w-0 gap-2">
-            <Attachments {composer} {box} onremove={clearWarning}>
-              <textarea
-                bind:this={box}
-                bind:value={composer.text}
-                oninput={prepareReply}
-                rows="1"
-                placeholder={listening
-                  ? 'Listening…'
-                  : recipient
-                    ? 'Message ' + recipient.name + '…'
-                    : 'Message Uuli'}
-                aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
-                class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
-                onkeydown={typing}></textarea>
-              {#snippet actions()}
-                <button
-                  type="button"
-                  class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
-                    ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
-                    : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-                  aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
-                  title="Hold to talk, release to review"
-                  disabled={transcribing || !!transcript}
-                  aria-pressed={listening}
-                  onpointerdown={holdStart}
-                  onpointerup={holdEnd}
-                  onpointerleave={holdEnd}
-                  onpointercancel={holdEnd}
-                  onkeydown={(e) => micKey(e, true)}
-                  onkeyup={(e) => micKey(e, false)}
-                  onblur={holdEnd}
-                >
-                  <Icon name="mic" size={18} />
-                </button>
-                <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
-                <Button
-                  type="submit"
-                  variant={wrong ? 'quiet' : 'primary'}
-                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                  disabled={platform.sample ||
-                    !!discussion.busy ||
-                    !!restrictedGuest ||
-                    !!setup ||
-                    checkingLogin ||
-                    sampling ||
-                    savingModel ||
-                    (!!missingChoice && !guest && !addressed.length) ||
-                    (!text.trim() && !composer.files.length)}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                >
-                  <Icon name="send" size={17} stroke={2} />
-                </Button>
-              {/snippet}
-            </Attachments>
-          </div>
+          <Attachments {composer} {box} onremove={clearWarning}>
+            <textarea
+              bind:this={box}
+              bind:clientWidth={boxWidth}
+              bind:value={composer.text}
+              oninput={prepareReply}
+              rows="1"
+              placeholder={listening
+                ? 'Listening…'
+                : recipient
+                  ? 'Message ' + recipient.name + '…'
+                  : 'Message Uuli'}
+              aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
+              class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-h-13 max-h-[max(3.25rem,calc(70cqh-6rem))] min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+              onkeydown={typing}></textarea>
+            {#snippet controls()}
+              <div class="min-w-0 [&:not(:has(>*))]:hidden" hidden={!!guest || !!addressed.length}>
+                {#key id}<ModelPicker
+                    bind:this={modelPicker}
+                    chat={id}
+                    agentChat={!!room}
+                    disabled={thinking}
+                    bind:saving={savingModel}
+                    failure={lastLine?.failed ? lastLine.id : undefined}
+                    onchange={(cli, notice, usage, limited) => {
+                      limitedChat = limited ? id : undefined;
+                      plan = usage ? { chat: id, usage } : undefined;
+                      chatAI = cli;
+                      signInId = notice;
+                    }}
+                  />{/key}
+              </div>
+
+              <div
+                class="invite-row flex min-w-0 flex-wrap items-center gap-2 [&:not(:has(>*))]:hidden"
+              >
+                {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
+                  {#key id + ':' + chat.folder_id}
+                    {@const original = unfinished('chat:' + id)}
+                    <AgentInvite
+                      bind:this={invite}
+                      conversation={discussion.library}
+                      reviewable={reviewable &&
+                        !composer.files.length &&
+                        !composer.entry?.original &&
+                        !invitation}
+                      change={(value) => {
+                        composer.text = value;
+                      }}
+                      parent={id}
+                      folder={chat.folder_id ?? ''}
+                      context={chat.context}
+                      {box}
+                      {text}
+                      answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
+                      clear={() => original.clear()}
+                    />
+                  {/key}
+                {/if}
+                {#if platform.can('live-commands') && chat?.folder_id && !text && !composer.files.length && !thinking}
+                  <button
+                    type="button"
+                    class="self-start rounded-full border border-border-control text-small text-content-secondary px-3 py-1 hover:bg-surface-card-hover"
+                    onclick={async () => {
+                      composer.text = '/';
+                      await tick();
+                      box?.focus();
+                    }}
+                  >
+                    / Workflow
+                  </button>
+                {/if}
+              </div>
+              <div class="flex-auto min-w-0 text-end text-caption">
+                {#key id}
+                  <ContextMeter
+                    {lines}
+                    {thinking}
+                    live={progress?.contextReport}
+                    oncompact={async (answer, focus, signal) => {
+                      const chatId = id;
+                      await postChat(
+                        '/api/chats/' + encodeURIComponent(chatId),
+                        'POST',
+                        {
+                          compact: { answer, focus }
+                        },
+                        undefined,
+                        signal
+                      );
+                      await refresh(chats, chatId);
+                    }}
+                  />
+                {/key}
+              </div>
+            {/snippet}
+            {#snippet actions()}
+              <button
+                type="button"
+                class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
+                  ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
+                  : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+                aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+                title="Hold to talk, release to review"
+                disabled={transcribing || !!transcript}
+                aria-pressed={listening}
+                onpointerdown={holdStart}
+                onpointerup={holdEnd}
+                onpointerleave={holdEnd}
+                onpointercancel={holdEnd}
+                onkeydown={(e) => micKey(e, true)}
+                onkeyup={(e) => micKey(e, false)}
+                onblur={holdEnd}
+              >
+                <Icon name="mic" size={18} />
+              </button>
+              <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
+              <Button
+                type="submit"
+                variant={wrong ? 'quiet' : 'primary'}
+                class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+                disabled={platform.sample ||
+                  !!discussion.busy ||
+                  !!restrictedGuest ||
+                  !!setup ||
+                  checkingLogin ||
+                  sampling ||
+                  savingModel ||
+                  (!!missingChoice && !guest && !addressed.length) ||
+                  (!text.trim() && !composer.files.length)}
+                aria-label={sendLabel}
+                title={sendLabel}
+              >
+                <Icon name="send" size={17} stroke={2} />
+              </Button>
+            {/snippet}
+          </Attachments>
           {#if !addressed.length && room && specialist && members.length > 1}
             <div class="flex items-center gap-2 text-small text-content-secondary">
               <ChatRecipient
@@ -3044,30 +3656,14 @@
               /> Include summary and up to six recent messages with guest questions
             </label>
           {/if}
-          <div hidden={!!guest || !!addressed.length}>
-            {#key id}<ModelPicker
-                bind:this={modelPicker}
-                chat={id}
-                agentChat={!!room}
-                disabled={thinking}
-                bind:saving={savingModel}
-                failure={lastLine?.failed ? lastLine.id : undefined}
-                onchange={(cli, notice, usage, limited) => {
-                  limitedChat = limited ? id : undefined;
-                  plan = usage ? { chat: id, usage } : undefined;
-                  chatAI = cli;
-                  signInId = notice;
-                }}
-              />{/key}
-          </div>
         </form>
         <div
-          class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
+          class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center [&:not(:has(>*))]:hidden"
         >
           {#if composerWarning}
             <span class="text-status-danger-label" role="status">{composerWarning}</span>
           {:else if thinking}
-            Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+            <span>Enter queues your message. {platform.shortcut.label('Enter')} sends it now.</span>
           {:else if platform.sample}
             <LinkLine line={NO_AI_LINE} />
           {:else if selected?.privateMode}
@@ -3096,24 +3692,6 @@
             </span>
           {/if}
           {#key id}
-            <ContextMeter
-              {lines}
-              {thinking}
-              live={progress?.contextReport}
-              oncompact={async (answer, focus, signal) => {
-                const chatId = id;
-                await postChat(
-                  '/api/chats/' + encodeURIComponent(chatId),
-                  'POST',
-                  {
-                    compact: { answer, focus }
-                  },
-                  undefined,
-                  signal
-                );
-                await refresh(chats, chatId);
-              }}
-            />
             {#if !guest && plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
               <PlanMeters usage={plan.usage} />
             {/if}
@@ -3155,6 +3733,35 @@
 {/if}
 
 <style>
+  .bench-frame:has(> :global(.split-right)) {
+    flex-direction: row-reverse;
+  }
+  .invite-row {
+    border-inline-start: 1px solid var(--color-border-subtle);
+    padding-inline-start: 0.5rem;
+  }
+  .bench-tab {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding-inline: 0.5rem;
+    min-block-size: 2rem;
+    border-radius: var(--radius-8);
+    font-weight: 500;
+  }
+  @container (max-width: 584px) {
+    .bench-tab {
+      padding-inline: 0.375rem;
+    }
+  }
+  .bench-tab:hover {
+    background: var(--color-surface-card-hover);
+  }
+  .bench-tab[aria-current] {
+    color: var(--color-accent-label);
+    background: var(--color-surface-page);
+    box-shadow: inset 0 0 0 1px var(--color-accent-line);
+  }
   /* Linux has its own system title bar. Leave the message history readable
      when a workflow, work session and composer share a short window. */
   .linux-chat .chat-header {

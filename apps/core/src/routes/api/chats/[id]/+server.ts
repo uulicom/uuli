@@ -166,6 +166,7 @@ export async function POST({ params, request }) {
     );
   }
   const body = (await request.json()) as {
+    review?: unknown;
     text?: string;
     now?: boolean;
     notice?: { line: string; kind: Notice; index: number; key: string };
@@ -360,6 +361,17 @@ export async function POST({ params, request }) {
     if (said === 'busy') error(409, 'Uuli is answering this chat');
     if (!said) error(404);
     return json(withAnswerSets(params.id, said));
+  }
+  if (body.review) {
+    const { selectedFeedback } = await import('#lib/server/live/review-feedback.ts');
+    const selection = await selectedFeedback(params.id, body.review).catch(() => null);
+    if (!selection) error(409, 'The review changed. Choose the items again.');
+    return submit((onAccepted) =>
+      say(params.id, selection.text, {
+        onAccepted,
+        reviewContext: { session: selection.session, body: selection.body }
+      })
+    );
   }
   if (!body.text?.trim()) error(400);
   const text = body.text.trim();

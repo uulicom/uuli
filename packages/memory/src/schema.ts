@@ -270,6 +270,16 @@ create table if not exists chats (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- Keep the cleanup address until the background job has released the local ref.
+create table if not exists turn_checkpoints (
+  chat_id text not null, turn_id text not null, folder text not null, identity text not null,
+  common_dir text, tip text, before_tree text not null, after_tree text not null,
+  files_changed integer not null, added integer not null, removed integer not null,
+  created_at timestamptz not null default now(),
+  primary key(chat_id,turn_id)
+);
+create index if not exists turn_checkpoints_recent on turn_checkpoints(chat_id,created_at desc);
+
 -- Decisions only. No card data, command arguments, paths, addresses or approval tokens.
 create table if not exists approval_history (
   id text primary key,
@@ -797,6 +807,8 @@ create index if not exists egress_workflow on egress(workflow_id,at);
 create index if not exists egress_agent on egress(agent_id,at);
 
 create index if not exists unfinished_chat on unfinished (chat_id);
+
+alter table egress add column if not exists cost_usd double precision;
 
 `;
 

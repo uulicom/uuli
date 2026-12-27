@@ -108,7 +108,7 @@ export const settings = [
     'appearance',
     'Appearance',
     'Follow your system or choose light or dark mode.',
-    'theme color colour display contrast mac automatic night day'
+    'theme color colour display contrast mac automatic night day density compact comfortable spacing'
   ),
   entry(
     'overview',
@@ -222,7 +222,7 @@ export const settings = [
     'profiles',
     'Connect your AI',
     'Let another AI app ask Uuli for context.',
-    'ai connections mcp agent profiles claude codex grok antigravity agy ollama lmstudio lm studio local reconnect'
+    'ai connections mcp agent profiles claude codex grok antigravity agy ollama lmstudio lm studio local reconnect acp custom installed opencode cursor gemini kiro pi'
   ),
   entry(
     'connect',

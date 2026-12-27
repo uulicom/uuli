@@ -81,7 +81,8 @@ test('a ledger row keeps counts and never the words', async () => {
       'agent_id',
       'stage_attempt',
       'cache_read_tokens',
-      'cache_write_tokens'
+      'cache_write_tokens',
+      'cost_usd'
     ]
   );
   await m.close();
@@ -104,6 +105,7 @@ test('workflow ledger round trips IDs, attempts and cache counts without content
     const id = await m.startEgress({ ...sent, ...extra });
     const counts = {
       ok: true,
+      costUsd: 0.002,
       tokens: 81,
       inputTokens: 70,
       outputTokens: 11,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ProjectsSidebar from '#lib/chats/ProjectsSidebar.svelte';
+  import InlineResize from '../ui/InlineResize.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
   import { innerWidth } from 'svelte/reactivity/window';
@@ -12,6 +12,11 @@
   import { get } from '#lib/api.ts';
   import AgentShortcut from './AgentShortcut.svelte';
   import type { SidebarFace } from './chat-agents.ts';
+  import SearchButton from './SearchButton.svelte';
+  import { palette } from './palette.svelte.ts';
+  import { chats } from '#lib/chats/store.svelte.ts';
+  import { folders, loadFolders } from '#lib/chats/folders.svelte.ts';
+  import { sidebar } from '#lib/chats/sidebar-runs.svelte.ts';
   import ChatList from './ChatList.svelte';
   import { placeNotices, placesFor, type Notice, type Place } from './places.ts';
 
@@ -70,6 +75,20 @@
         ? href === '/agents?tab=connections'
         : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
 
+  // A folder or run is useful history even before a first conversation.
+  $effect(() => {
+    void loadFolders();
+  });
+  const emptyHome = $derived(
+    here('/home') &&
+      !platform.sample &&
+      !chats.list.length &&
+      !folders.list.length &&
+      !sidebar.runs.length &&
+      !Object.keys(chats.thinking).length
+  );
+  const railOnly = $derived(emptyHome && !open && !palette.newChat && !palette.folder);
+
   const notices = $derived(placeNotices(waitingCount(), kept.open));
   // Chats that are simply here when the app opens do not play in; a new one is news.
   $effect(() => settle(900));
@@ -102,41 +121,6 @@
     } catch {
       // No storage: the width lasts until the window closes.
     }
-  }
-  function startDrag(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary) return;
-    // WebKit can start dragging the chat that moves under the original press point.
-    e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    handle.focus({ preventScroll: true });
-    handle.setPointerCapture(e.pointerId);
-    dragging = true;
-    const x0 = e.clientX;
-    const w0 = width;
-    // The edge is at the inline end: to the right in left-to-right, to the left in right-to-left.
-    const sign = getComputedStyle(handle).direction === 'rtl' ? -1 : 1;
-    const move = (m: PointerEvent) => keep(w0 + (m.clientX - x0) * sign);
-    const stop = () => {
-      dragging = false;
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', stop);
-      handle.removeEventListener('pointercancel', stop);
-      handle.removeEventListener('lostpointercapture', stop);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
-    handle.addEventListener('lostpointercapture', stop);
-  }
-  function nudge(e: KeyboardEvent) {
-    const step = e.shiftKey ? 48 : 16;
-    const rtl = getComputedStyle(e.currentTarget as HTMLElement).direction === 'rtl';
-    if (e.key === 'ArrowRight') keep(width + (rtl ? -step : step));
-    else if (e.key === 'ArrowLeft') keep(width + (rtl ? step : -step));
-    else if (e.key === 'Home') keep(MIN);
-    else if (e.key === 'End') keep(limit);
-    else return;
-    e.preventDefault();
   }
   const places = $derived(placesFor(w.system));
   const { primary, more } = $derived(shortcuts(places, order));
@@ -220,30 +204,20 @@
   class="relative z-30 flex h-full shrink-0 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
-  style:inline-size="{width}px"
+  style:inline-size={railOnly ? 'auto' : width + 'px'}
   aria-label="Uuli"
 >
   <!-- Keep the whole grip in the sidebar padding so a native preview never covers it. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable separator with a value is the ARIA window-splitter pattern, which the lint does not know -->
-  <div
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Resize the sidebar"
-    aria-valuemin={MIN}
-    aria-valuemax={limit}
-    aria-valuenow={width}
-    tabindex="0"
-    class="group/edge absolute inset-y-0 end-0 z-40 w-3 cursor-col-resize touch-none focus-visible:outline-none"
-    onpointerdown={startDrag}
-    ondblclick={() => keep()}
-    onkeydown={nudge}
-  >
-    <span
-      class="ease-out-soft absolute inset-y-0 end-0 w-px transition-colors duration-(--motion-fast) {dragging
-        ? 'bg-accent'
-        : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
-    ></span>
-  </div>
+  {#if !railOnly}
+    <InlineResize
+      label="Resize the sidebar"
+      minimum={MIN}
+      {limit}
+      {width}
+      resize={keep}
+      bind:dragging
+    />
+  {/if}
   <!-- Only Mac window controls and the narrow drawer's menu need the first row. -->
   <nav
     aria-label="Uuli shortcuts"
@@ -303,12 +277,18 @@
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {#if railOnly}
+        <div class="my-0.5 w-6 shrink-0 border-t border-border-subtle"></div>
+        <SearchButton rail />
+      {/if}
       <div class="flex-1"></div>
     </Breather>
     <div class="relative z-40"><KeepAwake /></div>
     {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
-  {#if here('/projects')}<ProjectsSidebar />{:else}<ChatList {faces} hereMark={here_mark} />{/if}
+  {#if !railOnly}
+    <ChatList {faces} hereMark={here_mark} />
+  {/if}
 </aside>
 {#if editing}<CustomizeSidebar {primary} {more} {change} close={() => (editing = false)} />{/if}
 

@@ -151,3 +151,5 @@ From the repo root:
 3. Format: `npx prettier --check packages/platform`
 
 `test/actions.test.ts` checks every action whose feature is off answers unavailable (skipped on the Mac); `test/actions-windows.test.ts` runs the Windows actions on Windows and the SIGTERM rule (skipped on Windows, which has no signals).
+
+- `src/actions/checkpoint-git.ts` uses the restricted file and tree adapters for local turn refs. Only an explicit Stage or Unstage can replace the checkout index. The replacement is built in private and checked against the original under Git's index lock.

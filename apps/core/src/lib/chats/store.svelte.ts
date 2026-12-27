@@ -179,7 +179,14 @@ export function followAnswer(id: string): () => void {
   };
   const connect = () => {
     if (stopped || typeof EventSource === 'undefined') return;
-    const s = new EventSource(`/api/chats/${id}/progress`);
+    const key = 'answer-cursor:' + id;
+    let cursor = '';
+    try {
+      cursor = sessionStorage.getItem(key) ?? '';
+    } catch {}
+    const s = new EventSource(
+      `/api/chats/${id}/progress` + (cursor ? '?lastEventSeq=' + encodeURIComponent(cursor) : '')
+    );
     source = s;
     let first = true;
     s.onmessage = (e: MessageEvent<string>) => {
@@ -191,6 +198,9 @@ export function followAnswer(id: string): () => void {
         const next = JSON.parse(e.data) as ProgressView;
         const previous = chats.progress[id];
         chats.progress[id] = { ...next, heard: performance.now() };
+        try {
+          if (e.lastEventId) sessionStorage.setItem(key, e.lastEventId);
+        } catch {}
         // A queued turn can start without closing the stream. A review can arrive mid-answer.
         if (
           (previous?.stopLine && previous.stopLine !== next.stopLine) ||
@@ -201,7 +211,12 @@ export function followAnswer(id: string): () => void {
         // A message it cannot read: the next one says it all again.
       }
     };
-    s.addEventListener('end', () => void again());
+    s.addEventListener('end', () => {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {}
+      void again();
+    });
     s.onerror = () => {
       if (s.readyState === EventSource.CLOSED) void again();
     };
@@ -224,7 +239,13 @@ export async function openChat(id: string) {
  * Sends a line and keeps going while the user does something else. While Uuli is answering it
  * waits its turn; with `now` it joins the answer being written, and so does all that waited.
  */
-export async function send(id: string, text: string, now = false, files: Attachment[] = []) {
+export async function send(
+  id: string,
+  text: string,
+  now = false,
+  files: Attachment[] = [],
+  review?: import('./pull-status.ts').ReviewPick
+) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
   for (const ms of [400, 1500]) {
@@ -233,7 +254,7 @@ export async function send(id: string, text: string, now = false, files: Attachm
       if (await refresh(chats, id)) refreshNewRow(id);
     }, ms);
   }
-  const accepted = await sendLine(chats, id, text, now, files);
+  const accepted = await sendLine(chats, id, text, now, files, review);
   void loadChats();
   return accepted;
 }

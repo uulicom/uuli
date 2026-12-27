@@ -193,6 +193,15 @@ export async function createRoot(
     )
       error(409, 'Choose a local folder without symbolic links.');
   }
+  await initializeRoot(dir, seed);
+  return dir;
+}
+
+// Only for directories we exclusively created, never an existing checkout.
+export function initializeEmptyRoot(dir: string) {
+  return initializeRoot(dir);
+}
+async function initializeRoot(dir: string, seed?: { name: string; bytes: Buffer }) {
   const env = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
@@ -237,7 +246,6 @@ export async function createRoot(
       'Could not initialize Git. Check your Git installation, then open the folder to try again.'
     );
   }
-  return dir;
 }
 export async function saveSeededProject(
   title: string,
@@ -364,6 +372,7 @@ export async function resolveLaunchProject(chat: string, raw: unknown) {
     attach: (tx: Tx) => attach(tx, chat, p, choice.switchToAsk)
   };
 }
+import { selectionKey, switching } from './hosts/selection.ts';
 async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: boolean) {
   const current = (
     await tx.query<{ context: string | null; folder_id: string | null }>(
@@ -382,6 +391,15 @@ async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: b
     exists(select 1 from workflow_runs where parent_chat_id=$2 and status not in ('completed','failed','cancelled','stopped')) as workflow`,
     [treeKey(chat), chat]
   );
+  if (
+    switching.has(chat) ||
+    (
+      await tx.query("select 1 from settings where key=$1 and value <> 'null'::jsonb", [
+        selectionKey(chat)
+      ])
+    ).rows.length
+  )
+    error(409, 'Switch to this computer before changing projects.');
   if (locks.tree)
     error(409, 'This chat has a worktree. Finish or remove it before linking another project.');
   if (locks.workflow)

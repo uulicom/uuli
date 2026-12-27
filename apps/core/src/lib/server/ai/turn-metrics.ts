@@ -1,4 +1,5 @@
 // Daily and fresh Dev only. Never keep event bodies, provider ids or arbitrary names.
+import { tokenCounts } from './call-log.ts';
 import { isLocalStop } from './local-stop.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { desktopDev } from '../homes.ts';
 import { LIVE_TOOLS, MCP_TOOLS } from './purposes.ts';
 
 type Fields = Record<string, unknown>;
-type Provider = 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | 'lmstudio';
+type Provider = 'claude' | 'codex' | 'grok' | 'agy' | 'acp' | 'ollama' | 'lmstudio';
 const fields = (x: unknown): Fields => (x && typeof x === 'object' ? (x as Fields) : {});
 const count = (x: unknown) =>
   typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 && x <= 2147483647 ? x : null;
@@ -17,7 +18,7 @@ function split(cli: Provider, usage: unknown) {
   const u = fields(usage);
   const input = count(u.input_tokens);
   const read =
-    cli === 'agy'
+    cli === 'agy' || cli === 'acp'
       ? (count(u.cached_input_tokens) ??
         count(u.cache_read_input_tokens) ??
         count(u.cache_read_tokens))
@@ -26,7 +27,7 @@ function split(cli: Provider, usage: unknown) {
     cli === 'codex'
       ? null
       : (count(u.cache_creation_input_tokens) ??
-        (cli === 'agy' ? count(u.cache_write_tokens) : null));
+        (cli === 'agy' || cli === 'acp' ? count(u.cache_write_tokens) : null));
   const uncached =
     cli !== 'codex'
       ? input
@@ -366,6 +367,7 @@ export class DevCall {
       first_line_ms: firstLine,
       first_text_ms: firstText,
       api_ms: count(api),
+      ...(this.cli === 'acp' ? { cost_usd: tokenCounts(usage, 'acp').costUsd } : {}),
       ...split(this.cli, usage),
       steps: this.steps,
       truncated: this.truncated

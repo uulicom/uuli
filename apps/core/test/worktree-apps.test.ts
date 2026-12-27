@@ -38,7 +38,10 @@ test('editor preferences survive an upgrade and never choose a terminal', () => 
   for (const name of ['VS Code', 'Cursor', 'Zed', 'Finder'])
     assert.equal(preferredApp('editor', name), name);
   assert.equal(preferredApp('terminal', 'Warp'), 'Warp');
-  assert.equal(preferredApp('terminal', 'Cursor'), 'Terminal');
+  assert.equal(preferredApp('terminal', 'Terminal'), 'Terminal');
+  assert.equal(preferredApp('terminal', 'Cursor'), 'Uuli (built-in)');
+  assert.equal(preferredApp('terminal', null), 'Uuli (built-in)');
+  assert.equal(appBundle('Uuli (built-in)'), undefined);
   assert.equal(preferredApp('editor', 'Warp'), 'VS Code');
   assert.equal(preferredApp('editor', null), 'VS Code');
 });

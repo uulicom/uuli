@@ -1,0 +1,263 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { get, send } from '#lib/api.ts';
+  import type { AcpSpec, AcpConnection } from '#lib/server/ai/acp/registry.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Confirm from '#lib/ui/Confirm.svelte';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+
+  let { onchange }: { onchange: () => void } = $props();
+  const icons = {
+    agy: 'rocket',
+    opencode: 'code',
+    'cursor-agent': 'box',
+    gemini: 'sparkle',
+    'kiro-cli': 'terminal',
+    pi: 'command'
+  } satisfies Record<NonNullable<AcpSpec['preset']>, IconName>;
+  type Saved = {
+    id: string;
+    preset?: AcpSpec['preset'];
+    name: string;
+    badge?: string;
+    connection: AcpConnection;
+  };
+  type Catalog = { windows: boolean; presets: AcpSpec[]; connected: Saved[] };
+  let catalog = $state<Catalog | null>(null);
+  let busy = $state(false),
+    custom = $state(false),
+    message = $state('');
+  let name = $state(''),
+    binary = $state(''),
+    badge = $state(''),
+    args = $state('');
+  let review = $state<(AcpSpec & { token: string; runtime?: string }) | null>(null);
+  let remove = $state<Saved | null>(null);
+  const api = '/api/acp';
+  type ConnectionIssue = import('#lib/server/ai/acp/connect.ts').ConnectionIssue;
+  const issues: Record<ConnectionIssue, string> = {
+    review: 'This review expired. Review the agent again.',
+    private: 'Private mode is on. Turn it off to connect an agent.',
+    verify: 'Uuli couldn’t verify this program. Check the installation and review it again.',
+    start: 'Uuli couldn’t start the agent. Open its CLI once, then try again.',
+    initialize: 'The agent didn’t finish starting ACP. Check its version and launch arguments.',
+    session: 'The agent started ACP but couldn’t open a session. Try a new session in its CLI.',
+    auth: 'The agent needs you to sign in. Sign in through its CLI, then try again.',
+    save: 'The agent responded, but Uuli couldn’t save the connection. Check for a duplicate name.'
+  };
+  const post = <T,>(body: unknown) => send<T>(api, 'POST', body, { 'x-uuli-settings': 'acp' });
+  const load = async () => {
+    catalog = await get<Catalog | null>(api);
+  };
+  onMount(() => {
+    void load().catch(() => (message = 'Could not check for agents.'));
+  });
+  async function prepare(input: AcpSpec | string) {
+    if (busy) return;
+    message = '';
+    busy = true;
+    try {
+      if (
+        typeof input !== 'string' &&
+        catalog?.connected.some((c) => c.name.toLowerCase() === input.name.trim().toLowerCase())
+      ) {
+        message = 'Choose a different name for this connection.';
+        return;
+      }
+      review = await post({ action: 'prepare', input });
+    } catch {
+      message =
+        'Check the name, full path and arguments. If the program changed, remove it and add it again.';
+    } finally {
+      busy = false;
+    }
+  }
+  async function apply() {
+    if (busy || (!review && !remove)) return;
+    busy = true;
+    message = '';
+    try {
+      if (remove) await post({ action: 'remove', id: remove.id });
+      else if (review) {
+        const result = await post<{ ok: true } | { ok: false; issue: ConnectionIssue }>({
+          action: 'connect',
+          confirmed: true,
+          token: review.token
+        });
+        if (!result.ok) {
+          message = issues[result.issue];
+          return;
+        }
+        custom = false;
+        name = binary = badge = args = '';
+      }
+      await load();
+      onchange();
+      window.dispatchEvent(new Event('uuli-chat-models'));
+    } catch {
+      message = remove
+        ? 'Could not remove the connection.'
+        : 'Couldn’t finish the connection. Review the agent and try again.';
+    } finally {
+      busy = false;
+      review = null;
+      remove = null;
+    }
+  }
+</script>
+
+{#if catalog}
+  <section class="grid gap-3" id="acp" tabindex="-1">
+    <h2 class="text-heading font-semibold">Installed ACP agents</h2>
+    <div class="card divide-border-subtle divide-y">
+      <div class="grid gap-1 p-4">
+        <p class="font-medium">Connect an installed agent</p>
+        <p class="text-small text-content-secondary">
+          Use agents that speak the Agent Client Protocol (ACP) in chat and Ask Uuli. Agents with
+          Uuli tool access can also join handoffs.
+          {#if catalog.windows}Choose a standalone .exe that works without saved sign-in files.{/if}
+        </p>
+      </div>
+      {#each catalog.connected as item (item.id)}
+        <div class="flex flex-wrap items-center gap-3 p-4">
+          {#if item.badge}<span class="text-small font-semibold">{item.badge}</span>{:else}<Icon
+              name={item.preset ? icons[item.preset] : 'plug'}
+              size={20}
+            />{/if}
+          <div class="min-w-0 flex-1">
+            <div class="font-medium wrap-anywhere">{item.name}</div>
+            <div class="text-small text-content-secondary">
+              {item.connection.version || 'Version unknown'} · {(
+                catalog.windows ? item.connection.stdio : item.connection.http
+              )
+                ? 'Uuli tools'
+                : 'Chat only'}{item.connection.images ? ' · Images' : ''}
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(item.id)}>
+            Test
+          </Button>
+          <Button variant="quiet" size="sm" disabled={busy} onclick={() => (remove = item)}>
+            Remove
+          </Button>
+        </div>
+      {/each}
+      {#each catalog.presets.filter((p) => !catalog?.connected.some((c) => c.name === p.name)) as p (p.name)}
+        <div class="flex flex-wrap items-center gap-3 p-4">
+          <Icon name={p.preset ? icons[p.preset] : 'terminal'} size={20} />
+          <div class="min-w-0 flex-1">
+            <div class="font-medium">{p.name}</div>
+            <div class="text-small text-content-secondary">Detected on this computer</div>
+          </div>
+          <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(p)}>
+            Review
+          </Button>
+        </div>
+      {/each}
+      <div class="grid gap-3 p-4">
+        {#if custom}
+          <label class="grid gap-1 text-small">
+            Name<input class="field min-w-0 h-9 w-full px-3" maxlength="48" bind:value={name} />
+          </label>
+          <label class="grid gap-1 text-small">
+            Full path to program<input
+              class="field min-w-0 h-9 w-full px-3"
+              spellcheck="false"
+              bind:value={binary}
+            />
+          </label>
+          <label class="grid gap-1 text-small">
+            Arguments, one per line<textarea
+              class="field min-w-0 w-full p-3"
+              rows="2"
+              spellcheck="false"
+              placeholder="acp"
+              bind:value={args}></textarea>
+          </label>
+          <p class="text-small text-content-secondary">
+            Arguments are stored on this device. Leave out passwords, tokens and API keys.
+          </p>
+          <label class="grid gap-1 text-small">
+            Badge (optional)<input
+              class="field min-w-0 h-9 w-full px-3"
+              maxlength="3"
+              placeholder="ABC"
+              bind:value={badge}
+            />
+          </label>
+          <div class="flex justify-end gap-2">
+            <Button variant="quiet" disabled={busy} onclick={() => (custom = false)}>Cancel</Button>
+            <Button
+              variant="secondary"
+              disabled={busy || !name.trim() || !binary.trim()}
+              onclick={() =>
+                prepare({
+                  name,
+                  binary: binary.trim(),
+                  args: args.split('\n').filter(Boolean),
+                  ...(badge ? { badge: badge.toUpperCase() } : {})
+                })}
+            >
+              Review
+            </Button>
+          </div>
+        {:else}
+          <div>
+            <Button variant="quiet" size="sm" disabled={busy} onclick={() => (custom = true)}>
+              <Icon name="plus" /> Add custom agent
+            </Button>
+          </div>
+        {/if}
+      </div>
+    </div>
+    {#if message}<p role="alert" class="text-small text-status-danger-label">{message}</p>{/if}
+  </section>
+{:else if message}<p role="alert">{message}</p>{/if}
+
+{#if review}
+  <Confirm
+    title={'Trust ' + review.name + '?'}
+    confirm="Test & connect"
+    danger={false}
+    {busy}
+    oncancel={() => {
+      if (!busy) review = null;
+    }}
+    onconfirm={apply}
+  >
+    <p>
+      Uuli will run this program now to test the connection, then when you use this agent. It may
+      contact its own services. Only connect software you trust. This agent uses your existing AI
+      sharing settings.
+    </p>
+    {#if catalog?.windows}<p>
+        Windows runs a separate copy with internet access. It can’t read your existing sign-in or
+        personal files directly.
+      </p>{:else if review.preset}<p>
+        The program can read its own local sign-in and settings.
+      </p>{/if}
+    <pre
+      class="my-3 max-h-[28vh] overflow-auto text-small whitespace-pre-wrap wrap-anywhere"
+      dir="ltr">{JSON.stringify(
+        [...(review.runtime ? [review.runtime] : []), review.binary, ...review.args],
+        null,
+        2
+      )}</pre>
+    <p>
+      The test checks the version and capabilities without sending a chat.
+      {#if !catalog?.windows}Sign in with the agent first.{/if}
+    </p>
+  </Confirm>
+{:else if remove}
+  <Confirm
+    title={'Remove ' + remove.name + '?'}
+    confirm="Remove"
+    {busy}
+    oncancel={() => {
+      if (!busy) remove = null;
+    }}
+    onconfirm={apply}
+  >
+    Active requests to this agent will stop. Choose another provider to continue those chats.
+  </Confirm>
+{/if}

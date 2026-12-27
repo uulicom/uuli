@@ -22,6 +22,7 @@ const LABELS: Record<AgentCli, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
+  acp: 'ACP',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 };
@@ -31,6 +32,7 @@ const PROFILE_MARKERS: Record<AgentCli, string[]> = {
   claude: ['settings.json', 'projects', '.claude.json'],
   codex: ['config.toml', 'sessions'],
   grok: ['auth.json', 'sessions'],
+  acp: [],
   agy: ['settings.json', 'installation_id', 'conversations', 'brain'],
   lmstudio: ['models', 'bin', 'settings.json'],
   ollama: ['models', 'id_ed25519']
@@ -70,6 +72,7 @@ export function profileLabelFor(agent: AgentChoice, home = homedir()): string {
 
 /** Every ~/.claude*, ~/.codex*, ~/.grok* or ~/.gemini/antigravity-cli* folder holding a known entry. */
 export async function findProfiles(home: string, cli: AgentCli): Promise<string[]> {
+  if (cli === 'acp') return [];
   if (cli === 'agy') {
     const gemini = join(home, '.gemini');
     const r = await list(gemini);

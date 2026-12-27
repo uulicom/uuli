@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reviewURL, reviewNumber } from './forge.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, tick, untrack } from 'svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
@@ -220,7 +221,7 @@
   {@const label =
     link.repo + ' #' + link.number + ' · ' + status(link) + ' · ' + link.sha.slice(0, 8)}
   <a
-    href={'https://github.com/' + link.repo + '/pull/' + link.number}
+    href={reviewURL(link.repo, link.number)}
     target="_blank"
     rel="noreferrer"
     title={label}
@@ -236,7 +237,7 @@
         <span class="text-caption text-content-muted">{status(link)}</span>
       </span>
       <Icon name="external" class="ms-auto text-content-muted" size={14} />
-    {:else}#{link.number}{/if}
+    {:else}{reviewNumber(link.repo, link.number)}{/if}
   </a>
 {/snippet}
 {#if links.length || servers.length}

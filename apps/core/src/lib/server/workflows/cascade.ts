@@ -1,4 +1,5 @@
 import type { Tx } from '@uuli/memory';
+import { selectionKey } from '../hosts/selection.ts';
 import { chatChoiceKey } from '../chat-models.ts';
 import {
   connectorKey,
@@ -72,6 +73,7 @@ export async function deleteFamily(
     ids.flatMap((id) => [
       chatChoiceKey(id),
       projectKey(id),
+      selectionKey(id),
       isolationKey(id),
       connectorKey(id),
       previousTreesKey(id),

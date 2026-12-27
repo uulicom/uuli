@@ -63,13 +63,20 @@ export function resolveWorker(
       };
     const saved = agents.find((a) => a.id === agentId);
     if (faster(mode) && !developer) return { problem: modeProblem };
-    if (saved && mode && !supportsAuto(saved.target.cli))
+    if (
+      saved &&
+      mode &&
+      !supportsAuto(saved.target.cli) &&
+      !(saved.target.cli === 'acp' && !faster(mode))
+    )
       return { problem: 'Omit mode to use this agent’s provider defaults.' };
     return { agentId };
   }
   if (agentId) return { problem: 'Choose either an agentId or a provider for each worker.' };
   const name = AI_NAME[provider];
-  const connected = profiles.filter((p) => p.cli === provider && !p.signInId && !p.limited);
+  const connected = profiles.filter(
+    (p) => p.cli === provider && !p.chatOnly && !p.signInId && !p.limited
+  );
   if (!connected.length)
     return {
       problem: supportsAuto(provider)
@@ -77,7 +84,13 @@ export function resolveWorker(
         : `Connect ${name} in Settings > Your AI and load a model before proposing this handoff.`
     };
   if (faster(mode) && !developer) return { problem: modeProblem };
-  const local = !supportsAuto(provider);
+  if (
+    provider === 'acp' &&
+    connected.filter((p) => !model || p.models.some((m) => m.id === model)).length > 1
+  )
+    return { problem: 'Several ACP connections match. Choose a saved agent or a specific model.' };
+  if (provider === 'acp' && faster(mode)) return { problem: 'Use Ask or Plan with ACP agents.' };
+  const local = provider !== 'acp' && !supportsAuto(provider);
   if (local && mode && mode !== 'ask')
     return { problem: `${name} uses its default mode. Omit mode for this worker.` };
   for (const profile of connected) {

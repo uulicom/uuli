@@ -4,7 +4,7 @@ The server side: it reads the Mac, keeps memory and sends anything that leaves. 
 
 ## Folders
 
-- `projects.ts` indexes explicit local working paths using chat and folder settings. Linking never grants Developer Mode. `project-discovery.ts` uses permitted AI session metadata. `repo-config.ts` reviews repository commands and files by revision and keeps approved values separate from permissions.
+- `projects.ts` indexes explicit local working paths using chat and folder settings. Linking never grants Developer Mode. `project-start.ts` reviews the path in Folder Settings and rechecks it on confirmation. Build the empty Git history in a disposable directory, never with the selected folder’s hooks or index. `project-discovery.ts` uses permitted AI session metadata. `repo-config.ts` reviews repository commands and files by revision and keeps approved values separate from permissions.
 
 - `remote/CLAUDE.md`. Pairing a phone, keeping device trust and handling its requests.
 
@@ -189,3 +189,4 @@ The AI app's own setup (same decision doc): `AccessChoice.agentOwnSetup` (absent
 - `approval-history.ts` records the outcome of live permission cards and direct review actions in `approval_history`. See `docs/decisions/2026-12-18_local-approval-history.md`.
 
 - `artifacts.ts` pins one generated HTML version in My Artifacts. Check the source chat on each read and write. Keep values out of prompts, diagnostics and other pages. The only transfer is a desktop user explicitly choosing to copy an earlier live page’s progress into a new save in that chat. Recheck both exact versions and the source revision in the transaction. The two stores stay independent. Removing a saved copy removes its state. Deleting its chat deletes the copy too.
+- `hosts/CLAUDE.md`. Verified SSH targets for project chats.

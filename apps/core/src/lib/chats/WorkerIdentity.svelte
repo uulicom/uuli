@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '#lib/ui/Icon.svelte';
   import type { WorkerSpec } from '../permits/types.ts';
   import { AI_NAME } from '../settings/words.ts';
   import { modes, prettyModelLabel } from './models.ts';
@@ -44,6 +45,8 @@
     >
       {#if spec.provider === 'agy'}
         <img alt="" src="/agy-mark.png" />
+      {:else if spec.provider === 'acp'}
+        <Icon name="plug" size={Math.round(size * 0.68)} />
       {:else}
         <span
           class="glyph"

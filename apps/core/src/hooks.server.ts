@@ -203,7 +203,12 @@ if (process.env.UULI_NO_WATCH !== '1') {
 // What a chat's changes keep for Undo goes after 30 days: at start and once a day. The file as it
 // was before a delete goes to the Trash instead (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
 if (!g.uuliPruneClock) {
-  const pruneChanges = () => void prune((paths) => trashFiles(paths));
+  const pruneChanges = () => {
+    void prune((paths) => trashFiles(paths));
+    void import('#lib/server/live/checkpoints.ts').then(({ scheduleCheckpointPrune }) =>
+      scheduleCheckpointPrune()
+    );
+  };
   pruneChanges();
   g.uuliPruneClock = setInterval(() => {
     pruneChanges();
@@ -362,10 +367,20 @@ export const handle: Handle = async ({ event, resolve }) => {
   ) {
     const state = event.url.searchParams.get('power');
     if (state !== 'sleep' && state !== 'wake') return new Response(null, { status: 400 });
+    record('desktop.runtime', { event: state });
+    const { powerClock } = await import('#lib/server/live/power.ts');
+    powerClock.event(state === 'sleep' ? 'system:will-sleep' : 'system:did-wake');
     (await import('#lib/server/remote/service.ts')).power(state);
+    if (state === 'wake') {
+      void import('#lib/server/hosts/ssh-transport.ts').then((m) => m.reconcileSSH());
+      void import('#lib/server/live/dev-server.ts').then((m) => m.reconcilePreviews());
+    }
     return new Response(null, { status: 204 });
   }
-  const refused = denied ?? whileCommandsRun(event);
+  // The shell authenticates with this launch's key, independent of the
+  // WebView's pre-command cookie. Only tray counts and PTY leases use it.
+  const shellRuntime = event.url.pathname === '/api/runtime' && fromShell(event.request);
+  const refused = denied ?? (shellRuntime ? null : whileCommandsRun(event));
   if (refused) {
     if (event.request.method === 'POST' && event.url.pathname.startsWith('/api/permits/'))
       record('request.ended', { status: refused.status, ms: 0 });

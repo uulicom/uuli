@@ -139,6 +139,29 @@ export type TaskFilter = (typeof filters)[number];
 export type TaskFlags = { priority: number; started: boolean };
 export type TaskIndex = Record<string, TaskFlags>;
 
+// Base the first task invitation on the whole board. An empty search still needs its controls.
+export function taskOverview(
+  rows: Record<Tab, Row[]>,
+  view: { tab: Tab; filter: TaskFilter; query: string; help: boolean; changes: number }
+) {
+  const counts = {
+    mine:
+      rows.mine.length + rows.waiting.length + rows.dates.filter((r) => r.home === 'dates').length,
+    requests: rows.requests.length,
+    history: view.changes
+  };
+  const firstTask =
+    view.tab === 'mine' &&
+    view.filter === 'All' &&
+    !view.query &&
+    !view.help &&
+    !counts.mine &&
+    !counts.requests &&
+    !counts.history &&
+    !rows.history.length;
+  return { counts, firstTask };
+}
+
 // Waiting and scheduled are views of the same commitments. A due date alone never accepts an ask.
 export function toDo(rows: Record<Tab, Row[]>, flags: TaskIndex, filter: TaskFilter = 'All') {
   const priority = (r: Row) => flags[r.k.id]?.priority ?? 0;

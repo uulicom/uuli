@@ -1,3 +1,4 @@
+import { SessionSupervisor } from './session-supervisor.ts';
 import { credentialOutput, captureSize } from '../credential-output.ts';
 import { previewEvidence } from './preview-issues.ts';
 import type { LiveRead } from './lines.ts';
@@ -11,7 +12,11 @@ export function plainOutput(text: string) {
 }
 
 // Keep the overlap until the next chunk so a partial Keychain value is never rendered.
-export function previewLog(values: string[] = []) {
+export function previewLog(values: string[] = [], supervise = false) {
+  type Frame = { text: string; offset: number; revision: number };
+  // Journal only the same masked, normalized snapshots used in the viewer.
+  const ring = supervise ? new SessionSupervisor<Frame>() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const evidence = previewEvidence();
   const masker = credentialOutput(values);
   const size = captureSize(displayLimit, values);
@@ -49,6 +54,7 @@ export function previewLog(values: string[] = []) {
       (buffer.slice(0, start).match(/\r\n?|\n/g)?.length ?? 0) +
       Math.max(0, lines.length - linesKept);
     cached = { text: lines.slice(-linesKept).join('\n'), offset, revision };
+    if (!closed) ring?.publish(cached);
     return cached;
   }
   // Keep the existing, smaller tool passage budget independent of the local viewer.
@@ -63,6 +69,13 @@ export function previewLog(values: string[] = []) {
       cached = undefined;
       revision++;
       evidence.observe(chunk);
+      if (ring && !timer) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          snapshot();
+        }, 500);
+        timer.unref();
+      }
       buffer += chunk;
       if (buffer.length > size) {
         skipped += buffer.slice(0, -size).match(/\r\n?|\n/g)?.length ?? 0;
@@ -74,6 +87,8 @@ export function previewLog(values: string[] = []) {
       cached = undefined;
       revision++;
       closed = true;
+      clearTimeout(timer);
+      void ring?.finish();
     },
     read
   };

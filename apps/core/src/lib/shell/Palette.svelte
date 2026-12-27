@@ -3,7 +3,7 @@
   import ProjectIcon from '#lib/chats/ProjectIcon.svelte';
   import type { Project } from '#lib/chats/projects.ts';
   import { goto } from '$app/navigation';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { fade, fly, scale } from 'svelte/transition';
   import { chats, startChat } from '#lib/chats/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -14,11 +14,14 @@
   import { FIND_HEADING, findable, type FindAnswer, type FindHit, type FindKind } from './find.ts';
   import { findSettings, sectionFor } from '../settings/catalog.ts';
   import { placesFor } from './places.ts';
+  import { projects as projectPlace } from './shortcuts.ts';
   import { palette } from './palette.svelte.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import { folderTree } from '#lib/chats/folder-tree.ts';
   import { get } from '#lib/api.ts';
   import {
+    chatGroups,
+    commandMatches,
     paletteChats,
     type PaletteAgent,
     paletteDefault,
@@ -26,6 +29,55 @@
     shortWhen
   } from './palette-words.ts';
   import { setWatch, watch } from './watch.svelte.ts';
+
+  import CommandPalette from '../ui/CommandPalette.svelte';
+  import { backToSearch, ranked, matchScore, type Command } from '../ui/commands.ts';
+  import { density, chooseDensity } from '../settings/density.svelte.ts';
+  import type { ReturningChat } from '../chats/projects.ts';
+
+  let { pair }: { pair: () => void } = $props();
+  let local = $state(false);
+  let branches = $state.raw<ReturningChat[]>([]);
+  const scope = $derived(local ? palette.context : undefined);
+  const common = $derived.by<Command[]>(() => {
+    const commands: Command[] = [
+      {
+        id: 'cmd-density',
+        icon: 'compact',
+        label: 'Toggle compact density',
+        hint: density.value === 'compact' ? 'Use comfortable' : 'Use compact',
+        run: () => chooseDensity(density.value === 'compact' ? 'comfortable' : 'compact')
+      }
+    ];
+    if (platform.phoneDesktop)
+      commands.push({
+        id: 'cmd-pair',
+        icon: 'phone',
+        label: 'Pair mobile device',
+        keys: platform.os === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L',
+        run: pair
+      });
+    return commands;
+  });
+  function allChats() {
+    local = false;
+    highlighted = undefined;
+    preview = null;
+    void tick().then(() => input?.focus());
+  }
+  $effect(() => {
+    if (!palette.open || !palette.context?.project) return;
+    let active = true;
+    branches = [];
+    void get<{ chats: ReturningChat[] }>('/api/projects?returning')
+      .then((data) => {
+        if (active) branches = data.chats.filter((c) => c.branch);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
 
   /**
    * Ask or jump (Command K): one box that finds as you type, takes you to any screen or chat by
@@ -43,6 +95,7 @@
     icon: IconName;
     label: string;
     hint?: string;
+    keys?: string;
     /** A date beside the hint. */
     when?: string;
     /** The heading of the group this row starts. */
@@ -50,7 +103,7 @@
     heading?: string;
     /** Pressing it opens a preview in the box, so the box stays open. */
     stays?: true;
-    run: () => void | Promise<unknown>;
+    run: () => unknown;
   }
 
   const ICON: Record<FindKind, IconName> = {
@@ -87,7 +140,7 @@
   const tree = $derived(folderTree(folders.list));
   const paths = $derived(new Map(tree.map(({ f, path }) => [f.id, path])));
   async function reveal(folder: string) {
-    if (location.pathname === '/settings') await goto('/home');
+    if (location.pathname === '/settings' || location.pathname === '/projects') await goto('/home');
     palette.folder = folder;
   }
   let input = $state<HTMLInputElement | undefined>();
@@ -102,7 +155,7 @@
   $effect(() => {
     const q = text.trim();
     searchFailed = false;
-    if (!palette.open || !findable(q)) {
+    if (!palette.open || scope || !findable(q)) {
       found = null;
       return;
     }
@@ -136,11 +189,125 @@
     };
   }
 
+  // Only explicit navigation and create commands are shared across screens.
+  // Never promote repository commands to app-wide shortcuts.
+  function destinations(q: string): Command[] {
+    const rows: Command[] = [];
+    if (!searchOnly)
+      rows.push({
+        id: 'new',
+        icon: 'plus',
+        label: 'New chat',
+        keys: platform.shortcut.label('N'),
+        run: () => {
+          palette.newChat = true;
+        }
+      });
+    const overview = palette.projectActions;
+    if (overview)
+      rows.push({
+        id: 'project-actions',
+        label: 'Project actions',
+        icon: 'branch',
+        hint: overview.name,
+        run: overview.open
+      });
+    rows.push(
+      { id: 'new-project', label: 'New project', icon: 'plus', run: () => goto('/projects?new=1') },
+      { id: 'add-task', label: 'Add task', icon: 'plus', run: () => goto('/list?add=1') }
+    );
+    for (const p of [projectPlace, ...placesFor(platform.words.system)]) {
+      const word = p.words.find((w) => w.includes(q));
+      if (!q || word || p.label.toLowerCase().includes(q))
+        rows.push({
+          id: p.href,
+          icon: p.icon,
+          label: p.label,
+          words: word,
+          run: () => goto(p.href)
+        });
+    }
+    return q ? ranked(rows, q) : rows;
+  }
+
   const results = $derived.by<Result[]>(() => {
     const q = text.trim().toLowerCase();
     const has = (s: string) => !q || s.toLowerCase().includes(q);
     const out: Result[] = [];
     if (!palette.open) return out;
+    const nav = destinations(q);
+    if (scope) {
+      if (!q) {
+        for (const { heading, rows } of chatGroups(scope.rows, nav))
+          rows.forEach((row, i) => out.push(i ? row : { ...row, heading }));
+        out.push(...common);
+        return out;
+      }
+      const commands: Command[] = [...nav, ...scope.rows, ...common];
+      if (scope.project)
+        for (const c of branches) {
+          if (c.branch)
+            commands.push({
+              id: 'branch-' + c.id,
+              label: c.branch,
+              hint: c.title,
+              words: c.title,
+              icon: 'branch',
+              run: () => goto('/chats/' + encodeURIComponent(c.id))
+            });
+        }
+      for (const a of agents) {
+        const query = new URLSearchParams({ agent: a.id });
+        if (a.folderId) query.set('folder', a.folderId);
+        commands.push({
+          id: 'agent-' + a.id,
+          label: a.name,
+          words: a.role,
+          hint: a.role || 'Agent',
+          icon: 'people',
+          run: () => goto('/agents?' + query)
+        });
+      }
+      out.push(...commandMatches(commands, q).slice(0, 60));
+      // Only match already-visible titles here. Broader searches require going up a level.
+      showProjects();
+      showChats(
+        paletteChats(
+          chats.list.filter((c) => !c.private && !c.archived_at),
+          q,
+          new Map()
+        ).titles,
+        'Chats'
+      );
+      showSettings();
+      out.push({
+        id: 'all',
+        label: 'Search everywhere for “' + text.trim() + '”',
+        icon: 'search',
+        stays: true,
+        run: allChats
+      });
+      return out;
+    }
+    if (!q) {
+      showChats(chats.list.filter((c) => !c.archived_at).slice(0, 4), 'Recent chats');
+      projects.projects.slice(0, 3).forEach((p, i) =>
+        out.push({
+          id: 'project-' + p.id,
+          icon: 'box',
+          project: p,
+          label: p.name,
+          heading: i === 0 ? 'Projects' : undefined,
+          hint: p.path,
+          run: () => goto(projectHref(p.id))
+        })
+      );
+    }
+    if (q) {
+      const context =
+        palette.context?.rows.filter((r) => ['project-actions', 'open-diffs'].includes(r.id)) ?? [];
+      out.push(...ranked([...nav, ...context, ...common], q));
+    }
     const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
     const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
     const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
@@ -158,9 +325,9 @@
         })
       );
     }
-    if (matching) {
+    function showProjects() {
       projects.projects
-        .filter((p) => has(p.name) || has(p.path))
+        .filter((p) => has(p.name) || has(p.path) || Number.isFinite(matchScore(p.name, q)))
         .slice(0, 5)
         .forEach((p, i) =>
           out.push({
@@ -173,6 +340,9 @@
             run: () => goto(projectHref(p.id))
           })
         );
+    }
+    if (matching) {
+      showProjects();
       showChats(matching.titles, 'Chats');
       tree
         .filter(({ f }) => has(f.name))
@@ -188,7 +358,7 @@
           })
         );
       agents
-        .filter((a) => has(a.name) || has(a.role))
+        .filter((a) => has(a.role) || Number.isFinite(matchScore(a.name, q)))
         .slice(0, 5)
         .forEach((a, i) => {
           const query = new URLSearchParams({ agent: a.id });
@@ -203,42 +373,25 @@
           });
         });
     }
-    const beforePlaces = out.length;
-    for (const p of placesFor(platform.words.system))
-      if (has(p.label) || p.words.some(has))
-        out.push({
-          heading: q && out.length === beforePlaces ? 'Places' : undefined,
-          id: p.href,
-          icon: p.icon,
-          label: p.label,
-          hint: 'Go to',
-          run: () => goto(p.href)
-        });
-    if (q.length >= 3)
-      for (const item of findSettings(
-        q,
-        import.meta.env.DEV,
-        platform.os,
-        platform.macDesktop
-      ).slice(0, 3)) {
-        out.push({
-          id: 'setting-' + item.id,
-          icon: sectionFor(item.section)[2],
-          label: item.title,
-          hint: 'Settings',
-          run: () => goto('/settings#' + item.id)
-        });
-      }
-    if (!q && !searchOnly)
-      out.push({
-        id: 'new',
-        icon: 'plus',
-        label: 'New chat',
-        hint: platform.shortcut.label('N'),
-        run: () => {
-          palette.newChat = true;
+    if (!q) nav.forEach((row, i) => out.push(i ? row : { ...row, heading: 'Go to' }));
+    function showSettings() {
+      if (q.length >= 3)
+        for (const item of findSettings(
+          q,
+          import.meta.env.DEV,
+          platform.os,
+          platform.macDesktop
+        ).slice(0, 3)) {
+          out.push({
+            id: 'setting-' + item.id,
+            icon: sectionFor(item.section)[2],
+            label: item.title,
+            hint: 'Settings',
+            run: () => goto('/settings#' + item.id)
+          });
         }
-      });
+    }
+    showSettings();
     const v = watch.view;
     if (v?.on && !v.paused && has('take a breather pause'))
       out.push({
@@ -258,9 +411,8 @@
           return setWatch({ action: 'resume' });
         }
       });
-    if (!matching)
-      showChats(chats.list.filter((c) => !c.archived_at).slice(0, Math.max(0, 12 - out.length)));
-    else showChats(matching.body, 'In chats');
+    if (!q) out.push(...common);
+    if (matching) showChats(matching.body, 'In chats');
     for (const group of answered?.groups ?? []) {
       group.hits
         .slice(0, 4)
@@ -285,7 +437,7 @@
   });
   // Pin synchronous hits and deliberate navigation while the local search catches up.
   $effect(() => {
-    if (!palette.open || !text.trim() || highlighted) return;
+    if (!palette.open || scope || !text.trim() || highlighted) return;
     const first = results[restAt];
     if (first && first.id !== 'ask') highlighted = first.id;
   });
@@ -294,6 +446,7 @@
     if (palette.open) {
       highlighted = undefined;
       void refreshProjects();
+      local = palette.query === undefined && untrack(() => !!palette.context);
       text = palette.query ?? '';
       found = null;
       preview = null;
@@ -362,6 +515,11 @@
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
       (e.target instanceof HTMLElement && e.target.isContentEditable);
+    if (scope && !preview && backToSearch(e, text)) {
+      e.preventDefault();
+      allChats();
+      return;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       const dialog = e.currentTarget as HTMLElement;
@@ -396,7 +554,7 @@
       const down = e.key === 'ArrowDown';
       const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
       highlighted = results[next].id;
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
       pick(results[at]);
     }
@@ -422,11 +580,14 @@
         ? 'Find something or jump to a screen'
         : 'Ask Uuli, find something, or jump to a screen'}
       tabindex="-1"
-      class="bg-surface-card border-border-control shadow-3 relative flex w-full max-w-[40rem] flex-col overflow-hidden rounded-16 border"
+      class="bg-surface-card border-border-control shadow-3 relative flex w-full max-h-[82vh] max-w-[40rem] flex-col overflow-hidden rounded-16 border"
       in:fly={{ y: -8, duration: ms(140) }}
       out:scale={{ start: 0.98, duration: ms(90) }}
       onkeydown={key}
     >
+      {#if scope}
+        <CommandPalette label={scope.label} back={allChats} />
+      {/if}
       <div class="border-border-subtle flex items-center gap-3 border-b px-4">
         <Icon name="search" class="text-content-muted" />
         <input
@@ -439,18 +600,17 @@
           aria-label={searchOnly
             ? 'Find something or jump to a screen'
             : 'Ask Uuli, find something, or jump to a screen'}
-          placeholder={searchOnly ? 'Search on this computer' : 'Find, ask, or jump to a screen'}
+          placeholder={scope
+            ? 'Find a command, chat, project or setting'
+            : searchOnly
+              ? 'Search on this computer'
+              : 'Find a chat, project or command'}
           class="text-reading placeholder:text-content-muted h-13 min-w-0 flex-1 bg-transparent outline-none"
           oninput={() => {
             highlighted = undefined;
             preview = null;
           }}
         />
-        <kbd
-          class="text-content-muted text-caption border-border-subtle rounded-6 border px-1.5 py-0.5"
-        >
-          esc
-        </kbd>
       </div>
       {#if preview}
         {@const p = preview}
@@ -513,7 +673,9 @@
           id="palette-results"
           role="listbox"
           bind:this={listBox}
-          class="relative flex max-h-[26rem] flex-col overflow-y-auto p-1.5"
+          class="relative flex flex-col overflow-y-auto p-1.5 {scope && !text.trim()
+            ? 'max-h-[24.75rem]'
+            : 'max-h-[26rem]'}"
         >
           {#if at >= 0}
             <li
@@ -580,6 +742,13 @@
                   class={i === at ? 'text-accent-label' : ''}
                 />{/if}
               <span class="min-w-0 flex-1 truncate">{r.label}</span>
+              {#if r.keys}
+                <kbd
+                  class="rounded-6 border border-border-subtle bg-surface-inset px-1.5 py-0.5 font-sans text-caption text-content-secondary"
+                >
+                  {r.keys}
+                </kbd>
+              {/if}
               {#if r.hint}
                 <span class="text-content-muted text-caption max-w-[11rem] shrink-0 truncate">
                   {r.hint}
@@ -595,6 +764,12 @@
               </li>{/if}
           {/each}
         </ul>
+        <div
+          class="flex items-center gap-2 px-4 py-2 text-caption text-content-muted border-t border-border-subtle"
+        >
+          <span>↑ ↓ Navigate</span><span>↵ Select</span>
+          <span class="ms-auto">Esc Close</span>
+        </div>
       {/if}
     </div>
   </div>

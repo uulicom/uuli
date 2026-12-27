@@ -155,6 +155,7 @@ export type ThreadLine = Line & {
     line: string;
     update: string;
     provider: ChatUpdate['provider'];
+    acpName?: string;
     at: number;
     seq?: number;
   };
@@ -219,7 +220,14 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
       id,
       role: 'uuli',
       text: post.text,
-      post: { line: owner, update, provider: post.provider, at: post.at, seq: post.seq },
+      post: {
+        line: owner,
+        update,
+        provider: post.provider,
+        ...(post.acpName ? { acpName: post.acpName } : {}),
+        at: post.at,
+        seq: post.seq
+      },
       trail: {
         steps: [],
         ms: 0,
@@ -480,7 +488,8 @@ export async function sendLine(
   id: string,
   text: string,
   now = false,
-  files: Attachment[] = []
+  files: Attachment[] = [],
+  review?: import('./pull-status.ts').ReviewPick
 ) {
   const busy = !!state.thinking[id];
   const line: Line = {
@@ -509,7 +518,9 @@ export async function sendLine(
   const said = await runSend(
     async () => {
       try {
-        const body = files.length ? await attachmentForm(text, now, files) : { text, now };
+        const body = files.length
+          ? await attachmentForm(text, now, files)
+          : { text, now, ...(review ? { review } : {}) };
         return await send<{ reply?: Line; accepted?: string }>(chatPath(id), 'POST', body, {
           Prefer: 'respond-async'
         });

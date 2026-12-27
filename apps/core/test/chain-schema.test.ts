@@ -143,3 +143,29 @@ test('prefixes match whole tokens and revalidate all arguments', () => {
   ])
     assert.ok(!matchesWorkerCommand(cmd, ['node --test']), cmd);
 });
+
+test('a managed ACP worker may plan or ask, never inherit automatic modes from the folder', () => {
+  const specialist = {
+    id: 'reviewer',
+    label: 'Reviewer',
+    instructions: '',
+    managedOnly: true,
+    preferred: 'plan' as const
+  };
+  const card = { ...batch, specialists: [specialist] };
+  const chosen = { ...selection, developer: true, worktrees: false, specialists: ['reviewer'] };
+  for (const mode of ['ask', 'plan', 'approve', 'edits', 'auto'] as const) {
+    const allowed = ['ask', 'plan'].includes(mode);
+    assert.equal(!!reviewSelection(card, { ...chosen, modes: [mode] }), allowed);
+    const step = {
+      agentId: 'reviewer',
+      role: 'verify',
+      goal: 'Review',
+      gate: 'pause',
+      workspace: 'new_worktree',
+      mode
+    } as const;
+    const ordered = { ...card, tasks: [{ ...tasks[0], chain: [step] }] };
+    assert.equal(!!reviewSelection(ordered, { ...chosen, chains: [[step]] }), allowed);
+  }
+});

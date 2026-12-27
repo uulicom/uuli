@@ -6,7 +6,9 @@ import { watchAnswer } from '#lib/server/chats.ts';
  * the steps and the answer so far, and `end` comes once the chat has nothing more to answer, at
  * once when it is not answering.
  */
-export function GET({ params }) {
+export function GET({ params, request, url }) {
+  const lastEventSeq =
+    request.headers.get('last-event-id') ?? url.searchParams.get('lastEventSeq') ?? undefined;
   const enc = new TextEncoder();
   let stop: (() => void) | null = null;
   const stream = new ReadableStream({
@@ -18,15 +20,21 @@ export function GET({ params }) {
         controller.enqueue(enc.encode('event: end\ndata: {}\n\n'));
         controller.close();
       };
-      stop = watchAnswer(params.id, (view: ProgressView | null) => {
-        if (!open) return;
-        if (!view) {
-          stop?.();
-          end();
-          return;
-        }
-        controller.enqueue(enc.encode(`data: ${JSON.stringify(view)}\n\n`));
-      });
+      stop = watchAnswer(
+        params.id,
+        (view: ProgressView | null, cursor?: string) => {
+          if (!open) return;
+          if (!view) {
+            stop?.();
+            end();
+            return;
+          }
+          controller.enqueue(
+            enc.encode((cursor ? 'id: ' + cursor + '\n' : '') + `data: ${JSON.stringify(view)}\n\n`)
+          );
+        },
+        lastEventSeq
+      );
       if (!stop) end();
     },
     cancel() {

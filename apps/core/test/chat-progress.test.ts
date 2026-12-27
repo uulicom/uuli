@@ -789,3 +789,26 @@ test('loading local tools reports tool discovery', () => {
   assert.equal(trail.steps.at(-1)?.done, 'found the right tool');
   assert.doesNotMatch(JSON.stringify(trail), /what Uuli knows|list_items/);
 });
+
+test('ACP status follows the reviewed agent through live updates and saved turns', async () => {
+  const { activityName } = await import('../src/lib/chats/progress.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const p = new AnswerProgress('Check the draft', []);
+  p.asking('acp', false, 'auto', 'Kiro');
+  assert.equal(p.view().steps.at(-1)?.text, 'Asking Kiro');
+  assert.ok(p.update('Checking the title.'));
+  const post = threadLines([], p.view().updates)[0].post!;
+  assert.equal(activityName(post.provider, post.acpName), 'Kiro');
+  assert.doesNotMatch(JSON.stringify(p.activity()), /Kiro/);
+  const saved = JSON.parse(JSON.stringify(p.finish()));
+  const step = saved.steps.at(-1);
+  assert.equal(activityName(step.provider, step.acpName), 'Kiro');
+  assert.equal(saved.updates[0].acpName, 'Kiro');
+  const next = new AnswerProgress('Review', []);
+  next.asking('acp', true, undefined, 'Example Studio');
+  assert.equal(next.view().steps[0].text, 'Asking Example Studio, with your tools on');
+  assert.equal(activityName(step.provider, step.acpName), 'Kiro');
+  assert.equal(activityName('acp'), 'ACP');
+  assert.equal(activityName('codex', 'Kiro'), 'Codex');
+  next.finish();
+});

@@ -220,15 +220,57 @@ export async function GET({ params, url }) {
  * the bar needs no second read.
  */
 export async function POST({ params, request }) {
+  const body = (await request.json()) as Record<string, unknown>;
+  if (body.terminal === true) {
+    const { terminalScope, actionRequest } = await import('#lib/server/live/terminal.ts');
+    const task = actionRequest.optional().safeParse(body.projectAction);
+    if (!task.success) error(400);
+    const grant =
+      typeof body.session === 'string' &&
+      (body.original === undefined || typeof body.original === 'string')
+        ? await terminalScope(
+            params.id,
+            body.session,
+            body.original,
+            task.data,
+            body.openTerminal === true
+          )
+        : null;
+    if (!grant || grant === 'unavailable') {
+      record('chat.worktreeOpen', { outcome: 'stale' });
+      if (grant === 'unavailable') error(409, 'This worktree is no longer available.');
+      error(403, 'Check this chat’s project and file access.');
+    }
+    if ('recovery' in grant) record('chat.worktreeOpen', { outcome: 'stale' });
+    return json(grant, { headers: { 'cache-control': 'no-store' } });
+  }
+  if (body.terminalOutcome === 'opened' || body.terminalOutcome === 'failed') {
+    record('chat.worktreeOpen', { outcome: body.terminalOutcome });
+    return json({ ok: true });
+  }
   const chat = await getChat(params.id);
   if (!chat) error(404);
+  if (body.workspace !== undefined) {
+    const { remoteHost } = await import('#lib/server/hosts/ssh-transport.ts');
+    if (await remoteHost(params.id).catch(() => true))
+      error(409, 'Switch to this computer to manage local worktrees.');
+    const { workspaceRequest } = await import('#lib/server/live/workspace-group.ts');
+    return json(
+      await workspaceRequest(
+        params.id,
+        body.workspace,
+        (id) => !!waiting(id).thinking,
+        request.signal
+      ),
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const last = chat.messages.at(-1);
   const line = last?.id;
   const latest =
     last?.role === 'uuli' && !last.failed && !last.trail?.stopped && !waiting(params.id).thinking
       ? line
       : undefined;
-  const body = (await request.json()) as Record<string, unknown>;
   if (
     typeof body.pull === 'number' &&
     typeof body.sha === 'string' &&
@@ -302,7 +344,11 @@ export async function POST({ params, request }) {
       body.action === 'stop' || body.action === 'dismiss' || body.action === 'tail'
         ? body.action
         : undefined,
-      typeof body.revision === 'number' ? body.revision : undefined
+      typeof body.lastEventSeq === 'number'
+        ? body.lastEventSeq
+        : typeof body.revision === 'number'
+          ? body.revision
+          : undefined
     );
     return json(result ?? { ok: false }, { headers: { 'cache-control': 'no-store' } });
   }

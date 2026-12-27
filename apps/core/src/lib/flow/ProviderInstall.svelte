@@ -19,6 +19,7 @@
     claude: 'https://code.claude.com/docs/en/setup',
     codex: 'https://developers.openai.com/codex/cli/',
     grok: 'https://x.ai/cli',
+    acp: 'https://agentclientprotocol.com/',
     agy: 'https://antigravity.google/docs/getting-started',
     lmstudio: 'https://lmstudio.ai/',
     ollama: 'https://ollama.com/download'

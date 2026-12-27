@@ -65,6 +65,7 @@ export interface ChatBatch {
     icon?: string;
     spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
+    managedOnly?: boolean;
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
   developer?: 'direct' | 'isolated';
@@ -162,6 +163,7 @@ export interface PermitAsk {
     control?: 'press' | 'fill';
     pages?: true;
     pullRequest?: {
+      service?: string;
       suggested: import('../chats/pull-status.ts').PullStep;
       selected?: import('../chats/pull-status.ts').PullStep;
     };

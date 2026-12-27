@@ -509,7 +509,10 @@ async function execute(worker: Worker) {
         {
           profile: task.target.profileId,
           override: { model: task.target.model ?? '', effort: task.target.effort ?? '' },
-          mode: supportsAuto(task.target.cli) ? task.target.mode : undefined
+          mode:
+            supportsAuto(task.target.cli) || task.target.cli === 'acp'
+              ? task.target.mode
+              : undefined
         },
         'worker'
       ));

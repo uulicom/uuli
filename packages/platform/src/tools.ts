@@ -130,12 +130,16 @@ function notStarted(file: string, args: string[]): ChildProcess {
  */
 export function spawnTool(name: string, args: string[], opts: SpawnOptions = {}): ChildProcess {
   if (os !== 'win32') return spawn(name, args, opts);
-  // Only the shell's native prewarm helper can start a Windows Claude spare.
+  // Only the desktop shell may launch an isolated Claude spare or ACP AppContainer.
   if (
     name === process.env.UULI_PROJECT_HELPER &&
     win32.isAbsolute(name) &&
     args[0] === '--uuli-project-box' &&
-    args[1] === '--claude'
+    (args[1] === '--claude' ||
+      (args[1] === '--acp' &&
+        opts.env?.UULI_ACP_OWNER === String(process.pid) &&
+        /^[a-f0-9]{64}$/.test(opts.env.UULI_ACP_TOKEN ?? '') &&
+        /^[a-f0-9]{64}$/.test(opts.env.UULI_ACP_SHA256 ?? '')))
   )
     return spawn(name, args, { ...opts, windowsHide: true });
   // Uuli's own stdio bridge is launched by this exact Node binary. Do not

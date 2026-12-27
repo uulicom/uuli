@@ -37,8 +37,8 @@ async function create(tree: WindowsTree, source: Store, sha: string) {
   const files = await filesAt(source, sha);
   const parent = await directories(tree.common, 'worktrees');
   const reg = join(parent, name);
-  const refs = await directories(tree.common, 'refs/heads/uuli');
-  const ref = join(refs, name);
+  const refs = await directories(tree.common, 'refs/heads/' + tree.branch.split('/')[0]);
+  const ref = join(refs, tree.branch.split('/')[1]);
   requireSafe((await absent(ref)) && (await absent(ref + '.lock')) && (await absent(reg)));
   requireSafe(!(await git.listBranches(source.options)).includes(tree.branch));
   await mkdir(tree.folder);
@@ -216,7 +216,7 @@ export async function localGit(
       dest !== source &&
       basename(await folder(dirname(dest))) === 'Uuli Worktrees' &&
       /^[a-zA-Z0-9_-]{1,48}-[a-f0-9]{12}$/.test(name) &&
-      branch === 'uuli/' + name
+      (branch === 'uuli/' + name || /^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch))
   );
   const same = (...expected: string[]) =>
     expected.length === args.length && expected.every((word, i) => word === args[i]);

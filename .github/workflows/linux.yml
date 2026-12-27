@@ -37,3 +37,9 @@ jobs:
           apps/core/test/linux-worktree.test.ts
           apps/core/test/agent-identity.test.ts
           apps/core/test/worktree-paths.test.ts
+          apps/core/test/egress-exits.test.ts
+          apps/core/test/wave2-runtime.test.ts
+          apps/core/test/remote-workbench.test.ts
+          apps/core/test/workbench.test.ts
+          apps/core/test/forge-adapters.test.ts
+          apps/core/test/workspace-group.test.ts

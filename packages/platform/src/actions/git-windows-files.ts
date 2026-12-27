@@ -129,7 +129,8 @@ export function store(
   cwd: string,
   reg: string,
   scratch?: string,
-  creating = false
+  creating = false,
+  objectsOnly = false
 ) {
   const indexFile = join(scratch ?? reg, 'index');
   const pathOf = (name: string) => {
@@ -166,7 +167,7 @@ export function store(
       rmdir: deny,
       unlink: deny,
       mkdir: async (name: string) => {
-        requireSafe(scratch && /^meta\/objects\/[a-f0-9]{2}$/.test(name));
+        requireSafe((objectsOnly || scratch) && /^meta\/objects\/[a-f0-9]{2}$/.test(name));
         await directories(common, name.slice(5));
       },
       writeFile: async (name: string, data: Uint8Array) => {
@@ -178,7 +179,7 @@ export function store(
           await fresh(indexFile + '.lock', data);
           return rename(indexFile + '.lock', indexFile);
         }
-        requireSafe(scratch && object.test(name));
+        requireSafe((objectsOnly || scratch) && object.test(name));
         const destination = pathOf(name);
         await directories(common, name.slice(5, name.lastIndexOf('/')));
         try {

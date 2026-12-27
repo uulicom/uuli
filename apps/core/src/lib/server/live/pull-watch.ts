@@ -1,3 +1,5 @@
+import { forge } from './forges/index.ts';
+import { forgeName, kindOf } from '../../chats/forge.ts';
 import { githubLogin, withGithubLogin } from './github-profile.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -8,7 +10,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
 import { macCommandsAvailable } from './mac-command.ts';
-import { nextState, installer, pushResult } from './pull-policy.ts';
+import { failedChecks, matchesReview, nextState, installer, pushResult } from './pull-policy.ts';
 import * as github from './github.ts';
 import { watching, type PullStatus } from '../../chats/pull-status.ts';
 import type { ChatChoice } from '../../chats/models.ts';
@@ -30,22 +32,28 @@ export async function save(chat: string, job: Job) {
   await (await memory()).setSetting(key(chat), job);
   record('chat.pull', { outcome: job.state });
 }
-export async function githubCall<T>(chat: string, bytes: number, fn: () => Promise<T>) {
+export async function githubCall<T>(
+  chat: string,
+  bytes: number,
+  fn: () => Promise<T>,
+  repo?: string
+) {
+  if (repo && kindOf(repo) !== 'github') return githubLedger(bytes, fn, forgeName[kindOf(repo)]);
   const login = await githubLogin(chat);
   if (!login) return githubLedger(bytes, fn);
   return githubLedger(bytes, () => withGithubLogin(login, github.signedInUser, fn));
 }
-export async function githubLedger<T>(bytes: number, fn: () => Promise<T>) {
+export async function githubLedger<T>(bytes: number, fn: () => Promise<T>, to = 'GitHub') {
   const gate = await openGate('live:pull_request');
   if (!gate.fullText || !macCommandsAvailable()) throw new Error('Access changed');
   const row = await recorded(
-    { gate, to: 'GitHub', profile: null, model: null, tools: false, bytes, pieces: 1 },
+    { gate, to, profile: null, model: null, tools: false, bytes, pieces: 1 },
     async () => ({ ok: true, tokens: null, value: await fn() })
   );
   if (!('out' in row)) throw new Error('No ledger');
   return row.out.value;
 }
-async function allowed(chat: string, job: Job) {
+export async function allowed(chat: string, job: Job) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
@@ -120,12 +128,14 @@ export async function approveReviewedPull(
     state: 'confirming' as const,
     until: Date.now() + 120000
   };
+  const adapter = forge(job.repo);
   const green = await githubCall(
     chat,
     0,
     async () =>
-      (await github.account()) === job.account &&
-      nextState(approved, await github.viewPull(job)) === 'merge'
+      (await adapter.authStatus()) === job.account &&
+      nextState(approved, await adapter.getChecks(job)) === 'merge',
+    job.repo
   );
   if (
     !green ||
@@ -167,6 +177,8 @@ async function afterMerge(chat: string, job: Job, sha?: string) {
 
 // Read-only from this point. A timeout, restart or API failure must never retry the merge.
 async function monitor(chat: string, job: Job) {
+  const adapter = forge(job.repo);
+  if (adapter.kind !== 'github') return change(chat, job, 'ciUnknown');
   const now = Date.now();
   if (job.until <= now) return change(chat, job, 'ciUnknown');
   if (job.retryAt && job.retryAt > now) return;
@@ -178,7 +190,7 @@ async function monitor(chat: string, job: Job) {
       chat,
       0,
       async (): Promise<Pick<Job, 'state' | 'runId' | 'draftId'>> => {
-        if ((await github.account()) !== job.account) return { state: 'ciUnknown' };
+        if ((await adapter.authStatus()) !== job.account) return { state: 'ciUnknown' };
         const ci = pushResult(job, await github.pushRuns(job), elapsed);
         if (installer(job) && (ci.state === 'noDraft' || ci.state === 'ciSkipped')) {
           const draftId = await github.includedDraft(job);
@@ -214,39 +226,55 @@ async function poll(chat: string, job: Job) {
   try {
     if (job.until <= Date.now()) state = 'stopped';
     else if (await allowed(chat, job)) {
+      const adapter = forge(job.repo);
       let mergedSha: string | undefined;
-      const next = await githubCall(chat, 0, async () => {
-        if ((await github.account()) !== job.account) return 'paused' as const;
-        const view = await github.viewPull(job);
-        mergedSha = view.mergeCommit?.oid;
-        return nextState(job, view);
-      });
+      let details: Partial<Job> = {};
+      const next = await githubCall(
+        chat,
+        0,
+        async () => {
+          if ((await adapter.authStatus()) !== job.account) return 'paused' as const;
+          const view = await adapter.getChecks(job);
+          if (view.state === 'OPEN' && matchesReview(job, view)) {
+            const threads = await adapter.listReviewThreads(job).catch(() => undefined);
+            details = { failedCount: failedChecks(view), threadCount: threads?.length };
+          }
+          mergedSha = view.mergeCommit?.oid;
+          return nextState(job, view);
+        },
+        job.repo
+      );
       if (next === 'merged') return afterMerge(chat, job, mergedSha);
       if (next === 'merge') {
         // If the server exits mid-merge, the next process must not retry it.
         if (!(await change(chat, job, 'uncertain'))) return;
         job = { ...job, state: 'uncertain' };
         state = 'uncertain';
-        const ok = await githubCall(chat, 0, async () => {
-          if (
-            !(await allowed(chat, job)) ||
-            job.until <= Date.now() ||
-            (await github.account()) !== job.account ||
-            nextState({ ...job, state: 'confirming' }, await github.viewPull(job)) !== 'merge'
-          )
-            return false;
-          const claimed = await load(chat);
-          if (
-            claimed?.state !== 'uncertain' ||
-            claimed.until !== job.until ||
-            claimed.sha !== job.sha
-          )
-            return false;
-          return github.mergePull(job);
-        });
+        const ok = await githubCall(
+          chat,
+          0,
+          async () => {
+            if (
+              !(await allowed(chat, job)) ||
+              job.until <= Date.now() ||
+              (await adapter.authStatus()) !== job.account ||
+              nextState({ ...job, state: 'confirming' }, await adapter.getChecks(job)) !== 'merge'
+            )
+              return false;
+            const claimed = await load(chat);
+            if (
+              claimed?.state !== 'uncertain' ||
+              claimed.until !== job.until ||
+              claimed.sha !== job.sha
+            )
+              return false;
+            return adapter.merge(job);
+          },
+          job.repo
+        );
         if (ok) return afterMerge(chat, job, ok.sha);
         state = 'review';
-      } else state = next;
+      } else return change(chat, job, next, details);
     }
   } catch {
     /* Keep GitHub output out of history. */
@@ -304,7 +332,22 @@ export async function visiblePulls() {
       } = value;
       return [
         key.slice(prefix.length),
-        { number, branch, repo, sha, base, state, merge, until, step, runId, draftId, mergeSha }
+        {
+          number,
+          branch,
+          repo,
+          sha,
+          base,
+          state,
+          merge,
+          until,
+          step,
+          runId,
+          draftId,
+          mergeSha,
+          ...(value.failedCount !== undefined ? { failedCount: value.failedCount } : {}),
+          ...(value.threadCount !== undefined ? { threadCount: value.threadCount } : {})
+        }
       ];
     })
   );

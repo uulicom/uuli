@@ -11,7 +11,7 @@ import { contextLabels, type ContextCounts } from '../chats/context.ts';
 import { cliResult, nativeInput, shellTool, outputTail } from './ai/native-progress.ts';
 import { decideText } from '@uuli/funnel';
 import {
-  AI_NAME,
+  activityName,
   APPROVAL_RECEIPT,
   FILE_RECEIPT,
   MAC_CONTROL,
@@ -171,6 +171,7 @@ export class AnswerProgress {
   }
   private lastActivity = 0;
   private provider?: AgentCli;
+  private acpName?: string;
 
   activity(): ChatActivity {
     const started = Math.round(performance.timeOrigin + this.started);
@@ -216,6 +217,7 @@ export class AnswerProgress {
       at: this.now(),
       sentAt: Date.now(),
       seq: ++this.seq,
+      ...(this.acpName ? { acpName: this.acpName } : {}),
       provider: this.provider
     };
     if (this.pendingUpdates) this.pendingUpdates.push(message);
@@ -361,14 +363,16 @@ export class AnswerProgress {
   }
 
   /** Right before the AI is asked. */
-  asking(cli: AgentCli, tools: boolean, model?: string): void {
+  asking(cli: AgentCli, tools: boolean, model?: string, acpName?: string): void {
     this.safely(() => {
       this.provider = cli;
+      this.acpName = cli === 'acp' ? acpName : undefined;
       const step = this.begin(
         'ask',
-        `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`
+        `Asking ${activityName(cli, this.acpName)}${tools ? ', with your tools on' : ''}`
       );
       step.provider = cli;
+      if (this.acpName) step.acpName = this.acpName;
       if (model) step.model = model;
     });
   }

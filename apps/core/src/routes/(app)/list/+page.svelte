@@ -1,6 +1,7 @@
 <script lang="ts">
   import { unfinished } from '#lib/unfinished.svelte.ts';
-  import { afterNavigate } from '$app/navigation';
+  import { afterNavigate, replaceState } from '$app/navigation';
+  import { page } from '$app/state';
   import { onMount, tick } from 'svelte';
   import { dateWords, dayOf, dueWords, dueStart } from '@uuli/contract';
   import {
@@ -10,6 +11,7 @@
     matching,
     filters,
     taskTabs,
+    taskOverview,
     toDo,
     type TaskFilter,
     type TaskIndex,
@@ -96,6 +98,7 @@
   let failed = $state(false);
   let loaded = $state(false);
   let search = $state<HTMLInputElement>();
+  let addButton = $state<HTMLButtonElement>();
   let list = $state<HTMLElement>();
   let detail = $state<HTMLElement>();
   let narrow = $state(false);
@@ -118,9 +121,12 @@
     return r?.status === 'ready' && (r.shape !== 'reply' || !answered(k)) ? r : null;
   };
   const canHelp = (k: KeeperView) => !!hint(k);
-  const total = $derived(
-    rows.mine.length + rows.waiting.length + rows.dates.filter((r) => r.home === 'dates').length
+  const overview = $derived(
+    taskOverview(rows, { tab, filter, query, help, changes: aiChanged.length })
   );
+  const total = $derived(overview.counts.mine);
+  const firstTask = $derived(loaded && kept.loaded && !failed && overview.firstTask);
+  const tools = $derived(!firstTask && (loaded || kept.open.length > 0));
   const visible = $derived(
     matching(
       query.trim() || tab !== 'mine' ? rows : { ...rows, mine: toDo(rows, flags, filter) },
@@ -167,7 +173,13 @@
   const drafts = $derived(pendingDrafts.length - missing);
   const summary = $derived(
     [
-      dueCount ? dueCount + ' due by today' : total === 1 ? '1 task' : total + ' tasks',
+      dueCount
+        ? dueCount + ' due by today'
+        : !total
+          ? ''
+          : total === 1
+            ? '1 task'
+            : total + ' tasks',
       rows.requests.length
         ? rows.requests.length + (rows.requests.length === 1 ? ' request' : ' requests')
         : '',
@@ -212,17 +224,17 @@
     try {
       const [, history, changes, index] = await Promise.all([
         refreshKept(),
-        fetch('/api/keepers?status=done').then((r) => r.json()),
-        fetch('/api/keepers?status=ai').then((r) => r.json()),
+        get<{ keepers: KeeperView[] }>('/api/keepers?status=done'),
+        get<{ keepers: KeeperView[] }>('/api/keepers?status=ai'),
         get<TaskIndex>('/api/tasks')
       ]);
       if (stamp !== epoch) return;
       flags = index;
       closed = history.keepers;
       aiChanged = changes.keepers;
-      failed = false;
+      failed = !kept.loaded;
     } catch {
-      failed = true;
+      if (stamp === epoch) failed = true;
     } finally {
       if (stamp === epoch) {
         loaded = true;
@@ -236,6 +248,16 @@
     return () => clearInterval(timer);
   });
   afterNavigate(() => {
+    if (page.url.searchParams.has('add')) {
+      const url = new URL(page.url.href);
+      url.searchParams.delete('add');
+      replaceState(url, page.state);
+      wanted = '';
+      if (editor?.mode === 'add') return;
+      switchTab('mine');
+      edit('add');
+      return;
+    }
     const hash = location.hash.slice(1);
     if (hash.startsWith('item=')) wanted = new URLSearchParams(hash).get('item') ?? '';
     else if (legacy[hash]) {
@@ -278,7 +300,10 @@
     detail?.scrollTo(0, 0);
   }
   function closeEditor() {
-    if (editor?.mode === 'add') detailOpen = false;
+    if (editor?.mode === 'add') {
+      detailOpen = false;
+      void tick().then(() => addButton?.focus());
+    }
     editor = null;
   }
   function added(duplicate?: SameAs, id?: string) {
@@ -297,10 +322,10 @@
     )
       return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-    if (e.key === '/') {
+    if (e.key === '/' && search) {
       e.preventDefault();
-      search?.focus();
-      search?.select();
+      search.focus();
+      search.select();
     }
     if (e.key === 'Escape') {
       if (editor) closeEditor();
@@ -360,6 +385,18 @@
 </script>
 
 <svelte:window onkeydown={key} onfocus={disk.check} />
+
+{#snippet addTask()}
+  <button
+    type="button"
+    bind:this={addButton}
+    class="bg-accent-label text-content-inverted text-small pressable inline-flex h-10 items-center gap-2 rounded-10 px-4 font-semibold"
+    onclick={() => edit('add')}
+  >
+    <Icon name="plus" size={16} />Add task
+  </button>
+{/snippet}
+
 <main
   class="flex h-full min-h-0 flex-col"
   bind:clientWidth={null, (w) => (narrow = (w ?? 0) < 800)}
@@ -368,50 +405,48 @@
     <div class="flex flex-wrap items-center gap-3">
       <div class="me-auto">
         <h1 class="text-title text-[1.875rem] leading-tight font-bold">Tasks</h1>
-        <p class="text-small text-content-secondary mt-1" aria-live="polite">
-          {kept.loaded ? summary : 'Loading tasks…'}
+        <p class="text-small text-content-secondary mt-1 empty:hidden" aria-live="polite">
+          {kept.loaded || failed ? summary : 'Loading tasks…'}
         </p>
       </div>
-      <label
-        class="field text-small text-content-muted flex h-10 min-w-0 items-center gap-2 px-3 max-sm:order-last max-sm:w-full"
-      >
-        <Icon name="search" size={16} /><input
-          type="search"
-          aria-label="Search tasks"
-          placeholder="Search tasks"
-          class="text-content-primary min-w-0 w-36 flex-1 bg-transparent outline-none"
-          bind:this={search}
-          bind:value={query}
-          oninput={() => {
-            selected = '';
-            help = false;
-            detailOpen = false;
-            editor = null;
-            list?.scrollTo(0, 0);
-          }}
-          onkeydown={(e) => {
-            if (e.key === 'Escape') {
-              query = '';
-              search?.blur();
-            }
-            if (e.key === 'Enter' && current) pick(current);
-          }}
-        />
-        <kbd class="border-border-control text-caption rounded-4 border px-1">/</kbd>
-      </label>
-      <button
-        type="button"
-        class="bg-accent-label text-content-inverted text-small pressable inline-flex h-10 items-center gap-2 rounded-10 px-4 font-semibold"
-        onclick={() => edit('add')}
-      >
-        <Icon name="plus" size={16} />Add task
-      </button>
+      {#if tools}
+        <label
+          class="field text-small text-content-muted flex h-10 min-w-0 items-center gap-2 px-3 focus-within:border-accent-line focus-within:ring-2 focus-within:ring-accent-surface max-sm:order-last max-sm:w-full"
+        >
+          <Icon name="search" size={16} /><input
+            type="search"
+            aria-label="Search tasks"
+            aria-keyshortcuts="/"
+            placeholder="Search tasks"
+            class="text-content-primary min-w-0 w-36 flex-1 bg-transparent outline-none"
+            bind:this={search}
+            bind:value={query}
+            oninput={() => {
+              selected = '';
+              help = false;
+              detailOpen = false;
+              editor = null;
+              list?.scrollTo(0, 0);
+            }}
+            onkeydown={(e) => {
+              if (e.key === 'Escape') {
+                query = '';
+                search?.blur();
+              }
+              if (e.key === 'Enter' && current) pick(current);
+            }}
+          />
+          <kbd class="border-border-control text-caption rounded-4 border px-1">/</kbd>
+        </label>
+        {#if editor?.mode !== 'add'}{@render addTask()}{/if}
+      {/if}
     </div>
     <nav
       aria-label="Tasks"
-      class="text-small mt-4 flex items-center gap-5 overflow-x-auto whitespace-nowrap"
+      class="text-small mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 whitespace-nowrap max-sm:gap-x-3"
     >
       {#each taskTabs as key}
+        {@const count = overview.counts[key]}
         <button
           type="button"
           class="text-content-secondary hover:text-content-primary flex h-11 items-center gap-1.5 border-b-2 border-transparent font-medium aria-[current=page]:border-accent-label aria-[current=page]:text-content-primary aria-[current=page]:font-semibold"
@@ -419,15 +454,13 @@
           onclick={() => switchTab(key)}
         >
           {tabs[key]}
-          {#if key !== 'history' || (key === 'history' && aiChanged.length)}
+          {#if count}
             <span
-              class="text-caption rounded-6 px-1.5 tabular-nums {(key === 'requests' &&
-                rows.requests.length) ||
-              (key === 'history' && aiChanged.length)
-                ? 'bg-accent-surface text-accent-label'
-                : 'bg-surface-inset text-content-secondary'}"
+              class="text-caption rounded-6 px-1.5 tabular-nums {key === 'mine'
+                ? 'bg-surface-inset text-content-secondary'
+                : 'bg-accent-surface text-accent-label'}"
             >
-              {key === 'history' ? aiChanged.length : key === 'mine' ? total : rows[key].length}
+              {count}
             </span>
           {/if}
         </button>
@@ -486,14 +519,12 @@
   {/if}
   <div class="flex min-h-0 flex-1" style:--detail={pane + '%'}>
     <section
-      class="min-w-0 flex-1 overflow-y-auto px-2.5 pb-8 {narrow &&
-      (editor || (detailOpen && current))
-        ? 'hidden'
-        : ''}"
+      class="min-w-0 flex-1 overflow-y-auto px-2.5 pb-8"
+      class:hidden={editor ? !current || narrow : narrow && detailOpen && !!current}
       aria-label={query.trim() ? 'Search results' : tabs[tab]}
       bind:this={list}
     >
-      {#if tab === 'mine' && !query.trim()}
+      {#if tools && tab === 'mine' && !query.trim()}
         <div class="flex flex-wrap gap-1 pt-3 ps-2" role="group" aria-label="Filter To Do">
           {#each filters as choice}
             <button
@@ -673,19 +704,46 @@
           </div>
         {/each}
       {:else}
-        <div class="text-content-secondary text-small mx-auto max-w-sm px-4 py-12 text-center">
-          {#if !loaded}Loading…
-          {:else if query.trim()}No matching items.
-          {:else if help}No items here need a draft or plan.
-          {:else if tab === 'requests' && gap}
-            <p class="font-semibold">{gap.title}</p>
-            {gap.line}{#if gap.gap}<ReadFix gap={gap.gap} />{/if}
-          {:else if tab === 'mine' && filter !== 'All'}No tasks match this filter.
-          {:else}{empty[tab]}{/if}
-        </div>
+        {#if firstTask && !editor}
+          <div class="flex flex-col items-center gap-3 px-4 pt-[min(14vh,7rem)] text-center">
+            <span class="rounded-16 bg-accent-surface p-3.5 text-accent-label">
+              <Icon name="list" size={26} />
+            </span>
+            <h2 class="text-heading font-semibold">What do you want to remember?</h2>
+            <p class="text-body text-content-secondary mb-2">
+              Add a task here or save a message from any chat.
+            </p>
+            {@render addTask()}
+          </div>
+        {:else if !failed}
+          <div class="text-content-secondary text-small mx-auto max-w-sm px-4 py-12 text-center">
+            {#if !loaded || !kept.loaded}Loading…
+            {:else if query.trim()}No matching items.
+            {:else if help}No items here need a draft or plan.
+            {:else if tab === 'requests' && gap}
+              <p class="font-semibold">{gap.title}</p>
+              {gap.line}{#if gap.gap}<ReadFix gap={gap.gap} />{/if}
+            {:else if tab === 'mine' && filter !== 'All'}No tasks match this filter.
+            {:else}{empty[tab]}{/if}
+            {#if loaded && kept.loaded && (query.trim() || help || filter !== 'All')}
+              <button
+                type="button"
+                class="pressable mx-auto mt-2 block rounded-8 px-2 py-1.5 font-medium text-accent-label hover:bg-surface-card-hover"
+                onclick={() => {
+                  if (query.trim()) {
+                    query = '';
+                    search?.focus();
+                  } else switchTab(tab);
+                }}
+              >
+                {query.trim() ? 'Clear search' : 'Clear filters'}
+              </button>
+            {/if}
+          </div>
+        {/if}
       {/each}
     </section>
-    {#if !narrow}
+    {#if !narrow && current}
       <button
         type="button"
         class="divider relative z-10 w-px shrink-0 cursor-col-resize touch-none"
@@ -707,9 +765,13 @@
     {/if}
     <section
       aria-label="Item details"
-      class="detail min-w-0 overflow-y-auto px-6 pt-5 pb-12 {narrow
-        ? 'flex-1 ' + (editor || (detailOpen && current) ? '' : 'hidden')
-        : ''}"
+      class:hidden={!editor && (!current || (narrow && !detailOpen))}
+      class:detail={!!current}
+      class="min-w-0 overflow-y-auto px-6 pt-5 pb-12 {!current
+        ? 'mx-auto max-w-lg flex-1'
+        : narrow
+          ? 'flex-1'
+          : ''}"
       bind:this={detail}
     >
       {#if editor}
@@ -816,11 +878,7 @@
               </details>
             {/if}
           </div>{/key}
-      {:else}<div
-          class="text-small text-content-muted grid h-full place-content-center gap-2 text-center"
-        >
-          <Icon name="list" size={25} class="mx-auto" />Select a commitment to see its details.
-        </div>{/if}
+      {/if}
     </section>
   </div>
 </main>

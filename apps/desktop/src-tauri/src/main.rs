@@ -34,12 +34,12 @@ mod microphone;
 mod overlay;
 #[cfg(target_os = "macos")]
 mod page_zoom;
-#[cfg(target_os = "macos")]
 mod phone_power;
 #[cfg(target_os = "macos")]
 mod pill;
 #[cfg(any(windows, target_os = "linux"))]
 mod project_box;
+mod pty;
 #[cfg(target_os = "linux")]
 mod renderer;
 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -47,6 +47,7 @@ mod runtime;
 mod server;
 mod startup;
 mod telemetry;
+mod tray_lifecycle;
 use startup::{Issue, Step};
 mod update;
 #[cfg(target_os = "macos")]
@@ -112,6 +113,7 @@ fn close_services() {
     CLEANUP.call_once(|| {
         let log = shell_log();
         let start = std::time::Instant::now();
+        pty::shutdown();
         server::stop();
         let core = start.elapsed();
         let unmount = std::time::Instant::now();
@@ -142,6 +144,13 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--uuli-acp-tools")
+    {
+        project_box::acp_tools();
+    }
     #[cfg(any(windows, target_os = "linux"))]
     if std::env::args_os()
         .nth(1)
@@ -204,8 +213,7 @@ fn main() {
             if let Err(e) = page_zoom::install(&handle) {
                 say(&format!("could not add zoom controls: {e}"));
             }
-            #[cfg(target_os = "macos")]
-            if std::env::var_os("UULI_SERVER_URL").is_none() {
+            if !windows_sample() && std::env::var_os("UULI_SERVER_URL").is_none() {
                 if !desktop_dev(&handle) {
                     phone_power::watch(env::port());
                 } else if !std::env::args_os().any(|arg| arg == "--fresh") {
@@ -215,6 +223,9 @@ fn main() {
             let quitting = handle.clone();
             server::on_quit_signal(move || quitting.exit(0));
             if desktop_dev(&handle) || windows_sample() {
+                if !windows_sample() && !std::env::args_os().any(|arg|arg=="--fresh") && tray(&handle).is_err(){
+                    say("desktop tray unavailable");
+                }
                 thread::spawn(move || start(&handle));
                 return Ok(());
             }
@@ -264,10 +275,10 @@ fn main() {
                     #[cfg(target_os = "linux")]
                     lifecycle::close(window.app_handle());
                     #[cfg(not(target_os = "linux"))]
-                    if desktop_dev(window.app_handle()) || windows_sample() {
+                    if windows_sample() || std::env::args_os().any(|arg|arg=="--fresh") {
                         window.app_handle().exit(0);
                     } else {
-                        let _ = window.hide();
+                        tray_lifecycle::close(window.app_handle().clone());
                     }
                 }
             }
@@ -279,6 +290,12 @@ fn main() {
         hud::hud_settings,
         hud::hud_action,
         microphone::voice_inputs,
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -292,6 +309,12 @@ fn main() {
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -309,6 +332,12 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        pty::pty_list,
+        pty::pty_create,
+        pty::pty_attach,
+        pty::pty_write,
+        pty::pty_resize,
+        pty::pty_close,
         awake::awake_status,
         awake::awake_start,
         awake::awake_extend,
@@ -352,6 +381,9 @@ fn main() {
     };
 
     app.run(|app, event| match event {
+        RunEvent::ExitRequested {
+            code: Some(0), api, ..
+        } if tray_lifecycle::intercept(app) => api.prevent_exit(),
         // The last window closed. The menu bar item keeps the app alive.
         RunEvent::ExitRequested {
             code: None, api, ..
@@ -393,6 +425,7 @@ fn main() {
             app.state::<awake::AwakeManager>().stop_all();
             hide_windows(app);
             say("quitting");
+            pty::shutdown();
             server::stop();
         }
         _ => {}
@@ -703,6 +736,15 @@ fn show_loading(app: &AppHandle) {
 /// Opens the core in the main window, or reloads it after a restart, each
 /// time through the core's sign-in, so the window holds this launch's key.
 fn open_main(app: &AppHandle, url: &Url) {
+    pty::set_server(url);
+    if !windows_sample()
+        && std::env::var_os("UULI_SERVER_URL").is_none()
+        && !std::env::args_os().any(|arg| arg == "--fresh")
+    {
+        if let Some(port) = url.port() {
+            tray_lifecycle::watch(app.clone(), port);
+        }
+    }
     let home = server::sign_in(url, "/", None);
     if let Some(window) = app.get_webview_window(MAIN) {
         say("the core restarted, reloading the window");
@@ -763,7 +805,10 @@ fn open_main(app: &AppHandle, url: &Url) {
             #[cfg(not(target_os = "macos"))]
             desktop_frame::restore(&window, false);
             #[cfg(windows)]
-            let _ = window.show();
+            {
+                phone_power::attach(&window);
+                let _ = window.show();
+            }
             #[cfg(debug_assertions)]
             if desktop_dev(app) && url.port() == Some(4610) {
                 dev_control::watch(app.clone());
@@ -896,7 +941,7 @@ fn ask(app: &AppHandle) {
 /// menu thread adds them once the core answers.
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
-    {
+    if !desktop_dev(app) {
         // "Open Uuli when I log in" is on by default, once (docs/decisions/2026-12-10_switches-that-send-nothing-start-on.md).
         let home = env::uuli_home();
         let set = server::private_dir(&home)
@@ -909,7 +954,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = menu::build(app, &[], menu::login::status())?;
     TrayIconBuilder::with_id(menu::TRAY)
         .icon_templated(tray_image(app)?)
-        .tooltip("Uuli")
+        .tooltip(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
         .menu(&menu)
         .build(app)?;
     // The menu thread replaces the menu with `set_menu`. Tauri keeps menu

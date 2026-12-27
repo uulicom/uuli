@@ -63,6 +63,8 @@
   let failed = $state(false);
   const choice = $derived(chat ? data?.choice : home);
   const active = $derived(data?.profiles.find((p) => p.id === (choice?.profile ?? data?.primary)));
+  const canPickMode = (p: ChatModels['profiles'][number]) =>
+    supportsAuto(p.cli) || (p.cli === 'acp' && !p.chatOnly);
   const selected = $derived(choice?.override ?? active?.saved);
   const model = $derived(active && selected ? modelOf(active, selected) : undefined);
   const effort = $derived(
@@ -113,7 +115,12 @@
 
   let verified = $state('');
   export async function checkLogin() {
-    if (!platform.linuxDesktop || active?.cli === 'ollama' || active?.cli === 'lmstudio')
+    if (
+      !platform.linuxDesktop ||
+      active?.cli === 'acp' ||
+      active?.cli === 'ollama' ||
+      active?.cli === 'lmstudio'
+    )
       return true;
     if (!active && chat && !checking && !saving) await refresh(chat);
     if (!chat || !active || checking || saving) {
@@ -243,19 +250,31 @@
       await refresh(chat);
     }
   }
+  export function providerCommands(): import('../ui/commands.ts').Command[] {
+    if (!data || !chat || locked || agentChat) return [];
+    return data.profiles
+      .filter((p) => p.id !== active?.id)
+      .map((p) => ({
+        id: 'provider-' + p.id,
+        label: AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label),
+        hint: p.signInId ? 'Sign in' : 'Switch provider',
+        icon: 'sparkle',
+        run: () => {
+          if (!locked) switchProfile(p.id);
+        }
+      }));
+  }
   function switchProfile(profile: string) {
-    if (!data?.profiles.some((p) => p.id === profile)) return;
+    const next = data?.profiles.find((p) => p.id === profile);
+    if (!data || !next) return;
     const mode = choice?.mode;
-    const keep =
-      chat &&
-      (mode === 'plan' || mode === 'ask') &&
-      supportsAuto(data?.profiles.find((p) => p.id === profile)?.cli);
+    const keep = chat && (mode === 'plan' || mode === 'ask') && canPickMode(next);
     // Recovery pins the reviewed login, even when it is today's default.
     // Recheck it on the server and discard any previous automatic approvals.
     if (chat && choice && !active) {
-      const native = supportsAuto(data.profiles.find((p) => p.id === profile)?.cli);
+      const hasModes = canPickMode(next);
       void choose(
-        native ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
+        hasModes ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
         undefined,
         profile
       );
@@ -290,9 +309,11 @@
 
 {#if data?.primary}
   <div
-    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 border-t {defaults
-      ? 'px-4 py-3'
-      : 'me-2 pt-1.5'}"
+    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 {defaults
+      ? 'border-t px-4 py-3'
+      : chat
+        ? ''
+        : 'border-t me-2 pt-1.5'}"
   >
     {#if defaults}
       <div class="min-w-0 flex-1 basis-52">
@@ -365,11 +386,12 @@
           onchange={(effort) => change({ model: selected.model, effort })}
         />
       {/if}
-      {#if !defaults && supportsAuto(active.cli)}
+      {#if !defaults && canPickMode(active)}
         {@const profile = active}
         {#if visible('Mode')}
           {#key (chat ?? 'home') + profile.id}
             <ModePicker
+              managedOnly={profile.cli === 'acp'}
               {chat}
               {locked}
               active={disabled}
@@ -381,7 +403,7 @@
             />
           {/key}
         {/if}
-        {#if platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
+        {#if supportsAuto(profile.cli) && platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
           <button
             type="button"
             class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
@@ -466,10 +488,10 @@
                 <strong class="block">Customize your AI</strong>
                 <span class="text-content-secondary">
                   Choose your model{model?.efforts.length
-                    ? supportsAuto(active.cli)
+                    ? canPickMode(active)
                       ? ', reasoning and mode'
                       : ' and reasoning'
-                    : supportsAuto(active.cli)
+                    : canPickMode(active)
                       ? ' and mode'
                       : ''}. Pin the controls you use most.
                 </span>

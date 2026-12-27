@@ -280,7 +280,7 @@ fn launch_install() -> bool {
 }
 
 fn tell(port: u16, phase: &str, version: Option<&str>, launch: bool) -> Option<Value> {
-    let mut body = json!({"phase":phase,"version":version,"launch":launch});
+    let mut body = json!({"phase":phase,"version":version,"launch":launch,"terminals":crate::pty::active_count()});
     if phase == "downloading" {
         body["progress"] = json!(LAUNCH.lock().unwrap().progress());
     } else if phase == "failed" {
@@ -591,8 +591,9 @@ fn run(app: AppHandle, port: u16) {
                         continue;
                     };
                     // Check consent and idle state again after reading the large archive.
-                    if tell(port, "confirm", Some(&update.version), launch)
-                        .is_some_and(|a| a["install"].as_str() == Some(update.version.as_str()))
+                    if crate::pty::reserve_restart()
+                        && tell(port, "confirm", Some(&update.version), launch)
+                            .is_some_and(|a| a["install"].as_str() == Some(update.version.as_str()))
                     {
                         server::note(&log, "installing update");
                         server::stop();
@@ -611,6 +612,7 @@ fn run(app: AppHandle, port: u16) {
                         }
                         app.restart();
                     }
+                    crate::pty::cancel_restart();
                 }
             }
         }

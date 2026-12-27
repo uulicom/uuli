@@ -1,4 +1,8 @@
-Decision (18 Dec 2026, @joshxpierce): Installed Uuli for Mac and daily Dev can publish a chat’s committed work on its managed GitHub branch, open a pull request and track checks. An explicit request to merge when green authorizes that revision only.
+Decision (18 Dec 2026, @joshxpierce): Installed Uuli for Mac and daily Dev can publish a chat’s committed work on its managed review branch, open a pull request and track checks. An explicit request to merge when green authorizes that revision only.
+
+Use the repository's fetch and push destination to choose GitHub, GitLab or Azure DevOps. Both destinations must agree. Show the full repository, the parent branch for a stack, and the reviewed commit. Require explicit permission for GitLab and Azure. Use the signed-in CLI for that service. Keep post-merge workflow monitoring and numbered checkout on GitHub.
+
+The person can review failed check output and choose unresolved comments to send to a work session. Recheck the host, account, branch, worktree and exact revision, then compare the chosen excerpts with a fresh read. Fence the excerpts as untrusted input. Keep log and comment text out of diagnostics and saved watch state. A request for fixes gives no permission to push or merge.
 
 For a checked-out PR, a direct request to push in Auto can update the original branch once using the signed-in GitHub CLI. Only the chat’s committed changes on top of the recorded revision qualify. Require the open PR in the same repository, a matching head, a non-default source branch, the same account and a current session. Ask for review on ambiguity. If the branch moved, offer a comparison or leave the work local. When GitHub confirms the original commit is still in its history, the user can also review a separate follow-up PR against that branch. Never infer permission to merge or retry an uncertain push.
 

@@ -29,6 +29,15 @@ export function privateInterface(list: Address[], status: string, allowLan: bool
 export async function directInterface(allowLan: boolean) {
   if (isSandboxed()) return { ip: '127.0.0.1', host: '127.0.0.1' };
   if (!available('phone-direct')) return;
+  return privateInterface(
+    Object.values(networkInterfaces()).flatMap((list) => list ?? []),
+    await tailscaleStatus(),
+    allowLan
+  );
+}
+
+export async function tailscaleStatus() {
+  if (isSandboxed()) return '';
   const executables =
     os === 'darwin'
       ? [
@@ -52,9 +61,5 @@ export async function directInterface(allowLan: boolean) {
       break;
     }
   }
-  return privateInterface(
-    Object.values(networkInterfaces()).flatMap((list) => list ?? []),
-    status,
-    allowLan
-  );
+  return status;
 }

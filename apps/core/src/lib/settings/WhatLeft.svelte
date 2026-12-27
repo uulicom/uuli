@@ -49,6 +49,11 @@
   }
   onMount(() => load());
 
+  const dollars = new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 6
+  });
   const duration = (n: number) => (n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
 
   const headline = $derived.by(() => {
@@ -82,6 +87,7 @@
           : 'Nothing'
       ]
     ];
+    if (r.costUsd !== undefined) lines.push(['Reported cost', dollars.format(r.costUsd)]);
     if (r.inputTokens !== undefined) lines.push(['Input tokens', r.inputTokens.toLocaleString()]);
     if (r.outputTokens !== undefined)
       lines.push(['Output tokens', r.outputTokens.toLocaleString()]);

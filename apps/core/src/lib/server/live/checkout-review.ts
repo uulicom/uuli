@@ -1,6 +1,6 @@
 // A continuation is a snapshot of the on-disk files, not the staging area.
-// Keep only a digest between review and approval. No stash, patch file, source
-// writes, copying through links, or importing into a pre-existing working copy.
+// Keep only a digest between review and approval. Only an explicit move can
+// restore source files, after verifying every byte in a fresh isolated copy.
 import { createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync,
@@ -9,6 +9,10 @@ import {
   ftruncateSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
   openSync,
   readSync,
   realpathSync,
@@ -19,6 +23,7 @@ import { isUtf8 } from 'node:buffer';
 import type { AccessChoice } from '@uuli/contract';
 import type { CheckoutReview, CheckoutSelection } from '../../chats/checkout.ts';
 import { checkoutIdentity } from './checkout-identity.ts';
+import { keepImage, newId, recordStart, recordDone } from './journal.ts';
 import { titlesOnlyAt } from './scope.ts';
 import { gitFileName } from './worktree-paths.ts';
 import { checkWrite, secondLook, WRITE_MAX_BYTES } from './write-scope.ts';
@@ -181,7 +186,10 @@ export function reviewedFiles(
     unavailable,
     token: token.digest('hex')
   };
-  return { review, data };
+  const movable = new Set(
+    rows.filter((row) => /^(?: M|\?\?) /.test(row)).map((row) => row.slice(3))
+  );
+  return { review, data, movable };
 }
 
 // Only called on a just-created, clean, isolated checkout at the reviewed commit.
@@ -210,4 +218,77 @@ export function bringEdits(
       closeSync(fd);
     }
   }
+}
+
+// Only unstaged edits are movable. Don't reset a branch or change the index.
+// Claim each verified source file before putting its base version back with
+// exclusive creation. A racing edit leaves the claimed file for recovery.
+export function moveEdits(
+  chat: string,
+  source: string,
+  target: string,
+  snapshot: ReturnType<typeof reviewedFiles>,
+  selected: string[],
+  access: AccessChoice
+) {
+  const originals = new Map<string, Buffer>();
+  for (const file of selected) {
+    if (!snapshot.movable.has(file)) throw Error();
+    if (!snapshot.review.files.find((f) => f.name === file)?.added)
+      originals.set(file, readEdit(target, file, access));
+  }
+  bringEdits(source, target, snapshot, selected, access);
+  const verified = (file: string) =>
+    snapshot.data.get(file)?.equals(readEdit(target, file, access)) &&
+    snapshot.data.get(file)?.equals(readEdit(source, file, access));
+  if (!selected.every(verified)) throw Error();
+  const staging = mkdtempSync(join(source, '.uuli-move-'));
+  const set = newId('c');
+  for (const [index, file] of selected.entries()) {
+    if (!verified(file)) throw Error();
+    const path = ordinary(source, file, access, false);
+    const original = originals.get(file);
+    const info = stat(path);
+    if (!info?.isFile() || info.nlink !== 1n) throw Error();
+    const held = join(staging, String(index));
+    const step = recordStart({
+      set,
+      chat,
+      kind: original ? 'edit' : 'delete',
+      path,
+      mode: Number(info.mode & 0o777n),
+      bytes: original?.length ?? 0,
+      before: keepImage(snapshot.data.get(file)!),
+      after: original ? keepImage(original) : null
+    });
+    let done = false;
+    try {
+      if (!verified(file) || realpathSync(staging) !== staging || stat(held)) throw Error();
+      renameSync(path, held);
+      const saved = stat(held);
+      if (
+        !saved ||
+        saved.ino !== info.ino ||
+        saved.dev !== info.dev ||
+        saved.nlink !== 1n ||
+        saved.mtimeNs !== info.mtimeNs
+      )
+        throw Error();
+      if (original) {
+        ordinary(source, file, access, false);
+        writeFileSync(path, original, { flag: 'wx', mode: Number(info.mode & 0o777n) });
+        if (!original.equals(readEdit(source, file, access))) throw Error();
+      }
+      if (
+        !snapshot.data.get(file)?.equals(readEdit(target, file, access)) ||
+        stat(held)?.ctimeNs !== saved.ctimeNs
+      )
+        throw Error();
+      unlinkSync(held);
+      done = true;
+    } finally {
+      recordDone(step.id, done);
+    }
+  }
+  rmdirSync(staging);
 }

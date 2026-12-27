@@ -142,6 +142,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'remote-blob': PHONE_UNIT,
   'remote-frame': PHONE_UNIT,
   'remote-push': PHONE_UNIT,
+  'remote-ssh': {
+    unitOnly:
+      'test/wave2-runtime.test.ts uses synthetic aliases, host keys and a mock transport to verify each SSH ledger row.'
+  },
   chat: PLAIN_CHAT,
   panel: 'panel',
   look: {

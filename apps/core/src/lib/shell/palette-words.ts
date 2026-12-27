@@ -1,3 +1,4 @@
+import { matchScore, ranked, type Command } from '../ui/commands.ts';
 // The words Command K says around what it found: the dates beside rows, whether the typed words
 // read as a question and the question a new chat starts with.
 import { dateWords, dayOf } from '@uuli/contract';
@@ -115,7 +116,10 @@ export function paletteChats(
   const matches = chats.flatMap((chat) => {
     const name = chat.title.toLowerCase();
     const titleMatch = name.includes(q);
-    if (!titleMatch && !snippets.has(chat.id)) return [];
+    if (!titleMatch && !snippets.has(chat.id)) {
+      const score = matchScore(name, q);
+      return Number.isFinite(score) ? [{ chat, name, score: 5 + score }] : [];
+    }
     return [{ chat, name, score: titleMatch ? rank(name, q) : 4 }];
   });
   matches.sort(
@@ -134,4 +138,40 @@ export function paletteChats(
     else titles.push(chat);
   }
   return { titles: titles.slice(0, 5), body: body.slice(0, 4) };
+}
+
+// Reserve the first screen for useful commands and navigation. Other entries
+// remain keyboard-reachable below the fold, including models and providers.
+export function chatGroups(commands: Command[], destinations: Command[]) {
+  const quick = new Set(['toggle-terminal', 'open-diffs', 'open-preview', 'project-actions']);
+  const task = commands.find((c) => c.id.startsWith('project-action:'));
+  if (task) quick.add(task.id);
+  if (!commands.some((c) => c.id === 'toggle-terminal')) quick.add('find-in-chat');
+  const top = commands.filter((c) => quick.has(c.id));
+  return [
+    { heading: 'In this chat', rows: top },
+    {
+      heading: 'Go to',
+      rows: destinations.filter((c) => ['new', '/projects', '/list', '/settings'].includes(c.id))
+    },
+    { heading: 'More commands', rows: commands.filter((c) => !quick.has(c.id)) }
+  ];
+}
+
+// A configured task or a branch can also be named "Changes" or "Project actions".
+// A literal request to open a built-in view must still land on that view.
+export function commandMatches(commands: Command[], q: string) {
+  const query = q.trim().toLowerCase();
+  const target =
+    query === 'changes' || query === 'diffs' || query === 'open changes'
+      ? 'open-diffs'
+      : query === 'project actions'
+        ? 'project-actions'
+        : undefined;
+  const matches = ranked(commands, q);
+  if (target) {
+    const at = matches.findIndex((row) => row.id === target);
+    if (at > 0) matches.unshift(...matches.splice(at, 1));
+  }
+  return matches;
 }

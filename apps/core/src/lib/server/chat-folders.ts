@@ -166,6 +166,7 @@ export async function archiveChats(ids: unknown): Promise<number> {
   const archived = await db.transaction((tx) => archiveFamily(tx, list));
   if (archived.ids.length) {
     // Invalidate grants issued by parent chats without discarding their own pending messages.
+    (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
     revokeWorkerPermissions(archived.ids);
     await stopChatWork(archived.handoffs);
     await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);

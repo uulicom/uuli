@@ -14,7 +14,7 @@
 // `sign-in-key` (0600) in its data folder for the dev shell and the tools, and prints a sign-in link.
 // docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md
 import { readRelease } from './telemetry-release.ts';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { uuliHome } from '@uuli/memory';
@@ -133,6 +133,35 @@ const digest = (v: string) => createHash('sha256').update(v).digest();
 export function fromShell(request: Request): boolean {
   const state = held.uuliSignIn;
   return state?.from === 'app' && sameKey(request.headers.get('x-uuli-shell'), state.key);
+}
+
+// Bind the desktop shell to the exact checkout resolved by the core. Never expose
+// the launch key to JavaScript in the WebView, the provider or the terminal.
+export function terminalGrant(scope: {
+  launch?: { name: string; command: string; cwd: string };
+  chat: string;
+  session: string;
+  projectId: string;
+  worktreePath: string;
+  identity: string;
+  remote?: {
+    binding: string;
+    alias: string;
+    folder: string;
+    program: string;
+    args: string[];
+    open: boolean;
+  };
+}) {
+  const state = held.uuliSignIn;
+  if (state?.from !== 'app' || !state.key) return null;
+  const expires = Date.now() + 60_000;
+  const payload = JSON.stringify({ scope, expires });
+  const signature = createHmac('sha256', state.key)
+    .update('uuli-terminal-v1\0')
+    .update(payload)
+    .digest('base64');
+  return { payload, signature, expires };
 }
 
 /** Compares in constant time, whatever the lengths. */

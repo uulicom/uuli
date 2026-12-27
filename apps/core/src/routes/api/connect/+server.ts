@@ -259,18 +259,22 @@ function parse(out: string) {
 }
 
 type Check = Fields<'provider.check'>;
-function check(agent: Client, step: Check['step']) {
+function check(agent: Client, step: Check['step'], connecting = false) {
   const start = performance.now();
   return (reason: Check['reason']) =>
     record(
       'provider.check',
       { provider: agent.cli, step, reason, ms: Math.round(performance.now() - start) },
-      reason === 'ready' ? 'info' : 'warn'
+      reason === 'ready'
+        ? 'info'
+        : !connecting || ['signed-out', 'missing', 'unregistered'].includes(reason)
+          ? 'warn'
+          : 'error'
     );
 }
 
-async function signInStatus(agent: Client, env: NodeJS.ProcessEnv) {
-  const report = check(agent, 'sign-in');
+async function signInStatus(agent: Client, env: NodeJS.ProcessEnv, connecting = false) {
+  const report = check(agent, 'sign-in', connecting);
   let reason: Probe['failure'];
   try {
     const status = await probeSignIn(agent, env, (why) => {
@@ -441,8 +445,13 @@ function bridgeArgs(url: URL, agent: Client) {
   return stdioArgs(profileId(agent), url.port || '80');
 }
 
-async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
-  const report = check(agent, 'mcp');
+async function healthy(
+  agent: Client,
+  env: NodeJS.ProcessEnv,
+  url: URL,
+  connecting = false
+): Promise<boolean> {
+  const report = check(agent, 'mcp', connecting);
   try {
     const ok = await probeConnection(agent, env, url);
     report(ok ? 'ready' : 'unreachable');
@@ -772,7 +781,7 @@ export async function POST({ request, url }) {
       });
   }
   const prior = checkChat ? providerHealth(agent) : undefined;
-  const status = await signInStatus(agent, env);
+  const status = await signInStatus(agent, env, true);
   if (status === true && prior?.issue === 'sign-in') recovered(agent, prior.id);
   if (status === 'unavailable') return json({ ok: false, connected: false, message: unavailable });
   if (status === null)
@@ -800,7 +809,7 @@ export async function POST({ request, url }) {
   const id = profileId(agent);
   const token = await profileToken(agent);
   if (!token) return noKeyring();
-  const registration = check(agent, 'mcp');
+  const registration = check(agent, 'mcp', true);
   const failed = (message = 'Could not save the connection. Check the profile and try again.') => {
     registration('failed');
     return json({ ok: false, message });
@@ -845,12 +854,13 @@ export async function POST({ request, url }) {
     ];
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
-  const ok = await healthy(agent, env, url);
+  const ok = await healthy(agent, env, url, true);
   const name = {
     claude: 'Claude Code',
     codex: 'Codex',
     grok: 'Grok Build',
     agy: 'Antigravity',
+    acp: 'ACP',
     lmstudio: 'LM Studio',
     ollama: 'Ollama'
   }[agent.cli];

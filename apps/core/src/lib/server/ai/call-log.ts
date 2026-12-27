@@ -78,7 +78,7 @@ export interface Heard {
 // Claude and Antigravity report cache reads and writes separately.
 export function tokenCounts(
   usage: unknown,
-  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama' | 'lmstudio',
+  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'acp' | 'ollama' | 'lmstudio',
   includeCache = false
 ): TokenCounts {
   if (!usage || typeof usage !== 'object') return { tokens: null };
@@ -93,7 +93,7 @@ export function tokenCounts(
   const cache =
     cli === 'codex'
       ? 0
-      : cli === 'agy'
+      : cli === 'agy' || cli === 'acp'
         ? (read ?? 0) + (write ?? 0)
         : (count(u.cache_creation_input_tokens) ?? 0) + (count(u.cache_read_input_tokens) ?? 0);
   const known = (input ?? 0) + cache + (output ?? 0);
@@ -104,6 +104,12 @@ export function tokenCounts(
       total === undefined && input === undefined && output === undefined && !cache
         ? null
         : Math.max(known, total ?? 0),
+    ...(cli === 'acp' &&
+    typeof u.cost_usd === 'number' &&
+    Number.isFinite(u.cost_usd) &&
+    u.cost_usd >= 0
+      ? { costUsd: u.cost_usd }
+      : {}),
     ...(!includeCache || read === undefined ? {} : { cacheReadTokens: read }),
     ...(!includeCache || write === undefined ? {} : { cacheWriteTokens: write }),
     ...(input === undefined && !cache ? {} : { inputTokens: (input ?? 0) + cache }),

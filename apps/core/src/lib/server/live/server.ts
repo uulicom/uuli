@@ -1380,7 +1380,7 @@ function buildServer(
   // Headless drivers without a question transport use the same chat
   // cards. The handler rechecks sharing and records replies before return.
   const ask = turn.ask;
-  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'grok')) {
+  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'acp' || turn.agent.cli === 'grok')) {
     server.registerTool(
       'ask_question' satisfies LiveTool,
       {
@@ -2560,9 +2560,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       server.registerTool(
         'pull_request' satisfies LiveTool,
         {
-          title: 'Manage a GitHub pull request',
+          title: 'Manage a pull or merge request',
           description:
-            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For a new PR, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
             action: z.enum(['open', 'status', 'checkout', 'update']),
             number: z.number().int().positive().max(2147483647).optional(),

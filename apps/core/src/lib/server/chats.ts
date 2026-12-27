@@ -1,3 +1,4 @@
+import { SessionSupervisor } from './live/session-supervisor.ts';
 import { chatUpdated } from './watch/list-events.ts';
 import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
@@ -441,6 +442,7 @@ interface Waiting {
   attachments?: ChatAttachment[];
   signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
+  reviewContext?: { session: string; body: string };
   screenContext?: string;
   previousQuestions?: string[];
   spoken?: boolean;
@@ -450,6 +452,7 @@ interface Waiting {
 }
 
 interface Live {
+  supervisor?: SessionSupervisor<ProgressView>;
   deleted?: boolean;
   steering?: Promise<void>;
   steerThrough?: string;
@@ -462,7 +465,7 @@ interface Live {
   /** The steps of the answer being made, for a page watching it. */
   progress: AnswerProgress | null;
   /** Pages watching: each hears the steps as they change, and null when the chat stops answering. */
-  watching: Set<(view: ProgressView | null) => void>;
+  watching: Set<(view: ProgressView | null, cursor?: string) => void>;
   /**
    * Lines whose turn already kept what it noted, on a try that went wrong: Try again
    * answers them again and keeps nothing twice (`tryAgain`).
@@ -505,6 +508,7 @@ export async function stopChatWork(ids: readonly string[]) {
 
 export async function finishDeletedChats(ids: readonly string[]) {
   if (!ids.length) return;
+  (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
   chatListChanged();
   await Promise.all([
     stopChatWork(ids),
@@ -538,20 +542,27 @@ export function waiting(id: string): { thinking: boolean; queued: string[] } {
  */
 export function watchAnswer(
   id: string,
-  hear: (view: ProgressView | null) => void
+  hear: (view: ProgressView | null, cursor?: string) => void,
+  lastEventSeq?: string
 ): (() => void) | null {
   const l = live.get(id);
   if (!l) return null;
   l.watching.add(hear);
-  if (l.progress) hear({ ...l.progress.view(), stopLine: l.asking.at(-1)?.line });
+  if (l.progress) {
+    const replay = lastEventSeq && l.supervisor?.replay(lastEventSeq);
+    if (replay && replay.length) for (const event of replay) hear(event.view, event.cursor);
+    else hear({ ...l.progress.view(), stopLine: l.asking.at(-1)?.line }, l.supervisor?.cursor);
+  }
   return () => l.watching.delete(hear);
 }
 
 /** Tells every page watching a chat what its answer is doing now. */
 function tell(l: Live, view: ProgressView | null): void {
+  const next = view ? { ...view, stopLine: l.asking.at(-1)?.line } : null;
+  const cursor = next ? l.supervisor?.publish(next) : undefined;
   for (const hear of l.watching) {
     try {
-      hear(view ? { ...view, stopLine: l.asking.at(-1)?.line } : null);
+      hear(next, cursor);
     } catch {
       l.watching.delete(hear);
     }
@@ -589,6 +600,7 @@ export async function say(
     internalPrompt?: boolean;
     handoff?: import('../chats/progress.ts').HandoffCardMeta;
     now?: boolean;
+    reviewContext?: { session: string; body: string };
     screenContext?: string;
     previousQuestions?: string[];
     spoken?: boolean;
@@ -607,7 +619,7 @@ export async function say(
     if (!found || opts.signal?.aborted) return null;
     const target = opts.target ?? (await chatTarget(id));
     const busy = live.get(id);
-    if ((opts.internalPrompt || opts.previousQuestions) && busy) return null;
+    if ((opts.reviewContext || opts.internalPrompt || opts.previousQuestions) && busy) return null;
     const { chat, messages } = found;
     const line = randomUUID();
     const insert = (tx: import('@uuli/memory').Tx) =>
@@ -667,6 +679,7 @@ export async function say(
         spoken: opts.spoken,
         signal: opts.signal,
         previousQuestions: opts.previousQuestions,
+        reviewContext: opts.reviewContext,
         screenContext: opts.screenContext
       };
       const l = live.get(id);
@@ -699,7 +712,8 @@ export function sendNow(id: string): boolean {
 
 // Keep requests for a different profile, model or effort queued in send order.
 function sameTarget(a: Waiting, b: Waiting) {
-  if (a.previousQuestions || b.previousQuestions) return a === b;
+  if (a.reviewContext || b.reviewContext || a.previousQuestions || b.previousQuestions)
+    return a === b;
   return JSON.stringify(a.target) === JSON.stringify(b.target);
 }
 
@@ -1077,6 +1091,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           const say = await memory()
             .then(async (m) => rulesFor('say', await m.guardrails()))
             .catch(() => null);
+          l.supervisor = new SessionSupervisor<ProgressView>();
           const made: AnswerProgress = new AnswerProgress(question, say, () =>
             tell(l, made.view())
           );
@@ -1142,6 +1157,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 restarted,
                 spoken: l.asking.some((w) => w.spoken),
                 previousQuestions: l.asking[0].previousQuestions,
+                reviewContext: l.asking[0].reviewContext,
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,
                 // A click is consent to the named grant only. Do not quote the
@@ -1239,6 +1255,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         if (report?.compacted) record('chat.context', { outcome: 'compacted' });
         if (report && !report.limited && report.included < report.earlier)
           record('chat.context', { outcome: 'shortened' });
+        void l.supervisor?.finish();
+        l.supervisor = undefined;
         l.progress = null;
         const answered = l.asking;
         // What this turn changed on the Mac is tied to the answer before the answer exists, so the
@@ -1411,6 +1429,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
     if (!l.deleted) record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
   } finally {
     if (l.deleted) record('chat.stopped', { ms: l.progress?.view().ms ?? 0 });
+    void l.supervisor?.finish();
     live.delete(id);
     l.progress?.finish();
     tell(l, null);

@@ -59,12 +59,13 @@ export async function importProjects(paths: string[]) {
 export async function newProjectChat(
   id: string | undefined,
   draft = '',
-  reviewCopy = false,
+  reviewCopy: boolean | 'actions' = false,
   choice?: import('./models.ts').ChatChoice | null
 ) {
   const { chat } = await send<{ chat: { id: string } }>('/api/chats', 'POST', { choice });
   if (id) await projectAction({ action: 'link', chat: chat.id, id });
   if (draft) unfinished('chat:' + chat.id).text = draft;
   await loadChats();
-  await goto('/chats/' + chat.id + (reviewCopy && id ? '?continueWork=1' : ''));
+  const next = reviewCopy === 'actions' ? '?projectActions=1' : reviewCopy ? '?continueWork=1' : '';
+  await goto('/chats/' + chat.id + (id ? next : ''));
 }

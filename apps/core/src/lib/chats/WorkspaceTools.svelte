@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { builtInTerminal } from './worktree-apps.ts';
   import { platform } from '../platform.svelte.ts';
   import type { WorkSession } from './work.svelte.ts';
   import { onMount } from 'svelte';
@@ -12,10 +13,15 @@
     preferences,
     discoverApps,
     launchers,
+    launcherOptions,
     loadDefaults
   } from './worktree-apps.svelte.ts';
 
-  let { chat, session }: { chat: string; session: WorkSession } = $props();
+  let {
+    chat,
+    session,
+    toggleTerminal
+  }: { chat: string; session: WorkSession; toggleTerminal: () => void } = $props();
   let open = $state({ terminal: false, editor: false, branch: false });
   let busy = $state(false);
   onMount(() => {
@@ -34,9 +40,13 @@
       toast('Couldn’t copy to the clipboard.');
     }
   }
+  export function openTerminal() {
+    if (!busy) void launch(defaults.terminal);
+  }
   async function launch(worktreeTool: string) {
     if (busy) return;
     open = { terminal: false, editor: false, branch: false };
+    if (worktreeTool === builtInTerminal) return toggleTerminal();
     busy = true;
     try {
       const r = await send<{ ok: boolean }>(
@@ -93,8 +103,16 @@
 <div class="launchers flex items-center gap-1.5">
   {#each launchers as kind}
     {@const name = defaults[kind]}
-    {@const title = name ? 'Open in ' + name : 'No supported ' + kind + ' found'}
-    {@const list = choices.apps?.[kind]}
+    {@const terminal = kind === 'terminal'}
+    {@const title = terminal
+      ? (name === builtInTerminal ? 'Toggle built-in terminal' : 'Open in ' + name) +
+        ' (' +
+        platform.shortcut.label('J') +
+        ')'
+      : name
+        ? 'Open in ' + name
+        : 'No supported ' + kind + ' found'}
+    {@const list = launcherOptions(kind)}
     <div class="flex rounded-8 {open[kind] ? 'bg-accent-surface text-accent-label' : ''}">
       <button
         type="button"
@@ -102,9 +120,9 @@
         onpointerenter={discoverApps}
         onfocus={discoverApps}
         aria-label={title}
-        disabled={busy || !preferences.ready || !name}
+        disabled={busy || (!terminal && (!preferences.ready || !name))}
         class="pressable grid size-8 place-items-center rounded-s-8 hover:bg-accent-surface hover:text-accent-label disabled:opacity-50"
-        onclick={() => launch(name)}
+        onclick={() => (terminal ? openTerminal() : launch(name))}
       >
         <Icon
           name={kind === 'terminal' ? 'terminal' : name === 'Finder' ? 'folder' : 'code'}
@@ -121,20 +139,19 @@
       >
         {#snippet trigger()}<Icon name="chevron-down" size={13} stroke={2} />{/snippet}
         <p class="px-2.5 py-1.5 text-caption font-semibold text-content-muted">Open in</p>
+        {#each list as option}
+          <button class={item} disabled={busy} onclick={() => launch(option)}>
+            {option}{#if option === name}<span class="ms-auto text-caption text-content-muted">
+                Default
+              </span>{/if}
+          </button>
+        {/each}
         {#if choices.failed}
           <button class={item} onclick={discoverApps}>Check installed apps again</button>
-        {:else if !list}
+        {:else if !choices.apps}
           <p role="status" class="px-2.5 py-2 text-content-muted">Checking installed apps…</p>
-        {:else}
-          {#each list as option}
-            <button class={item} disabled={busy} onclick={() => launch(option)}>
-              {option}{#if option === name}<span class="ms-auto text-caption text-content-muted">
-                  Default
-                </span>{/if}
-            </button>
-          {:else}
-            <p class="px-2.5 py-2 text-content-muted">No supported apps found.</p>
-          {/each}
+        {:else if !list.length}
+          <p class="px-2.5 py-2 text-content-muted">No supported apps found.</p>
         {/if}
         <hr class="my-1 border-border-subtle" />
         <a class="{item} text-accent-label" href="/settings#developer-tools">

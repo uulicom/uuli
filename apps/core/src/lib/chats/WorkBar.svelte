@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import Icon from '#lib/ui/Icon.svelte';
@@ -24,12 +24,14 @@
     chat,
     answers,
     activity,
-    answering
+    answering,
+    headerStart = false
   }: {
     chat: string;
     answers: number;
     activity?: Snippet;
     answering: boolean;
+    headerStart?: boolean;
   } = $props();
 
   let busy = $state(false);
@@ -60,6 +62,45 @@
   const session = $derived(view?.session ?? null);
 
   const read = (ending = false) => work.load(chat, ending);
+
+  let review = $state<HTMLDivElement>();
+  // Keep resume options and requests with the session. A new session starts with a review.
+  export function starter() {
+    if (
+      !headerStart ||
+      work.failed === chat ||
+      session ||
+      view?.offers.length ||
+      starting === chat ||
+      view?.project?.resume
+    )
+      return;
+    return view?.project;
+  }
+  export async function reviewStart() {
+    if (!starter() || busy) return;
+    starting = chat;
+    await tick();
+    review?.focus();
+  }
+
+  export async function reviewFresh(project: string) {
+    const target = chat;
+    await read();
+    if (target !== chat || work.failed === chat) return;
+    if (
+      busy ||
+      session ||
+      !view?.project?.resumeUnavailable ||
+      view.project.shown !== project ||
+      view.project.purpose === 'checkout-pr' ||
+      (view.offers.length && !view.offers.some((o) => o.path === view?.project?.path))
+    ) {
+      toast('The project or session changed. Check the chat before starting a new copy.');
+      return;
+    }
+    starting = continuing = startFresh = chat;
+  }
 
   $effect(() => {
     void answers;
@@ -172,17 +213,19 @@
     </div>
   {:else if starting === chat}
     {#key JSON.stringify( [chat, view.project.path, view.project.mode, view.project.purpose, view.project.resume, continuing === chat] )}
-      <WorkStart
-        offer={view.project}
-        continuing={continuing === chat}
-        {busy}
-        {post}
-        cancel={() => (starting = continuing = '')}
-      />
+      <div bind:this={review} tabindex="-1" role="group" aria-label="Review work session">
+        <WorkStart
+          offer={view.project}
+          continuing={continuing === chat}
+          {busy}
+          {post}
+          cancel={() => (starting = continuing = '')}
+        />
+      </div>
     {/key}
   {:else}
     {@const offer = view.project}
-    <div class="mx-auto mb-1 w-full max-w-[44rem]">
+    <div class="mx-auto mb-1 w-full max-w-[44rem] [&:not(:has(>*))]:hidden">
       {#if offer.resume && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}
         <Button
           variant="quiet"
@@ -203,23 +246,25 @@
           Resume Auto · {offer.resume}
         </Button>
       {/if}
-      <Button
-        variant="quiet"
-        size="sm"
-        title={view.project.shown}
-        onclick={() => (starting = chat)}
-      >
-        <Icon name="folder" size={14} />
-        {offer.resume &&
-        offer.isolated &&
-        offer.mode === 'auto' &&
-        !offer.purpose &&
-        !offer.requestId
-          ? 'Options'
-          : view.project.isolated && view.project.resume
-            ? 'Resume working copy'
-            : 'Start work session'} · {view.project.shown.split('/').at(-1)}
-      </Button>
+      {#if !starter()}
+        <Button
+          variant="quiet"
+          size="sm"
+          title={view.project.shown}
+          onclick={() => (starting = chat)}
+        >
+          <Icon name="folder" size={14} />
+          {offer.resume &&
+          offer.isolated &&
+          offer.mode === 'auto' &&
+          !offer.purpose &&
+          !offer.requestId
+            ? 'Options'
+            : view.project.isolated && view.project.resume
+              ? 'Resume working copy'
+              : 'Start work session'} · {view.project.shown.split('/').at(-1)}
+        </Button>
+      {/if}
       {#if offer.mode === 'auto' && !offer.resume && offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
         <span class="text-caption text-content-secondary">
           Auto starts from {offer.base === 'local'

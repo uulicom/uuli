@@ -29,7 +29,7 @@ export const workerPermissionProposal = z.strictObject({
 const mode = z.enum(['plan', 'ask', 'auto', 'approve', 'edits']);
 export const workerFields = {
   agentId: z.string().min(1).max(100).optional(),
-  provider: z.enum(['claude', 'codex', 'agy', 'grok', 'ollama', 'lmstudio']).optional(),
+  provider: z.enum(['claude', 'codex', 'agy', 'acp', 'grok', 'ollama', 'lmstudio']).optional(),
   model: z.string().trim().min(1).max(200).optional(),
   reasoning: z.string().trim().min(1).max(40).optional(),
   mode: mode.optional()
@@ -70,7 +70,7 @@ export function reviewedChains(batch: ChatBatch, value: unknown, developer: bool
         return;
       if (
         !['plan', 'ask'].includes(s.mode) &&
-        (!developer || batch.developer !== 'isolated' || !agent.preferred)
+        (!developer || batch.developer !== 'isolated' || !agent.preferred || agent.managedOnly)
       )
         return;
     }
@@ -166,7 +166,11 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
         (m, i) =>
           !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
           (!developer && !['ask', 'plan'].includes(m)) ||
-          (!specialists?.[i] && m !== 'ask')
+          (!specialists?.[i] && m !== 'ask') ||
+          (!['ask', 'plan'].includes(m) &&
+            batch.specialists?.some(
+              (a) => a.id === (overrides?.[i] || specialists?.[i]) && a.managedOnly
+            ))
       ))
   )
     return;

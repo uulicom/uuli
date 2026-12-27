@@ -40,6 +40,7 @@ export const AI_PURPOSES = {
   telemetry: { label: 'Sharing optional diagnostics', tools: false },
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
+  'remote-ssh': { label: 'Connecting to a project host', tools: false },
   models: { label: 'Downloading a model to run locally', tools: false },
   'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
@@ -131,6 +132,7 @@ const AI_APPS: Record<string, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
+  acp: 'ACP',
   lmstudio: 'LM Studio',
   ollama: 'Ollama'
 };
@@ -151,6 +153,7 @@ const REGISTRIES: Record<string, string> = {
 export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
+  if (to === 'acp') return profile ? 'To ACP · ' + profile.slice(0, 8) : 'To ACP';
   if (to === 'mcp') return profile ? 'To ' + profile : 'To an AI you connected';
   if (to === 'phone-direct') return 'Directly to your phone';
   if (to === 'relay.uuli.com') return 'Through Uuli Relay';
@@ -160,6 +163,7 @@ export function toLabel(to: string, profile: string | null): string {
   if (to === 'elevenlabs') return 'To ElevenLabs';
   if (to === 'messages') return 'To the person, in Messages';
   if (to.startsWith('web:')) return `To ${to.slice(4)}, the page's own site`;
+  if (to.startsWith('ssh:')) return 'SSH · ' + to.slice(4);
   if (to.startsWith('git:')) return `To ${to.slice(4)}, through git`;
   const registry = REGISTRIES[to];
   if (registry) return registry;
@@ -246,7 +250,7 @@ export const LIVE_TOOLS = {
   connection_call: { label: 'Your chat used a connected tool', does: 'read' },
   read_service: { label: 'Your chat read an authenticated service', does: 'read' },
   dev_server: { label: 'Your chat managed a local development server', does: 'change' },
-  pull_request: { label: 'Your chat managed a GitHub pull request', does: 'change' },
+  pull_request: { label: 'Your chat managed a code review', does: 'change' },
   request_mac_command: { label: 'Your chat requested a Mac command', does: 'offer' },
   run_command: { label: 'Your chat ran a command', does: 'read' },
   commit: { label: 'Your chat made a commit', does: 'change' },

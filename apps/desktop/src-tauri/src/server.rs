@@ -31,6 +31,8 @@ mod windows;
 use windows::terminate;
 #[cfg(windows)]
 pub use windows::{on_quit_signal, stop};
+#[cfg(windows)]
+pub(crate) use windows::{terminal_job, Job};
 
 /// The server's entry point, relative to the staged code.
 pub const ENTRY: &str = "apps/core/build/index.js";
