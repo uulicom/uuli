@@ -1,10 +1,10 @@
 import { platform } from '../platform.svelte.ts';
 import { get } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
-import { preferredApp, type Launcher, type appChoices } from './worktree-apps.ts';
+import { builtInTerminal, preferredApp, type Launcher, type appChoices } from './worktree-apps.ts';
 
 export const launchers: Launcher[] = ['terminal', 'editor'];
-export const defaults = $state({ terminal: 'Terminal', editor: 'VS Code' });
+export const defaults = $state({ terminal: builtInTerminal, editor: 'VS Code' });
 export const choices = $state<{ apps?: ReturnType<typeof appChoices>; failed: boolean }>({
   failed: false
 });
@@ -12,6 +12,11 @@ let pending: Promise<void> | undefined;
 let checkedAt = 0;
 let initial: Promise<void> | undefined;
 export const preferences = $state({ ready: false });
+
+export function launcherOptions(kind: Launcher) {
+  const list = choices.apps?.[kind] ?? [];
+  return kind === 'terminal' ? [builtInTerminal, ...list] : list;
+}
 
 function readDefaults(seed: Partial<Record<Launcher, string>> = {}) {
   let complete = true;
@@ -21,6 +26,16 @@ function readDefaults(seed: Partial<Record<Launcher, string>> = {}) {
       saved = localStorage.getItem('uuli-worktree-' + kind);
     } catch {
       // The initial choices still work when preferences cannot be saved.
+    }
+    // Only an explicit choice can send a terminal request outside Uuli.
+    if (kind === 'terminal') {
+      defaults.terminal =
+        platform.os === 'darwin'
+          ? preferredApp(kind, saved)
+          : saved && launcherOptions(kind).includes(saved)
+            ? saved
+            : builtInTerminal;
+      continue;
     }
     if (!saved) complete = false;
     if (platform.os !== 'darwin') {
@@ -54,7 +69,7 @@ export function loadDefaults() {
 }
 
 export function setDefault(kind: Launcher, name: string) {
-  if (!choices.apps?.[kind].includes(name)) return;
+  if (!launcherOptions(kind).includes(name)) return;
   try {
     localStorage.setItem('uuli-worktree-' + kind, name);
     defaults[kind] = name;

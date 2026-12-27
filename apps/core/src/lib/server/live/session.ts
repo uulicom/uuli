@@ -77,9 +77,13 @@ export interface Session {
 
 const file = () => join(changesDir(), 'sessions.json');
 
+function readSessions(): Session[] {
+  return JSON.parse(readFileSync(file(), 'utf8')) as Session[];
+}
+
 function all(): Session[] {
   try {
-    return JSON.parse(readFileSync(file(), 'utf8')) as Session[];
+    return readSessions();
   } catch {
     return [];
   }
@@ -104,6 +108,17 @@ const live = (s: Session, now: number) => persistent(s) || (!s.stopped && Date.p
 
 // A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
 const closing = new Map<string, string>();
+// A broken checkout can make sessionOf return null while its session is still live.
+export function canRecoverTerminal(chat: string) {
+  if (closing.has(chat)) return false;
+  try {
+    const sessions = readSessions();
+    return !sessions.some((s) => s.chat === chat && live(s, Date.now()));
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
 // Old builds kept just the last checkout in settings. While their session records
 // survive, we can also identify earlier checkouts without guessing from a path.
 export function recentTrees(chats: Set<string>) {

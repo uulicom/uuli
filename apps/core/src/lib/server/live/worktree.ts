@@ -1023,6 +1023,9 @@ async function create(
 }
 
 const starting = new Set<string>();
+export function startingWork(chat: string) {
+  return starting.has(chat);
+}
 const unsafe = 'Uuli couldn’t verify this worktree. You can still end the session and keep it.';
 const inUse = 'Finish the running work before cleaning up this worktree.';
 const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { platform } from '../platform.svelte.ts';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import { highlightFragment } from '../ui/markdown.ts';
@@ -31,13 +32,46 @@
   let height = $state(0),
     top = $state(0);
   let selection = $state<{ side: Side; from: number; to: number }>();
-  let dragging = $state(false);
+  let pointer = $state<number>();
+  const first = $derived(selection ? Math.min(selection.from, selection.to) : 0);
+  const last = $derived(selection ? Math.max(selection.from, selection.to) : 0);
+  const rangeLabel = $derived(
+    (selection?.side === 'old' ? 'Original' : 'Updated') +
+      (first === last ? ' line ' + first : ' lines ' + first + '–' + last)
+  );
+  function includesLine(side: Side, n: number | null) {
+    return selection?.side === side && n !== null && n >= first && n <= last;
+  }
+  function drag(e: PointerEvent) {
+    if (pointer !== e.pointerId || !selection) return;
+    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.cell');
+    if (!cell || !viewport.contains(cell)) return;
+    const number = cell.dataset[selection.side];
+    if (number) selection.to = Number(number);
+  }
+  function commentKey(e: KeyboardEvent) {
+    if (
+      e.isComposing ||
+      e.defaultPrevented ||
+      e.key !== 'Enter' ||
+      e.altKey ||
+      e.shiftKey ||
+      e.metaKey === e.ctrlKey
+    )
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat && comment) field?.form?.requestSubmit();
+  }
   let note = $state('');
   const data = $derived(alignLines(lines, split));
   const range = $derived(visibleRows(top, height, data.rows.length));
   const visible = $derived(data.rows.slice(range.start, range.end));
   const comment = $derived(
-    selection && reviewNote(file, lines, selection.side, selection.from, selection.to, note)
+    pointer === undefined &&
+      selection &&
+      note.trim() &&
+      reviewNote(file, lines, selection.side, selection.from, selection.to, note)
   );
   let jumped = $state<{ index: number; position: number }>();
   const active = $derived(
@@ -82,7 +116,7 @@
     else selection = { side, from: n, to: n };
   }
   async function finish() {
-    dragging = false;
+    pointer = undefined;
     if (!selection) return;
     editing = true;
     await tick();
@@ -91,43 +125,45 @@
   function cancel() {
     note = '';
     selection = undefined;
-    dragging = false;
+    pointer = undefined;
     editing = false;
   }
 </script>
 
 <svelte:window
   onkeydown={key}
-  onpointerup={() => {
-    if (dragging) void finish();
+  onpointermove={drag}
+  onpointerup={(e) => {
+    if (pointer === e.pointerId) {
+      drag(e);
+      void finish();
+    }
   }}
-  onpointercancel={() => {
-    if (dragging) cancel();
+  onpointercancel={(e) => {
+    if (pointer === e.pointerId) {
+      pointer = undefined;
+      if (!editing) selection = undefined;
+    }
   }}
 />
 
 {#snippet gutter(line: ReviewLine, side: Side)}
   {@const n = line[side]}
   {#if n !== null}
-    {@const selected =
-      selection?.side === side &&
-      n >= Math.min(selection.from, selection.to) &&
-      n <= Math.max(selection.from, selection.to)}
+    {@const selected = includesLine(side, n)}
     <button
-      class="number hover:bg-accent-surface hover:text-accent-label"
+      class="number"
       class:selected
       aria-pressed={!!selected}
       aria-label={'Comment on ' + (side === 'old' ? 'original' : 'updated') + ' line ' + n}
       title="Click or drag to comment"
       onpointerdown={(e) => {
-        if (e.button === 0) {
+        if (e.button === 0 && pointer === undefined) {
           e.preventDefault();
           begin(side, n, e.shiftKey);
-          dragging = true;
+          pointer = e.pointerId;
+          viewport.setPointerCapture(e.pointerId);
         }
-      }}
-      onpointerenter={() => {
-        if (dragging && selection?.side === side) selection.to = n;
       }}
       onclick={(e) => {
         if (e.detail === 0) {
@@ -144,8 +180,16 @@
 {/snippet}
 
 {#snippet cell(line: ReviewLine | undefined, side: Side, other?: ReviewLine)}
+  {@const selected =
+    !!line &&
+    !!selection &&
+    (!split || selection.side === side) &&
+    includesLine(selection.side, line[selection.side])}
   <div
     class="cell"
+    class:chosen={selected}
+    data-old={!split || side === 'old' ? line?.old : undefined}
+    data-new={!split || side === 'new' ? line?.new : undefined}
     class:added={line?.op === '+'}
     class:removed={line?.op === '-'}
     class:blank={!line}
@@ -165,7 +209,11 @@
 <div
   class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-1 text-caption text-content-secondary"
 >
-  <span>Click or drag line numbers to comment</span>
+  {#if pointer !== undefined}
+    <span class="font-semibold text-accent-label tabular-nums">{rangeLabel}</span>
+  {:else}
+    <span>Click or drag line numbers to comment</span>
+  {/if}
   {#if data.hunks.length}
     <div class="flex items-center gap-1">
       <span class="tabular-nums" aria-live="polite">
@@ -195,6 +243,7 @@
 </div>
 <div
   bind:this={viewport}
+  class:select-none={pointer !== undefined}
   bind:clientHeight={height}
   onscroll={scrolled}
   class="min-h-0 flex-1 overflow-auto overscroll-contain font-mono text-small"
@@ -207,7 +256,7 @@
       {#each visible as row, i (range.start + i)}
         <div
           class="line"
-          class:jump={jumped && range.start + i === data.hunks[active]}
+          class:jump={!selection && jumped && range.start + i === data.hunks[active]}
           class:split
           style:block-size={rowHeight + 'px'}
         >
@@ -237,16 +286,16 @@
       }
     }}
   >
-    <div class="text-small font-semibold">
-      {selection.side === 'old' ? 'Original' : 'Updated'}
-      {selection.from === selection.to
-        ? 'line ' + selection.from
-        : 'lines ' +
-          Math.min(selection.from, selection.to) +
-          ' to ' +
-          Math.max(selection.from, selection.to)}
+    <div class="flex min-w-0 items-center gap-2 text-small">
+      <span
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-8 bg-accent-surface px-2 py-1 text-caption font-semibold text-accent-label tabular-nums"
+      >
+        <Icon name="chat" size={15} />{rangeLabel}
+      </span>
+      <span class="truncate text-content-secondary" title={file}>{file.split('/').at(-1)}</span>
     </div>
     <textarea
+      onkeydown={commentKey}
       bind:this={field}
       bind:value={note}
       rows="2"
@@ -255,11 +304,19 @@
       aria-label="Review comment"
       placeholder="What should change here?"></textarea>
     <div class="flex flex-wrap items-center gap-2">
-      {#if note.trim() && !comment}<span class="text-small text-status-caution-label" role="status">
+      {#if pointer === undefined && note.trim() && !comment}<span
+          class="text-small text-status-caution-label"
+          role="status"
+        >
           Select a shorter range without skipped lines.
         </span>{/if}
       <Button class="ms-auto" variant="quiet" onclick={cancel}>Cancel</Button>
-      <Button type="submit" disabled={!comment}>Add to chat</Button>
+      <Button type="submit" disabled={!comment} aria-keyshortcuts={platform.shortcut.aria('Enter')}>
+        Add to chat
+        <kbd class="font-sans text-caption font-medium opacity-80" aria-hidden="true">
+          {platform.shortcut.label('Enter')}
+        </kbd>
+      </Button>
     </div>
   </form>
 {/if}
@@ -316,6 +373,17 @@
     color: var(--color-content-secondary);
     font-size: var(--text-caption);
     touch-action: none;
+  }
+  .cell.chosen {
+    background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+    box-shadow: inset 3px 0 var(--color-accent);
+  }
+  .number:is(button) {
+    cursor: pointer;
+  }
+  .number:is(button):hover:not(.selected) {
+    color: var(--color-accent-label);
+    text-decoration: underline;
   }
   .number.selected {
     background: var(--color-accent-surface);

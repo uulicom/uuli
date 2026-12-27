@@ -1,21 +1,35 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { Refused } from '../api.ts';
   import { platform } from '../platform.svelte.ts';
+  import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
   import TerminalPane from './TerminalPane.svelte';
-  import { terminalClient, shortcut, type TerminalTab } from './terminal-client.ts';
+  import {
+    MissingWorktree,
+    type TerminalRecovery,
+    terminalClient,
+    shortcut,
+    type TerminalTab
+  } from './terminal-client.ts';
 
   let {
     chat,
     session,
+    openPreferred,
+    onFresh,
     onInsert
   }: {
     chat: string;
     session: string;
+    onFresh: (project: string) => void;
+    openPreferred?: () => void;
     onInsert: (text: string) => void;
   } = $props();
-  const client = $derived(terminalClient(chat, session));
+  let recovery = $state<TerminalRecovery>();
+  let original = $state<string>();
+  const client = $derived(terminalClient(chat, session, original));
   let opened = $state(false);
   let ready = $state(false);
   let tabs = $state<TerminalTab[]>([]);
@@ -42,10 +56,17 @@
     active = id;
   }
   function problem(e: unknown) {
+    if (e instanceof MissingWorktree) {
+      ready = false;
+      recovery = e.recovery;
+      return;
+    }
     message =
-      typeof e === 'string'
-        ? e
-        : 'Check this chat’s project and file access, then reopen the terminal.';
+      e instanceof Refused && e.status === 409
+        ? 'Uuli couldn’t verify the previous worktree. Check the session or restore the working copy, then try again.'
+        : typeof e === 'string'
+          ? e
+          : 'Check this chat’s project and file access, then reopen the terminal.';
   }
   async function add(divide = false, shell?: string) {
     if (busy || ended || !ready) return;
@@ -88,7 +109,13 @@
       opened = false;
       return;
     }
-    if (busy) return;
+    await openTerminal();
+  }
+  async function openTerminal(choice?: string) {
+    if (busy || ended) return;
+    original = choice;
+    recovery = undefined;
+    shellMenu = false;
     ready = false;
     opened = true;
     message = '';
@@ -127,8 +154,10 @@
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      if (action === 'toggle') void toggle();
-      else void add(action === 'split');
+      if (action === 'toggle') {
+        if (!opened && openPreferred) openPreferred();
+        else void toggle();
+      } else void add(action === 'split');
     }
     window.addEventListener('keydown', keys, true);
     return () => window.removeEventListener('keydown', keys, true);
@@ -172,6 +201,13 @@
           </div>
         {/each}
       </div>
+      {#if ready && original}
+        <span
+          class="shrink-0 rounded-8 bg-accent-surface px-2 py-1 text-caption font-medium text-accent-label"
+        >
+          Original folder
+        </span>
+      {/if}
       {#if ready && current}
         <span
           class="hidden max-w-40 truncate font-mono text-caption text-content-muted lg:block"
@@ -226,7 +262,42 @@
         <Icon name="chevron-down" size={17} />
       </button>
     </div>
-    {#if message}
+    {#if recovery}
+      {@const target = recovery}
+      <div class="min-h-0 overflow-y-auto px-5 py-4">
+        <div class="mx-auto flex max-w-[40rem] flex-col gap-2">
+          <h3 class="font-semibold text-content-primary">Your previous work session is closed.</h3>
+          <p class="text-content-secondary">
+            {target.original
+              ? 'Continue working in the primary project folder, or create a new work session?'
+              : 'Create a new work session?'}
+          </p>
+          <div class="mt-1 flex flex-wrap gap-2">
+            {#if target.original}
+              <Button
+                size="sm"
+                variant="secondary"
+                title={'Continue in ' + target.project}
+                disabled={busy}
+                onclick={() => void openTerminal(target.original)}
+              >
+                Continue
+              </Button>
+            {/if}
+            <Button
+              size="sm"
+              disabled={busy}
+              onclick={() => {
+                opened = false;
+                onFresh(target.project);
+              }}
+            >
+              Create New Work Session
+            </Button>
+          </div>
+        </div>
+      </div>
+    {:else if message}
       <p role="alert" class="px-3 py-1.5 text-small text-status-danger-label">{message}</p>
     {:else if busy && (!ready || !tabs.length)}
       <p role="status" class="px-3 py-2 text-small text-content-secondary">Opening terminal…</p>

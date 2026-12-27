@@ -38,7 +38,7 @@
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
-  import { reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
+  import { appendExcerpt, reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
   import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
@@ -1115,7 +1115,7 @@
   async function insertExcerpt(value: string) {
     const current = id;
     previews.active = '';
-    composer.text = [text, value].filter(Boolean).join('\n\n') + '\n\n';
+    composer.text = appendExcerpt(text, value);
     await tick();
     if (!box || id !== current) return;
     box.focus();
@@ -1137,7 +1137,7 @@
     if (invite?.keydown(e)) return;
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    submit(undefined, e.metaKey || e.ctrlKey);
+    if (!e.repeat) submit(undefined, e.metaKey || e.ctrlKey);
   }
 
   async function holdStart() {
@@ -1402,6 +1402,8 @@
         (lastLine.text.includes('```') &&
           answerParts(lastLine.text, false).some((part) => 'page' in part || 'drawing' in part)))
   );
+  let workspaceTools = $state<WorkspaceTools>();
+  let workBar = $state<WorkBar>();
   let terminalDrawer = $state<TerminalDrawer>();
   const terminalAvailable = $derived(
     platform.projectDesktop &&
@@ -1863,6 +1865,7 @@
         {#if platform.projectDesktop}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
+                bind:this={workspaceTools}
                 chat={id}
                 session={work.view.session}
                 toggleTerminal={() => terminalDrawer?.toggle()}
@@ -2885,6 +2888,7 @@
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
         {#if platform.macDesktop}<PullBar chat={id} />{/if}
         <WorkBar
+          bind:this={workBar}
           chat={id}
           answers={lines.length * 2 + (thinking ? 1 : 0)}
           answering={!!liveLine}
@@ -3175,6 +3179,13 @@
         bind:this={terminalDrawer}
         chat={id}
         session={work.view?.session?.id ?? ''}
+        openPreferred={workspaceTools?.openTerminal}
+        onFresh={async (project) => {
+          const target = id;
+          previews.active = '';
+          await tick();
+          if (workBar && target === id) await workBar.reviewFresh(project);
+        }}
         onInsert={insertExcerpt}
       />
     {/key}

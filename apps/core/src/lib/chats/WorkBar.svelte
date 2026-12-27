@@ -61,6 +61,24 @@
 
   const read = (ending = false) => work.load(chat, ending);
 
+  export async function reviewFresh(project: string) {
+    const target = chat;
+    await read();
+    if (target !== chat || work.failed === chat) return;
+    if (
+      busy ||
+      session ||
+      !view?.project?.resumeUnavailable ||
+      view.project.shown !== project ||
+      view.project.purpose === 'checkout-pr' ||
+      (view.offers.length && !view.offers.some((o) => o.path === view?.project?.path))
+    ) {
+      toast('The project or session changed. Check the chat before starting a new copy.');
+      return;
+    }
+    starting = continuing = startFresh = chat;
+  }
+
   $effect(() => {
     void answers;
     void chats.progress[chat]?.workApproval;

@@ -31,6 +31,7 @@ const { output: bundle } = await build({
           <script>
             import PreviewStrip from './PreviewStrip.svelte';
             import Diff from './DiffWorkbench.svelte';
+            import {appendExcerpt} from './diff-review.ts';
             import {PreviewTabs, setPreviewTabs} from './preview-tabs.svelte.ts';
             const previews = new PreviewTabs();
             setPreviewTabs(previews);
@@ -45,7 +46,7 @@ const { output: bundle } = await build({
             <PreviewStrip changes count={5}/>
             <div class="relative min-h-0 flex-1">
               <Diff chat="garden" {request} {completed} active={previews.reviewing}
-                oninsert={text => {draft += ' ' + text; previews.active = '';}} onchange={()=>{}}/>
+                oninsert={text => {draft = appendExcerpt(draft, text); previews.active = '';}} onchange={()=>{}}/>
               <textarea aria-label="Chat draft" inert={previews.reviewing} class:invisible={previews.reviewing} bind:value={draft}></textarea>
             </div>
           </main>`;
@@ -193,11 +194,24 @@ try {
   await page.locator('.line.split').first().waitFor();
   const line = (n) =>
     page.getByRole('button', { name: 'Comment on updated line ' + n, exact: true });
-  const start = await line(3).boundingBox(),
-    end = await line(4).boundingBox();
-  await page.mouse.move(start.x + 8, start.y + 10);
+  async function point(n, offset = 8) {
+    const box = await line(n).boundingBox();
+    await page.mouse.move(box.x + offset, box.y + 10, { steps: 5 });
+  }
+  async function selected(expected) {
+    const pressed = await page.locator('.number[aria-pressed=true]').allTextContents();
+    assert.deepEqual(pressed.map(Number), expected);
+    const highlighted = await page
+      .locator('.cell.chosen')
+      .evaluateAll((cells) => cells.map((c) => Number(c.dataset.new)));
+    assert.deepEqual(highlighted, expected);
+  }
+  await point(3);
   await page.mouse.down();
-  await page.mouse.move(end.x + 8, end.y + 10, { steps: 5 });
+  await point(7);
+  await selected([3, 4, 5, 6, 7]);
+  await point(4, 70);
+  await selected([3, 4]);
   await page.mouse.up();
   await page
     .getByRole('textbox', { name: 'Review comment' })
@@ -214,11 +228,36 @@ try {
   await click('Add to chat');
   assert.match(
     await page.getByRole('textbox', { name: 'Chat draft' }).inputValue(),
-    /Existing draft.*indoor plants[^]*lines 3 to 4/
+    /Existing draft\n\nCan we keep[^]*indoor plants[^]*lines 3 to 4[^]*```$/
   );
   await click('Changes 5');
   await current('orange');
   assert.equal(await page.getByRole('textbox', { name: 'Review comment' }).count(), 0);
+  await page.getByText('Unified', { exact: true }).click();
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  const draft = page.getByRole('textbox', { name: 'Chat draft' });
+  const field = page.getByRole('textbox', { name: 'Review comment' });
+  for (const shortcut of ['Meta+Enter', 'Control+Enter']) {
+    await point(6);
+    await page.mouse.down();
+    await point(2);
+    await selected([2, 3, 4, 5, 6]);
+    await point(5);
+    await selected([5, 6]);
+    await page.mouse.up();
+    await field.press(shortcut);
+    assert.ok(await field.isVisible());
+    await field.fill('Check this calculation.');
+    await field.press('Enter');
+    await field.pressSequentially('Should we adjust the interval?');
+    assert.match(await field.inputValue(), /calculation\.\nShould/);
+    await page.screenshot({ path: output + '/review-light.png' });
+    await field.press(shortcut);
+    await draft.waitFor();
+    assert.match(await draft.inputValue(), /Should we adjust the interval[^]*lines 5 to 6[^]*```$/);
+    await click('Changes 5');
+    await current('orange');
+  }
   await page.getByText('schedule.ts', { exact: true }).click();
   await page.getByText('const number = 0').first().waitFor();
   const region = page.getByRole('region', { name: 'Changed lines' });

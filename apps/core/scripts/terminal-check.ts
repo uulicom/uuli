@@ -32,7 +32,7 @@ const bundle = await build({
       },
       load(id) {
         if (id === root + 'fixture.js')
-          return "export {mount} from 'svelte';import './src/app.css';export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
+          return "export {mount} from 'svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
       }
     }
   ],
@@ -61,9 +61,30 @@ try {
     if (m.type() === 'error') console.error(m.text());
   });
 
-  await page.route('**/api/chats/test/work', (route) =>
-    route.fulfill({ json: { expires: Date.now() + 60000 } })
+  const launches: string[] = [];
+  let missing = false;
+  let recovery = false;
+  let originalRequests = 0;
+  await page.route('**/api/platform/worktree-apps/defaults', (route) =>
+    route.fulfill({ json: { terminal: 'Warp', editor: 'Cursor' } })
   );
+  await page.route('**/api/platform/worktree-apps', (route) =>
+    route.fulfill({ json: { terminal: ['Terminal', 'Warp'], editor: ['Cursor'] } })
+  );
+  await page.route('**/api/chats/test/work', (route) => {
+    const request = route.request().postDataJSON();
+    if (recovery && request.terminal) {
+      if (!request.original)
+        return route.fulfill({
+          json: { recovery: { project: '~/Garden', original: 'garden-rev' } }
+        });
+      assert.equal(request.original, 'garden-rev');
+      originalRequests++;
+    }
+    if (missing && request.terminal) return route.fulfill({ status: 409, json: {} });
+    if (request.worktreeTool) launches.push(request.worktreeTool);
+    return route.fulfill({ json: { ok: true, expires: Date.now() + 60000 } });
+  });
   await page.route(origin, (route) =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' })
   );
@@ -79,7 +100,7 @@ try {
 
   await page.evaluate(async () => {
     const file = '/fixture.js';
-    const { mount, Drawer } = await import(file);
+    const { mount, Drawer, Tools } = await import(file);
     const fixture = window as unknown as Fixture;
     let tabs: { ptyId: string }[] = [];
     fixture.writes = [];
@@ -110,9 +131,25 @@ try {
         }
       }
     };
-    mount(Drawer, {
+    const header = document.createElement('header');
+    document.body.append(header);
+    const tools = mount(Tools, {
+      target: header,
+      props: {
+        chat: 'test',
+        session: { id: 'session', folder: '/work/garden', branch: 'garden' },
+        toggleTerminal: () => drawer.toggle()
+      }
+    });
+    const drawer = mount(Drawer, {
       target: document.body,
-      props: { chat: 'test', session: 'session', onInsert: (v: string) => (fixture.quote = v) }
+      props: {
+        chat: 'test',
+        session: 'session',
+        openPreferred: tools.openTerminal,
+        onFresh: (project: string) => (document.body.dataset.fresh = project),
+        onInsert: (v: string) => (fixture.quote = v)
+      }
     });
   });
   const term = page.locator('.xterm-screen');
@@ -160,7 +197,66 @@ try {
   await page.keyboard.press('Meta+j');
   await term.nth(1).waitFor();
   assert.equal(await page.getByRole('button', { name: /Close terminal/ }).count(), 3);
-  console.log('Terminal toggle, typing, tabs, split, theme, selection and reattach passed.');
+  await page.keyboard.press('Meta+j');
+  await page.evaluate(async () => {
+    const file = '/fixture.js';
+    const { mount, Settings } = await import(file);
+    mount(Settings, { target: document.body });
+  });
+  const chooser = page.getByRole('combobox', { name: 'Default terminal' });
+  assert.match(await chooser.innerText(), /Uuli/);
+  await chooser.click();
+  await page.getByRole('option', { name: 'Warp' }).click();
+  const external = page.getByRole('button', { name: /Open in Warp/ });
+  await external.click();
+  await page.waitForFunction(
+    () => !document.querySelector<HTMLButtonElement>('[aria-label^="Open in Warp"]')?.disabled
+  );
+  await page.keyboard.press('Meta+j');
+  await page.getByRole('button', { name: 'Choose terminal' }).click();
+  await page.getByRole('button', { name: /Uuli \(built-in\)/ }).click();
+  await term.nth(1).waitFor();
+  assert.deepEqual(launches, ['Warp', 'Warp']);
+  assert.equal(await page.evaluate(() => localStorage.getItem('uuli-worktree-terminal')), 'Warp');
+  await page.keyboard.press('Meta+j');
+  await chooser.click();
+  await page.getByRole('option', { name: /Uuli/ }).click();
+  await page.getByRole('button', { name: /Toggle built-in terminal/ }).click();
+  await term.nth(1).waitFor();
+  assert.deepEqual(launches, ['Warp', 'Warp']);
+  await page.keyboard.press('Meta+j');
+  missing = true;
+  await page.keyboard.press('Meta+j');
+  await page.getByRole('alert').filter({ hasText: 'previous worktree' }).waitFor();
+  assert.equal(await term.count(), 0);
+  await page.keyboard.press('Meta+j');
+  missing = false;
+  recovery = true;
+  await page.keyboard.press('Meta+j');
+  await page.getByText('Your previous work session is closed.', { exact: true }).waitFor();
+  const fresh = page.getByRole('button', { name: 'Create New Work Session' });
+  const resume = page.getByRole('button', { name: 'Continue', exact: true });
+  assert.equal(await resume.getAttribute('title'), 'Continue in ~/Garden');
+  await fresh.waitFor();
+  assert.equal(await term.count(), 0);
+  if (process.env.TERMINAL_SCREENS)
+    await page
+      .getByRole('region', { name: 'Terminal' })
+      .screenshot({ path: process.env.TERMINAL_SCREENS + '/terminal-recovery.png' });
+  await fresh.click();
+  assert.equal(await page.locator('body').getAttribute('data-fresh'), '~/Garden');
+  assert.equal(originalRequests, 0);
+  await page.keyboard.press('Meta+j');
+  await resume.click();
+  await page.getByText('Original folder', { exact: true }).waitFor();
+  await term.first().waitFor();
+  assert.equal(originalRequests, 1);
+  await page.keyboard.press('Meta+j');
+  await page.keyboard.press('Meta+j');
+  await fresh.waitFor();
+  assert.equal(await term.count(), 0);
+  assert.deepEqual(launches, ['Warp', 'Warp']);
+  console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');
 } finally {
   await browser.close();
 }

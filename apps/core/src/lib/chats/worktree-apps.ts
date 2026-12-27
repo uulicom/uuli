@@ -1,3 +1,5 @@
+// A local drawer, never a destination passed to the desktop app launcher.
+export const builtInTerminal = 'Uuli (built-in)';
 export const apps = {
   terminal: {
     Terminal: 'com.apple.Terminal',
@@ -30,5 +32,5 @@ export function appChoices(bundles: string[]) {
 export function preferredApp(kind: Launcher, saved: string | null) {
   if (saved && (Object.hasOwn(apps[kind], saved) || (kind === 'editor' && saved === 'Finder')))
     return saved;
-  return kind === 'terminal' ? 'Terminal' : 'VS Code';
+  return kind === 'terminal' ? builtInTerminal : 'VS Code';
 }
