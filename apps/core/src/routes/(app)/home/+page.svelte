@@ -5,7 +5,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { api } from '#lib/api.ts';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade, slide } from 'svelte/transition';
   import { homeTime } from '#lib/home-time.ts';
@@ -168,6 +168,15 @@
   let panel = $state<'make' | 'team' | 'work'>();
   let detail = $state<'learn' | 'briefing'>();
   const briefing = $derived(platform.sample || detail === 'briefing');
+  let briefingStart = $state<HTMLElement>();
+  async function toggleBriefing() {
+    panel = undefined;
+    detail = briefing ? undefined : 'briefing';
+    if (detail === 'briefing') {
+      await tick();
+      briefingStart?.scrollIntoView({ block: 'nearest' });
+    }
+  }
   const firstVisit = $derived(!platform.sample && returning === false);
   const agents = starterFaces().slice(0, 3);
   const waiting = $derived(waitingCount());
@@ -353,6 +362,17 @@
 
 <svelte:window onfocus={disk.check} />
 
+{#snippet daily()}
+  <button
+    type="button"
+    aria-expanded={briefing}
+    class="pressable text-small text-content-secondary hover:text-accent-label flex items-center gap-1 py-2"
+    onclick={toggleBriefing}
+  >
+    Daily briefing <Icon name="chevron-down" class={briefing ? 'rotate-180' : ''} size={14} />
+  </button>
+{/snippet}
+
 <main class="home h-full overflow-y-auto">
   <div class="dashboard mx-auto flex w-full flex-col gap-5 px-5 pt-10 pb-8 md:px-9">
     <header class="in-turn">
@@ -364,9 +384,12 @@
               ? `, ${firstName}`
               : ''}.{/if}
         </h1>
-        <p class="text-content-muted text-small flex items-center gap-2">
-          <Icon name="calendar" size={15} />{today}
-        </p>
+        <div class="flex flex-wrap items-center gap-x-4">
+          <p class="text-content-muted text-small flex items-center gap-2">
+            <Icon name="calendar" size={15} />{today}
+          </p>
+          {#if returning}{@render daily()}{/if}
+        </div>
       </div>
     </header>
 
@@ -562,7 +585,7 @@
 
     {#if !platform.sample}
       <nav aria-label="Your workspace" class="shortcuts grid gap-3">
-        {#each [{ href: '/list', icon: 'list' as const, name: 'Tasks', hint: kept.loaded && waiting ? waiting + ' waiting on you' : 'View your list' }, { href: '/today', icon: 'day' as const, name: 'Your Day', hint: watch.view?.paused ? 'Paused' : watch.view?.daySource === 'none' ? 'No sources selected' : watch.view && !watch.view.on ? 'Day tracking is off' : 'View your timeline' }] as link}
+        {#each [{ href: '/list', icon: 'list' as const, name: 'Tasks', hint: kept.loaded && waiting ? waiting + ' waiting on you' : returning ? 'Open' : 'View your list' }, { href: '/today', icon: 'day' as const, name: 'Your Day', hint: watch.view?.paused ? 'Paused' : watch.view?.daySource === 'none' ? 'No sources selected' : watch.view && !watch.view.on ? 'Day tracking is off' : 'View your timeline' }] as link}
           <a
             class="pressable flex items-center gap-3 rounded-12 border border-border-subtle bg-surface-card hover:bg-surface-card-hover px-4 py-3"
             href={link.href}
@@ -575,7 +598,9 @@
         {/each}
       </nav>
       <div
-        class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-small text-content-secondary"
+        class="flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-content-secondary empty:hidden {returning
+          ? 'ps-1.5'
+          : 'justify-center'}"
       >
         {#if returning && canSuggest && !panel}
           <button
@@ -609,22 +634,16 @@
             Learn Uuli
           </button>
         {/if}
-        <button
-          type="button"
-          aria-expanded={briefing}
-          class="pressable flex items-center gap-1 hover:text-accent-label py-2"
-          onclick={() => {
-            panel = undefined;
-            detail = briefing ? undefined : 'briefing';
-          }}
-        >
-          Daily briefing <Icon name="chevron-down" class={briefing ? 'rotate-180' : ''} size={14} />
-        </button>
+        {#if !returning}{@render daily()}{/if}
       </div>
       {#if detail === 'learn' && showLearn}<Learn suggest={canSuggest ? suggest : undefined} />{/if}
     {/if}
     {#if briefing}
-      <p class="text-content-secondary text-body mt-1.5" aria-live="polite">
+      <p
+        bind:this={briefingStart}
+        class="text-content-secondary text-body mt-1.5"
+        aria-live="polite"
+      >
         {#if platform.sample}
           Try searching for “garden” or adding a task. AI and day tracking are off in this sample.
         {:else if !kept.loaded || !watch.view}
