@@ -1,11 +1,9 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
+import { signBytes } from './crypto.ts';
 import {
-  b64,
   bytes,
   check,
   decode,
   decryptFile,
-  encode,
   encryptFile,
   json,
   uuid,
@@ -105,18 +103,23 @@ export class Relay {
     if ('code' in details) check(/^[0-9]{6}$/.test(details.code));
     else check(isLocal(this.auth) && isLocal(this.host));
     let proof = {};
-    if (this.state.credentials) {
+    {
       const { challenge } = await this.authPost<{ challenge: string }>('challenge', {
         deviceId: me.deviceId
       });
       bytes(challenge, 32);
       proof = {
         challenge,
-        signature: b64(
-          ed25519.sign(
-            encode('uuli.device.v1:' + me.deviceId + ':' + challenge),
-            bytes(this.state.keys.signingKey, 32)
-          )
+        signature: signBytes(
+          this.state.keys,
+          json([
+            'uuli.device.v4',
+            me.deviceId,
+            this.options.kind,
+            me.identityPubKey,
+            me.dhPubKey,
+            challenge
+          ])
         )
       };
     }

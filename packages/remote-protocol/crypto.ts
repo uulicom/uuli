@@ -1,12 +1,13 @@
 import * as etsi from './etsi.ts';
-import { ed25519, x25519 } from '@noble/curves/ed25519.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { ed25519 } from '@noble/curves/ed25519.js';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { concatBytes, randomBytes } from '@noble/hashes/utils.js';
 import type { Action, Media, Peer } from './api.ts';
 
-export type Keys = { signingKey: string; dhKey: string };
+export type Keys = { signingKey: string; dhKey: string; dsaSeed: string; kemSeed: string };
 export type Frame = {
   fromDeviceId: string;
   toDeviceId: string;
@@ -32,7 +33,15 @@ export const decode = (bytes: Uint8Array) =>
 export const json = (value: unknown) => encode(JSON.stringify(value));
 export const digest = (bytes: Uint8Array) => b64(sha256(bytes));
 export const random = (length = 32) => b64(randomBytes(length));
-export const generate = (): Keys => ({ signingKey: random(), dhKey: random() });
+export const generate = (native = { signingKey: random(), dhKey: random() }): Keys => ({
+  ...native,
+  dsaSeed: random(),
+  kemSeed: random(64)
+});
+function boxSeed(keys: Keys) {
+  return concatBytes(bytes(keys.dhKey, 32), bytes(keys.kemSeed, 64));
+}
+
 export function check(value: unknown): asserts value {
   if (!value) throw new Error('Invalid remote request.');
 }
@@ -54,23 +63,31 @@ export function bytes(value: string, size?: number) {
   return decoded;
 }
 export function identity(keys: Keys, deviceId: string, label: string): Peer {
-  return {
-    deviceId,
-    label,
-    identityPubKey: b64(ed25519.getPublicKey(bytes(keys.signingKey, 32))),
-    dhPubKey: publicDh(keys.dhKey)
-  };
+  const pq = ml_dsa65.keygen(bytes(keys.dsaSeed, 32));
+  const seed = boxSeed(keys);
+  try {
+    return {
+      deviceId,
+      label,
+      identityPubKey: b64(
+        concatBytes(ed25519.getPublicKey(bytes(keys.signingKey, 32)), pq.publicKey)
+      ),
+      dhPubKey: b64(etsi.getPublicKey(seed))
+    };
+  } finally {
+    pq.secretKey.fill(0);
+    seed.fill(0);
+  }
 }
-export const publicDh = (key: string) => b64(x25519.getPublicKey(bytes(key, 32)));
 export function samePeer(a: Peer, b: Peer) {
   return (
     a.deviceId === b.deviceId && a.identityPubKey === b.identityPubKey && a.dhPubKey === b.dhPubKey
   );
 }
-export function validatePeer(p: Peer) {
+export function validatePeer(p: Peer, fingerprint = false) {
   uuid(p.deviceId);
-  bytes(p.identityPubKey, 32);
-  bytes(p.dhPubKey, 32);
+  bytes(p.identityPubKey, fingerprint ? 32 : 1984);
+  bytes(p.dhPubKey, fingerprint ? 32 : 1216);
   check(typeof p.label === 'string' && p.label.length > 0 && p.label.length <= 80);
   if (p.direct !== undefined) {
     const url = new URL(p.direct.url);
@@ -78,28 +95,38 @@ export function validatePeer(p: Peer) {
     bytes(p.direct.pin, 32);
   }
 }
+// Fixed-width Ed25519 followed by FIPS 204 ML-DSA-65. Both cover the same bytes.
+export function signBytes(keys: Keys, message: Uint8Array) {
+  const pq = ml_dsa65.keygen(bytes(keys.dsaSeed, 32));
+  try {
+    return b64(
+      concatBytes(
+        ed25519.sign(message, bytes(keys.signingKey, 32)),
+        ml_dsa65.sign(message, pq.secretKey)
+      )
+    );
+  } finally {
+    pq.secretKey.fill(0);
+  }
+}
 export function sign(keys: Keys, domain: string, data: unknown): Signed {
   const payload = JSON.stringify(data);
-  return {
-    payload,
-    signature: b64(ed25519.sign(json(['uuli/3', domain, payload]), bytes(keys.signingKey, 32)))
-  };
+  return { payload, signature: signBytes(keys, json(['uuli/4', domain, payload])) };
 }
 export function verify<T>(peer: Peer, domain: string, signed: Signed): T {
+  check(typeof signed.payload === 'string');
+  const sig = bytes(signed.signature, 3373),
+    pub = bytes(peer.identityPubKey, 1984),
+    message = json(['uuli/4', domain, signed.payload]);
   check(
-    typeof signed.payload === 'string' &&
-      ed25519.verify(
-        bytes(signed.signature, 64),
-        json(['uuli/3', domain, signed.payload]),
-        bytes(peer.identityPubKey, 32),
-        { zip215: false }
-      )
+    ed25519.verify(sig.subarray(0, 64), message, pub.subarray(0, 32), { zip215: false }) &&
+      ml_dsa65.verify(sig.subarray(64), message, pub.subarray(32))
   );
   return JSON.parse(signed.payload);
 }
 
 function header(from: string, to: string, seq: number) {
-  return json(['uuli/3', from, to, seq]);
+  return json(['uuli/4', from, to, seq]);
 }
 // RFC 8439. Each direction has a fresh key per session. Frames count from one.
 // Zero is reserved for one-use keys (a new ephemeral box or a single file).
@@ -129,58 +156,69 @@ function frame(fromDeviceId: string, toDeviceId: string, seq: number, sealed: Ui
   check(json(f).length <= FRAME_LIMIT);
   return f;
 }
-function derive(secret: string, pub: string, salt: Uint8Array, info: string, len: number) {
-  const shared = x25519.getSharedSecret(bytes(secret, 32), bytes(pub, 32));
-  try {
-    return hkdf(sha256, shared, salt, encode(info), len);
-  } finally {
-    shared.fill(0);
-  }
-}
-// Sequence zero is a one-use box. Its ephemeral public key prefixes the ciphertext.
-export function box(from: string, to: Peer, value: unknown): Frame {
-  const key = random(),
-    pub = bytes(publicDh(key)),
-    aad = header(from, to.deviceId, 0);
-  const k = derive(key, to.dhPubKey, sha256(concatBytes(pub, aad)), 'uuli/box/3', 32);
+// A scanned invitation supplies a 256-bit secret over the optical channel.
+// Never send that secret over either transport. Each scan uses an independent salt.
+export function invitationBox(from: string, to: string, secret: string, value: unknown) {
+  const salt = randomBytes(32),
+    aad = header(from, to, 0);
+  const key = hkdf(sha256, bytes(secret, 32), salt, encode('uuli/invite/4'), 32);
   try {
     return frame(
       from,
-      to.deviceId,
+      to,
       0,
-      concatBytes(pub, chacha20poly1305(k, nonce(0), aad).encrypt(json(value)))
+      concatBytes(salt, chacha20poly1305(key, nonce(0), aad).encrypt(json(value)))
     );
   } finally {
-    k.fill(0);
+    key.fill(0);
   }
 }
-export function unbox<T>(keys: Keys, f: Frame): T {
+export function openInvitation<T>(secret: string, f: Frame): T {
   check(f.seq === 0);
   const data = bytes(f.ciphertext),
-    pub = data.subarray(0, 32),
     aad = header(f.fromDeviceId, f.toDeviceId, 0);
-  const k = derive(keys.dhKey, b64(pub), sha256(concatBytes(pub, aad)), 'uuli/box/3', 32);
+  const key = hkdf(sha256, bytes(secret, 32), data.subarray(0, 32), encode('uuli/invite/4'), 32);
   try {
     return JSON.parse(
       decode(
-        chacha20poly1305(k, nonce(0), aad).decrypt(concatBytes(data.subarray(32), bytes(f.tag, 16)))
+        chacha20poly1305(key, nonce(0), aad).decrypt(
+          concatBytes(data.subarray(32), bytes(f.tag, 16))
+        )
       )
     );
   } finally {
-    k.fill(0);
+    key.fill(0);
   }
 }
-
-// Offline messages have a separate recipient KEM key learned inside a live
-// session. Never put message text or attachment manifests into a bootstrap box.
+export function box(from: string, to: Peer, value: unknown) {
+  return sealHybrid(from, to.deviceId, to.dhPubKey, value, 'box');
+}
+export function unbox<T>(keys: Keys, f: Frame): T {
+  const seed = boxSeed(keys);
+  try {
+    return openHybrid(seed, f, 'box');
+  } finally {
+    seed.fill(0);
+  }
+}
+// Offline messages have a separate hybrid recipient key learned inside a live session.
 export function sealDrop(from: string, to: string, publicKey: string, value: Signed) {
-  const { cipherText, sharedSecret } = etsi.encapsulate(bytes(publicKey, 1216), 'drop');
+  return sealHybrid(from, to, publicKey, value, 'drop');
+}
+function sealHybrid(
+  from: string,
+  to: string,
+  publicKey: string,
+  value: unknown,
+  use: 'box' | 'drop'
+) {
+  const { cipherText, sharedSecret } = etsi.encapsulate(bytes(publicKey, 1216), use);
   const aad = header(from, to, 0);
   const key = hkdf(
     sha256,
     sharedSecret,
     sha256(concatBytes(cipherText, aad)),
-    encode('uuli/drop/3'),
+    encode('uuli/' + use + '/4'),
     32
   );
   sharedSecret.fill(0);
@@ -196,12 +234,15 @@ export function sealDrop(from: string, to: string, publicKey: string, value: Sig
   }
 }
 export function openDrop(secret: string, f: Frame): Signed {
+  return openHybrid(bytes(secret, etsi.seedSize), f, 'drop');
+}
+function openHybrid(seed: Uint8Array, f: Frame, use: 'box' | 'drop') {
   check(f.seq === 0);
   const data = bytes(f.ciphertext),
     ct = data.subarray(0, 1120);
   const aad = header(f.fromDeviceId, f.toDeviceId, 0);
-  const shared = etsi.decapsulate(ct, bytes(secret, etsi.seedSize), 'drop');
-  const key = hkdf(sha256, shared, sha256(concatBytes(ct, aad)), encode('uuli/drop/3'), 32);
+  const shared = etsi.decapsulate(ct, seed, use);
+  const key = hkdf(sha256, shared, sha256(concatBytes(ct, aad)), encode('uuli/' + use + '/4'), 32);
   shared.fill(0);
   try {
     return JSON.parse(
@@ -227,7 +268,7 @@ export function session(
     sha256,
     shared,
     bytes(transcript, 32),
-    encode('uuli/session/3/etsi-cat'),
+    encode('uuli/session/4/etsi-cat'),
     64
   );
   shared.fill(0);
@@ -267,7 +308,7 @@ export function session(
 export type Session = ReturnType<typeof session>;
 
 export function sas(transcript: string, reveal: string) {
-  const sum = sha256(json(['uuli/pair/3', transcript, reveal]));
+  const sum = sha256(json(['uuli/pair/4', transcript, reveal]));
   return String(new DataView(sum.buffer, sum.byteOffset).getUint32(0) % 1_000_000).padStart(6, '0');
 }
 export function encryptFile(file: Media) {

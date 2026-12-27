@@ -1,6 +1,8 @@
 import * as etsi from './etsi.ts';
 import {
   box,
+  invitationBox,
+  openInvitation,
   b64,
   random,
   openDrop,
@@ -146,19 +148,23 @@ export class RemoteClient {
   async start() {
     check(!this.running && !this.stopped);
     const saved = await this.options.load();
-    this.state = saved
-      ? JSON.parse(saved)
-      : {
-          keys: await (this.options.generateIdentity?.() ?? generate()),
-          id: crypto.randomUUID(),
-          peers: [],
-          receipts: {}
-        };
+    const prior: Stored | undefined = saved ? JSON.parse(saved) : undefined;
+    // A classical peer record has no authenticated binding to a v4 key.
+    const reuse = prior?.keys.dsaSeed && prior.keys.kemSeed;
+    this.state =
+      prior && reuse
+        ? prior
+        : {
+            keys: generate(await this.options.generateIdentity?.()),
+            id: crypto.randomUUID(),
+            peers: [],
+            receipts: {}
+          };
     uuid(this.state.id);
     if (!this.mobile && this.options.offlineDrops && !this.state.etsiOfflineSeed) {
       this.state.etsiOfflineSeed = random(etsi.seedSize);
       await this.save();
-    } else if (!saved) await this.save();
+    } else if (!reuse) await this.save();
     this.relay = new Relay(this.options, this.state, this.active, this.save);
     this.running = true;
     this.notify();
@@ -474,7 +480,7 @@ export class RemoteClient {
       if (this.online) this.close(this.online);
       this.state = {
         id: crypto.randomUUID(),
-        keys: await (this.options.generateIdentity?.() ?? generate()),
+        keys: generate(await this.options.generateIdentity?.()),
         peers: [],
         receipts: {}
       };
@@ -497,7 +503,6 @@ export class RemoteClient {
     );
     this.reject();
     this.invitation = offer(
-      this.state.keys,
       this.me,
       this.options.mode === 'direct' ? undefined : this.state.credentials?.userId
     );
@@ -510,22 +515,26 @@ export class RemoteClient {
   }
   async pair(qr: string) {
     const invitation = scan(qr, this.state.credentials?.userId);
-    await this.begin(invitation.peer, invitation.nonce);
+    await this.begin(invitation.peer, invitation.nonce, true);
   }
   async pairById(deviceId: string) {
     const peer = (await this.desktops()).find((p) => p.deviceId === deviceId);
     check(peer);
     await this.begin(peer, 'directory');
   }
-  private async begin(peer: Peer, invite?: string) {
+  private async begin(peer: Peer, invite?: string, scanned = false) {
     check(this.mobile && this.active());
     const id = peer.deviceId;
     if (invite) check(!this.peer(id));
     const link = await this.route(peer);
-    const attempt = initiate(this.state.keys, this.me, peer, invite);
+    const attempt = initiate(this.state.keys, this.me, peer, invite, scanned);
     this.discard(id);
     this.offers.set(id, { ...attempt, link });
-    await this.write(link, box(this.state.id, peer, { type: 'hello', signed: attempt.hello }));
+    const hello = { type: 'hello', signed: attempt.hello };
+    await this.write(
+      link,
+      scanned ? invitationBox(this.state.id, id, invite!, hello) : box(this.state.id, peer, hello)
+    );
     this.expire();
   }
   private expire() {
@@ -550,8 +559,22 @@ export class RemoteClient {
   }
   private opening(link: Link, f: Frame) {
     const id = f.fromDeviceId;
-    const { type, signed } = unbox<Opening>(this.state.keys, f);
     const known = this.peer(id);
+    let opening: Opening;
+    if (!this.mobile && !known) {
+      const invitation = this.invitation;
+      check(invitation && Date.now() < invitation.expiresAt && !this.pairingFull);
+      try {
+        opening = openInvitation<Opening>(invitation.nonce, f);
+      } catch {
+        // Directory enrollment has no optical secret and uses the registered hybrid key.
+        check(link.via === 'relay' && invitation.accountId);
+        opening = unbox<Opening>(this.state.keys, f);
+        check(JSON.parse(opening.signed.payload).invite === 'directory');
+      }
+      check(opening.type === 'hello');
+    } else opening = unbox<Opening>(this.state.keys, f);
+    const { type, signed } = opening;
     if (type === 'online' && this.mobile && known && link.via === 'relay') {
       const { to, at } = verify<{ to: string; at: number }>(known, 'online', signed);
       check(

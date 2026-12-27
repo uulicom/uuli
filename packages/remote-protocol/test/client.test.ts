@@ -2,7 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { RemoteClient, SignInRequired, type RemoteOptions } from '../index.ts';
-import { b64, box, generate, identity, readFrame, sign, unbox, type Signed } from '../crypto.ts';
+import {
+  b64,
+  invitationBox,
+  generate,
+  identity,
+  readFrame,
+  sign,
+  unbox,
+  type Signed
+} from '../crypto.ts';
 import { initiate, scan } from '../handshake.ts';
 
 const direct = { url: 'https://desktop.test.ts.net:4614', pin: b64(new Uint8Array(32)) };
@@ -42,6 +51,8 @@ test('email codes use the account service without persisting the address or code
   config.io.request = async (url, init) => {
     paths.push(url);
     const data = JSON.parse(new TextDecoder().decode(init.body));
+    if (url.endsWith('/challenge'))
+      return new TextEncoder().encode(JSON.stringify({ challenge: b64(new Uint8Array(32)) }));
     assert.equal(data.email, email);
     if (url.endsWith('/email')) return new TextEncoder().encode('{"sent":true}');
     assert.equal(data.code, code);
@@ -57,6 +68,7 @@ test('email codes use the account service without persisting the address or code
   await assert.rejects(phone.signIn(email, code), /Simulated rejection/);
   assert.deepEqual(paths, [
     'https://auth.uuli.com/v1/auth/email',
+    'https://auth.uuli.com/v1/auth/challenge',
     'https://auth.uuli.com/v1/auth/verify'
   ]);
   const saved = await config.load();
@@ -78,9 +90,16 @@ test('even inside a valid channel, the desktop rejects repeated nonces and wrong
   const invite = scan(client.offer());
   const key = generate(),
     me = identity(key, crypto.randomUUID(), 'Phone');
-  const start = initiate(key, me, invite.peer, invite.nonce);
+  const start = initiate(key, me, invite.peer, invite.nonce, true);
   const io = client.accept({ send: (message) => outgoing.push(message), close() {} });
-  io.message(JSON.stringify(box(me.deviceId, invite.peer, { type: 'hello', signed: start.hello })));
+  io.message(
+    JSON.stringify(
+      invitationBox(me.deviceId, invite.peer.deviceId, invite.nonce, {
+        type: 'hello',
+        signed: start.hello
+      })
+    )
+  );
   await until(() => !!outgoing.length);
   const response = unbox<{ signed: Signed }>(key, readFrame(outgoing.shift()!));
   const { channel } = start.finish(response.signed);
@@ -149,7 +168,7 @@ test('prefer-direct uses a pinned link first and falls back without forwarding c
   const stored = {
     keys,
     id,
-    peers: [invite.peer],
+    peers: [{ ...identity(generate(), invite.peer.deviceId, 'Desktop'), direct }],
     receipts: {},
     credentials: {
       kind: 'mobile',
@@ -468,4 +487,29 @@ test('ten phones block a new offer but not a reconnect, and unlink frees one slo
   await desktop.revoke(stored.peers[0].deviceId);
   assert.equal(desktop.pairingFull, false);
   assert.ok(desktop.offer());
+});
+
+test('an older identity requires fresh pairing once and cannot resume with legacy credentials', async (t) => {
+  const config = options('mobile');
+  const id = crypto.randomUUID();
+  const { signingKey, dhKey } = generate();
+  await config.save(
+    JSON.stringify({
+      id,
+      keys: { signingKey, dhKey },
+      peers: [{ deviceId: crypto.randomUUID() }],
+      credentials: { accessToken: 'fixture' }
+    })
+  );
+  const first = new RemoteClient(config);
+  await first.start();
+  const fresh = first.status();
+  assert.notEqual(fresh.deviceId, id);
+  assert.equal(fresh.signedIn, false);
+  assert.deepEqual(fresh.peers, []);
+  first.stop();
+  const second = new RemoteClient(config);
+  t.after(() => second.stop());
+  await second.start();
+  assert.equal(second.status().deviceId, fresh.deviceId);
 });

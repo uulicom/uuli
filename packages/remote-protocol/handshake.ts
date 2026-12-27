@@ -28,16 +28,28 @@ type Hello = {
   invite?: string;
 };
 type Reply = { suite: string; peer: Peer; to: string; hello: string; encapsulation: string };
-export function offer(keys: Keys, peer: Peer, accountId?: string) {
-  const value: Offer = { peer, accountId, nonce: random(), expiresAt: Date.now() + TTL };
-  return { ...value, qr: JSON.stringify(sign(keys, 'offer', value)) };
+// The QR is the out-of-band root of trust. Carry fingerprints instead of
+// the large public keys, then authenticate the full keys in the signed reply.
+function compact(peer: Peer): Peer {
+  return {
+    deviceId: peer.deviceId,
+    label: peer.label,
+    direct: peer.direct,
+    identityPubKey: digest(bytes(peer.identityPubKey, 1984)),
+    dhPubKey: digest(bytes(peer.dhPubKey, 1216))
+  };
+}
+export function offer(peer: Peer, accountId?: string) {
+  const nonce = random(),
+    expiresAt = Date.now() + TTL;
+  const payload = JSON.stringify({ version: 4, peer: compact(peer), accountId, nonce, expiresAt });
+  return { peer, accountId, nonce, expiresAt, qr: JSON.stringify({ payload }) };
 }
 export function scan(qr: string, accountId?: string) {
   check(qr.length < 4096);
-  const signed: Signed = JSON.parse(qr);
-  const value: Offer = JSON.parse(signed.payload);
-  validatePeer(value.peer);
-  verify(value.peer, 'offer', signed);
+  const value: Offer & { version: number } = JSON.parse(JSON.parse(qr).payload);
+  check(value.version === 4);
+  validatePeer(value.peer, true);
   bytes(value.nonce, 32);
   check(value.expiresAt > Date.now() && value.expiresAt <= Date.now() + 2 * TTL);
   if (value.accountId) check(value.accountId === accountId);
@@ -45,7 +57,7 @@ export function scan(qr: string, accountId?: string) {
 }
 
 // Commit before the desktop chooses its ephemeral key. Reveal only after its signed reply.
-export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
+export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string, scanned = false) {
   const { secretKey, publicKey } = etsi.keygen(),
     reveal = random();
   const payload: Hello = {
@@ -55,7 +67,7 @@ export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
     etsiKey: b64(publicKey),
     commit: digest(encode(reveal)),
     expiresAt: Date.now() + TTL,
-    invite
+    invite: scanned ? digest(bytes(invite!, 32)) : invite
   };
   const hello = sign(keys, 'hello', payload);
   return {
@@ -67,10 +79,13 @@ export function initiate(keys: Keys, me: Peer, peer: Peer, invite?: string) {
       secretKey.fill(0);
     },
     finish(signed: Signed) {
-      const reply = verify<Reply>(peer, 'reply', signed);
+      const expected: Peer = scanned ? JSON.parse(signed.payload).peer : peer;
+      validatePeer(expected);
+      if (scanned) check(samePeer(compact(expected), peer));
+      const reply = verify<Reply>(expected, 'reply', signed);
       check(
         reply.suite === etsi.suite &&
-          samePeer(reply.peer, peer) &&
+          samePeer(reply.peer, expected) &&
           reply.to === me.deviceId &&
           reply.hello === digest(json(hello)) &&
           Date.now() < payload.expiresAt
@@ -106,7 +121,7 @@ export function answer(
   if (known) check(samePeer(known, peer));
   else {
     check(invitation && Date.now() < invitation.expiresAt);
-    check(message.invite === invitation.nonce || message.invite === 'directory');
+    check(message.invite === digest(bytes(invitation.nonce, 32)) || message.invite === 'directory');
   }
   check(message.suite === etsi.suite);
   const { cipherText, sharedSecret } = etsi.encapsulate(bytes(message.etsiKey, 1216), 'session');
