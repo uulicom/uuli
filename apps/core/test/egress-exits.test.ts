@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join, posix, sep } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { EgressStart, Reveal } from '@uuli/contract';
 import type { EgressAnswer } from '../src/lib/api.ts';
@@ -716,9 +716,10 @@ describe('what may start a process or fetch', () => {
     }
   }
 
+  // Use the same slash-separated identifiers as the reviewed lists and module imports on every OS.
   function sourceFiles(dir: string): string[] {
     return readdirSync(join(ROOT, dir), { recursive: true, encoding: 'utf8' })
-      .map((f) => `${dir}/${f}`)
+      .map((f) => posix.join(dir, f.replaceAll(sep, '/')))
       .filter((f) => /\.(ts|svelte)$/.test(f) && !/\.test\.ts$/.test(f) && !/\/test\//.test(f));
   }
 
@@ -788,7 +789,7 @@ describe('what may start a process or fetch', () => {
         exports?: Record<string, string>;
       };
       const main = pkg.exports?.['.'];
-      return main ? [[pkg.name, moduleOf(join('packages', dir, main))] as const] : [];
+      return main ? [[pkg.name, moduleOf(posix.join('packages', dir, main))] as const] : [];
     })
   );
 
@@ -800,7 +801,7 @@ describe('what may start a process or fetch', () => {
     const entry = PACKAGE_ENTRIES.get(spec);
     if (entry) return entry;
     const local = spec.replace(/^[#$]lib\//, `${APP_SRC}/lib/`);
-    if (local.startsWith('.')) return moduleOf(join(dirname(file), local));
+    if (local.startsWith('.')) return moduleOf(posix.join(posix.dirname(file), local));
     return local.startsWith(`${APP_SRC}/`) ? moduleOf(local) : null;
   }
 
