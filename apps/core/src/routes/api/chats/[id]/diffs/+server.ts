@@ -8,6 +8,7 @@ const selection = z.strictObject({
   scope: z.enum(['working', 'branch', 'turn']).default('working'),
   turnId: z.string().min(1).max(128).optional(),
   path: path.optional(),
+  focus: path.optional(),
   revision: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

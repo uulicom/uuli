@@ -164,6 +164,15 @@ test('working and branch review handle new paths, binary images, paging and stal
   assert.equal(branch.base, 'main');
   assert.equal(branch.total, 3);
   assert.equal(branch.files.length, 2);
+  const focused = await reviewDiff(chat, { scope: 'branch', focus: 'z.txt' });
+  assert.ok('files' in focused);
+  assert.equal(focused.files[0].path, 'z.txt');
+  const rest = await reviewDiff(chat, { scope: 'branch', focus: 'z.txt', offset: 1 });
+  assert.ok('files' in rest);
+  assert.deepEqual(
+    rest.files.map((f) => f.path),
+    ['a.txt', 'cat.png']
+  );
   await assert.rejects(changeDiff(chat, 'stage', '../z.txt', page.files[1].revision));
   await changeDiff(chat, 'stage', 'z.txt', page.files[1].revision);
   assert.equal(git('show', ':z.txt'), 'notes');

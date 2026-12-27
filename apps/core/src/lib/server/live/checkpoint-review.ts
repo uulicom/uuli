@@ -91,6 +91,7 @@ type Query = {
   scope: DiffScope;
   turnId?: string;
   offset?: number;
+  focus?: string;
   path?: string;
   revision?: string;
 };
@@ -139,6 +140,12 @@ export async function reviewDiff(chat: string, query: Query): Promise<DiffPage |
     return view;
   }
   const page = await describe(space, before, after, index);
+  // A change card can point beyond page one. Keep that file first across
+  // pages without changing the set of files eligible for review.
+  if (query.focus) {
+    const index = page.files.findIndex((file) => file.path === query.focus);
+    if (index > 0) page.files.unshift(...page.files.splice(index, 1));
+  }
   const start = query.offset ?? 0;
   const files = page.files.slice(start, start + 100).map((file) => {
     const revision = token(scope, turnId, file.revision);

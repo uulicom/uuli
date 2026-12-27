@@ -43,6 +43,7 @@
   let discard = $state(false),
     overwrite = $state(false),
     leave = $state(false);
+  let focusPath: string | undefined;
   let controller: AbortController | undefined;
   const manual = $derived(preview?.files.some((f) => f.manual));
   const revertPath = $derived(root + '/checkpoints/' + encodeURIComponent(turn) + '/revert');
@@ -123,6 +124,8 @@
       turn = next === 'turn' ? id : '';
     }
     const params = search();
+    if (!more) focusPath = request.file === target ? target : undefined;
+    if (focusPath) params.set('focus', focusPath);
     if (more) params.set('offset', String(listing?.files.length ?? 0));
     try {
       const page = await fetchData<DiffPage>(base + '?' + params);
