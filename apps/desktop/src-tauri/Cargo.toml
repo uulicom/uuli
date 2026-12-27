@@ -92,9 +92,9 @@ rustix = { version = "=1.1.7", features = ["fs"] }
 # Tauri's GTK window and its image loader for the native print controls.
 gtk = "=0.18.2"
 # Use the session bus directly for silent reminders. Already built by GTK.
-gio = "=0.22.11"
+gio = "=0.18.4"
 # Already used by Tauri. Watch the page process separately from the core.
-javascriptcore-rs = "=2.1.0"
+javascriptcore-rs = "=1.1.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]

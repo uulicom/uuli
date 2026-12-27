@@ -105,7 +105,7 @@ fn file_id(file: &str) -> Option<String> {
         return None;
     }
     let hash = Sha256::digest(format!("apps/desktop/src-tauri/{local}").as_bytes());
-    Some(format!("{hash:x}")[..12].to_string())
+    Some(hash[..6].iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn marker(
@@ -279,6 +279,7 @@ mod tests {
             value["hashedFile"],
             file_id("apps/desktop/src-tauri/src/main.rs").unwrap()
         );
+        assert_eq!(value["hashedFile"], "981e94b5aacd");
         assert_eq!(value["reference"].as_str().unwrap().len(), 12);
         marker(
             &home,
