@@ -22,11 +22,33 @@ const { output: bundle } = await build({
     {
       name: 'fixture',
       resolveId(id) {
+        if (id === './DiffFixture.svelte') return resolve(root, 'src/lib/chats/DiffFixture.svelte');
         if (id === '/probe.js') return resolve(root, 'probe.js');
       },
       load(id) {
+        if (id.endsWith('/DiffFixture.svelte'))
+          return `
+          <script>
+            import PreviewStrip from './PreviewStrip.svelte';
+            import Diff from './DiffWorkbench.svelte';
+            import {PreviewTabs, setPreviewTabs} from './preview-tabs.svelte.ts';
+            const previews = new PreviewTabs();
+            setPreviewTabs(previews);
+            previews.active = 'changes';
+            let draft = $state('Existing draft');
+            const request = {};
+          </script>
+          <main style="height:100vh" class="flex flex-col bg-surface-page text-content-primary">
+            <header class="px-5 py-3 bg-surface-card font-display text-heading font-semibold">Build a watering schedule for my garden</header>
+            <PreviewStrip changes count={5}/>
+            <div class="relative min-h-0 flex-1">
+              <Diff chat="garden" {request} active={previews.reviewing}
+                oninsert={text => {draft += ' ' + text; previews.active = '';}} onchange={()=>{}}/>
+              <textarea aria-label="Chat draft" inert={previews.reviewing} class:invisible={previews.reviewing} bind:value={draft}></textarea>
+            </div>
+          </main>`;
         if (id === resolve(root, 'probe.js'))
-          return `import {mount} from 'svelte'; import './src/app.css'; import Diff from './src/lib/chats/DiffWorkbench.svelte'; mount(Diff,{target:document.body,props:{chat:'garden',request:{},onclose(){window.closedDiff=true},oninsert(text){window.inserted=text},onchange(){}}});`;
+          return `import {mount} from 'svelte'; import './src/app.css'; import Fixture from './DiffFixture.svelte'; mount(Fixture,{target:document.body});`;
       }
     }
   ],
@@ -167,9 +189,19 @@ try {
     .getByRole('textbox', { name: 'Review comment' })
     .fill('Can we keep the weekly default for indoor plants?');
   await page.screenshot({ path: output + '/wave1-dark.png' });
+  await click('Chat');
+  await page.keyboard.press('Control+Shift+D');
+  assert.match(
+    await page.getByRole('textbox', { name: 'Review comment' }).inputValue(),
+    /indoor plants/
+  );
   await click('Add to chat');
-  assert.match(await page.evaluate(() => window.inserted), /lines 3 to 4/);
-  await click('Cancel');
+  assert.match(
+    await page.getByRole('textbox', { name: 'Chat draft' }).inputValue(),
+    /Existing draft.*indoor plants[^]*lines 3 to 4/
+  );
+  await click('Changes 5');
+  assert.equal(await page.getByRole('textbox', { name: 'Review comment' }).count(), 0);
   await page.getByText('schedule.ts', { exact: true }).click();
   await page.getByText('const number = 0').first().waitFor();
   const region = page.getByRole('region', { name: 'Changed lines' });
@@ -177,6 +209,11 @@ try {
   await page.getByText('const number = 7999', { exact: true }).waitFor();
   assert.ok((await region.innerText()).includes('7999'));
   assert.ok((await page.locator('.line').count()) < 70);
+  const scroll = await region.evaluate((el) => el.scrollTop);
+  await click('Chat');
+  await page.keyboard.press('n');
+  await click('Changes 5');
+  assert.equal(await region.evaluate((el) => el.scrollTop), scroll);
   await click('Unstage');
   assert.equal(calls[0].action, 'unstage');
   await page.getByRole('combobox', { name: 'Compare changes' }).click();
@@ -185,13 +222,15 @@ try {
   const revert = page.getByRole('button', { name: 'Revert turn', exact: true });
   await revert.waitFor();
   assert.ok(await revert.isDisabled());
+  await page.keyboard.press('Control+Shift+D');
+  assert.ok(await revert.isVisible());
   await page.screenshot({ path: output + '/wave1-revert.png' });
   await page.getByRole('checkbox').check();
   await revert.click();
   assert.equal(calls[1].overwrite, true);
   await page.getByText('Turn reverted.').waitFor();
   await page.keyboard.press('Control+Shift+D');
-  assert.ok(await page.evaluate(() => window.closedDiff));
+  await page.getByRole('textbox', { name: 'Chat draft' }).waitFor();
   console.log('Diff review passed. Screenshots saved to', output);
 } finally {
   await b?.close();

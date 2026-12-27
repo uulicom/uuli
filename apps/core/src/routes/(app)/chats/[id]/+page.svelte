@@ -178,7 +178,7 @@
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
-    const shown = previews.current?.log ? null : id;
+    const shown = previews.reviewing || previews.current?.log ? null : id;
     permits.shownIn = shown;
     return () => {
       if (permits.shownIn === shown) permits.shownIn = null;
@@ -1092,19 +1092,29 @@
     void textActions?.open(target);
   }
   const hasWorkspace = $derived(work.chat === id && !!(work.view?.session || work.view?.project));
-  let review = $state<{ chat: string; request: NonNullable<Parameters<OpenChanges>[0]> }>();
+  const changesAvailable = $derived(platform.projectDesktop && hasWorkspace);
+  const reviewSpace = $derived(
+    changesAvailable ? JSON.stringify([id, work.view?.session?.id, work.view?.project?.path]) : ''
+  );
+  let review = $state.raw<{ space: string; request: NonNullable<Parameters<OpenChanges>[0]> }>();
   const openReview: OpenChanges = (request = {}) => {
-    if (hasWorkspace) review = { chat: id, request };
-    else toast('Open a project to review changes.');
+    if (!reviewSpace) return toast('Open a project to review changes.');
+    review = { space: reviewSpace, request };
+    previews.active = 'changes';
   };
   setContext<OpenChanges>(reviewKey, openReview);
   $effect(() => {
-    if (review && review.chat !== id) review = undefined;
+    if (!reviewSpace || (review && review.space !== reviewSpace)) {
+      if (previews.reviewing) previews.active = '';
+      review = undefined;
+    } else if (previews.reviewing && !review) {
+      review = { space: reviewSpace, request: {} };
+    }
   });
 
   async function insertExcerpt(value: string) {
     const current = id;
-    review = undefined;
+    previews.active = '';
     composer.text = [text, value].filter(Boolean).join('\n\n') + '\n\n';
     await tick();
     if (!box || id !== current) return;
@@ -1406,21 +1416,6 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (
-      !e.defaultPrevented &&
-      !e.isComposing &&
-      !e.repeat &&
-      hasWorkspace &&
-      !review &&
-      !e.altKey &&
-      e.shiftKey &&
-      (platform.os === 'darwin' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
-      e.key.toLowerCase() === 'd' &&
-      !document.querySelector('dialog[open],[aria-modal=true]')
-    ) {
-      e.preventDefault();
-      openReview();
-    }
     if (e.key === 'Escape') {
       cancelConfirm();
       voicePrompt = false;
@@ -1431,16 +1426,6 @@
       cancelConfirm();
   }}
 />
-
-{#if review?.chat === id && review}
-  <DiffWorkbench
-    chat={id}
-    request={review.request}
-    onclose={() => (review = undefined)}
-    oninsert={insertExcerpt}
-    onchange={() => void work.load(id)}
-  />
-{/if}
 
 {#snippet timestamp(l: Line)}
   {@const at = sentTime(l)}
@@ -1876,21 +1861,6 @@
           {/if}
         </h1>
         {#if platform.projectDesktop}
-          {#if hasWorkspace}
-            <button
-              class="pressable inline-flex shrink-0 items-center gap-1 rounded-8 px-2 h-7 text-small text-content-secondary hover:bg-surface-card-hover hover:text-content-primary"
-              aria-label="Review changes"
-              title={'Review changes (' + (platform.os === 'darwin' ? '⌘⇧D' : 'Ctrl+Shift+D') + ')'}
-              onclick={() => openReview()}
-            >
-              <Icon name="layers" size={16} />
-              {#if work.view?.session?.files.length}{work.view.session.files.length}{:else}<span
-                  class="hidden xl:inline"
-                >
-                  Changes
-                </span>{/if}
-            </button>
-          {/if}
           {#if work.chat === id && work.view?.session?.isolated}
             {#key work.view.session.id}<WorkspaceTools
                 chat={id}
@@ -1946,8 +1916,23 @@
     {/key}
   </header>
   {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
-  <PreviewStrip />
+  <PreviewStrip
+    changes={changesAvailable}
+    mac={platform.os === 'darwin'}
+    count={work.view?.session?.files.length}
+  />
   <div class="relative min-h-0 flex-1">
+    {#if review && review.space === reviewSpace}
+      {#key review.space}
+        <DiffWorkbench
+          chat={id}
+          request={review.request}
+          active={previews.reviewing}
+          oninsert={insertExcerpt}
+          onchange={() => void work.load(id)}
+        />
+      {/key}
+    {/if}
     {#each previews.tabs as tab (tab.id)}
       {#if tab.log}
         <div
@@ -1965,8 +1950,8 @@
     {/if}
     <div
       class="flex h-full min-h-0 flex-col"
-      inert={!!previews.current}
-      class:invisible={!!previews.current}
+      inert={!!previews.current || previews.reviewing}
+      class:invisible={!!previews.current || previews.reviewing}
     >
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />

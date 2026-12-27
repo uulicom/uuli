@@ -61,7 +61,8 @@
   }
   function key(event: KeyboardEvent) {
     if (
-      document.querySelector('[role=alertdialog]') ||
+      viewport?.closest('[inert]') ||
+      document.querySelector('[role=alertdialog],dialog[open],[aria-modal=true]') ||
       event.defaultPrevented ||
       event.altKey ||
       event.metaKey ||
@@ -230,7 +231,10 @@
     class="grid gap-2 border-t border-border-subtle bg-surface-page p-3"
     onsubmit={(e) => {
       e.preventDefault();
-      if (comment) oninsert(comment.message);
+      if (comment) {
+        oninsert(comment.message);
+        cancel();
+      }
     }}
   >
     <div class="text-small font-semibold">

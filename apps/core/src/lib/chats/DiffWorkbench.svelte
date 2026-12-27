@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Dropdown from '../ui/Dropdown.svelte';
   import Confirm from '../ui/Confirm.svelte';
@@ -12,18 +12,18 @@
   let {
     chat,
     request,
-    onclose,
+    active,
     oninsert,
     onchange
   }: {
     chat: string;
     request: NonNullable<Parameters<OpenChanges>[0]>;
-    onclose: () => void;
+    active: boolean;
     oninsert: (s: string) => void;
     onchange: () => void;
   } = $props();
   const root = $derived('/api/chats/' + encodeURIComponent(chat));
-  let dialog = $state<HTMLDialogElement>(null!);
+
   let listing = $state.raw<DiffPage>();
   let file = $state.raw<DiffFile>();
   let detail = $state.raw<DiffDetail>();
@@ -41,8 +41,7 @@
     notice = $state('');
   let preview = $state.raw<RevertPreview>();
   let discard = $state(false),
-    overwrite = $state(false),
-    leave = $state(false);
+    overwrite = $state(false);
   let focusPath: string | undefined;
   let controller: AbortController | undefined;
   const manual = $derived(preview?.files.some((f) => f.manual));
@@ -201,44 +200,32 @@
       if (!aborted(e)) failure = problem(e);
     }
   }
-  function close() {
-    if (busy || discard || preview || leave) return;
-    if (editing) leave = true;
-    else onclose();
-  }
-  function key(e: KeyboardEvent) {
-    if (
-      !e.defaultPrevented &&
-      !e.isComposing &&
-      !e.repeat &&
-      !e.altKey &&
-      e.shiftKey &&
-      (e.ctrlKey || e.metaKey) &&
-      e.key.toLowerCase() === 'd'
-    ) {
-      e.preventDefault();
-      close();
-    }
-  }
-  onMount(() => {
-    const previous = document.activeElement;
-    dialog.showModal();
-    dialog.querySelector('h2')?.focus({ preventScroll: true });
-    void refresh(
-      request.turnId ? 'turn' : request.branch ? 'branch' : 'working',
-      request.turnId ?? '',
-      request.file
-    );
-    return () => {
-      controller?.abort();
-      dialog?.close();
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus({ preventScroll: true });
-    };
+  // Switching tabs leaves the mounted review and draft alone. Only an
+  // explicit change count or branch link requests another comparison.
+  $effect(() => {
+    const next = request;
+    untrack(() => {
+      if (editing) {
+        notice = 'Add or cancel your comment before opening another change.';
+        return;
+      }
+      if (busy || loading) {
+        notice = 'Wait for this review to finish loading, then try the change again.';
+        return;
+      }
+      notice = '';
+      query = '';
+      collapsed = [];
+      void refresh(
+        next.turnId ? 'turn' : next.branch ? 'branch' : 'working',
+        next.turnId ?? '',
+        next.file
+      );
+    });
   });
+  onDestroy(() => controller?.abort());
 </script>
 
-<svelte:window onkeydown={key} />
 {#snippet stats(item: { added: number; removed: number })}
   <span class="text-caption inline-flex gap-1 font-medium tabular-nums">
     <span class="text-code-added">+{item.added}</span><span class="text-code-removed">
@@ -246,14 +233,11 @@
     </span>
   </span>
 {/snippet}
-<dialog
-  bind:this={dialog}
+<section
   aria-label="Review changes"
-  class="bg-surface-page text-body text-content-primary shadow-3 border-border-subtle rounded-16 border"
-  oncancel={(e) => {
-    e.preventDefault();
-    close();
-  }}
+  inert={!active}
+  class="absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden"
+  class:invisible={!active}
 >
   <header class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border-subtle">
     <Button
@@ -266,12 +250,10 @@
     >
       <Icon name="list" size={18} />
     </Button>
-    <h2 tabindex="-1" class="text-heading font-display font-semibold outline-none">Changes</h2>
     {#if listing}
       <Dropdown
         label="Compare changes"
         class="w-auto max-w-[17rem]"
-        portal={dialog}
         disabled={pending || loading}
         value={scope === 'turn' ? turn : scope}
         options={[
@@ -319,16 +301,6 @@
         }}
       >
         <Icon name="refresh" size={16} />
-      </Button>
-      <Button
-        size="sm"
-        variant="quiet"
-        aria-label="Close changes"
-        title="Close"
-        disabled={busy}
-        onclick={close}
-      >
-        <Icon name="x" size={18} />
       </Button>
     </div>
   </header>
@@ -527,7 +499,7 @@
           : 'Your first saved turn will appear here.'}
     </div>
   {/if}
-  {#if preview}
+  {#if active && preview}
     <Confirm
       wide
       contained
@@ -556,7 +528,7 @@
         </label>
       {/if}
     </Confirm>
-  {:else if discard && file}
+  {:else if active && discard && file}
     <Confirm
       title="Discard unstaged changes?"
       confirm="Discard changes"
@@ -571,33 +543,10 @@
           : 'The file will return to the staged version.'}
       </p>
     </Confirm>
-  {:else if leave}
-    <Confirm
-      title="Discard your review comment?"
-      confirm="Discard comment"
-      onconfirm={onclose}
-      oncancel={() => (leave = false)}
-    />
   {/if}
-</dialog>
+</section>
 
 <style>
-  dialog {
-    margin: auto;
-    inline-size: min(96vw, 94rem);
-    block-size: 92vh;
-    max-inline-size: 100%;
-    max-block-size: 100%;
-    overflow: hidden;
-  }
-  dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-  dialog::backdrop {
-    background: color-mix(in srgb, var(--color-content-primary) 20%, transparent);
-    backdrop-filter: blur(5px);
-  }
   aside {
     inline-size: clamp(14rem, 23vw, 20rem);
   }
@@ -609,11 +558,6 @@
   @media (max-width: 46rem) {
     aside {
       inline-size: min(42vw, 14rem);
-    }
-    dialog {
-      inline-size: 100vw;
-      block-size: 100vh;
-      border-radius: 0;
     }
   }
 </style>
