@@ -277,8 +277,14 @@ test('handoff diagnostics keep decisions but never briefs, model names or profil
     record('chat.handoff', { outcome: 'waiting', model: secret, brief: secret, profileId: secret });
     // @ts-expect-error only approved status values
     record('chat.handoff', { outcome: secret });
+    record('file.reuse', { outcome: 'ready' });
+    record('project.change', { action: 'create', ok: true });
+    // @ts-expect-error exports cannot include file locations or source text
+    record('file.reuse', { outcome: 'ready', path: secret, source: secret });
+    // @ts-expect-error promotions cannot include the project name or draft ID
+    record('project.change', { action: 'create', ok: true, name: secret, draft: secret });
   });
-  assert.equal(db.read(0).length, 8);
+  assert.equal(db.read(0).length, 10);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));

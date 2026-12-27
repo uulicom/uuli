@@ -6,3 +6,15 @@ export function compatibleCheckout(purpose: PreviewPurpose | undefined, checkout
   if (checkout === 'current') return false;
   return checkout !== 'resume' || purpose !== 'checkout-pr';
 }
+
+// Desktop-only review. Never send file contents or a transferable grant to a chat.
+export type CheckoutReview = {
+  branch: string;
+  sha: string;
+  token: string;
+  files: { name: string; added: boolean; bytes: number }[];
+  skipped: number;
+  unavailable: boolean;
+};
+
+export type CheckoutSelection = { token: string; files: string[] };

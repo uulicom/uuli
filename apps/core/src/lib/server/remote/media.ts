@@ -1,3 +1,4 @@
+import { inlineVersions } from '../inline-creations.ts';
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { PhoneMedia } from '@uuli/remote-protocol';
@@ -165,15 +166,20 @@ export async function mediaForChat(chat: string, messages: ChatMessage[]) {
     const parts = list.length < limit ? inlineSources(text) : [];
     if (parts.length) {
       const revision = hashOf(text);
+      const versions = inlineVersions(chat, { id: line, text });
       for (const [index, part] of parts.entries()) {
         if (list.length >= limit) break;
         const mime = types.get(part.ext)!;
-        list.push(
-          describe(
+        const version = versions[index];
+        list.push({
+          ...(version?.source === part.text && part.ext === 'html'
+            ? { artifact: { line, index: version.index, id: version.id } }
+            : {}),
+          ...describe(
             { chat, line, kind: 'inline', mime, index, revision },
             (part.ext === 'svg' ? 'Drawing ' : 'Page ') + (index + 1) + '.' + part.ext
           )
-        );
+        });
       }
     }
     if (list.length) {

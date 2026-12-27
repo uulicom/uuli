@@ -1,7 +1,21 @@
 import { error, json, isHttpError } from '@sveltejs/kit';
-import { projectChange, changeProject, library } from '#lib/server/projects.ts';
+import {
+  projectChange,
+  changeProject,
+  library,
+  reviewProjectBase,
+  returningWork
+} from '#lib/server/projects.ts';
 import { record } from '#lib/server/diagnostics.ts';
-export async function GET() {
+export async function GET(event?: { url: URL }) {
+  if (event?.url.searchParams.has('returning'))
+    return json(await returningWork(), { headers: { 'cache-control': 'no-store' } });
+  const project = event?.url.searchParams.get('review') ?? null;
+  if (project !== null)
+    return json(
+      { base: await reviewProjectBase(project) },
+      { headers: { 'cache-control': 'no-store' } }
+    );
   return json(await library(), { headers: { 'cache-control': 'no-store' } });
 }
 export async function POST({ request }) {

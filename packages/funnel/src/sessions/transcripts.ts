@@ -85,7 +85,13 @@ const PROFILE_NAMES: [SessionApp, RegExp][] = [
  */
 export async function listTranscripts(
   home: string,
-  opts: { signal?: AbortSignal; profiles?: SessionProfile[]; links?: boolean } = {}
+  opts: {
+    signal?: AbortSignal;
+    profiles?: SessionProfile[];
+    links?: boolean;
+    /** Home needs active top-level sessions, retaining duplicate IDs to reject ambiguous choices. */
+    continuations?: boolean;
+  } = {}
 ): Promise<Transcript[]> {
   const { signal } = opts;
   const root = await realpath(home).catch(() => null);
@@ -123,7 +129,8 @@ export async function listTranscripts(
       const at = await inside(dir);
       for (const f of at.files)
         if (SESSION_FILE.test(f)) add('claude', stem(f), join(dir, f), project);
-      for (const id of at.dirs) await subagents(join(dir, id, 'subagents'), id, project);
+      if (!opts.continuations)
+        for (const id of at.dirs) await subagents(join(dir, id, 'subagents'), id, project);
     });
   };
   const codex = async (dir: string, depth = 0): Promise<void> => {
@@ -177,7 +184,10 @@ export async function listTranscripts(
 
   const walk: Record<SessionApp, (profile: string) => Promise<unknown>> = {
     claude,
-    codex: (p) => Promise.all(['sessions', 'archived_sessions'].map((d) => codex(join(p, d)))),
+    codex: (p) =>
+      opts.continuations
+        ? codex(join(p, 'sessions'))
+        : Promise.all(['sessions', 'archived_sessions'].map((d) => codex(join(p, d)))),
     grok,
     cursor,
     agy
@@ -205,7 +215,7 @@ export async function listTranscripts(
   const byId = new Map<string, Transcript>();
   for (const t of sized) {
     if (!t) continue;
-    const key = [t.app, t.parent ?? '', t.id].join(':');
+    const key = opts.continuations ? t.path : [t.app, t.parent ?? '', t.id].join(':');
     if ((byId.get(key)?.mtime ?? -1) < t.mtime) byId.set(key, t);
   }
   return [...byId.values()].sort((a, b) => b.mtime - a.mtime || (a.id < b.id ? -1 : 1));
@@ -798,8 +808,13 @@ const folders = new Map<string, string>();
  * The folder a session ran in, from its first records, or null when it does not say. Cursor and
  * Antigravity never do.
  */
-export async function folderOf(t: Transcript, signal?: AbortSignal): Promise<string | null> {
-  const known = folders.get(t.path);
+export async function folderOf(
+  t: Transcript,
+  signal?: AbortSignal,
+  purpose?: 'continue'
+): Promise<string | null> {
+  // A Home link must re-check the file at every step, including when its path has been reused.
+  const known = purpose === 'continue' ? undefined : folders.get(t.path);
   if (known !== undefined) return known;
   let folder: string | null = null;
   if (t.app === 'grok') {
@@ -819,6 +834,24 @@ export async function folderOf(t: Transcript, signal?: AbortSignal): Promise<str
           // Not a record: look at the next.
         }
         const from = isObj(j) ? (isObj(j.payload) ? j.payload : j) : {};
+        if (purpose === 'continue') {
+          // A tool's headless or delegated runs aren't independent projects to pick up.
+          if (
+            t.app === 'codex' &&
+            (from.source === 'exec' ||
+              from.originator === 'codex_exec' ||
+              (isObj(from.source) && from.source.subagent))
+          )
+            return null;
+          if (
+            t.app === 'claude' &&
+            (from.isSidechain ||
+              (from.entrypoint &&
+                from.entrypoint !== 'cli' &&
+                from.entrypoint !== 'claude-desktop'))
+          )
+            return null;
+        }
         folder = str(from.cwd) || null;
         if (folder || ++seen >= 50 || rec.end > 4 * 1024 * 1024) break;
       }

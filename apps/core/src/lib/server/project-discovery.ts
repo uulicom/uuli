@@ -1,13 +1,11 @@
-import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
+import { basename } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { folderOf, listTranscripts, SESSION_APPS, type Transcript } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-import type { FoundProject, ProjectDiscovery } from '../chats/project-discovery.ts';
-import { folderAccess, guardedOf } from './folder-access.ts';
+import type { Continuations, FoundProject, ProjectDiscovery } from '../chats/project-discovery.ts';
+import { canContinue, continuations, handoff, projectScope } from './project-continuations.ts';
 import { isScratchCopy, readHome } from './homes.ts';
 import { knownProfiles } from './live/ai-sessions.ts';
-import { ordinaryWindowsPath, roots, titlesOnlyAt } from './live/scope.ts';
-import { addable } from './live/write-scope.ts';
 
 const blank = (status: ProjectDiscovery['status']): ProjectDiscovery => ({
   status,
@@ -21,14 +19,33 @@ const blank = (status: ProjectDiscovery['status']): ProjectDiscovery => ({
 const PER_APP = 200;
 const RECENT = 12;
 
-function usable(folder: string, allowed: string[]) {
-  if (!isAbsolute(folder) || folder.trim() !== folder || /[\p{C}\p{Zl}\p{Zp}]/u.test(folder))
-    return false;
-  if (process.platform === 'win32' && !ordinaryWindowsPath(folder)) return false;
-  return allowed.some((root) => {
-    const part = relative(root, folder);
-    return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
+function sessionsAt(home: string, access: AccessChoice, signal: AbortSignal, recent = false) {
+  return listTranscripts(home, {
+    signal,
+    continuations: recent,
+    profiles: knownProfiles([access.agent]),
+    links: !isScratchCopy() && !process.env.UULI_SCAN_HOME
   });
+}
+
+export async function discoverContinuations(
+  signal: AbortSignal,
+  token?: string
+): Promise<Continuations> {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!canContinue(access)) return { status: 'disabled', items: [] };
+  const home = readHome();
+  if (!home) return { status: 'unavailable', items: [] };
+  const all = await sessionsAt(home, access, signal, true);
+  const found = await continuations(all, access, signal, token, true);
+  if (JSON.stringify(await mem.getSetting('access')) !== JSON.stringify(access))
+    return { status: 'disabled', items: [] };
+  if (token && found.length !== 1) return { status: 'stale', items: [] };
+  return {
+    status: 'ready',
+    items: found.map(({ row }) => (token && !row.ownerChat ? { ...row, draft: handoff(row) } : row))
+  };
 }
 
 /** A path selects a single project's session references. It never selects a file to open. */
@@ -47,17 +64,8 @@ export async function discoverProjects(
     return blank('disabled');
   const home = readHome();
   if (!home) return blank('unavailable');
-  const allowed = [...roots(access), home];
-  const permissions = await folderAccess();
-  function readable(name: string) {
-    const guarded = guardedOf(normalize(name));
-    return !guarded || permissions[guarded] === 'allowed';
-  }
-  const sessions = await listTranscripts(home, {
-    signal,
-    profiles: knownProfiles([access.agent]),
-    links: !isScratchCopy() && !process.env.UULI_SCAN_HOME
-  });
+  const scope = await projectScope(home, access);
+  const sessions = await sessionsAt(home, access, signal);
   signal.throwIfAborted();
   const manual = new Set<string>();
   const counts = new Map<string, number>();
@@ -84,11 +92,11 @@ export async function discoverProjects(
     const folders = await Promise.all(batch.map((t) => folderOf(t, signal)));
     for (const [index, t] of batch.entries()) {
       const raw = folders[index];
-      if (!raw || !usable(raw, allowed) || !readable(raw)) continue;
+      if (!raw) continue;
       let project = checked.get(raw);
       if (project === undefined) {
-        const folder = addable(raw, access);
-        if (!folder.ok || titlesOnlyAt(folder.path, access) || !readable(folder.path)) {
+        const folder = scope.inspect(raw);
+        if (!folder?.ok || folder.managed) {
           checked.set(raw, null);
           continue;
         }

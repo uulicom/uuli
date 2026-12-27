@@ -507,6 +507,23 @@ export function verifyRequest(
           new Set(a.confirmedIds).size === a.confirmedIds.length
       );
       break;
+    case 'artifacts.list':
+      break;
+    case 'artifacts.draft':
+    case 'artifacts.project':
+    case 'artifacts.export':
+      check(id(a.id) && json(a).length <= 2048);
+      check(id(a.chatId) && id(a.line) && Number.isSafeInteger(a.index) && a.index >= 0);
+      break;
+    case 'artifacts.versions':
+    case 'artifacts.save':
+      check(id(a.chatId) && id(a.line) && Number.isSafeInteger(a.index) && a.index >= 0);
+      break;
+    case 'artifacts.read':
+    case 'artifacts.remove':
+    case 'artifacts.sync':
+      check(id(a.chatId) && id(a.id) && json(a).length <= 65536);
+      break;
     case 'chats.read':
     case 'cancel_turn':
       check(id(a.chatId));

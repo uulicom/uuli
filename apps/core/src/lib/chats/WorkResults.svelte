@@ -1,0 +1,351 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { send } from '#lib/api.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { renderFilePreview } from '#lib/ui/markdown.ts';
+  import type { WorkflowResult } from '#lib/server/workflows/results.ts';
+  import { agentsLink } from './team.ts';
+  import type { Trail } from './progress.ts';
+  import type { SidebarRun } from './sidebar-runs.ts';
+  import ActionCard from './ActionCard.svelte';
+  import WorkOutput from './WorkOutput.svelte';
+  import WorkflowChecks from './WorkflowChecks.svelte';
+
+  let {
+    parent,
+    line,
+    folder,
+    runs,
+    live
+  }: {
+    parent: string;
+    line: string;
+    folder: string;
+    runs: NonNullable<Trail['runs']>;
+    live: SidebarRun[];
+  } = $props();
+
+  const path = $derived('/api/chats/' + encodeURIComponent(parent) + '/results');
+  const runLink = (id: string) => agentsLink(folder, 'activity') + '&run=' + encodeURIComponent(id);
+  const runName = (id: string) => runs.find((r) => r.id === id)?.title ?? 'Team result';
+  const ids = $derived(new Set(runs.map((r) => r.id)));
+  // Invalidate only on a relevant change, not every activity poll.
+  const visibility = $derived(
+    JSON.stringify(
+      live
+        .filter((r) => ids.has(r.id))
+        .map((r) => [r.id, r.runstate, r.stages.map((stage) => stage.children)])
+    )
+  );
+
+  let root: HTMLDivElement;
+  let visible = $state(false);
+  let retry = $state(0);
+  let results = $state<WorkflowResult[]>([]);
+  let failed = $state(false);
+  let selected = $state('');
+  let busy = $state(false);
+  let message = $state('');
+  let review = $state<{
+    task: string;
+    path: string;
+    patch?: string;
+    saved?: boolean;
+    loading?: boolean;
+  }>();
+
+  onMount(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          visible = true;
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '350px' }
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
+  });
+  $effect(() => {
+    if (!visible) return;
+    visibility;
+    retry;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    results = [];
+    review = undefined;
+    message = '';
+    failed = false;
+    void send<WorkflowResult[]>(
+      path + '?' + new URLSearchParams({ line }),
+      'GET',
+      undefined,
+      undefined,
+      signal
+    )
+      .then((next) => {
+        if (!signal.aborted) results = next;
+      })
+      .catch(() => {
+        if (!signal.aborted) failed = true;
+      });
+    return () => controller.abort();
+  });
+
+  const issues = $derived(
+    runs.filter((r) => ['Failed', 'Needs input', 'Ready for review'].includes(r.status))
+  );
+  const outputs = $derived(
+    results
+      .flatMap((row) => row.files.map((file) => ({ file, row })))
+      .sort((a, b) => Number(!!b.file.media) - Number(!!a.file.media))
+  );
+  const copies = $derived(results.filter((row) => row.copy));
+  const active = $derived(outputs.find((o) => o.file.id === selected) ?? outputs[0]);
+  const primary = $derived(active?.row ?? copies[0]);
+  const currentCopy = $derived(copies.find((r) => r.task === primary?.copyTask));
+  const changes = $derived(copies.reduce((count, r) => count + (r.copy?.changes.length ?? 0), 0));
+  const checks = $derived(results.flatMap((row) => row.checks));
+  const blockers = $derived(results.reduce((sum, r) => sum + r.blockers, 0));
+  const finished = $derived(
+    runs.every((run) => run.status === 'Completed') && !blockers && checks.every((c) => c.passed)
+  );
+
+  const failedChecks = $derived(checks.filter((c) => !c.passed).length);
+  const evidence = $derived(
+    [
+      changes && changes + (changes === 1 ? ' changed file' : ' changed files'),
+      checks.length &&
+        (failedChecks
+          ? failedChecks + (failedChecks === 1 ? ' failed check' : ' failed checks')
+          : checks.length + (checks.length === 1 ? ' check' : ' checks')),
+      runs.length + (runs.length === 1 ? ' run' : ' runs')
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  );
+
+  async function inspect(row: WorkflowResult, file?: string) {
+    if (busy) return;
+    const current = row.task;
+    if (file && review?.task === current && review.path === file) {
+      review = undefined;
+      return;
+    }
+    busy = true;
+    message = '';
+    if (file) review = { task: current, path: file, loading: true };
+    try {
+      const response = await send<{ patch?: string; saved?: boolean; ok?: boolean }>(path, 'POST', {
+        line,
+        task: current,
+        ...(file ? { action: 'review', file } : { action: 'folder' })
+      });
+      if (!results.includes(row)) return;
+      if (file)
+        review = { task: current, path: file, patch: response.patch, saved: response.saved };
+      else if (!response.ok)
+        message = 'Couldn’t open this working copy. Check the team chat for its latest location.';
+    } catch {
+      if (!results.includes(row)) return;
+      if (file) review = undefined;
+      message = 'Couldn’t check the working copy. Try refreshing the files.';
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#snippet links()}
+  <nav aria-label="Run details" class="grid gap-1.5 text-small">
+    {#each runs as run (run.id)}
+      <a
+        class="flex items-center gap-2 text-content-link hover:underline w-fit max-w-full"
+        href={runLink(run.id)}
+      >
+        <span class="truncate">{run.title}</span>
+        <span class="shrink-0 text-content-secondary">{run.status}</span>
+        <Icon name="arrow-right" size={14} />
+      </a>
+    {/each}
+  </nav>
+{/snippet}
+
+{#snippet copyActions(row: WorkflowResult)}
+  {#if row.copy?.preview}
+    <a
+      class="text-small text-content-link hover:underline"
+      href={row.copy.preview}
+      target="_blank"
+      rel="noreferrer"
+    >
+      Open preview ↗
+    </a>
+  {/if}
+  <Button variant="secondary" size="sm" disabled={busy} onclick={() => void inspect(row)}>
+    <Icon name="folder" size={14} /> Open working copy
+  </Button>
+{/snippet}
+
+{#snippet actions()}
+  {#if currentCopy}{@render copyActions(currentCopy)}{/if}
+{/snippet}
+
+<div bind:this={root} class="grid min-w-0 gap-2">
+  {#if primary}
+    <ActionCard
+      icon={active ? 'file' : 'layers'}
+      tone={finished ? 'done' : 'neutral'}
+      label={finished ? (active ? 'Saved on this computer' : 'Working copy') : 'Team progress'}
+      title={runName(primary.run)}
+    >
+      {#snippet headerEnd()}
+        {#if active && outputs.length > 1}
+          <Dropdown
+            label="Saved files"
+            size="sm"
+            class="max-w-full @md:ms-auto @md:max-w-[45%]"
+            value={active.file.id}
+            options={outputs.map(({ file, row }) => ({
+              value: file.id,
+              label: file.name + (runs.length > 1 ? ' · ' + runName(row.run) : '')
+            }))}
+            onchange={(value) => (selected = value)}
+          />
+        {:else if active}
+          <span class="text-small text-content-secondary copyable wrap-anywhere @md:ms-auto">
+            {active.file.name}
+          </span>
+        {/if}
+      {/snippet}
+      {#if active}
+        {#key active.file.id}
+          <WorkOutput
+            {parent}
+            {line}
+            file={active.file}
+            child={active.row.child}
+            {actions}
+            refresh={() => retry++}
+          />
+        {/key}
+      {:else}
+        <div class="action-footer">{@render actions()}</div>
+      {/if}
+      {#if message}<div class="action-footer text-small" role="status">
+          {message}<Button size="sm" variant="quiet" onclick={() => retry++}>Refresh files</Button>
+        </div>{/if}
+      {#if blockers}
+        <p class="text-small text-content-secondary">
+          {blockers}
+          {blockers === 1 ? 'issue needs' : 'issues need'} review before you continue.
+        </p>
+      {/if}
+      <details
+        class="group/results text-small text-content-secondary border-border-subtle border-t pt-2"
+      >
+        <summary
+          class="flex w-fit items-center gap-1 cursor-pointer list-none hover:text-accent-label"
+        >
+          <Icon name="chevron-right" size={14} class="shrink-0 group-open/results:rotate-90" />
+          Review · {evidence}
+        </summary>
+        <div class="grid min-w-0 gap-3 pt-3">
+          {#each copies as row (row.task)}
+            {#if row.copy}
+              {@const copy = row.copy}
+              <div class="grid min-w-0 gap-2">
+                {#if copies.length > 1 || row.run !== primary.run}
+                  <p class="font-semibold wrap-anywhere">{runName(row.run)}</p>
+                {/if}
+                <div class="action-footer">
+                  {#if row.task !== currentCopy?.task}{@render copyActions(row)}{/if}
+                  <a
+                    class="text-content-link hover:underline"
+                    href={'/chats/' + encodeURIComponent(row.child)}
+                  >
+                    Open team chat →
+                  </a>
+                </div>
+                {#if copy.changes.length}
+                  <div class="max-h-96 overflow-auto">
+                    {#each copy.changes as file}
+                      {@const expanded = review?.task === row.task && review.path === file.path}
+                      <button
+                        type="button"
+                        class="row pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-1 text-start font-mono text-caption"
+                        disabled={busy}
+                        aria-expanded={expanded}
+                        onclick={() => void inspect(row, file.path)}
+                      >
+                        <span class="min-w-0 flex-1 wrap-anywhere">{file.path}</span>
+                        {#if file.added !== undefined && file.removed !== undefined}
+                          <span class="text-content-secondary">+{file.added} −{file.removed}</span>
+                        {/if}
+                        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
+                      </button>
+                      {#if expanded && review}
+                        {#if review.patch}
+                          {#if review.saved}<p class="text-caption text-content-secondary">
+                              Saved file
+                            </p>{/if}
+                          <div class="markdown copyable max-h-72 overflow-auto text-caption">
+                            {@html renderFilePreview('changes.diff', review.patch)}
+                          </div>
+                        {:else}
+                          <p class="text-small text-content-secondary" role="status">
+                            {review.loading
+                              ? 'Reading changes…'
+                              : 'No current diff is available. Open the working copy to review this file.'}
+                          </p>
+                        {/if}
+                      {/if}
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {/each}
+          {#if active && !copies.some((r) => r.child === active?.row.child)}
+            <a
+              class="text-content-link w-fit hover:underline"
+              href={'/chats/' + encodeURIComponent(active.row.child)}
+            >
+              View source chat →
+            </a>
+          {/if}
+          <WorkflowChecks {checks} />
+          {@render links()}
+        </div>
+      </details>
+    </ActionCard>
+  {:else}
+    {@render links()}
+    <WorkflowChecks {checks} />
+    {#if failed}
+      <button
+        type="button"
+        class="text-small text-content-link w-fit hover:underline"
+        onclick={() => retry++}
+      >
+        Try loading files again
+      </button>
+    {/if}
+  {/if}
+  {#each primary ? issues : [] as run (run.id)}
+    <a
+      href={runLink(run.id)}
+      class="text-small text-content-link w-fit wrap-anywhere hover:underline"
+    >
+      {run.status === 'Failed'
+        ? 'Review what stopped'
+        : run.status === 'Needs input'
+          ? 'Respond in'
+          : 'Review'}
+      {run.title} →
+    </a>
+  {/each}
+</div>

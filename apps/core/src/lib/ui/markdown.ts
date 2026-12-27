@@ -188,13 +188,13 @@ export function renderMarkdown(md: string): string {
   return render(md);
 }
 type Part = { html: string } | { drawing: string } | { page: string; code: string };
-export function answerParts(md: string): Part[] {
+export function answerParts(md: string, highlight = true): Part[] {
   const parts: Part[] = [];
-  const html = render(md, parts);
+  const html = render(md, parts, highlight);
   if (html) parts.push({ html });
   return parts;
 }
-function render(md: string, parts?: Part[]): string {
+function render(md: string, parts?: Part[], highlight = true): string {
   const lines = md.replace(/\r/g, '').split('\n');
   const out: string[] = [];
   let para: string[] = [];
@@ -272,8 +272,14 @@ function render(md: string, parts?: Part[]): string {
         /^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>[\s\S]*<\/html>\s*$/i.test(source)
       ) {
         if (out.length) parts.push({ html: out.splice(0).join('') });
-        parts.push({ page: source, code: codeBlock(source, language) });
-      } else out.push(codeBlock(source, language));
+        // Draft cards render the preview directly, so highlight source only on demand.
+        parts.push({
+          page: source,
+          get code() {
+            return highlight ? codeBlock(source, language) : '';
+          }
+        });
+      } else out.push(codeBlock(source, highlight ? language : ''));
       continue;
     }
     // A table: a row of cells, then its rule (|---|---|), then rows.

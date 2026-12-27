@@ -132,6 +132,17 @@ for (const cli of ['codex', 'claude', 'grok'] as const)
         assert.ok(answerPermit(card.id, card.code, !!selection, undefined, undefined, selection));
         assert.equal(await request, !!selection);
       }
+      // The third card is a tip, not permission to run. Declining clears it.
+      for (const [n, allow] of [true, true, false, false].entries()) {
+        const request = grant.command('git diff --stat', dir, 'Review the diff', signal);
+        for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+        const card = permitAsks()[0];
+        assert.ok(card.local?.nativeCommand);
+        assert.equal(!!card.local.repeat?.suggestSession, n === 2);
+        assert.equal(card.local.repeat?.selected, undefined);
+        assert.ok(answerPermit(card.id, card.code, allow));
+        assert.equal(await request, allow);
+      }
       await decide('npm test', 'session');
       assert.equal(await grant.command('npm test', dir, 'Again', signal), true);
       await decide('npm test -- --help');

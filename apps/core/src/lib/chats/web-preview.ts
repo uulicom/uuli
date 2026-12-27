@@ -83,7 +83,8 @@ export function placePreview(
   pinned: () => boolean,
   streaming: () => boolean,
   onStill: (url: string) => void,
-  onState: (s: 'ready' | 'static' | 'loading') => void
+  onState: (s: 'ready' | 'static' | 'loading') => void,
+  sync?: (exchange: (packet: string) => Promise<string | undefined>) => Promise<void>
 ) {
   const shell = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
   if (!shell || source.length > 2 * 1024 * 1024) {
@@ -141,10 +142,39 @@ export function placePreview(
       });
   };
   prepare.add(beforeScroll);
+  let exchangeWork: Promise<void> | undefined;
+  const exchange = async (packet: string) => {
+    const [, reply] = await shell.invoke('artifact', { id, packet });
+    return reply || undefined;
+  };
+  const timer = sync
+    ? setInterval(() => {
+        if (ended || !sent || state !== 'ready' || exchangeWork || document.hidden) return;
+        exchangeWork = sync(exchange).finally(() => {
+          exchangeWork = undefined;
+        });
+      }, 300)
+    : undefined;
   const release = () => {
+    clearInterval(timer);
     if (!sent) return;
     sent = false;
-    void shell.invoke('artifact', { id }).catch(() => {});
+    const remove = () => void shell.invoke('artifact', { id }).catch(() => {});
+    if (!sync || state !== 'ready') {
+      remove();
+      return;
+    }
+    // Park the native child immediately, then drain the iframe's last
+    // postMessage before destroying it, including a click just before Back.
+    void shell
+      .invoke('artifact', { id, bounds: [innerWidth, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] })
+      .catch(() => {});
+    void (async () => {
+      await exchangeWork;
+      await sync(exchange);
+      await new Promise((resolve) => setTimeout(resolve, 75));
+      await sync(exchange);
+    })().finally(remove);
   };
   const step = async (time: number) => {
     if (ended) return;

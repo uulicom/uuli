@@ -256,3 +256,13 @@ char *artifact_frame(const char *identifier, int capture) {
     return NULL;
 }
 void artifact_frame_free(char *frame) { free(frame); }
+
+// A fixed host-side exchange. Never evaluate a script supplied by the page.
+void artifact_exchange(const char *identifier, const char *script, void *context,
+                       void (*finish)(void *, const char *)) {
+    Artifact *view = views[@(identifier)];
+    if (!view || !view.ready) { finish(context, NULL); return; }
+    [view.page evaluateJavaScript:@(script) completionHandler:^(id value, NSError *error) {
+        finish(context, !error && [value isKindOfClass:NSString.class] ? [value UTF8String] : NULL);
+    }];
+}

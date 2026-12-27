@@ -15,6 +15,7 @@ mod artifact;
 #[cfg(target_os = "linux")]
 #[path = "artifact_linux.rs"]
 mod artifact;
+mod artifact_store;
 mod awake;
 #[cfg(any(test, not(target_os = "macos")))]
 mod desktop_frame;

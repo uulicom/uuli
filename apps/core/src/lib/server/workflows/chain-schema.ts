@@ -107,6 +107,11 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     (developer !== undefined && typeof developer !== 'boolean') ||
     (developer && (!batch.developer || worktrees)) ||
     (worktrees && !batch.base) ||
+    (batch.requiresCopy && !worktrees && !developer) ||
+    (batch.requiresCopy &&
+      developer &&
+      batch.developer === 'direct' &&
+      batch.tasks.some((t) => t.preview)) ||
     (!worktrees && !(developer && batch.developer === 'isolated') && (commands || autoSave)) ||
     (commandPrefixes !== undefined && (!commands || !prefixes.safeParse(commandPrefixes).success))
   )

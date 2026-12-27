@@ -12,6 +12,7 @@ export interface LinkedText {
 
 export interface Toast {
   id: number;
+  view?: string;
   /** The whole line, as plain text. */
   text: string;
   undo?: () => void | Promise<void>;
@@ -34,4 +35,10 @@ export function toast(text: string, undo?: Toast['undo']) {
 
 export function dismiss(id: number) {
   toasts.list = toasts.list.filter((t) => t.id !== id);
+}
+
+export function savedToast() {
+  const id = next++;
+  toasts.list = [{ id, text: 'Saved to My Artifacts', view: '/artifacts' }];
+  setTimeout(() => dismiss(id), 4200);
 }

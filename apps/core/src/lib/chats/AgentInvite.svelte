@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { atCursor, recipients, routing } from './mentions.ts';
+  import { atCursor, recipients, routing, reviewSuggestion } from './mentions.ts';
   import { AI_NAME } from './progress.ts';
   import { tick, untrack } from 'svelte';
   import { Portal } from 'bits-ui';
@@ -17,6 +17,7 @@
     context,
     text,
     answer,
+    reviewable = false,
     box,
     clear,
     conversation,
@@ -27,6 +28,7 @@
     context?: string | null;
     text: string;
     answer: string;
+    reviewable?: boolean;
     box?: HTMLTextAreaElement;
     clear: () => void;
     conversation?: TeamLibrary;
@@ -95,9 +97,19 @@
     };
   });
   const needed = $derived(
-    !!conversation || /(?:^|\s)@/u.test(text) || open || creating || !!picked.length
+    (reviewable && !library) ||
+      !!conversation ||
+      /(?:^|\s)@/u.test(text) ||
+      open ||
+      creating ||
+      !!picked.length
   );
   const list = $derived((library?.agents ?? []).filter((a) => a.id !== directId));
+  const review = $derived(
+    reviewable && !text && !open && !problem && !picked.length
+      ? reviewSuggestion(library, directId)
+      : undefined
+  );
   const tokens = $derived(recipients(text, list));
   const tagged = $derived(Array.from(new Map(tokens.map((t) => [t.agent.id, t.agent])).values()));
   const host = $derived(library?.agents.find((a) => a.id === directId)?.name ?? 'Uuli');
@@ -269,6 +281,21 @@
     if (open && e.key === 'Escape' && !e.defaultPrevented) close();
   }}
 />
+{#if review}
+  {@const suggestion = review}
+  <button
+    type="button"
+    class="pressable text-small inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 font-medium text-accent-label hover:bg-accent-surface"
+    title="Prepare a review request you can edit"
+    onclick={() => {
+      if (!text && reviewable) insert(suggestion.message, 0, 0);
+    }}
+  >
+    <AgentFace agent={suggestion.agent} size={20} /><span class="truncate">
+      Ask {suggestion.agent.name} to review
+    </span>
+  </button>
+{/if}
 <div class="relative" bind:this={root}>
   <button
     type="button"

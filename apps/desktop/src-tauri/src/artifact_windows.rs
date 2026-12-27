@@ -487,6 +487,7 @@ pub async fn artifact(
     window: tauri::WebviewWindow,
     id: String,
     html: Option<String>,
+    packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
 ) -> std::result::Result<(i32, Option<String>), ()> {
@@ -499,9 +500,34 @@ pub async fn artifact(
     {
         return Err(());
     }
+    let script = packet
+        .as_deref()
+        .map(super::artifact_store::exchange)
+        .transpose()?;
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     window
         .with_webview(move |host| {
+            if let Some(script) = script {
+                // SAFETY: this runs on the controller's STA and the handler owns tx.
+                VIEWS.with_borrow(|views| unsafe {
+                    let Some(view) = views.get(&id) else { return };
+                    let controller = view.controller.borrow();
+                    let Some(c) = controller.as_ref() else { return };
+                    if let Ok(page) = c.CoreWebView2() {
+                        let _ = page.ExecuteScript(
+                            &HSTRING::from(script),
+                            &ExecuteScriptCompletedHandler::create(Box::new(move |hr, value| {
+                                if hr.is_ok() {
+                                    let _ = tx
+                                        .try_send((2, serde_json::from_str::<String>(&value).ok()));
+                                }
+                                Ok(())
+                            })),
+                        );
+                    }
+                });
+                return;
+            }
             // SAFETY: Tauri invokes this on the controller's STA.
             let result = unsafe { place(host.controller().clone(), id, html, bounds) };
             let _ = tx.try_send((result.unwrap_or(-1), None));

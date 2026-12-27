@@ -2,7 +2,27 @@
 use std::ffi::{c_char, c_void, CStr, CString};
 use tauri::WebviewWindow;
 
+type Reply = tauri::async_runtime::Sender<(i32, Option<String>)>;
+extern "C" fn finish(ctx: *mut c_void, value: *const c_char) {
+    // SAFETY: WebKit completes exactly once, on the main thread. Copy
+    // the temporary NSString bytes before returning to the caller.
+    unsafe {
+        let tx = Box::from_raw(ctx.cast::<Reply>());
+        let result = if value.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(value).to_string_lossy().into_owned())
+        };
+        let _ = tx.try_send((2, result));
+    }
+}
 extern "C" {
+    fn artifact_exchange(
+        id: *const c_char,
+        script: *const c_char,
+        ctx: *mut c_void,
+        finish: extern "C" fn(*mut c_void, *const c_char),
+    );
     fn artifact_frame(id: *const c_char, capture: i32) -> *mut c_char;
     fn artifact_frame_free(frame: *mut c_char);
     fn artifact_place(
@@ -18,6 +38,7 @@ pub async fn artifact(
     window: WebviewWindow,
     id: String,
     html: Option<String>,
+    packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
 ) -> Result<(i32, Option<String>), ()> {
@@ -32,9 +53,27 @@ pub async fn artifact(
     }
     let key = CString::new(id).map_err(|_| ())?;
     let source = html.map(CString::new).transpose().map_err(|_| ())?;
+    let script = packet
+        .as_deref()
+        .map(super::artifact_store::exchange)
+        .transpose()?;
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     window
         .with_webview(move |host| {
+            if let Some(script) = script {
+                if let Ok(js) = CString::new(script) {
+                    // SAFETY: both strings are copied synchronously, finish owns the sender.
+                    unsafe {
+                        artifact_exchange(
+                            key.as_ptr(),
+                            js.as_ptr(),
+                            Box::into_raw(Box::new(tx)).cast(),
+                            finish,
+                        )
+                    }
+                }
+                return;
+            }
             // SAFETY: all pointers live for the duration of this main-thread call.
             let status = unsafe {
                 artifact_place(

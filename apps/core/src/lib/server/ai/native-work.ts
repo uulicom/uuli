@@ -634,7 +634,10 @@ export async function offerNativeWork(
         );
         if (ok === null && current() && !stop.aborted)
           notice(name + ' approval expired. Request the action again to continue.');
-        if (!ok || stop.aborted || !(await allowed()) || !current() || stop.aborted) return false;
+        if (!ok || stop.aborted || !(await allowed()) || !current() || stop.aborted) {
+          approval?.declined();
+          return false;
+        }
         approval?.remember();
         return true;
       } finally {

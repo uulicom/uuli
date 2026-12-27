@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import type { AccessChoice, WriteFolder } from '@uuli/contract';
 import { available, chooseProjectFolder, isUnavailable } from '@uuli/platform';
 import { memory } from '@uuli/memory';
-import { workDefault } from '#lib/server/folder-defaults.ts';
+import { isolateByDefault, workDefault } from '#lib/server/folder-defaults.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { changeBytes, KEEP_DAYS } from '#lib/server/live/journal.ts';
@@ -31,7 +31,7 @@ export async function GET(event?: { url: URL }) {
     asked: access?.liveWrites !== undefined,
     reads: access?.liveReads === true,
     picked: !!access?.agent,
-    isolated: (await (await memory()).getSetting<boolean>(workDefault)) === true,
+    isolated: await isolateByDefault(undefined, 'review'),
     create: access?.autoCreateFiles === true,
     edit: access?.autoEditFiles === true,
     folders: await Promise.all(

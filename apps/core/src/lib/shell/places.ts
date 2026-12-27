@@ -25,6 +25,14 @@ export const PLACES: Place[] = [
     words: ['today', 'dashboard']
   },
   {
+    href: '/artifacts',
+    label: 'My Artifacts',
+    help: 'open saved pages and interactive checklists',
+    icon: 'layers',
+    group: 'you',
+    words: ['pages', 'saved', 'checklists']
+  },
+  {
     href: '/list',
     label: 'Tasks',
     help: 'manage commitments and dates',

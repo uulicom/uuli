@@ -1,5 +1,15 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { Tooltip } from 'bits-ui';
+  import { untrack, onMount } from 'svelte';
+  import {
+    controls,
+    layoutKey,
+    readLayout,
+    showControl,
+    type Control,
+    type Layout
+  } from './composer-controls.ts';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import { NO_AI_LINE } from '#lib/no-ai.ts';
@@ -60,6 +70,45 @@
   );
   const locked = $derived((disabled && !chat) || saving || checking);
   const changed = $derived(defaults ? !!(selected?.model || selected?.effort) : !!choice);
+  let layout = $state(readLayout(null));
+  let editing = $state(false);
+  let discover = $state(false);
+  onMount(() => {
+    if (defaults) return;
+    function load() {
+      try {
+        const stored = localStorage.getItem(layoutKey);
+        layout = readLayout(stored);
+        discover = stored === null;
+      } catch {
+        /* In-memory layout only. */
+      }
+    }
+    load();
+    function sync(event: StorageEvent) {
+      if (event.key === layoutKey || event.key === null) load();
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  });
+  function remember(next: Layout) {
+    layout = next;
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(next));
+    } catch {
+      toast('Controls changed for this view only.');
+    }
+  }
+  function pin(key: Control) {
+    remember({
+      ...layout,
+      pinned: layout.pinned.includes(key)
+        ? layout.pinned.filter((k) => k !== key)
+        : [...layout.pinned, key]
+    });
+  }
+  const visible = (name: Control) =>
+    defaults || showControl(name, layout, editing, choice?.override, choice?.mode);
   const automatic = (s: string) => (s ? pretty(s) + ' (default)' : 'Profile default');
 
   let verified = $state('');
@@ -274,26 +323,28 @@
       />
     {/if}
     {#if active && selected}
-      {#if defaults}<span class="text-small text-content-muted">Model</span>{/if}
-      <Dropdown
-        size="sm"
-        label="Model"
-        class={defaults ? '' : style}
-        disabled={locked || !active.models.length}
-        value={selected.model}
-        options={[
-          {
-            value: '',
-            label: automatic(
-              active.models.find((m) => m.id === active.inherited.model)?.label ??
-                active.inherited.model
-            )
-          },
-          ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
-        ]}
-        onchange={(model) => change({ model, effort: '' })}
-      />
-      {#if model?.efforts.length}
+      {#if visible('Model')}
+        {#if defaults}<span class="text-small text-content-muted">Model</span>{/if}
+        <Dropdown
+          size="sm"
+          label="Model"
+          class={defaults ? '' : style}
+          disabled={locked || !active.models.length}
+          value={selected.model}
+          options={[
+            {
+              value: '',
+              label: automatic(
+                active.models.find((m) => m.id === active.inherited.model)?.label ??
+                  active.inherited.model
+              )
+            },
+            ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
+          ]}
+          onchange={(model) => change({ model, effort: '' })}
+        />
+      {/if}
+      {#if model?.efforts.length && visible('Reasoning')}
         {#if defaults}<span class="text-small text-content-muted">Reasoning</span>{/if}
         <Dropdown
           size="sm"
@@ -316,18 +367,20 @@
       {/if}
       {#if !defaults && supportsAuto(active.cli)}
         {@const profile = active}
-        {#key (chat ?? 'home') + profile.id}
-          <ModePicker
-            {chat}
-            {locked}
-            active={disabled}
-            {style}
-            value={choice?.mode ?? 'ask'}
-            provider={AI_NAME[profile.cli] + ' · ' + profile.label}
-            onchange={(mode, scope) =>
-              void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
-          />
-        {/key}
+        {#if visible('Mode')}
+          {#key (chat ?? 'home') + profile.id}
+            <ModePicker
+              {chat}
+              {locked}
+              active={disabled}
+              {style}
+              value={choice?.mode ?? 'ask'}
+              provider={AI_NAME[profile.cli] + ' · ' + profile.label}
+              onchange={(mode, scope) =>
+                void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
+            />
+          {/key}
+        {/if}
         {#if platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
           <button
             type="button"
@@ -373,6 +426,59 @@
         </a>
       {/if}
     {/if}
+    {#if !defaults && active && selected}
+      <Tooltip.Provider delayDuration={200}>
+        <Tooltip.Root>
+          <Tooltip.Trigger
+            type="button"
+            class="pressable relative inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-8 hover:bg-surface-card-hover {editing
+              ? 'bg-accent-surface text-accent-label'
+              : 'text-content-secondary'}"
+            aria-label="Composer controls"
+            aria-expanded={editing}
+            onclick={() => {
+              editing = !editing;
+              if (discover) {
+                discover = false;
+                remember(layout);
+              }
+            }}
+          >
+            <Icon name="settings" size={17} />
+            {#if discover}
+              <span
+                aria-hidden="true"
+                class="bg-accent-label absolute top-1 end-1 size-1.5 rounded-full"
+              ></span>
+            {/if}
+          </Tooltip.Trigger>
+          <Tooltip.Portal>
+            <Tooltip.Content
+              role="tooltip"
+              side="top"
+              sideOffset={6}
+              collisionPadding={12}
+              class="bg-surface-card border-border-control text-content-primary text-small z-50 max-w-60 rounded-10 border px-3 py-2 shadow-2"
+            >
+              {#if editing}
+                Close composer controls
+              {:else}
+                <strong class="block">Customize your AI</strong>
+                <span class="text-content-secondary">
+                  Choose your model{model?.efforts.length
+                    ? supportsAuto(active.cli)
+                      ? ', reasoning and mode'
+                      : ' and reasoning'
+                    : supportsAuto(active.cli)
+                      ? ' and mode'
+                      : ''}. Pin the controls you use most.
+                </span>
+              {/if}
+            </Tooltip.Content>
+          </Tooltip.Portal>
+        </Tooltip.Root>
+      </Tooltip.Provider>
+    {/if}
     {#if disabled && chat}
       <span class="text-caption text-content-muted">
         Profile and model changes apply to the next message.
@@ -387,6 +493,41 @@
       >
         {defaults ? 'Use profile defaults' : 'Reset'}
       </button>
+    {/if}
+    {#if editing && !defaults && active && selected}
+      <div
+        class="flex w-full flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle py-2 ps-2 text-small text-content-secondary"
+        role="group"
+        aria-label="Composer layout"
+      >
+        <span class="inline-flex items-center gap-2">
+          <Toggle
+            label="Show advanced controls"
+            checked={layout.advanced}
+            onchange={(advanced) => remember({ ...layout, advanced })}
+          />
+          Show advanced controls
+        </span>
+        {#if !layout.advanced}
+          <span class="inline-flex flex-wrap items-center gap-1">
+            <span class="text-content-muted me-1">Keep visible</span>
+            {#each controls as key}
+              {@const pinned = layout.pinned.includes(key)}
+              <button
+                type="button"
+                class="pressable inline-flex items-center rounded-8 gap-1 px-2 py-1 {pinned
+                  ? 'text-accent-label bg-accent-surface'
+                  : 'hover:bg-surface-card-hover'}"
+                aria-label={'Pin ' + key}
+                aria-pressed={pinned}
+                onclick={() => pin(key)}
+              >
+                <Icon name="pushpin" size={14} />{key}
+              </button>
+            {/each}
+          </span>
+        {/if}
+      </div>
     {/if}
     {#if platform.linuxDesktop && active && active.cli !== 'ollama' && active.cli !== 'lmstudio' && chat && !defaults}
       <button

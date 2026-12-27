@@ -369,3 +369,179 @@ test(
     }
   }
 );
+
+test(
+  'bringing edits pins the project, branch, commit and reviewed files without touching the original',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { reviewCheckout } = await import('#lib/server/live/worktree.ts');
+    const { chat, folder, project, git, mem } = await fixture('Bayside');
+    const file = join(project, 'hello.txt');
+    writeFileSync(file, 'hello');
+    git('add', 'hello.txt');
+    git('commit', '-m', 'Hello');
+    const sha = git('rev-parse', 'HEAD');
+    git('branch', 'other');
+    writeFileSync(file, 'staged');
+    git('add', 'hello.txt');
+    writeFileSync(file, 'working');
+    mkdirSync(join(project, 'src'));
+    writeFileSync(join(project, 'src', 'new.txt'), 'new');
+    writeFileSync(join(project, 'unselected.txt'), 'unselected');
+    writeFileSync(join(project, '.env.local'), 'fiction');
+    writeFileSync(join(project, 'setup.log'), 'ignored');
+    writeFileSync(join(project, 'data.txt'), 'token=madeup-example');
+    writeFileSync(join(project, 'picture.bin'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(project, 'notes.txt'), 'token=madeup-example');
+    writeFileSync(join(project, 'package.json'), '{"scripts":{"start":"anything"}}');
+    const { symlinkSync, linkSync } = await import('node:fs');
+    symlinkSync(file, join(project, 'link.txt'));
+    linkSync(join(project, 'data.txt'), join(project, 'hardlink.txt'));
+    const identity = developerIdentity(folder.id, project);
+    await mem.setSetting(folderKey(folder.id), {
+      project,
+      isolated: true,
+      checkoutSetup: { ...setup, identity },
+      developer: { scope: 'folder', identity, connections: [] }
+    });
+    const review = await reviewCheckout(chat, project);
+    assert.ok(review);
+    assert.equal(review.branch, 'main');
+    assert.equal(review.sha, sha);
+    assert.deepEqual(review.files.map((f) => f.name).sort(), [
+      'hello.txt',
+      'src/new.txt',
+      'unselected.txt'
+    ]);
+    assert.ok(review.skipped >= 5);
+    assert.equal(JSON.stringify(review).includes('fiction'), false);
+    const start = (files: string[], token = review.token) =>
+      beginWork(chat, project, 'head', undefined, true, undefined, [], { token, files });
+    for (const disallowed of [
+      '.env.local',
+      'setup.log',
+      'missing.txt',
+      '../outside',
+      'link.txt',
+      'hardlink.txt',
+      'picture.bin'
+    ]) {
+      assert.equal((await start([disallowed])).ok, false);
+    }
+    writeFileSync(file, 'changed');
+    assert.equal((await start(['hello.txt'])).ok, false);
+    writeFileSync(file, 'working');
+    git('symbolic-ref', 'HEAD', 'refs/heads/other');
+    assert.equal((await start(['hello.txt'])).ok, false);
+    git('symbolic-ref', 'HEAD', 'refs/heads/main');
+    const previous = git('status', '--porcelain=v1', '--untracked-files=all');
+    const result = await start(['hello.txt', 'src/new.txt']);
+    assert.ok(result.ok, result.ok ? '' : result.message);
+    const tree = result.session.worktree!;
+    assert.equal(readFileSync(join(tree.folder, 'hello.txt'), 'utf8'), 'working');
+    assert.equal(readFileSync(join(tree.folder, 'src', 'new.txt'), 'utf8'), 'new');
+    for (const name of [
+      '.env.local',
+      'setup.log',
+      'link.txt',
+      'picture.bin',
+      'unselected.txt',
+      'models/assets'
+    ])
+      assert.equal(existsSync(join(tree.folder, name)), false);
+    assert.equal(git('show', ':hello.txt'), 'staged');
+    assert.equal(readFileSync(file, 'utf8'), 'working');
+    assert.equal(git('status', '--porcelain=v1', '--untracked-files=all'), previous);
+    stopSession(chat);
+    const resume = await reviewCheckout(chat, project, tree.branch);
+    assert.ok(resume);
+    assert.equal(resume.sha, sha);
+    assert.equal(resume.branch, tree.branch);
+    assert.deepEqual(resume.files, []);
+    const again = await beginWork(chat, project, 'resume', tree.branch, false, undefined, [], {
+      token: resume.token,
+      files: []
+    });
+    assert.ok(again.ok);
+    assert.equal(again.session.folder, tree.folder);
+    stopSession(chat);
+    await mem.setSetting('access', { ...access, titlesOnly: [project] });
+    assert.equal((await start(['hello.txt'])).ok, false);
+    assert.deepEqual((await reviewCheckout(chat, project))?.files, []);
+    await mem.setSetting('access', access);
+  }
+);
+
+test('the desktop work route reviews only the linked project, then resumes exactly its saved working copy', async (t) => {
+  const { worktreeMissing } = await import('#lib/server/live/worktree.ts');
+  if (worktreeMissing()) return t.skip('Isolated Git is unavailable on this host');
+  const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+  const { projectKey } = await import('#lib/server/folder-defaults.ts');
+  const { chat, project, git, mem } = await fixture('Darling');
+  const source = join(home, 'Garden');
+  git('worktree', 'add', '-q', '-b', 'garden/planting', '--', source);
+  await mem.setSetting(projectKey(chat), source);
+  writeFileSync(join(source, 'index.html'), '<h1>Ready</h1>');
+  const send = async (body: Record<string, unknown>) =>
+    POST({
+      params: { id: chat },
+      request: new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  await assert.rejects(send({ reviewChanges: project }), { status: 400 });
+  const response = await send({ reviewChanges: source });
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const { review } = await response.json();
+  assert.equal(review.branch, 'garden/planting');
+  assert.deepEqual(
+    review.files.map((f: { name: string }) => f.name),
+    ['index.html']
+  );
+  const next = {
+    start: source,
+    checkout: 'head',
+    continuation: { token: review.token, files: ['index.html'] }
+  };
+  await assert.rejects(send({ ...next, checkout: 'current' }), { status: 400 });
+  const result = await (await send(next)).json();
+  assert.ok(result.ok, result.message);
+  const session = result.view.session;
+  assert.ok(session.isolated);
+  assert.equal(session.commandsFine, false);
+  assert.equal(session.commitsFine, null);
+  assert.equal(session.files.length, 0);
+  assert.equal(readFileSync(join(session.absolutePath, 'index.html'), 'utf8'), '<h1>Ready</h1>');
+  stopSession(chat);
+  const branch = git('-C', session.absolutePath, 'branch', '--show-current');
+  const resume = (await (await send({ reviewChanges: source, resumeBranch: branch })).json())
+    .review;
+  assert.equal(resume.branch, branch);
+  const reopen = {
+    start: source,
+    checkout: 'resume',
+    resumeBranch: branch,
+    continuation: { token: resume.token, files: [] }
+  };
+  git('-C', session.absolutePath, 'commit', '--allow-empty', '-qm', 'newer');
+  assert.equal((await (await send(reopen)).json()).ok, false);
+  const fresh = (await (await send({ reviewChanges: source, resumeBranch: branch })).json()).review;
+  const reopened = await (
+    await send({ ...reopen, continuation: { token: fresh.token, files: [] } })
+  ).json();
+  assert.equal(reopened.view.session.absolutePath, session.absolutePath);
+  stopSession(chat);
+  const moved = join(home, 'temporarily-moved');
+  renameSync(session.absolutePath, moved);
+  const missingCopy = await (await send(reopen)).json();
+  assert.ok(!missingCopy.ok && missingCopy.view.project.resumeUnavailable);
+  assert.equal(readFileSync(join(moved, 'index.html'), 'utf8'), '<h1>Ready</h1>');
+  renameSync(moved, session.absolutePath);
+  const restored = await (await send({ reviewChanges: source, resumeBranch: branch })).json();
+  assert.equal(restored.review.branch, branch);
+  git('-C', session.absolutePath, 'switch', '-qc', 'different');
+  const stale = await (await send(reopen)).json();
+  assert.ok(!stale.ok && stale.view.project.resumeUnavailable);
+  assert.equal(stale.view.project.resume, null);
+});

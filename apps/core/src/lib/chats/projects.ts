@@ -20,6 +20,15 @@ export type Library = {
   chats: ProjectChat[];
   defaults: Record<string, string>;
 };
+
+export type ReturningChat = {
+  id: string;
+  title: string;
+  project?: string;
+  branch?: string;
+  draft: boolean;
+  updatedAt: number;
+};
 export function projectSlug(s: string) {
   const slug = s
     .trim()
@@ -59,4 +68,31 @@ export function handoffName(suggestion?: string, topic?: string) {
     return short.charAt(0).toUpperCase() + short.slice(1);
   }
   return 'Team project';
+}
+
+// Local hints only. Neither the text nor a high score chooses a working folder.
+export function suggestedProjects(projects: Project[], text: string): Project[] {
+  const words = (s: string) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const request = words(text);
+  if (!request.length) return [];
+  const phrase = ' ' + request.join(' ') + ' ';
+  const tokens = new Set(request);
+  function score(value: string) {
+    const parts = words(value);
+    if (!parts.length || parts.every((p) => p.length < 3 && /^[a-z0-9]+$/.test(p))) return 0;
+    if (phrase.includes(' ' + parts.join(' ') + ' ')) return 10 + parts.length;
+    return parts.length > 1 && parts.every((p) => tokens.has(p)) ? parts.length : 0;
+  }
+  return projects
+    .map((project) => ({
+      project,
+      score: Math.max(score(project.name), score(project.path.split(/[\\/]/).at(-1) ?? ''))
+    }))
+    .filter((match) => match.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(({ project }) => project);
 }

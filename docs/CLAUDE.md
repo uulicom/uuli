@@ -13,3 +13,5 @@
 - `sharing.md`. Generated sharing inventory for the privacy page.
 
 - `mobile.md`. Local pairing, tests and device checks for the phone companion.
+
+- `build-journey-mobile.md`. Desktop preview changes to track for the paired phone experience.

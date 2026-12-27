@@ -110,6 +110,7 @@ export type WorkOffer = {
   shown: string;
   isolated: boolean;
   resume: string | null;
+  resumeUnavailable?: string;
 };
 export interface WorkView {
   session: WorkSession | null;

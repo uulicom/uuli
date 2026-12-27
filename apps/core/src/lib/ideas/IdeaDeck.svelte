@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { startChat } from '#lib/chats/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -32,9 +32,11 @@
    * docs/decisions/2026-12-10_home-leads-with-one-idea.md
    */
   let {
+    empty,
     filled = false,
     showing = $bindable(false)
   }: {
+    empty?: Snippet;
     filled?: boolean;
     /** An idea is on the card, so its Start may hold Home's filled button. */
     showing?: boolean;
@@ -42,6 +44,7 @@
 
   let ideas = $state<IdeaView[]>([]);
   let looking = $state(false);
+  let loaded = $state(false);
   let at = $state(0);
   let busy = $state(false);
 
@@ -66,6 +69,8 @@
         if (v.looking && tries++ < 60) timer = setTimeout(read, 4000);
       } catch {
         // No ideas is a Home without the card, never an error on it.
+      } finally {
+        if (mounted) loaded = true;
       }
     };
     void read();
@@ -117,53 +122,54 @@
 
 {#if idea}
   <section aria-label="Uuli's ideas" class="flex flex-col gap-3.5">
-    <div class="relative pb-7">
+    <div class="relative {left ? 'pb-3' : ''}">
       <!-- The ideas still to come, peeking under the one shown. -->
       {#if left >= 2}
         <div
-          class="bg-surface-card border-border-subtle absolute inset-x-10 bottom-0 h-15 rounded-16 border opacity-50"
+          class="bg-surface-card border-border-subtle absolute inset-x-8 bottom-0 h-12 rounded-16 border opacity-50"
           aria-hidden="true"
         ></div>
       {/if}
       {#if left >= 1}
         <div
-          class="bg-surface-card border-border-subtle absolute inset-x-5 bottom-3.5 h-15 rounded-16 border opacity-80"
+          class="bg-surface-card border-border-subtle absolute inset-x-4 bottom-1.5 h-12 rounded-16 border opacity-80"
           aria-hidden="true"
         ></div>
       {/if}
       {#key idea.id}
         <article
-          class="from-surface-card-hover to-surface-card border-border-control relative flex flex-col gap-4 rounded-16 border bg-linear-to-b p-7 shadow-[0_24px_48px_rgb(0_0_0/0.35)]"
+          class="from-surface-card-hover to-surface-card border-border-control relative flex flex-col gap-4 rounded-16 border bg-linear-to-br p-5 shadow-1"
           in:land
         >
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-accent-label text-caption font-semibold">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span class="text-accent-label text-small flex items-center gap-2 font-semibold">
+              <Icon name="sparkle" size={16} />
               {counterLine(at, ideas.length)}
             </span>
             {#if idea.bucket}
               <span
-                class="text-content-secondary border-border-control text-caption rounded-full border px-2.5 py-0.5"
+                class="text-content-secondary border-border-control text-caption max-w-full truncate rounded-full border px-2.5 py-0.5"
               >
                 {idea.bucket}
               </span>
             {/if}
           </div>
 
-          <h2 class="text-title font-semibold">{idea.title}</h2>
+          <h2 class="text-title font-semibold text-balance wrap-anywhere">{idea.title}</h2>
 
-          <div class="flex items-center gap-5">
+          <div class="flex flex-wrap items-center gap-4">
             {#if idea.fact}
-              <div class="border-border-control flex max-w-40 shrink-0 flex-col border-e pe-5">
-                <span
-                  class="font-display text-accent-label text-level-1 leading-none font-bold whitespace-nowrap"
-                >
+              <div
+                class="border-border-control flex max-w-full flex-col border-e pe-4 wrap-anywhere"
+              >
+                <span class="font-display text-accent-label text-level-1 leading-none font-bold">
                   {idea.fact.value}
                 </span>
                 <span class="text-content-secondary text-caption mt-1">{idea.fact.label}</span>
               </div>
             {/if}
-            <div class="flex min-w-0 flex-col gap-1.5">
-              <p class="text-content-secondary text-reading">{idea.why}</p>
+            <div class="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
+              <p class="text-content-secondary text-body">{idea.why}</p>
               <p class="text-body">{idea.does}</p>
             </div>
           </div>
@@ -177,9 +183,12 @@
             </p>
           {/if}
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div class="flex items-center gap-3">
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3"
+          >
+            <div class="flex min-w-0 flex-wrap items-center gap-3">
               <Button
+                class="max-w-full whitespace-normal! h-auto! min-h-8 py-1.5 wrap-anywhere"
                 variant={filled ? 'primary' : 'secondary'}
                 {busy}
                 onclick={() => void start(idea)}
@@ -190,7 +199,7 @@
                 <span class="text-content-muted text-small">{besideStart(idea)}</span>
               {/if}
             </div>
-            <div class="flex items-center gap-1">
+            <div class="ms-auto flex flex-wrap items-center gap-1">
               <Button variant="quiet" onclick={() => void setAside(idea)}>
                 {idea.guess ? 'Already sorted' : 'Not for me'}
               </Button>
@@ -243,4 +252,6 @@
     </span>
     {IDEAS_LOOKING}
   </section>
+{:else if loaded}
+  {@render empty?.()}
 {/if}

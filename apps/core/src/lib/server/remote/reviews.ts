@@ -78,6 +78,7 @@ function describe(ask: PermitAsk) {
     if (
       !ask.id.startsWith('handoff-') ||
       batch.needsProject ||
+      batch.requiresCopy ||
       batch.tasks.some((t) => t.sharedBranch || t.sourceTask || t.preview)
     )
       return;
