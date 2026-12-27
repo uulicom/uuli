@@ -1,14 +1,15 @@
 // A project link is a reference to an already registered project, never a
 // write grant. Resolve each selected repository again at the point of use.
 import { createHmac, randomBytes } from 'node:crypto';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { record } from '../diagnostics.ts';
 import { z } from 'zod';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { checkpointGit } from '@uuli/platform';
 import { projectKey, treeKey, previousTreesKey } from '../folder-defaults.ts';
-import { reviewRepository } from '../repo-config.ts';
+import { readRepoConfig, reviewRepository } from '../repo-config.ts';
+import { selectionKey, switching } from '../hosts/selection.ts';
 import { projectActions } from '../../chats/repo-config.ts';
 import type { Project } from '../../chats/projects.ts';
 import type { Workspace, WorkspaceResult } from '../../chats/workspace.ts';
@@ -35,6 +36,7 @@ import {
   currentBranch,
   featureBranch,
   linked,
+  linkedCheckout,
   previewHead,
   readCheckout,
   startingWork,
@@ -51,6 +53,7 @@ const selected = z
   .refine((v) => new Set(v).size === v.length);
 const request = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('actions') }),
+  z.strictObject({ op: z.literal('register'), token: digest }),
   z.strictObject({ op: z.literal('view') }),
   z.strictObject({ op: z.literal('link'), ids: selected, token: digest }),
   z.strictObject({
@@ -79,28 +82,24 @@ const fail = (message: string) => ({ ok: false as const, message });
 const stale = 'The project changed. Reopen work sessions to review it again.';
 const blocked = 'Check the project, file access and local branches, then try again.';
 const inflight = new Set<string>();
-function member(project: Project, access: AccessChoice): Member | undefined {
-  const root = addable(project.path, access);
-  if (
-    !root.ok ||
-    root.kind !== 'code' ||
-    root.shown !== project.path ||
-    titlesOnlyAt(root.path, access)
-  )
-    return;
+function repository(path: string, access: AccessChoice) {
+  const root = addable(path, access);
+  if (!root.ok || root.kind !== 'code' || titlesOnlyAt(root.path, access)) return;
   const common = commonDir(root.path);
   if (!common || !addable(dirname(common), access).ok || titlesOnlyAt(dirname(common), access))
     return;
   const ids = [root.path, common].map((dir) => checkoutIdentity(dir));
   if (ids.some((id) => !id)) return;
   return {
-    id: project.id,
-    name: project.name,
     path: root.path,
     shown: root.shown,
     common,
     identity: ids.join('|')
   };
+}
+function member(project: Project, access: AccessChoice): Member | undefined {
+  const root = repository(project.path, access);
+  if (root?.shown === project.path) return { ...root, id: project.id, name: project.name };
 }
 function disjoint(members: Member[]) {
   return members.every((m, i) =>
@@ -165,18 +164,108 @@ export async function groupFor(chat: string, tree: Worktree) {
   });
 }
 
-async function actions(source: Source): Promise<Workspace> {
-  const { root } = source;
-  const config = await reviewRepository(root.shown, 'inspect');
-  return {
-    name: root.name,
+// An active worktree can identify its original project for review. It cannot
+// substitute for a chat link when changing branches, stacks or permissions.
+async function actionView(chat: string, token?: string): Promise<WorkspaceResult> {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.liveReads || !access.liveWrites || !access.aiReadsText || access.privateMode)
+    return fail(
+      'Check file access, full text and Private mode in Settings before using project actions.'
+    );
+  if (switching.has(chat) || (await mem.getSetting(selectionKey(chat))))
+    return fail('Project actions run locally. Review Project hosts before switching computers.');
+  const path = await mem.getSetting<string>(projectKey(chat));
+  const session = sessionOf(chat);
+  const tree = session ? session.worktree : await mem.getSetting<Worktree>(treeKey(chat));
+  const invalid =
+    'Uuli couldn’t verify this working copy. Check its original Git folder and worktree registration, then try again.';
+  if (!session && (!canRecoverTerminal(chat) || startingWork(chat))) return fail(invalid);
+  const target = tree?.source ?? session?.folder ?? path;
+  if (!target)
+    return { ...fail('Choose a local Git project to review its actions.'), chooseProject: true };
+  const root = repository(target, access);
+  if (!root || ((tree || session) && root.path !== target))
+    return fail('Check that the original Git folder is available and allows full file access.');
+  const checkout = tree && linkedCheckout(tree);
+  const copy = tree && addable(tree.folder, access);
+  if (
+    tree &&
+    (!tree.identity ||
+      !checkout ||
+      !copy?.ok ||
+      copy.path !== tree.folder ||
+      tree.common !== root.common ||
+      titlesOnlyAt(copy.path, access))
+  )
+    return fail(invalid);
+  const { projectAt, changeProject, projectChange } = await import('../projects.ts');
+  const project = await projectAt(root.shown);
+  if (token && project) return fail('The project link changed. Check the project again.');
+  if (path && path !== root.shown) {
+    const selected = await projectAt(path);
+    return {
+      ...fail(
+        'This chat and its working copy point to different projects. Choose a project to review separately. Your session stays as it is.'
+      ),
+      targets: [project, selected].flatMap((p) =>
+        p && member(p, access) ? [{ path: p.path, id: p.id }] : []
+      )
+    };
+  }
+  const view: Workspace = {
+    name: project?.name ?? basename(root.path),
     path: root.shown,
-    pending: config.state === 'pending',
-    actions:
-      config.state === 'applied' && !config.problem && config.config && config.revision
-        ? projectActions(config.config, config.revision)
-        : []
+    pending: false,
+    actions: [],
+    sessionOnly: !path,
+    copy: copy?.ok && checkout ? { path: copy.shown, branch: checkout.branch } : undefined
   };
+  if (!project) {
+    const registration = sign(['register', chat, session?.id, path, root, tree?.identity]);
+    if (!token) return { ok: true, view: { ...view, registration } };
+    if (token !== registration) return fail(stale);
+    // This only adds the verified original to Projects. Never relink the chat
+    // or change its mode, worktree or grants while a session is open.
+    try {
+      await changeProject(projectChange.parse({ action: 'import', paths: [root.shown] }));
+      record('project.change', { action: 'import', ok: true });
+    } catch {
+      record('project.change', { action: 'import', ok: false });
+      return fail(
+        'Couldn’t add the original folder to Projects. Check folder access and try again.'
+      );
+    }
+    return actionView(chat);
+  }
+  const config = await reviewRepository(root.shown, 'inspect');
+  view.config = config.source;
+  view.pending = config.state === 'pending' || config.state === 'blocked';
+  if (tree && view.copy) {
+    if (!linkedCheckout(tree)) return fail(invalid);
+    const current = readRepoConfig(tree.folder);
+    view.copy.source = current?.source;
+    if (current && 'problem' in current)
+      view.copy.problem =
+        current.problem === config.problem
+          ? 'Both files have the issue below. Fix it in both folders, then check again.'
+          : current.problem;
+    else if (current?.revision !== config.revision || config.problem)
+      view.copy.problem =
+        'The settings in the working copy and original folder must match before actions can run. Review both files and update them manually.';
+  }
+  if (
+    config.state === 'applied' &&
+    !config.problem &&
+    config.config &&
+    config.revision &&
+    !view.copy?.problem
+  )
+    view.actions = projectActions(config.config, config.revision);
+  return { ok: true, view };
+}
+function workspace({ root }: Source): Workspace {
+  return { name: root.name, path: root.shown, pending: false, actions: [] };
 }
 const local = (path: string) =>
   branchChoices(path).then((rows) => rows.filter((r) => r.ref.startsWith('refs/heads/')));
@@ -202,10 +291,9 @@ async function describe(chat: string, source: Source) {
       };
     })
   );
-  const [bases, snapshot, view] = await Promise.all([
+  const [bases, snapshot] = await Promise.all([
     local(root.path),
-    readCheckout(chat, root.path, access),
-    actions(source)
+    readCheckout(chat, root.path, access)
   ]);
   const files =
     snapshot?.review.files.map((f) => f.name).filter((f) => snapshot.movable.has(f)) ?? [];
@@ -219,7 +307,7 @@ async function describe(chat: string, source: Source) {
       }
     : undefined;
   const token = sign([chat, root, bound, companions, bases, checkout]);
-  return { ...view, companions, bases, source: checkout, token };
+  return { ...workspace(source), companions, bases, source: checkout, token };
 }
 
 export function orderStack<T extends { branch: string; parentBranch?: string }>(rows: T[]): T[] {
@@ -300,7 +388,7 @@ async function stack(
   if (!token)
     return {
       ok: true,
-      view: { ...(await actions(source)), stack: plan.map((row) => row.step), token: revision }
+      view: { ...workspace(source), stack: plan.map((row) => row.step), token: revision }
     };
   if (token !== revision) return fail(stale);
   const affected = plan.filter((r) => r.step.affected);
@@ -408,9 +496,10 @@ async function execute(
   busy: (id: string) => boolean,
   signal?: AbortSignal
 ): Promise<WorkspaceResult> {
+  if (input.op === 'actions' || input.op === 'register')
+    return actionView(chat, input.op === 'register' ? input.token : undefined);
   const source = await primary(chat);
   if (!source) return fail(blocked);
-  if (input.op === 'actions') return { ok: true, view: await actions(source) };
   const { root } = source;
   if (inflight.has(root.id)) return fail('Wait for the current project change to finish.');
   inflight.add(root.id);

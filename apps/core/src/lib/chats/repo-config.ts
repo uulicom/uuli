@@ -141,10 +141,55 @@ const t3 = z.strictObject({
   scripts: z.union([z.array(check), z.record(label, checkCommand)]).optional(),
   worktree: worktree.optional()
 });
-export function parseRepoConfig(source: ConfigSource, input: unknown): RepoConfig | undefined {
+// Only schema field names and indices can go into a rejection. A key or command
+// in an invalid file can contain a credential.
+function rejected(error: z.ZodError, input: unknown) {
+  const issue = error.issues[0];
+  const [group, index, field] = issue?.path ?? [];
+  if (group === 'actions' && typeof index === 'number') {
+    const at = 'actions[' + index + ']';
+    if (field === 'command') {
+      const command = (input as { actions: { command?: unknown }[] }).actions[index]?.command;
+      const reason =
+        typeof command === 'string' && /^echo(?:\s|$)/.test(command)
+          ? 'Uuli doesn’t support echo.'
+          : 'Use a supported program with simple arguments and no shell expressions or secrets.';
+      return {
+        problem: at + '.command is invalid. ' + reason + ' Try "command": "node --version".'
+      };
+    }
+    if (field === 'runIn') return { problem: at + '.runIn must be "terminal" or "background".' };
+    if (field === 'cwd') return { problem: at + '.cwd must be a relative folder such as "app".' };
+    if (field === 'shortcut')
+      return { problem: at + '.shortcut must look like "CmdOrCtrl+Shift+B".' };
+    if (field === 'id') return { problem: at + '.id must start with a letter. Try "verify".' };
+    if (field === 'name') return { problem: at + '.name needs a short label such as "Run tests".' };
+    if (field === 'confirm') return { problem: at + '.confirm must be true or false.' };
+    return {
+      problem: 'Check the fields in ' + at + '. Each action needs id, name, command and runIn.'
+    };
+  }
+  if (group === 'actions')
+    return {
+      problem:
+        'Use up to 24 actions with unique IDs, names and shortcuts. Shortcuts ending in D, P or T are reserved.'
+    };
+  const section =
+    typeof group === 'string' && Object.hasOwn(schema.shape, group) ? group : 'the file';
+  return {
+    problem:
+      'Check ' +
+      section +
+      ' for unsupported fields, commands or paths. Remove secrets, credentials in URLs and permission flags.'
+  };
+}
+export function validateRepoConfig(
+  source: ConfigSource,
+  input: unknown
+): { config: RepoConfig } | { problem: string } {
   if (source === 't3.json') {
     const parsed = t3.safeParse(input);
-    if (!parsed.success) return;
+    if (!parsed.success) return rejected(parsed.error, input);
     const { setup, dev, scripts, worktree } = parsed.data;
     input = {
       setup,
@@ -163,7 +208,12 @@ export function parseRepoConfig(source: ConfigSource, input: unknown): RepoConfi
         : Object.entries(scripts ?? {}).map(([name, command]) => ({ name, command }))
     };
   }
-  return schema.safeParse(input).data;
+  const parsed = schema.safeParse(input);
+  return parsed.success ? { config: parsed.data } : rejected(parsed.error, input);
+}
+export function parseRepoConfig(source: ConfigSource, input: unknown): RepoConfig | undefined {
+  const result = validateRepoConfig(source, input);
+  return 'config' in result ? result.config : undefined;
 }
 
 export function repoDevelopment(config: {
