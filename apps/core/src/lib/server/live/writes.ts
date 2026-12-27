@@ -64,7 +64,7 @@ import { actionResult, cutLine, said, type LiveLine, type LiveRead } from './lin
 import { chatConsent, whyWaiting } from './consent.ts';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { cloudOnly, os } from '@uuli/platform';
+import { cloudOnly, forgeProgram, os } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, inside, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
@@ -1631,7 +1631,6 @@ export async function commit(
       );
     };
     if (!stillManaged()) return said(NO_SESSION);
-    const { forgeProgram } = await import('@uuli/platform');
     if (!forgeProgram('git'))
       return said('Install Git for Windows in its standard location before committing.');
   }
