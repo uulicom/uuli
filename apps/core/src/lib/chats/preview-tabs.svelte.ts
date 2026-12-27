@@ -1,10 +1,12 @@
 import { getContext, setContext, type Snippet } from 'svelte';
+import { readDock } from './workbench.ts';
 
 type Preview = { id: string; name: string } & (
   { log?: false; web: boolean; image?: boolean; body: Snippet<[boolean]> } | { log: true }
 );
 
 export class PreviewTabs {
+  dock = $state(readDock());
   answering = $state(false);
   tabs = $state.raw<Preview[]>([]);
   active = $state('');

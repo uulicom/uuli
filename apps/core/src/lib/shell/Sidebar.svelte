@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InlineResize from '../ui/InlineResize.svelte';
   import ProjectsSidebar from '#lib/chats/ProjectsSidebar.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
@@ -103,41 +104,6 @@
       // No storage: the width lasts until the window closes.
     }
   }
-  function startDrag(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary) return;
-    // WebKit can start dragging the chat that moves under the original press point.
-    e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    handle.focus({ preventScroll: true });
-    handle.setPointerCapture(e.pointerId);
-    dragging = true;
-    const x0 = e.clientX;
-    const w0 = width;
-    // The edge is at the inline end: to the right in left-to-right, to the left in right-to-left.
-    const sign = getComputedStyle(handle).direction === 'rtl' ? -1 : 1;
-    const move = (m: PointerEvent) => keep(w0 + (m.clientX - x0) * sign);
-    const stop = () => {
-      dragging = false;
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', stop);
-      handle.removeEventListener('pointercancel', stop);
-      handle.removeEventListener('lostpointercapture', stop);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
-    handle.addEventListener('lostpointercapture', stop);
-  }
-  function nudge(e: KeyboardEvent) {
-    const step = e.shiftKey ? 48 : 16;
-    const rtl = getComputedStyle(e.currentTarget as HTMLElement).direction === 'rtl';
-    if (e.key === 'ArrowRight') keep(width + (rtl ? -step : step));
-    else if (e.key === 'ArrowLeft') keep(width + (rtl ? step : -step));
-    else if (e.key === 'Home') keep(MIN);
-    else if (e.key === 'End') keep(limit);
-    else return;
-    e.preventDefault();
-  }
   const places = $derived(placesFor(w.system));
   const { primary, more } = $derived(shortcuts(places, order));
   const hiddenCount = $derived(more.reduce((n, p) => n + (notices[p.href]?.count ?? 0), 0));
@@ -224,26 +190,14 @@
   aria-label="Uuli"
 >
   <!-- Keep the whole grip in the sidebar padding so a native preview never covers it. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable separator with a value is the ARIA window-splitter pattern, which the lint does not know -->
-  <div
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Resize the sidebar"
-    aria-valuemin={MIN}
-    aria-valuemax={limit}
-    aria-valuenow={width}
-    tabindex="0"
-    class="group/edge absolute inset-y-0 end-0 z-40 w-3 cursor-col-resize touch-none focus-visible:outline-none"
-    onpointerdown={startDrag}
-    ondblclick={() => keep()}
-    onkeydown={nudge}
-  >
-    <span
-      class="ease-out-soft absolute inset-y-0 end-0 w-px transition-colors duration-(--motion-fast) {dragging
-        ? 'bg-accent'
-        : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
-    ></span>
-  </div>
+  <InlineResize
+    label="Resize the sidebar"
+    minimum={MIN}
+    {limit}
+    {width}
+    resize={keep}
+    bind:dragging
+  />
   <!-- Only Mac window controls and the narrow drawer's menu need the first row. -->
   <nav
     aria-label="Uuli shortcuts"

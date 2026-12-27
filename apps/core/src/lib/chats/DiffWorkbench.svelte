@@ -5,6 +5,10 @@
   import Confirm from '../ui/Confirm.svelte';
   import Icon from '../ui/Icon.svelte';
   import Segmented from '../ui/Segmented.svelte';
+  import { innerWidth } from 'svelte/reactivity/window';
+  import InlineResize from '../ui/InlineResize.svelte';
+  import { getPreviewTabs } from './preview-tabs.svelte.ts';
+  import { filePane, minFiles } from './workbench.ts';
   import DiffCanvas from './DiffCanvas.svelte';
   import { stackConflict } from './stack-conflict.svelte.ts';
   import type { OpenChanges } from './diff-review.ts';
@@ -38,10 +42,21 @@
     turn = $state(''),
     query = $state('');
   let mode = $state<'unified' | 'split'>('unified');
+  const previews = getPreviewTabs()!;
   let width = $state(0);
+  const measureFiles = (preferred?: number) =>
+    filePane(preferred, width, innerWidth.current ?? width);
+  const pane = $derived(measureFiles(previews.dock.fileWidth));
+  function resizeFiles(next?: number) {
+    previews.dock.fileWidth = next === undefined ? undefined : measureFiles(next).size;
+  }
   const narrow = $derived(width < 680);
-  let hidden = $state<boolean>();
-  const showFiles = $derived(hidden === undefined ? !narrow : !hidden);
+  let filesVisible = $state(true);
+  let overlayOpen = $state(false);
+  const showFiles = $derived(narrow ? overlayOpen : filesVisible);
+  $effect(() => {
+    if (!narrow) overlayOpen = false;
+  });
   let collapsed = $state<string[]>([]);
   let editing = $state(false),
     busy = $state(false),
@@ -321,7 +336,10 @@
       aria-label="Files"
       aria-expanded={showFiles}
       title={showFiles ? 'Hide files' : 'Show files'}
-      onclick={() => (hidden = showFiles)}
+      onclick={() => {
+        if (narrow) overlayOpen = !overlayOpen;
+        else filesVisible = !filesVisible;
+      }}
     >
       <Icon name="list" size={18} />
     </Button>
@@ -443,7 +461,11 @@
   {#if listing && (listing.total || listing.members?.length)}
     <div class="relative flex flex-1 min-h-0">
       {#if showFiles}
-        <aside class="flex flex-col gap-2 border-e border-border-subtle p-3" class:overlay={narrow}>
+        <aside
+          class="relative flex shrink-0 min-w-0 flex-col gap-2 border-e border-border-subtle p-3"
+          class:overlay={narrow}
+          style:inline-size={narrow ? undefined : pane.size + 'px'}
+        >
           <input
             class="field text-small w-full h-8 px-3"
             type="search"
@@ -480,7 +502,7 @@
                       disabled={pending || loading}
                       title={item.path}
                       onclick={() => {
-                        if (narrow) hidden = true;
+                        if (narrow) overlayOpen = false;
                         void select(item);
                       }}
                     >
@@ -553,6 +575,16 @@
               {@render fileList()}
             {/if}
           </div>
+          {#if !narrow}
+            <InlineResize
+              label="Resize changed files"
+              minimum={minFiles}
+              limit={pane.limit}
+              width={pane.size}
+              resize={resizeFiles}
+              grip
+            />
+          {/if}
         </aside>
       {/if}
       <section class="bg-surface-card min-w-0 flex flex-1 flex-col">
@@ -707,9 +739,6 @@
 </section>
 
 <style>
-  aside {
-    inline-size: clamp(14rem, 23vw, 20rem);
-  }
   .entry[aria-current] {
     background: var(--color-accent-surface);
     color: var(--color-accent-label);

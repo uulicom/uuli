@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dimension, dockKey, readDock } from '#lib/chats/workbench.ts';
+import { dimension, filePane, dockKey, readDock } from '#lib/chats/workbench.ts';
 import { backToSearch, matchScore, ranked } from '#lib/ui/commands.ts';
 
 const key = (partial: Partial<KeyboardEvent>) => partial as KeyboardEvent;
@@ -55,4 +55,16 @@ test('Ranking favors exact commands over fuzzy keywords, with stable ties', () =
   assert.equal(ranked(list, 'tgltrm')[0]?.label, 'Toggle terminal');
   assert.equal(ranked(list, 'zz').length, 0);
   assert.equal(matchScore('Développement', 'DÉV'), 1);
+});
+
+test('Changes fits the file list to this dock without losing the stored preference', () => {
+  assert.equal(filePane(undefined, 920, 1280).size, 294);
+  assert.equal(filePane(40, 920, 1280).size, 176);
+  assert.equal(filePane(1000, 1920, 1920).size, 640);
+  const saved = readDock('{"fileWidth":480}');
+  assert.equal(filePane(saved.fileWidth, 680, 1280).size, 296);
+  assert.equal(filePane(saved.fileWidth, 1000, 1280).size, 480);
+  for (const invalid of [null, '500', -8, 0, 10001]) {
+    assert.equal(readDock(JSON.stringify({ fileWidth: invalid })).fileWidth, undefined);
+  }
 });
