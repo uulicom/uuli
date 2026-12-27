@@ -10,17 +10,17 @@ publish = false
 cc = "=1.15.0"
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
 # macos-private-api: the pill's window is see-through (src/pill.rs), which Tauri offers only with
 # this feature and `macOSPrivateApi` in tauri.conf.json. It does nothing off the Mac.
-tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri = { version = "=2.13.1", features = ["tray-icon", "image-png", "macos-private-api"] }
 # Authenticate the release, version and installer name with the same parser as Tauri.
 base64 = "=0.23.1"
 minisign-verify = "=0.3.2"
 tempfile = "=3.27.0"
-tauri-plugin-dialog = "=2.8.4"
+tauri-plugin-dialog = "=2.9.0"
 # Control Option U opens the floating panel over any app (src/overlay.rs).
 tauri-plugin-global-shortcut = "=2.4.1"
 # Links leave the window for the default browser (`open_in_browser` in src/main.rs): what
@@ -90,12 +90,12 @@ x11rb = { version = "=0.14.0", features = ["composite", "res"] }
 # Use the same rustix as tempfile for Linux package seals.
 rustix = { version = "=1.1.7", features = ["fs"] }
 # Tauri's GTK window and its image loader for the native print controls.
-gtk = "=0.18.2"
+gtk = "=0.19.0"
 # Use the session bus directly for silent reminders. Already built by GTK.
-gio = "=0.18.4"
+gio = "=0.22.11"
 # Already used by Tauri. Watch the page process separately from the core.
-javascriptcore-rs = "=1.1.2"
-webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+javascriptcore-rs = "=2.1.0"
+webkit2gtk = { version = "=3.1.0", features = ["v2_40"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 # Reactivating Uuli brings the running window forward, even on desktops without a tray.

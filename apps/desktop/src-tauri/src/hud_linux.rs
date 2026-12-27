@@ -1,7 +1,11 @@
 // GTK controls the HUD window. On Wayland only the desktop can grant a global shortcut.
 use crate::hud::frame::Rect;
 use gio::{
-    glib::{self, variant::ObjectPath, ToVariant, Variant},
+    glib::{
+        self,
+        variant::{ObjectPath, ToVariant},
+        Variant,
+    },
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
 use gtk::cairo;
@@ -257,11 +261,13 @@ impl Granted {
 struct Slot {
     generation: u64,
     bus: Option<DBusConnection>,
+    subscriptions: Vec<gio::SignalSubscription>,
 }
 
 static ACTIVE: Mutex<Slot> = Mutex::new(Slot {
     generation: 0,
     bus: None,
+    subscriptions: Vec::new(),
 });
 
 fn reset(expected: Option<u64>) -> Option<u64> {
@@ -271,7 +277,11 @@ fn reset(expected: Option<u64>) -> Option<u64> {
     }
     slot.generation = slot.generation.wrapping_add(1);
     if let Some(bus) = slot.bus.take() {
-        glib::idle_add_once(move || bus.close(Cancellable::NONE, |_| {}));
+        let subscriptions = std::mem::take(&mut slot.subscriptions);
+        glib::idle_add_once(move || {
+            drop(subscriptions);
+            bus.close(Cancellable::NONE, |_| {});
+        });
     }
     Some(slot.generation)
 }
@@ -304,6 +314,15 @@ impl Setup {
         ACTIVE
             .lock()
             .is_ok_and(|slot| slot.generation == self.generation)
+    }
+
+    // Dropping the handle unsubscribes. Keep it with this generation's private bus.
+    fn retain(&self, subscription: gio::SignalSubscription) {
+        if let Ok(mut slot) = ACTIVE.lock() {
+            if slot.generation == self.generation && slot.bus.is_some() {
+                slot.subscriptions.push(subscription);
+            }
+        }
     }
 
     fn end(&self, status: &'static str) {
@@ -370,24 +389,24 @@ impl Setup {
         let path = format!("{DESKTOP}/request/{sender}/{token}");
         let setup = self.clone();
         let consumed = Cell::new(false);
-        bus.signal_subscribe(
+        self.retain(bus.subscribe_to_signal(
             Some(PORTAL),
             Some("org.freedesktop.portal.Request"),
             Some("Response"),
             Some(&path),
             None,
             DBusSignalFlags::NONE,
-            move |bus, _, _, _, _, response| {
+            move |signal| {
                 if !setup.current() || consumed.replace(true) {
                     return;
                 }
-                match response.get::<(u32, Fields)>() {
-                    Some((0, fields)) => next(&setup, bus, fields),
+                match signal.parameters.get::<(u32, Fields)>() {
+                    Some((0, fields)) => next(&setup, signal.connection, fields),
                     Some((1, _)) => setup.end("cancelled"),
                     _ => setup.end(FAILED),
                 }
             },
-        );
+        ));
         let setup = self.clone();
         bus.call(
             Some(PORTAL),
@@ -418,15 +437,15 @@ impl Setup {
             return self.end(FAILED);
         };
         let setup = self.clone();
-        bus.signal_subscribe(
+        self.retain(bus.subscribe_to_signal(
             Some(PORTAL),
             Some("org.freedesktop.portal.Session"),
             Some("Closed"),
             Some(session.as_str()),
             None,
             DBusSignalFlags::NONE,
-            move |_, _, _, _, _, _| setup.end(FAILED),
-        );
+            move |_| setup.end(FAILED),
+        ));
         let options = Fields::from([("handle_token".into(), "bind".to_variant())]);
         let args = (&session, choices(), "", options).to_variant();
         self.request(
@@ -445,18 +464,19 @@ impl Setup {
                 }
                 let session = session.clone();
                 let listener = setup.clone();
-                bus.signal_subscribe(
+                setup.retain(bus.subscribe_to_signal(
                     Some(PORTAL),
                     Some(SHORTCUTS),
                     None,
                     Some(DESKTOP),
                     None,
                     DBusSignalFlags::NONE,
-                    move |_, _, _, _, signal, args| {
+                    move |signal| {
                         if !listener.current() {
                             return;
                         }
-                        match signal {
+                        let args = signal.parameters;
+                        match signal.signal_name {
                             "Activated" => {
                                 if let Some(action) = allowed.get().activation(&session, args) {
                                     crate::hud::shortcut(&listener.app, action);
@@ -476,7 +496,7 @@ impl Setup {
                             _ => {}
                         }
                     },
-                );
+                ));
                 crate::hud::portal_status(&setup.app, status);
             },
         );

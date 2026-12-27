@@ -1,5 +1,6 @@
 use gio::{
-    glib::ToVariant, BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags,
+    glib::variant::ToVariant, BusType, Cancellable, DBusCallFlags, DBusConnection,
+    DBusConnectionFlags,
 };
 use std::{fs, path::Path};
 
