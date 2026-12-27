@@ -916,6 +916,9 @@ test(
           assert.equal(sessionOf(next.id)?.worktree?.folder, tree.folder);
           assert.match(instructions, /Use dev_server start/);
           assert.doesNotMatch(instructions, /Inspect existing previews only/);
+          // Finish the preview and its tool-free summary before replacing the fake
+          // provider with the next test's parent-only handoff handler.
+          await until((await import('#lib/server/workflows/runtime.ts')).queueIdle);
         }
       );
       await t.test(

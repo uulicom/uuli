@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core';
-import { createServer } from 'vite';
+import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import assert from 'node:assert/strict';
@@ -12,38 +12,31 @@ import { tmpdir } from 'node:os';
 // No real session, project checkout or connected AI is opened.
 process.chdir(fileURLToPath(new URL('../../core/', import.meta.url)));
 const output = mkdtempSync(resolve(tmpdir(), 'uuli-diff-ui-'));
-const server = await createServer({
+const root = process.cwd();
+const { output: bundle } = await build({
   configFile: false,
   resolve: { alias: { '#lib': resolve('src/lib') } },
-  server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [
     svelte({ configFile: false }),
     tailwindcss(),
     {
       name: 'fixture',
-      configureServer(s) {
-        s.middlewares.use(async (req, res, next) => {
-          if (req.url !== '/') return next();
-          res.setHeader('Content-Type', 'text/html');
-          res.end(
-            await s.transformIndexHtml(
-              '/',
-              '<!doctype html><html><body><script type="module" src="/probe.js"></script></body></html>'
-            )
-          );
-        });
-      },
       resolveId(id) {
-        if (id === '/probe.js') return id;
+        if (id === '/probe.js') return resolve(root, 'probe.js');
       },
       load(id) {
-        if (id === '/probe.js')
-          return `import {mount} from 'svelte'; import '/src/app.css'; import Diff from '/src/lib/chats/DiffWorkbench.svelte'; mount(Diff,{target:document.body,props:{chat:'garden',request:{},onclose(){window.closedDiff=true},oninsert(text){window.inserted=text},onchange(){}}});`;
+        if (id === resolve(root, 'probe.js'))
+          return `import {mount} from 'svelte'; import './src/app.css'; import Diff from './src/lib/chats/DiffWorkbench.svelte'; mount(Diff,{target:document.body,props:{chat:'garden',request:{},onclose(){window.closedDiff=true},oninsert(text){window.inserted=text},onchange(){}}});`;
       }
     }
-  ]
+  ],
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    rolldownOptions: { input: '/probe.js', output: { entryFileNames: 'probe.js' } }
+  },
+  logLevel: 'error'
 });
-await server.listen();
 let b;
 try {
   b = await chromium.launch({ channel: 'chrome', headless: true });
@@ -135,7 +128,22 @@ try {
     return route.fulfill({ json: data });
   });
   page.setDefaultTimeout(7000);
-  await page.goto(server.resolvedUrls.local[0]);
+  const origin = 'http://127.0.0.1/';
+  await page.route(origin, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html><body><script type="module" src="/probe.js"></script></body></html>'
+    })
+  );
+  await page.route('**/*.js', (route) => {
+    const chunk = bundle.find((c) => origin + c.fileName === route.request().url());
+    assert.equal(chunk?.type, 'chunk');
+    return route.fulfill({ contentType: 'application/javascript', body: chunk.code });
+  });
+  await page.goto(origin);
+  await page.addStyleTag({
+    content: String(bundle.find((c) => c.fileName.endsWith('.css')).source)
+  });
   const click = async (name) => page.getByRole('button', { name, exact: true }).click();
   await page.locator('.line').first().waitFor();
   await page.evaluate(() => document.fonts.ready);
@@ -171,7 +179,8 @@ try {
   assert.ok((await page.locator('.line').count()) < 70);
   await click('Unstage');
   assert.equal(calls[0].action, 'unstage');
-  await page.getByRole('combobox').selectOption('one');
+  await page.getByRole('combobox', { name: 'Compare changes' }).click();
+  await page.getByRole('option', { name: /Turn 1/ }).click();
   await click('Revert to before this turn');
   const revert = page.getByRole('button', { name: 'Revert turn', exact: true });
   await revert.waitFor();
@@ -186,5 +195,4 @@ try {
   console.log('Diff review passed. Screenshots saved to', output);
 } finally {
   await b?.close();
-  await server.close();
 }

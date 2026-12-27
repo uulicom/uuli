@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '../ui/Button.svelte';
+  import Dropdown from '../ui/Dropdown.svelte';
   import Confirm from '../ui/Confirm.svelte';
   import Icon from '../ui/Icon.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -22,7 +23,7 @@
     onchange: () => void;
   } = $props();
   const root = $derived('/api/chats/' + encodeURIComponent(chat));
-  let dialog: HTMLDialogElement;
+  let dialog = $state<HTMLDialogElement>(null!);
   let listing = $state.raw<DiffPage>();
   let file = $state.raw<DiffFile>();
   let detail = $state.raw<DiffDetail>();
@@ -264,31 +265,33 @@
     </Button>
     <h2 tabindex="-1" class="text-heading font-display font-semibold outline-none">Changes</h2>
     {#if listing}
-      <select
-        class="field text-small max-w-full truncate h-8 px-2"
-        aria-label="Compare changes"
+      <Dropdown
+        label="Compare changes"
+        class="w-auto max-w-[17rem]"
+        portal={dialog}
         disabled={pending || loading}
         value={scope === 'turn' ? turn : scope}
-        onchange={(e) => {
-          const choice = e.currentTarget.value;
+        options={[
+          ...(listing.git
+            ? [
+                { value: 'working', label: 'Working tree' },
+                { value: 'branch', label: 'Branch' + (listing.base ? ' vs ' + listing.base : '') }
+              ]
+            : listing.turns.length
+              ? []
+              : [{ value: 'working', label: 'No turns yet' }]),
+          ...listing.turns.map((t, i, turns) => ({
+            value: t.turnId,
+            label: 'Turn ' + (turns.length - i) + ' · +' + t.added + ' −' + t.removed
+          }))
+        ]}
+        onchange={(choice) => {
           notice = '';
           void (choice === 'working' || choice === 'branch'
             ? refresh(choice, '')
             : refresh('turn', choice));
         }}
-      >
-        {#if listing.git}
-          <option value="working">Working tree</option>
-          <option value="branch">Branch{listing.base ? ' vs ' + listing.base : ''}</option>
-        {:else if !listing.turns.length}
-          <option value="working">No turns yet</option>
-        {/if}
-        {#each listing.turns as t, i}
-          <option value={t.turnId}>
-            Turn {listing.turns.length - i} · +{t.added} −{t.removed}
-          </option>
-        {/each}
-      </select>
+      />
       <div class="flex items-center gap-2 text-small text-content-secondary">
         {listing.total}
         {listing.total === 1 ? 'file' : 'files'}
@@ -594,10 +597,6 @@
   }
   aside {
     inline-size: clamp(14rem, 23vw, 20rem);
-  }
-  select.field {
-    inline-size: auto;
-    max-inline-size: 17rem;
   }
   .entry[aria-current] {
     background: var(--color-accent-surface);
