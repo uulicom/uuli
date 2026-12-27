@@ -17,6 +17,7 @@ const platform = await import('@uuli/platform');
 const calls: { program: string; args: string[] }[] = [];
 const first = Buffer.alloc(51, 1).toString('base64');
 let serverKey = first;
+let keyscanOutput: string | undefined;
 function openSSH(program: string, args: string[]) {
   calls.push({ program, args });
   const child = Object.assign(new EventEmitter(), {
@@ -28,7 +29,7 @@ function openSSH(program: string, args: string[]) {
   setImmediate(() => {
     child.stdout.end(
       program === 'ssh-keyscan'
-        ? 'box.invalid ssh-ed25519 ' + serverKey + '\n'
+        ? (keyscanOutput ?? 'box.invalid ssh-ed25519 ' + serverKey + '\n')
         : args.at(-1)?.includes('rev-parse')
           ? 'true\n'
           : 'M\tREADME.md\n'
@@ -154,6 +155,28 @@ test('SSH requires the verified ED25519 key, chosen chat, permission and a remot
   switching.add('garden');
   assert.equal(await terminalState('local', 'garden', true, null), false);
   switching.delete('garden');
+});
+test('keyscan accepts Mac banner comments and repeated keys, rejects ambiguous or unrelated output', async () => {
+  await (await memory()).setSetting('access', access);
+  const d = { ...destination, alias: 'test-banner', hostname: '127.0.0.1', port: 51202 };
+  const banner = '  # 127.0.0.1:51202 SSH-2.0-test\r\n\r\n';
+  const row = '[127.0.0.1]:51202 ssh-ed25519 ' + first + '\n';
+  try {
+    keyscanOutput = banner + row + banner + row;
+    assert.equal((await probe(d)).key, 'ssh-ed25519 ' + first);
+    for (const invalid of [
+      banner,
+      banner + row + row.replace(first, Buffer.alloc(51, 2).toString('base64')),
+      banner + row.replace('51202', '51203'),
+      banner + row.replace('ssh-ed25519', 'ssh-rsa'),
+      banner + row.replace(first, 'malformed')
+    ]) {
+      keyscanOutput = invalid;
+      await assert.rejects(probe(d));
+    }
+  } finally {
+    keyscanOutput = undefined;
+  }
 });
 test('host approval binds the exact account, remote folder and local project and respects active terminal leases', async () => {
   const { POST } = await import('../src/routes/api/hosts/+server.ts');

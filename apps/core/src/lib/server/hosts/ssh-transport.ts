@@ -158,7 +158,24 @@ export async function probe(d: Destination) {
       openSSH('ssh-keyscan', ['-T', '5', '-t', 'ed25519', '-p', String(d.port), d.hostname]),
       { limit: 16384, timeout: 8000, signal: sharingSignal() }
     );
-    const key = resp.stdout.trim().split(/\s+/).slice(1, 3).join(' ');
+    if (resp.code !== 0) throw fail();
+    // Some OpenSSH builds write the SSH banner to stdout as a comment.
+    // Multiple addresses may repeat a key, but never choose between distinct keys.
+    const names = new Set([
+      d.hostname.toLowerCase(),
+      '[' + d.hostname.toLowerCase() + ']:' + d.port
+    ]);
+    let key: string | undefined;
+    for (const row of resp.stdout.split(/\r?\n/)) {
+      const line = row.trim();
+      if (!line || line.startsWith('#')) continue;
+      const [name, kind, value, extra] = line.split(/\s+/);
+      if (!names.has(name.toLowerCase()) || kind !== 'ssh-ed25519' || !value || extra) throw fail();
+      const next = kind + ' ' + value;
+      if (key && key !== next) throw fail();
+      key = next;
+    }
+    if (!key) throw fail();
     const fingerprint = hostKey(key);
     const existing = await (await memory()).getSetting<string>('ssh-pin:' + hostId(d));
     if (existing && existing !== fingerprint) throw Error('Host key changed. Connection blocked.');
