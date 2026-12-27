@@ -1,7 +1,4 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import * as transport from '../github.ts';
 import { type Operations, requireMatch, summary } from './types.ts';
 import { validRef } from '../repo.ts';
@@ -64,21 +61,25 @@ export function azure(repo: string): Operations {
       ])
     );
   const repos = ['--project', project, '--repository', name];
-  const invoke = <T>(resource: string, n: number, ...args: string[]) =>
-    cmd<T>(
-      'devops',
-      'invoke',
-      '--area',
-      'git',
-      '--resource',
-      resource,
-      '--route-parameters',
-      'project=' + project,
-      'repositoryId=' + name,
-      'pullRequestId=' + n,
-      '--api-version',
-      '7.1',
-      ...args
+  // All writes and identity checks use one Azure CLI login. Do not fall
+  // through to a separate PAT or machine-wide Git credential helper.
+  const root = org + '/' + project + '/_apis/';
+  const pulls = root + 'git/repositories/' + name + '/pullrequests';
+  const rest = async <T>(url: string, method = 'GET', body?: object): Promise<T> =>
+    JSON.parse(
+      await transport.forgeOutput('az', [
+        'rest',
+        '--method',
+        method,
+        '--url',
+        url,
+        '--resource',
+        '499b84ac-1321-427f-aa17-267ca6975798',
+        '--output',
+        'json',
+        '--only-show-errors',
+        ...(body ? ['--body', JSON.stringify(body)] : [])
+      ])
     );
   const check = (r: PR) => {
     requireMatch(
@@ -92,18 +93,15 @@ export function azure(repo: string): Operations {
     cmd<Policy[]>('repos', 'pr', 'policy', 'list', '--id', String(n), '--detect', 'false');
   return {
     async authStatus() {
-      const u = await transport.forgeOutput('az', [
-        'account',
-        'show',
-        '--query',
-        '[tenantId,user.name]',
-        '-o',
-        'json'
-      ]);
-      const [tenant, login] = JSON.parse(u);
-      requireMatch(tenant && login);
+      const u = await rest<{ authenticatedUser: { id: string }; authorizedUser: { id: string } }>(
+        org + '/_apis/connectionData?api-version=7.1-preview.1'
+      );
+      const id = u.authenticatedUser?.id;
+      requireMatch(
+        /^[0-9a-f-]{36}$/i.test(id) && !/^0[-0]+$/.test(id) && id === u.authorizedUser?.id
+      );
       return createHash('sha256')
-        .update(JSON.stringify([tenant, login]))
+        .update(JSON.stringify([org, id]))
         .digest('hex');
     },
     async destination() {
@@ -113,24 +111,16 @@ export function azure(repo: string): Operations {
       return b;
     },
     async compareBase(base, parent) {
-      const d = await cmd<{ commonCommit: string }>(
-        'devops',
-        'invoke',
-        '--area',
-        'git',
-        '--resource',
-        'diffs',
-        '--route-parameters',
-        'project=' + project,
-        'repositoryId=' + name,
-        '--query-parameters',
-        'baseVersion=' + parent,
-        'baseVersionType=commit',
-        'targetVersion=' + base,
-        'targetVersionType=branch',
-        '$top=1',
-        '--api-version',
-        '7.1'
+      const params = new URLSearchParams({
+        baseVersion: parent,
+        baseVersionType: 'commit',
+        targetVersion: base,
+        targetVersionType: 'branch',
+        $top: '1',
+        'api-version': '7.1'
+      });
+      const d = await rest<{ commonCommit: string }>(
+        root + 'git/repositories/' + name + '/diffs/commits?' + params
       );
       return d.commonCommit === parent;
     },
@@ -148,18 +138,11 @@ export function azure(repo: string): Operations {
       requireMatch(rows.length < 2);
       const p = check(
         rows[0] ??
-          (await cmd<PR>(
-            'repos',
-            'pr',
-            'create',
-            ...repos,
-            '--source-branch',
-            head,
-            '--target-branch',
-            base,
-            '--title',
+          (await rest<PR>(pulls + '?api-version=7.1', 'POST', {
+            sourceRefName: 'refs/heads/' + head,
+            targetRefName: 'refs/heads/' + base,
             title
-          ))
+          }))
       );
       requireMatch(
         Number.isSafeInteger(p.pullRequestId) &&
@@ -174,7 +157,7 @@ export function azure(repo: string): Operations {
       return azureView(p, p.status === 'active' ? await policies(j.number) : []);
     },
     async listReviewThreads(j) {
-      const r = await invoke<{
+      const r = await rest<{
         value: {
           id: number;
           status: string;
@@ -182,7 +165,7 @@ export function azure(repo: string): Operations {
           threadContext?: { filePath?: string };
           comments: { content: string; isDeleted: boolean }[];
         }[];
-      }>('pullRequestThreads', j.number);
+      }>(pulls + '/' + j.number + '/threads?api-version=7.1');
       return r.value.flatMap((t) => {
         const c = t.comments.findLast((c) => !c.isDeleted);
         return !t.isDeleted && t.status === 'active' && c
@@ -196,63 +179,31 @@ export function azure(repo: string): Operations {
       );
       const id = policy?.context?.buildId;
       requireMatch(Number.isSafeInteger(id));
-      const route = [
-        '--route-parameters',
-        'project=' + project,
-        'buildId=' + id,
-        '--api-version',
-        '7.1'
-      ];
-      const timeline = await cmd<{ records: { result: string; log?: { id: number } }[] }>(
-        'devops',
-        'invoke',
-        '--area',
-        'build',
-        '--resource',
-        'timeline',
-        ...route
+      const build = root + 'build/builds/' + id;
+      const timeline = await rest<{ records: { result: string; log?: { id: number } }[] }>(
+        build + '/timeline?api-version=7.1'
       );
       const log = timeline.records.find((r) => r.result === 'failed' && r.log)?.log?.id;
       requireMatch(Number.isSafeInteger(log));
-      const result = await cmd<{ value: string[] }>(
-        'devops',
-        'invoke',
-        '--area',
-        'build',
-        '--resource',
-        'logs',
-        '--route-parameters',
-        'project=' + project,
-        'buildId=' + id,
-        'logId=' + log,
-        '--api-version',
-        '7.1'
+      const result = await rest<{ value: string[] }>(
+        build + '/logs/' + log + '?api-version=7.1&$format=json'
       );
       return result.value.join('\n');
     },
     async merge(j) {
-      // The regular CLI complete command cannot pin a source commit. Use the same
-      // login and supply the expected revision to the atomic completion endpoint.
-      const dir = await mkdtemp(join(tmpdir(), 'uuli-complete-'));
-      try {
-        const body = join(dir, 'request.json');
-        await writeFile(
-          body,
-          JSON.stringify({
-            status: 'completed',
-            lastMergeSourceCommit: { commitId: j.sha },
-            completionOptions: { bypassPolicy: false, deleteSourceBranch: false }
-          }),
-          { mode: 0o600, flag: 'wx' }
-        );
-        const p = check(
-          await invoke<PR>('pullRequests', j.number, '--http-method', 'PATCH', '--in-file', body)
-        );
-        requireMatch(p.status === 'completed' && p.lastMergeSourceCommit?.commitId === j.sha);
-        return { sha: p.lastMergeCommit?.commitId };
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+      const p = check(
+        await rest<PR>(pulls + '/' + j.number + '?api-version=7.1', 'PATCH', {
+          status: 'completed',
+          lastMergeSourceCommit: { commitId: j.sha },
+          completionOptions: { bypassPolicy: false, deleteSourceBranch: false }
+        })
+      );
+      requireMatch(
+        p.pullRequestId === j.number &&
+          p.status === 'completed' &&
+          p.lastMergeSourceCommit?.commitId === j.sha
+      );
+      return { sha: p.lastMergeCommit?.commitId };
     }
   };
 }

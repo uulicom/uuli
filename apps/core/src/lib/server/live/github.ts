@@ -234,7 +234,9 @@ export async function push(
         'core.hooksPath=' + (expected ? dir : '/dev/null'),
         '-c',
         kind === 'ado'
-          ? 'credential.helper=manager'
+          ? 'credential.helper=!f() { test "$1" = get || exit 0; t=$(' +
+            binary('az') +
+            ' account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken --output tsv --only-show-errors) || exit 1; test -n "$t" || exit 1; printf "username=AzureDevOps\\npassword=%s\\n" "$t"; }; f'
           : 'credential.helper=!' +
             binary(kind === 'gitlab' ? 'glab' : 'gh') +
             ' auth git-credential',

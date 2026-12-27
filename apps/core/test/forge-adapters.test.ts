@@ -122,7 +122,17 @@ test('Azure checks require same repo, source and target. Votes and failing polic
   assert.deepEqual(await a.listReviewThreads(j), [
     { id: '5', path: 'Review', body: 'adjust tests' }
   ]);
-  assert.ok(calls.every((c) => c[0] === 'az' && c.includes('https://dev.azure.com/company')));
+  assert.ok(
+    calls.every(
+      (c) =>
+        c[0] === 'az' &&
+        c.some(
+          (value) =>
+            value === 'https://dev.azure.com/company' ||
+            value.startsWith('https://dev.azure.com/company/')
+        )
+    )
+  );
 });
 test('changed, forged and duplicated excerpt selections fail before sending', async () => {
   const { excerpt, pickedFeedback } = await import('../src/lib/server/live/review-feedback.ts');
@@ -130,4 +140,28 @@ test('changed, forged and duplicated excerpt selections fail before sending', as
   assert.equal(pickedFeedback([r], [r.id]), 'file.ts\nHello');
   assert.throws(() => pickedFeedback([r], [r.id, r.id]));
   assert.throws(() => pickedFeedback([excerpt('one', 'file.ts', 'Changed')], [r.id]));
+});
+test('Azure requires a matching organization identity and pins the completion commit', async () => {
+  const j = { ...job, repo: 'dev.azure.com/company/group/_git/thing' };
+  const a = forge(j.repo);
+  const id = '12345678-1234-1234-1234-123456789abc';
+  calls.length = 0;
+  replies = [
+    { authenticatedUser: { id }, authorizedUser: { id: 'other' } },
+    { authenticatedUser: { id }, authorizedUser: { id } },
+    {
+      pullRequestId: 4,
+      repository: { name: 'thing', project: { name: 'group' } },
+      status: 'completed',
+      lastMergeSourceCommit: { commitId: sha }
+    }
+  ];
+  await assert.rejects(a.authStatus());
+  assert.match(await a.authStatus(), /^[a-f0-9]{64}$/);
+  await a.merge(j);
+  const last = calls.at(-1)!;
+  assert.ok(last.includes('PATCH'));
+  const body = JSON.parse(last[last.indexOf('--body') + 1]);
+  assert.equal(body.completionOptions.bypassPolicy, false);
+  assert.equal(body.lastMergeSourceCommit.commitId, sha);
 });
