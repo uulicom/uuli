@@ -3,6 +3,15 @@ import { runBadge, type SidebarRun } from './sidebar-runs.ts';
 import type { Line } from './thread.ts';
 import type { ChatActivity } from './progress.ts';
 
+// A missing count means the row is still loading. Never hide it on that basis.
+export function hasStoredActivity(row: {
+  retained?: boolean;
+  title_renamed?: boolean;
+  count?: number;
+}) {
+  return row.retained === true || row.title_renamed === true || row.count !== 0;
+}
+
 export const groups = ['Needs you', 'Running', 'Finished'] as const;
 export type Group = (typeof groups)[number];
 

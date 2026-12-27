@@ -1089,3 +1089,56 @@ test('phone resumes only its visible list and thread, with legacy and lost-base 
     (await ask({ type: 'chats.list', known: { ...known, chats: revision(remaining) } })).chats
   );
 });
+
+test('desktop and phone keep named and drafted empty chats but omit untouched placeholders', async (t) => {
+  await (await memory()).setSetting('access', base);
+  const bridge = desktopBridge(() => true, noWake);
+  t.after(() => bridge.close());
+  const ask = (a: Action) => bridge.action(a, [], () => {}, peer);
+  const { renameChat } = await import('#lib/server/chat-privacy.ts');
+  const { listChats } = await import('#lib/server/chats.ts');
+  const { hasStoredActivity } = await import('#lib/chats/activity.ts');
+  const { POST } = await import('../src/routes/api/unfinished/+server.ts');
+  const make = async () => (await createChat({ context: 'agent:builtin-pm' })).id;
+  const [blank, named, typed, attached, mobile] = await Promise.all(
+    Array.from({ length: 5 }, make)
+  );
+  const ids = [blank, named, typed, attached, mobile];
+  async function check(expected: string[]) {
+    const rows = (await listChats()).filter((row) => ids.includes(row.id));
+    assert.deepEqual(
+      rows
+        .filter(hasStoredActivity)
+        .map((row) => row.id)
+        .sort(),
+      [...expected].sort()
+    );
+    const phone = await ask({ type: 'chats.list' });
+    assert.deepEqual(
+      phone.chats
+        ?.filter((row) => ids.includes(row.chatId))
+        .map((row) => row.chatId)
+        .sort(),
+      [...expected].sort()
+    );
+  }
+  await check([]);
+  await renameChat(named, 'New chat');
+  for (const [id, body] of [
+    [typed, 'Unsent words'],
+    [attached, null]
+  ] as const) {
+    await POST({
+      request: new Request('http://localhost/api/unfinished', {
+        method: 'POST',
+        body: JSON.stringify({ slot: 'chat:' + id, body, hasAttachments: !body })
+      })
+    } as Parameters<typeof POST>[0]);
+  }
+  await check([named, typed, attached]);
+  await ask({ type: 'chat.retain', chatId: mobile });
+  await ask({ type: 'chat.retain', chatId: mobile });
+  await check([named, typed, attached, mobile]);
+  await markPrivate(blank, true);
+  await assert.rejects(ask({ type: 'chat.retain', chatId: blank }));
+});
