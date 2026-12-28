@@ -33,3 +33,23 @@ UULI_EMBEDDER=multilingual-e5-base node tools/recall-scale/encoders.mjs
 ```
 
 Set VALIDATE=1 for 16 additional paraphrases about different persona records. Keep them separate from the 84-question development suite. The extra probes were written after the ranking changes. To compare revisions, use this same measure.mjs for every revision and point it at the same synthetic database. Roll up the first 84 lines only for the original metric.
+
+## Five million passage run
+
+Each stage used the same database. The baseline includes the runner only. Stage one shares one exact search. Stage two adds centered candidates. Stage three reorders competing evidence. Times include term expansion and exclude the initial query embedding. Use the midpoint of both middle times for the median below. The runner prints the upper middle observation.
+
+| Measure                       | Baseline | Exact | Wording | Corrections |
+| ----------------------------- | -------: | ----: | ------: | ----------: |
+| Top ten of 84                 |       46 |    52 |      64 |          64 |
+| First of 84                   |       35 |    39 |      45 |          52 |
+| Direct top ten of 16          |       15 |    16 |      16 |          16 |
+| Paraphrase top ten of 16      |        1 |     2 |       7 |           7 |
+| Competing facts first of 16   |        3 |     3 |       4 |           9 |
+| Translated top ten of 16      |        4 |     7 |      10 |          10 |
+| Persona top ten of 20         |       16 |    16 |      17 |          17 |
+| New validation top ten of 16  |        3 |     4 |       7 |           7 |
+| Common top ten of 16          |       16 |    16 |      16 |          16 |
+| Unanswered with results of 16 |       12 |    12 |      13 |          13 |
+| Median ms on original 84      |      706 |  1199 |    2114 |        2077 |
+
+An exploratory offline replay gave GPT-OSS 20B up to ten synthetic notes in rank order and each version's guidance about factual answers. On 16 paraphrases and 16 competing-fact questions the model cited the designated note 11 times at baseline and 21 times after the changes. Across 16 unanswered probes it declined all 16 at baseline and 15 in the final replay. It still guessed the wrong dish for a dietary question and attributed approval to an unrelated person. The answer guidance was tuned on this replay. Treat it as a diagnostic, not an independent evaluation of production chat. The runner itself calls no answering model.
