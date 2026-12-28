@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { mkdir, readdir, lstat, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import git from 'isomorphic-git';
+import { markNewWindowsCheckout } from './worktree-indexing.ts';
 import { diff } from './git-windows-diff.ts';
 import { blob, changes, filesAt, ignored, revision, snapshot } from './git-windows-tree.ts';
 import {
@@ -43,6 +44,7 @@ async function create(tree: WindowsTree, source: Store, sha: string) {
   requireSafe(!(await git.listBranches(source.options)).includes(tree.branch));
   await mkdir(tree.folder);
   await folder(tree.folder);
+  await markNewWindowsCheckout(tree.folder);
   await mkdir(reg);
   const marker = join(tree.folder, '.git');
   await fresh(join(reg, 'locked'), 'Initializing Uuli worktree\n');

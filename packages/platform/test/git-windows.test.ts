@@ -303,3 +303,25 @@ test('a sparse source never expands into a new checkout', async (t) => {
   assert.equal(existsSync(folder), false);
   assert.equal(existsSync(join(common, 'worktrees')), false);
 });
+
+test(
+  'NTFS excludes new checkout contents from indexing without touching source files',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { source, folder, create } = fixture(t);
+    const notContentIndexed = (path: string) => {
+      const output = execFileSync(join(process.env.SystemRoot!, 'System32', 'attrib.exe'), [path], {
+        encoding: 'utf8',
+        windowsHide: true
+      });
+      assert.ok(output.toLowerCase().includes(path.toLowerCase()));
+      return output.slice(0, output.toLowerCase().indexOf(path.toLowerCase())).includes('I');
+    };
+    const original = join(source, 'src', 'hello.txt');
+    const before = notContentIndexed(original);
+    assert.equal(await create(), '');
+    assert.equal(notContentIndexed(folder), true);
+    assert.equal(notContentIndexed(join(folder, 'src', 'hello.txt')), true);
+    assert.equal(notContentIndexed(original), before);
+  }
+);

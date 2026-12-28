@@ -1,0 +1,3 @@
+Decision (2026-12-28, owner): Reduce search indexing of generated worktrees. Keep the existing Uuli Worktrees folder, every saved checkout path and all Git branch names.
+
+Moving a checkout can break a running command, a saved session or Git's registration. Apply platform hints when creating a copy. On macOS append `.noindex` to the folder name. On Windows request no content indexing before populating the folder. On Linux use hidden checkout folders and create a `.nomedia` marker in the managed parent for indexers that honor it. Never change the source project or require users to reconfigure search. These hints depend on the indexer and filesystem and are not a privacy boundary.

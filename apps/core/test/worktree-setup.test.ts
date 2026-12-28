@@ -545,3 +545,62 @@ test('the desktop work route reviews only the linked project, then resumes exact
   assert.ok(!stale.ok && stale.view.project.resumeUnavailable);
   assert.equal(stale.view.project.resume, null);
 });
+
+test('new copies skip indexing alongside a resumable legacy checkout with local edits', async () => {
+  const { treeKey } = await import('#lib/server/folder-defaults.ts');
+  const { worktreeList, worktreeDetails } = await import('#lib/server/live/worktree-tools.ts');
+  const { linked, reviewRemoval } = await import('#lib/server/live/worktree.ts');
+  const { chat, project, git, mem } = await fixture('Legacy');
+  const name = 'Legacy-0123456789ab';
+  const root = join(home, 'Uuli Worktrees');
+  const folder = join(root, name);
+  const branch = 'uuli/' + name;
+  git('worktree', 'add', '--quiet', '-b', branch, folder, 'HEAD');
+  const old = { folder, branch, source: project, common: join(project, '.git') };
+  const marker = readFileSync(join(folder, '.git'), 'utf8');
+  writeFileSync(join(folder, 'notes.txt'), 'unfinished');
+  await mem.setSetting(treeKey(chat), old);
+  const other = (await createChat({})).id;
+  try {
+    const made = await beginWork(other, project, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const tree = made.session.worktree!;
+    const slug = tree.branch.slice('uuli/'.length);
+    assert.match(slug, /^Legacy-[a-f0-9]{12}$/);
+    const expected =
+      process.platform === 'darwin'
+        ? slug + '.noindex'
+        : process.platform === 'linux'
+          ? '.' + slug
+          : slug;
+    assert.equal(tree.folder, join(root, expected));
+    if (process.platform === 'linux') assert.ok(existsSync(join(root, '.nomedia')));
+    assert.equal(git('-C', tree.folder, 'status', '--porcelain'), '');
+    assert.ok(linked(tree));
+    assert.ok(linked(old));
+    assert.equal(readFileSync(join(folder, '.git'), 'utf8'), marker);
+    assert.equal(existsSync(join(project, '.nomedia')), false);
+    const rows = await worktreeList();
+    assert.ok(rows.some((row) => row.name === name && row.chat === chat));
+    assert.ok(rows.some((row) => row.name === expected && row.chat === other));
+    assert.equal((await worktreeDetails(name, chat)).dirty, true);
+    assert.equal((await worktreeDetails(expected, other)).dirty, false);
+    assert.ok('token' in (await reviewRemoval(made.session)));
+    stopSession(other);
+    for (const [id, checkout] of [
+      [chat, old],
+      [other, tree]
+    ] as const) {
+      const resumed = await beginWork(id, project, 'resume', checkout.branch);
+      assert.ok(resumed.ok);
+      assert.equal(resumed.session.folder, checkout.folder);
+      assert.ok('token' in (await reviewRemoval(resumed.session)));
+      stopSession(id);
+    }
+    assert.equal(readFileSync(join(folder, 'notes.txt'), 'utf8'), 'unfinished');
+    assert.equal(git('-C', folder, 'branch', '--show-current'), branch);
+  } finally {
+    stopSession(chat);
+    stopSession(other);
+  }
+});
