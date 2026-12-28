@@ -501,3 +501,29 @@ test('review and terminal requests travel only on live paired channels', () => {
   assert.throws(() => readAction({ ...actions[8], seq: 0 }));
   assert.throws(() => readAction({ ...actions[8], data: 'x'.repeat(4097) }));
 });
+
+test('Keep Awake reviews, changes and reminders require a live connection', () => {
+  const update = {
+    type: 'awake.change',
+    operation: 'extend',
+    seconds: 3600,
+    review: crypto.randomUUID(),
+    confirmed: true
+  };
+  for (const a of [
+    update,
+    { type: 'awake.status' },
+    { type: 'awake.reminders', hour: true, final: false }
+  ]) {
+    assert.deepEqual(readAction(a), a);
+    assert.throws(() => readAction(a, 'offline'));
+  }
+  for (const invalid of [
+    { seconds: 1 },
+    { review: 'stale' },
+    { confirmed: false },
+    { operation: 'stop' },
+    { operation: 'other' }
+  ])
+    assert.throws(() => readAction({ ...update, ...invalid }));
+});

@@ -188,7 +188,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
               }
             : undefined;
         const sender =
-          import.meta.env?.DEV && desktopDev() && (!hosted || fallback)
+          import.meta.env?.DEV && desktopDev() && hosted && fallback
             ? await readSecret({ service: 'ai.uuli.remote.dev', account: 'sandbox-push' }).catch(
                 () => null
               )
@@ -261,6 +261,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       }
       await assertActive(active);
       latest = client.status();
+      bridge?.resumeAlerts();
       running = { client, bridge, direct: listener?.direct };
       failed = false;
       record('phone.action', { operation: 'start', outcome: 'ok' });

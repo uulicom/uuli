@@ -445,7 +445,11 @@ export class RemoteClient {
     check(this.mobile);
     await this.relay.api('push/register', { disabled: true });
   }
-  async wake(deviceId: string, kind: 'approval' | 'reply', route?: import('./api.ts').AlertRoute) {
+  async wake(
+    deviceId: string,
+    kind: 'approval' | 'reply' | 'reminder',
+    route?: import('./api.ts').AlertRoute
+  ) {
     check(!this.mobile && this.peer(deviceId));
     await this.relay.api('push', { deviceId, kind, ...route });
   }

@@ -204,7 +204,22 @@ export type ArtifactAction =
   | { type: 'artifacts.read'; chatId: string; id: string; offset: number }
   | { type: 'artifacts.sync'; chatId: string; id: string; revision: number; edits: ArtifactEdit[] }
   | { type: 'artifacts.remove'; chatId: string; id: string };
+export type PhoneAwake = {
+  mode: 'timed' | 'until' | 'while-working' | 'indefinite' | null;
+  startedAtMs: number | null;
+  endsAtMs: number | null;
+  minBatteryPercent: number | null;
+};
+export type AwakeAction =
+  | { type: 'awake.reminders'; hour: boolean; final: boolean }
+  | { type: 'awake.status' }
+  | ({
+      type: 'awake.change';
+      review: string;
+      confirmed: true;
+    } & ({ operation: 'start' | 'extend'; seconds: 1800 | 3600 | 14400 } | { operation: 'stop' }));
 export type Action =
+  | AwakeAction
   | RepoAction
   | TerminalAction
   | ArtifactAction
@@ -260,6 +275,8 @@ export type Result = WorkbenchResult & {
   incrementalChats?: true;
   listDelta?: ListDelta;
   messageDelta?: RowDelta<Message>;
+  canKeepAwake?: true;
+  awake?: PhoneAwake & { review: string; reminders?: { hour: boolean; final: boolean } };
   alerts?: boolean;
   sandboxPush?: boolean;
   canTestPush?: boolean;

@@ -1,3 +1,4 @@
+import { awakeActions, phoneAwake } from './awake.ts';
 import { repoActions, repoAction, repoSummary } from './workbench-repo.ts';
 import { terminalActions, phoneTerminal, disconnectTerminal } from './workbench-terminal.ts';
 import { artifactActions, artifacts } from '../artifacts.ts';
@@ -50,6 +51,7 @@ const MAX_REPLY = 112 * 1024;
 const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
+  ...awakeActions,
   ...repoActions,
   ...terminalActions,
   ...artifactActions,
@@ -454,11 +456,13 @@ export function desktopBridge(
   origin: 'direct' | 'relay' = 'direct'
 ) {
   const peerKey = (id: string) => origin + ':' + id;
+  const power = phoneAwake(transport, (peer) => ready(peer));
   const bridgeId = randomUUID();
   const generations = new Map<string, number>();
   // A reconnect must not revive an old, in-flight working copy or terminal request.
   function invalidate(id: string) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
+    power.forget(id);
     disconnectTerminal(peerKey(id));
   }
   const watching = new Map<string, { chatId: string; stop: () => void; progress: Stream }>();
@@ -761,6 +765,10 @@ export function desktopBridge(
       await assertActive(() => ready(peer));
     }
     switch (action.type) {
+      case 'awake.status':
+      case 'awake.change':
+      case 'awake.reminders':
+        return power.request(peer, action, () => assertActive(live));
       case 'repo.changes':
       case 'repo.diff':
       case 'repo.files':
@@ -832,6 +840,7 @@ export function desktopBridge(
           ...(listDelta ? { listDelta } : list),
           incrementalChats: true,
           canDeleteChats: true,
+          canKeepAwake: true,
           liveApprovals: true,
           ...(alerts ? { alerts: true } : {}),
           ...(transport?.sandbox ? { sandboxPush: true, canTestPush: true } : {})
@@ -1095,6 +1104,7 @@ export function desktopBridge(
       threads.clear();
       for (const id of watches.keys()) untrack(id);
       alerts?.close();
+      power.close();
       inboxes.clear();
       for (const device of watching.keys()) unsubscribe(device);
       for (const device of turns.keys()) forget(device);

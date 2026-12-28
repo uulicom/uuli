@@ -583,6 +583,27 @@ export function verifyRequest(
       if (a.type === 'repo.revert' && a.confirm !== undefined)
         check(a.confirm === true && id(a.revision));
       break;
+    case 'awake.reminders':
+      check(
+        !drop &&
+          typeof a.hour === 'boolean' &&
+          typeof a.final === 'boolean' &&
+          Object.keys(a).length === 3
+      );
+      break;
+    case 'awake.status':
+      check(!drop && Object.keys(a).length === 1);
+      break;
+    case 'awake.change':
+      check(!drop && a.confirmed === true && json(a).length <= 256);
+      uuid(a.review);
+      check(
+        a.operation === 'stop'
+          ? !('seconds' in a)
+          : (a.operation === 'start' || a.operation === 'extend') &&
+              [1800, 3600, 14400].includes(a.seconds)
+      );
+      break;
     case 'terminal.challenge':
     case 'terminal.start':
     case 'terminal.cancel':
