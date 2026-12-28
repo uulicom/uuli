@@ -40,6 +40,8 @@ const bundle = await build({
         if (id === root + 'fixture.js')
           return `
       export {mount} from 'svelte';
+      export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
+      export {platform} from './src/lib/platform.svelte.ts';
       export {default as Card} from './src/lib/permits/HandoffCard.svelte';
       export {default as Launch} from './src/lib/chats/BatchLauncher.svelte';
       export {default as Editor} from './src/lib/chats/WorkflowEditor.svelte';
@@ -246,9 +248,90 @@ try {
   await launch.click();
   await sent;
   assert(approved);
+
+  // Set up a project, grant Developer Mode, then adjust worker limits in the same form.
+  const grant = { scope: 'folder', identity: 'a'.repeat(64), connections: [] };
+  const writes: Array<{ developer?: unknown; maxConcurrentWorkers?: number; project?: string }> =
+    [];
+  let ready = false;
+  await page.route(origin + 'api/**', async (route) => {
+    const req = route.request();
+    const profile = {
+      id: 'fixture',
+      cli: 'codex',
+      label: 'Default',
+      models: [],
+      saved: {},
+      inherited: {}
+    };
+    switch (new URL(req.url()).pathname) {
+      case '/api/platform':
+        return route.fulfill({ json: { os: 'darwin', features: {}, macDesktop: true } });
+      case '/api/agents':
+        return route.fulfill({ json: { agents, workflows: [] } });
+      case '/api/live-writes':
+        return route.fulfill({ json: { folders: [], isolated: true } });
+      case '/api/projects':
+        return route.fulfill({ json: { projects: [], chats: [], defaults: {} } });
+      case '/api/chat-models':
+        return route.fulfill({ json: { profiles: [profile], primary: profile.id } });
+      case '/api/chats/folders/fixture': {
+        const body = req.postDataJSON();
+        if (body?.startProject) {
+          ready ||= body.revision === 'first';
+          return route.fulfill({ json: ready ? { ready } : { kind: 'create', revision: 'first' } });
+        }
+        if (req.method() === 'PUT') {
+          writes.push(body);
+          return route.fulfill({
+            json: { ...body, developer: body.developer ? grant : undefined }
+          });
+        }
+      }
+    }
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, Settings, platform } = await import(url);
+    await platform.load();
+    mount(Settings, {
+      target: document.body,
+      props: {
+        folder: { id: 'fixture', name: 'Team Demo' },
+        defaults: {},
+        close: () => {
+          document.title = 'Closed';
+        }
+      }
+    });
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('New project').click();
+  await button('Create and save').click();
+  await button('Check project setup').waitFor();
+  assert.equal(writes[0].project, '~/Uuli/Projects/team-demo');
+  assert.equal(await page.title(), '');
+  await button('Enable Developer Mode').click();
+  await button('Enable and save').click();
+  await page
+    .getByText(/On for this folder/)
+    .first()
+    .waitFor();
+  assert.equal(writes[1].developer, true);
+  assert.equal(await page.title(), '');
+  assert(await button('Save settings').isDisabled());
+  await page.getByText('Workflow and agent notes for this folder').click();
+  await page.getByLabel('Concurrent workers').fill('2');
+  await button('Save settings').click();
+  await page.waitForFunction(() => document.title === 'Closed');
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[2].developer, grant);
+  assert.equal(writes[2].maxConcurrentWorkers, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering and dynamic chat approval.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, dynamic chat approval and folder saves.'
   );
 } finally {
   await browser.close();
