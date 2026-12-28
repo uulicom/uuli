@@ -24,3 +24,10 @@ For incremental controls use a separate fresh 100,000-row database. Run control.
 The first 84 queries cover 36 designated passages, including four variants of each of 16 questions and 20 persona probes. Check first place and presence in the first ten. The 315 fixed records are followed by short English notes from eight templates. Sixteen common-topic controls run when the background is large enough. The final 16 questions have no answer. Count returned evidence separately from correctness. A match can still be irrelevant or out of date. No generated answers are scored.
 
 The runner calls explicit chat search with the local model and fixed time, one untitled file per passage. Timings exclude query embedding. This stress test probes rare topics surrounded by repeated patterns. It cannot estimate typical customer accuracy. Keep generated files in scratch.
+
+To compare encoders independently of the app and its gates on 315 fixed and 2,000 background notes, run the following with locally provisioned weights. This diagnostic compares cosine ranks before and after subtracting the mean passage vector. It never reads a profile. The base model has wider vectors and needs its own assets.
+
+```sh
+UULI_EMBEDDER=multilingual-e5-small node tools/recall-scale/encoders.mjs
+UULI_EMBEDDER=multilingual-e5-base node tools/recall-scale/encoders.mjs
+```

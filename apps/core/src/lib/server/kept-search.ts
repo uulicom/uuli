@@ -14,8 +14,8 @@
 // Decision: docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md.
 import { itemId } from '@uuli/funnel';
 import type { Memory, SearchHit } from '@uuli/memory';
-import { embed, similarity } from '@uuli/models';
-import { onScale } from '@uuli/models/scale';
+import { embed, embedOne, similarity } from '@uuli/models';
+import { embedderName, onScale } from '@uuli/models/scale';
 import { STOP_WORDS } from '@uuli/topics';
 import { listRows } from './truth/list.ts';
 import type { KeeperNow } from './truth/list.ts';
@@ -225,6 +225,45 @@ async function exactPassages(
   return rows.map((row) => ({ ...row, score: onScale(row.score), by: 'meaning' }));
 }
 
+// Compare both the whole question and its content words with the archive's usual language.
+// Center only for ordering. The original scale still decides eligibility (test/floors/search.ts).
+async function centeredPassages(
+  mem: Memory,
+  vector: number[],
+  words: string[],
+  signal?: AbortSignal
+): Promise<PassageFound[]> {
+  const sample = await mem.db.query<{ center: string | null }>(`
+   select avg(embedding)::text as center from passages tablesample system (2) repeatable (1)
+   where embedding is not null having count(*) >= 128`);
+  const center = sample.rows[0]?.center;
+  if (!center) return [];
+  signal?.throwIfAborted();
+  const terms = await embedOne(words.join(' '), { query: true, signal }).catch(() => null);
+  signal?.throwIfAborted();
+  if (!terms || terms.length !== vector.length) return [];
+  const blend = vector.map((x, i) => (x + terms[i]) / 2);
+  const { rows } = await mem.db.query<PassageFound & { contrast: number }>(
+    `
+   with nearest as materialized (
+     select id, (embedding - $2::vector) <=> ($1::vector - $2::vector) as distance
+     from passages where embedding is not null
+     order by distance,id limit $3
+   )
+   select ${PASSAGE_COLUMNS}, 1-least(p.embedding <=> $4::vector,p.embedding <=> $5::vector) as score,
+          1-distance as contrast
+   from nearest join passages p on p.id=nearest.id
+   order by distance,p.id`,
+    [vec(blend), center, FOUND_PASSAGES * 2, vec(vector), vec(terms)]
+  );
+  signal?.throwIfAborted();
+  return rows.flatMap(({ contrast, ...r }): PassageFound[] => {
+    const score = onScale(r.score);
+    if (!Number.isFinite(contrast) || contrast <= 0 || !(score >= RELEVANT)) return [];
+    return [{ ...r, by: 'meaning', score: (contrast + score) / 2 }];
+  });
+}
+
 /** Passages nearest in meaning, on the English model's scale, at `min` or above. */
 export async function passagesByMeaning(
   mem: Memory,
@@ -420,8 +459,17 @@ export async function memoryMatches(
   signal?.throwIfAborted();
   const perItem = new Map<string, number>();
   const pm = nearest.slice(0, FOUND_PASSAGES * 2).filter((p) => p.score >= min);
-  const passages = merged(pw, pm)
-    .filter(allowed)
+  const primary = merged(pw, pm).filter(allowed);
+  const extra =
+    vector && exactLimit && words.length >= 4 && embedderName() === 'multilingual-e5-small'
+      ? await centeredPassages(mem, vector, words, signal)
+      : [];
+  // Reserve a few places for alternative wording even when one repeated phrase fills the list.
+  const half = Math.floor(FOUND_PASSAGES / 2);
+  const candidates = extra.filter(allowed).slice(0, half);
+  const preferred = merged(primary.slice(0, half), candidates);
+  const rest = primary.slice(half).filter((p) => !preferred.some((x) => x.id === p.id));
+  const passages = [...preferred, ...rest]
     .filter((p) => {
       const n = perItem.get(p.item) ?? 0;
       perItem.set(p.item, n + 1);
