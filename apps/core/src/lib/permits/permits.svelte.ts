@@ -68,6 +68,7 @@ export async function answer(
     | import('./types.ts').ChatSelection
     | string[][]
     | { changes: string }
+    | { builders: string[]; note: string }
     | 'save'
     | 'session'
     | 'prefix'

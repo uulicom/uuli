@@ -1,6 +1,7 @@
 import { record } from '../diagnostics.ts';
 import { cancelTasks } from './cancellation.ts';
-import { restoreWorkflowInputs, stageFileInputPending } from './input.ts';
+import { assignments, reviewBuilders } from './review-return.ts';
+import { recordInput, restoreWorkflowInputs, stageFileInputPending } from './input.ts';
 import { sendHandoff, face } from './cards.ts';
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
@@ -34,6 +35,7 @@ export interface Step extends StageDefinition {
   group?: { id: string; concurrency: number };
   item?: { title: string; brief: string; index: number; count: number };
   issues?: HandoffFinding[];
+  revisionOf?: string;
   slice?: BuildSlice;
   project?: string;
   chatProject?: boolean;
@@ -274,6 +276,63 @@ async function queueStep(
   }
 }
 
+// One explicit request authorizes one revision, even if the approved plan
+// has no automatic rounds left. Never rewind a parallel run by array index.
+export async function returnToBuilders(
+  db: Db,
+  id: string,
+  version: number,
+  task: string,
+  chat: string,
+  ids: string[],
+  note: string
+) {
+  return db.transaction(async (tx) => {
+    const run = await locked(tx, id);
+    if (
+      !run ||
+      run.version !== version ||
+      run.status !== 'needs_user' ||
+      !ids.length ||
+      new Set(ids).size !== ids.length ||
+      (await stageFileInputPending(tx, run, task))
+    )
+      return false;
+    const review = run.stages[run.current_stage_index];
+    const {
+      rows: [paused]
+    } = await tx.query<Pick<Task, 'receipt' | 'agent_id'>>(
+      `select receipt,agent_id from workflow_tasks where id=$1 and run_id=$2 and stage_id=$3 and status='waiting_user'`,
+      [task, id, review.id]
+    );
+    if (!paused?.receipt) return false;
+    const builders = await reviewBuilders(tx, run, paused.receipt);
+    const selected = builders.filter((b) => ids.includes(b.id));
+    if (selected.length !== ids.length) return false;
+    const names = selected.map((b) => b.worker + ' · ' + b.name).join(', ');
+    if (
+      !(await recordInput(tx, run, {
+        task,
+        chat,
+        text: 'You sent changes back to ' + names + '.' + (note ? ' ' + note : '')
+      }))
+    )
+      return false;
+
+    // The review delivered findings. Its original receipt stays intact and
+    // the run cannot finish until the new integration passes a fresh review.
+    await tx.query("update workflow_tasks set status='completed' where id=$1", [task]);
+    await event(tx, id, 'path_approved', { builders: ids }, task);
+    revise(run, review, {
+      ...paused.receipt,
+      findings: assignments(paused.receipt, paused.agent_id, selected, note)
+    });
+    await persistStages(tx, run, 'revising');
+    await schedulePaths(tx, run);
+    return true;
+  });
+}
+
 // The run lock serializes completion, approval and admission. A task row is a
 // durable claim on a stage. Retrying changes that row, never its siblings.
 async function schedulePaths(tx: Tx, run: Run) {
@@ -299,8 +358,21 @@ async function schedulePaths(tx: Tx, run: Run) {
         context.add(run.stages[0].id);
         for (const input of integrationInputs(run, step)) context.add(input.id);
       }
-      const brief = [...context]
-        .map((id) => ready.get(id))
+      const previous = step.revisionOf && tasks.get(step.revisionOf)?.receipt;
+      const brief = [
+        ...[...context].map((id) => ready.get(id)),
+        previous &&
+          (step.integrate
+            ? 'This is a fresh integration. Reapply any necessary integration work from the previous pass and rerun its checks.'
+            : 'Verify the previous review findings and failed checks against the new combined files.'),
+        previous &&
+          JSON.stringify({
+            summary: previous.summary,
+            guidance: previous.guidance,
+            checks: previous.checks.map(({ name, passed }) => ({ name, passed })),
+            findings: previous.findings
+          })
+      ]
         .filter(Boolean)
         .join('\n\n');
       await queueStep(tx, run, index, brief, undefined, run);

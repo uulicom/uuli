@@ -796,8 +796,9 @@ async function execute(worker: Worker) {
       (stage.integrate
         ? 'The input files have been combined in your isolated checkout. Inspect the real changes. Resolve every conflict marked UULI-INPUT and check the integrated result. Run the cross-workstream checks listed in the input summaries against the combined files and report the results. '
         : '') +
-      (stage.revisions
-        ? 'For each fixable blocking finding set owner to the exact responsible build step ID from the labeled results and use outcome findings. '
+      (stage.role === 'review' &&
+      run.stages.some((s) => s.integrate && s.id === stage.workspace.fromStageId)
+        ? 'For each fixable blocking finding report its file and the exact responsible build step ID from the labeled results as owner. Use separate findings for different workstreams and outcome findings. Leave fixes to the builders. The workflow handles routing and approval. '
         : '') +
       (stage.interaction === 'collaborate'
         ? collaborationPrompt(run.stages[run.current_stage_index + 1])

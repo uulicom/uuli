@@ -101,6 +101,59 @@ test('numbers siblings together and validates expansion without accepting extra 
     )
   );
 });
+test('manual revisions keep issue IDs, isolate assignments and never grant automatic rounds', async () => {
+  const { assignments } = await import('#lib/server/workflows/review-return.ts');
+  const { revise, canRevise } = await import('#lib/server/workflows/expansion.ts');
+  const { receipt } = await import('#lib/server/workflows/receipt.ts');
+  const agents = starterAgents([{ cli: 'claude', profileId: 'demo', mode: 'plan' }], '2026-01-01');
+  const run = {
+    stages: compile(
+      chainStages(chain, (id) => id),
+      agents
+    )
+  } as import('#lib/server/workflows/engine.ts').Run;
+  expand(run, run.stages[0], receipt('Plan', { items }));
+  const review = run.stages.at(-1)!;
+  delete review.revisions;
+  const [first, second, other] = run.stages.slice(1, 4);
+  const result = receipt('Fix the total', {
+    outcome: 'findings',
+    findings: [
+      { id: 'total', owner: first.id, severity: 'blocking', summary: 'Fix the sum', raisedBy: [] },
+      { id: 'spec', file: 'test.mjs', severity: 'blocking', summary: 'Add coverage', raisedBy: [] },
+      {
+        id: 'old',
+        severity: 'blocking',
+        summary: 'Already fixed',
+        raisedBy: [],
+        resolution: { status: 'fixed' }
+      }
+    ]
+  });
+  assert.equal(canRevise(run, review, result), false);
+  result.findings = assignments(
+    result,
+    'reviewer',
+    [
+      { id: first.id, files: ['total.mjs'] },
+      { id: second.id, files: ['test.mjs'] }
+    ],
+    'Check rounding'
+  );
+  revise(run, review, result);
+  const [left, right, join, next] = run.stages.slice(-4);
+  assert.deepEqual(
+    left.issues?.map((f) => f.id),
+    ['total']
+  );
+  assert.deepEqual(
+    right.issues?.map((f) => f.id),
+    ['spec']
+  );
+  assert.deepEqual(join.dependsOn, [left.id, right.id, other.id]);
+  assert.equal(next.revisions, 0);
+  assert.equal(next.workspace.fromStageId, join.id);
+});
 test('combines separate hunks, preserves identical edits and surfaces conflicting edits', () => {
   const base = 'a\nb\nc\n',
     left = { id: 'a', text: 'A\nb\nc\n' },
@@ -114,13 +167,14 @@ test('combines separate hunks, preserves identical edits and surfaces conflictin
   assert.match(combine(null, [left, right]), /UULI-INPUT/);
 });
 test(
-  'one reviewed chat plan expands, integrates real files, revises just one builder and posts once',
+  'one reviewed chat plan expands, integrates real files, revises builders automatically and by request, and posts once',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const project = join(home, 'Code', 'checkout');
     mkdirSync(project, { recursive: true });
     const file = (folder: string) => join(folder, 'checkout.txt');
-    const original = items.map((i) => i.title).join('\n') + '\n';
+    const assignments = [...items, { title: 'Delivery', brief: 'Update delivery.' }];
+    const original = assignments.map((i) => i.title).join('\n') + '\n';
     writeFileSync(file(project), original);
     const git = (...args: string[]) =>
       execFileSync(
@@ -215,7 +269,7 @@ test(
               tasks: [
                 {
                   title: 'Checkout',
-                  brief: 'Improve all three sections',
+                  brief: 'Improve all four sections',
                   chain: chain.map((s) => (s.role === 'build' ? { ...s, mode: undefined } : s))
                 }
               ]
@@ -238,8 +292,8 @@ test(
           summary: 'Done ' + stage.name
         };
         if (stage.role === 'pm') {
-          result.items = items;
-          result.summary = 'Require all three labels.';
+          result.items = assignments;
+          result.summary = 'Require all four labels.';
         }
         if (stage.item) {
           assert.equal(worker.task.target.mode, 'auto');
@@ -249,7 +303,22 @@ test(
             'auto'
           );
           const label = stage.item.title;
-          if (stage.issues) {
+          if (stage.issues && reviews === 2) {
+            assert.match(worker.task.brief, /Check both sides/);
+            assert.match(worker.task.brief, /price.test.mjs/);
+            const source = join(folder, 'price.mjs');
+            if (folder === calls[2].folder) {
+              await wait(200);
+              writeFileSync(source, 'export const price = 13;');
+            } else {
+              const test = join(folder, 'price.test.mjs');
+              writeFileSync(test, readFileSync(test, 'utf8').replace('12', '13'));
+            }
+            result.findings = stage.issues.map((issue) => ({
+              ...issue,
+              resolution: { status: 'fixed' }
+            }));
+          } else if (stage.issues) {
             writeFileSync(file(folder), body.replace('Cart done', 'Cart corrected'));
             result.findings = [
               {
@@ -287,7 +356,7 @@ test(
               assert.match(await toolThrough(run, 'team_message', {}), /Where is the price export/);
               for (const to of [
                 sequence[0],
-                ...['2a', '2b', '2c'].filter((n) => !sequence.includes(n))
+                ...['2a', '2b', '2c', '2d'].filter((n) => !sequence.includes(n))
               ])
                 assert.match(
                   await toolThrough(run, 'team_message', {
@@ -298,7 +367,7 @@ test(
                 );
               replied.resolve();
               writeFileSync(join(folder, 'price.mjs'), 'export const price = 12;');
-            } else {
+            } else if (order === 2) {
               const inbox = await toolThrough(run, 'team_message', {});
               assert.doesNotMatch(inbox, /Where is the price export/);
               const path = inbox.match(/named price export from ([a-z]+\.mjs)/)?.[1];
@@ -374,6 +443,10 @@ test(
                 raisedBy: []
               }
             ];
+          } else if (reviews === 2) {
+            result.outcome = 'blocked';
+            result.guidance = 'Should the builders update price.mjs and price.test.mjs?';
+            result.summary = 'The price is out of date.';
           } else result.summary = 'Combined checkout verified.';
         }
         await toolThrough(run, 'report_handoff', result);
@@ -422,14 +495,32 @@ test(
       )
     ).rows[0];
     assert.equal(paused.status, 'waiting_gate');
-    assert.equal(paused.stages.length, 6);
+    assert.equal(paused.stages.length, 7);
     assert.ok(await decide(mem.db, paused.id, paused.version, 'advance', ''));
     assert.equal(await decide(mem.db, paused.id, paused.version, 'advance', ''), false);
     await drain();
     for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
     const { integrationReview } = await import('#lib/server/workflows/integration.ts');
     const { resume } = await import('#lib/server/workflows/runtime.ts');
-    for (const expectedCalls of [4, 7]) {
+    for (const expectedCalls of [5, 8, 12]) {
+      if (expectedCalls === 12) {
+        const { answerWorkflowInput, restoreWorkflowInputs } =
+          await import('#lib/server/workflows/input.ts');
+        await restoreWorkflowInputs(mem.db, paused.id);
+        const card = permitAsks().find((a) => a.local?.workflowInput?.runId === paused.id)!;
+        const builders = card?.local?.workflowInput?.builders;
+        assert.ok(builders, JSON.stringify(card?.questions));
+        assert.equal(builders.length, 4);
+        assert.equal(new Set(builders.map((b) => b.worker)).size, 1);
+        const ids = builders.filter((b) => b.suggested).map((b) => b.id);
+        assert.equal(ids.length, 2, JSON.stringify(builders));
+        const send = (builders: string[]) =>
+          answerWorkflowInput(card.id, card.code, true, { builders, note: 'Check both sides' });
+        assert.equal(await send(['chain-3']), false);
+        assert.equal(await send([ids[0], ids[0]]), false);
+        assert.deepEqual((await Promise.all([send(ids), send(ids)])).sort(), [false, true]);
+        for (let i = 0; i < 900 && (calls.length < 12 || !queueIdle()); i++) await wait(50);
+      }
       const stopped = (
         await mem.db.query<{ version: number; status: string }>(
           'select version,status from workflow_runs where id=$1',
@@ -455,7 +546,7 @@ test(
       const displayed = await response.json();
       assert.equal(
         displayed.events.filter((e: { kind: string }) => e.kind === 'team_message').length,
-        3
+        4
       );
       assert.equal(displayed.integration.digest, review.digest);
       assert.equal(displayed.integration.files[0].name, 'tools/package.json');
@@ -473,15 +564,15 @@ test(
     const rows = (
       await mem.db.query("select stage_id,status,receipt->>'summary' as result from workflow_tasks")
     ).rows;
-    assert.equal(calls.length, 9, JSON.stringify(rows));
+    assert.equal(calls.length, 14, JSON.stringify(rows));
     assert.equal(peak, 2);
-    assert.equal(reviews, 2);
-    assert.equal(new Set(calls.slice(1, 4).map((c) => c.folder)).size, 3);
-    for (const c of calls.slice(1, 4)) assert.match(c.prompt, /tests needing sibling files/);
-    assert.match(calls[4].prompt, /Run the cross-workstream checks/);
-    assert.equal(calls[4].body, 'Cart done\nReceipt done\nAddress done\n');
-    assert.match(calls[4].prompt, /After integration, run node --test price.test.mjs/);
-    for (const i of [4, 7])
+    assert.equal(reviews, 3);
+    assert.equal(new Set(calls.slice(1, 5).map((c) => c.folder)).size, 4);
+    for (const c of calls.slice(1, 5)) assert.match(c.prompt, /tests needing sibling files/);
+    assert.match(calls[5].prompt, /Run the cross-workstream checks/);
+    assert.equal(calls[5].body, 'Cart done\nReceipt done\nAddress done\nDelivery done\n');
+    assert.match(calls[5].prompt, /After integration, run node --test price.test.mjs/);
+    for (const i of [5, 8, 12])
       assert.match(
         execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'price.test.mjs'], {
           cwd: calls[i].folder,
@@ -490,13 +581,25 @@ test(
         }),
         /# pass 1/
       );
-    assert.equal(calls[4].folder, calls[5].folder);
-    assert.match(readFileSync(join(calls[4].folder, 'package.json'), 'utf8'), /node --test/);
-    assert.equal(calls[6].folder, calls.find((c) => c.name.includes('Cart'))!.folder);
-    assert.equal(calls[7].body, 'Cart corrected\nReceipt done\nAddress done\n');
-    assert.equal(calls[7].folder, calls[8].folder);
-    assert.notEqual(calls[7].folder, calls[4].folder);
-    assert.match(calls[8].prompt, /Require all three labels/);
+    assert.equal(calls[5].folder, calls[6].folder);
+    assert.match(readFileSync(join(calls[5].folder, 'package.json'), 'utf8'), /node --test/);
+    assert.equal(calls[7].folder, calls.find((c) => c.name.includes('Cart'))!.folder);
+    assert.equal(calls[8].body, 'Cart corrected\nReceipt done\nAddress done\nDelivery done\n');
+    assert.equal(calls[8].folder, calls[9].folder);
+    assert.notEqual(calls[8].folder, calls[5].folder);
+    assert.match(calls[9].prompt, /Require all four labels/);
+    assert.deepEqual(
+      new Set(calls.slice(10, 12).map((c) => c.folder)),
+      new Set([calls[2].folder, calls[3].folder])
+    );
+    assert.match(calls[12].prompt, /fresh integration/);
+    assert.match(calls[13].prompt, /The price is out of date/);
+    assert.equal(calls[12].folder, calls[13].folder);
+    assert.notEqual(calls[12].folder, calls[8].folder);
+    assert.equal(
+      readFileSync(join(calls[12].folder, 'price.mjs'), 'utf8'),
+      'export const price = 13;'
+    );
     assert.equal(git('status', '--porcelain').toString(), '');
     const template = (
       await mem.db.query<{ payload: import('@uuli/contract').StageDefinition[] }>(

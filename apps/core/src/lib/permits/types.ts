@@ -157,6 +157,13 @@ export interface PermitAsk {
       stageName: string;
       worker?: import('../chats/progress.ts').HandoffAgent;
       rework?: boolean;
+      builders?: {
+        id: string;
+        name: string;
+        worker: string;
+        files: string[];
+        suggested: boolean;
+      }[];
       retryFiles?: boolean;
       parent?: string;
     };

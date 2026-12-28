@@ -10,6 +10,7 @@ import { markedPrivate } from '../chat-privacy.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { validReplies } from '../ai/questions.ts';
 import { syncWorkflowInputs, workflowInputCard } from '../ai/permits.ts';
+import { reviewBuilders } from './review-return.ts';
 import { face } from './cards.ts';
 import type { Run, Task } from './engine.ts';
 import { guidanceFor } from './receipt.ts';
@@ -59,7 +60,7 @@ async function visible(tx: Tx, run: Run) {
   return !(await markedPrivate(rows, tx)).size;
 }
 
-function choices(receipt: Task['receipt']): ProviderQuestion['choices'] {
+function choices(receipt: Task['receipt'], hasBuilders: boolean): ProviderQuestion['choices'] {
   if (receipt?.options?.length)
     return receipt.options.map(({ label, description, recommended }) => ({
       label,
@@ -71,7 +72,7 @@ function choices(receipt: Task['receipt']): ProviderQuestion['choices'] {
     {
       label: 'Retry this stage',
       description: 'Try again with the same instructions and permissions.',
-      recommended: true
+      recommended: !hasBuilders
     },
     {
       label: 'Explain the blocker',
@@ -107,6 +108,7 @@ async function project(db: Db, id?: string) {
       run.receipt,
       stage.dependsOn ? undefined : run.stages[run.current_stage_index + 1]?.name
     );
+    const builders = await reviewBuilders(db, run, run.receipt);
     const rework =
       !stage.dependsOn &&
       stage.role === 'review' &&
@@ -134,6 +136,9 @@ async function project(db: Db, id?: string) {
           ...(run.stages.some((s) => s.integrate && s.dependsOn?.includes(stage.id)) && {
             retryFiles: true
           }),
+          ...(builders.length && {
+            builders: builders.map((b) => ({ ...b, files: b.files.slice(0, 3) }))
+          }),
           ...(rework && { rework })
         }
       },
@@ -142,7 +147,7 @@ async function project(db: Db, id?: string) {
           id: run.task,
           question,
           detail: run.receipt?.guidance && run.receipt.summary ? run.receipt.summary : detail,
-          choices: choices(run.receipt),
+          choices: choices(run.receipt, !!builders.length),
           multiple: false
         }
       ]
@@ -216,7 +221,7 @@ export async function answerWorkflowInput(
   allow: boolean,
   selection: unknown
 ) {
-  const card = workflowInputCard(id, code);
+  const card: PermitAsk | undefined = workflowInputCard(id, code);
   const input = card?.local?.workflowInput;
   if (!card?.questions || !card.chat || !input) return false;
   const { runId, version, taskId } = input;
@@ -231,6 +236,29 @@ export async function answerWorkflowInput(
       chat: card.chat,
       text: 'You cancelled the run.'
     });
+  } else if (
+    input.builders &&
+    selection &&
+    typeof selection === 'object' &&
+    'builders' in selection &&
+    'note' in selection
+  ) {
+    const { builders, note } = selection;
+    const choices = input.builders;
+    if (
+      !Array.isArray(builders) ||
+      !builders.length ||
+      builders.length > input.builders.length ||
+      !builders.every((id) => choices.some((b) => b.id === id)) ||
+      typeof note !== 'string' ||
+      note.length > 2000 ||
+      hasToken(note)
+    )
+      return false;
+    const { returnToBuilders } = await import('./engine.ts');
+    const { db } = await memory();
+    ok = await returnToBuilders(db, runId, version, taskId, card.chat, builders, note.trim());
+    if (ok) await restoreWorkflowInputs(db, runId);
   } else if (input.rework && selection && typeof selection === 'object' && 'changes' in selection) {
     const note = selection.changes;
     if (typeof note !== 'string' || note.length > 40000 || hasToken(note)) return false;

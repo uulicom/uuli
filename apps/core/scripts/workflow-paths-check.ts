@@ -49,6 +49,7 @@ const bundle = await build({
       export {default as FirstChatSetup} from './src/lib/chats/FirstChatSetup.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
       export {platform} from './src/lib/platform.svelte.ts';
+      export {default as Question} from './src/lib/permits/QuestionCard.svelte';
       export {default as Card} from './src/lib/permits/HandoffCard.svelte';
       export {default as Launch} from './src/lib/chats/BatchLauncher.svelte';
       export {default as Editor} from './src/lib/chats/WorkflowEditor.svelte';
@@ -658,6 +659,54 @@ try {
   await button('Enable and save').click();
   await page.waitForFunction(() => document.title === 'CreatedEnabledDone');
   assert.deepEqual(actions, ['create', 'enable']);
+  await page.setViewportSize({ width: 380, height: 800 });
+  await page.goto(origin);
+  await page.addStyleTag({ content: String(styles.source) });
+  const replies: unknown[] = [];
+  await page.route(origin + 'api/permits/review', (route) => {
+    replies.push(route.request().postDataJSON().selection);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, Question } = await import(url);
+    const builders = ['Engine', 'Tests', 'Markup', 'Controls'].map((name, i) => ({
+      id: 'part-' + i,
+      worker: 'Byte',
+      name,
+      files: [name + '.ts'],
+      suggested: i < 2
+    }));
+    const questions = [
+      {
+        id: 'ask',
+        question: 'Fix the price?',
+        choices: [{ label: 'Retry this stage' }],
+        multiple: false
+      }
+    ];
+    const ask = {
+      id: 'review',
+      code: 'fixture',
+      local: { workflowInput: { workerName: 'Scout', stageName: 'Review', builders } }
+    };
+    mount(Question, { target: document.body, props: { ask, questions } });
+  });
+  assert.equal(await page.getByRole('checkbox').count(), 4);
+  assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 2);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button('Reply to Scout').click();
+  await page.getByRole('textbox').fill('Yes.');
+  await button('Send answer').click();
+  await button('Send back for changes').click();
+  await page.getByRole('checkbox', { name: /Engine/ }).uncheck();
+  await page.getByRole('checkbox', { name: /Tests/ }).uncheck();
+  assert(await button('Send back for changes').isDisabled());
+  await page.getByRole('checkbox', { name: /Tests/ }).check();
+  await page.getByRole('textbox').fill('Cover the edge case');
+  await button('Send to Byte').click();
+  await button('Reply to Scout').click();
+  assert.deepEqual(replies, [[['Yes.']], { builders: ['part-1'], note: 'Cover the edge case' }]);
   await page.setViewportSize({ width: 1024, height: 890 });
   await page.goto(origin);
   await page.addStyleTag({ content: String(styles.source) });
@@ -829,7 +878,7 @@ try {
   assert(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth));
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, review handoffs and the run overview.'
   );
 } finally {
   await browser.close();

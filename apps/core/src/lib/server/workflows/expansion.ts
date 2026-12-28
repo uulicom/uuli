@@ -85,7 +85,7 @@ export function revise(run: Run, review: Step, result: HandoffReceipt) {
     const fix: Step = {
       ...input,
       id: 'fix-' + randomUUID(),
-      name: 'Revise · ' + input.name,
+      name: input.issues ? input.name : 'Revise · ' + input.name,
       dependsOn: [id, review.id],
       workspace: { mode: 'shared_worktree', fromStageId: id },
       issues
@@ -93,11 +93,12 @@ export function revise(run: Run, review: Step, result: HandoffReceipt) {
     next.push(fix);
     return fix.id;
   });
-  const combined = { ...join, id: 'combine-' + randomUUID(), dependsOn: ids };
+  const combined = { ...join, revisionOf: join.id, id: 'combine-' + randomUUID(), dependsOn: ids };
   run.stages.push(...next, combined, {
     ...review,
     id: 'review-' + randomUUID(),
-    revisions: review.revisions! - 1,
+    revisionOf: review.id,
+    revisions: Math.max(0, (review.revisions ?? 0) - 1),
     workspace: { mode: 'shared_worktree', fromStageId: combined.id },
     dependsOn: review.dependsOn!.map((id) => (id === join.id ? combined.id : id))
   });
