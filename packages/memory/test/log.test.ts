@@ -437,3 +437,73 @@ test('the same question gives the same nodes in the same order, however the node
   // Ties go to the lower id.
   assert.deepEqual(forwards.slice(0, 3), ['n01', 'n02', 'n04']);
 });
+
+test('identical events and calendar reads keep their row versions', async () => {
+  const m = await Memory.temporary();
+  try {
+    const item = event('repeat', { body: { a: 1, b: 2 } });
+    const read = {
+      from: item.at,
+      to: item.seen,
+      readAt: item.seen,
+      rows: [
+        {
+          id: 'test',
+          series: null,
+          title: 'Pottery',
+          at: item.at,
+          end: null,
+          allDay: false,
+          day: null,
+          calendar: null,
+          location: null,
+          invited: false,
+          cancelled: false,
+          people: 0,
+          readAt: item.seen
+        }
+      ]
+    };
+    const versions = async () =>
+      (
+        await m.db.query(
+          'select xmin::text from events union all select xmin::text from calendar_ahead'
+        )
+      ).rows;
+    assert.equal(await m.appendEvents([item]), 1);
+    await m.replaceCalendarAhead(read);
+    const before = await versions();
+    for (let i = 0; i < 10; i++) {
+      assert.equal(await m.appendEvents([{ ...item, body: { b: 2, a: 1 } }]), 0);
+      await m.replaceCalendarAhead(read);
+    }
+    const later = '2026-11-19T09:31:00.000Z';
+    await m.replaceCalendarAhead({
+      ...read,
+      readAt: later,
+      rows: [{ ...read.rows[0], readAt: later }]
+    });
+    assert.equal((await m.calendarAhead({ ids: ['test'] }))[0].readAt, later);
+    assert.deepEqual(await versions(), before);
+    await m.replaceCalendarAhead({ ...read, rows: [{ ...read.rows[0], location: 'Studio' }] });
+    assert.equal((await m.calendarAhead({ ids: ['test'] }))[0].location, 'Studio');
+    await m.replaceCalendarAhead({ ...read, rows: [] });
+    assert.deepEqual(await m.calendarAhead({ ids: ['test'] }), []);
+  } finally {
+    await m.db.close();
+  }
+});
+
+test('ordinary maintenance keeps data and runs at most daily', async () => {
+  const { vacuumMemory } = await import('../src/maintenance.ts');
+  const m = await Memory.temporary();
+  try {
+    await m.appendEvents([event('keep')]);
+    assert.equal(await vacuumMemory(m.db, 1000), true);
+    assert.equal(await vacuumMemory(m.db, 1001), false);
+    assert.equal(await vacuumMemory(m.db, 86401000), true);
+    assert.equal((await m.events({})).length, 1);
+  } finally {
+    await m.close();
+  }
+});

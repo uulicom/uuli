@@ -53,6 +53,7 @@ interface Row {
   cancelled: boolean;
   people: number;
   read_at: Date;
+  latest_read: Date | null;
   node: string | null;
 }
 
@@ -69,7 +70,7 @@ const toRow = (r: Row): CalendarAheadRow => ({
   invited: r.invited,
   cancelled: r.cancelled,
   people: r.people,
-  readAt: r.read_at.toISOString(),
+  readAt: (r.latest_read ?? r.read_at).toISOString(),
   node: r.node ?? null
 });
 
@@ -82,7 +83,9 @@ export async function replaceCalendarAhead(
   read: CalendarRead & { rows: CalendarAheadRow[] }
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.query(`delete from calendar_ahead`);
+    await tx.query(`delete from calendar_ahead where not (id = any($1::text[]))`, [
+      read.rows.map((r) => r.id)
+    ]);
     for (const r of read.rows)
       await tx.query(
         `insert into calendar_ahead (id, series, title, at, end_at, all_day, day, calendar,
@@ -92,7 +95,8 @@ export async function replaceCalendarAhead(
            at = excluded.at, end_at = excluded.end_at, all_day = excluded.all_day,
            day = excluded.day, calendar = excluded.calendar, location = excluded.location,
            invited = excluded.invited, cancelled = excluded.cancelled, people = excluded.people,
-           read_at = excluded.read_at, node = excluded.node`,
+           read_at = excluded.read_at, node = excluded.node
+           where (to_jsonb(calendar_ahead) - 'read_at') is distinct from (to_jsonb(excluded) - 'read_at')`,
         [
           r.id,
           r.series,
@@ -113,11 +117,16 @@ export async function replaceCalendarAhead(
     const value: CalendarRead = { from: read.from, to: read.to, readAt: read.readAt };
     await tx.query(
       `insert into settings (key, value) values ($1, $2::jsonb)
-       on conflict (key) do update set value = excluded.value`,
+       on conflict (key) do update set value = excluded.value where settings.value is distinct from excluded.value`,
       [CALENDAR_READ, JSON.stringify(value)]
     );
   });
 }
+
+// Every occurrence belongs to the last whole read. Advance that clock once, even
+// when thousands of otherwise identical occurrences retain their old physical rows.
+const occurrences = `select *, (select (value->>'readAt')::timestamptz from settings
+  where key = '${CALENDAR_READ}') as latest_read from calendar_ahead`;
 
 /**
  * Occurrences that overlap `from` to `to`, soonest first, or those named by id. An occurrence
@@ -128,24 +137,16 @@ export async function calendarAhead(
   q: { from: Date; to: Date } | { ids: string[] } | { series: string[] } | { nodes: string[] }
 ): Promise<CalendarAheadRow[]> {
   if ('nodes' in q) {
-    const r = await db.query<Row>(
-      `select * from calendar_ahead where node = any($1) order by at, id`,
-      [q.nodes]
-    );
+    const r = await db.query<Row>(`${occurrences} where node = any($1) order by at, id`, [q.nodes]);
     return r.rows.map(toRow);
   }
   const r =
     'ids' in q
-      ? await db.query<Row>(`select * from calendar_ahead where id = any($1) order by at, id`, [
-          q.ids
-        ])
+      ? await db.query<Row>(`${occurrences} where id = any($1) order by at, id`, [q.ids])
       : 'series' in q
-        ? await db.query<Row>(
-            `select * from calendar_ahead where series = any($1) order by at, id`,
-            [q.series]
-          )
+        ? await db.query<Row>(`${occurrences} where series = any($1) order by at, id`, [q.series])
         : await db.query<Row>(
-            `select * from calendar_ahead where at < $2 and coalesce(end_at, at) >= $1
+            `${occurrences} where at < $2 and coalesce(end_at, at) >= $1
              order by at, id`,
             [q.from.toISOString(), q.to.toISOString()]
           );
