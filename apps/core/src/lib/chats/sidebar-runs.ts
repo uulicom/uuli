@@ -87,6 +87,7 @@ export type SidebarRun = {
   stages: {
     name: string;
     role?: string;
+    after?: number[];
     agent: string;
     icon?: string;
     spec?: import('../permits/types.ts').WorkerSpec;
@@ -180,6 +181,25 @@ export function runBadge(
 export function layers(run: SidebarRun, badge = runBadge(run)) {
   return run.stages.map((stage, i) => {
     const current = i === run.idx;
+    if (stage.after && !current) {
+      const status = stage.attempts.at(-1)?.status;
+      const state = status
+        ? attemptStatus[status]
+        : ['cancelled', 'failed'].includes(run.runstate)
+          ? 'Skipped'
+          : 'Waiting for inputs';
+      return {
+        ...stage,
+        title: [stage.agent, stage.name, state].join(' · '),
+        mark: status === 'completed' ? '✓' : status === 'running' ? '●' : '○',
+        tone:
+          status === 'completed'
+            ? 'text-status-success-label'
+            : status === 'running'
+              ? 'text-accent-label'
+              : 'text-content-muted'
+      };
+    }
     const done = i < run.idx && stage.children.length > 0;
     const skipped = i < run.idx || ['failed', 'cancelled'].includes(run.runstate);
     const label = current ? badge.label : done ? 'Completed' : skipped ? 'Skipped' : 'Upcoming';

@@ -286,6 +286,7 @@ export async function GET({ url }) {
       return {
         spec: workerSpec(first?.id, first?.target),
         id: s.id,
+        dependsOn: s.dependsOn,
         name: s.name,
         role: s.role,
         goal: s.goal,
@@ -386,6 +387,9 @@ export async function GET({ url }) {
       initiativeTitle?: string;
       version: number;
       stage: string;
+      built: boolean;
+      paths: boolean;
+      pathStates?: string[];
       chain: string[];
       idx: number;
       summary: string | null;
@@ -415,7 +419,11 @@ export async function GET({ url }) {
   >(
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
       (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
-      case when r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
+      r.stages->0 ? 'dependsOn' as paths,
+      case when r.stages->0 ? 'dependsOn' then array(select
+        (select w.status from workflow_tasks w where w.run_id=r.id and w.stage_id=step->>'id' limit 1)
+        from jsonb_array_elements(r.stages) step) end as "pathStates",
+      case when not (r.stages->0 ? 'dependsOn') and r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
         r.stages->(r.current_stage_index+1)->'workers'->0->>'id' end as "nextId",
       (select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id') as "nextName",
       r.batch_id as "batchId", t.target,t.target->>'mode' as mode,
@@ -490,6 +498,8 @@ export async function GET({ url }) {
         show && r.nextId ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1]) : undefined;
       return {
         ...r,
+        built: !r.paths && r.built,
+        pathStates: show ? r.pathStates : undefined,
         folder: undefined,
         folderName: show && !folder && !parent ? r.folderName : undefined,
         folderLimit: undefined,

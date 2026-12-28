@@ -127,6 +127,16 @@ export async function setRunMode(
     let count = 0;
     for (const run of runs.rows) {
       if (!reviewed && version !== undefined && run.version !== version) error(409);
+      // A single index cannot describe which parallel workers have been
+      // reviewed. Keep mid-run changes scoped to the selected worker chat.
+      if (run.stages[0]?.dependsOn) {
+        if (!current) error(409);
+        const { rows } = await tx.query<Task>(
+          "select stage_id from workflow_tasks where run_id=$1 and id=$2 and status='running'",
+          [run.id, current.task]
+        );
+        run.current_stage_index = run.stages.findIndex((s) => s.id === rows[0]?.stage_id);
+      }
       const stage = run.stages[run.current_stage_index];
       if (!stage?.workers) error(409);
       const affected = run.stages

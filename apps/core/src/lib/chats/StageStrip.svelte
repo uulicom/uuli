@@ -68,7 +68,12 @@
           {@const selected = stage.children.includes(id)}
           {#snippet label()}
             {#if stage.spec}<WorkerIdentity spec={stage.spec} size={20} iconOnly />{/if}
-            {i + 1}. {stage.agent} <span aria-hidden="true" class={stage.tone}>{stage.mark}</span>
+            {i + 1}. {stage.agent}
+            {#if stage.after?.length}<span class="text-caption text-content-secondary">
+                {stage.after.length > 1 ? 'Join' : 'After'}
+                {stage.after.join(' + ')}
+              </span>{/if}
+            <span aria-hidden="true" class={stage.tone}>{stage.mark}</span>
           {/snippet}
           {#if stage.attempts.length > 1}
             {@const passes = new Set(stage.attempts.map((a) => a.attempt)).size}

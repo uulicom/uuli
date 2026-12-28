@@ -483,14 +483,16 @@
     class="flex flex-wrap gap-x-3 gap-y-1 text-small text-content-secondary"
   >
     {#each t.chain as name, i}
-      {@const done = i < t.idx || t.runstate === 'completed'}
+      {@const done = t.pathStates
+        ? t.pathStates[i] === 'completed'
+        : i < t.idx || t.runstate === 'completed'}
       <li
         class="min-w-0"
         class:text-accent-label={!done && i === t.idx}
         aria-current={!done && i === t.idx ? 'step' : undefined}
       >
         {#if done}<span class="text-status-success-label">✓</span>
-        {:else if i === t.idx && ['running', 'aligning'].includes(t.runstate)}<span
+        {:else if t.pathStates ? t.pathStates[i] === 'running' : i === t.idx && ['running', 'aligning'].includes(t.runstate)}<span
             aria-hidden="true"
             class="inline-block think-dot size-1.5 rounded-full bg-accent"
           ></span>

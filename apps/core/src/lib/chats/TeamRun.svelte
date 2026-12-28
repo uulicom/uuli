@@ -1,5 +1,7 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
+  import WorkflowPaths from './WorkflowPaths.svelte';
+  import { pathLabel } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
@@ -79,6 +81,7 @@
   const revision = $derived(
     JSON.stringify([
       ticket.version,
+      ticket.pathStates,
       ticket.task,
       peers.map((t) => [t.task, t.child, t.status, t.private])
     ])
@@ -136,6 +139,19 @@
       const count = latest
         ? history.filter((s) => s.attempt === latest.attempt).length
         : (stage.agentIds?.length ?? 1);
+      if (stage.dependsOn) {
+        const focus = index === ticket.idx && !finished;
+        return {
+          stage,
+          agent,
+          spec,
+          latest,
+          count,
+          done: latest?.status === 'completed' && !(focus && ticket.runstate === 'waiting_gate'),
+          focus,
+          skipped: !latest && finished
+        };
+      }
       const skipped = !latest && (index < ticket.idx || finished);
       const done =
         !skipped &&
@@ -273,6 +289,9 @@
         {:else if !details}
           <p class="text-content-secondary" role="status">Loading team updates…</p>
         {:else}
+          {#if details.stages[0]?.dependsOn}
+            <WorkflowPaths stages={details.stages} {agents} progress={steps} />
+          {/if}
           {#each steps as step, i (step.taskId)}
             {@const prior = steps[i - 1]}
             {@const agent = workerFace(agents, step.agent, step.specialist)}
@@ -284,7 +303,11 @@
                 ? chats.progress[stream]
                 : undefined}
             {@const update = live?.updates?.at(-1)?.text || live?.steps.at(-1)?.text}
-            {#if prior && prior.stage !== step.stage}
+            {#if stage?.dependsOn}
+              <p class="mt-4 mb-2 text-small text-accent-label">
+                {stage.name} · {pathLabel(details.stages, stage)}
+              </p>
+            {:else if prior && prior.stage !== step.stage}
               <p class="flex items-center gap-3 text-caption text-content-secondary my-5">
                 <span class="grow border-t border-border-subtle"></span>
                 <span
@@ -488,7 +511,7 @@
       class="overflow-auto bg-surface-window border-s border-border-subtle min-w-0 px-5 py-6"
     >
       <h2 class="font-display text-heading font-semibold mb-4">Team progress</h2>
-      <ol class="grid gap-3">
+      <ol class="grid gap-3" class:paths={ticket.paths}>
         {#each stages as s (s.stage.id)}
           {@const style =
             'flex items-center gap-3 p-3 text-body rounded-12 border ' +
@@ -519,7 +542,9 @@
                         : 'Complete'
                       : s.skipped
                         ? 'Skipped'
-                        : 'Upcoming'}
+                        : s.latest?.status
+                          ? statusLabel(s.latest.status)
+                          : 'Upcoming'}
                 </span>
               </span>
             {/snippet}
@@ -648,7 +673,7 @@
     background: var(--color-surface-card-hover);
     color: var(--color-content-primary);
   }
-  ol li:not(:last-child)::after {
+  ol:not(.paths) li:not(:last-child)::after {
     content: '';
     position: absolute;
     inset-inline-start: 2rem;

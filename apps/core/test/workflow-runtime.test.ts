@@ -1033,3 +1033,231 @@ test('a reported build with a pending file cannot release the checkout or reach 
   await until(async () => queueIdle());
   assert.equal(calls.slice(start).filter((c) => c.stage === 'review').length, 1);
 });
+
+test('one brief, two independent checkouts, one review in the builder checkout and one parent result', async () => {
+  const start = calls.length;
+  const design = Promise.withResolvers<void>();
+  const output: Record<string, string> = {
+    pm: 'Shared brief',
+    plan: 'Rapid click test',
+    build: 'Disabled submit',
+    review: 'One order confirmed'
+  };
+  const prompts = new Map<string, string>();
+  const input = {
+    folder: 'orchard',
+    project: '~/Orchard',
+    workflowId: 'builtin-parallel-fix',
+    agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+    items: [{ title: 'Fix double orders', start: 0 }]
+  };
+  await assert.rejects(
+    launchBatch({ ...input, items: [{ title: 'Skip ahead', start: 3 }] }, agents)
+  );
+  onWorker = async (id) => {
+    const w = workers.get(id)!;
+    const stage = w.task.stage_id;
+    prompts.set(stage, w.assignment!);
+    await mem.setSetting(defaults.treeKey(id), paths.get(id)!.worktree);
+    w.report = { outcome: 'completed', summary: output[stage] };
+    if (stage === 'plan') await design.promise;
+  };
+  try {
+    const batch = await launchBatch(input, agents);
+    await drain();
+    await until(async () => prompts.size === 3);
+    const run = calls[start].run;
+    const tasks = async () =>
+      (
+        await mem.db.query<{ stage_id: string; status: string }>(
+          'select stage_id,status from workflow_tasks where run_id=$1',
+          [run]
+        )
+      ).rows;
+    await until(async () =>
+      (await tasks()).some((t) => t.stage_id === 'build' && t.status === 'completed')
+    );
+    assert.equal((await tasks()).length, 3);
+    assert.match(prompts.get('plan')!, /Shared brief/);
+    assert.match(prompts.get('build')!, /Shared brief/);
+    assert.doesNotMatch(prompts.get('plan')!, /Disabled submit/);
+    assert.equal(new Set(calls.slice(start).map((c) => c.folder)).size, 3);
+    design.resolve();
+    await Promise.all([drain(), drain()]);
+    await until(async () => queueIdle());
+    const turns = calls.slice(start);
+    assert.equal(turns.length, 4);
+    assert.equal(turns[3].folder, turns.find((c) => c.stage === 'build')!.folder);
+    assert.match(
+      prompts.get('review')!,
+      /Leo.*Rapid click test.*Implement the fix.*Disabled submit/s
+    );
+    const messages = await mem.db.query<{ text: string }>(
+      `select text from chat_messages m join workflow_runs r on m.chat_id=r.parent_chat_id where r.batch_id=$1 and m.trail ? 'runs'`,
+      [batch]
+    );
+    assert.deepEqual(
+      messages.rows.map((m) => m.text),
+      ['Review the fix\n\nOne order confirmed']
+    );
+  } finally {
+    design.resolve();
+    onWorker = undefined;
+  }
+});
+
+test('saved dependencies survive reload, blocked workers retry alone and approval releases the join once', async () => {
+  const { POST, GET } = await import('../src/routes/api/agents/+server.ts');
+  const { starters } = await import('../src/lib/server/workflows/library.ts');
+  const { decide, locked, settle } = await import('../src/lib/server/workflows/engine.ts');
+  const { resume } = await import('../src/lib/server/workflows/runtime.ts');
+  const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
+  const flow = starters().find((f) => f.slug === 'parallel-fix')!;
+  const stages = structuredClone(flow.stages);
+  stages[1].gate = 'pause';
+  const save = {
+    action: 'save',
+    folder: 'orchard',
+    name: 'Review orchard',
+    slug: 'orchard-review',
+    stages
+  };
+  const post = (body: unknown) =>
+    POST({
+      request: new Request('http://localhost/api/agents', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  for (const dependsOn of [['build'], ['pm', 'pm'], ['missing'], ['plan'], [], undefined]) {
+    await assert.rejects(
+      post({ ...save, stages: stages.map((s, i) => (i === 1 ? { ...s, dependsOn } : s)) })
+    );
+  }
+  await assert.rejects(
+    post({
+      ...save,
+      stages: stages.map((s, i) =>
+        i === 1 || i === 2 ? { ...s, workspace: { mode: 'shared_worktree', fromStageId: 'pm' } } : s
+      )
+    })
+  );
+  await post(save);
+  const library = await (
+    await GET({ url: new URL('http://localhost/api/agents?library&folder=orchard') } as Parameters<
+      typeof GET
+    >[0])
+  ).json();
+  const saved = library.workflows.find((s: { slug: string }) => s.slug === save.slug);
+  assert.deepEqual(saved.stages, stages);
+  const start = calls.length;
+  let previous: import('../src/lib/server/workflows/engine.ts').Task | undefined;
+  onWorker = async (id) => {
+    const w = workers.get(id)!;
+    await mem.setSetting(defaults.treeKey(id), paths.get(id)!.worktree);
+    if (w.task.stage_id === 'build') {
+      if (!previous) {
+        previous = w.task;
+        w.report = { summary: 'First try', checks: [{ name: 'example', passed: false }] };
+      } else {
+        assert.equal(await settle(mem.db, previous, receipt('late reply'), 'completed'), false);
+        w.report = { summary: 'Corrected', outcome: 'completed' };
+      }
+    }
+  };
+  try {
+    await launchBatch(
+      {
+        folder: 'orchard',
+        project: '~/Orchard',
+        workflowId: saved.id,
+        agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+        items: [{ title: 'Retry check', start: 0 }]
+      },
+      agents
+    );
+    await drain();
+    await until(async () => queueIdle());
+    const id = calls[start].run;
+    const blocked = (await locked(mem.db, id))!;
+    assert.equal(blocked.status, 'needs_user');
+    assert.equal(await decide(mem.db, id, blocked.version, 'advance', ''), false);
+    assert.equal(await resume(id, blocked.version, 'Fix the check'), true);
+    assert.equal(await resume(id, blocked.version, 'Again'), false);
+    await drain();
+    await until(async () => queueIdle());
+    const gate = (await locked(mem.db, id))!;
+    assert.equal(gate.status, 'waiting_gate');
+    assert.equal(gate.current_stage_index, 1);
+    assert.equal(calls.length, start + 4);
+    assert.deepEqual(
+      await Promise.all([
+        decide(mem.db, id, gate.version, 'advance', ''),
+        decide(mem.db, id, gate.version, 'advance', '')
+      ]),
+      [true, false]
+    );
+    await drain();
+    await until(async () => queueIdle());
+    const turns = calls.slice(start);
+    assert.deepEqual(turns.map((c) => c.stage).sort(), ['build', 'build', 'plan', 'pm', 'review']);
+    assert.equal((await locked(mem.db, id))!.status, 'completed');
+    const detail = await mem.db.query<{ brief: string }>(
+      "select brief from workflow_tasks where run_id=$1 and stage_id='review'",
+      [id]
+    );
+    assert.match(detail.rows[0].brief, /Corrected/);
+    assert.doesNotMatch(detail.rows[0].brief, /First try/);
+  } finally {
+    onWorker = undefined;
+  }
+});
+
+test('recovery never replays a branch and cancellation rejects a late result', async () => {
+  const { recover, locked, settle } = await import('../src/lib/server/workflows/engine.ts');
+  const { resume, cancelRun } = await import('../src/lib/server/workflows/runtime.ts');
+  const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
+  const batch = await launchBatch(
+    {
+      folder: 'orchard',
+      project: '~/Orchard',
+      workflowId: 'builtin-parallel-fix',
+      agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
+      items: [{ title: 'Stop check', start: 0 }]
+    },
+    agents
+  );
+  const id = (
+    await mem.db.query<{ id: string }>('select id from workflow_runs where batch_id=$1', [batch])
+  ).rows[0].id;
+  const claim = async (stage: string) =>
+    (
+      await mem.db.query<import('../src/lib/server/workflows/engine.ts').Task>(
+        "update workflow_tasks set status='running' where run_id=$1 and stage_id=$2 and status='queued' returning *",
+        [id, stage]
+      )
+    ).rows[0];
+  await settle(mem.db, await claim('pm'), receipt('Brief'), 'completed');
+  await settle(mem.db, await claim('plan'), receipt('Design'), 'completed');
+  const task = await claim('build');
+  await recover(mem.db, []);
+  const stopped = (await locked(mem.db, id))!;
+  assert.equal(stopped.status, 'interrupted');
+  assert.equal(stopped.current_stage_index, 2);
+  assert.equal(await resume(id, stopped.version, 'Finish the fix'), true);
+  assert.equal((await claim('build')).id, task.id);
+  assert.equal(await cancelRun(id, (await locked(mem.db, id))!.version), true);
+  assert.equal(await settle(mem.db, task, receipt('Late result'), 'completed'), false);
+  const rows = await mem.db.query<{ stage_id: string; status: string }>(
+    'select stage_id,status from workflow_tasks where run_id=$1 order by stage_id',
+    [id]
+  );
+  assert.deepEqual(
+    rows.rows.map((t) => [t.stage_id, t.status]),
+    [
+      ['build', 'cancelled'],
+      ['plan', 'completed'],
+      ['pm', 'completed']
+    ]
+  );
+});

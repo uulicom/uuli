@@ -1,3 +1,5 @@
+import { record } from '../diagnostics.ts';
+import { cancelTasks } from './cancellation.ts';
 import { restoreWorkflowInputs, stageFileInputPending } from './input.ts';
 import { sendHandoff, face } from './cards.ts';
 import { randomUUID } from 'node:crypto';
@@ -52,6 +54,7 @@ export interface Task {
   brief: string;
   goal: string;
   workspace: StageDefinition['workspace'] & {
+    claim?: string;
     checkout?: string;
     resumeFrom?: string;
     pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };
@@ -94,8 +97,26 @@ export async function enqueue(
   rework?: { blockers: HandoffFinding[] },
   source = run
 ) {
+  if (run.stages[0]?.dependsOn) {
+    if (run.status !== 'draft' || index !== 0) throw Error('Start at the first step');
+    return schedulePaths(tx, run);
+  }
+  await queueStep(tx, run, index, extra, rework, source);
   const stage = run.stages[index];
   if (!stage) return transition(tx, run, 'completed');
+  await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
+}
+
+async function queueStep(
+  tx: Tx,
+  run: Run,
+  index: number,
+  extra: string,
+  rework: { blockers: HandoffFinding[] } | undefined,
+  source: Run
+) {
+  const stage = run.stages[index];
+  if (!stage) return;
   if (!stage.workers?.length) throw Error('Missing agent');
   const prior = await tx.query<{ attempt: number }>(
     'select coalesce(max(stage_attempt),0) as attempt from workflow_tasks where run_id=$1 and stage_id=$2',
@@ -212,17 +233,87 @@ export async function enqueue(
         attempt - 1
       ]
     );
-    await sendHandoff(tx, source, run, stage, task, worker.id, attempt, blockers);
+    if (stage.dependsOn) {
+      for (const id of stage.dependsOn) {
+        const prior = { ...run, current_stage_index: run.stages.findIndex((s) => s.id === id) };
+        await sendHandoff(tx, prior, run, stage, task, worker.id, attempt, blockers);
+      }
+    } else await sendHandoff(tx, source, run, stage, task, worker.id, attempt, blockers);
     if (fix && blockers.length)
       await event(tx, run.id, 'rework_checklist', { required: blockers.map((f) => f.id) }, task);
   }
-  await transition(tx, run, stage.interaction === 'collaborate' ? 'aligning' : 'running', index);
+}
+
+// The run lock serializes completion, approval and admission. A task row is a
+// durable claim on a stage. Retrying changes that row, never its siblings.
+async function schedulePaths(tx: Tx, run: Run) {
+  const { rows } = await tx.query<Task & { approved: boolean }>(
+    `select t.*,exists(select 1 from workflow_events e where e.run_id=t.run_id
+      and e.task_id=t.id and e.kind='path_approved') as approved
+      from workflow_tasks t where run_id=$1`,
+    [run.id]
+  );
+  const tasks = new Map(rows.map((t) => [t.stage_id, t]));
+  const ready = new Map<string, string>();
+  let active = -1;
+  let waiting = -1;
+  let gate = -1;
+  for (const [index, step] of run.stages.entries()) {
+    const task = tasks.get(step.id);
+    if (!task) {
+      const inputs = step.dependsOn!;
+      if (!inputs.every((id) => ready.has(id))) continue;
+      const brief = inputs.map((id) => ready.get(id)).join('\n\n');
+      await queueStep(tx, run, index, brief, undefined, run);
+      if (active < 0) active = index;
+      if (inputs.length > 1) record('team.paths', { outcome: 'joined' });
+      continue;
+    }
+    if (task.status === 'queued' || task.status === 'running') {
+      if (active < 0) active = index;
+    } else if (task.status !== 'completed') {
+      if (waiting < 0) waiting = index;
+    } else if (step.gate === 'pause' && !task.approved) {
+      if (gate < 0) gate = index;
+    } else {
+      const result = task.receipt!;
+      const agent = await face(tx, run, task.agent_id, step.name, task.target);
+      ready.set(
+        step.id,
+        JSON.stringify({
+          step: index + 1,
+          name: step.name,
+          agent: agent.name,
+          summary: result.summary,
+          checks: result.checks.map(({ name, passed }) => ({ name, passed })),
+          findings: result.findings
+        })
+      );
+    }
+  }
+  // Let independent workers finish. Present one blocked task or gate at a
+  // time so a reply can never reach a sibling or override a failed check.
+  if (active >= 0) return transition(tx, run, 'running', active);
+  if (waiting >= 0) {
+    const status = tasks.get(run.stages[waiting].id)!.status;
+    return transition(
+      tx,
+      run,
+      status === 'paused_quota' || status === 'interrupted' ? status : 'needs_user',
+      waiting
+    );
+  }
+  if (gate >= 0) return transition(tx, run, 'waiting_gate', gate);
+  if (ready.size !== run.stages.length) throw Error('Missing workflow dependency');
+  await transition(tx, run, 'completed', run.stages.length - 1);
 }
 
 // Report and settlement share the same rules. Re-evaluate under the run lock
 // at settlement because other reviewers may still be working.
 export function reportState(stage: Step, result: HandoffReceipt, reported: boolean): TaskStatus {
   if (result.outcome === 'failed' || result.outcome === 'blocked') return 'waiting_user';
+  if (stage.dependsOn && (!result.summary.trim() || result.findings?.some(activeBlocker)))
+    return 'waiting_user';
   const fixable = stage.role === 'review' && result.findings?.some(activeBlocker);
   if (!fixable && result.checks.some((c) => !c.passed)) return 'waiting_user';
   if (stage.interaction === 'collaborate') return 'waiting_alignment';
@@ -302,6 +393,12 @@ export async function handoffPreview(tx: Tx, run: Run, task: Task, result: Hando
       ' for rework.'
     );
   if (stage.gate === 'pause') return 'Finishing this turn will pause for user review.';
+  if (stage.dependsOn) {
+    const next = run.stages.filter((s) => s.dependsOn?.includes(stage.id));
+    return next.length
+      ? 'Each following step waits for all its inputs: ' + next.map((s) => s.name).join(', ') + '.'
+      : 'Finishing this turn will complete the run.';
+  }
   const next = run.stages[run.current_stage_index + 1];
   return next
     ? 'Finishing this turn will hand off to ' + next.name + '.'
@@ -319,8 +416,17 @@ export async function settle(
   const queued = await db.transaction(async (tx) => {
     const run = await locked(tx, task.run_id);
     if (!run || !['running', 'aligning'].includes(run.status)) return false;
-    const stage = run.stages[run.current_stage_index];
-    if (stage.id !== task.stage_id) return false;
+    const paths = run.stages[0]?.dependsOn !== undefined;
+    const stage = paths
+      ? run.stages.find((s) => s.id === task.stage_id)
+      : run.stages[run.current_stage_index];
+    if (!stage || stage.id !== task.stage_id) return false;
+    if (
+      paths &&
+      (state === 'failed' ||
+        (state === 'completed' && reportState(stage, result, true) !== 'completed'))
+    )
+      state = 'waiting_user';
     if (state === 'completed') {
       const reason = await unresolved(tx, stage, task, result);
       if (reason) {
@@ -330,11 +436,23 @@ export async function settle(
     }
     const done = await tx.query(
       `update workflow_tasks set status=$2,receipt=$3,finished_at=now()
-       where id=$1 and run_id=$4 and status in ('running','aligning') returning id`,
-      [task.id, state, JSON.stringify(result), run.id]
+       where id=$1 and run_id=$4 and status in ('running','aligning')
+       and (workspace->>'claim') is not distinct from $5::text returning id`,
+      [task.id, state, JSON.stringify(result), run.id, task.workspace?.claim ?? null]
     );
     if (!done.rows.length) return false;
     await event(tx, run.id, state, { attempt: task.stage_attempt }, task.id);
+    if (paths) {
+      if (state === 'cancelled') {
+        await cancelTasks(tx, [run.id]);
+        await transition(tx, run, 'cancelled');
+        return false;
+      }
+      if (state !== 'completed') record('team.paths', { outcome: 'blocked' });
+      await schedulePaths(tx, run);
+      paused = true;
+      return true;
+    }
     const peers = (
       await tx.query<Task>(
         'select * from workflow_tasks where run_id=$1 and stage_id=$2 and stage_attempt=$3 order by id',
@@ -436,6 +554,17 @@ export async function decide(
       !(action === 'advance' && run.current_stage_index === run.stages.length - 1)
     )
       return false;
+    if (stage.dependsOn) {
+      if (action !== 'advance' || run.status !== 'waiting_gate' || input.length) return false;
+      const { rows } = await tx.query<Task>(
+        "select id from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed'",
+        [id, stage.id]
+      );
+      if (rows.length !== 1 || stage.gate !== 'pause') return false;
+      await event(tx, id, 'path_approved', {}, rows[0].id);
+      await schedulePaths(tx, run);
+      return true;
+    }
     const nextStage = run.stages[run.current_stage_index + 1];
     const builds = parseBuilds(input);
     if (
@@ -590,8 +719,10 @@ export async function recover(db: Db, live: string[]) {
     );
     for (const id of new Set(rows.rows.map((r) => r.run_id))) {
       const run = await locked(tx, id);
-      if (run && ['running', 'aligning'].includes(run.status))
-        await transition(tx, run, 'interrupted');
+      if (run && ['running', 'aligning'].includes(run.status)) {
+        if (run.stages[0]?.dependsOn) await schedulePaths(tx, run);
+        else await transition(tx, run, 'interrupted');
+      }
     }
   });
   await restoreWorkflowInputs(db);
