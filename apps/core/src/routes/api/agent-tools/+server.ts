@@ -1,3 +1,4 @@
+import { programChoices } from '#lib/server/ai/local-programs.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import {
   changeKeychain,
@@ -96,6 +97,13 @@ export async function GET({ url }) {
           label,
           host
         })),
+        programs:
+          selected &&
+          driver === 'claude-sdk' &&
+          preview?.connectors &&
+          (await fullTextAllowed(access))
+            ? await programChoices(selected, preview.localPrograms)
+            : [],
         connectors: preview?.connectors === true,
         keychain:
           driver === 'codex-app' && preview?.connectors === true && preview.keychain === true,
@@ -131,6 +139,8 @@ export async function POST({ request }) {
     on?: unknown;
     ownSetup?: unknown;
     agent?: unknown;
+    program?: unknown;
+    enableProgram?: unknown;
     revoke?: unknown;
     revokeSkills?: unknown;
     revokeCommands?: unknown;
@@ -140,6 +150,45 @@ export async function POST({ request }) {
     keychain?: unknown;
     driver?: unknown;
   };
+  if (body.program !== undefined) {
+    const access = await mem.getSetting<AccessChoice>('access');
+    const agent = access?.agent;
+    const preview = await chatPreview(agent);
+    if (
+      !agent ||
+      agent.cli !== 'claude' ||
+      preview?.driver !== 'claude-sdk' ||
+      !preview.connectors ||
+      typeof body.program !== 'string' ||
+      typeof body.enableProgram !== 'boolean' ||
+      access?.privateMode ||
+      (body.enableProgram && !(await fullTextAllowed(access)))
+    )
+      error(403, 'Check your selected Claude profile and sharing settings.');
+    // Resolve again. The client can only choose a fingerprint, never a command.
+    const programs = await programChoices(agent, preview.localPrograms);
+    const program = programs.find((p) => p.id === body.program);
+    if (
+      !program ||
+      program.enabled === body.enableProgram ||
+      (body.enableProgram && !program.executable)
+    )
+      error(409, 'The server changed. Review it again.');
+    const next = { ...preview.localPrograms };
+    if (body.enableProgram) next[program.name] = program.id;
+    else delete next[program.name];
+    const saved = await mem.db.query(
+      "update settings set value=jsonb_set(value,'{localPrograms}',$2::jsonb) where key=$1 and value=$3::jsonb returning key",
+      [previewKey(agent), JSON.stringify(next), JSON.stringify(preview)]
+    );
+    if (!saved.rows.length) error(409, 'The profile changed. Review it again.');
+    stopSharing();
+    record('chat.connection', {
+      driver: preview.driver,
+      outcome: body.enableProgram ? 'saved' : 'revoked'
+    });
+    return json({ ok: true });
+  }
   if (body.revokeCommands !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
     if (!chatToolsAvailable() || !access?.agent || body.revokeCommands !== skillKey(access.agent))

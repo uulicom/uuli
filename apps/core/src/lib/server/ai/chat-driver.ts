@@ -26,6 +26,7 @@ export interface Preview {
   keychain?: boolean;
   permissions?: Record<string, { label: string; chatOnly: boolean }>;
   grants?: Record<string, { label: string; host: string }>;
+  localPrograms?: Record<string, string>;
 }
 
 // The desktop shell supplies resources to both builds. Fresh Start must never

@@ -5,7 +5,18 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import AgentTools from './AgentTools.svelte';
   let { fullText, legacy }: { fullText: boolean; legacy: boolean } = $props();
+  type Program = {
+    id: string;
+    name: string;
+    enabled: boolean;
+    executable: string;
+    arguments: number;
+    variables: number;
+  };
+  let reviewing = $state('');
+  let revision = $state(0);
   type State = {
+    programs: Program[];
     available: boolean;
     cli: string | null;
     driver: 'codex-app' | 'claude-sdk' | null;
@@ -22,6 +33,7 @@
   let busy = $state(false);
   let failed = $state(false);
   $effect(() => {
+    void revision;
     const controller = new AbortController();
     const allowed = fullText;
     fetch('/api/agent-tools?preview', { signal: controller.signal })
@@ -90,6 +102,27 @@
       busy = false;
     }
   }
+  async function changeProgram(program: Program) {
+    if (busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', {
+        program: program.id,
+        enableProgram: !program.enabled
+      });
+      toast(
+        program.enabled
+          ? 'Local server access removed.'
+          : 'Local server enabled for this Claude profile.'
+      );
+    } catch {
+      toast('Check your Claude profile and review the server again.');
+    } finally {
+      reviewing = '';
+      busy = false;
+      revision++;
+    }
+  }
   async function change(connectors: boolean, keychain = false) {
     if (!previewState || busy) return;
     busy = true;
@@ -99,6 +132,8 @@
         keychain,
         driver: previewState.driver
       });
+      reviewing = '';
+      revision++;
       previewState = {
         ...previewState,
         connectors,
@@ -124,7 +159,7 @@
       <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
         {previewState.driver === 'codex-app'
           ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
-          : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
+          : 'Use supported HTTPS servers from Claude Code. Review local servers individually below.'}
         Uuli asks before a service runs unless you always allow it. Turning tools off clears saved service
         and window permissions.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
@@ -138,6 +173,66 @@
       />{/key}
   </div>
   {#if previewState.connectors}
+    {#each previewState.programs ?? [] as program (program.id)}
+      <div class="px-4 py-3">
+        <div class="flex items-center gap-4">
+          <div class="min-w-0 flex-1">
+            <div class="text-body font-medium break-words">{program.name}</div>
+            <p class="text-content-muted text-small mt-0.5">
+              {!program.executable
+                ? 'Changed or unavailable. Access paused.'
+                : program.enabled
+                  ? 'Local server · Ask before every call'
+                  : 'Local server · Off'}
+            </p>
+          </div>
+          {#if program.enabled}
+            <button
+              class="pressable text-small text-content-primary rounded-4"
+              type="button"
+              disabled={busy}
+              onclick={() => changeProgram(program)}
+            >
+              Remove access
+            </button>
+          {:else}
+            <button
+              class="pressable text-small text-content-primary rounded-4"
+              type="button"
+              disabled={busy || !previewState.allowed}
+              aria-expanded={reviewing === program.id}
+              onclick={() => (reviewing = reviewing === program.id ? '' : program.id)}
+            >
+              {reviewing === program.id ? 'Cancel' : 'Review'}
+            </button>
+          {/if}
+        </div>
+        {#if reviewing === program.id && !program.enabled}
+          <div class="text-small mt-2 space-y-2">
+            <code class="block break-all">{program.executable}</code>
+            {#if program.arguments || program.variables}
+              <p>
+                Check the {program.arguments} arguments and {program.variables} environment variables
+                in this profile’s .claude.json before allowing access. Values stay hidden here.
+              </p>
+            {/if}
+            <p>
+              This program can start when you chat with this Claude profile. It runs as you and can
+              access your files, sign-ins and network before Uuli asks about each tool call. Only
+              allow programs you trust.
+            </p>
+            <button
+              class="pressable text-content-primary rounded-4 font-medium"
+              type="button"
+              disabled={busy}
+              onclick={() => changeProgram(program)}
+            >
+              Allow this program
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/each}
     {#each previewState.permissions as grant (grant.id)}
       <div class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">
