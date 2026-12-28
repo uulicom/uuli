@@ -24,6 +24,7 @@
   import { platform } from '#lib/platform.svelte.ts';
   import PermitLayer from '#lib/permits/PermitLayer.svelte';
   import { density } from '#lib/settings/density.svelte.ts';
+  import { reportError } from '#lib/report-error.ts';
   import Palette from '#lib/shell/Palette.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
@@ -127,6 +128,16 @@
     menuButton?.focus();
   }
 
+  function recoverSearch(error: unknown, reset: () => void) {
+    reportError(error, 'the page');
+    // Let the failed dialog unmount before re-enabling the existing screen.
+    queueMicrotask(() => {
+      palette.open = false;
+      palette.query = undefined;
+      reset();
+      toast('Search closed unexpectedly. Try opening it again.');
+    });
+  }
   function keys(e: KeyboardEvent) {
     if (
       platform.phoneDesktop &&
@@ -227,7 +238,9 @@
   <TelemetryConsent daily={notice} busy={saving} choose={answerNotice} />
 {/if}
 <WorktreeCleanup />
-<Palette pair={() => (linkPhone = true)} />
+<svelte:boundary onerror={recoverSearch}>
+  <Palette pair={() => (linkPhone = true)} />
+</svelte:boundary>
 <HudActivity />
 <PermitLayer />
 <Toasts />

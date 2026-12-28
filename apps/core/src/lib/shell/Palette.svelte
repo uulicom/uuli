@@ -23,6 +23,7 @@
     chatGroups,
     commandMatches,
     paletteChats,
+    paletteChatHint,
     type PaletteAgent,
     paletteDefault,
     findQuestion,
@@ -311,16 +312,18 @@
     const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
     const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
     const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
-    function showChats(rows: typeof chats.list, label?: string) {
+    function showChats(
+      rows: typeof chats.list,
+      label: string,
+      snippets?: ReadonlyMap<string, string | undefined>
+    ) {
       rows.forEach((c, i) =>
         out.push({
           id: 'chat-' + c.id,
           icon: c.archived_at ? 'archive' : 'chat-bubble',
           label: c.title || 'New chat',
           heading: i === 0 ? label : undefined,
-          hint:
-            (c.private || !has(c.title) ? saidIn.get(c.id) : null) ??
-            (c.archived_at ? 'Archived chat' : (c.folder_id && paths.get(c.folder_id)) || 'Chat'),
+          hint: paletteChatHint(c, q, paths, snippets),
           run: () => goto('/chats/' + encodeURIComponent(c.id))
         })
       );
@@ -343,7 +346,7 @@
     }
     if (matching) {
       showProjects();
-      showChats(matching.titles, 'Chats');
+      showChats(matching.titles, 'Chats', saidIn);
       tree
         .filter(({ f }) => has(f.name))
         .slice(0, 5)
@@ -412,7 +415,7 @@
         }
       });
     if (!q) out.push(...common);
-    if (matching) showChats(matching.body, 'In chats');
+    if (matching) showChats(matching.body, 'In chats', saidIn);
     for (const group of answered?.groups ?? []) {
       group.hits
         .slice(0, 4)
@@ -442,7 +445,8 @@
     if (first && first.id !== 'ask') highlighted = first.id;
   });
 
-  $effect(() => {
+  // Reset the prior query before rendering the newly opened search scope.
+  $effect.pre(() => {
     if (palette.open) {
       highlighted = undefined;
       void refreshProjects();
