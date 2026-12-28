@@ -37,6 +37,7 @@
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
+  import WatchWork from '#lib/chats/WatchWork.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
   import { appendExcerpt, reviewKey, type OpenChanges } from '#lib/chats/diff-review.ts';
@@ -2486,27 +2487,32 @@
       {/key}
       {#if delegated.length || delegatedRuns.length}
         {#key id}
-          <details class="mission-panel mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
-            <summary class="cursor-pointer text-content-secondary">
-              Mission Control ·
-              {#if delegatedRuns.length}{delegatedRuns.length}
-                {delegatedRuns.length === 1 ? 'run' : 'runs'}{/if}
-              {#if delegated.length}{delegatedRuns.length ? ' · ' : ''}{delegated.length}
-                {delegated.length === 1 ? 'chat' : 'chats'}{/if}
-              started here
-            </summary>
-            <div class="max-h-64 overflow-auto"><MissionControl parent={id} /></div>
-            <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
-              {#each delegated as child (child.id)}
-                <a
-                  class="pressable text-accent-label font-semibold wrap-anywhere"
-                  href={'/chats/' + encodeURIComponent(child.id)}
-                >
-                  {child.title}
-                </a>
-              {/each}
-            </div>
-          </details>
+          <div class="mission-panel mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
+            <WatchWork runs={delegatedRuns} />
+            <details>
+              <summary class="cursor-pointer text-content-secondary">
+                Mission Control ·
+                {#if delegatedRuns.length}{delegatedRuns.length}
+                  {delegatedRuns.length === 1 ? 'run' : 'runs'}{/if}
+                {#if delegated.length}{delegatedRuns.length ? ' · ' : ''}{delegated.length}
+                  {delegated.length === 1 ? 'chat' : 'chats'}{/if}
+                started here
+              </summary>
+              <div class="max-h-64 overflow-auto">
+                <MissionControl parent={id} folder={chat?.folder_id ?? ''} />
+              </div>
+              <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
+                {#each delegated as child (child.id)}
+                  <a
+                    class="pressable text-accent-label font-semibold wrap-anywhere"
+                    href={'/chats/' + encodeURIComponent(child.id)}
+                  >
+                    {child.title}
+                  </a>
+                {/each}
+              </div>
+            </details>
+          </div>
         {/key}
       {/if}
       {#if savingPanel === id}

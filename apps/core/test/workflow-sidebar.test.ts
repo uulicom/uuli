@@ -11,6 +11,7 @@ import {
   missingRunChat,
   layers,
   runBadge,
+  runActivityLink,
   runLink,
   type SidebarRun
 } from '../src/lib/chats/sidebar-runs.ts';
@@ -117,6 +118,11 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   const paused = children.get('chat20')!;
   assert.equal(paused, children.get('chat21'));
   assert.equal(runLink(paused), '/chats/chat21');
+  assert.equal(runActivityLink(paused), '/agents?tab=activity&run=run2');
+  assert.equal(
+    runActivityLink({ folder: 'orchard & grove', id: 'fruit/1&2' }),
+    '/agents?folder=orchard+%26+grove&tab=activity&run=fruit%2F1%262'
+  );
   assert.deepEqual(
     layers(paused).map((s) => s.agent),
     ['Leo', 'Byte', 'Scout']

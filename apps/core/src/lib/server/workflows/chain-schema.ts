@@ -121,6 +121,9 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     selected,
     worktrees,
     commands,
+    autoEdits,
+    autoCommands,
+    starterPackage,
     commandPrefixes,
     autoSave,
     developer,
@@ -213,6 +216,23 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
 
   const hasChains = batch.tasks.some((t) => t.chain);
   const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
+  // Only a reviewed launch can extend Auto beyond the planner's proposed checks.
+  if (
+    (autoCommands !== undefined || autoEdits !== undefined || starterPackage !== undefined) &&
+    ((autoEdits !== undefined && typeof autoEdits !== 'boolean') ||
+      (autoCommands !== undefined && typeof autoCommands !== 'boolean') ||
+      (starterPackage !== undefined &&
+        (starterPackage !== true ||
+          !(autoSave || autoEdits) ||
+          !selected.some((i) => steps?.[i].some((s) => s.mode === 'auto')))) ||
+      !developer ||
+      batch.developer !== 'isolated' ||
+      batch.resultsOnly ||
+      !selected.some((i) =>
+        batch.tasks[i].chain ? steps?.[i].some((s) => s.mode === 'auto') : modes?.[i] === 'auto'
+      ))
+  )
+    return;
   const combine = steps?.some((chain) => chain.some((s) => s.path?.integrate));
   if (
     batch.resultsOnly &&
@@ -243,12 +263,17 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
   return {
     ...(steps ? { chains: steps } : {}),
     ...(combine && { combine }),
+    ...((selection as ChatSelection).coordinate === true &&
+      steps?.some((c) => c.some((s) => s.path)) && { coordinate: true }),
     ...(modes ? { modes: [...modes] } : {}),
     ...(gates ? { gates: [...gates] } : {}),
     ...(briefs ? { briefs: [...briefs] } : {}),
     ...(specialists ? { specialists: [...specialists] } : {}),
     ...(overrides ? { overrides: [...overrides] } : {}),
     selected: [...selected],
+    ...(autoEdits !== undefined && { autoEdits }),
+    ...(autoCommands !== undefined && { autoCommands }),
+    ...(starterPackage && { starterPackage }),
     worktrees,
     commands,
     ...(commandPrefixes && {

@@ -157,6 +157,7 @@ export const BUILDERS = {
   'live:folder_settings': viaLive('live:folder_settings'),
   'live:handoff_work': viaLive('live:handoff_work'),
   'live:handoff_status': viaLive('live:handoff_status'),
+  'live:team_message': viaLive('live:team_message'),
   'live:report_handoff': viaLive('live:report_handoff'),
   'live:report_blocker': viaLive('live:report_blocker'),
   'live:propose_stage_complete': viaLive('live:propose_stage_complete'),

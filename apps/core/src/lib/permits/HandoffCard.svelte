@@ -13,6 +13,7 @@
   import { suggestedDraft, stepCaption } from './build-review.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import PlanEditor from './PlanEditor.svelte';
+  import AutoModes from '#lib/chats/AutoModes.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import ChainReview from './ChainReview.svelte';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
@@ -75,6 +76,7 @@
   const graph = $derived(paths.some((p) => p[0]?.dependsOn));
   let editor = $state<{ index: number; step: number }>();
   const filePlan = $derived(JSON.stringify(paths.filter((p) => p.some((s) => s.integrate))));
+  let coordinate = $state(true);
   let approvedPlan = $state('');
   const issue = $derived(
     paths.map(pathProblem).find(Boolean) ||
@@ -142,6 +144,29 @@
   let autoSave = $state(untrack(() => !!requested?.autoSave));
   let prefixes = $state(untrack(() => [...suggested]));
   let allChecks = $state(untrack(() => !suggested.length));
+  let limitAuto = $state(false);
+  let limitEdits = $state(false);
+  let starterPackage = $state(false);
+  const autoChain = $derived(selected.some((i) => chains[i].some((s) => s.mode === 'auto')));
+  const autoWorkers = $derived(
+    developer &&
+      isolated &&
+      (autoChain || selected.some((i) => !chains[i].length && stageModes[i] === 'auto'))
+  );
+  const packageOption = $derived(autoWorkers && autoChain && !limitEdits);
+  const scopedAuto = $derived(
+    autoWorkers &&
+      !!(
+        requested ||
+        commands ||
+        autoSave ||
+        limitAuto ||
+        limitEdits ||
+        (packageOption && starterPackage)
+      )
+  );
+  const autoCommands = $derived(scopedAuto && platform.projectCommands && !limitAuto);
+  const autoEdits = $derived(scopedAuto && !limitEdits && !autoSave);
   let busy = $state(false);
   let problem = $state('');
   const durable = $derived(ask.id.startsWith('handoff-'));
@@ -163,7 +188,11 @@
           ? {
               selected,
               ...(ordered
-                ? { chains, combine: filePlan !== '[]' && approvedPlan === filePlan }
+                ? {
+                    chains,
+                    ...(graph && { coordinate }),
+                    combine: filePlan !== '[]' && approvedPlan === filePlan
+                  }
                 : {}),
               briefs,
               gates,
@@ -171,6 +200,8 @@
               overrides,
               modes: stageModes,
               developer,
+              ...(scopedAuto && { autoEdits, autoCommands }),
+              ...(packageOption && starterPackage && { starterPackage: true }),
               worktrees: !batch.resultsOnly && (ordered ? !developer : worktrees),
               commands: platform.projectCommands && isolated && commands,
               ...(platform.projectCommands &&
@@ -296,13 +327,19 @@
       const steps = chains[i].length
         ? chains[i]
         : [{ agentId: specialists[i], mode: stageModes[i], role: undefined, gate: gates[i] }];
-      return steps.map((step) => {
+      return steps.map((step, j) => {
         const agent = batch.specialists?.find((a) => a.id === step.agentId);
         const target = profiles.find((p) => p.id === overrides[i]) ?? agent;
         const worker = agent ? agent.spec : batch.providerSpec;
         const provider =
           target?.provider ?? target?.label.split(' · ')[agent?.icon ? 1 : 0] ?? batch.provider;
         return {
+          key: JSON.stringify([i, j, step.agentId, target?.id]),
+          eligible: !!target?.preferred && !target.managedOnly,
+          set: (mode: ChatMode) => {
+            if (chains[i].length) chains[i][j].mode = mode;
+            else stageModes[i] = mode;
+          },
           agent,
           target,
           spec: target ? target.spec : batch.providerSpec,
@@ -493,11 +530,12 @@
             {:else}
               Uuli will link the new project to this chat.
             {/if}
-            {#if autoSave}Auto-save edits in the working copy only.{/if}
-            {#if commands && platform.projectCommands}
-              Allow {allChecks
-                ? 'all supported checks'
-                : 'checks starting with ' + prefixes.join(', ')} in the sandbox.
+            {#if autoSave}Auto-save edits in the working copy only.{:else if autoEdits}Auto steps
+              save ordinary edits in their own copies.{/if}
+            {#if commands && platform.projectCommands && (!autoCommands || roster.some((s) => s.mode !== 'auto' && s.mode !== 'plan'))}
+              {autoCommands ? 'Other editing steps can run' : 'Allow'}
+              {allChecks ? 'all supported checks' : 'checks starting with ' + prefixes.join(', ')} in
+              the sandbox.
             {/if}
             {#if preview}Start a managed preview.{/if}
           {/if}
@@ -506,8 +544,10 @@
               ? 'the copy'
               : 'the shared project folder'}.
             {#if roster.some((member) => member.mode === 'auto')}
-              {#if requested || commands || autoSave}Auto follows the file and command limits you
-                approve here.{:else}Auto can act without asking.{/if}
+              {#if autoCommands}Auto can run offline commands without asking. The sandbox keeps the
+                checkout read-only during commands.
+              {:else if scopedAuto || requested || commands || autoSave}Auto follows the file and
+                command limits you approve here.{:else}Auto can act without asking.{/if}
             {/if}
           {/if}
         </p>
@@ -522,6 +562,35 @@
           {#if roster.some((m) => m.gate === 'pause')}Pauses for your review at selected steps.{/if}
         </p>
       </div>
+    {/if}
+    {#if developer && !batch.resultsOnly && (ordered || team)}
+      <AutoModes steps={roster} />
+    {/if}
+    {#if graph}<label class="flex items-start gap-2 text-small">
+        <input type="checkbox" class="mt-1 shrink-0" bind:checked={coordinate} disabled={busy} />
+        <span>
+          Let parallel agents coordinate <span class="block text-caption text-content-secondary">
+            Agents with the same inputs can share short messages, file paths and results through
+            their listed AI profiles. Each keeps its own permissions.
+          </span>
+        </span>
+      </label>{/if}
+    {#if packageOption}
+      <label class="flex items-start gap-2 text-small">
+        <input
+          type="checkbox"
+          class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+          bind:checked={starterPackage}
+        />
+        <span>
+          Allow Auto to create and combine a new private <code>package.json</code> for this run.
+          <span class="block text-caption text-content-secondary">
+            No dependencies. Only <code>test</code> with <code>node --test</code> and optional
+            <code>dev</code>
+            with <code>node scripts/dev.mjs</code>.
+          </span>
+        </span>
+      </label>
     {/if}
     {#if graph}
       {#each paths as stages, i}
@@ -854,6 +923,9 @@
               disabled={(ordered && !batch.base) || !!batch.tasks[0].sharedBranch}
               onchange={(event) => {
                 developer = event.currentTarget.checked;
+                starterPackage = false;
+                limitAuto = false;
+                limitEdits = false;
                 worktrees = !developer && !!batch.requiresCopy && !!batch.base;
                 commands = autoSave = false;
                 for (const steps of chains)
@@ -918,10 +990,35 @@
                 label="Auto-save edits inside isolated worktrees"
                 disabled={!isolated}
                 checked={isolated && autoSave}
-                onchange={(value) => (autoSave = value)}
+                onchange={(value) => {
+                  autoSave = value;
+                  limitEdits = !value;
+                  starterPackage = false;
+                }}
               />
             </div>
+            {#if scopedAuto && !autoSave}
+              <label class="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+                  bind:checked={limitEdits}
+                  onchange={() => (starterPackage = false)}
+                />
+                Require review for ordinary Auto edits too
+              </label>
+            {/if}
             {#if platform.projectCommands}
+              {#if scopedAuto}
+                <label class="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+                    bind:checked={limitAuto}
+                  />
+                  Limit Auto to the same checks as other workers
+                </label>
+              {/if}
               <div class="flex items-center justify-between gap-3">
                 <span>
                   {platform.os === 'darwin'
@@ -933,6 +1030,7 @@
                   disabled={!isolated}
                   checked={isolated && commands}
                   onchange={(value) => {
+                    limitAuto = true;
                     if (value && !prefixes.length) prefixes = [...suggested];
                     commands = value;
                   }}
@@ -949,6 +1047,7 @@
                           aria-label={'Remove ' + prefix}
                           class="max-w-full min-w-0"
                           onclick={() => {
+                            limitAuto = true;
                             prefixes = prefixes.filter((s) => s !== prefix);
                             if (!prefixes.length) commands = false;
                           }}
@@ -961,7 +1060,14 @@
                   {/if}
                   <div class="flex items-center justify-between gap-3 text-content-secondary">
                     <span>Allow all supported sandboxed checks</span>
-                    <Toggle label="Allow all supported sandboxed checks" bind:checked={allChecks} />
+                    <Toggle
+                      label="Allow all supported sandboxed checks"
+                      checked={allChecks}
+                      onchange={(value) => {
+                        limitAuto = true;
+                        allChecks = value;
+                      }}
+                    />
                   </div>
                 </div>
               {/if}

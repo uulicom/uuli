@@ -381,6 +381,7 @@ export function launchRevision(
     .digest('hex');
 }
 const launch = z.object({
+  coordinate: z.boolean().optional(),
   combine: z.boolean().optional(),
   controls: z
     .array(
@@ -579,6 +580,7 @@ export async function launchBatch(
         snapshot[start] = replacement;
       }
       for (const [i, step] of snapshot.entries()) {
+        if (parsed.data.coordinate && step.dependsOn) step.coordinate = true;
         step.project = project;
         if (pin) step.pull = pin;
         if (controls) {

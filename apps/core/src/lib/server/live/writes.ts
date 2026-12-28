@@ -68,7 +68,12 @@ import { cloudOnly, forgeProgram, os } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, inside, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
-import { activeWorkerGrant, workerCommandSignal, onWorkerGrant } from './worker-grants.ts';
+import {
+  activeWorkerGrant,
+  workerCommandSignal,
+  onWorkerGrant,
+  approvedStarter
+} from './worker-grants.ts';
 import { deferGrant, offer, sessionOf, sessionDeadline, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
 import { withPausedIdle, TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
@@ -311,16 +316,23 @@ async function change(
     active?.id === w.session?.id &&
     active?.folder === c.root.path &&
     active.fileSaving !== 'review';
-  const why = standing || docs ? null : review;
-  const inSession =
-    !!w.session &&
-    !!c.root.session &&
-    !why &&
-    active?.id === w.session.id &&
-    active.folder === c.root.path;
+  const grant = active && activeWorkerGrant(active);
+  const starter = !!(
+    grant?.auto &&
+    !made &&
+    !executable &&
+    !c.exists &&
+    c.root.session &&
+    active?.folder === c.root.path &&
+    active.id === w.session?.id &&
+    approvedStarter(grant.permissions, w.chat, name, before, text)
+  );
+  const why = standing || docs || starter ? null : review;
+  const linkedSession =
+    !!w.session && !!c.root.session && active?.id === w.session.id && active.folder === c.root.path;
+  const inSession = linkedSession && !why;
   const ordinary = inSession && !made && kind !== 'delete' && projectPath(c.root.path, name);
-  const delegated =
-    ordinary && !review && active && activeWorkerGrant(active)?.permissions.autoSave;
+  const delegated = ordinary && (!review || starter) && grant?.permissions.autoSave;
   const scoped = ordinary && (delegated || docs || active?.fileSaving === 'auto');
   const shortcut =
     !proposal &&
@@ -366,6 +378,7 @@ async function change(
         return said(NO_SESSION);
       if (
         latest.fileSaving !== active?.fileSaving ||
+        (starter && activeWorkerGrant(latest) !== grant) ||
         (delegated && !activeWorkerGrant(latest)?.permissions.autoSave)
       )
         return said('File permissions changed. Check the file and try again.');
@@ -458,7 +471,9 @@ async function change(
   w.onChange?.(set);
   return {
     waiting: true,
-    ...(inSession && w.onChange
+    // A sensitive worker write still needs Apply. Keep the tool call open so
+    // the worker sees that decision before testing or reporting a blocker.
+    ...(linkedSession && (!why || set.workerTask) && w.onChange
       ? {
           review: async (): Promise<LiveRead | undefined> => {
             const resumeBudget = pauseForDecision(turn.chat ?? null);

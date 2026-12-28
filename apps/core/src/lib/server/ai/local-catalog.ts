@@ -16,6 +16,7 @@ export type LocalReply = {
 const handoffTools = new Set(['handoff_work', 'handoff_status', 'manage_handoffs']);
 const workerTools = new Set([
   'propose_stage_complete',
+  'team_message',
   'report_handoff',
   'report_blocker',
   'escalate_to_user'

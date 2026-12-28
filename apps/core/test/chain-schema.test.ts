@@ -73,6 +73,32 @@ test('only the reviewed choices can grant permissions, in isolated flat and orde
   }
 });
 
+test('Auto shortcuts require a selected Auto worker and isolated Developer Mode', () => {
+  const card = {
+    ...batch,
+    specialists: [{ id: 'worker', label: 'Builder', preferred: 'auto' as const, instructions: '' }]
+  };
+  const choice = {
+    ...selection,
+    specialists: ['worker'],
+    modes: ['auto'],
+    developer: true,
+    worktrees: false,
+    autoCommands: true,
+    autoEdits: true
+  };
+  assert.ok(reviewSelection(card, choice)?.autoCommands);
+  const limited = reviewSelection(card, { ...choice, autoCommands: false, autoEdits: false });
+  assert.equal(limited?.autoCommands, false);
+  assert.equal(limited?.autoEdits, false);
+  assert.equal(reviewSelection(card, { ...choice, modes: ['ask'] }), undefined);
+  assert.equal(reviewSelection(card, { ...choice, autoCommands: 'true' }), undefined);
+  assert.equal(reviewSelection(card, { ...choice, developer: false, worktrees: true }), undefined);
+  assert.equal(reviewSelection({ ...card, developer: 'direct' }, choice), undefined);
+  assert.equal(reviewSelection(card, { ...choice, starterPackage: true }), undefined);
+  assert.equal(workerPermissionProposal.safeParse({ autoCommands: true }).success, false);
+});
+
 test('proposals and final review reject dangerous commands and ambiguous prefixes', () => {
   for (const value of [
     'sudo',

@@ -15,6 +15,7 @@ export type WaitReason =
 export type Ticket = {
   paths?: boolean;
   pathStates?: string[];
+  teamMessages?: number;
   guidance?: { question: string; detail?: string; explicit: boolean };
   icon?: string;
   batchId?: string;
@@ -115,6 +116,9 @@ export type Details = {
       stage?: string;
       attempt?: number;
       quote?: string;
+      from?: string;
+      to?: string;
+      text?: string;
       criteriaMet?: string[];
       builds?: (string | import('@uuli/contract').BuildSlice)[];
       agreed?: HandoffFinding[];

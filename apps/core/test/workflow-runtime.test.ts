@@ -996,7 +996,12 @@ test('a reported build with a pending file cannot release the checkout or reach 
       baseText: null,
       text: 'example'
     });
-    worker.report = { outcome: 'completed', summary: 'Done' };
+    worker.report = {
+      outcome: 'blocked',
+      summary: 'Waiting for approval',
+      guidance: 'Approve draft.ts?',
+      options: [{ label: 'Approve draft.ts' }]
+    };
   };
   const start = calls.length;
   try {
@@ -1027,6 +1032,14 @@ test('a reported build with a pending file cannot release the checkout or reach 
   assert.equal(task.status, 'waiting_user');
   assert.match(task.reason, /pending file changes/);
   assert.equal(await resume(task.id, task.version, 'Retry'), false);
+  const saved = (
+    await mem.db.query<{ receipt: { guidance: string; options?: unknown } }>(
+      'select receipt from workflow_tasks where child_chat_id=$1',
+      [chat]
+    )
+  ).rows[0].receipt;
+  assert.match(saved.guidance, /verify the reviewed files/);
+  assert.equal(saved.options, undefined);
   assert.ok(discardSet(proposal, codeFor(proposal)).ok);
   assert.ok(await resume(task.id, task.version, 'Continue without the draft'));
   await drain();

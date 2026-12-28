@@ -18,7 +18,8 @@ export async function launchChains(
   notes: Record<string, string> | undefined,
   signal: AbortSignal,
   chatProject = false,
-  permissions?: import('../live/worker-grants.ts').WorkerPermissions
+  permissions?: import('../live/worker-grants.ts').WorkerPermissions,
+  coordinate = false
 ) {
   const { db } = await memory();
   await db.transaction(async (tx) => {
@@ -52,6 +53,7 @@ export async function launchChains(
             throw Error('Invalid results-only plan');
           step.resultsOnly = true;
         }
+        if (coordinate && step.dependsOn) step.coordinate = true;
         step.project = project;
         step.permissions = permissions;
         if (chatProject) step.chatProject = true;

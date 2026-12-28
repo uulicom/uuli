@@ -5,6 +5,7 @@
   import Drawer from '#lib/ui/Drawer.svelte';
   import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
   import RunUsage from './RunUsage.svelte';
+  import RunOverview from './RunOverview.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
   import { inputFirst, runBadge } from './sidebar-runs.ts';
@@ -697,7 +698,7 @@
               class="text-small text-content-link"
               href={activity + '&run=' + encodeURIComponent(t.id)}
             >
-              Watch team
+              {parentId && !workerRun ? 'Watch the work' : 'Watch team'}
             </a>{/if}
           {#if !parent || workerRun}<a
               class="text-small text-content-link"
@@ -928,14 +929,6 @@
               {busy}
               submit={(note) => decide('changes', note)}
             />{/if}
-          {@render progress(selected)}
-          <details class="text-small">
-            <summary class="cursor-pointer">Ticket and stage goal</summary>
-            <p class="whitespace-pre-wrap copyable">{selected.title} · {selected.goal}</p>
-            {#if details.slice}<p class="mt-2 whitespace-pre-wrap copyable">
-                {sliceText(details.slice)}
-              </p>{/if}
-          </details>
           {#if s === 'waiting_alignment'}
             {#each details.events
               .filter((e) => e.kind === 'proposal')
@@ -970,11 +963,20 @@
             <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
           {:else if s === 'needs_user'}
             <RunGuidance ticket={selected} {details} inline />
-          {:else}
+          {:else if details.receipt?.summary}
             <p class="copyable whitespace-pre-wrap wrap-anywhere">
-              {details.receipt?.summary ?? ''}
+              {details.receipt.summary}
             </p>
           {/if}
+          <RunOverview ticket={selected} {details} {library} {pending} />
+          <details class="text-small rounded-12 border border-border-subtle bg-surface-card">
+            <summary class="cursor-pointer font-medium p-3">Ticket and stage goal</summary>
+            <div class="grid gap-2 px-3 pb-3 copyable wrap-anywhere">
+              <strong>{selected.title}</strong>
+              <p class="whitespace-pre-wrap text-content-secondary">{selected.goal}</p>
+              {#if details.slice}<p class="whitespace-pre-wrap">{sliceText(details.slice)}</p>{/if}
+            </div>
+          </details>
           {#each details.events.filter((e) => e.kind === 'orchestrator_answer') as answer}
             <details>
               <summary class="cursor-pointer">Orchestrator answered a worker</summary>
@@ -1111,14 +1113,15 @@
               PR #{details.receipt.pullRequest.number}
             </a>
           {/if}
-          <button
-            type="button"
-            class="justify-self-start text-small text-content-link hover:underline"
+          <Button
+            variant="secondary"
+            size="sm"
+            class="justify-self-start"
             disabled={busy}
             onclick={() => visit('save')}
           >
-            Save as workflow
-          </button>
+            <Icon name="flow" size={15} />Save as workflow
+          </Button>
         </div>
       {/if}
       {#snippet footer()}

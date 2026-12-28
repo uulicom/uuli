@@ -82,6 +82,7 @@
     JSON.stringify([
       ticket.version,
       ticket.pathStates,
+      ticket.teamMessages,
       ticket.task,
       peers.map((t) => [t.task, t.child, t.status, t.private])
     ])
@@ -92,6 +93,14 @@
   const steps = $derived(
     details?.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : [])) ?? []
   );
+  const messages = $derived(details?.events.filter((e) => e.kind === 'team_message') ?? []);
+  function sender(id?: string) {
+    const stages = details?.stages ?? [];
+    const i = stages.findIndex((s) => s.id === id);
+    return i < 0
+      ? 'Worker'
+      : stepNumber(stages, i) + ' · ' + (stages[i].item?.title || stages[i].name);
+  }
   const rework = $derived(reviewChanges(ticket, details));
   const guidance = $derived(!inChat && (ticket.runstate === 'needs_user' || !!rework));
   const active = $derived(
@@ -303,6 +312,23 @@
                 </div>
               {/each}
             {/if}
+          {/if}
+          {#if messages.length}
+            <details class="my-4 rounded-12 border border-border-subtle bg-surface-card px-4 py-3">
+              <summary class="cursor-pointer text-small font-semibold">
+                Agent messages · {messages.length}
+              </summary>
+              <ol class="max-h-72 overflow-auto divide-y divide-border-subtle">
+                {#each messages.toReversed() as { payload }, index (messages.length - index)}
+                  <li class="py-3">
+                    <div class="text-caption text-accent-label font-semibold">
+                      {sender(payload.from)} → {sender(payload.to)}
+                    </div>
+                    <p class="copyable mt-1 text-small whitespace-pre-wrap">{payload.text}</p>
+                  </li>
+                {/each}
+              </ol>
+            </details>
           {/if}
           {#each steps as step, i (step.taskId)}
             {@const prior = steps[i - 1]}

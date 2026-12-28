@@ -131,6 +131,9 @@ async function project(db: Db, id?: string) {
           stageName: stage.name,
           worker,
           parent: run.parent_chat_id,
+          ...(run.stages.some((s) => s.integrate && s.dependsOn?.includes(stage.id)) && {
+            retryFiles: true
+          }),
           ...(rework && { rework })
         }
       },

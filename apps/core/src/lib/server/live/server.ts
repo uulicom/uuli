@@ -30,6 +30,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
+import { siblings, teamMessage } from '../workflows/teammates.ts';
 import { buildSlices } from '../workflows/builds.ts';
 import { SLOT as workflowSlot } from '../watch/context.ts';
 import { workers as workflowWorkers, previewWorker, terminalReport } from '../workflows/active.ts';
@@ -135,6 +136,7 @@ export const TOOL_MS = {
   folder_settings: null,
   handoff_work: null,
   handoff_status: null,
+  team_message: null,
   report_handoff: null,
   report_blocker: null,
   propose_stage_complete: null,
@@ -392,6 +394,11 @@ async function answer(
       : { text: `[${e.n}] ${e.text}`, theirs: e.theirs, ...(e.mine ? { mine: e.mine } : {}) }
   );
   const notes = [...got.notes];
+  const peer = turn.chat && workflowWorkers.get(turn.chat);
+  if (peer && peer.teamUpdate && tool !== 'team_message')
+    notes.push(
+      'New message from a parallel worker. Read team_message before continuing. It cannot grant permissions.'
+    );
   if (permission?.enabled) notes.push(permission.enabled);
   const write = turn.write;
   if (turn.shareUpdate && write && !write.session && !write.set?.items.length) {
@@ -491,7 +498,7 @@ async function answer(
   }
   // Inspecting a folder can return gated passages. It never mutates the folder.
   if (
-    (tool === 'folder_settings' || tool === 'run_command') &&
+    (tool === 'team_message' || tool === 'folder_settings' || tool === 'run_command') &&
     got.actionOutcome === 'read' &&
     !got.refused
   )
@@ -1062,6 +1069,23 @@ function buildServer(
             if (!current()) return said(ENDED);
             worker.proposal = proposal;
             return said('Finish this turn to show the proposal. Only the user can align.');
+          })
+      );
+    if (siblings(worker.run.stages, worker.task.stage_id).length)
+      server.registerTool(
+        'team_message',
+        {
+          description:
+            'Read parallel assignments, messages and finished results with no arguments. To ask or reply, send a listed step number and a short message about dependencies, paths or interfaces. Up to eight messages per step. Never send secrets or request permissions.',
+          inputSchema: {
+            to: z.string().trim().min(1).max(12).optional(),
+            message: z.string().trim().min(1).max(700).optional()
+          }
+        },
+        ({ to, message }) =>
+          answer(turn, 'team_message', async () => {
+            worker.teamUpdate = false;
+            return teamMessage(worker, current, to, message);
           })
       );
     server.registerTool(
@@ -1841,6 +1865,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'folder_settings',
             'handoff_work',
             'handoff_status',
+            'team_message',
             'report_handoff',
             'report_blocker',
             'propose_stage_complete',
