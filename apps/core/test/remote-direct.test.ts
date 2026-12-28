@@ -272,6 +272,9 @@ test(
       'alerts.open'
     ]);
     assert.ok(!wire.some((m) => m.includes(token) || m.includes('cd'.repeat(32))));
+    await phone.send(id, { type: 'folders.create', name: 'Autumn parade' });
+    assert.equal(received.at(-1), 'folders.create');
+    assert.ok(!wire.some((m) => m.includes('Autumn parade')));
     const file = {
       filename: 'parade.txt',
       mimeType: 'text/plain',

@@ -163,6 +163,14 @@ test(
     await phone.send(mac, { type: 'alerts.test' });
     assert.deepEqual(deliveries, ['test']);
     await phone.send(mac, { type: 'alerts.set', mode: 'off' });
+    const folder = (await phone.send(mac, { type: 'folders.create', name: 'Rehearsal' }))
+      .createdFolder!;
+    assert.equal(folder.name, 'Rehearsal');
+    // Missing live file permissions do not prevent ordinary chats or allow project setup.
+    assert.equal(
+      (await phone.send(mac, { type: 'folders.setup', folderId: folder.id })).folderSetup,
+      undefined
+    );
     // Configure a real chat over the encrypted channel before its first message.
     const configured = (await phone.send(mac, { type: 'chats.create', setup: {} })).chatId!;
     const line = crypto.randomUUID();

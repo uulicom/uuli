@@ -173,3 +173,88 @@ test('setup does not change an active host or follow a profile change', async ()
     await mem.setSetting('access', access);
   }
 });
+
+test('phone folder creation, draft preview and first-chat project setup use desktop defaults', async (t) => {
+  await mem.setSetting('access', access);
+  const { desktopBridge } = await import('#lib/server/remote/bridge.ts');
+  const peer = {
+    deviceId: crypto.randomUUID(),
+    label: 'Pocket',
+    identityPubKey: 'fixture',
+    dhPubKey: 'fixture'
+  };
+  const bridge = desktopBridge(
+    () => true,
+    async () => {}
+  );
+  t.after(() => bridge.close());
+  const ask = (action: import('@uuli/remote-protocol').Action) =>
+    bridge.action(action, [], () => {}, peer);
+  assert.equal((await ask({ type: 'chats.list' })).canCreateFolder, true);
+  await assert.rejects(ask({ type: 'folders.create', name: '  ' }));
+  const parent = (await ask({ type: 'folders.create', name: 'Garden' })).createdFolder!.id;
+  const folder = (await ask({ type: 'folders.create', parent, name: ' Blue iris ' }))
+    .createdFolder!;
+  assert.equal(folder.name, 'Blue iris');
+  assert.equal(folder.parent, parent);
+  const folderId = folder.id;
+  assert.ok(
+    (await ask({ type: 'chats.list' })).folders?.some(
+      (f) => f.id === folderId && f.parent === parent
+    )
+  );
+  const peek = await ask({ type: 'folders.setup', folderId });
+  assert.equal(peek.folderSetup?.canEnable, true);
+  assert.equal(
+    (await mem.db.query('select id from chats where folder_id=$1', [folderId])).rows.length,
+    0
+  );
+  const chatId = (await ask({ type: 'chats.create', setup: { folder: folderId } })).chatId!;
+  assert.equal((await ask({ type: 'chats.read', chatId })).setupFolderId, folderId);
+  const review = async () => (await ask({ type: 'folders.setup', folderId, chatId })).folderSetup;
+  const revision = (await review())!.revision;
+  assert.equal((await ask({ type: 'folders.setup', folderId })).folderSetup, undefined);
+  const change = {
+    type: 'folders.configure',
+    folderId,
+    chatId,
+    revision,
+    change: { action: 'create', name: folder.name }
+  } as const;
+  assert.ok((await ask({ ...change, revision: peek.folderSetup!.revision })).issue);
+  assert.ok((await ask({ ...change, folderId: parent })).issue);
+  const other = await bridge.action(change, [], () => {}, {
+    ...peer,
+    deviceId: crypto.randomUUID()
+  });
+  assert.ok(other.issue);
+  assert.equal((await ask(change)).saved, 'changed');
+  const project = '~/Uuli/Projects/blue-iris';
+  assert.deepEqual(await folderDefaults(folderId), { project, isolated: true });
+  assert.equal(await mem.getSetting(projectKey(chatId)), project);
+  assert.ok((await ask(change)).issue);
+  const offer = await review();
+  assert.equal(offer?.project, project);
+  assert.equal(offer?.folderPath, 'Garden / Blue iris');
+  assert.ok(offer && !('identity' in offer) && !('profile' in offer));
+  const enable = {
+    ...change,
+    revision: offer.revision,
+    change: { action: 'enable', confirmed: true }
+  } as const;
+  assert.ok((await ask({ ...enable, revision })).issue);
+  assert.ok(
+    (await bridge.action(enable, [], () => {}, { ...peer, deviceId: crypto.randomUUID() })).issue
+  );
+  await mem.setSetting('access', { ...access, agent: { cli: 'claude' } });
+  assert.ok((await ask(enable)).issue);
+  await mem.setSetting('access', access);
+  assert.ok(!(await folderDefaults(folderId)).developer);
+  assert.equal((await ask(enable)).saved, 'changed');
+  assert.equal((await folderDefaults(folderId)).developer?.scope, 'folder');
+  assert.equal((await mem.getSetting<{ mode: string }>(chatChoiceKey(chatId)))?.mode, 'auto');
+  assert.ok((await ask(enable)).issue);
+  const next = await createChat({ folder: folderId });
+  assert.equal((await mem.getSetting<{ mode: string }>(chatChoiceKey(next.id)))?.mode, 'auto');
+  assert.equal(await review(), undefined);
+});

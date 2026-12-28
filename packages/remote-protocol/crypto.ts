@@ -457,6 +457,30 @@ export function verifyRequest(
       fields('item');
       if (typeof a.item !== 'string' || !/^[\w-]{43}$/.test(a.item)) uuid(a.item);
       break;
+    case 'folders.create':
+      fields('name', 'parent');
+      check(id(a.name) && a.name.length <= 60 && !!a.name.trim());
+      if (a.parent !== undefined) uuid(a.parent);
+      break;
+    case 'folders.setup':
+      fields('folderId', 'chatId');
+      uuid(a.folderId);
+      if (a.chatId !== undefined) uuid(a.chatId);
+      break;
+    case 'folders.configure': {
+      fields('folderId', 'chatId', 'revision', 'change');
+      uuid(a.folderId);
+      uuid(a.chatId);
+      check(typeof a.revision === 'string' && /^[a-f0-9]{64}$/.test(a.revision));
+      const c = a.change;
+      check(
+        !!c &&
+          Object.keys(c).length === 2 &&
+          ((c.action === 'create' && id(c.name) && c.name.length <= 100 && !!c.name.trim()) ||
+            (c.action === 'enable' && c.confirmed === true))
+      );
+      break;
+    }
     case 'chats.create':
     case 'chats.send':
       if (a.setup !== undefined) {

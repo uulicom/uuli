@@ -200,6 +200,23 @@ test('phone features require a live session and preserve the selected chat setti
     { type: 'alerts.test' },
     { type: 'chats.send', text: 'Plan the rehearsal.', setup },
     { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
+    { type: 'folders.create', name: 'Concerts', parent: setup.folder },
+    { type: 'folders.setup', folderId: setup.folder },
+    { type: 'folders.setup', folderId: setup.folder, chatId },
+    {
+      type: 'folders.configure',
+      folderId: setup.folder,
+      chatId,
+      revision: 'a'.repeat(64),
+      change: { action: 'create', name: 'Concerts' }
+    },
+    {
+      type: 'folders.configure',
+      folderId: setup.folder,
+      chatId,
+      revision: 'b'.repeat(64),
+      change: { action: 'enable', confirmed: true }
+    },
     { type: 'chats.create', setup },
     { type: 'chats.reviewDelete', chatId, confirmedIds: [chatId] },
     {
@@ -264,6 +281,39 @@ test('invalid app actions are refused before dispatch', () => {
   const model = { type: 'models.set', chatId };
   const task = { type: 'tasks.change', id: 'task-1' };
   const invalid = [
+    { type: 'folders.create', name: '  ' },
+    { type: 'folders.create', name: 'a'.repeat(61) },
+    { type: 'folders.create', name: 'Concerts', parent: 'bad' },
+    { type: 'folders.create', name: 'Concerts', developer: true },
+    { type: 'folders.setup', folderId: 'bad' },
+    {
+      type: 'folders.configure',
+      folderId: chatId,
+      chatId,
+      revision: 'b'.repeat(64),
+      change: { action: 'enable', confirmed: false }
+    },
+    {
+      type: 'folders.configure',
+      folderId: chatId,
+      chatId,
+      revision: 'b'.repeat(64),
+      change: { action: 'enable', confirmed: true, project: 'override' }
+    },
+    {
+      type: 'folders.configure',
+      folderId: chatId,
+      chatId,
+      revision: 'a'.repeat(64),
+      change: { action: 'enable' }
+    },
+    {
+      type: 'folders.configure',
+      folderId: chatId,
+      chatId,
+      revision: 'a'.repeat(64),
+      change: { action: 'create', name: 'Concerts', developer: true }
+    },
     { type: 'alerts.set', mode: 'other' },
     { type: 'alerts.set', mode: 'off', sandboxToken: 'ab'.repeat(32) },
     { type: 'alerts.set', mode: 'all', sandboxToken: 'short' },

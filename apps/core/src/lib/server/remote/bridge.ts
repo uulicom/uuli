@@ -1,4 +1,5 @@
 import { awakeActions, phoneAwake } from './awake.ts';
+import { folderActions, phoneFolder } from './folders.ts';
 import { verifyProposal, repoActions, repoAction, repoSummary } from './workbench-repo.ts';
 import { terminalActions, phoneTerminal, disconnectTerminal } from './workbench-terminal.ts';
 import { artifactActions, artifacts } from '../artifacts.ts';
@@ -61,6 +62,7 @@ const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
   ...awakeActions,
+  ...folderActions,
   ...repoActions,
   ...terminalActions,
   ...artifactActions,
@@ -811,6 +813,15 @@ export function desktopBridge(
       case 'awake.change':
       case 'awake.reminders':
         return power.request(peer, action, () => assertActive(live));
+      case 'folders.create':
+      case 'folders.setup':
+      case 'folders.configure':
+        return phoneFolder(
+          action,
+          live,
+          visible,
+          [bridgeId, peerKey(peer.deviceId), connectionGeneration ?? 0].join(':')
+        );
       case 'repo.changes':
       case 'repo.diff':
       case 'repo.files':
@@ -918,6 +929,7 @@ export function desktopBridge(
         return {
           ...(listDelta ? { listDelta } : list),
           incrementalChats: true,
+          canCreateFolder: true,
           canDeleteChats: true,
           canKeepAwake: true,
           liveApprovals: true,
@@ -1074,6 +1086,9 @@ export function desktopBridge(
           : undefined;
         return {
           chatId: action.chatId,
+          ...(!found.messages.length && !found.chat.context && found.chat.folder_id
+            ? { setupFolderId: found.chat.folder_id }
+            : {}),
           teamRunId: await relatedTeam(visible, action.chatId),
           ...(await repoSummary(action.chatId).catch(() => ({}))),
           ...(agent ? { agent } : {}),
