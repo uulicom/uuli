@@ -71,7 +71,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1024, height: 890 } });
   page.setDefaultTimeout(6000);
   const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
   const batch: ChatBatch = {
     folder: 'fixture',
     base: 'main',
@@ -128,6 +128,8 @@ try {
       approved = !!choice?.combine && choice.chains?.[0][1].path?.forEach?.concurrency === 3;
       return route.fulfill({ json: { outcome: 'started' } });
     }
+    if (url.startsWith(origin + 'api/agents?sidebar'))
+      return route.fulfill({ json: { runs: [], waiting: [], summaries: [] } });
     if (url === origin + 'api/agents') {
       saved = definition.parse(request.postDataJSON());
       compile(saved.stages, agents);
@@ -268,6 +270,7 @@ try {
       case '/api/platform':
         return route.fulfill({ json: { os: 'darwin', features: {}, macDesktop: true } });
       case '/api/agents':
+        if (!new URL(req.url()).searchParams.has('library')) return route.fallback();
         return route.fulfill({ json: { agents, workflows: [] } });
       case '/api/live-writes':
         return route.fulfill({ json: { folders: [], isolated: true } });
