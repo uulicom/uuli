@@ -17,7 +17,7 @@ import { batchRuns, ready, type SummaryRun } from './posted.ts';
 import { workerRead, workerJson, measured, type WorkerRead } from './telemetry.ts';
 
 type Notice = { id: string; parent: string; run: string; workflow: string | null; state: string };
-type Result = SummaryRun & { receipts: WorkerRead[]; version: number };
+type Result = SummaryRun & { finalStep?: string; receipts: WorkerRead[]; version: number };
 
 function compact(row: WorkerRead) {
   const r = row.receipt;
@@ -181,6 +181,7 @@ async function deliver(db: Db, notice: Notice) {
   const { rows: runs } = await db.query<Result>(
     `
     select r.id,r.title,r.status,r.version,r.current_stage_index=jsonb_array_length(r.stages)-1 as final,
+    case when r.stages->0 ? 'dependsOn' then r.stages->-1->>'name' end as "finalStep",
     coalesce((select jsonb_agg(to_jsonb(w) order by stage.ordinality,t.id)
       from jsonb_array_elements(r.stages) with ordinality stage
       join workflow_tasks t on t.stage_id=stage.value->>'id'
@@ -194,7 +195,15 @@ async function deliver(db: Db, notice: Notice) {
 
   // A restart after dispatch can still deliver local statuses. Never replay the provider call.
   let reply: Awaited<ReturnType<typeof writeSummary>> = null;
-  if (notice.state === 'pending') {
+  // The join already wrote the requested answer. Keep its words and avoid
+  // another provider turn. The normal visibility and version checks still apply.
+  const run = runs.length === 1 ? runs[0] : undefined;
+  const final =
+    run?.finalStep && run.final && ['completed', 'waiting_gate'].includes(run.status)
+      ? run.receipts.at(-1)?.receipt?.summary
+      : undefined;
+  const review = final ? run!.finalStep + '\n\n' + final : undefined;
+  if (!review && notice.state === 'pending') {
     const claimed = await db.query(
       `update workflow_events set payload=payload||'{"state":"writing"}'::jsonb
       where id=$1 and payload->>'state'='pending' returning id`,
@@ -221,7 +230,7 @@ async function deliver(db: Db, notice: Notice) {
     ms: reply?.ms ?? 0
   };
   const text = [
-    reply?.text ?? localSummary(runs),
+    review ?? reply?.text ?? localSummary(runs),
     reply?.held &&
       (reply.held === 1
         ? 'One result was kept out of the AI summary. Open the runs below for details.'

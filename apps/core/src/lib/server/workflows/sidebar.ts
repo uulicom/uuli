@@ -72,6 +72,7 @@ type Row = {
   stages: {
     id: string;
     role?: string;
+    dependsOn?: string[];
     name: string;
     target?: SpecialistTarget;
     agent?: string;
@@ -91,7 +92,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
     select r.id, r.title, r.status as runstate, r.parent_chat_id as parent, r.folder_id as folder,
       r.current_stage_index as idx, r.created_at as started, r.updated_at as updated,
       (s.value->>'maxConcurrentWorkers')::int as "folderLimit", ${waitingWave} as "waitingWave",
-      (select jsonb_agg(jsonb_build_object('id',stage->>'id','role',stage->>'role','name',stage->>'name',
+      (select jsonb_agg(jsonb_build_object('id',stage->>'id','dependsOn',stage->'dependsOn','role',stage->>'role','name',stage->>'name',
         'target',(stage->'workers'->0->'target')-'profileId','agent',stage->'workers'->0->>'id','specialist',a.name,'icon',a.icon) order by n)
         from jsonb_array_elements(r.stages) with ordinality stages(stage,n)
         left join agents a on a.id=stage->'workers'->0->>'id') as stages,
@@ -169,7 +170,18 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
         .sort((a, b) => a.attempt - b.attempt);
       return {
         task,
-        layer: { name: stage.name, role: stage.role, agent, spec, icon, children, attempts }
+        layer: {
+          ...(stage.dependsOn && {
+            after: stage.dependsOn.map((id) => r.stages.findIndex((s) => s.id === id) + 1)
+          }),
+          name: stage.name,
+          role: stage.role,
+          agent,
+          spec,
+          icon,
+          children,
+          attempts
+        }
       };
     });
     const task = stages[r.idx]?.task;

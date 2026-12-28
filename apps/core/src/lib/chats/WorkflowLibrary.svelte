@@ -12,6 +12,7 @@
   import { agentsLink, missingAgents, type TeamLibrary } from './team.ts';
   import { folders } from './folders.svelte.ts';
   import AgentFace from './AgentFace.svelte';
+  import WorkflowPaths from './WorkflowPaths.svelte';
   import WorkflowEditor from './WorkflowEditor.svelte';
   import BatchLauncher from './BatchLauncher.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
@@ -92,6 +93,8 @@
   const summary: Record<string, string> = {
     'product-ship':
       'Still deciding what to build? Start with a product interview and approve the requirements before coding.',
+    'parallel-fix':
+      'Write one brief, design a test and fix the bug in parallel, then review both results.',
     bugfix: 'Reproduce an issue, fix it and check for regressions.',
     ship: 'Already have requirements? Start with a look at the codebase and approve the technical plan before coding.',
     'pr-review': 'Get two independent reviews and compare the findings.'
@@ -121,7 +124,7 @@
         <h1 class="font-display text-display font-semibold">Workflows</h1>
         <p class="mt-1 text-content-secondary">
           {#if runnable}
-            Save a sequence of steps for your agents to repeat.
+            Save steps for your agents to run in sequence or in parallel.
           {:else}
             You can create and edit workflow steps. Running a workflow requires an isolated project
             checkout, which is unavailable on {platform.words.system}.
@@ -146,36 +149,41 @@
               <p class="mt-1 text-content-secondary">
                 {flow.description ||
                   (flow.id.startsWith('builtin-') && summary[flow.slug]) ||
-                  flow.stages.map((s) => s.name).join(' → ')}
+                  (flow.stages[0]?.dependsOn
+                    ? 'Each step waits for its selected inputs.'
+                    : flow.stages.map((s) => s.name).join(' → '))}
               </p>
-              <div class="mt-3 flex flex-wrap items-center gap-2 text-small font-medium">
-                {#each flow.stages as step, i}
-                  {@const ids =
-                    step.targetOverride && !missingAgents(step, library.agents).length
-                      ? [undefined]
-                      : (step.agentIds ?? [step.agentId])}
-                  {#each ids as id, j}
-                    {@const agent = library.agents.find((a) => a.id === id)}
-                    <span class="inline-flex min-w-0 items-center gap-1.5" title={step.name}>
-                      {#if j}+{:else if i}<Icon
-                          name="arrow-right"
-                          size={15}
-                          class="shrink-0 text-content-muted"
-                        />{/if}
-                      {#if id && !agent}<span
-                          class="rounded-full bg-status-caution-surface text-status-caution-label px-2 py-1 text-caption"
-                        >
-                          {step.name} · Needs an agent
-                        </span>
-                      {:else if step.targetOverride}{step.targetOverride.cli}
-                      {:else if agent}<AgentFace {agent} size={25} /><span class="truncate">
-                          {agent.name}
-                        </span>
-                      {:else}Unavailable agent{/if}
-                    </span>
+              {#if flow.stages[0]?.dependsOn}
+                <WorkflowPaths stages={flow.stages} agents={library.agents} />
+              {:else}
+                <div class="mt-3 flex flex-wrap items-center gap-2 text-small font-medium">
+                  {#each flow.stages as step, i}
+                    {@const ids =
+                      step.targetOverride && !missingAgents(step, library.agents).length
+                        ? [undefined]
+                        : (step.agentIds ?? [step.agentId])}
+                    {#each ids as id, j}
+                      {@const agent = library.agents.find((a) => a.id === id)}
+                      <span class="inline-flex min-w-0 items-center gap-1.5" title={step.name}>
+                        {#if j}+{:else if i}<Icon
+                            name="arrow-right"
+                            size={15}
+                            class="shrink-0 text-content-muted"
+                          />{/if}
+                        {#if id && !agent}<span
+                            class="rounded-full bg-status-caution-surface text-status-caution-label px-2 py-1 text-caption"
+                          >
+                            {step.name} · Needs an agent
+                          </span>
+                        {:else if step.targetOverride}{step.targetOverride.cli}
+                        {:else if agent}<AgentFace {agent} size={25} /><span class="truncate">
+                            {agent.name}
+                          </span>
+                        {:else}Unavailable agent{/if}
+                      </span>
+                    {/each}
                   {/each}
-                {/each}
-              </div>
+                </div>{/if}
             </div>
             <div class="flex items-center gap-2">
               {#if missing}

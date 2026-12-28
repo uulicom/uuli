@@ -1,4 +1,6 @@
 <script lang="ts">
+  import WorkflowPaths from './WorkflowPaths.svelte';
+  import { pathLabel, pathProblem } from './workflow-paths.ts';
   import AgentFace from './AgentFace.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { missingAgents, roleLabel } from './team.ts';
@@ -60,8 +62,52 @@
           : [blank()]
     )
   );
+  const paths = $derived(!!stages[0]?.dependsOn);
+  const issue = $derived(pathProblem(stages));
+  function configurePaths(enabled: boolean) {
+    for (const [i, step] of stages.entries()) {
+      if (!enabled) {
+        delete step.dependsOn;
+        if (step.workspace.fromStageId === stages[i - 1]?.id) delete step.workspace.fromStageId;
+        continue;
+      }
+      step.dependsOn = i ? [step.workspace.fromStageId ?? stages[i - 1].id] : [];
+      if (step.workspace.mode === 'shared_worktree' && i)
+        step.workspace.fromStageId = step.dependsOn[0];
+    }
+  }
+  function inputs(step: StageDefinition, id: string, checked: boolean) {
+    const chosen = new Set(step.dependsOn);
+    if (checked) chosen.add(id);
+    else chosen.delete(id);
+    step.dependsOn = stages.filter((s) => chosen.has(s.id)).map((s) => s.id);
+    if (step.workspace.mode === 'shared_worktree' && !chosen.has(step.workspace.fromStageId ?? ''))
+      step.workspace = { mode: 'new_worktree' };
+  }
+  function append() {
+    const step = blank(false);
+    if (paths) {
+      const ends = stages.filter((s) => !stages.some((n) => n.dependsOn?.includes(s.id)));
+      step.dependsOn = ends.map((s) => s.id);
+      step.workspace.fromStageId = (ends.find((s) => s.role === 'build') ?? ends[0]).id;
+    }
+    stages.push(step);
+    expanded = step.id;
+  }
+  function branch(i: number) {
+    if (!paths) configurePaths(true);
+    const original = stages[i];
+    const sibling = blank();
+    sibling.dependsOn = [...original.dependsOn!];
+    sibling.gate = original.gate;
+    stages.splice(i + 1, 0, sibling);
+    for (const next of stages.slice(i + 2))
+      if (next.dependsOn?.includes(original.id)) inputs(next, sibling.id, true);
+    if (i + 2 === stages.length) append();
+    expanded = sibling.id;
+  }
   async function save() {
-    if (busy) return;
+    if (busy || issue) return;
     busy = true;
     try {
       await send('/api/agents', 'POST', {
@@ -112,10 +158,19 @@
   function reorder(index: number, delta: number) {
     const next = [...stages];
     const [item] = next.splice(index, 1);
+    if (paths && !delta) {
+      for (const s of next) {
+        if (!s.dependsOn?.includes(item.id)) continue;
+        s.dependsOn = [
+          ...new Set([...s.dependsOn.filter((id) => id !== item.id), ...(item.dependsOn ?? [])])
+        ];
+        if (s.workspace.fromStageId === item.id) s.workspace = { mode: 'new_worktree' };
+      }
+    }
     if (delta) next.splice(index + delta, 0, item);
     if (
       next.some((step, i) =>
-        [step.workspace.fromStageId, step.loop?.backToStageId].some(
+        [step.workspace.fromStageId, step.loop?.backToStageId, ...(step.dependsOn ?? [])].some(
           (id) => id && !next.slice(0, i).some((prev) => prev.id === id)
         )
       )
@@ -172,7 +227,8 @@
     </div>
     <Button
       {busy}
-      disabled={!name.trim() ||
+      disabled={!!issue ||
+        !name.trim() ||
         stages.some((s) => missingAgents(s, agents).length) ||
         !stages.every((s) => s.name.trim() && s.goal.trim())}
       onclick={save}
@@ -188,6 +244,21 @@
         ? 'One stop for your review'
         : pauses + ' stops for your review'}
   </p>
+  <label class="inline-flex items-center gap-2 text-small font-medium">
+    <input
+      type="checkbox"
+      checked={paths}
+      onchange={(e) => configurePaths(e.currentTarget.checked)}
+    />
+    Choose which steps run in parallel
+  </label>
+  {#if paths}
+    <p class="text-small text-content-secondary">
+      Each step waits for all selected results. Only the worktree you choose carries files forward.
+    </p>
+    <WorkflowPaths {stages} {agents} selected={expanded} select={(id) => (expanded = id)} />
+    {#if issue}<p role="alert" class="text-small text-status-caution-label">{issue}</p>{/if}
+  {/if}
   {#if problem}<p role="alert">{problem}</p>{/if}
   {#each stages as step, i (step.id)}
     {@const open = expanded === step.id}
@@ -291,8 +362,47 @@
           </button>
         {/if}
       </div>
+      {#if paths}<p class="mt-2 sm:ps-16 text-small text-accent-label">
+          {pathLabel(stages, step)}
+        </p>{/if}
       {#if open}
         <div class="mt-4 grid gap-4 sm:ps-16">
+          {#if paths && i}
+            <fieldset class="grid gap-2 text-small">
+              <legend class="mb-2 font-semibold">Wait for results from</legend>
+              {#each stages.slice(0, i) as prior, j (prior.id)}
+                <label class="flex gap-2 items-center">
+                  <input
+                    type="checkbox"
+                    checked={step.dependsOn?.includes(prior.id)}
+                    onchange={(e) => inputs(step, prior.id, e.currentTarget.checked)}
+                  />
+                  {j + 1}. {prior.name || 'Untitled step'}
+                </label>
+              {/each}
+              <Dropdown
+                label="Files for this step"
+                value={step.workspace.mode === 'shared_worktree'
+                  ? (step.workspace.fromStageId ?? '')
+                  : step.workspace.mode}
+                onchange={(id) =>
+                  (step.workspace =
+                    id === 'new_worktree' || id === 'attach_pr_or_branch'
+                      ? { mode: id }
+                      : { mode: 'shared_worktree', fromStageId: id })}
+                options={[
+                  { value: 'new_worktree', label: 'New isolated worktree' },
+                  ...stages
+                    .filter((s) => step.dependsOn?.includes(s.id))
+                    .map((s) => ({
+                      value: s.id,
+                      label: 'Use files from ' + (s.name || 'Untitled step')
+                    })),
+                  { value: 'attach_pr_or_branch', label: 'Attach to existing PR or branch' }
+                ]}
+              />
+            </fieldset>
+          {/if}
           <label class="grid gap-2">
             <span class="text-small font-semibold">What should {names} do?</span>
             <textarea
@@ -316,6 +426,17 @@
               ]}
             />
           </div>
+          {#if i}
+            <Button
+              variant="secondary"
+              size="sm"
+              class="justify-self-start"
+              disabled={stages.length + (i === stages.length - 1 ? 2 : 1) > 20}
+              onclick={() => branch(i)}
+            >
+              <Icon name="branch" size={15} /> Add parallel step
+            </Button>
+          {/if}
           <details class="text-small text-content-secondary">
             <summary class="cursor-pointer">Advanced options</summary>
             <div class="grid min-w-0 gap-3 pt-3">
@@ -328,18 +449,18 @@
                   { value: 'autonomous', label: 'Run autonomously' }
                 ]}
               />
-              <Dropdown
-                label="Workspace"
-                value={step.workspace.mode}
-                onchange={(mode) =>
-                  (step.workspace = { mode: mode as StageDefinition['workspace']['mode'] })}
-                options={workspaces.map((item) => ({
-                  value: item[0],
-                  label: item[1],
-                  disabled: i === 0 && item[0] === 'shared_worktree'
-                }))}
-              />
-              <p>{workspaces.find((w) => w[0] === step.workspace.mode)?.[2]}</p>
+              {#if !paths || !i}<Dropdown
+                  label="Workspace"
+                  value={step.workspace.mode}
+                  onchange={(mode) =>
+                    (step.workspace = { mode: mode as StageDefinition['workspace']['mode'] })}
+                  options={workspaces.map((item) => ({
+                    value: item[0],
+                    label: item[1],
+                    disabled: i === 0 && item[0] === 'shared_worktree'
+                  }))}
+                />
+                <p>{workspaces.find((w) => w[0] === step.workspace.mode)?.[2]}</p>{/if}
               <p>
                 {step.interaction === 'collaborate'
                   ? 'This agent will wait for you to agree on a plan.'
@@ -479,13 +600,12 @@
       variant="quiet"
       class="text-accent-label"
       disabled={stages.length >= 20}
-      onclick={() => {
-        const step = blank(false);
-        stages.push(step);
-        expanded = step.id;
-      }}
+      onclick={append}
     >
-      <Icon name="plus" size={16} />Add step
+      <Icon name="plus" size={16} />{paths &&
+      stages.filter((s) => !stages.some((n) => n.dependsOn?.includes(s.id))).length > 1
+        ? 'Join paths'
+        : 'Add step'}
     </Button>
     <p class="text-small text-content-secondary">Saving won’t start a task.</p>
   </div>

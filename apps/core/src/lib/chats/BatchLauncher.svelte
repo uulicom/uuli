@@ -3,6 +3,7 @@
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
+  import { pathLabel } from './workflow-paths.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { goto } from '$app/navigation';
   import { agentsLink, missingAgents } from './team.ts';
@@ -491,6 +492,9 @@
                 {/each}
               {/if}
               <span class="text-content-secondary">{s.name}</span>
+              {#if flow && s.dependsOn}<span class="text-accent-label">
+                  {pathLabel(flow.stages, s)}
+                </span>{/if}
               {#if s.gate === 'pause' || s.interaction === 'collaborate'}
                 <span
                   class="ms-auto inline-flex items-center gap-1 rounded-full bg-accent-surface px-2 py-1 text-caption text-accent-label"
@@ -535,6 +539,7 @@
                 </p>
               {/if}
               <Dropdown
+                disabled={!!flow?.stages[0]?.dependsOn}
                 label={'Starting step for ' + item.title}
                 value={item.start}
                 onchange={(e) => {
@@ -618,6 +623,14 @@
                     (assignment.native ? '' : ' · other providers use their defaults')
                   : 'Provider defaults'}
               </strong>
+              {#if flow && s.dependsOn}
+                <span class="block text-small text-accent-label">
+                  {pathLabel(flow.stages, s)} · {s.workspace.fromStageId
+                    ? 'Files from ' +
+                      flow.stages.find((p) => p.id === s.workspace.fromStageId)?.name
+                    : 'Separate worktree'}
+                </span>
+              {/if}
               <span class="block text-small text-content-secondary">
                 {assignment.targets
                   .map((a) =>
@@ -658,7 +671,7 @@
                   {
                     value: 'collaborate',
                     label: 'Collaborate until aligned',
-                    disabled: (s.agentIds?.length ?? 0) > 1
+                    disabled: !!s.dependsOn || (s.agentIds?.length ?? 0) > 1
                   },
                   { value: 'autonomous', label: 'Run autonomously' }
                 ] as const}

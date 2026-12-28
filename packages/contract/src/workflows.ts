@@ -50,6 +50,8 @@ export interface ReviewLoopPolicy {
 }
 
 export interface StageDefinition {
+  // Omitted on sequential workflows. An empty list marks the start of a graph.
+  dependsOn?: string[];
   id: string;
   name: string;
   role: StageRole;

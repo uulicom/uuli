@@ -899,6 +899,24 @@ test('team diagnostics omit prompts and portraits from storage and export', asyn
   assert.match(strFromU8(files['events.jsonl']), /worker-limit/);
 });
 
+test('parallel handoffs store and export outcomes only', async (t) => {
+  const db = openHistory(join(root, 'workflow-paths'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    record('team.paths', { outcome: 'joined' });
+    record('team.paths', { outcome: 'blocked' });
+    const unsafe = { outcome: 'joined', goal: secret, summary: secret } as const;
+    record('team.paths', unsafe);
+    record('team.paths', { outcome: secret as 'joined' });
+  });
+  assert.equal(db.read(0).length, 2);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  for (const outcome of ['joined', 'blocked'])
+    assert.ok(strFromU8(files['events.jsonl']).includes(outcome));
+});
+
 test('worker reviews store and export only closed outcomes', async (t) => {
   const db = openHistory(join(root, 'worker-review'));
   t.after(() => db.close());

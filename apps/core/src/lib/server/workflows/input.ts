@@ -105,9 +105,10 @@ async function project(db: Db, id?: string) {
     const workerName = worker.spec?.model ? prettyModelLabel(worker.spec.model) : worker.name;
     const { question, detail } = guidanceFor(
       run.receipt,
-      run.stages[run.current_stage_index + 1]?.name
+      stage.dependsOn ? undefined : run.stages[run.current_stage_index + 1]?.name
     );
     const rework =
+      !stage.dependsOn &&
       stage.role === 'review' &&
       run.stages.slice(0, run.current_stage_index).some((s) => s.role === 'build');
     views.push({

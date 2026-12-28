@@ -922,7 +922,9 @@ async function execute(worker: Worker) {
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
     else await settle(mem.db, task, result, state);
-    const next = run.stages[run.current_stage_index + 1]?.workspace;
+    const next = stage.dependsOn
+      ? run.stages.find((s) => s.workspace.fromStageId === stage.id)?.workspace
+      : run.stages[run.current_stage_index + 1]?.workspace;
     if (
       state === 'completed' &&
       session?.worktree &&
@@ -1059,9 +1061,16 @@ export async function drain() {
       const run = await mem.db.transaction(async (tx) => {
         const r = await locked(tx, task.run_id);
         if (!r || !['running', 'aligning'].includes(r.status)) return;
+        // Each worker gets its own stage view. The stored index is only the
+        // focus for run controls while several paths are active.
+        const paths = r.stages[0]?.dependsOn !== undefined;
+        if (paths) {
+          r.current_stage_index = r.stages.findIndex((s) => s.id === task.stage_id);
+          if (r.current_stage_index < 0) return;
+        }
         const claimed = await tx.query(
-          "update workflow_tasks set status='running',started_at=now(),finished_at=null,escalation=null,receipt=null where id=$1 and status='queued' returning *",
-          [task.id]
+          "update workflow_tasks set status='running',started_at=now(),finished_at=null,escalation=null,receipt=null,workspace=workspace||$2::jsonb where id=$1 and status='queued' returning *",
+          [task.id, JSON.stringify(paths ? { claim: randomUUID() } : {})]
         );
         if (!claimed.rows.length) return;
         Object.assign(task, claimed.rows[0]);
@@ -1138,6 +1147,7 @@ export async function requestChanges(
     const run = await locked(tx, id);
     if (!run || run.version !== version || !['waiting_gate', 'needs_user'].includes(run.status))
       return false;
+    if (run.stages[0]?.dependsOn) return false;
     const builder = run.stages
       .slice(0, run.current_stage_index + 1)
       .findLastIndex((s) => s.role === 'build' && !!s.workers);
@@ -1200,7 +1210,7 @@ export async function resume(
           [switchTo.task, id]
         )
       ).rows[0];
-      if (!task) return false;
+      if (!task || task.stage_id !== run.stages[run.current_stage_index].id) return false;
       const pick = run.stages
         .flatMap((s) => s.workers)
         .find((w) => w.target.profileId === switchTo.profile);

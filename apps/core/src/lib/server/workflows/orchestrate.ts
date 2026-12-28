@@ -239,6 +239,8 @@ function retryable(t: Task & { escalation?: { providerFailure?: boolean } }) {
 }
 
 async function eligibility(tx: Tx, r: Run, i: Input, access: AccessChoice, tasks: Task[]) {
+  if (r.stages[0]?.dependsOn && !['stop', 'retry'].includes(i.action))
+    return 'Use the individual worker chat or review the step in Activity.';
   const stages = affected(r, i);
   if (!stages.length || stages.some((s) => !s?.workers?.length)) return 'No matching workers.';
   if (i.action === 'advance_gate')

@@ -13,6 +13,8 @@ export type WaitReason =
   | { kind: 'starting' };
 
 export type Ticket = {
+  paths?: boolean;
+  pathStates?: string[];
   guidance?: { question: string; detail?: string; explicit: boolean };
   icon?: string;
   batchId?: string;
@@ -137,6 +139,7 @@ export const ticketState = (t: Ticket) =>
 
 export function canChangeRunMode(t: Ticket) {
   return (
+    !t.paths &&
     t.managed &&
     !t.private &&
     !['completed', 'failed', 'cancelled'].includes(t.runstate) &&
@@ -293,6 +296,7 @@ export function reviewChanges(ticket: Ticket, details?: Details) {
   if (
     !pausedReview(ticket) ||
     details?.version !== ticket.version ||
+    ticket.paths ||
     details.stages[ticket.idx]?.role !== 'review' ||
     !details.stages.slice(0, ticket.idx).some((s) => s.role === 'build')
   )

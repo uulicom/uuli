@@ -1,3 +1,4 @@
+import { pathProblem } from '../../chats/workflow-paths.ts';
 import { agentInstructions } from '../../chats/agent-personality.ts';
 import { approvedProject } from './modes.ts';
 import { faster } from '../../chats/models.ts';
@@ -17,6 +18,7 @@ import { resolvedFolder, folderDefaults } from '../folder-defaults.ts';
 const key = z.string().regex(/^[a-z0-9-]{1,80}$/);
 const words = z.string().trim().min(1).max(100);
 const stageSchema = z.object({
+  dependsOn: z.array(key).max(19).optional(),
   id: key,
   name: words,
   role: z.enum(['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom']),
@@ -148,6 +150,41 @@ export function starters() {
         goal: 'Summarize both reviews and separate blockers.'
       }
     ]),
+    {
+      id: 'builtin-parallel-fix',
+      slug: 'parallel-fix',
+      name: 'Run a team in parallel',
+      stages: [
+        {
+          ...pm,
+          name: 'Write the brief',
+          dependsOn: [],
+          workspace: { mode: 'new_worktree' as const },
+          goal: 'Write one concise brief with the reproduction and acceptance criteria. Include it in your handoff summary. Do not change files.'
+        },
+        {
+          ...architect,
+          name: 'Design the regression test',
+          dependsOn: ['pm'],
+          workspace: { mode: 'new_worktree' as const },
+          goal: 'Design a precise regression test from the brief. Include the complete test steps, expected results and edge cases in your handoff summary. Do not change files.'
+        },
+        {
+          ...build,
+          name: 'Implement the fix',
+          dependsOn: ['pm'],
+          workspace: { mode: 'new_worktree' as const },
+          goal: 'Implement the smallest fix that satisfies the brief. Report the changes and any checks in your handoff summary.'
+        },
+        {
+          ...review,
+          name: 'Review the fix',
+          dependsOn: ['plan', 'build'],
+          workspace: { mode: 'shared_worktree' as const, fromStageId: 'build' },
+          goal: 'Inspect the actual changes in the builder’s worktree against the proposed regression test. Return one review with evidence, any blockers and what remains untested. Use report_handoff.'
+        }
+      ]
+    },
     flow('Bug Hunt & Fix', 'bugfix', [
       { ...architect, goal: 'Diagnose the bug and identify a reproduction.' },
       build,
@@ -191,6 +228,8 @@ export function compile(
   agents: AgentDefinition[],
   notes: Record<string, string> = {}
 ): Step[] {
+  const problem = pathProblem(stages);
+  if (problem) error(400, problem);
   const seen = new Set<string>();
   const artifacts = new Set<string>();
   return stages.map((s) => {
@@ -431,7 +470,7 @@ export async function launchBatch(
         steps.map((s) => [s.goal, s.briefTemplate, s.workers.map((w) => w.instructions)])
       )
     ) ||
-    items.some((i) => !steps[i.start] || hasToken(i.title))
+    items.some((i) => !steps[i.start] || (steps[0].dependsOn && i.start !== 0) || hasToken(i.title))
   )
     error(400);
   const pins = new Map<(typeof items)[number], import('./sources.ts').Pin>();
@@ -487,7 +526,8 @@ export async function launchBatch(
         step.project = project;
         if (pin) step.pull = pin;
         if (controls) {
-          if (plan && faster(controls[i].mode)) await approvedProject(tx, folder, step, access);
+          if ((plan || step.dependsOn) && faster(controls[i].mode))
+            await approvedProject(tx, folder, step, access);
           for (const worker of step.workers) worker.target.mode = controls[i].mode;
         }
       }
