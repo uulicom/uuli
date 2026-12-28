@@ -105,6 +105,21 @@ function rank(lower: string, q: string) {
   return 3;
 }
 
+// Recent and in-chat matches are title-only. Only global search supplies snippets.
+export function paletteChatHint(
+  chat: Pick<Chat, 'id' | 'title' | 'folder_id' | 'archived_at' | 'private'>,
+  query: string,
+  paths: ReadonlyMap<string, string>,
+  snippets?: ReadonlyMap<string, string | undefined>
+) {
+  const snippet =
+    chat.private || !chat.title.toLowerCase().includes(query) ? snippets?.get(chat.id) : undefined;
+  return (
+    snippet ??
+    (chat.archived_at ? 'Archived chat' : (chat.folder_id && paths.get(chat.folder_id)) || 'Chat')
+  );
+}
+
 export function paletteChats(
   chats: Chat[],
   q: string,

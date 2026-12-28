@@ -447,3 +447,21 @@ test('workspace title rank, archives, repeated workers and separate body hits', 
     ['body']
   );
 });
+
+test('in-chat and recent rows render before a global snippet lookup exists', async () => {
+  const { paletteChats, paletteChatHint } = await import('../src/lib/shell/palette-words.ts');
+  const paths = new Map([['f', 'Garden']]);
+  for (const [query, title] of [
+    ['co', 'Carrot orchard'],
+    ['tu', 'Travel supplies']
+  ]) {
+    const chat = { id: 'a', title, context: null, updated_at: '2026-01-01', folder_id: 'f' };
+    const { titles } = paletteChats([chat], query, new Map());
+    assert.equal(titles.length, 1);
+    assert.equal(paletteChatHint(titles[0], query, paths), 'Garden');
+    assert.equal(paletteChatHint({ ...chat, private: true }, '', new Map()), 'Chat');
+    const snippets = new Map([['a', 'A match in this chat']]);
+    assert.equal(paletteChatHint(chat, query, paths, snippets), 'A match in this chat');
+    assert.equal(paletteChatHint(chat, title.toLowerCase(), paths, snippets), 'Garden');
+  }
+});
