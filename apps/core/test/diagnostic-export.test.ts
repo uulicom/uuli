@@ -98,8 +98,9 @@ test('slow reads report just their phase and elapsed time, even when a read thro
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
 
-test('terminal cleanup reports only a fixed outcome in storage and export', async () => {
+test('terminal cleanup reports only a fixed outcome in storage and export', async (t) => {
   const db = openHistory(join(root, 'terminal'));
+  t.after(() => db.close());
   await withHistory(db, async () => {
     record('chat.terminalEnd', { outcome: 'ended' });
     record('chat.terminalEnd', { outcome: 'failed' });
