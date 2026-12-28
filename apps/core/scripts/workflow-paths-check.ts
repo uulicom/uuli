@@ -42,6 +42,7 @@ const bundle = await build({
       export {mount} from 'svelte';
       export {default as Results} from './src/lib/chats/WorkResults.svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
+      export {withCards} from './src/lib/chats/timeline.ts';
       export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
       export {default as Activity} from './src/lib/chats/MissionControl.svelte';
       export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
@@ -662,7 +663,7 @@ try {
   await page.addStyleTag({ content: String(styles.source) });
   await page.evaluate(async () => {
     const url = '/fixture.js';
-    const { mount, WatchWork } = await import(url);
+    const { mount, WatchWork, withCards } = await import(url);
     const row = {
       id: 'a',
       title: 'Earlier',
@@ -671,35 +672,52 @@ try {
       status: 'interrupted',
       started: 1
     };
-    mount(WatchWork, {
-      target: document.body,
-      props: {
-        runs: [
-          row,
-          {
-            ...row,
-            id: 'b&c',
-            title: 'Calculator ' + 'x'.repeat(100),
-            child: 'worker',
-            runstate: 'running',
-            status: 'running',
-            started: 3
-          },
-          { ...row, id: 'done', runstate: 'completed' }
-        ]
-      }
-    });
+    const runs = [
+      {
+        ...row,
+        id: 'b&c',
+        title: 'Calculator ' + 'x'.repeat(100),
+        child: 'worker',
+        runstate: 'running',
+        status: 'running',
+        started: 3
+      },
+      row,
+      { ...row, id: 'done', runstate: 'completed' }
+    ];
+    const stream = document.createElement('main');
+    stream.className = '@container flex flex-col gap-5 p-4';
+    document.body.append(stream);
+    const reply = {
+      id: 'reply',
+      role: 'uuli',
+      text: 'Another message',
+      created_at: new Date(2).toISOString()
+    };
+    for (const item of withCards([reply], [], [], [], [], runs)) {
+      if ('workflow' in item) mount(WatchWork, { target: stream, props: { run: item.workflow } });
+      else stream.append(Object.assign(document.createElement('p'), { textContent: item.text }));
+    }
   });
   const links = page.getByRole('link', { name: /Watch the work/ });
   assert.equal(await links.count(), 2);
-  assert.match(await links.first().innerText(), /Calculator/);
-  assert.match(await links.last().innerText(), /Needs input/);
+  assert.deepEqual(
+    await page.locator('main > *').evaluateAll((items) => items.map((el) => el.tagName)),
+    ['ARTICLE', 'P', 'ARTICLE']
+  );
+  assert.match(await links.first().innerText(), /Needs input/);
+  assert.match(await links.last().innerText(), /Calculator/);
+  assert.equal(
+    await links.last().locator('time').getAttribute('datetime'),
+    new Date(3).toISOString()
+  );
+  await page.setViewportSize({ width: 330, height: 540 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const destination = origin + 'agents?folder=my+folder&tab=activity&run=b%26c';
   await page.route(destination, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
   );
-  await links.first().click();
+  await links.last().click();
   await page.waitForURL(destination);
   await page.setViewportSize({ width: 1400, height: 850 });
   await page.addStyleTag({ content: String(styles.source) });
