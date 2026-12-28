@@ -12,6 +12,7 @@ export interface ForgeAdapter {
   detect(remote: string): boolean;
   authStatus(): Promise<string>;
   destination(): Promise<string>;
+  tip(base: string): Promise<string>;
   compareBase(base: string, parent: string): Promise<boolean>;
   createReview(branch: string, base: string, sha: string, title: string): Promise<number>;
   updateReview(common: string, sha: string, branch: string, expected?: string): Promise<void>;

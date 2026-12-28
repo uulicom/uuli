@@ -25,6 +25,7 @@ export function reviewsAvailable() {
 }
 
 export type Job = PullStatus & {
+  reviewedBase?: string;
   account: string;
   profile: string;
   auto: boolean;
@@ -295,6 +296,8 @@ async function poll(chat: string, job: Job) {
               (await adapter.authStatus()) !== job.account ||
               nextState({ ...job, state: 'confirming' }, await adapter.getChecks(job)) !== 'merge'
             )
+              return false;
+            if (job.reviewedBase && (await adapter.tip(job.base)) !== job.reviewedBase)
               return false;
             const claimed = await load(chat);
             if (

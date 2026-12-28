@@ -60,6 +60,11 @@ export function gitLab(repo: string): Operations {
       requireMatch(p.path_with_namespace === path && !p.archived && validRef(p.default_branch));
       return p.default_branch;
     },
+    async tip(base) {
+      return (
+        await read<{ commit: { id: string } }>('/repository/branches/' + encodeURIComponent(base))
+      ).commit.id;
+    },
     async compareBase(base, parent) {
       const page = await read<{ name: string; type: string }[]>(
         '/repository/commits/' + parent + '/refs?type=branch&per_page=100'

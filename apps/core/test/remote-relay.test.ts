@@ -284,10 +284,11 @@ test(
     } as const;
     await until(() => changes.length === 1);
     assert.deepEqual(changes[0], [approval.approvalId]);
-    await phone.send(mac, approval);
+    await assert.rejects(phone.send(mac, approval));
+    await phone.send(mac, { ...approval, choice: undefined, decision: 'deny' });
     await until(() => changes.length === 2);
     assert.deepEqual(changes[1], []);
-    assert.equal(await decision, true);
+    assert.equal(await decision, false);
     await assert.rejects(phone.send(mac, approval));
     assert.equal(actions.length, 1);
     assert.ok(events.includes('blob'));

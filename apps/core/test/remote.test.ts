@@ -888,8 +888,10 @@ test('a worker can request approval while the phone reads its idle parent', asyn
   file.value = 'different.md';
   await assert.rejects(ask(decision));
   file.value = 'play.md\nlights.md';
-  await ask(decision);
-  assert.equal(await waiting, true);
+  // An unbound legacy card can still be dismissed, never granted.
+  await assert.rejects(ask(decision));
+  await ask({ ...decision, choice: undefined, decision: 'deny' });
+  assert.equal(await waiting, false);
   assert.deepEqual(await waitForChanges(2), []);
   await assert.rejects(ask(decision));
   const setting = askLocal(

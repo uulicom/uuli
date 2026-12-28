@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Action, Permit } from '@uuli/remote-protocol';
 import type { PermitAsk } from '../../permits/types.ts';
+import { proposalFor } from '../live/proposal.ts';
 import { pullSteps } from '../../chats/pull-status.ts';
 import { answerPermit, rememberPermit } from '../ai/permits.ts';
 import { reviewSelection } from '../workflows/chain-schema.ts';
@@ -173,6 +174,7 @@ function describe(ask: PermitAsk) {
       )
     )
       return;
+    detail = 'Includes all current edits to the selected files. Nothing will be pushed.';
     add('Commit locally');
   } else if (launch) {
     title = 'Open ' + launch.app + '?';
@@ -247,6 +249,9 @@ function describe(ask: PermitAsk) {
       }
     }
     if (!choices.length) return;
+  } else if (local?.preview === 'update-pr') {
+    if (!proposalFor(ask)) return;
+    add('Push changes', { confirm: 'Push this revision for review. Leave merging to you.' });
   } else if (local?.pullRequest) {
     const descriptions = {
       create: 'Push this commit and open or update the pull request.',
@@ -254,8 +259,10 @@ function describe(ask: PermitAsk) {
       merge: 'Push and open or update the pull request, then merge it when checks pass.',
       ci: 'Merge when checks pass and follow the resulting CI runs.'
     };
-    for (const [step, label] of Object.entries(pullSteps))
+    for (const [step, label] of Object.entries(pullSteps)) {
+      if (step === 'ci' && local.pullRequest.service) continue;
       add(label, { selection: step, confirm: descriptions[step as keyof typeof descriptions] });
+    }
   } else if (local?.orchestration) {
     const o = local.orchestration;
     for (const run of o.runs)
@@ -408,7 +415,9 @@ function describe(ask: PermitAsk) {
         ' profile across chats? This includes pending requests in this turn and future reads, edits and deletions without asking. Revoke in Settings → Clients.'
     });
   if (!choices.length) return;
+  const proposal = proposalFor(ask)?.kind;
   const shown = {
+    ...(proposal ? { proposal } : {}),
     chatId: ask.chat,
     title,
     detail,
@@ -428,7 +437,7 @@ export function reviewCard(ask: PermitAsk) {
   return describe(ask)?.permit;
 }
 
-export async function answerReview(ask: PermitAsk, action: Decision) {
+export async function answerReview(ask: PermitAsk, action: Decision, verify?: () => Promise<void>) {
   const review = describe(ask);
   if (!review || review.permit.approvalId !== action.approvalId || ask.chat !== action.chatId)
     throw Error();
@@ -439,6 +448,13 @@ export async function answerReview(ask: PermitAsk, action: Decision) {
   if (allow && !option) throw Error();
   if (!!option?.confirm !== !!action.confirmed) throw Error();
   if (!!action.replies !== (allow && !!ask.questions)) throw Error();
+  if (
+    allow &&
+    (ask.local?.commit || ask.local?.pullRequest || ask.local?.preview === 'update-pr')
+  ) {
+    if (!verify || !review.permit.proposal || !action.proposalRevision) throw Error();
+    await verify();
+  } else if (action.proposalRevision) throw Error();
   const { id, code } = ask;
   if (ask.chats) {
     const result = await answerHandoff(id, code, allow, option?.selection);

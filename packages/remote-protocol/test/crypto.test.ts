@@ -480,7 +480,17 @@ test('review and terminal requests travel only on live paired channels', () => {
     },
     { type: 'terminal.cancel', chatId, challenge: 'q'.repeat(43) },
     { type: 'terminal.read', chatId, tab, since: 27, size: { cols: 94, rows: 36 } },
-    { type: 'terminal.end', chatId, tab, grant: revision, seq: 2 }
+    { type: 'terminal.end', chatId, tab, grant: revision, seq: 2 },
+    { type: 'repo.changes', chatId, scope: 'branch', approvalId: 'a'.repeat(43) },
+    { type: 'repo.diff', chatId, scope: 'branch', approvalId: 'a'.repeat(43), revision, path },
+    {
+      type: 'permits.decide',
+      chatId,
+      approvalId: 'a'.repeat(43),
+      proposalRevision: revision,
+      choice: 0,
+      decision: 'allow'
+    }
   ];
   for (const a of actions) {
     assert.deepEqual(readAction(a), a);
