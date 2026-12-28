@@ -18,6 +18,29 @@ type Frame = { next: number; reset: boolean; data: string; exitCode: number | nu
 type Grant = { payload: string; signature: string; expires: number };
 type Desktop = { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
 
+export type RunningTerminal = {
+  ptyId: string;
+  title: string;
+  number: number;
+  remote: boolean;
+  phoneStart: string | null;
+};
+export type TerminalActivity = { chat: string; detail?: RunningTerminal };
+
+export async function endTerminal(chat: string, tab: RunningTerminal) {
+  const desktop = (globalThis as { __TAURI_INTERNALS__?: Desktop }).__TAURI_INTERNALS__;
+  if (!desktop || tab.phoneStart) throw Error();
+  const api = '/api/chats/' + encodeURIComponent(chat) + '/work';
+  let terminalEnd = 'failed';
+  try {
+    const grant = await send<Grant>(api, 'POST', { endTerminal: tab.ptyId });
+    await desktop.invoke('pty_end', { grant });
+    terminalEnd = 'ended';
+  } finally {
+    void send(api, 'POST', { terminalEnd }).catch(() => {});
+  }
+}
+
 export type TerminalRecovery = { project: string; original?: string };
 export class MissingWorktree extends Error {
   readonly recovery: TerminalRecovery;
@@ -70,7 +93,11 @@ export function terminalClient(chat: string, session: string, original?: string,
         }));
     }
     if (until !== undefined && Date.now() >= until) throw Error();
-    return desktop.invoke<T>(name, { ...args, grant });
+    const result = await desktop.invoke<T>(name, { ...args, grant });
+    if (name === 'pty_create' || name === 'pty_close') {
+      globalThis.dispatchEvent?.(new Event('uuli-terminals-changed'));
+    }
+    return result;
   }
   return {
     list: () => {
@@ -101,6 +128,7 @@ export function terminalClient(chat: string, session: string, original?: string,
             cols: 90,
             rows: 16
           });
+          globalThis.dispatchEvent?.(new Event('uuli-terminals-changed'));
         } else tab = await invoke<TerminalTab>('pty_create', { shell, cols: 90, rows: 16 });
         terminalOutcome = 'opened';
         return tab;

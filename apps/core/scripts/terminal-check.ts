@@ -12,11 +12,13 @@ import { terminalShares, desktopActions } from '#lib/server/remote/workbench-ter
 const root = fileURLToPath(new URL('../', import.meta.url));
 interface Fixture extends Window {
   writes: string[];
+  unwatch: () => void;
   quote: string;
   __TAURI_INTERNALS__: {
+    metadata?: { currentWindow: { label: string } };
     invoke: (
       name: string,
-      args: { ptyId: string; data: string; since: number }
+      args: { grant: { tab: string }; ptyId: string; data: string; since: number }
     ) => Promise<unknown>;
   };
 }
@@ -35,7 +37,7 @@ const bundle = await build({
       },
       load(id) {
         if (id === root + 'fixture.js')
-          return "export {mount, unmount} from 'svelte';export {default as Manager} from './src/lib/chats/PhoneTerminals.svelte'; export {default as Permissions} from './src/lib/chats/PhoneTerminalSettings.svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
+          return "export {mount, unmount} from 'svelte'; export {default as Running} from './src/lib/chats/RunningTerminals.svelte'; export {watchTerminals} from './src/lib/chats/terminal-activity.svelte.ts';export {default as Manager} from './src/lib/chats/PhoneTerminals.svelte'; export {default as Permissions} from './src/lib/chats/PhoneTerminalSettings.svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
       }
     }
   ],
@@ -93,6 +95,7 @@ try {
   });
   await page.route('**/api/chats/test/work', (route) => {
     const request = route.request().postDataJSON();
+    if (request.endTerminal) return route.fulfill({ json: { tab: request.endTerminal } });
     if (recovery && request.terminal) {
       if (!request.original)
         return route.fulfill({
@@ -120,12 +123,22 @@ try {
 
   await page.evaluate(async () => {
     const file = '/fixture.js';
-    const { mount, Drawer, Tools } = await import(file);
+    const { mount, Drawer, Tools, Running, watchTerminals } = await import(file);
     const fixture = window as unknown as Fixture;
     let tabs: { ptyId: string }[] = [];
     fixture.writes = [];
     fixture.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
       invoke: async (name, args) => {
+        if (name === 'pty_activity')
+          return [
+            { chat: 'other' },
+            ...tabs.map((t, i) => ({
+              chat: 'test',
+              detail: { ptyId: t.ptyId, title: 'zsh', number: i + 1 }
+            }))
+          ];
+        if (name === 'pty_end') tabs = tabs.filter((t) => t.ptyId !== args.grant.tab);
         if (name === 'pty_list') return { tabs, shells: ['zsh'] };
         if (name === 'pty_create') {
           const tab = {
@@ -152,7 +165,9 @@ try {
         }
       }
     };
+    fixture.unwatch = watchTerminals();
     const header = document.createElement('header');
+    header.className = 'flex items-center gap-2 p-2 text-caption';
     document.body.append(header);
     const tools = mount(Tools, {
       target: header,
@@ -171,6 +186,10 @@ try {
         onFresh: (project: string) => (document.body.dataset.fresh = project),
         onInsert: (v: string) => (fixture.quote = v)
       }
+    });
+    mount(Running, {
+      target: header,
+      props: { chat: 'test', inspect: drawer.inspect, removed: drawer.forget }
     });
   });
   const term = page.locator('.xterm-screen');
@@ -310,6 +329,30 @@ try {
   await fresh.waitFor();
   assert.equal(await term.count(), 0);
   assert.deepEqual(launches, ['Warp', 'Warp']);
+  // Background sessions remain visible in the header even with no drawer.
+  recovery = false;
+  const badge = (n: number) =>
+    page.getByRole('button', { name: n + (n === 1 ? ' terminal running' : ' terminals running') });
+  await badge(3).click();
+  await page.getByRole('button', { name: 'Show zsh 2' }).click();
+  await page.getByRole('button', { name: 'zsh 2', exact: true, pressed: true }).waitFor();
+  await page.keyboard.press('Meta+j');
+  assert.equal(await term.count(), 0);
+  await badge(3).click();
+  const menu = page.getByRole('dialog', { name: '3 terminals running' });
+  if (process.env.TERMINAL_SCREENS)
+    await menu.screenshot({ path: process.env.TERMINAL_SCREENS + '/terminal-running.png' });
+  const end = page.getByRole('button', { name: 'End zsh 2' });
+  await end.dispatchEvent('click');
+  await badge(3).waitFor();
+  await end.click();
+  await badge(2).waitFor();
+  assert.equal(await term.count(), 0);
+  await page.getByRole('button', { name: 'End zsh 1' }).click();
+  await badge(1).waitFor();
+  await page.getByRole('button', { name: 'End zsh 1' }).click();
+  await badge(1).waitFor({ state: 'detached' });
+  await page.evaluate(() => (window as unknown as Fixture).unwatch());
   await checkStarts(page);
   console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');
 } finally {

@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { shortcut, terminalClient, terminalExcerpt } from '../src/lib/chats/terminal-client.ts';
-import { startSignIn, terminalGrant } from '../src/lib/server/sign-in.ts';
+import { startSignIn, terminalEndGrant, terminalGrant } from '../src/lib/server/sign-in.ts';
 
 test('terminal data cannot terminate its fence or send a question on its own', () => {
   const out = terminalExcerpt('failure\u0000\n```\ninput\n``````', true);
@@ -35,6 +35,8 @@ test('grants bind session, chat, project, path and folder identity without expos
     worktreePath: '/tmp/fake garden',
     identity: 'root'
   };
+  const tab = randomBytes(32).toString('hex');
+  assert.equal(terminalEndGrant(scope.chat, tab), null);
   assert.equal(terminalGrant(scope), null);
   const key = randomBytes(32).toString('hex');
   const stdin = new PassThrough();
@@ -52,6 +54,16 @@ test('grants bind session, chat, project, path and folder identity without expos
       .digest('base64')
   );
   assert.ok(!JSON.stringify(grant).includes(key));
+  assert.equal(terminalEndGrant(scope.chat, '123'), null);
+  const end = terminalEndGrant(scope.chat, tab)!;
+  assert.deepEqual(JSON.parse(end.payload), { chat: scope.chat, tab, expires: end.expires });
+  assert.equal(
+    end.signature,
+    createHmac('sha256', key)
+      .update('uuli-terminal-end-v1\0' + end.payload)
+      .digest('base64')
+  );
+  assert.ok(end.expires >= now && end.expires <= Date.now() + 60_000);
 });
 
 test('a browser cannot start a shell or write through the terminal bridge', async () => {

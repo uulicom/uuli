@@ -154,14 +154,22 @@ export function terminalGrant(scope: {
     open: boolean;
   };
 }) {
+  return signTerminal('uuli-terminal-v1\0', { scope });
+}
+
+// The shell checks this random tab handle against its original signed chat.
+// Ending does not need renewed file access, even after unlinking a checkout.
+export function terminalEndGrant(chat: string, tab: string) {
+  if (!/^[a-f0-9]{64}$/.test(tab)) return null;
+  return signTerminal('uuli-terminal-end-v1\0', { chat, tab });
+}
+
+function signTerminal(domain: string, claims: Record<string, unknown>) {
   const state = held.uuliSignIn;
   if (state?.from !== 'app' || !state.key) return null;
   const expires = Date.now() + 60_000;
-  const payload = JSON.stringify({ scope, expires });
-  const signature = createHmac('sha256', state.key)
-    .update('uuli-terminal-v1\0')
-    .update(payload)
-    .digest('base64');
+  const payload = JSON.stringify({ ...claims, expires });
+  const signature = createHmac('sha256', state.key).update(domain).update(payload).digest('base64');
   return { payload, signature, expires };
 }
 

@@ -86,6 +86,8 @@ fn main() {
             "quit_review",
             "pty_create",
             "pty_list",
+            "pty_activity",
+            "pty_end",
             "pty_attach",
             "pty_resize",
             "pty_write",

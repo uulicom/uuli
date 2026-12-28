@@ -27,6 +27,7 @@
     type SidebarRun
   } from '#lib/chats/sidebar-runs.ts';
   import { runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { terminalActivity, terminalSummary } from '#lib/chats/terminal-activity.svelte.ts';
   import { pulls, resources } from '#lib/chats/pulls.svelte.ts';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
@@ -1050,6 +1051,7 @@
       ? 'Running'
       : undefined}
   {@const status = statuses.get(c.id)}
+  {@const terminals = terminalActivity.counts.get(c.id) ?? 0}
   {@const count = resources.servers.filter((s) => s.chat === c.id).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
@@ -1110,6 +1112,16 @@
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
             {#if !detail && status && (status.group === 'Needs you' || !group)}
               {@render signal(status.group, status.label)}
+            {/if}
+            {#if terminals}
+              <span
+                class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-accent-label"
+                title={terminalSummary(terminals)}
+              >
+                <Icon name="terminal" size={14} />{terminals}<span class="sr-only">
+                  {terminals === 1 ? ' terminal running' : ' terminals running'}
+                </span>
+              </span>
             {/if}
             {#if count}<span
                 class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-content-muted"

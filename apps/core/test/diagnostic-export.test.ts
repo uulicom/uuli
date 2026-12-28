@@ -98,6 +98,27 @@ test('slow reads report just their phase and elapsed time, even when a read thro
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
 
+test('terminal cleanup reports only a fixed outcome in storage and export', async () => {
+  const db = openHistory(join(root, 'terminal'));
+  await withHistory(db, async () => {
+    record('chat.terminalEnd', { outcome: 'ended' });
+    record('chat.terminalEnd', { outcome: 'failed' });
+    // @ts-expect-error no terminal identifiers or output in reports
+    record('chat.terminalEnd', { outcome: 'ended', tab: secret, output: secret });
+    // @ts-expect-error no free text
+    record('chat.terminalEnd', { outcome: secret });
+  });
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((row) => row.data),
+    [{ outcome: 'ended' }, { outcome: 'failed' }]
+  );
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"event":"chat.terminalEnd"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('the same closed schema guards storage, report and clear', async () => {
   const dir = join(root, 'log', 'Diagnostics');
   const downloads = join(process.env.HOME!, 'Downloads');

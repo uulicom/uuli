@@ -7,6 +7,8 @@
   import StartupLog from './StartupLog.svelte';
   import { readLog } from './server-output.ts';
   import { toast } from '../ui/toast.svelte.ts';
+  import RunningTerminals from './RunningTerminals.svelte';
+  import { terminalActivity } from './terminal-activity.svelte.ts';
   import ToolbarMenu from './ToolbarMenu.svelte';
   import { pullLabels, watching } from './pull-status.ts';
 
@@ -34,10 +36,20 @@
       if (tabs) for (const tab of tabs.tabs) if (tab.log) tabs.close(tab.id);
     })
   );
-  let { chat }: { chat: string } = $props();
-  const links = $derived(resources.links[chat] ?? []);
-  const servers = $derived(resources.servers.filter((s) => s.chat === chat));
-  const notices = $derived(resources.notices?.filter((n) => n.chat === chat) ?? []);
+  let {
+    chat,
+    local = true,
+    inspectTerminal,
+    removed
+  }: {
+    chat: string;
+    local?: boolean;
+    inspectTerminal?: (id: string) => void;
+    removed: (id: string) => void;
+  } = $props();
+  const links = $derived(local ? (resources.links[chat] ?? []) : []);
+  const servers = $derived(local ? resources.servers.filter((s) => s.chat === chat) : []);
+  const notices = $derived(local ? (resources.notices?.filter((n) => n.chat === chat) ?? []) : []);
   async function respond(n: PreviewNotice, dismiss = false) {
     if (busy) return;
     busy = dismiss ? 'dismiss' : n.token;
@@ -47,7 +59,9 @@
       busy = '';
     }
   }
-  const tasks = $derived(resources.activity?.filter((row) => row.chat === chat) ?? []);
+  const tasks = $derived(
+    local ? (resources.activity?.filter((row) => row.chat === chat) ?? []) : []
+  );
   const uid = $props.id();
   let viewer = $state<HTMLDialogElement>();
   let selected = $state<PreviewActivity>();
@@ -240,8 +254,9 @@
     {:else}{reviewNumber(link.repo, link.number)}{/if}
   </a>
 {/snippet}
-{#if links.length || servers.length}
+{#if links.length || servers.length || terminalActivity.counts.has(chat)}
   <div class="resource-chips flex items-center gap-1.5 text-caption font-medium">
+    <RunningTerminals {chat} inspect={inspectTerminal} {removed} />
     {#if links.length === 1}
       {@render pull(links[0], false)}
     {:else if links.length > 1}

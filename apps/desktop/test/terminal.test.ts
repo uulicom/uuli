@@ -15,9 +15,11 @@ test('only the local main chat window has terminal IPC permissions', () => {
   assert.deepEqual(allowed[0].remote.urls, ['http://127.0.0.1:*']);
   assert.equal(allowed[0].local, false);
   assert.deepEqual(allowed[0].permissions.sort(), [
+    'allow-pty-activity',
     'allow-pty-attach',
     'allow-pty-close',
     'allow-pty-create',
+    'allow-pty-end',
     'allow-pty-list',
     'allow-pty-resize',
     'allow-pty-write'
