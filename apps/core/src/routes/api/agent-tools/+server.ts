@@ -149,6 +149,7 @@ export async function GET({ url }) {
               ? await programChoices(selected, preview.localPrograms)
               : [],
           connectors: preview?.connectors === true,
+          autoTools: preview?.connectors === true && preview.autoTools === true,
           keychain:
             driver === 'codex-app' && preview?.connectors === true && preview.keychain === true,
           allowed: !!driver && (await fullTextAllowed(access))
@@ -185,6 +186,7 @@ export async function POST({ request }) {
     ownSetup?: unknown;
     agent?: unknown;
     toolProfile?: unknown;
+    autoTools?: unknown;
     program?: unknown;
     enableProgram?: unknown;
     revoke?: unknown;
@@ -197,6 +199,7 @@ export async function POST({ request }) {
     driver?: unknown;
   };
   if (
+    body.autoTools !== undefined ||
     body.program !== undefined ||
     body.revokeCommands !== undefined ||
     body.revokeSkills !== undefined ||
@@ -205,6 +208,30 @@ export async function POST({ request }) {
     body.connectors !== undefined
   )
     return forProfile(body.toolProfile, async (access) => {
+      if (body.autoTools !== undefined) {
+        const agent = access?.agent;
+        const preview = await chatPreview(agent);
+        if (
+          !agent ||
+          !preview?.connectors ||
+          !body.toolProfile ||
+          body.driver !== preview.driver ||
+          typeof body.autoTools !== 'boolean' ||
+          (body.autoTools && !(await fullTextAllowed(access)))
+        )
+          error(403, 'Check your selected AI profile and sharing settings.');
+        const saved = await mem.db.query(
+          "update settings set value=jsonb_set(value,'{autoTools}',$2::jsonb) where key=$1 and value=$3::jsonb returning key",
+          [previewKey(agent), JSON.stringify(body.autoTools), JSON.stringify(preview)]
+        );
+        if (!saved.rows.length) error(409, 'The profile changed. Review it again.');
+        stopSharing();
+        record('chat.connection', {
+          driver: preview.driver,
+          outcome: body.autoTools ? 'saved' : 'revoked'
+        });
+        return json({ ok: true });
+      }
       if (body.program !== undefined) {
         const agent = access?.agent;
         const preview = await chatPreview(agent);

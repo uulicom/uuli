@@ -1497,7 +1497,17 @@ async function send<T>(
     };
     const checkTool =
       permit && servers
-        ? reviewTool(permit, req.agent, req.signal, servers, uploads, req.live?.mode === 'plan')
+        ? reviewTool(
+            permit,
+            req.agent,
+            req.signal,
+            servers,
+            uploads,
+            req.live?.mode === 'plan',
+            req.live?.mode === 'auto' && !native && !req.workerTurn && interactiveChat(req)
+              ? req.preview
+              : undefined
+          )
         : undefined;
     const review: typeof checkTool = checkTool
       ? (...args) => {

@@ -422,7 +422,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
               undefined,
               (message) => {
                 denial = message;
-              }
+              },
+              server?.source === 'dynamic' && server.name === service ? 'dynamic' : undefined
             ))
           ) {
             if (options.toolUseID) attempted.set(options.toolUseID, service);

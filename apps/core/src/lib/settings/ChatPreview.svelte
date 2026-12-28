@@ -28,6 +28,7 @@
     commands: string | null;
     skills: string | null;
     connectors: boolean;
+    autoTools: boolean;
     keychain: boolean;
     allowed: boolean;
     permissions: { id: string; label: string; chatOnly: boolean }[];
@@ -120,6 +121,22 @@
       busy = false;
     }
   }
+  async function changeAuto(on: boolean) {
+    if (!previewState?.toolProfile || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState.toolProfile,
+        driver: previewState.driver,
+        autoTools: on
+      });
+      previewState.autoTools = on;
+    } catch {
+      toast('Could not change Auto permissions. Check your profile and try again.');
+    } finally {
+      busy = false;
+    }
+  }
   async function changeProgram(program: Program) {
     if (busy) return;
     busy = true;
@@ -158,6 +175,7 @@
         ...previewState,
         connectors,
         keychain,
+        autoTools: connectors && previewState.autoTools,
         permissions: connectors ? previewState.permissions : [],
         grants: connectors ? previewState.grants : []
       };
@@ -203,8 +221,8 @@
         {previewState.driver === 'codex-app'
           ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
           : 'Use supported HTTPS servers from Claude Code. Review local servers individually below.'}
-        Uuli asks before a service runs unless you always allow it. Turning tools off clears saved service
-        and window permissions.
+        Uuli asks before a service runs unless you’ve given permission in advance. Turning tools off clears
+        saved service and window permissions.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
       </p>
     </div>
@@ -216,6 +234,21 @@
       />{/key}
   </div>
   {#if previewState.connectors}
+    <div class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">Allow connected tools in Auto</div>
+        <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          In Auto, this profile can use all connections you enable, including future ones, without
+          asking. Tools can send messages, change records and delete data.
+        </p>
+      </div>
+      {#key busy}<Toggle
+          label="Allow connected tools in Auto"
+          checked={previewState.autoTools}
+          disabled={busy || (!previewState.allowed && !previewState.autoTools)}
+          onchange={changeAuto}
+        />{/key}
+    </div>
     {#each previewState.programs ?? [] as program (program.id)}
       <div class="px-4 py-3">
         <div class="flex items-center gap-4">
@@ -225,7 +258,9 @@
               {!program.executable
                 ? 'Changed or unavailable. Access paused.'
                 : program.enabled
-                  ? 'Local server · Ask before every call'
+                  ? previewState.autoTools
+                    ? 'Local server · Allowed in Auto'
+                    : 'Local server · Ask before every call'
                   : 'Local server · Off'}
             </p>
           </div>
@@ -261,8 +296,8 @@
             {/if}
             <p>
               This program can start when you chat with this Claude profile. It runs as you and can
-              access your files, sign-ins and network before Uuli asks about each tool call. Only
-              allow programs you trust.
+              access your files, sign-ins and network as soon as it starts. Only allow programs you
+              trust.
             </p>
             <button
               class="pressable text-content-primary rounded-4 font-medium"

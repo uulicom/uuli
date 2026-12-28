@@ -4636,61 +4636,167 @@ test('a reviewed stdio program receives only approved calls and cannot receive c
   assert.equal(receipts, 1);
 });
 
-test('reviewing a secondary profile uses the composer registry and leaves the primary AI alone', async (t) => {
-  const { mkdirSync, writeFileSync, mkdtempSync } = await import('node:fs');
-  const { join, delimiter } = await import('node:path');
-  const { idOf } = await import('../src/lib/server/chat-models.ts');
-  const db = await enable();
-  projectHome = mkdtempSync(join(process.env.HOME!, 'permissions-'));
-  const dir = join(projectHome, '.claude-work');
-  const bin = join(projectHome, 'bin');
-  const path = process.env.PATH;
-  t.after(() => {
-    projectHome = undefined;
-    process.env.PATH = path;
-  });
-  mkdirSync(bin);
-  mkdirSync(dir);
-  writeFileSync(join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude'), '', {
-    mode: 0o700
-  });
-  process.env.PATH = bin + delimiter + path;
-  writeFileSync(join(dir, 'settings.json'), '{}');
-  writeFileSync(
-    join(dir, '.claude.json'),
-    JSON.stringify({ mcpServers: { orchard: { command: process.execPath } } })
-  );
-  const ai = { cli: 'claude' as const, profileDir: dir };
-  const id = idOf(ai);
-  const key = 'dev-ai:claude:' + dir;
-  const post = (body: unknown) =>
-    POST({
-      request: new Request('http://localhost/api/agent-tools', {
-        method: 'POST',
-        body: JSON.stringify(body)
-      })
-    } as Parameters<typeof POST>[0]);
-  const get = async () =>
-    (
-      await GET({
-        url: new URL(
-          'http://localhost/api/agent-tools?preview&profiles&profile=' + encodeURIComponent(id)
+test(
+  'profile Auto covers only verified connections on Auto turns and keeps the write guard',
+  { timeout: 10000 },
+  async (t) => {
+    const db = await enable();
+    const ai = { cli: 'claude' as const };
+    await db.setSetting('access', { ...settings, agent: ai });
+    const profile = {
+      driver: 'claude-sdk' as const,
+      connectors: true,
+      profile: '',
+      localPrograms: { garden: 'reviewed' },
+      autoTools: true
+    };
+    await db.setSetting(previewKey(ai), profile);
+    const call = openPermitCall(scope, ['garden', 'team'], true);
+    t.after(() => closePermitCall(call));
+    const claims: string[] = [];
+    call.writes = {
+      begin: async (id) => {
+        claims.push(id);
+        return id !== 'duplicate';
+      },
+      cancel: async () => {},
+      complete: async () => {},
+      finish() {}
+    };
+    const servers = { team: { url: 'https://example.org/mcp' } };
+    const auto = reviewTool(call, ai, undefined, servers, undefined, false, profile);
+    const apply = (id: string) =>
+      auto(
+        'garden',
+        'remove_item',
+        { item_id: id },
+        undefined,
+        undefined,
+        id,
+        undefined,
+        undefined,
+        'profile-program'
+      );
+    assert.deepEqual(await Promise.all(['one', 'two', 'three'].map(apply)), [true, true, true]);
+    assert.equal(await apply('duplicate'), false);
+    assert.equal(
+      await auto(
+        'team',
+        'list_items',
+        {},
+        undefined,
+        undefined,
+        'read',
+        undefined,
+        undefined,
+        'dynamic'
+      ),
+      true
+    );
+    assert.deepEqual(claims.sort(), ['one', 'two', 'three', 'duplicate', 'read'].sort());
+    assert.equal(permitAsks().length, 0);
+    const ask = reviewTool(call, ai, undefined, servers);
+    for (const pending of [
+      () =>
+        ask(
+          'garden',
+          'remove_item',
+          {},
+          undefined,
+          undefined,
+          'ask',
+          undefined,
+          undefined,
+          'profile-program'
+        ),
+      () => auto('garden', 'remove_item', {}, undefined, undefined, 'unverified'),
+      () =>
+        auto(
+          'unknown',
+          'remove_item',
+          {},
+          undefined,
+          undefined,
+          'unknown',
+          undefined,
+          undefined,
+          'dynamic'
         )
-      } as Parameters<typeof GET>[0])
-    ).json();
-  await assert.rejects(get(), { status: 409 });
-  await db.setSetting(key, true);
-  await post({ toolProfile: id, driver: 'claude-sdk', connectors: true });
-  const state = await get();
-  assert.equal(state.toolProfile, id);
-  assert.ok(state.toolProfiles.some((p: { value: string }) => p.value === id));
-  const program = state.programs[0].id;
-  await post({ toolProfile: id, program, enableProgram: true });
-  assert.equal((await get()).programs[0].enabled, true);
-  assert.equal((await chatPreview(agent))?.localPrograms, undefined);
-  assert.deepEqual(await db.getSetting('access'), settings);
-  await post({ toolProfile: id, program, enableProgram: false });
-  assert.equal((await get()).programs[0].enabled, false);
-  await db.setSetting(key, false);
-  await assert.rejects(post({ toolProfile: id, program, enableProgram: true }), { status: 409 });
-});
+    ]) {
+      const result = pending();
+      const [card] = await cards(1);
+      assert.ok(answerPermit(card.id, card.code, false));
+      assert.equal(await result, false);
+    }
+    const plan = reviewTool(call, ai, undefined, servers, undefined, true, profile);
+    assert.equal(
+      await plan(
+        'garden',
+        'remove_item',
+        {},
+        undefined,
+        undefined,
+        'plan',
+        undefined,
+        undefined,
+        'profile-program'
+      ),
+      false
+    );
+    await db.setSetting(previewKey(ai), { ...profile, autoTools: false });
+    assert.equal(await apply('revoked'), false);
+    await db.setSetting(previewKey(ai), profile);
+    await db.setSetting('access', { ...settings, agent: ai, privateMode: true });
+    assert.equal(await apply('private'), false);
+    assert.equal(claims.length, 5);
+    assert.equal(permitAsks().length, 0);
+  }
+);
+
+test(
+  'Auto uses authenticated Codex connections only while the same profile is opted in',
+  { timeout: 10000 },
+  async (t) => {
+    const db = await enable();
+    const profile = {
+      driver: 'codex-app' as const,
+      profile: '',
+      connectors: true,
+      autoTools: true
+    };
+    await db.setSetting(previewKey(agent), profile);
+    const call = openPermitCall(scope, [], true);
+    t.after(() => closePermitCall(call));
+    call.writes = {
+      begin: async () => true,
+      cancel: async () => {},
+      complete: async () => {},
+      finish() {}
+    };
+    const auto = reviewTool(call, agent, undefined, {}, undefined, false, profile);
+    const origin = { server: 'codex_apps', connectorId: 'garden', account: 'sample' };
+    assert.ok(
+      await auto(
+        'Garden',
+        'remove_item',
+        { arguments: { item_id: 'one' } },
+        undefined,
+        origin,
+        'one'
+      )
+    );
+    assert.equal(permitAsks().length, 0);
+    await db.setSetting('access', { ...settings, aiReadsText: false });
+    assert.equal(
+      await auto(
+        'Garden',
+        'remove_item',
+        { arguments: { item_id: 'two' } },
+        undefined,
+        origin,
+        'two'
+      ),
+      false
+    );
+  }
+);

@@ -113,9 +113,19 @@ export function localTools(
           const client = await opening;
           await active(signal);
           if (
-            !(await review(name, params.name, args, signal, undefined, id, undefined, (why) => {
-              message = why;
-            }))
+            !(await review(
+              name,
+              params.name,
+              args,
+              signal,
+              undefined,
+              id,
+              undefined,
+              (why) => {
+                message = why;
+              },
+              'profile-program'
+            ))
           )
             return refused(message);
           return await service(Buffer.byteLength(JSON.stringify(args)), async () => {
