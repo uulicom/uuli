@@ -449,12 +449,18 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
         connected: p.connected
       }));
   }
-  return { resumePhones, change, devices, connected, terminalPeers };
+  function alertPeers() {
+    return lifetime.sleeping
+      ? []
+      : (running?.client.status().peers ?? []).filter((p) => !blocked.has(p.deviceId));
+  }
+  return { resumePhones, change, devices, connected, terminalPeers, alertPeers };
 }
 
 const direct = connection(false, directLife, directSettings);
 const relay = relayTarget && connection(true, relayLifetime, relayTarget.profile);
 export const devices = direct.devices;
+export const pairedAlertPhones = () => relay?.alertPeers() ?? [];
 export const connectedPhones = () => direct.connected() || !!relay?.connected();
 export const pairedTerminalPhones = () => [
   ...direct.terminalPeers(),

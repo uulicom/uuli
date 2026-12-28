@@ -1142,3 +1142,175 @@ test('desktop and phone keep named and drafted empty chats but omit untouched pl
   await markPrivate(blank, true);
   await assert.rejects(ask({ type: 'chat.retain', chatId: blank }));
 });
+
+test('Inbox tracks unread answers on Direct and Relay independently of wake windows and visibility', async (t) => {
+  const mem = await memory();
+  await mem.setSetting('access', base);
+  const { id: chat } = await createChat({ title: 'Fictional Glacier' });
+  const line = crypto.randomUUID();
+  await mem.db.query(
+    "insert into chat_messages(id,chat_id,role,text,inbox_unread,created_at) values($1,$2,'uuli','Do not include these words',true,now()-interval '2 days')",
+    [line, chat]
+  );
+  const other = { ...peer, deviceId: crypto.randomUUID() };
+  const direct = desktopBridge(() => true, noWake);
+  const relay = desktopBridge(
+    () => true,
+    noWake,
+    { peers: () => [peer], send: async () => {} },
+    'relay'
+  );
+  t.after(() => {
+    direct.close();
+    relay.close();
+  });
+  const updates: Progress[] = [];
+  const ask = (a: Action) => direct.action(a, [], (p) => updates.push(p), other);
+  const get = async () => (await ask({ type: 'alerts.inbox' })).inbox!;
+  const control = (a: Action) => relay.action(a, [], () => {}, peer);
+  await ask({ type: 'permits.list', watch: true });
+  assert.equal((await ask({ type: 'chats.list' })).alerts, undefined);
+  assert.equal((await ask({ type: 'chats.list' })).hasInbox, true);
+  assert.ok((await get()).replies.some((r) => r.item === line));
+  assert.doesNotMatch(JSON.stringify(await get()), /Glacier|Do not include/);
+  await assert.rejects(ask({ type: 'alerts.set', mode: 'all' }));
+  await assert.rejects(ask({ type: 'alerts.pause', paused: true }));
+  await assert.rejects(control({ type: 'alerts.quiet', hours: { start: '25:00', end: '06:00' } }));
+  await markPrivate(chat, true);
+  assert.ok(!(await get()).replies.some((r) => r.item === line));
+  await ask({ type: 'alerts.seen', item: line });
+  await markPrivate(chat, false);
+  assert.ok((await get()).replies.some((r) => r.item === line));
+  assert.equal((await ask({ type: 'chats.read', chatId: chat })).messages?.at(-1)?.replyId, line);
+  await control({ type: 'alerts.seen', item: line });
+  await new Promise((r) => setTimeout(r, 220));
+  assert.ok(updates.some((u) => u.inboxChanged));
+  assert.ok(!(await get()).replies.some((r) => r.item === line));
+});
+
+test('scheduled wakes survive restart, expire independently and resolve only for the original live pairing', async (t) => {
+  const mem = await memory();
+  await mem.setSetting('access', base);
+  const { mobileAlerts } = await import('#lib/server/remote/alerts.ts');
+  const { pairing, inbox, registerMode } = await import('#lib/server/remote/inbox.ts');
+  const { id: chatId } = await createChat({ title: 'Stage schedule' });
+  const device = { ...peer, deviceId: crypto.randomUUID() };
+  const sent: { handle: string; ttl?: number }[] = [];
+  const visible = async (ids: string[]) => new Set(ids);
+  const current = crypto.randomUUID(),
+    expired = crypto.randomUUID(),
+    fresh = crypto.randomUUID(),
+    old = crypto.randomUUID();
+  let cards = [current, expired].map((approvalId) => ({
+    chatId,
+    approvalId,
+    title: 'Review change',
+    detail: 'Private review'
+  }));
+  const open = () =>
+    mobileAlerts(
+      {
+        peers: () => [device],
+        send: async (_id, _kind, route) => {
+          sent.push(route);
+        }
+      },
+      () => true,
+      visible,
+      async () => cards,
+      { decision: 40, reply: 40, workers: 40 }
+    );
+  await registerMode(device, 'all', false);
+  for (const [item, kind, minutes] of [
+    [expired, 'approval', 6],
+    [current, 'approval', 2],
+    [fresh, 'reply', 12],
+    [old, 'reply', 16]
+  ] as const) {
+    if (kind === 'reply')
+      await mem.db.query(
+        "insert into chat_messages(id,chat_id,role,text,inbox_unread) values($1,$2,'uuli','Private answer',true)",
+        [item, chatId]
+      );
+    await mem.db.query(
+      "insert into phone_alerts(device,pairing,item,chat_id,kind,queued_at) values($1,$2,$3,$4,$5,now()-$6::int*interval '1 minute')",
+      [device.deviceId, pairing(device), item, chatId, kind, minutes]
+    );
+  }
+  const first = open();
+  await first.resume();
+  for (let i = 0; i < 80 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 15));
+  first.close();
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((r) => r.ttl && r.ttl <= 180 && r.ttl > 150));
+  const next = open();
+  t.after(() => next.close());
+  await next.resume();
+  const taps = sent.map((r) => ({ type: 'alerts.open' as const, handle: r.handle }));
+  const snapshot = () => inbox(device, [device], cards, visible);
+  const opened = await Promise.all(taps.map((tap) => next.action(device, tap)));
+  assert.deepEqual(new Set(opened.map((r) => r.alertItem)), new Set([current, fresh]));
+  assert.deepEqual(await next.action({ ...device, identityPubKey: 'rotated' }, taps[0]), {});
+  assert.equal((await snapshot()).handles.length, 2);
+  assert.equal((await snapshot()).replies.find((r) => r.chatId === chatId)?.count, 2);
+  cards = [];
+  assert.equal((await snapshot()).retired.length, 1);
+  await mem.db.query("update phone_alerts set sent_at=now()-interval '25 hours' where pairing=$1", [
+    pairing(device)
+  ]);
+  for (const tap of taps) assert.deepEqual(await next.action(device, tap), {});
+  assert.equal((await snapshot()).retired.length, 2);
+  assert.equal((await snapshot()).replies.find((r) => r.chatId === chatId)?.count, 2);
+  assert.equal(sent.length, 2);
+  await mem.db.query('delete from chats where id=$1', [chatId]);
+  assert.ok(!(await snapshot()).replies.some((r) => r.chatId === chatId));
+  next.forget(device.deviceId);
+  for (let i = 0; i < 40 && (await snapshot()).retired.length; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual((await snapshot()).retired, []);
+});
+
+test('alert controls respect desktop clocks, live run boundaries and one sound across paired phones', async () => {
+  const mem = await memory();
+  await mem.setSetting('access', base);
+  const { alertDelivery, changeAlerts, desktopAlerts, quietNow, registerMode, runMuted } =
+    await import('#lib/server/remote/inbox.ts');
+  const at = (hour: number) => new Date(2026, 1, 1, hour);
+  const overnight = { quiet: { start: '22:00', end: '08:00' }, pausedUntil: 0 };
+  assert.ok(quietNow(overnight, at(22)) && quietNow(overnight, at(7)));
+  assert.ok(!quietNow(overnight, at(8)) && !quietNow(overnight, at(21)));
+  const second = { ...peer, deviceId: crypto.randomUUID() };
+  const devices = [peer, second];
+  await assert.rejects(
+    desktopAlerts(devices, { type: 'mode', deviceId: second.deviceId, mode: 'grouped' })
+  );
+  for (const p of devices) await registerMode(p, 'grouped', false);
+  await desktopAlerts(devices, { type: 'primary', deviceId: second.deviceId });
+  assert.equal((await alertDelivery(peer, devices, 'reply'))?.quiet, true);
+  assert.equal((await alertDelivery(second, devices, 'approval'))?.quiet, false);
+  await changeAlerts({ type: 'alerts.pause', paused: true });
+  assert.equal(await alertDelivery(second, devices, 'approval'), undefined);
+  await changeAlerts({ type: 'alerts.pause', paused: false });
+  const { id: parent } = await createChat({ title: 'Rehearsal' });
+  const runId = crypto.randomUUID();
+  const { id: child } = await createChat({ title: 'Sets' });
+  const { id: other } = await createChat({ title: 'Lighting' });
+  await mem.db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values($1,$2,'Dance','running','[]')",
+    [runId, parent]
+  );
+  await mem.db.query(
+    "insert into workflow_tasks(id,run_id,stage_id,child_chat_id,title,brief,target,workspace,status) values($1,$2,'one',$3,'Sets','','{}','{}','running')",
+    [crypto.randomUUID(), runId, child]
+  );
+  const mute = { type: 'alerts.mute' as const, chatId: parent, runId, muted: true };
+  await assert.rejects(changeAlerts({ ...mute, chatId: other }));
+  await changeAlerts(mute);
+  assert.ok(await runMuted(child));
+  assert.ok(await runMuted(parent));
+  assert.ok(!(await runMuted(other)));
+  await changeAlerts({ ...mute, chatId: child, muted: false });
+  assert.ok(!(await runMuted(parent)));
+  await mem.db.query("update workflow_runs set status='completed' where id=$1", [runId]);
+  await assert.rejects(changeAlerts(mute));
+});

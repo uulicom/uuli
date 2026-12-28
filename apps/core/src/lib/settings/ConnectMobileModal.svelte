@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AlertSettings from './AlertSettings.svelte';
   import PhoneTerminalSettings from '#lib/chats/PhoneTerminalSettings.svelte';
   import { onMount } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -7,7 +8,7 @@
   import { phoneRequest as request, type DeviceChange, type DeviceView } from './phone.ts';
 
   let { close }: { close: () => void } = $props();
-  let dialog: HTMLDialogElement;
+  let dialog = $state<HTMLDialogElement>();
   let view = $state<DeviceView>();
   let busy = $state(false);
   let qr = $state('');
@@ -199,12 +200,12 @@
     stop = true;
     clearTimeout(expiration);
     if (!connected) await cancel();
-    dialog.close();
+    dialog?.close();
     close();
   }
 
   onMount(() => {
-    dialog.showModal();
+    dialog?.showModal();
     void start();
     let reading = false;
     const timer = setInterval(async () => {
@@ -457,6 +458,13 @@
           <Button variant="danger" onclick={() => revoke(peer.deviceId)}>Unlink</Button>
         </div>
       {/each}
+      {#if hosted && ready && view?.peers.length && dialog}
+        {#key view.peers.map((p) => p.deviceId).join(',')}<AlertSettings portal={dialog} />{/key}
+      {:else if !hosted && ready && view?.peers.length}
+        <p class="text-small text-content-secondary">
+          Direct updates Inbox while connected. Push notifications require Relay.
+        </p>
+      {/if}
       {#if !ready && view?.peers.length}
         <Button onclick={resume}>Enable phone access</Button>
       {:else if !view?.pairingLimit}

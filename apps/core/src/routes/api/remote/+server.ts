@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { replySeen } from '#lib/server/remote/alerts.ts';
 import { error, json } from '@sveltejs/kit';
-import { choice, change, devices } from '#lib/server/remote/service.ts';
+import { desktopAlerts, desktopAlertChoice } from '#lib/server/remote/inbox.ts';
+import { choice, change, devices, pairedAlertPhones } from '#lib/server/remote/service.ts';
 
 const headers = { 'cache-control': 'no-store' };
 export async function GET() {
@@ -13,14 +14,19 @@ export async function POST({ request }: { request: Request }) {
   if (Number(request.headers.get('content-length')) > 4096) error(413);
   const body = await request.json().catch(() => null);
   if (request.headers.get('x-uuli-devices') !== '1') error(403);
-  if (
-    import.meta.env?.DEV &&
-    import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
-    body?.action === 'seen'
-  ) {
+  if (body?.action === 'alerts') {
+    const parsed = desktopAlertChoice.safeParse(body.change);
+    if (!parsed.success) error(400);
+    try {
+      return json(await desktopAlerts(pairedAlertPhones(), parsed.data), { headers });
+    } catch {
+      error(409, 'Refresh linked devices and try again.');
+    }
+  }
+  if (body?.action === 'seen') {
     const read = z.strictObject({ action: z.literal('seen'), replyId: z.uuid() }).safeParse(body);
     if (!read.success) error(400);
-    replySeen(read.data.replyId);
+    await replySeen(read.data.replyId);
     return json({}, { headers });
   }
   const input = choice.safeParse(body);

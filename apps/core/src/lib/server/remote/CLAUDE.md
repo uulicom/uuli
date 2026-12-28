@@ -19,3 +19,5 @@
 - `workbench-repo.ts` and `workbench-repo-preview.ts` provide paged repository reviews, files and raster comparisons. Check the current chat and live connection before every action. Bind reviews to one visible checkout, peer and session.
 - `terminal-start.ts` handles phone-signed challenges, permission and one-use desktop starts.
 - `workbench-terminal.ts` connects a shared or dedicated terminal tab to one live phone. See the [project terminal decision](../../../../../../docs/decisions/2026-12-27_project-terminals.md).
+
+- `inbox.ts` reads the unread flags on saved answers and the current live decisions. `alerts.ts` persists only notification references. A pending decision wake expires after five minutes, a reply after fifteen. A delivered opaque route can resolve only for its original pairing and visible item for up to a day. Mutes and desktop-local quiet hours change interruptions only. Direct supports Inbox without a push registration.

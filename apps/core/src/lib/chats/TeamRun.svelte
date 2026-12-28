@@ -1,5 +1,6 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
+  import RunAlerts from './RunAlerts.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
@@ -219,6 +220,7 @@
       </button>
     {/if}
     {#if !hidden && !finished}
+      <RunAlerts {ticket} />
       <div class="shrink-0"><RunMode {ticket} /></div>
     {/if}
   </header>
@@ -245,6 +247,7 @@
       </span>
       <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
     </button>
+    {#if !hidden && !finished}<RunAlerts {ticket} />{/if}
     <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
   </div>
   <div class="body flex-1 grid min-h-0 min-w-0">

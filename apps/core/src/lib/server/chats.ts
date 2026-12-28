@@ -65,6 +65,7 @@ export interface Chat {
 }
 
 export interface ChatMessage {
+  inbox_unread?: boolean;
   id: string;
   chat_id: string;
   role: 'you' | 'uuli';
@@ -1285,8 +1286,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         const r = await db
           .query<ChatMessage>(
-            `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read)
-         values ($1, $2, 'uuli', $3, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10)
+            `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read, inbox_unread)
+         values ($1, $2, 'uuli', $3, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11)
          returning *`,
             [
               answerId,
@@ -1322,7 +1323,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 : null,
               JSON.stringify(a?.refs ?? []),
               // Someone else's words reached the AI: the chat's later changes wait on a card.
-              a?.othersRead === true
+              a?.othersRead === true,
+              !stopped && !!a && !a.failed
             ]
           )
           .catch(async (error) => {
