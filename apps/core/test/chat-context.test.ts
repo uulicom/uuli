@@ -804,6 +804,29 @@ describe('one turn at a time', () => {
     );
   }
 
+  test('Restart reviews the exact turn and queue before stopping either', async () => {
+    const { restartJobs } = await import('../src/lib/server/restart.ts');
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'First test question');
+    await until(() => asked.length === 1);
+    const current = async () => (await restartJobs(() => true)).find((j) => j.chat === id)!;
+    const stale = await current();
+    const next = say(id, 'Keep this question');
+    await until(() => waiting(id).queued.length === 1);
+    const reviewed = await current();
+    assert.equal(reviewed.queued, 1);
+    assert.notEqual(reviewed.key, stale.key);
+    assert.equal(stale.stop!(), false);
+    assert.equal(reviewed.stop!(), true);
+    assert.ok((await first)?.reply.trail?.stopped);
+    assert.equal(await next, null);
+    await until(() => !waiting(id).thinking);
+    assert.equal(asked.length, 1);
+    assert.ok((await getChat(id))?.messages.some((m) => m.text === 'Keep this question'));
+  });
+
   test('Stop answering ends only the selected turn, never resubmits it, and preserves the queue', async () => {
     asked = [];
     answerNext = [];

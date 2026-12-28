@@ -923,6 +923,21 @@ export function workflowInputCard(id: string, code: string) {
   return view && sameCode(view.code, code) ? view : undefined;
 }
 
+// Include only live decisions, never a recovered question or a saved proposal.
+export function restartDecisions() {
+  return Array.from(state.pending, ([id, p]) => ({
+    chat: p.view.chat,
+    instance: p,
+    stop: p.saving
+      ? undefined
+      : () => {
+          if (state.pending.get(id) !== p || p.saving) return false;
+          p.settle(false, NO_ANSWER);
+          return true;
+        }
+  }));
+}
+
 /** A detached Dev window can return to its caller. Saved proposals are safe to reload. */
 export function liveDecisionsPending() {
   return state.pending.size > 0;

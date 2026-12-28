@@ -1,3 +1,4 @@
+import { review, restartJobs } from '#lib/server/restart.ts';
 import { previewsRunning } from '#lib/server/live/dev-server.ts';
 import { queueIdle } from '#lib/server/workflows/runtime.ts';
 import { liveDecisionsPending } from '#lib/server/ai/permits.ts';
@@ -30,6 +31,7 @@ function updates() {
 
 function busy() {
   return (
+    review.stopping ||
     supervisedWork() ||
     previewsRunning() ||
     !queueIdle() ||
@@ -42,8 +44,16 @@ function busy() {
   );
 }
 
-export const GET: RequestHandler = async () =>
-  json((await updates()).view, { headers: { 'cache-control': 'no-store' } });
+const collect = () => restartJobs(busy);
+async function status(u: DesktopUpdates, reviewing: boolean) {
+  const work =
+    reviewing && u.view.phase === 'ready'
+      ? (await collect()).map(({ stop, ...job }) => ({ ...job, stoppable: !!stop }))
+      : undefined;
+  return json({ ...u.view, work }, { headers: { 'cache-control': 'no-store' } });
+}
+export const GET: RequestHandler = async ({ url }) =>
+  status(await updates(), url.searchParams.has('review'));
 
 export const POST: RequestHandler = async ({ request }) => {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') error(415);
@@ -84,6 +94,16 @@ export const POST: RequestHandler = async ({ request }) => {
     )
       error(400);
     const before = u.view.phase;
+    if (phase === 'ready' && (!Array.isArray(body.tabs) || body.terminals !== body.tabs.length))
+      error(400);
+    // End only tabs from a signed inventory. Never install in a stop response.
+    if (phase !== 'confirm') {
+      const ending = review.report(
+        phase === 'ready' ? version : null,
+        phase === 'ready' ? body.tabs : []
+      );
+      if (ending) return json(ending);
+    }
     const answer = u.report(
       phase,
       version,
@@ -100,10 +120,20 @@ export const POST: RequestHandler = async ({ request }) => {
     if (phase === 'confirm' && answer.install) updateGate.restartingUntil = Date.now() + 10000;
     return json(answer);
   }
+  if (review.stopping) error(409);
+  if (action === 'now' || action === 'review') {
+    if (u.view.phase !== 'ready' || version !== u.view.version) error(409);
+    if (action === 'review' || busy() || review.terminals().length) return status(u, true);
+  }
+  if (action === 'stop' || action === 'stop-all') {
+    if (!(await review.stop(u, version, body.keys, action === 'stop-all', collect))) error(409);
+    return status(u, action === 'stop');
+  }
   if (action === 'preferences') {
     if (typeof auto !== 'boolean' || !Number.isInteger(hour) || hour < 0 || hour > 23) error(400);
     await (await memory()).setSetting(setting, { auto, hour });
     Object.assign(u.view, { auto, hour });
-  } else if (!u.choose(action, version)) error(409);
+  } else if (!u.choose(action === 'wait' ? 'now' : action, version)) error(409);
+  if (action === 'later') review.cancel();
   return json(u.view);
 };

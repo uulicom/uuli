@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RestartReview from './RestartReview.svelte';
   import { onMount } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -7,7 +8,9 @@
   import { updates, choose, watchUpdates } from './updates.svelte.ts';
 
   const v = $derived(updates.view);
-  const pending = $derived(!!v?.now || v?.phase === 'checking' || v?.phase === 'downloading');
+  const pending = $derived(
+    !!updates.review || !!v?.now || v?.phase === 'checking' || v?.phase === 'downloading'
+  );
   $effect(() => watchUpdates(pending));
 
   let dismissed = $state('');
@@ -52,7 +55,9 @@
   const active = $derived(
     v?.phase === 'available' || v?.phase === 'ready' || v?.phase === 'downloading'
   );
-  const show = $derived(active && v?.version && v.version !== dismissed && v.scheduled === null);
+  const show = $derived(
+    active && v?.version && (v.now || v.version !== dismissed) && v.scheduled === null
+  );
   $effect(() => {
     if (v?.phase === 'current' || (v?.phase === 'ready' && !v.now)) attempted = false;
     if (!visible || !show || !v?.version || seen === v.version || v.phase !== 'available') return;
@@ -130,7 +135,7 @@
         {:else if v.phase === 'failed'}
           {v.failure ?? 'Uuli couldn’t complete the update.'}
         {:else if v.now}
-          Uuli will restart when runs finish and terminals and previews close.
+          Waiting for work to finish before restarting.
         {:else}
           <span aria-hidden="true">🙌</span> Uuli {v.version} is ready
         {/if}
@@ -141,6 +146,9 @@
         </Button>
       {:else if v.phase === 'ready'}
         {#if v.now}
+          <Button size="sm" disabled={updates.saving} onclick={() => choose('review')}>
+            Review
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -192,6 +200,10 @@
       ></div>
     {/if}
   </div>
+{/if}
+
+{#if updates.review && v?.version === updates.review && v.phase === 'ready'}
+  <RestartReview work={v.work ?? []} waiting={v.now} />
 {/if}
 
 <style>

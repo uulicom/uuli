@@ -77,6 +77,7 @@ type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
   action: 'start' | 'restart' | 'status' | 'stop' | 'logs';
 };
 type LaunchJob = {
+  chat: string;
   folder: string;
   commands: string[];
   ports: number[];
@@ -495,6 +496,39 @@ export async function readyUrl(id: string, port: number) {
   }
 }
 
+// Bind stops to one launch, never to a port that can be reused.
+export function restartPreviews() {
+  return [
+    ...Array.from(jobs.values(), (job) => ({
+      chat: job.chat,
+      instance: job.cancel,
+      label: job.name,
+      stop: job.cancel.signal.aborted
+        ? undefined
+        : () => {
+            job.cancel.abort();
+            return true;
+          }
+    })),
+    ...launches()
+      .filter(active)
+      .map((s) => ({
+        chat: s.chat,
+        instance: s.controller,
+        label: s.service ?? s.configuration,
+        stop: async () => {
+          await endLaunch(s);
+          return true;
+        }
+      }))
+  ];
+}
+async function endLaunch(s: Server) {
+  s.controller.abort();
+  await s.done;
+  removeEndpoints(s);
+}
+
 export async function stopPreview(id: string, port?: number, configuration?: string) {
   if (!port && !configuration) {
     forgetSession(id);
@@ -517,9 +551,7 @@ async function stopRunning(id: string, port?: number, configuration?: string) {
   await Promise.all(
     matches.map(async (s) => {
       if (!s || s.session !== id || (configuration && s.configuration !== configuration)) return;
-      s.controller.abort();
-      await s.done;
-      removeEndpoints(s);
+      await endLaunch(s);
     })
   );
 }
@@ -1164,7 +1196,15 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     );
   }
   const cancel = new AbortController();
-  const currentJob = { folder: session.folder, commands, ports, name, cancel, waiting: true };
+  const currentJob = {
+    chat: session.chat,
+    folder: session.folder,
+    commands,
+    ports,
+    name,
+    cancel,
+    waiting: true
+  };
   jobs.set(id, currentJob);
   const started: Server[] = [];
   let keep = false;
