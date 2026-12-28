@@ -443,13 +443,21 @@ export async function startChats(
         const path = stage.path;
         if (path && hasToken(path.name ?? ''))
           return refuse('Remove withheld details from step names.');
+        // Snapshot the saved mode for the launch review. The planner cannot grant
+        // elevated access. The selected card mode is revalidated at dispatch.
+        const target =
+          path && stage.agentId ? agents.find((a) => a.id === worker.agentId)?.target : undefined;
+        const savedMode =
+          target && supportsAuto(target.cli) && where.developer?.isolated ? target.mode : undefined;
+        const defaultMode =
+          path?.integrate && (!savedMode || savedMode === 'plan') ? 'ask' : savedMode;
         stages.push({
           agentId: worker.agentId,
           role: role ?? (path?.revisions ? 'review' : undefined),
           goal,
           workspace: path ? (path.filesFrom ? 'shared_worktree' : 'new_worktree') : workspace,
           gate,
-          mode: resultsOnly ? 'plan' : (stage.mode ?? (path?.integrate ? 'ask' : undefined)),
+          mode: resultsOnly ? 'plan' : (stage.mode ?? defaultMode),
           ...(path && { path })
         });
       }

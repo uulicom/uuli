@@ -6,12 +6,14 @@
     title,
     close,
     locked = false,
+    wide = false,
     children,
     footer
   }: {
     title: string;
     close: () => void;
     locked?: boolean;
+    wide?: boolean;
     children: Snippet;
     footer?: Snippet;
   } = $props();
@@ -28,7 +30,9 @@
     <Dialog.Content
       escapeKeydownBehavior={locked ? 'ignore' : 'close'}
       interactOutsideBehavior={locked ? 'ignore' : 'close'}
-      class="fixed inset-0 z-[60] m-auto flex h-fit flex-col max-h-[90dvh] w-[calc(100%-2rem)] max-w-[37rem] overflow-hidden rounded-16 border border-border-subtle bg-surface-card text-body text-content-primary shadow-xl"
+      class="fixed inset-0 z-[60] m-auto flex flex-col max-h-[90dvh] w-[calc(100%-2rem)] {wide
+        ? 'max-w-[58rem] h-[min(47rem,90dvh)]'
+        : 'max-w-[37rem] h-fit'} overflow-hidden rounded-16 border border-border-subtle bg-surface-card text-body text-content-primary shadow-xl"
     >
       <div
         class="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface-card px-6 py-4"
@@ -42,7 +46,7 @@
           <Icon name="x" />
         </Dialog.Close>
       </div>
-      <div class="min-h-0 overflow-y-auto overscroll-contain">
+      <div class="min-h-0 overflow-y-auto overscroll-contain {wide ? 'flex-1' : ''}">
         {@render children()}
       </div>
       {@render footer?.()}

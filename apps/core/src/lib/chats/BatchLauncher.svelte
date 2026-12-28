@@ -123,7 +123,7 @@
       id: s.id,
       gate: s.gate,
       interaction: s.interaction,
-      mode: s.integrate ? ('ask' as const) : assignments[i].mode,
+      mode: s.integrate && assignments[i].mode === 'plan' ? ('ask' as const) : assignments[i].mode,
       ...patches[i]
     }))
   );

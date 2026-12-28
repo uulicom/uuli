@@ -176,10 +176,16 @@ test(
       folders: []
     });
     await mem.db.exec("insert into chat_folders(id,name) values('checkout','Checkout')");
+    const { developerIdentity } = await import('#lib/server/folder-defaults.ts');
     await mem.setSetting('folder-defaults:checkout', {
       project: '~/Code/checkout',
       isolated: true,
-      choice: { profile: idOf(agent), mode: 'ask' }
+      choice: { profile: idOf(agent), mode: 'auto' },
+      developer: {
+        scope: 'folder',
+        identity: developerIdentity('checkout', project),
+        connections: []
+      }
     });
     const parent = await createChat({ title: 'Team', folder: 'checkout' });
     const calls: { name: string; folder: string; body: string; prompt: string }[] = [];
@@ -197,7 +203,14 @@ test(
           if (!proposed) {
             proposed = true;
             reason = await toolThrough(run, 'handoff_work', {
-              tasks: [{ title: 'Checkout', brief: 'Improve all three sections', chain }]
+              requestedPermissions: { autoSave: true, commandPrefixes: ['node --test'] },
+              tasks: [
+                {
+                  title: 'Checkout',
+                  brief: 'Improve all three sections',
+                  chain: chain.map((s) => (s.role === 'build' ? { ...s, mode: undefined } : s))
+                }
+              ]
             });
           }
           return { text: 'Ready for review.' };
@@ -221,6 +234,12 @@ test(
           result.summary = 'Require all three labels.';
         }
         if (stage.item) {
+          assert.equal(worker.task.target.mode, 'auto');
+          const { chatChoiceKey } = await import('#lib/server/chat-models.ts');
+          assert.equal(
+            (await mem.getSetting<{ mode: string }>(chatChoiceKey(usage.chatId)))?.mode,
+            'auto'
+          );
           const label = stage.item.title;
           if (stage.issues) {
             writeFileSync(file(folder), body.replace('Cart done', 'Cart corrected'));
@@ -273,18 +292,21 @@ test(
       card.chats.tasks[0].chain?.map((s) => s.path),
       chain.map((s) => s.path)
     );
+    assert.equal(card.chats.tasks[0].chain?.[1].mode, 'auto');
+    const approved = chain.map((s) => (s.role === 'build' ? { ...s, mode: 'auto' as const } : s));
     const review = (steps: unknown, combine = true) =>
       answerHandoff(card.id, card.code, true, {
         selected: [0],
         chains: [steps],
         combine,
-        autoSave: false,
+        autoSave: true,
         commands: false,
-        worktrees: true
+        worktrees: false,
+        developer: true
       });
     assert.equal(await review(chain.map(({ path, ...s }) => s)), false);
     assert.equal(await review(chain, false), false);
-    assert.equal(await review(chain), 'started');
+    assert.equal(await review(approved), 'started');
     assert.equal(await review(chain), false);
     for (let i = 0; i < 900; i++) {
       await wait(50);

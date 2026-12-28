@@ -87,27 +87,36 @@ try {
     })),
     tasks: [
       {
-        title: 'Checkout',
-        brief: 'Improve checkout.',
+        title: 'Build web calculator v1',
+        brief: 'Build a keyboard-friendly calculator with a visible history.',
         chain: [
-          { agentId: 'builtin-pm', goal: 'Plan', path: { after: [] }, gate: 'pause' },
+          {
+            agentId: 'builtin-pm',
+            goal: 'Plan',
+            path: { after: [], name: 'Plan features' },
+            gate: 'pause'
+          },
+          {
+            agentId: 'builtin-architect',
+            goal: 'Define independent changes and acceptance criteria.',
+            path: { after: [1], name: 'Split workstreams' }
+          },
           {
             agentId: 'builtin-builder',
-            goal: 'Build',
-            mode: 'ask',
-            path: { after: [1], forEach: { max: 6, concurrency: 2 } }
+            goal: 'Implement your assigned part of the calculator. Check keyboard navigation and cover the new behavior with a regression test.',
+            path: { after: [2], name: 'Build workstream', forEach: { max: 6, concurrency: 2 } }
           },
           {
             agentId: 'builtin-architect',
             goal: 'Combine',
             mode: 'ask',
-            path: { after: [2], integrate: true }
+            path: { after: [3], name: 'Combine work', integrate: true }
           },
           {
             agentId: 'builtin-reviewer',
             goal: 'Review',
             mode: 'plan',
-            path: { after: [3], filesFrom: 3, revisions: 2 }
+            path: { after: [4], name: 'Review', filesFrom: 4, revisions: 2 }
           }
         ]
       }
@@ -125,7 +134,10 @@ try {
       });
     if (url === origin + 'api/permits/handoff-demo') {
       const choice = reviewSelection(batch, request.postDataJSON().selection);
-      approved = !!choice?.combine && choice.chains?.[0][1].path?.forEach?.concurrency === 3;
+      approved =
+        !!choice?.combine &&
+        choice.chains?.[0][2].path?.forEach?.concurrency === 3 &&
+        choice.chains[0][2].mode === 'auto';
       return route.fulfill({ json: { outcome: 'started' } });
     }
     if (url.startsWith(origin + 'api/agents?sidebar'))
@@ -207,6 +219,9 @@ try {
   assert.equal(await map.getByText('Waiting for inputs').count(), 1);
   async function mountReview(chat: boolean) {
     await page.goto(origin);
+    const css = output.find((c) => c.fileName.endsWith('.css'));
+    assert(css?.type === 'asset');
+    await page.addStyleTag({ content: String(css.source) });
     await page.evaluate(
       async ({ template, agents, batch, chat }) => {
         const url = '/fixture.js';
@@ -241,10 +256,49 @@ try {
   ])
     assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
   await mountReview(true);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
   const launch = page.getByRole('button', { name: /Run team/ });
   assert(await launch.isDisabled());
-  await page.locator('summary').filter({ hasText: 'Edit plan' }).click();
-  await page.getByRole('spinbutton', { name: 'At once' }).fill('3');
+  const editPlan = page.getByRole('button', { name: 'Edit plan' });
+  await editPlan.click();
+  const permission = page.getByRole('combobox', { name: 'Permission mode' });
+  assert.match(await permission.innerText(), /Ask me/);
+  await page.keyboard.press('Escape');
+  batch.developer = 'isolated';
+  await mountReview(true);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await editPlan.click();
+  const modal = page.getByRole('dialog', { name: 'Edit plan' });
+  const parallel = modal.getByRole('spinbutton', { name: 'At once' });
+  assert.match(await permission.innerText(), /Auto.*Agent default/);
+  await permission.click();
+  await page.getByRole('option', { name: 'Ask me' }).click();
+  assert.match(await permission.innerText(), /Ask me/);
+  await parallel.fill('3');
+  await page.setViewportSize({ width: 390, height: 780 });
+  assert(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await modal.getByRole('combobox', { name: 'Select step' }).click();
+  await page.getByRole('option', { name: /Combine work/ }).click();
+  assert.equal(
+    await modal.getByRole('button', { name: 'Combine files' }).getAttribute('aria-pressed'),
+    'true'
+  );
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await page.setViewportSize({ width: 1024, height: 890 });
+  await editPlan.click();
+  assert.equal(await parallel.inputValue(), '2');
+  assert.match(await permission.innerText(), /Auto/);
+  await parallel.fill('3');
+  await modal.getByLabel('Maximum items').fill('2');
+  assert(await modal.getByRole('button', { name: 'Apply changes' }).isDisabled());
+  await modal.getByLabel('Maximum items').fill('6');
+  await modal.getByRole('button', { name: /Review.*Scout/ }).click();
+  assert.equal(await modal.getByLabel('Revision rounds').inputValue(), '2');
+  await modal.getByLabel('Save as workflow').check();
+  await modal.getByLabel('Workflow name').fill('Calculator team');
+  await modal.getByRole('button', { name: 'Save and apply' }).click();
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(saved?.stages[2].forEach?.concurrency, 3);
   await page.getByRole('checkbox', { name: /Combine eligible text edits/ }).check();
   const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();

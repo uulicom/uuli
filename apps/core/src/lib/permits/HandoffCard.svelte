@@ -12,6 +12,8 @@
   import { Refused } from '#lib/api.ts';
   import { suggestedDraft, stepCaption } from './build-review.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
+  import PlanEditor from './PlanEditor.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import ChainReview from './ChainReview.svelte';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -71,6 +73,7 @@
     )
   );
   const graph = $derived(paths.some((p) => p[0]?.dependsOn));
+  let editor = $state<{ index: number; step: number }>();
   const filePlan = $derived(JSON.stringify(paths.filter((p) => p.some((s) => s.integrate))));
   let approvedPlan = $state('');
   const issue = $derived(
@@ -314,6 +317,11 @@
       });
     })
   );
+  function selectTask(index: number, checked: boolean) {
+    selected = checked
+      ? [...new Set([...selected, index])].sort((a, b) => a - b)
+      : selected.filter((i) => i !== index);
+  }
   const team = $derived(roster.length > 1);
   const providers = $derived(
     new Intl.ListFormat('en').format([...new Set(roster.map((s) => s.provider))])
@@ -450,27 +458,27 @@
       <p role="alert">This project isn’t available. Choose another one.</p>
     {/if}
     {#if roster.length}
-      <div class="flex items-center flex-wrap gap-3 border-t border-border-subtle pt-3">
-        {#each roster.slice(0, 6) as member}
-          <div class="flex flex-1 min-w-28 items-center gap-2">
-            {#if member.agent?.icon}
-              <AgentFace
-                agent={{ id: member.agent.id, name: member.name, icon: member.agent.icon }}
-                size={32}
-              />
-            {:else if member.spec}
-              <WorkerIdentity spec={{ ...member.spec, mode: member.mode }} iconOnly size={32} />
-            {/if}
-            <div class="min-w-0">
-              <strong class="block">{member.name}</strong>
-              <span class="text-caption text-content-secondary">
-                {stepCaption(member.mode, member.role)}
-              </span>
+      {#if !graph}<div class="flex items-center flex-wrap gap-3 border-t border-border-subtle pt-3">
+          {#each roster.slice(0, 6) as member}
+            <div class="flex flex-1 min-w-28 items-center gap-2">
+              {#if member.agent?.icon}
+                <AgentFace
+                  agent={{ id: member.agent.id, name: member.name, icon: member.agent.icon }}
+                  size={32}
+                />
+              {:else if member.spec}
+                <WorkerIdentity spec={{ ...member.spec, mode: member.mode }} iconOnly size={32} />
+              {/if}
+              <div class="min-w-0">
+                <strong class="block">{member.name}</strong>
+                <span class="text-caption text-content-secondary">
+                  {stepCaption(member.mode, member.role)}
+                </span>
+              </div>
             </div>
-          </div>
-        {/each}
-        {#if roster.length > 6}<span>+{roster.length - 6} more</span>{/if}
-      </div>
+          {/each}
+          {#if roster.length > 6}<span>+{roster.length - 6} more</span>{/if}
+        </div>{/if}
       <div class="grid gap-1">
         <p>
           Share {draft && linking ? 'the selected file and ' : ''}{team
@@ -498,7 +506,8 @@
               ? 'the copy'
               : 'the shared project folder'}.
             {#if roster.some((member) => member.mode === 'auto')}
-              Auto can act without asking.
+              {#if requested || commands || autoSave}Auto follows the file and command limits you
+                approve here.{:else}Auto can act without asking.{/if}
             {/if}
           {/if}
         </p>
@@ -515,31 +524,105 @@
       </div>
     {/if}
     {#if graph}
-      {#each paths as stages}
-        <ol class="grid gap-2 rounded-12 bg-surface-inset p-3 text-small">
-          {#each stages as s, j}
-            <li>
-              <strong>{stepNumber(stages, j)}. {s.name}</strong> · {batch.specialists
-                ?.find((a) => a.id === s.agentId)
-                ?.label.split(' · ')[0]}
-              <div class="text-content-secondary">
-                {pathLabel(stages, s)} · {batch.resultsOnly
-                  ? 'Read-only chat'
-                  : s.workspace.fromStageId
-                    ? 'Files from ' + stages.find((t) => t.id === s.workspace.fromStageId)?.name
-                    : 'New worktree'}
-                {pathOptions(s)}
-                {s.gate === 'pause' ? ' · Pause for me' : ''}
-              </div>
-            </li>
-          {/each}
-        </ol>
+      {#each paths as stages, i}
+        {#if stages[0]?.dependsOn}
+          <section class="grid min-w-0 gap-2">
+            <div class="flex items-center gap-2">
+              {#if batch.tasks.length > 1}
+                <input
+                  type="checkbox"
+                  class="accent-(--color-accent) size-4"
+                  aria-label={'Start ' + batch.tasks[i].title}
+                  checked={selected.includes(i)}
+                  onchange={(e) => selectTask(i, e.currentTarget.checked)}
+                />
+              {/if}
+              <h4 class="font-semibold text-content-primary flex-1">
+                {batch.tasks.length > 1 ? batch.tasks[i].title : 'Team plan'}
+              </h4>
+              <Button
+                variant="secondary"
+                size="sm"
+                onclick={() =>
+                  (editor = {
+                    index: i,
+                    step: Math.max(
+                      0,
+                      stages.findIndex((s) => s.forEach)
+                    )
+                  })}
+              >
+                <Icon name="pencil" size={14} />Edit plan
+              </Button>
+            </div>
+            <ol
+              class="rounded-12 border border-border-subtle bg-surface-page overflow-hidden divide-y divide-border-subtle"
+            >
+              {#each stages as s, j}
+                {@const agent = batch.specialists?.find((a) => a.id === s.agentId)}
+                {@const from = stages.find((t) => t.id === s.workspace.fromStageId)}
+                <li>
+                  <button
+                    type="button"
+                    class="w-full flex gap-2.5 items-center text-start px-3 py-2.5 hover:bg-surface-inset focus-visible:bg-surface-inset"
+                    onclick={() => (editor = { index: i, step: j })}
+                  >
+                    <span
+                      class="w-7 shrink-0 text-center text-accent-label font-semibold tabular-nums"
+                    >
+                      {stepNumber(stages, j)}
+                    </span>
+                    {#if agent?.icon}<AgentFace
+                        agent={{ id: agent.id, name: agent.label, icon: agent.icon }}
+                        size={30}
+                      />{:else if agent?.spec}<WorkerIdentity spec={agent.spec} iconOnly />{/if}
+                    <span class="min-w-0 flex-1 grid gap-0.5">
+                      <span class="flex flex-wrap items-baseline gap-x-2">
+                        <strong class="text-content-primary">{s.name}</strong>
+                        <span class="text-caption text-content-secondary">
+                          {agent?.label.split(' · ')[0]} · {modes.find(
+                            (m) => m.value === chains[i][j].mode
+                          )?.label}
+                        </span>
+                      </span>
+                      <span class="text-caption text-content-secondary">
+                        {[
+                          pathLabel(stages, s),
+                          batch.resultsOnly
+                            ? 'Read-only chat'
+                            : from
+                              ? 'Files from ' + from.name
+                              : !s.integrate && !s.forEach
+                                ? 'New worktree'
+                                : '',
+                          s.gate === 'pause' ? 'Pause for me' : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      {#if pathOptions(s)}<span
+                          class="flex gap-1.5 items-center text-accent-label text-caption"
+                        >
+                          <Icon
+                            name={s.forEach ? 'layers' : s.integrate ? 'branch' : 'undo'}
+                            size={14}
+                            class="shrink-0"
+                          />{pathOptions(s)}
+                        </span>{/if}
+                    </span>
+                    <Icon name="chevron-right" size={15} class="shrink-0 text-content-muted" />
+                  </button>
+                </li>
+              {/each}
+            </ol>
+          </section>
+        {/if}
       {/each}
     {/if}
     <details>
       <summary class="cursor-pointer font-medium text-accent-label">
-        {graph ? 'Edit plan · Save as workflow · ' : ''}Review {team ? 'briefs' : 'brief'}, access
-        and files
+        {#if graph}Review access and files{:else}Review {team ? 'briefs' : 'brief'}, access and
+          files{/if}
       </summary>
       <div class="mt-3 grid min-w-0 gap-3">
         {#if batch.tasks.length > 1}
@@ -556,191 +639,200 @@
             </Button>
           </div>
         {/if}
-        <div
-          class="grid max-h-[min(48vh,30rem)] overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
-        >
-          {#each batch.tasks as task, i (i)}
-            {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
-            {@const target = profiles.find((a) => a.id === overrides[i]) ?? chosen}
-            {@const targetSpec = target ? target.spec : batch.providerSpec}
-            {@const workspace = task.sharedBranch
-              ? 'Shared worktree'
-              : worktrees || (developer && batch.developer === 'isolated')
-                ? 'New worktree'
-                : developer
-                  ? 'Project folder'
-                  : 'Chat only'}
-            <div class="flex items-start gap-3 px-3 py-3">
-              <input
-                type="checkbox"
-                class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
-                aria-label={'Start ' + task.title}
-                value={i}
-                bind:group={selected}
-              />
-              <details class="min-w-0 flex-1" open={!!task.chain?.[0]?.path}>
-                <summary class="cursor-pointer font-semibold wrap-anywhere">
-                  {task.title}
-                  {#if task.sharedBranch}<span class="block text-small">
-                      Continue on {task.sharedBranch}, including local changes
-                    </span>{/if}
-                  {#if task.preview}<span class="block text-small">
-                      {(developer && batch.developer === 'isolated') || worktrees
-                        ? 'Start a managed preview'
-                        : 'Preview needs an isolated worktree'}
-                    </span>{/if}
-                  {#if task.chain && !batch.resultsOnly && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
-                    <span class="mt-2 grid gap-2">
-                      {#each chains[i] as step, index}
-                        {@const who = batch.specialists?.find((a) => a.id === step.agentId)}
-                        <span class="flex gap-2 items-center">
-                          <span class="text-content-secondary text-caption tabular-nums">
-                            {stepNumber(paths[i], index)}
-                          </span>
-                          {#if who?.spec}
-                            <WorkerIdentity
-                              spec={{ ...who.spec, mode: step.mode }}
-                              workspace={step.workspace === 'shared_worktree'
-                                ? 'Shared worktree'
-                                : 'New worktree'}
-                            />
-                          {:else}
-                            {#if who?.icon}
-                              <AgentFace
-                                agent={{ id: who.id, icon: who.icon, name: who.label }}
-                                size={30}
-                              />
-                            {/if}
-                            <span class="text-small">
-                              {who?.label ?? step.role} · {modes.find((m) => m.value === step.mode)
-                                ?.label} · {step.workspace === 'shared_worktree'
-                                ? 'Shared worktree'
-                                : 'New worktree'}
+        {#if batch.tasks.some((t) => !t.chain?.[0]?.path)}<div
+            class="grid max-h-[min(48vh,30rem)] overflow-y-auto rounded-8 border border-border-control bg-surface-card divide-y divide-border-control"
+          >
+            {#each batch.tasks as task, i (i)}
+              {@const chosen = batch.specialists?.find((a) => a.id === specialists[i])}
+              {@const target = profiles.find((a) => a.id === overrides[i]) ?? chosen}
+              {@const targetSpec = target ? target.spec : batch.providerSpec}
+              {@const workspace = task.sharedBranch
+                ? 'Shared worktree'
+                : worktrees || (developer && batch.developer === 'isolated')
+                  ? 'New worktree'
+                  : developer
+                    ? 'Project folder'
+                    : 'Chat only'}
+              {#if !task.chain?.[0]?.path}<div class="flex items-start gap-3 px-3 py-3">
+                  <input
+                    type="checkbox"
+                    class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
+                    aria-label={'Start ' + task.title}
+                    checked={selected.includes(i)}
+                    onchange={(e) => selectTask(i, e.currentTarget.checked)}
+                  />
+                  <details class="min-w-0 flex-1">
+                    <summary class="cursor-pointer font-semibold wrap-anywhere">
+                      {task.title}
+                      {#if task.sharedBranch}<span class="block text-small">
+                          Continue on {task.sharedBranch}, including local changes
+                        </span>{/if}
+                      {#if task.preview}<span class="block text-small">
+                          {(developer && batch.developer === 'isolated') || worktrees
+                            ? 'Start a managed preview'
+                            : 'Preview needs an isolated worktree'}
+                        </span>{/if}
+                      {#if task.chain && !batch.resultsOnly && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
+                        <span class="mt-2 grid gap-2">
+                          {#each chains[i] as step, index}
+                            {@const who = batch.specialists?.find((a) => a.id === step.agentId)}
+                            <span class="flex gap-2 items-center">
+                              <span class="text-content-secondary text-caption tabular-nums">
+                                {stepNumber(paths[i], index)}
+                              </span>
+                              {#if who?.spec}
+                                <WorkerIdentity
+                                  spec={{ ...who.spec, mode: step.mode }}
+                                  workspace={step.workspace === 'shared_worktree'
+                                    ? 'Shared worktree'
+                                    : 'New worktree'}
+                                />
+                              {:else}
+                                {#if who?.icon}
+                                  <AgentFace
+                                    agent={{ id: who.id, icon: who.icon, name: who.label }}
+                                    size={30}
+                                  />
+                                {/if}
+                                <span class="text-small">
+                                  {who?.label ?? step.role} · {modes.find(
+                                    (m) => m.value === step.mode
+                                  )?.label} · {step.workspace === 'shared_worktree'
+                                    ? 'Shared worktree'
+                                    : 'New worktree'}
+                                </span>
+                              {/if}
+                              {#if step.gate === 'pause'}<span
+                                  class="text-caption text-content-secondary"
+                                >
+                                  Pause
+                                </span>{/if}
                             </span>
+                          {/each}
+                        </span>
+                      {:else if !task.chain && targetSpec}
+                        <span class="mt-1.5 flex items-center gap-2">
+                          {#if chosen?.icon}
+                            <AgentFace
+                              agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                              size={30}
+                            />
+                            <strong>{chosen.label.split(' · ')[0]}</strong>
                           {/if}
-                          {#if step.gate === 'pause'}<span
+                          <WorkerIdentity
+                            textOnly={!!chosen?.icon}
+                            spec={{ ...targetSpec, mode: stageModes[i] }}
+                            {workspace}
+                          />
+                          {#if gates[i] === 'pause'}<span
                               class="text-caption text-content-secondary"
                             >
                               Pause
                             </span>{/if}
                         </span>
-                      {/each}
-                    </span>
-                  {:else if !task.chain && targetSpec}
-                    <span class="mt-1.5 flex items-center gap-2">
-                      {#if chosen?.icon}
-                        <AgentFace
-                          agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
-                          size={30}
-                        />
-                        <strong>{chosen.label.split(' · ')[0]}</strong>
+                      {:else}
+                        <span
+                          class="mt-1 flex gap-2 items-center text-small text-content-secondary font-normal"
+                        >
+                          {#if !task.chain && chosen?.icon}
+                            <AgentFace
+                              agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
+                              size={30}
+                            />
+                          {/if}
+                          {#if task.chain}{summary(chains[i])}{:else}
+                            {chosen && target && overrides[i]
+                              ? chosen.label.split(' · ')[0] + ' · ' + target.label
+                              : (chosen?.label ?? batch.provider)} · {target && !target.preferred
+                              ? 'Provider defaults'
+                              : modes.find((m) => m.value === stageModes[i])?.label} · {workspace}{gates[
+                              i
+                            ] === 'pause'
+                              ? ' · Pause for me'
+                              : ''}{/if}
+                        </span>
                       {/if}
-                      <WorkerIdentity
-                        textOnly={!!chosen?.icon}
-                        spec={{ ...targetSpec, mode: stageModes[i] }}
-                        {workspace}
-                      />
-                      {#if gates[i] === 'pause'}<span class="text-caption text-content-secondary">
-                          Pause
-                        </span>{/if}
-                    </span>
-                  {:else}
-                    <span
-                      class="mt-1 flex gap-2 items-center text-small text-content-secondary font-normal"
-                    >
-                      {#if !task.chain && chosen?.icon}
-                        <AgentFace
-                          agent={{ id: chosen.id, icon: chosen.icon, name: chosen.label }}
-                          size={30}
-                        />
-                      {/if}
-                      {#if task.chain}{summary(chains[i])}{:else}
-                        {chosen && target && overrides[i]
-                          ? chosen.label.split(' · ')[0] + ' · ' + target.label
-                          : (chosen?.label ?? batch.provider)} · {target && !target.preferred
-                          ? 'Provider defaults'
-                          : modes.find((m) => m.value === stageModes[i])?.label} · {workspace}{gates[
-                          i
-                        ] === 'pause'
-                          ? ' · Pause for me'
-                          : ''}{/if}
-                    </span>
-                  {/if}
-                </summary>
-                <textarea
-                  class="mt-2 w-full rounded-8 bg-surface-inset p-2"
-                  rows="5"
-                  aria-label={'Brief for ' + task.title}
-                  bind:value={briefs[i]}></textarea>
-                {#if task.chain}
-                  <ChainReview {batch} {developer} title={task.title} bind:steps={chains[i]} />
-                {:else}
-                  <Dropdown
-                    label={'Gate for ' + task.title}
-                    bind:value={gates[i]}
-                    options={[
-                      { value: 'pause', label: 'Pause for me' },
-                      { value: 'auto', label: 'Auto-advance' }
-                    ]}
-                  />
-                  <p class="text-small text-content-secondary">
-                    {gates[i] === 'pause'
-                      ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
-                      : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
-                  </p>
-                  {#if batch.specialists?.length}
-                    <Dropdown
-                      label={'Agent for ' + task.title}
-                      value={specialists[i]}
-                      onchange={(id) => {
-                        specialists[i] = id;
-                        overrides[i] = '';
-                        stageModes[i] = preferred(id);
-                      }}
-                      options={[
-                        { value: '', label: batch.provider },
-                        ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
-                      ]}
-                    />
-                    {#if chosen && !chosen.profile && profiles.length}
+                    </summary>
+                    <textarea
+                      class="mt-2 w-full rounded-8 bg-surface-inset p-2"
+                      rows="5"
+                      aria-label={'Brief for ' + task.title}
+                      bind:value={briefs[i]}></textarea>
+                    {#if task.chain}
+                      <ChainReview {batch} {developer} title={task.title} bind:steps={chains[i]} />
+                    {:else}
                       <Dropdown
-                        label={'Provider for ' + task.title}
-                        value={overrides[i]}
-                        onchange={(id) => {
-                          overrides[i] = id;
-                          stageModes[i] = preferred(id || specialists[i]);
-                        }}
+                        label={'Gate for ' + task.title}
+                        bind:value={gates[i]}
                         options={[
-                          { value: '', label: 'Use agent settings' },
-                          ...profiles.map((a) => ({ value: a.id, label: a.label }))
+                          { value: 'pause', label: 'Pause for me' },
+                          { value: 'auto', label: 'Auto-advance' }
                         ]}
                       />
+                      <p class="text-small text-content-secondary">
+                        {gates[i] === 'pause'
+                          ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
+                          : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
+                      </p>
+                      {#if batch.specialists?.length}
+                        <Dropdown
+                          label={'Agent for ' + task.title}
+                          value={specialists[i]}
+                          onchange={(id) => {
+                            specialists[i] = id;
+                            overrides[i] = '';
+                            stageModes[i] = preferred(id);
+                          }}
+                          options={[
+                            { value: '', label: batch.provider },
+                            ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
+                          ]}
+                        />
+                        {#if chosen && !chosen.profile && profiles.length}
+                          <Dropdown
+                            label={'Provider for ' + task.title}
+                            value={overrides[i]}
+                            onchange={(id) => {
+                              overrides[i] = id;
+                              stageModes[i] = preferred(id || specialists[i]);
+                            }}
+                            options={[
+                              { value: '', label: 'Use agent settings' },
+                              ...profiles.map((a) => ({ value: a.id, label: a.label }))
+                            ]}
+                          />
+                        {/if}
+                        {#if target?.preferred}
+                          <Dropdown
+                            label={'Mode for ' + task.title}
+                            options={modes.filter(
+                              (m) =>
+                                (developer && !target.managedOnly) ||
+                                m.value === 'ask' ||
+                                m.value === 'plan'
+                            )}
+                            bind:value={stageModes[i]}
+                          />
+                        {/if}
+                        <p class="mt-1 whitespace-pre-wrap text-content-secondary">
+                          {batch.specialists.find((a) => a.id === specialists[i])?.instructions ??
+                            ''}
+                        </p>
+                      {/if}
                     {/if}
-                    {#if target?.preferred}
-                      <Dropdown
-                        label={'Mode for ' + task.title}
-                        options={modes.filter(
-                          (m) =>
-                            (developer && !target.managedOnly) ||
-                            m.value === 'ask' ||
-                            m.value === 'plan'
-                        )}
-                        bind:value={stageModes[i]}
-                      />
-                    {/if}
-                    <p class="mt-1 whitespace-pre-wrap text-content-secondary">
-                      {batch.specialists.find((a) => a.id === specialists[i])?.instructions ?? ''}
-                    </p>
-                  {/if}
-                {/if}
-              </details>
-            </div>
-          {/each}
-        </div>
+                  </details>
+                </div>{/if}
+            {/each}
+          </div>{/if}
         {#if batch.resultsOnly}
           <p>
             Share the brief and selected results in read-only chats. No working copies, edits or
             commands.
+          </p>
+        {:else if graph}
+          <p class="text-content-secondary">
+            Each agent gets the brief and the results of its selected inputs. Open a step to review
+            its instructions.
           </p>
         {:else if ordered}
           <p class="text-content-secondary">
@@ -936,4 +1028,22 @@
     </div>
   </fieldset>
 </ActionCard>
+{#if editor}
+  {@const index = editor.index}
+  <PlanEditor
+    {batch}
+    {developer}
+    title={batch.tasks[index].title}
+    initial={chains[index]}
+    initialBrief={briefs[index]}
+    start={editor.step}
+    close={() => (editor = undefined)}
+    apply={(steps, brief) => {
+      chains[index] = steps;
+      briefs[index] = brief;
+      approvedPlan = '';
+      editor = undefined;
+    }}
+  />
+{/if}
 {#if choosing}<ProjectPicker codeOnly {choose} close={() => (choosing = false)} />{/if}

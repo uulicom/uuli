@@ -1,5 +1,4 @@
 <script lang="ts">
-  import PathSettings from '../chats/PathSettings.svelte';
   import { stepNumber, pathProblem } from '../chats/workflow-paths.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { send } from '#lib/api.ts';
@@ -80,59 +79,6 @@
           />
         {:else}Provider defaults{/if}
       </div>
-      {#if step.path}
-        <input
-          class="field w-full p-2"
-          aria-label={label + ' name'}
-          value={step.path.name ?? stages[j].name}
-          maxlength="100"
-          onchange={(e) => (step.path!.name = e.currentTarget.value.trim())}
-        />
-        {#if j}
-          <fieldset class="grid gap-1">
-            <legend>Wait for results from</legend>
-            {#each stages.slice(0, j) as prior, k}
-              <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={step.path.after.includes(k + 1)}
-                  onchange={(e) => {
-                    const p = step.path!;
-                    p.after = e.currentTarget.checked
-                      ? [...p.after, k + 1].sort((a, b) => a - b)
-                      : p.after.filter((n) => n !== k + 1);
-                    if (p.filesFrom === k + 1) {
-                      delete p.filesFrom;
-                      step.workspace = 'new_worktree';
-                    }
-                  }}
-                />
-                {stepNumber(stages, k)}. {prior.name}
-              </label>
-            {/each}
-            {#if !batch.resultsOnly}<Dropdown
-                label={label + ' files'}
-                value={String(step.path.filesFrom ?? 0)}
-                onchange={(v) => {
-                  step.path!.filesFrom = Number(v) || undefined;
-                  step.workspace = Number(v) ? 'shared_worktree' : 'new_worktree';
-                }}
-                options={[
-                  { value: '0', label: 'New isolated worktree' },
-                  ...step.path.after.map((n) => ({
-                    value: String(n),
-                    label: 'Files from ' + stages[n - 1]?.name
-                  }))
-                ]}
-              />
-            {/if}<PathSettings
-              resultsOnly={batch.resultsOnly}
-              bind:options={step.path}
-              review={step.role === 'review' && j === steps.length - 1}
-            />
-          </fieldset>
-        {/if}
-      {/if}
       <textarea
         class="w-full rounded-8 bg-surface-inset p-2"
         aria-label={label + ' goal'}
@@ -140,9 +86,7 @@
         maxlength="3000"
         bind:value={step.goal}></textarea>
       <div class="flex flex-wrap gap-2 items-center text-content-secondary">
-        {#if batch.resultsOnly}Read-only chat{:else if step.path}
-          {step.path.filesFrom ? 'Use selected files' : 'New worktree'}
-        {:else if j}
+        {#if batch.resultsOnly}Read-only chat{:else if j}
           <Dropdown
             label={label + ' workspace'}
             bind:value={step.workspace}

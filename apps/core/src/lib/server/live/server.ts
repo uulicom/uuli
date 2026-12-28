@@ -710,7 +710,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
                 chain: proposedChain
                   .optional()
                   .describe(
-                    'For branching plans put path on EVERY stage. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for final review rounds.'
+                    'For branching plans put path on EVERY stage. For a saved builder omit mode to inherit its setting unless the user explicitly requests a mode. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for final review rounds.'
                   ),
                 ...workerFields,
                 goal: z.string().trim().min(1).max(2000).optional(),

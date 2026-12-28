@@ -34,7 +34,11 @@ export const workerFields = {
   provider: z.enum(['claude', 'codex', 'agy', 'acp', 'grok', 'ollama', 'lmstudio']).optional(),
   model: z.string().trim().min(1).max(200).optional(),
   reasoning: z.string().trim().min(1).max(40).optional(),
-  mode: mode.optional()
+  mode: mode
+    .optional()
+    .describe(
+      'Omit for named builders to use their saved permission mode. Supply an override only when explicitly requested. Use plan for read-only work.'
+    )
 };
 const position = z.number().int().min(1).max(20);
 const path = z.strictObject({

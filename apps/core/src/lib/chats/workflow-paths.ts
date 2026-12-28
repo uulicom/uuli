@@ -118,7 +118,7 @@ export function stepNumber(
 export function pathOptions(step: Pick<StageDefinition, 'forEach' | 'integrate' | 'revisions'>) {
   const list = step.forEach;
   return [
-    list && 'For each item · up to ' + list.max + ' copies · ' + list.concurrency + ' at once',
+    list && 'One worker per item · ' + list.max + ' item limit · ' + list.concurrency + ' at once',
     step.integrate && 'Combine input files in a new worktree',
     step.revisions && 'Up to ' + step.revisions + ' revision rounds'
   ]
