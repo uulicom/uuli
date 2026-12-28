@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   createDraft,
+  currentBuild,
+  uploadAsset,
   generateNotes,
   assetsFor,
   buildNotes,
@@ -115,7 +117,7 @@ test('every refresh keeps the proposed tag and verifies the same draft before cl
 });
 
 test('automation creates drafts only and refuses to edit published releases', () => {
-  createDraft('v0.0.3', ['installer.dmg'], 'sha', '0.0.3', 'notes', (args: string[]) => {
+  createDraft('v0.0.3', 'sha', '0.0.3', 'notes', (args: string[]) => {
     assert.deepEqual(args.slice(0, 3), ['release', 'create', 'v0.0.3']);
     assert.ok(args.includes('--draft'));
     assert.ok(!args.includes('--latest'));
@@ -234,4 +236,107 @@ test('stop before changing the feed on publication or missing uploads', async ()
     /did not confirm/
   );
   assert.deepEqual(calls, ['a', 'a']);
+});
+
+test('only current builds or changes ignored by the installer trigger can refresh the draft', () => {
+  const sha = 'a'.repeat(40);
+  const current = (files: { filename: string; previous_filename?: string }[], status = 'ahead') =>
+    currentBuild(sha, () => ({ sha: 'b'.repeat(40), status, files }));
+  assert.equal(
+    currentBuild(sha, () => ({ sha })),
+    true
+  );
+  assert.equal(
+    current([
+      { filename: 'README.md' },
+      { filename: 'docs/start.md' },
+      { filename: 'docs/a/b.md' },
+      { filename: 'docs/uuli-readme-header.jpg' }
+    ]),
+    true
+  );
+  assert.equal(current([{ filename: 'apps/core/file.ts' }]), false);
+  assert.equal(current([{ filename: 'docs/file.md', previous_filename: 'apps/file.ts' }]), false);
+  assert.equal(current([], 'diverged'), false);
+  assert.equal(current(Array(300).fill({ filename: 'docs/file.md' })), false);
+  assert.throws(() => currentBuild('', () => assert.fail()), /commit/);
+});
+
+test('an interrupted package upload resumes only if the same draft still needs it', async () => {
+  const file = 'desktop.rpm';
+  const done = { name: file, state: 'uploaded', digest: 'sha256:expected' };
+  const timeout = Object.assign(new Error('stalled'), { killed: true });
+  for (const outcome of ['received', 'missing', 'starter', 'published', 'stalled', 'denied']) {
+    let draft: { assets: object[] } | null = { assets: [] };
+    const calls: boolean[] = [];
+    const attempt = uploadAsset(
+      file,
+      done.digest,
+      () => draft,
+      async (name: string, replace: boolean) => {
+        assert.equal(name, file);
+        calls.push(replace);
+        if (outcome === 'denied') throw Error('HTTP 403');
+        if (outcome === 'stalled') throw timeout;
+        if (calls.length === 1) {
+          if (outcome === 'received') draft = { assets: [done] };
+          if (outcome === 'published') draft = null;
+          if (outcome === 'starter') draft = { assets: [{ name: file, state: 'starter' }] };
+          throw timeout;
+        }
+        draft = { assets: [done] };
+      },
+      async () => {}
+    );
+    if (outcome === 'stalled' || outcome === 'denied') await assert.rejects(attempt, /stalled|403/);
+    else await attempt;
+    assert.deepEqual(
+      calls,
+      outcome === 'stalled'
+        ? [false, false, false]
+        : outcome === 'starter'
+          ? [false, true]
+          : outcome === 'missing'
+            ? [false, false]
+            : [false],
+      outcome
+    );
+  }
+});
+
+test('reject an unexpected package digest, verify the replacement feed and reuse matching uploads', async () => {
+  const asset = { name: 'desktop.deb', state: 'uploaded', digest: 'sha256:wrong' };
+  const draft = () => ({ assets: [asset] });
+  await assert.rejects(
+    uploadAsset(asset.name, 'sha256:expected', draft, () => assert.fail()),
+    /Conflicting/
+  );
+  const calls: string[] = [];
+  const send = async (name: string, replace: boolean) => {
+    assert.ok(replace);
+    calls.push(name);
+  };
+  asset.name = 'latest.json';
+  await assert.rejects(uploadAsset(asset.name, 'sha256:expected', draft, send), /confirm SHA-256/);
+  asset.digest = 'sha256:expected';
+  await uploadAsset(asset.name, asset.digest, draft, send);
+  assert.deepEqual(calls, ['latest.json']);
+});
+
+test('a completed upload with different bytes cannot advance the feed', async () => {
+  const files = ['package', 'latest.json'];
+  const digests = new Map([['package', 'sha256:expected']]);
+  const calls: string[] = [];
+  await assert.rejects(
+    refreshAssets(
+      files,
+      () => ({ assets: [{ name: 'package', state: 'uploaded', digest: 'sha256:wrong' }] }),
+      async (name: string) => {
+        calls.push(name);
+      },
+      digests
+    ),
+    /did not confirm/
+  );
+  assert.deepEqual(calls, ['package']);
 });

@@ -3,7 +3,8 @@ import { draftAssets, managedDesktopAsset } from './desktop-draft.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, appendFileSync, readFileSync, readdirSync } from 'node:fs';
 
 export function releasePlan(releases) {
   const published = releases
@@ -51,7 +52,12 @@ export function buildNotes(body, notes) {
 }
 
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim();
+  return execFileSync('gh', args, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: 60_000,
+    killSignal: 'SIGKILL'
+  }).trim();
 }
 const api = (...args) => JSON.parse(gh(['api', ...args]));
 const repo = process.env.GH_REPO;
@@ -103,12 +109,11 @@ export function patchDraft(draft, tag, sha, body, request = api) {
     throw new Error('GitHub did not keep the expected installer draft for ' + tag);
 }
 
-export function createDraft(tag, assets, sha, version, notes, run = gh) {
+export function createDraft(tag, sha, version, notes, run = gh) {
   run([
     'release',
     'create',
     tag,
-    ...assets.map((name) => 'dist/' + name),
     '--draft',
     '--target',
     sha,
@@ -151,12 +156,88 @@ export async function generateNotes(tag, sha, previousTag, request = api, wait =
   }
 }
 
+// A documentation-only push does not schedule a replacement installer. Match
+// paths-ignore, including the old path on renames. Never trust a truncated diff.
+export function currentBuild(sha, request = api) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Missing installer commit');
+  const main = request(`repos/${repo}/commits/main`).sha;
+  if (sha === main) return true;
+  const comparison = request(`repos/${repo}/compare/${sha}...${main}`);
+  const ignored = (file) =>
+    file === 'README.md' || file === 'docs/uuli-readme-header.jpg' || /^docs\/.+\.md$/.test(file);
+  const current =
+    comparison.status === 'ahead' &&
+    comparison.files.length < 300 &&
+    comparison.files.every(
+      ({ filename, previous_filename }) =>
+        ignored(filename) && (!previous_filename || ignored(previous_filename))
+    );
+  if (!current) console.log('Skipping superseded installer for ' + sha);
+  return current;
+}
+
+async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream('dist/' + file)) hash.update(chunk);
+  return 'sha256:' + hash.digest('hex');
+}
+
+const run = promisify(execFile);
+function sendAsset(tag, file, replace) {
+  return run('gh', ['release', 'upload', tag, 'dist/' + file, ...(replace ? ['--clobber'] : [])], {
+    timeout: 5 * 60_000,
+    killSignal: 'SIGKILL'
+  });
+}
+
+// An upload can finish on GitHub even after the client times out. Reconcile
+// against the same draft and digest before deciding whether to send it again.
+export async function uploadAsset(file, expected, stillDraft, send, wait = delay) {
+  const find = (release) => release.assets.find((asset) => asset.name === file);
+  const matches = (asset) => asset?.state === 'uploaded' && asset.digest === expected;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const before = stillDraft();
+    if (!before) return;
+    const existing = find(before);
+    if (matches(existing)) return;
+    if (existing && file !== 'latest.json' && existing.state !== 'starter')
+      throw Error('Conflicting installer asset: ' + file);
+    try {
+      await send(file, !!existing);
+    } catch (error) {
+      const after = stillDraft();
+      if (!after || matches(find(after))) return;
+      if (
+        attempt === 3 ||
+        !(
+          error.killed ||
+          /HTTP (?:5\d\d|429)|timeout|timed out|connection reset|unexpected EOF|broken pipe/i.test(
+            error.stderr || error.message
+          )
+        )
+      )
+        throw error;
+      console.warn('Retrying interrupted upload of ' + file);
+      await wait(5000 * attempt);
+      continue;
+    }
+    const after = stillDraft();
+    if (after && !matches(find(after))) throw Error('GitHub did not confirm SHA-256 for ' + file);
+    return;
+  }
+}
+
 // Build-specific assets are independent. Recheck the draft before each write,
 // drain in-flight uploads on failure, and leave the stable feed for last.
-export async function refreshAssets(assets, stillDraft, upload) {
+export async function refreshAssets(assets, stillDraft, upload, digests) {
   const files = assets.filter((file) => file !== 'latest.json');
   const uploaded = (current, file) =>
-    current.assets.some((asset) => asset.name === file && asset.state === 'uploaded');
+    current.assets.some(
+      (asset) =>
+        asset.name === file &&
+        asset.state === 'uploaded' &&
+        (!digests || digests.get(file) === asset.digest)
+    );
   let stopped = false;
   async function worker() {
     try {
@@ -186,7 +267,8 @@ export async function refreshAssets(assets, stillDraft, upload) {
 }
 
 async function attach() {
-  const { version, tag, previous, draft } = plan();
+  const { version, tag, previous, draft: existing } = plan();
+  let draft = existing;
   const sha = process.env.BUILD_SHA;
   if (version !== process.env.VERSION) {
     // Publishing can happen while the Mac is building. Rebuild for the new patch if needed.
@@ -202,15 +284,20 @@ async function attach() {
       throw new Error('The draft and the build are on different histories.');
   }
   const assets = assetsFor(readdirSync('dist'), version, process.env.DESKTOP_BUILD);
+  const digests = new Map();
+  for (const file of assets) digests.set(file, await digest(file));
   const generated = await generateNotes(tag, sha, previous?.tag_name);
   const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated;
   if (draft?.tag_name !== tag) {
     const refs = api(`repos/${repo}/git/matching-refs/tags/${tag}`);
     if (refs.some((r) => r.ref === 'refs/tags/' + tag)) throw new Error(tag + ' already exists.');
   }
+  if (!currentBuild(sha)) return;
   if (!draft) {
-    createDraft(tag, assets, sha, version, notes);
-    return;
+    createDraft(tag, sha, version, notes);
+    draft = plan().draft;
+    if (!draft || draft.target_commitish !== sha || draft.tag_name !== tag)
+      throw Error('Could not confirm the new installer draft.');
   }
 
   // New files have build-specific names. Keep the working installer until every upload succeeds.
@@ -232,9 +319,14 @@ async function attach() {
       throw new Error('The installer draft changed during the build.');
     patchDraft(current, tag, current.target_commitish, current.body);
   }
-  const run = promisify(execFile);
-  const refreshed = await refreshAssets(assets, stillDraft, (file) =>
-    run('gh', ['release', 'upload', tag, 'dist/' + file, '--clobber'])
+  const refreshed = await refreshAssets(
+    assets,
+    stillDraft,
+    (file) =>
+      uploadAsset(file, digests.get(file), stillDraft, (name, replace) =>
+        sendAsset(tag, name, replace)
+      ),
+    digests
   );
   if (!refreshed) return;
   const current = stillDraft();
@@ -257,11 +349,12 @@ async function attach() {
 if (import.meta.main) {
   if (process.argv[2] === 'plan') {
     const { version, previous } = plan();
-    const sha = gh(['api', `repos/${repo}/commits/main`, '--jq', '.sha']);
+    const sha = process.env.GITHUB_SHA;
     const released = previous && api(`repos/${repo}/commits/${previous.tag_name}`).sha === sha;
-    output('build', !released);
+    output('build', !released && currentBuild(sha));
     output('version', version);
     output('sha', sha);
-  } else if (process.argv[2] === 'attach') await attach();
-  else throw new Error('Use plan or attach.');
+  } else if (process.argv[2] === 'current') output('current', currentBuild(process.env.BUILD_SHA));
+  else if (process.argv[2] === 'attach') await attach();
+  else throw new Error('Use plan, current or attach.');
 }
