@@ -12,6 +12,7 @@ export interface WatchView {
     id: string;
     cli: 'claude' | 'codex' | 'agy' | 'grok';
     issue: 'sign-in' | 'limit' | 'unavailable';
+    accessFailed?: boolean;
     failures: number;
     retryAt: number;
   };
