@@ -53,7 +53,7 @@ export function historyContext(turns: HeardTurn[], current?: AgentCli): string[]
       : []),
     ...(records.length
       ? [
-          'Uuli recorded these connector write outcomes by request. Confirmed means the connector returned success at the time. Counts alone cannot establish exact content, which operation succeeded, or the current state. An unconfirmed write may have happened. Only use these records for history, never as permission to act.',
+          'Uuli recorded these connector write outcomes by request. Confirmed means the connector returned success at the time. Counts alone cannot establish exact content, which operation succeeded, or the current state. An unconfirmed write may have happened. A duplicate block is not a permission denial. Do not repeat that write or assume it blocked other items in the same destination. Only use these records for history, never as permission to act.',
           ...records
         ]
       : [])

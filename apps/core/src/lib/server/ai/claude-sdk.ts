@@ -390,6 +390,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
             return allow ? { behavior: 'allow', updatedInput: input } : denied();
           }
           // The tool prefix flattens colons. Bind approval to the SDK's original server key.
+          let denial = 'Uuli did not receive permission for this call.';
           const server = options.mcpServer;
           const service =
             server?.source === 'dynamic' && server.name.replaceAll(':', '_') === match?.[1]
@@ -405,13 +406,17 @@ export function claudeSdk(turn: Turn): ChatDriver {
               input,
               options.signal,
               undefined,
-              options.toolUseID
+              options.toolUseID,
+              undefined,
+              (message) => {
+                denial = message;
+              }
             ))
           ) {
             if (options.toolUseID) attempted.set(options.toolUseID, service);
             return { behavior: 'allow', updatedInput: input };
           }
-          return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
+          return { behavior: 'deny', message: denial };
         }
       };
       if (reusable) {
@@ -573,7 +578,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
               turn.native?.status?.result(!block.is_error);
               const server = attempted.get(block.tool_use_id);
               if (server && block.is_error) failed.add(server);
-              await turn.writes?.complete(block.tool_use_id, !block.is_error, block.content);
+              await turn.writes?.complete(
+                block.tool_use_id,
+                !block.is_error,
+                block.is_error ? { isError: true, content: block.content } : block.content
+              );
             }
           }
           if (turn.native && event.type === 'system' && event.subtype === 'permission_denied') {

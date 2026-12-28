@@ -390,7 +390,7 @@ export function codexApp(turn: Turn): ChatDriver {
       });
     };
     const questionIds = new Set<string>();
-    const explained = new Set<NativeBlock>();
+    const explained = new Set<string>();
     const answers: Promise<string | null>[] = [];
     // After turn/completed the reader can be awaiting a card instead of reading
     // the next frame. EOF or a dead child must still invalidate that answer.
@@ -481,9 +481,10 @@ export function codexApp(turn: Turn): ChatDriver {
       seen.add(id);
       const controller = new AbortController();
       pending.set(id, controller);
-      let blocker: NativeBlock | undefined;
+      let blocker: string | undefined;
+      let approvedWrite: string | undefined;
       const blocked = (reason: NativeBlock) => {
-        blocker = reason;
+        blocker = blockedMessage(reason);
       };
       let result: Frame;
       if (
@@ -644,8 +645,12 @@ export function codexApp(turn: Turn): ChatDriver {
                   controller.signal,
                   origin,
                   match[0],
-                  lookup
+                  lookup,
+                  (message) => {
+                    blocker = message;
+                  }
                 ).catch(() => false);
+          if (allow) approvedWrite = match[0];
           if (comment) {
             const accepted = allow && !controller.signal.aborted;
             record('chat.linearComment', {
@@ -711,7 +716,10 @@ export function codexApp(turn: Turn): ChatDriver {
         write({ id, error: { code: -32601, message: 'Unsupported request' } });
         return;
       }
-      if (!pending.delete(id) || controller.signal.aborted) return;
+      if (!pending.delete(id) || controller.signal.aborted) {
+        if (approvedWrite) await turn.writes?.cancel(approvedWrite);
+        return;
+      }
       write({ id, result });
       // Approval responses only carry a decision. Explain a Uuli block once
       // on the same active turn. Never start another turn or replay a notice.
@@ -723,7 +731,7 @@ export function codexApp(turn: Turn): ChatDriver {
         !explained.has(blocker)
       ) {
         explained.add(blocker);
-        void steer(blockedMessage(blocker));
+        void steer(blocker);
       }
     };
     try {
@@ -1339,7 +1347,7 @@ export function codexApp(turn: Turn): ChatDriver {
             await turn.writes.complete(
               name(item.id),
               item.status === 'completed' && !item.error && !!item.result && !isError,
-              item.result
+              item.error ? undefined : item.result
             );
           }
           emit({

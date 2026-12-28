@@ -364,7 +364,8 @@ export type ToolApproval = (
   signal?: AbortSignal,
   origin?: Origin,
   requestId?: string,
-  lookup?: import('./connector-writes.ts').Lookup
+  lookup?: import('./connector-writes.ts').Lookup,
+  onBlock?: (message: string) => void
 ) => Promise<boolean>;
 
 export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancelled?: AbortSignal) {
@@ -401,7 +402,7 @@ export function reviewTool(
   uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>,
   plan = false
 ): ToolApproval {
-  return async (service, tool, input, signal, origin, requestId, lookup) => {
+  return async (service, tool, input, signal, origin, requestId, lookup, onBlock) => {
     const cancelled = signal && stop ? AbortSignal.any([signal, stop]) : (signal ?? stop);
     const active = () => connectedTurn(call, agent, cancelled);
     if (!(await active())) return false;
@@ -413,8 +414,13 @@ export function reviewTool(
         !/^(?:get_(?:issue|project|team|user|document|milestone|issue_status)|list_(?:issues|projects|teams|users|comments|milestones|documents|cycles|issue_statuses|issue_labels)|search_documentation)$/.test(
           tool
         ))
-    )
+    ) {
+      const message =
+        'Plan mode blocked this connected tool. Switch out of Plan mode to make changes.';
+      call.decision?.(message);
+      onBlock?.(message + ' Do not request more permissions or retry in Plan mode.');
       return false;
+    }
     const serialized = JSON.stringify(input);
     let check = serialized;
     // A Linear asset path contains three random IDs. Only recognize URLs returned by
@@ -478,9 +484,17 @@ export function reviewTool(
         endpoint === 'https://mcp.slack.com/mcp',
         origin?.server === 'codex_apps'
       ))
-    )
+    ) {
+      onBlock?.(
+        'Uuli stopped this write during duplicate checking. Permission was already granted. Do not repeat the write or ask for permission again. Verify the outcome before reporting success.'
+      );
       return false;
-    if (await active()) return true;
+    }
+    try {
+      if (await active()) return true;
+    } catch {
+      // The final access check failed before dispatch.
+    }
     await call.writes.cancel(requestId);
     return false;
   };
