@@ -626,18 +626,11 @@ fn start(app: &AppHandle) {
     // The menu's lines start once the core first answers, so the first ask
     // finds it awake.
     let on_ready = || {
-        if !dev && update::enabled() {
-            let url = url.clone();
-            update::watch(app.clone(), port, move |app| {
-                if startup::stopped() {
-                    return;
-                }
-                open_main(&app, &url);
-                #[cfg(target_os = "macos")]
-                pill::open(&app, &url, None);
-                menu::start(app, port);
-            });
+        if startup::stopped() {
             return;
+        }
+        if !dev && update::enabled() {
+            update::watch(app.clone(), port);
         }
         open_main(app, &url);
         #[cfg(target_os = "macos")]

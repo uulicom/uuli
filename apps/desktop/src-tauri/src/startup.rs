@@ -192,17 +192,12 @@ pub fn opened() {
 
 // Only the local loading window holds these commands.
 #[tauri::command]
-pub fn launch_update(app: AppHandle, action: String, version: Option<String>) -> Value {
+pub fn launch_update(app: AppHandle, action: String) -> Value {
     let status = START.lock().unwrap().status();
-    if status["stopped"] == true {
-        if action == "quit" {
-            app.exit(1);
-        }
-        return json!({"phase":"waiting","startup":status});
+    if status["stopped"] == true && action == "quit" {
+        app.exit(1);
     }
-    let mut state = crate::update::launch_update(action, version);
-    state["startup"] = status;
-    state
+    json!({"phase":"waiting","startup":status})
 }
 
 fn write_new(path: &Path, report: &Value) -> io::Result<()> {

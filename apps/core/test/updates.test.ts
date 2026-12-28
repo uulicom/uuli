@@ -14,14 +14,14 @@ const ready = () => {
   return app;
 };
 
-test('a release checks at startup and four hours later, even after failure', () => {
+test('a release checks at startup and an hour later, even after failure', () => {
   const app = new DesktopUpdates('0.0.1');
   assert.deepEqual(app.report('idle', null, false, evening), { check: true });
   assert.deepEqual(app.report('failed', null, false, evening + 1), {});
-  assert.deepEqual(app.report('failed', null, false, evening + 4 * hour - 1), {});
+  assert.deepEqual(app.report('failed', null, false, evening + hour - 1), {});
   assert.equal(app.view.checkedAt, evening + 1);
-  assert.deepEqual(app.report('failed', null, false, evening + 4 * hour), { check: true });
-  assert.deepEqual(app.report('current', null, false, evening + 4 * hour + 1), {});
+  assert.deepEqual(app.report('failed', null, false, evening + hour), { check: true });
+  assert.deepEqual(app.report('current', null, false, evening + hour + 1), {});
   assert.equal(app.view.phase, 'current');
 });
 
@@ -45,8 +45,8 @@ test('Cancel restart clears consent and keeps checking for newer releases', () =
   assert.ok(app.choose('later', version));
   assert.deepEqual(app.report('confirm', version, false), {});
   assert.deepEqual(app.report('ready', version, false, evening + 1), {});
-  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour), { check: true });
-  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour + 1), {});
+  assert.deepEqual(app.report('ready', version, false, evening + hour), { check: true });
+  assert.deepEqual(app.report('ready', version, false, evening + hour + 1), {});
   assert.equal(app.view.phase, 'ready');
   assert.equal(app.view.now, false);
   assert.deepEqual(app.report('confirm', version, false), {});
@@ -82,31 +82,46 @@ test('tonight needs an idle app at both handshakes and expires after two hours',
   assert.equal(app.choose('later', version), false);
 });
 
-test('a splash install needs two idle reports for the exact same package', () => {
-  const app = ready();
-  const report = (phase: 'ready' | 'confirm', busy = false, release = version) =>
-    app.report(phase, release, busy, evening, true);
-  assert.deepEqual(report('confirm'), {});
-  assert.deepEqual(report('ready', true), {});
-  assert.deepEqual(report('confirm'), {});
-  assert.deepEqual(report('ready'), { install: version });
-  assert.deepEqual(report('confirm', false, '0.0.3'), {});
-  assert.deepEqual(report('confirm'), {});
-  assert.deepEqual(report('ready'), { install: version });
-  assert.deepEqual(report('confirm', true), {});
-  assert.deepEqual(report('confirm'), {});
-  assert.deepEqual(app.report('ready', version, false, evening), {});
+test('hourly checks only offer an update. Download and install need separate exact choices', () => {
+  const app = new DesktopUpdates('0.0.1');
+  assert.deepEqual(app.report('idle', null, false, evening), { check: true });
+  assert.deepEqual(app.report('available', version, false, evening + 1), {});
+  assert.equal(app.choose('now', version), false);
+  assert.equal(app.choose('download', '0.0.3'), false);
+  assert.deepEqual(app.report('available', version, false, evening + hour - 1), {});
+  assert.deepEqual(app.report('available', version, false, evening + hour), { check: true });
+  app.report('available', version, false, evening + hour + 1);
+  assert.ok(app.choose('download', version));
+  assert.equal(app.choose('download', version), false);
+  assert.deepEqual(app.report('available', version, false, evening + hour + 2), {
+    download: version
+  });
+  assert.deepEqual(app.report('downloading', version, false, evening + hour + 3), {});
+  assert.deepEqual(app.report('ready', version, false, evening + hour + 4), {});
+  assert.deepEqual(app.report('confirm', version, false, evening + hour + 5), {});
   assert.equal(app.view.now, false);
-  assert.deepEqual(report('ready'), { install: version });
-  assert.deepEqual(report('confirm'), { install: version });
-  assert.equal(app.view.phase, 'installing');
+  assert.ok(app.choose('now', version));
+  assert.deepEqual(app.report('ready', version, true, evening + hour + 6), {});
+  assert.deepEqual(app.report('ready', version, false, evening + hour + 7), { install: version });
+  assert.deepEqual(app.report('confirm', version, false, evening + hour + 8), { install: version });
+});
+
+test('a stale offer cannot download a replacement or bypass the automatic check preference', () => {
+  const app = new DesktopUpdates('0.0.1', { auto: false, hour: 2 });
+  app.choose('check', null);
+  app.report('idle', null, false, evening);
+  app.report('available', version, false, evening);
+  assert.ok(app.choose('download', version));
+  assert.deepEqual(app.report('available', '0.0.3', false, evening + 2 * hour), {});
+  assert.equal(app.view.phase, 'available');
+  assert.equal(app.view.version, '0.0.3');
 });
 
 test('a download left in Settings checks again without a banner dismissal', () => {
   const app = ready();
-  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour - 1), {});
-  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour), { check: true });
-  assert.deepEqual(app.report('ready', '0.0.3', false, evening + 4 * hour + 1), {});
+  assert.deepEqual(app.report('ready', version, false, evening + hour - 1), {});
+  assert.deepEqual(app.report('ready', version, false, evening + hour), { check: true });
+  assert.deepEqual(app.report('ready', '0.0.3', false, evening + hour + 1), {});
   assert.equal(app.view.version, '0.0.3');
   assert.equal(app.view.now, false);
 });
@@ -115,23 +130,22 @@ test('download status follows the transfer and clears on failure, retry and read
   const app = new DesktopUpdates('0.0.1');
   app.report('idle', null, false, evening);
   const progress = { percent: 64, detail: '128.0 MB of 200.0 MB · 8.4 MB/s', note: '' };
-  assert.deepEqual(app.report('downloading', version, false, evening, false, { progress }), {});
+  assert.deepEqual(app.report('downloading', version, false, evening, { progress }), {});
   assert.deepEqual(app.view.progress, progress);
   assert.equal(app.choose('now', version), false);
   const unknown = { percent: null, detail: '130.0 MB', note: 'No data for 10+ seconds.' };
-  app.report('downloading', version, false, evening, false, { progress: unknown });
+  app.report('downloading', version, false, evening, { progress: unknown });
   assert.deepEqual(app.view.progress, unknown);
-  app.report('failed', null, false, evening, false, { failure: 'Could not save.' });
+  app.report('failed', null, false, evening, { failure: 'Could not save.' });
   assert.equal(app.view.progress, undefined);
   assert.equal(app.view.failure, 'Could not save.');
   assert.ok(app.choose('check', null, evening));
   assert.equal(app.view.failure, undefined);
-  assert.deepEqual(
-    app.report('failed', null, false, evening, false, { failure: 'Could not save.' }),
-    { check: true }
-  );
+  assert.deepEqual(app.report('failed', null, false, evening, { failure: 'Could not save.' }), {
+    check: true
+  });
   assert.equal(app.view.failure, undefined);
-  app.report('downloading', version, false, evening, false, { progress });
+  app.report('downloading', version, false, evening, { progress });
   assert.deepEqual(app.report('ready', version, false, evening), {});
   assert.equal(app.view.progress, undefined);
   assert.equal(app.view.phase, 'ready');

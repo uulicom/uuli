@@ -54,10 +54,12 @@ export const POST: RequestHandler = async ({ request }) => {
   const { phase, version, action, auto, hour } = body;
   if (request.headers.has('x-uuli-shell') || phase !== undefined) {
     if (!fromShell(request)) error(403);
-    if (!['idle', 'current', 'failed', 'ready', 'confirm', 'downloading'].includes(phase))
+    if (
+      !['idle', 'current', 'failed', 'available', 'ready', 'confirm', 'downloading'].includes(phase)
+    )
       error(400);
     if (
-      ['ready', 'confirm', 'downloading'].includes(phase)
+      ['available', 'ready', 'confirm', 'downloading'].includes(phase)
         ? typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
         : version !== null
     )
@@ -87,7 +89,6 @@ export const POST: RequestHandler = async ({ request }) => {
       version,
       phase !== 'downloading' && (body.terminals > 0 || busy()),
       Date.now(),
-      body.launch === true,
       { progress, failure }
     );
     if (before !== u.view.phase)
