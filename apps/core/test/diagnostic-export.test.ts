@@ -19,6 +19,25 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('GitHub star results carry no account or command output', async (t) => {
+  const db = openHistory(join(root, 'star'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('github.star', { outcome: 'failed' });
+    // @ts-expect-error Never retain a CLI login or error.
+    record('github.star', { outcome: 'failed', login: secret, error: secret });
+    // @ts-expect-error Outcomes are closed.
+    record('github.star', { outcome: secret });
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.data),
+    [{ outcome: 'failed' }]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /github\.star/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('Antigravity startup and stream failures export no private provider data', async (t) => {
   const db = openHistory(join(root, 'agy'));
   t.after(() => db.close());

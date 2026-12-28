@@ -9,6 +9,9 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'github.star': z.strictObject({
+    outcome: z.enum(['unavailable', 'failed', 'confirmed', 'preference-failed'])
+  }),
   'scan.record': z.strictObject({
     source: z.enum([
       'apps',

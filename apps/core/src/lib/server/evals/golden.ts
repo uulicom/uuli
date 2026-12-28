@@ -201,6 +201,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Optional diagnostics are schema checked with no access to tools. See test/telemetry.test.ts.'
   },
+  'github-star': {
+    unitOnly:
+      'Only a chosen GitHub account can star Uuli. test/github-star.test.ts uses a stand-in.'
+  },
   'provider-login': {
     unitOnly:
       'Only the provider handles sign-in. test/provider-login.test.ts checks the command and ledger with a stand-in.'

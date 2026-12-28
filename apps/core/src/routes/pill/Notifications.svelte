@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import StarInvite from '#lib/shell/StarInvite.svelte';
   import PermitCard from '#lib/permits/PermitCard.svelte';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { toasts, toast } from '#lib/ui/toast.svelte.ts';
@@ -143,6 +144,9 @@
     <p class="text-content-secondary flex items-center justify-center gap-2 py-6" role="status">
       <Icon name="check" class="text-status-success-label" size={17} /> Nothing needs your attention
     </p>
+    {#if !rows.length && !toasts.list.length}
+      <StarInvite place="hud" />
+    {/if}
   {/if}
   {#each toasts.list as t (t.id)}
     <p class="sticky inset-be-0 bg-surface-inset text-content-primary px-3 py-2" role="status">
