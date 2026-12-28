@@ -610,6 +610,28 @@ export async function diffWorktreeTrees(
   }
 }
 
+// Include untracked files and fail closed on incomplete listings. A workflow
+// must never silently drop a path that needs separate review.
+export async function integrationPaths(tree: Worktree) {
+  if (!linked(tree) || !tree.initial || !treeOid.test(tree.initial)) throw Error();
+  const inspect = (args: string[]) => git(tree, tree.folder, [...checkoutArgs, ...args], 'inspect');
+  const tracked = await inspect([
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    tree.initial,
+    '--'
+  ]);
+  const added = await inspect(['ls-files', '--others', '--exclude-standard', '-z', '--']);
+  if (tracked === null || added === null || !linked(tree)) throw Error();
+  const paths = [...new Set((tracked + added).split('\0').filter(Boolean))].sort();
+  if (paths.length > 100 || paths.some((p) => !gitFileName(p))) throw Error();
+  return paths;
+}
+
 // Inspect only the approved checkout. Never invoke a repository's diff driver.
 export async function workflowChanges(tree: Worktree, path?: string) {
   const access = await (await memory()).getSetting<AccessChoice>('access');

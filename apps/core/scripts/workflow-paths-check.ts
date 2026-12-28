@@ -9,25 +9,39 @@ import { readFile } from 'node:fs/promises';
 import { starterAgents } from '#lib/server/workflows/builtins.ts';
 import { starters, compile, definition } from '#lib/server/workflows/library.ts';
 
+import { reviewSelection } from '#lib/server/workflows/chain-schema.ts';
+import type { ChatBatch } from '#lib/permits/types.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const agents = starterAgents([{ cli: 'codex', profileId: 'fixture', mode: 'plan' }], '2026-01-01');
 const template = starters().find((s) => s.slug === 'parallel-fix')!;
 const bundle = await build({
   root,
   configFile: false,
-  resolve: { alias: { '#lib': root + 'src/lib' } },
+  define: { __UULI_LOCAL_REVEAL_DIAGNOSTICS__: false, __UULI_VERSION__: JSON.stringify('0.0.0') },
+  resolve: {
+    alias: {
+      '#lib': root + 'src/lib',
+      '$app/state': root + 'router.js',
+      '$app/navigation': root + 'router.js'
+    }
+  },
   plugins: [
     svelte({ configFile: false }),
     tailwind(),
     {
       name: 'workflow-paths-check',
       resolveId(id) {
+        if (id === root + 'router.js') return id;
         if (id === '/fixture.js') return root + 'fixture.js';
       },
       load(id) {
+        if (id === root + 'router.js')
+          return 'export const page={url:new URL(location.href)},goto=async()=>{},invalidateAll=async()=>{},beforeNavigate=()=>{},afterNavigate=()=>{};';
         if (id === root + 'fixture.js')
           return `
       export {mount} from 'svelte';
+      export {default as Card} from './src/lib/permits/HandoffCard.svelte';
+      export {default as Launch} from './src/lib/chats/BatchLauncher.svelte';
       export {default as Editor} from './src/lib/chats/WorkflowEditor.svelte';
       export {default as Paths} from './src/lib/chats/WorkflowPaths.svelte';
       import './src/app.css';`;
@@ -56,6 +70,48 @@ try {
   page.setDefaultTimeout(6000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const batch: ChatBatch = {
+    folder: 'fixture',
+    base: 'main',
+    provider: 'Codex',
+    project: '~/Code/fixture',
+    specialists: agents.map((a) => ({
+      id: a.id,
+      role: a.role,
+      label: a.name,
+      preferred: a.target.mode,
+      instructions: a.instructions,
+      icon: a.icon
+    })),
+    tasks: [
+      {
+        title: 'Checkout',
+        brief: 'Improve checkout.',
+        chain: [
+          { agentId: 'builtin-pm', goal: 'Plan', path: { after: [] }, gate: 'pause' },
+          {
+            agentId: 'builtin-builder',
+            goal: 'Build',
+            mode: 'ask',
+            path: { after: [1], forEach: { max: 6, concurrency: 2 } }
+          },
+          {
+            agentId: 'builtin-architect',
+            goal: 'Combine',
+            mode: 'ask',
+            path: { after: [2], integrate: true }
+          },
+          {
+            agentId: 'builtin-reviewer',
+            goal: 'Review',
+            mode: 'plan',
+            path: { after: [3], filesFrom: 3, revisions: 2 }
+          }
+        ]
+      }
+    ]
+  };
+  let approved = false;
   let saved: ReturnType<typeof definition.parse> | undefined;
   await page.route('**/*', async (route) => {
     const request = route.request(),
@@ -65,6 +121,11 @@ try {
         contentType: 'text/html',
         body: '<!doctype html><html><body></body></html>'
       });
+    if (url === origin + 'api/permits/handoff-demo') {
+      const choice = reviewSelection(batch, request.postDataJSON().selection);
+      approved = !!choice?.combine && choice.chains?.[0][1].path?.forEach?.concurrency === 3;
+      return route.fulfill({ json: { outcome: 'started' } });
+    }
     if (url === origin + 'api/agents') {
       saved = definition.parse(request.postDataJSON());
       compile(saved.stages, agents);
@@ -140,9 +201,54 @@ try {
   assert.equal(await map.getByText('Complete', { exact: true }).count(), 2);
   assert.equal(await map.getByText('Running', { exact: true }).count(), 1);
   assert.equal(await map.getByText('Waiting for inputs').count(), 1);
+  async function mountReview(chat: boolean) {
+    await page.goto(origin);
+    await page.evaluate(
+      async ({ template, agents, batch, chat }) => {
+        const url = '/fixture.js';
+        const { mount, Card, Launch } = await import(url);
+        const props = chat
+          ? { ask: { id: 'handoff-demo', code: 'fixture', chat: 'demo' }, batch }
+          : {
+              folder: 'fixture',
+              library: {
+                project: '~/Code/fixture',
+                workflows: [template],
+                profiles: [{ id: 'fixture', cli: 'codex', label: 'Default' }],
+                agents
+              },
+              close: () => {},
+              started: () => {},
+              edit: () => {}
+            };
+        mount(chat ? Card : Launch, { target: document.body, props });
+      },
+      { template, agents, batch, chat }
+    );
+  }
+  await mountReview(false);
+  await page.getByPlaceholder(/Describe the task/).fill('Fix double orders');
+  await page.getByRole('button', { name: 'Review and start' }).click();
+  for (const label of [
+    '1. Write the brief',
+    '2a. Design the regression test',
+    '2b. Implement the fix',
+    '3. Review the fix'
+  ])
+    assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
+  await mountReview(true);
+  const launch = page.getByRole('button', { name: /Run team/ });
+  assert(await launch.isDisabled());
+  await page.locator('summary').filter({ hasText: 'Edit plan' }).click();
+  await page.getByRole('spinbutton', { name: 'At once' }).fill('3');
+  await page.getByRole('checkbox', { name: /Combine eligible text edits/ }).check();
+  const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  await sent;
+  assert(approved);
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, join validation, save, reopen, adding a branch and out-of-order progress.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering and dynamic chat approval.'
   );
 } finally {
   await browser.close();

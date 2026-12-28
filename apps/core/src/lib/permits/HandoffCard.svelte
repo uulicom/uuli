@@ -15,6 +15,7 @@
   import ChainReview from './ChainReview.svelte';
   import type { Reviewed } from '../server/workflows/chain-schema.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { pathProblem, pathOptions, stepNumber, pathLabel } from '../chats/workflow-paths.ts';
   import { chainStages } from '../chats/handoff-plan.ts';
   import { reviewedMode, reworkNotes } from '../chats/workflow-ui.ts';
   import { modes, prettyModelLabel, type ChatMode } from '../chats/models.ts';
@@ -45,16 +46,38 @@
             const role =
               s.role ?? batch.specialists?.find((a) => a.id === s.agentId)?.role ?? 'custom';
             return {
+              ...(s.path && { path: structuredClone($state.snapshot(s.path)) }),
               agentId: s.agentId,
               role,
               goal: s.goal,
               gate: s.gate ?? 'auto',
-              workspace: s.workspace ?? (j ? 'shared_worktree' : 'new_worktree'),
+              workspace: s.path
+                ? s.path.filesFrom
+                  ? 'shared_worktree'
+                  : 'new_worktree'
+                : (s.workspace ?? (j ? 'shared_worktree' : 'new_worktree')),
               mode: s.mode ?? preferred(s.agentId, role)
             };
           }) ?? []
       )
     )
+  );
+  const paths = $derived(
+    chains.map((steps) =>
+      chainStages(
+        steps,
+        (id) => batch.specialists?.find((a) => a.id === id)?.label.split(' · ')[0] ?? 'Agent'
+      )
+    )
+  );
+  const graph = $derived(paths.some((p) => p[0]?.dependsOn));
+  const filePlan = $derived(JSON.stringify(paths.filter((p) => p.some((s) => s.integrate))));
+  let approvedPlan = $state('');
+  const issue = $derived(
+    paths.map(pathProblem).find(Boolean) ||
+      (chains.some((c) => c.some((s) => s.path?.integrate && s.mode === 'plan'))
+        ? 'Choose an editing mode for integration.'
+        : '')
   );
   function summary(steps: Reviewed[]) {
     const name = (id: string) =>
@@ -107,7 +130,9 @@
         )
     )
   );
-  const isolated = $derived(developer ? batch.developer === 'isolated' : ordered || worktrees);
+  const isolated = $derived(
+    !batch.resultsOnly && (developer ? batch.developer === 'isolated' : ordered || worktrees)
+  );
   let commands = $state(
     untrack(() => !!(requested?.commands ?? requested?.commandPrefixes?.length))
   );
@@ -134,14 +159,16 @@
         allow
           ? {
               selected,
-              ...(ordered ? { chains } : {}),
+              ...(ordered
+                ? { chains, combine: filePlan !== '[]' && approvedPlan === filePlan }
+                : {}),
               briefs,
               gates,
               specialists,
               overrides,
               modes: stageModes,
               developer,
-              worktrees: ordered ? !developer : worktrees,
+              worktrees: !batch.resultsOnly && (ordered ? !developer : worktrees),
               commands: platform.projectCommands && isolated && commands,
               ...(platform.projectCommands &&
                 isolated &&
@@ -477,7 +504,8 @@
         </p>
         <p class="text-content-secondary text-caption">
           Uses your AI connections.
-          {#if ordered}
+          {#if graph}Parallel steps wait for all selected inputs.
+          {:else if ordered}
             {selected.length === 1
               ? 'Steps run in order.'
               : count + ' start separately. Steps run in order.'}
@@ -486,9 +514,32 @@
         </p>
       </div>
     {/if}
+    {#if graph}
+      {#each paths as stages}
+        <ol class="grid gap-2 rounded-12 bg-surface-inset p-3 text-small">
+          {#each stages as s, j}
+            <li>
+              <strong>{stepNumber(stages, j)}. {s.name}</strong> · {batch.specialists
+                ?.find((a) => a.id === s.agentId)
+                ?.label.split(' · ')[0]}
+              <div class="text-content-secondary">
+                {pathLabel(stages, s)} · {batch.resultsOnly
+                  ? 'Read-only chat'
+                  : s.workspace.fromStageId
+                    ? 'Files from ' + stages.find((t) => t.id === s.workspace.fromStageId)?.name
+                    : 'New worktree'}
+                {pathOptions(s)}
+                {s.gate === 'pause' ? ' · Pause for me' : ''}
+              </div>
+            </li>
+          {/each}
+        </ol>
+      {/each}
+    {/if}
     <details>
       <summary class="cursor-pointer font-medium text-accent-label">
-        Review {team ? 'briefs' : 'brief'}, access and files
+        {graph ? 'Edit plan · Save as workflow · ' : ''}Review {team ? 'briefs' : 'brief'}, access
+        and files
       </summary>
       <div class="mt-3 grid min-w-0 gap-3">
         {#if batch.tasks.length > 1}
@@ -527,7 +578,7 @@
                 value={i}
                 bind:group={selected}
               />
-              <details class="min-w-0 flex-1">
+              <details class="min-w-0 flex-1" open={!!task.chain?.[0]?.path}>
                 <summary class="cursor-pointer font-semibold wrap-anywhere">
                   {task.title}
                   {#if task.sharedBranch}<span class="block text-small">
@@ -538,13 +589,13 @@
                         ? 'Start a managed preview'
                         : 'Preview needs an isolated worktree'}
                     </span>{/if}
-                  {#if task.chain && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
+                  {#if task.chain && !batch.resultsOnly && chains[i].some( (step) => batch.specialists?.some((a) => a.id === step.agentId && (a.spec || a.icon)) )}
                     <span class="mt-2 grid gap-2">
                       {#each chains[i] as step, index}
                         {@const who = batch.specialists?.find((a) => a.id === step.agentId)}
                         <span class="flex gap-2 items-center">
                           <span class="text-content-secondary text-caption tabular-nums">
-                            {index + 1}
+                            {stepNumber(paths[i], index)}
                           </span>
                           {#if who?.spec}
                             <WorkerIdentity
@@ -686,7 +737,12 @@
             </div>
           {/each}
         </div>
-        {#if ordered}
+        {#if batch.resultsOnly}
+          <p>
+            Share the brief and selected results in read-only chats. No working copies, edits or
+            commands.
+          </p>
+        {:else if ordered}
           <p class="text-content-secondary">
             Each run starts in its own worktree. Agents receive the brief and the previous step’s
             result.
@@ -835,6 +891,18 @@
         Review Developer Mode for this folder or choose a Git project to build in a copy.
       </p>
     {/if}
+    {#if issue}<p role="alert">{issue}</p>{/if}
+    {#if filePlan !== '[]'}
+      <label class="flex items-start gap-2 text-small">
+        <input
+          type="checkbox"
+          checked={approvedPlan === filePlan}
+          onchange={(e) => (approvedPlan = e.currentTarget.checked ? filePlan : '')}
+        />
+        Combine eligible text edits in fresh isolated worktrees with Undo, including approved revision
+        rounds. The original checkout stays unchanged.
+      </label>
+    {/if}
     {#if invalid}<p role="alert">
         Review the briefs and goals. Fill in blank fields and shorten long briefs.
       </p>{/if}
@@ -847,13 +915,17 @@
         size="sm"
         {busy}
         disabled={!selected.length ||
+          !!issue ||
+          (filePlan !== '[]' && approvedPlan !== filePlan) ||
           (batch.requiresCopy && !developer && !isolated) ||
           invalid ||
           (linking && (selection ? !chosen : checkingDrafts || !projectSlug(proposedName)))}
         onclick={() => void reply(true)}
       >
         {team
-          ? 'Start team'
+          ? graph
+            ? 'Run team'
+            : 'Start team'
           : isolated && base && !batch.tasks[0].sharedBranch
             ? 'Start in a copy'
             : isolated || developer

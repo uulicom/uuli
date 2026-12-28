@@ -52,6 +52,9 @@ export interface ReviewLoopPolicy {
 export interface StageDefinition {
   // Omitted on sequential workflows. An empty list marks the start of a graph.
   dependsOn?: string[];
+  forEach?: { max: number; concurrency: number };
+  integrate?: boolean;
+  revisions?: number;
   id: string;
   name: string;
   role: StageRole;
@@ -114,6 +117,7 @@ export type RunStatus = CommonStatus | 'draft' | 'waiting_gate' | 'needs_user';
 export type TaskStatus = CommonStatus | 'queued' | 'waiting_orchestrator' | 'waiting_user';
 
 export interface HandoffFinding {
+  owner?: string;
   id: string;
   severity: 'blocking' | 'suggestion';
   file?: string;
@@ -134,6 +138,7 @@ export interface UsageSummary {
 }
 
 export interface HandoffReceipt {
+  items?: { title: string; brief: string }[];
   guidance?: string;
   options?: { label: string; description?: string; recommended?: boolean }[];
   outcome: 'completed' | 'findings' | 'blocked' | 'failed';

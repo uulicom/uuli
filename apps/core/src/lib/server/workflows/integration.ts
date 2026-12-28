@@ -1,0 +1,224 @@
+import { diffArrays } from 'diff';
+import { join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import type { AccessChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { record } from '../diagnostics.ts';
+import { treeKey } from '../folder-defaults.ts';
+import { integrationPaths, linked, type Worktree } from '../live/worktree.ts';
+import { sessionOf, type Session } from '../live/session.ts';
+import { checkWrite, writeRoots, secondLook, NEW_TEXT_MAX } from '../live/write-scope.ts';
+import { applied, newSet, projectPath } from '../live/changes.ts';
+import { hashOf, applyFile } from '../live/journal.ts';
+import { shown } from '../live/scope.ts';
+import { validSvg } from '../live/svg.ts';
+import type { Worker } from './active.ts';
+import type { Task } from './engine.ts';
+
+type Input = { id: string; text: string };
+const marker = /^(?:<<<<<<<|=======|>>>>>>>) UULI-INPUT/m;
+const lines = (s: string) => s.split(/(?<=\n)/);
+type Edit = { start: number; end: number; value: string };
+function edits(base: string[], text: string) {
+  const parts = diffArrays(base, lines(text), { maxEditLength: 4000, timeout: 500 });
+  if (!parts) throw Error();
+  const results: Edit[] = [];
+  let cursor = 0;
+  for (const part of parts) {
+    if (part.added || part.removed) {
+      let edit = results.at(-1);
+      if (!edit || edit.end !== cursor) {
+        edit = { start: cursor, end: cursor, value: '' };
+        results.push(edit);
+      }
+      if (part.removed) edit.end = cursor += part.value.length;
+      else edit.value += part.value.join('');
+    } else cursor += part.value.length;
+  }
+  return results;
+}
+
+// Compare every input with the same base. Never pick a winner on an overlap.
+export function combine(base: string | null, sources: Input[]) {
+  const inputs = sources.filter((s, i) => sources.findIndex((t) => t.text === s.text) === i);
+  if (inputs.length === 1) return inputs[0].text;
+  const original = lines(base ?? '');
+  const changes = inputs
+    .flatMap((i) => edits(original, i.text))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const output: string[] = [];
+  let cursor = 0;
+  let previous: Edit | undefined;
+  for (const edit of changes) {
+    if (
+      previous &&
+      previous.start === edit.start &&
+      previous.end === edit.end &&
+      previous.value === edit.value
+    )
+      continue;
+    if (base === null || edit.start < cursor || previous?.start === edit.start)
+      return (
+        inputs
+          .map((s, i) => (i ? '=======' : '<<<<<<<') + ' UULI-INPUT ' + s.id + '\n' + s.text + '\n')
+          .join('') + '>>>>>>> UULI-INPUT\n'
+      );
+    output.push(...original.slice(cursor, edit.start), edit.value);
+    cursor = edit.end;
+    previous = edit;
+  }
+  return output.join('') + original.slice(cursor).join('');
+}
+
+function file(tree: Worktree, name: string, access: AccessChoice) {
+  if (
+    !access.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false ||
+    !linked(tree) ||
+    !projectPath(tree.folder, name) ||
+    name.includes('\\')
+  )
+    throw Error();
+  const path = join(tree.folder, name);
+  const c = checkWrite(path, access, writeRoots(access, tree.folder));
+  if (!c.ok || c.path !== path || !c.root.session || c.root.path !== tree.folder) throw Error();
+  if (!c.exists) return { path, home: c.home, text: null };
+  const stats = statSync(path);
+  if (!stats.isFile() || stats.nlink !== 1 || stats.mode & 0o111 || stats.size > NEW_TEXT_MAX)
+    throw Error();
+  const text = readFileSync(path, 'utf8');
+  if (/[\0\ufffd]/.test(text)) throw Error();
+  return { path, home: c.home, text };
+}
+
+async function capture(tree: Worktree, access: AccessChoice) {
+  const files = new Map<string, string>();
+  let size = 0;
+  for (const name of await integrationPaths(tree)) {
+    const { text } = file(tree, name, access);
+    if (text === null || (size += text.length) > 2_000_000) throw Error();
+    files.set(name, text);
+  }
+  return { files, seal: hashOf(JSON.stringify([tree.initial, [...files]])) };
+}
+
+export async function sealInput(tree: Worktree, access: AccessChoice) {
+  return (await capture(tree, access)).seal;
+}
+
+export async function combineWorktrees(worker: Worker, session: Session, access: AccessChoice) {
+  const { run, task } = worker;
+  const stage = run.stages[run.current_stage_index];
+  const tree = session.worktree!;
+  if (task.workspace.integrated) return;
+  if (
+    !stage.integrate ||
+    task.target.mode === 'plan' ||
+    task.workspace.mode !== 'new_worktree' ||
+    !tree.initial
+  )
+    throw Error();
+  const mem = await memory();
+  const inputs = stage.dependsOn!;
+  const { rows } = await mem.db.query<Task>(
+    `select t.* from workflow_tasks t join chats c on t.child_chat_id=c.id
+    where t.run_id=$1 and t.stage_id=any($2::text[]) and t.status='completed' and c.archived_at is null
+    and c.context=$3 and c.folder_id is not distinct from $4`,
+    [run.id, inputs, 'handoff:' + run.parent_chat_id, run.folder_id]
+  );
+  const byFile = new Map<string, Input[]>();
+  const names = new Set<string>();
+  let bytes = 0;
+  for (const id of inputs) {
+    const input = rows.find((r) => r.stage_id === id);
+    if (!input?.child_chat_id || !input.workspace.seal) throw Error();
+    const src = await mem.getSetting<Worktree>(treeKey(input.child_chat_id));
+    if (
+      !src ||
+      src.source !== tree.source ||
+      src.common !== tree.common ||
+      src.initial !== tree.initial ||
+      src.folder === tree.folder ||
+      src.folder !== input.workspace.checkout
+    )
+      throw Error();
+    const { files, seal } = await capture(src, access);
+    if (seal !== input.workspace.seal) throw Error();
+    for (const [name, text] of files) {
+      if (!byFile.has(name)) {
+        const key = name.normalize('NFC').toLowerCase();
+        if (names.has(key) || names.size >= 100) throw Error();
+        names.add(key);
+        byFile.set(name, []);
+      }
+      if ((bytes += text.length) > 4_000_000) throw Error();
+      byFile.get(name)!.push({ id, text });
+    }
+  }
+  if ((await integrationPaths(tree)).length) throw Error();
+  const plan = [...byFile].map(([name, inputs]) => {
+    const before = file(tree, name, access).text;
+    const text = combine(before, inputs);
+    if (
+      text.length > NEW_TEXT_MAX ||
+      secondLook(name, before, text, false) ||
+      (/\.svg$/i.test(name) && !validSvg(text))
+    )
+      throw Error();
+    return { name, before, text };
+  });
+  const fresh = await mem.getSetting<AccessChoice>('access');
+  if (!fresh) throw Error();
+  const set = newSet(session.chat, 'session', tree.folder, session.id);
+  await mem.db.transaction(async (tx) => {
+    const current = await tx.query(
+      `select t.id from workflow_runs r join workflow_tasks t on t.run_id=r.id
+      where r.id=$1 and r.status='running' and t.id=$2 and t.status='running'
+      and t.workspace->>'claim'=$3 and t.workspace->>'checkout'=$4 for update of r,t`,
+      [run.id, task.id, task.workspace.claim, tree.folder]
+    );
+    if (
+      !current.rows.length ||
+      worker.controller?.signal.aborted ||
+      sessionOf(session.chat)?.id !== session.id ||
+      !linked(tree)
+    )
+      throw Error();
+    for (const { name, text, before } of plan) {
+      const dest = file(tree, name, fresh);
+      if (dest.text !== before) throw Error();
+      if (text === before) continue;
+      const kind = before === null ? 'create' : 'write';
+      const result = applyFile({
+        set: set.id,
+        chat: session.chat,
+        kind,
+        path: dest.path,
+        text,
+        expect: before === null ? null : hashOf(before)
+      });
+      if (!result.ok) throw Error();
+      applied(set, {
+        kind,
+        path: dest.path,
+        shown: shown(dest.path, dest.home),
+        root: tree.folder,
+        step: result.step
+      });
+    }
+    const conflicts = plan.filter((p) => marker.test(p.text)).map((p) => p.name);
+    await tx.query('update workflow_tasks set workspace=workspace||$2::jsonb where id=$1', [
+      task.id,
+      JSON.stringify({ integrated: true, conflicts })
+    ]);
+    task.workspace.conflicts = conflicts;
+    record('team.paths', { outcome: conflicts.length ? 'conflict' : 'integrated' });
+  });
+}
+export function unresolvedMarkers(task: Task, tree: Worktree, access: AccessChoice) {
+  return task.workspace.conflicts?.some((name) =>
+    marker.test(file(tree, name, access).text ?? '<<<<<<< UULI-INPUT')
+  );
+}

@@ -287,6 +287,10 @@ export async function GET({ url }) {
         spec: workerSpec(first?.id, first?.target),
         id: s.id,
         dependsOn: s.dependsOn,
+        item: (s as Step).item,
+        forEach: s.forEach,
+        integrate: s.integrate,
+        revisions: s.revisions,
         name: s.name,
         role: s.role,
         goal: s.goal,
@@ -325,7 +329,7 @@ export async function GET({ url }) {
     );
     const events = await db.query(
       `select kind,payload from workflow_events where run_id=$1 and
-      (kind in ('review','orchestrator_answer') or
+      (kind in ('review','orchestrator_answer','path_template') or
        (kind='proposal' and task_id=$2 and created_at >=
           (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
        order by created_at,id`,
@@ -357,6 +361,7 @@ export async function GET({ url }) {
         slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
+        template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
         steps: [
           ...steps.rows.map(({ target, ...step }) => ({

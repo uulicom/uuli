@@ -3,7 +3,7 @@
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
-  import { pathLabel } from './workflow-paths.ts';
+  import { pathLabel, stepNumber, pathOptions } from './workflow-paths.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { goto } from '$app/navigation';
   import { agentsLink, missingAgents } from './team.ts';
@@ -123,7 +123,7 @@
       id: s.id,
       gate: s.gate,
       interaction: s.interaction,
-      mode: assignments[i].mode,
+      mode: s.integrate ? ('ask' as const) : assignments[i].mode,
       ...patches[i]
     }))
   );
@@ -234,23 +234,25 @@
   const blocked = $derived(
     !flow
       ? 'Choose a workflow.'
-      : flow.stages.some((s) => missingAgents(s, library.agents).length)
-        ? 'This workflow needs an agent. Assign one in Workflows first.'
-        : items.some((item) => item.title.length > 3000)
-          ? 'Shorten each task to 3,000 characters or fewer.'
-          : items.length > 16
-            ? 'Choose up to 16 tasks.'
-            : needsBranch && !branch && items.some((item) => !item.selection?.sha)
-              ? 'Choose a local branch for tasks without a PR.'
-              : agents.length !== ids.size ||
-                  [...agents, ...inline].some(
-                    (a) =>
-                      !library.profiles.some(
-                        (p) => p.id === a.target.profileId && p.cli === a.target.cli
-                      )
-                  )
-                ? 'Check the workflow’s agents and provider profiles.'
-                : ''
+      : reviewing && flow.stages.some((s, i) => s.integrate && controls[i]?.mode === 'plan')
+        ? 'Choose an editing mode to combine worktrees.'
+        : flow.stages.some((s) => missingAgents(s, library.agents).length)
+          ? 'This workflow needs an agent. Assign one in Workflows first.'
+          : items.some((item) => item.title.length > 3000)
+            ? 'Shorten each task to 3,000 characters or fewer.'
+            : items.length > 16
+              ? 'Choose up to 16 tasks.'
+              : needsBranch && !branch && items.some((item) => !item.selection?.sha)
+                ? 'Choose a local branch for tasks without a PR.'
+                : agents.length !== ids.size ||
+                    [...agents, ...inline].some(
+                      (a) =>
+                        !library.profiles.some(
+                          (p) => p.id === a.target.profileId && p.cli === a.target.cli
+                        )
+                    )
+                  ? 'Check the workflow’s agents and provider profiles.'
+                  : ''
   );
   $effect(() => {
     if (needsBranch || loadBranches)
@@ -271,6 +273,7 @@
         folder,
         items,
         controls,
+        combine: flow?.stages.some((s) => s.integrate),
         project: library.project,
         branch: needsBranch ? branch : undefined,
         agents: [...agents, ...inline].map((a) => ({ id: a.id, profile: a.target.profileId }))
@@ -616,7 +619,7 @@
           {@const assignment = assignments[i]}
           <details class="border-b border-border-subtle pb-2">
             <summary class="cursor-pointer">
-              {i + 1}. {s.name}{assignment.skipped ? ' (skipped)' : ''} ·
+              {stepNumber(flow?.stages ?? [], i)}. {s.name}{assignment.skipped ? ' (skipped)' : ''} ·
               <strong>
                 {assignment.targets.some((a) => supportsAuto(a.target.cli))
                   ? (modes.find((m) => m.value === controls[i].mode)?.label ?? '') +
@@ -625,13 +628,16 @@
               </strong>
               {#if flow && s.dependsOn}
                 <span class="block text-small text-accent-label">
-                  {pathLabel(flow.stages, s)} · {s.workspace.fromStageId
-                    ? 'Files from ' +
-                      flow.stages.find((p) => p.id === s.workspace.fromStageId)?.name
-                    : 'Separate worktree'}
+                  {pathLabel(flow.stages, s)} · {s.integrate
+                    ? 'New integration worktree'
+                    : s.workspace.fromStageId
+                      ? 'Files from ' +
+                        flow.stages.find((p) => p.id === s.workspace.fromStageId)?.name
+                      : 'Separate worktree'}
                 </span>
               {/if}
               <span class="block text-small text-content-secondary">
+                {pathOptions(s)}
                 {assignment.targets
                   .map((a) =>
                     [
@@ -721,9 +727,11 @@
         <label class="flex items-start gap-2 text-small">
           <input type="checkbox" class="mt-1 shrink-0" bind:checked={reviewed} disabled={busy} />
           <span>
-            Send these briefs and each step’s results to the listed profiles. Let the first agent
-            compare parallel reviews and check questions against approved specs. Start isolated
-            worktrees and let later steps share them. Use the modes above.{#if platform.can('live-commands')}
+            {#if flow?.stages.some((s) => s.integrate)}Combine eligible text edits from the selected
+              steps in new isolated worktrees, with Undo. Keep the original project unchanged.
+            {/if}Send these briefs and each step’s results to the listed profiles. Let the first
+            agent compare parallel reviews and check questions against approved specs. Start
+            isolated worktrees and let later steps share them. Use the modes above.{#if platform.can('live-commands')}
               Edits, Approve and Auto require an existing folder Developer Mode grant.{/if}
           </span>
         </label>

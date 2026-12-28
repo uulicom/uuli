@@ -67,6 +67,7 @@ export type BuildPlan = {
   revision: string;
 };
 export type Details = {
+  template?: import('@uuli/contract').StageDefinition[];
   buildPlan?: BuildPlan;
   slice?: import('@uuli/contract').BuildSlice;
   profiles: { id: string; label: string }[];
@@ -75,6 +76,7 @@ export type Details = {
   availableChild?: string;
   previews: { name: string; url: string }[];
   stages: (import('@uuli/contract').StageDefinition & {
+    item?: { title: string; brief: string; index: number; count: number };
     spec?: import('../permits/types.ts').WorkerSpec;
   })[];
   folder?: string;

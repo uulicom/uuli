@@ -473,7 +473,7 @@ async function execute(worker: Worker) {
   const { run, task } = worker;
   const stage = run.stages[run.current_stage_index];
   const h = stage.handoff;
-  const writing = !h || !!h.base || !!h.developer;
+  const writing = !stage.resultsOnly && (!h || !!h.base || !!h.developer);
   const mem = await memory();
   let child = task.child_chat_id;
   let started = false;
@@ -542,7 +542,8 @@ async function execute(worker: Worker) {
     )
       throw Error();
     reason = 'Restore the approved project in folder settings before resuming.';
-    if (!h && stageProject(run) !== (await workingDefaults(run)).project) throw Error();
+    if (!stage.resultsOnly && !h && stageProject(run) !== (await workingDefaults(run)).project)
+      throw Error();
     let approvedIdentity: string | undefined;
     if (!h && elevated) {
       if (!run.folder_id) throw Error();
@@ -641,6 +642,24 @@ async function execute(worker: Worker) {
           ? (sessionOf(owner)?.worktree ?? (await mem.getSetting<Worktree>(treeKey(owner))))
           : previous;
       await verifyCheckout(run.id, id, original ?? undefined);
+      if (stage.resultsOnly) {
+        if (
+          choice.mode !== 'plan' ||
+          task.target.mode !== 'plan' ||
+          original ||
+          sessionOf(id) ||
+          stage.permissions ||
+          stage.integrate ||
+          hidden
+        )
+          throw Error();
+        if (
+          (run.folder_id && (await folderDefaults(run.folder_id)).connectors === false) ||
+          (await mem.getSetting(connectorKey(run.parent_chat_id))) === false
+        )
+          await mem.setSetting(connectorKey(id), false);
+        return;
+      }
       if (h) {
         const fresh = await mem.getSetting<AccessChoice>('access');
         if (
@@ -689,9 +708,10 @@ async function execute(worker: Worker) {
       () => {}
     );
     const session = await setup;
-    if (!h && !session?.worktree) throw Error();
+    if (!stage.resultsOnly && !h && !session?.worktree) throw Error();
     reason = 'Check folder access and the active work session.';
-    if (!h && stageProject(run) !== (await workingDefaults(run)).project) throw Error();
+    if (!stage.resultsOnly && !h && stageProject(run) !== (await workingDefaults(run)).project)
+      throw Error();
     const latest = await mem.getSetting<AccessChoice>('access');
     if (h && latest) await checkHandoff(run, id, latest);
     if (
@@ -730,6 +750,17 @@ async function execute(worker: Worker) {
     if (stage.permissions && (!session?.worktree || !restrictWorkerSession(id, session.id)))
       throw Error();
     const tree = session?.worktree;
+    if (stage.integrate) {
+      reason =
+        'Could not combine the inputs. Check for changed worktrees, different base commits, deletions or files that require separate approval.';
+      try {
+        const { combineWorktrees } = await import('./integration.ts');
+        await combineWorktrees(worker, session!, latest);
+      } catch (err) {
+        (await import('../diagnostics.ts')).record('team.paths', { outcome: 'refused' });
+        throw err;
+      }
+    }
     const beforeTree =
       tree && stage.role === 'build' ? await snapshotWorktreeTree(tree.folder) : undefined;
     const review = tree && stage.role === 'review' ? await reviewContext(worker, tree) : undefined;
@@ -738,7 +769,24 @@ async function execute(worker: Worker) {
       reused && pass
         ? task.brief.slice(0, pass.focusLength) + task.brief.slice(pass.originalLength)
         : task.brief;
+    const { listLimit } = await import('./expansion.ts');
+    const maxItems = listLimit(run, stage.id);
     const prompt =
+      (maxItems
+        ? 'Return the acceptance criteria in summary and 1 to ' +
+          maxItems +
+          ' independent assignments in report_handoff.items, each with a distinct title and self-contained brief. Do not launch workers yourself. '
+        : '') +
+      (stage.item ? 'Work only on your assigned item. Use the full brief as context. ' : '') +
+      (stage.issues
+        ? 'Resolve the assigned findings. Report each exact finding ID as fixed or deferred. '
+        : '') +
+      (stage.integrate
+        ? 'The input files have been combined in your isolated checkout. Inspect the real changes. Resolve every conflict marked UULI-INPUT and check the integrated result. '
+        : '') +
+      (stage.revisions
+        ? 'For each fixable blocking finding set owner to the exact responsible build step ID from the labeled results and use outcome findings. '
+        : '') +
       (stage.interaction === 'collaborate'
         ? collaborationPrompt(run.stages[run.current_stage_index + 1])
         : 'Work toward the stage goal. Use report_handoff to summarize checks and findings. Include fixed or deferred resolutions for each rework ID. For fixable code, test, lint, type or documentation defects, report blocking findings for rework. For product, editorial or design decisions only the user can make, use escalate_to_user with kind decision.') +
@@ -894,6 +942,40 @@ async function execute(worker: Worker) {
           : answer.reply.failed && !terminalReport(worker)
             ? 'waiting_user'
             : reportState(stage, result, !!worker.report);
+    if (
+      state === 'completed' &&
+      tree &&
+      (stage.integrate || run.stages.some((s) => s.integrate && s.dependsOn?.includes(stage.id)))
+    ) {
+      try {
+        const { sealInput, unresolvedMarkers } = await import('./integration.ts');
+        const now = await mem.getSetting<AccessChoice>('access');
+        if (!now) throw Error();
+        if (stage.integrate && unresolvedMarkers(task, tree, now)) {
+          await settle(
+            mem.db,
+            task,
+            receipt(
+              'Resolve every UULI-INPUT conflict in this checkout and rerun the integrated checks.'
+            ),
+            'waiting_user'
+          );
+          return;
+        }
+        if (run.stages.some((s) => s.integrate && s.dependsOn?.includes(stage.id)))
+          task.workspace.seal = await sealInput(tree, now);
+      } catch {
+        await settle(
+          mem.db,
+          task,
+          receipt(
+            'Review the worktree before integration. Only eligible text edits and additions from the approved checkout can be combined.'
+          ),
+          'waiting_user'
+        );
+        return;
+      }
+    }
     // Never infer a failed provider turn from text supplied by a worker.
     if (state === 'waiting_user' && answer?.reply.failed && !worker.blocked && !worker.report)
       await mem.db.query(
@@ -1068,6 +1150,15 @@ export async function drain() {
           r.current_stage_index = r.stages.findIndex((s) => s.id === task.stage_id);
           if (r.current_stage_index < 0) return;
         }
+        const group = r.stages[r.current_stage_index].group;
+        if (group) {
+          const siblings = r.stages.filter((s) => s.group?.id === group.id).map((s) => s.id);
+          const { rows } = await tx.query(
+            "select id from workflow_tasks where run_id=$1 and stage_id=any($2::text[]) and status='running'",
+            [r.id, siblings]
+          );
+          if (rows.length >= group.concurrency) return;
+        }
         const claimed = await tx.query(
           "update workflow_tasks set status='running',started_at=now(),finished_at=null,escalation=null,receipt=null,workspace=workspace||$2::jsonb where id=$1 and status='queued' returning *",
           [task.id, JSON.stringify(paths ? { claim: randomUUID() } : {})]
@@ -1083,7 +1174,9 @@ export async function drain() {
       active++;
       perFolder.set(folder, (perFolder.get(folder) ?? 0) + 1);
       void (
-        defaults || (!folder && (run.stages[0].handoff || run.stages[0].chatProject))
+        defaults ||
+        (!folder &&
+          (run.stages[0].resultsOnly || run.stages[0].handoff || run.stages[0].chatProject))
           ? execute({ run, task })
           : settle(
               mem.db,

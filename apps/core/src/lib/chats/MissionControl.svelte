@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { stepNumber, pathOptions } from './workflow-paths.ts';
   import { reviewURL } from './forge.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
@@ -147,7 +148,7 @@
           .trim()
           .replace(/[^a-z0-9]+/g, '-'),
         folder: details.folder,
-        stages: details.stages
+        stages: details.template ?? details.stages
       });
       saved = true;
     } catch {
@@ -856,9 +857,12 @@
             Review the goals and briefs. Any ticket details in a brief will also be saved.
           </p>
           <ol class="grid gap-3">
-            {#each details.stages as stage, i}
+            {#each details.template ?? details.stages as stage, i}
               <li class="rounded-12 border border-border-subtle bg-surface-card p-4">
-                <h3 class="font-semibold">{i + 1}. {stage.name}</h3>
+                <h3 class="font-semibold">
+                  {stepNumber(details.template ?? details.stages, i)}. {stage.name}
+                </h3>
+                {pathOptions(stage)}
                 <p class="copyable mt-2 whitespace-pre-wrap">{stage.goal}</p>
                 {#if stage.briefTemplate}<p
                     class="copyable mt-2 whitespace-pre-wrap text-small text-content-secondary"

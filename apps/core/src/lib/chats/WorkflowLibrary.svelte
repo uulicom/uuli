@@ -93,6 +93,8 @@
   const summary: Record<string, string> = {
     'product-ship':
       'Still deciding what to build? Start with a product interview and approve the requirements before coding.',
+    'feature-team':
+      'Mira proposes a list for your approval. Byte builds each feature separately. Leo combines the files and Scout reviews the result.',
     'parallel-fix':
       'Write one brief, design a test and fix the bug in parallel, then review both results.',
     bugfix: 'Reproduce an issue, fix it and check for regressions.',

@@ -15,3 +15,7 @@ read-only. Only the active worker's linked session gets a temporary grant
 end and restart remove authority. Keep standing grants out of the session file.
 Delegated checks revalidate the full command in `live/worker-commands.ts` and run
 offline with the checkout read-only. Other commands follow normal live review.
+
+Chat plans, item expansion and checkout integration follow
+`docs/decisions/2026-12-28_dynamic-team-plans.md`. The reviewed template lives
+in the run events. The active steps and individual assignments live on the run.

@@ -668,6 +668,12 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
         description:
           'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. For new builds include a goal-based projectName. For a solo build omit worker fields to use this AI. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal instead of a single worker. Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. When workers will need to edit files or run checks inside isolated worktrees, include requestedPermissions (autoSave, commands, optional commandPrefixes, and a short reason) so the user can review and approve them once on the launch card. Never request permissions the task does not need. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
         inputSchema: {
+          resultsOnly: z
+            .boolean()
+            .optional()
+            .describe(
+              'Use true for read-only path workflows that exchange results without creating worktrees. No builds, files or permissions.'
+            ),
           requestedPermissions: workerPermissionProposal.optional(),
           projectName: z
             .string()
@@ -696,7 +702,16 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
                   .describe(
                     'Only when continuing an existing checkout, give its completed task ID from handoff_status for a shared worktree. Use one task without a chain.'
                   ),
-                chain: proposedChain.optional(),
+                workflowSlug: z
+                  .string()
+                  .regex(/^[a-z0-9-]{1,80}$/)
+                  .optional()
+                  .describe('Reuse a listed saved path workflow with a new brief. Omit chain.'),
+                chain: proposedChain
+                  .optional()
+                  .describe(
+                    'For branching plans put path on EVERY stage. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for final review rounds.'
+                  ),
                 ...workerFields,
                 goal: z.string().trim().min(1).max(2000).optional(),
                 gate: z.enum(['pause', 'auto']).optional()
@@ -706,7 +721,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
             .max(16)
         }
       },
-      ({ tasks, projectName, requestedPermissions }) =>
+      ({ tasks, projectName, requestedPermissions, resultsOnly }) =>
         answer(turn, name, async () => {
           const proposed = turn.guest
             ? tasks.map((t) =>
@@ -717,7 +732,8 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
             turn,
             proposed,
             projectName,
-            requestedPermissions
+            requestedPermissions,
+            resultsOnly
           );
         })
     );
@@ -1055,6 +1071,17 @@ function buildServer(
           'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Name the decision and give 2 to 4 options with the recommended one first. Put what you tried, why it matters and your recommendation in summary.',
         inputSchema: {
           summary,
+          items: z
+            .array(
+              z.strictObject({
+                title: z.string().trim().min(1).max(100),
+                brief: z.string().trim().min(1).max(2000)
+              })
+            )
+            .min(1)
+            .max(16)
+            .optional()
+            .describe('For a requested split, supply one self-contained assignment per item.'),
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
           options,
           guidance: z
@@ -1074,6 +1101,11 @@ function buildServer(
             .array(
               z.object({
                 id: z.string().trim().min(1).max(256),
+                owner: z
+                  .string()
+                  .max(100)
+                  .optional()
+                  .describe('Exact responsible build step ID from the review assignment.'),
                 severity: z.enum(['blocking', 'suggestion']),
                 file: summary.optional(),
                 line: z.number().int().positive().optional(),

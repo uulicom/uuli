@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import WorkflowPaths from './WorkflowPaths.svelte';
-  import { pathLabel } from './workflow-paths.ts';
+  import { pathLabel, stepNumber, pathLayers } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
@@ -259,7 +259,9 @@
           <span class="text-small font-normal text-content-secondary">Removed</span>{/if} · {headline}
       </span>
       <span class="ms-auto shrink-0 text-content-secondary text-small">
-        Step {ticket.idx + 1} of {ticket.chain.length}
+        {#if details?.stages[0]?.dependsOn}Step {stepNumber(details.stages, ticket.idx)} of {pathLayers(
+            details.stages
+          ).length}{:else}Step {ticket.idx + 1} of {ticket.chain.length}{/if}
       </span>
       <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
     </button>
@@ -291,6 +293,16 @@
         {:else}
           {#if details.stages[0]?.dependsOn}
             <WorkflowPaths stages={details.stages} {agents} progress={steps} />
+            {#if ticket.runstate === 'waiting_gate'}
+              {#each details.stages.filter((s) => s.item && s.dependsOn?.includes(details?.stages[ticket.idx]?.id ?? '')) as assignment}
+                <div class="mt-2 rounded-10 border border-border-subtle p-3 text-small">
+                  <strong>
+                    {stepNumber(details.stages, details.stages.indexOf(assignment))}. {assignment.name}
+                  </strong>
+                  <p class="copyable whitespace-pre-wrap">{assignment.item?.brief}</p>
+                </div>
+              {/each}
+            {/if}
           {/if}
           {#each steps as step, i (step.taskId)}
             {@const prior = steps[i - 1]}
@@ -305,7 +317,10 @@
             {@const update = live?.updates?.at(-1)?.text || live?.steps.at(-1)?.text}
             {#if stage?.dependsOn}
               <p class="mt-4 mb-2 text-small text-accent-label">
-                {stage.name} · {pathLabel(details.stages, stage)}
+                {stepNumber(details.stages, details.stages.indexOf(stage))}. {stage.name} · {pathLabel(
+                  details.stages,
+                  stage
+                )}
               </p>
             {:else if prior && prior.stage !== step.stage}
               <p class="flex items-center gap-3 text-caption text-content-secondary my-5">
