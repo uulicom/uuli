@@ -80,6 +80,21 @@ export async function GET({ url }) {
       { headers: { 'cache-control': 'no-store' } }
     );
   }
+  // Mode setup only needs this login's grant. Don't enumerate servers or inspect programs.
+  if (url.searchParams.has('autoTools')) {
+    const id = url.searchParams.get('profile');
+    const headers = { 'cache-control': 'no-store' };
+    if (!id || !chatToolsAvailable() || access?.privateMode) return json(null, { headers });
+    return forProfile(id, async (selected) => {
+      const preview = await chatPreview(selected?.agent);
+      return json(
+        preview?.connectors && (await fullTextAllowed(selected))
+          ? { toolProfile: id, driver: preview.driver, autoTools: preview.autoTools === true }
+          : null,
+        { headers }
+      );
+    });
+  }
   if (url.searchParams.has('preview')) {
     const primary = access?.agent;
     const choices =
