@@ -4,6 +4,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import { chatModes, faster, modes, type ChatMode, type ModeScope } from './models.ts';
   let {
@@ -14,6 +15,7 @@
     active = false,
     style,
     provider,
+    profile,
     onchange
   }: {
     value: ChatMode;
@@ -23,11 +25,13 @@
     active?: boolean;
     style: string;
     provider: string;
-    onchange: (value: ChatMode, scope?: ModeScope) => void;
+    profile: string;
+    onchange: (value: ChatMode, scope?: ModeScope, autoDriver?: string) => void;
   } = $props();
   const uid = $props.id();
   let compare: HTMLDialogElement;
-  let pending = $state<{ mode: ChatMode; scope: ModeScope } | undefined>();
+  type Tools = { toolProfile: string; driver: string; autoTools: boolean };
+  let pending = $state<{ mode: ChatMode; scope: ModeScope; tools: Tools | null; optIn: boolean }>();
   let loading = $state(false);
   const commands = $derived(!managedOnly && platform.can('live-commands'));
   const choices = $derived(chatModes(commands, value));
@@ -50,10 +54,17 @@
     if (!faster(mode) && !active) return onchange(mode);
     loading = true;
     try {
-      const scope = chat
-        ? await get<ModeScope>('/api/chat-models?scope=1&chat=' + encodeURIComponent(chat))
-        : { downloads: false };
-      pending = { mode, scope };
+      const [scope, tools] = await Promise.all([
+        chat
+          ? get<ModeScope>('/api/chat-models?scope=1&chat=' + encodeURIComponent(chat))
+          : { downloads: false },
+        mode === 'auto' && !managedOnly
+          ? get<Tools | null>(
+              '/api/agent-tools?autoTools&profile=' + encodeURIComponent(profile)
+            ).catch(() => null)
+          : null
+      ]);
+      pending = { mode, scope, tools: tools?.toolProfile === profile ? tools : null, optIn: false };
     } catch {
       toast('Couldn’t check this session. Try again.');
     } finally {
@@ -141,15 +152,17 @@
   <Confirm
     title={'Use ' + modes.find((m) => m.value === next.mode)?.label + ' in this chat?'}
     confirm="Use mode"
+    wide={next.mode === 'auto'}
+    contained
     danger={false}
     busy={locked}
     oncancel={() => (pending = undefined)}
     onconfirm={() => {
-      onchange(next.mode, next.scope);
+      onchange(next.mode, next.scope, next.optIn ? next.tools?.driver : undefined);
       pending = undefined;
     }}
   >
-    <div class="text-small text-content-secondary grid gap-2">
+    <div class="text-small text-content-secondary grid gap-2 overflow-y-auto">
       <p class="text-content font-medium wrap-anywhere">
         {provider} · {next.scope.folder ??
           next.scope.project ??
@@ -173,14 +186,40 @@
                 : 'Uuli can start a new isolated worktree for this project.'}
             </p>{/if}
           <p>
-            Allow public page reads in this chat. Sites receive full addresses.{#if !linux}
-              Allow package and Git downloads when enabled.{/if}
-            {#if platform.macDesktop}When you ask, Uuli can check out a PR, run its code in the
-              sandbox and open the preview in your browser without asking again. The page can make
-              network requests. Uuli can publish commits and merge when green on explicit request.{/if}
+            Read public pages in this chat. Sites receive full addresses.{#if !linux}{' '}
+              Use package and Git downloads when enabled.{/if}
           </p>
+          {#if platform.macDesktop}<p>
+              On request, Uuli can check out a PR, run it in the sandbox and open a browser preview
+              with network access. Publishing commits and merging when green need an explicit
+              request.
+            </p>{/if}
         {/if}
         <p>Switch back to Ask me to remove these shortcuts.</p>
+        {#if next.mode === 'auto' && next.tools}
+          <div class="border-border-subtle mt-1 flex items-start gap-3 border-t pt-3">
+            <div class="min-w-0 flex-1">
+              <p class="text-content font-medium">
+                {next.tools.autoTools
+                  ? 'Connected tools allowed in Auto'
+                  : 'Allow connected tools in Auto'}
+              </p>
+              <p id={uid + '-tools'} class="mt-1">
+                In all Auto chats, {provider} can send messages, edit and delete data without asking.
+                This includes connections you enable later.
+                {#if next.tools.autoTools}Manage in Settings → Sharing &amp; tools.{/if}
+              </p>
+            </div>
+            {#if !next.tools.autoTools}
+              <Toggle
+                label="Allow connected tools in Auto"
+                describedBy={uid + '-tools'}
+                checked={next.optIn}
+                onchange={(on) => (next.optIn = on)}
+              />
+            {/if}
+          </div>
+        {/if}
       {:else}
         <p>{detail[next.mode]} Mode shortcuts end now. Manual approvals stay in place.</p>
       {/if}

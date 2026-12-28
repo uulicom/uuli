@@ -53,8 +53,17 @@ test('reviewing a secondary profile uses the composer registry and leaves the pr
         )
       } as Parameters<typeof GET>[0])
     ).json();
+  const mode = async () => {
+    const response = await GET({
+      url: new URL('http://localhost/api/agent-tools?autoTools&profile=' + encodeURIComponent(id))
+    } as Parameters<typeof GET>[0]);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  };
   await assert.rejects(get(), { status: 409 });
+  await assert.rejects(mode(), { status: 409 });
   await db.setSetting(key, true);
+  assert.equal(await mode(), null);
   await post({ toolProfile: id, driver: 'claude-sdk', connectors: true });
   const state = await get();
   assert.equal(state.toolProfile, id);
@@ -62,7 +71,9 @@ test('reviewing a secondary profile uses the composer registry and leaves the pr
   assert.equal(state.autoTools, false);
   const auto = { toolProfile: id, driver: 'claude-sdk', autoTools: true };
   await assert.rejects(post({ ...auto, autoTools: 'true' }), { status: 403 });
+  assert.deepEqual(await mode(), { ...auto, autoTools: false });
   await post(auto);
+  assert.deepEqual(await mode(), auto);
   assert.equal((await get()).autoTools, true);
   assert.equal((await chatPreview(agent))?.autoTools, undefined);
   const program = state.programs[0].id;
@@ -73,6 +84,7 @@ test('reviewing a secondary profile uses the composer registry and leaves the pr
   await post({ toolProfile: id, program, enableProgram: false });
   assert.equal((await get()).programs[0].enabled, false);
   await post({ toolProfile: id, driver: 'claude-sdk', connectors: false });
+  assert.equal(await mode(), null);
   await post({ toolProfile: id, driver: 'claude-sdk', connectors: true });
   assert.equal((await get()).autoTools, false);
   await db.setSetting(key, false);

@@ -193,27 +193,35 @@
 
   async function choose(
     next: ChatChoice | null,
-    reviewed?: ModeScope,
-    switchProfile?: string,
-    useFolder?: ChatModels['offer']
+    {
+      reviewed,
+      switchProfile,
+      useFolder,
+      autoDriver
+    }: {
+      reviewed?: ModeScope;
+      switchProfile?: string;
+      useFolder?: ChatModels['offer'];
+      autoDriver?: string;
+    } = {}
   ) {
     if (locked || !data) return;
-    if (!chat && !defaults) {
-      home = next;
-      return;
-    }
+    const fromHome = !chat && !defaults;
     saving = true;
     const version = ++generation;
     try {
-      const result = await send<{ choice?: ChatChoice | null }>(
-        '/api/chat-models',
-        'POST',
-        defaults
-          ? { defaults: true, choice: next }
-          : { chat, choice: next, reviewed, switchProfile, useFolder }
-      );
+      const result = fromHome
+        ? {}
+        : await send<{ choice?: ChatChoice | null }>(
+            '/api/chat-models',
+            'POST',
+            defaults
+              ? { defaults: true, choice: next }
+              : { chat, choice: next, reviewed, switchProfile, useFolder }
+          );
       if (version !== generation) return;
-      if (defaults && active && next?.override) active.saved = next.override;
+      if (fromHome) home = next;
+      else if (defaults && active && next?.override) active.saved = next.override;
       else {
         data.choice = switchProfile || useFolder ? (result.choice ?? null) : next;
         if (disabled && reviewed)
@@ -221,6 +229,18 @@
             'Mode updated. Existing prompts still need a response. Native tools use the new mode next turn.'
           );
         window.dispatchEvent(new Event('uuli-download-access'));
+      }
+      // Opt in only after the reviewed mode change succeeds, never on Cancel or a stale chat.
+      if (autoDriver && next?.mode === 'auto') {
+        try {
+          await send('/api/agent-tools', 'POST', {
+            toolProfile: next.profile,
+            driver: autoDriver,
+            autoTools: true
+          });
+        } catch {
+          toast('Auto is on. Couldn’t confirm tool access. Check Sharing & tools in Settings.');
+        }
       }
     } catch {
       toast('Couldn’t save this AI choice. Check your profile and try again.');
@@ -273,18 +293,14 @@
     // Recheck it on the server and discard any previous automatic approvals.
     if (chat && choice && !active) {
       const hasModes = canPickMode(next);
-      void choose(
-        hasModes ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile },
-        undefined,
-        profile
-      );
+      void choose(hasModes ? { profile, mode: mode === 'plan' ? 'plan' : 'ask' } : { profile }, {
+        switchProfile: profile
+      });
       return;
     }
-    void choose(
-      keep ? { profile, mode } : profile === data?.primary ? null : { profile },
-      undefined,
-      profile
-    );
+    void choose(keep ? { profile, mode } : profile === data?.primary ? null : { profile }, {
+      switchProfile: profile
+    });
   }
   // A saved choice can disappear after a change to the primary account. Selecting
   // a replacement never retries the turn or carries over a more permissive mode.
@@ -392,14 +408,18 @@
           {#key (chat ?? 'home') + profile.id}
             <ModePicker
               managedOnly={profile.cli === 'acp'}
+              profile={profile.id}
               {chat}
               {locked}
               active={disabled}
               {style}
               value={choice?.mode ?? 'ask'}
               provider={AI_NAME[profile.cli] + ' · ' + profile.label}
-              onchange={(mode, scope) =>
-                void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
+              onchange={(mode, scope, driver) =>
+                void choose(
+                  { profile: profile.id, override: choice?.override, mode },
+                  { reviewed: scope, autoDriver: driver }
+                )}
             />
           {/key}
         {/if}
@@ -412,7 +432,7 @@
               ? 'Use native tools and commands in a new isolated worktree for '
               : 'Use native tools and commands directly in ') + data.offer.project}
             onclick={() =>
-              void choose({ profile: profile.id, mode: 'auto' }, undefined, undefined, data?.offer)}
+              void choose({ profile: profile.id, mode: 'auto' }, { useFolder: data?.offer })}
           >
             Use folder Auto · {data.offer.isolated ? '' : 'Direct checkout · '}{data.offer.project
               .split('/')
@@ -549,6 +569,9 @@
             {/each}
           </span>
         {/if}
+        {#if chat && active.pageAccess}
+          {@render forgetPages(active.pageAccess)}
+        {/if}
       </div>
     {/if}
     {#if platform.linuxDesktop && active && active.cli !== 'ollama' && active.cli !== 'lmstudio' && chat && !defaults}
@@ -564,25 +587,8 @@
     {#if !defaults && active?.textLimit}
       <TextLimit limit={active.textLimit} agent={agentChat} />
     {/if}
-    {#if (chat || defaults) && active?.pageAccess}
-      <div
-        class="text-caption text-content-secondary flex w-full flex-wrap items-center gap-x-2 px-2 py-1"
-      >
-        {#if active.pageAccess === 'always'}<Icon name="rocket" size={14} />{/if}
-        <span>
-          Public pages allowed {active.pageAccess === 'chat'
-            ? 'in this chat'
-            : 'across chats with this profile'}
-        </span>
-        <button
-          type="button"
-          class="pressable text-accent-label font-medium hover:underline"
-          disabled={revoking || saving}
-          onclick={() => void askAgain()}
-        >
-          {choice?.mode === 'auto' ? 'Remove saved access' : 'Ask each time'}
-        </button>
-      </div>
+    {#if defaults && active?.pageAccess}
+      {@render forgetPages(active.pageAccess)}
     {/if}
   </div>
 {:else if failed}
@@ -598,3 +604,14 @@
     <LinkLine line={NO_AI_LINE} /> Search this computer with {platform.shortcut.label('K')}.
   </p>
 {/if}
+
+{#snippet forgetPages(scope: 'chat' | 'always')}
+  <button
+    type="button"
+    class="pressable text-small text-accent-label rounded-6 px-2 py-1 font-medium hover:underline"
+    disabled={revoking || saving}
+    onclick={() => void askAgain()}
+  >
+    Forget saved public page access for {scope === 'chat' ? 'this chat' : 'this profile'}
+  </button>
+{/snippet}
