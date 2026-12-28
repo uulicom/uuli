@@ -96,6 +96,7 @@ test('drafting sends only the task and team labels and neither persists nor laun
   assert.equal(fake.runs.length, 1);
   assert.match(fake.runs[0].input, /Build an orchard/);
   assert.match(fake.runs[0].input, /Mira/);
+  assert.match(fake.runs[0].input, /what that worker owns.*what it hands off and where it stops/);
   assert.doesNotMatch(
     fake.runs[0].input,
     /Follow project rules|builtin-builder|Ask about the user journey/

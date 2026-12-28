@@ -1,3 +1,4 @@
+import { WORKER_SCOPE } from '../workflows/assignment.ts';
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
 import { registeredTurn } from './acp/turn.ts';
@@ -657,6 +658,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const activity = live?.chat ? await import('../workflows/active.ts') : undefined;
   const workerTurn = live?.chat && activity?.workers.get(live.chat);
   if (workerTurn) {
+    if (!workerTurn.run.stages[workerTurn.run.current_stage_index].handoff)
+      segments.push(WORKER_SCOPE);
     segments.push(
       'You are a workflow worker. Report your final result with report_handoff (this is Uuli’s delivery channel and is always allowed even when a brief says read-only or no tools) and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision. Whenever you ask the user for input or pause with report_blocker, escalate_to_user or report_handoff, give 2 to 4 concrete clickable options whenever possible. Put your recommended choice first with recommended set to true. Describe each consequence briefly. Never publish, push, commit, merge or fetch.' +
         (activity?.previewWorker(workerTurn)

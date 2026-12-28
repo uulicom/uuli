@@ -220,21 +220,26 @@ async function queueStep(
     verify && goal,
     verify && builder?.receipt?.summary,
     list,
-    !builder?.receipt && extra
+    !builder?.receipt && extra && 'Handoff input (context only)\n' + extra
   ]
     .filter(Boolean)
     .join('\n\n');
+  const sharedBrief =
+    run.stages.length > 1 && run.stages.every((s) => s.briefTemplate === stage.briefTemplate);
+  const briefLabel = sharedBrief
+    ? 'Shared project brief (background only)'
+    : 'Supporting brief for this stage';
   for (const worker of workers) {
     const task = randomUUID();
     const brief = [
       (fix || verify) && focus,
       (fix || verify) && 'Original stage brief (reference)',
-      worker.instructions,
-      stage.goal,
-      stage.briefTemplate,
+      worker.instructions && 'Agent background\n' + worker.instructions,
+      stage.goal && 'Stage goal\n' + stage.goal,
+      stage.briefTemplate && briefLabel + '\n' + stage.briefTemplate,
       stage.item && 'Your assignment only: ' + JSON.stringify(stage.item),
       stage.issues && 'Fix these assigned blockers: ' + JSON.stringify(stage.issues),
-      ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
+      ...Object.values(run.artifacts).map((a) => 'Input: ' + a.title + '\n' + a.content),
       !fix && !verify && focus,
       scope &&
         'This branch covers only the following part of the approved spec. Implement or review only this scope and verify its acceptance criteria.\n' +
