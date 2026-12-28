@@ -9,19 +9,21 @@ import { integrationInputs } from './expansion.ts';
 // Several of them can be the same agent. The stage identifies the checkout.
 export async function reviewBuilders(tx: Tx, run: Run, result: HandoffReceipt | null) {
   const review = run.stages[run.current_stage_index];
-  const source = review.workspace.fromStageId;
+  // Older paused tasks can lack workspace and receipt metadata. Keep their
+  // ordinary question cards available when restoring the whole stream.
+  const source = review.workspace?.fromStageId;
   if (
     !result ||
     run.current_stage_index !== run.stages.length - 1 ||
     review.role !== 'review' ||
-    review.workspace.mode !== 'shared_worktree' ||
+    review.workspace?.mode !== 'shared_worktree' ||
     !source ||
     !review.dependsOn?.includes(source) ||
     !(
       result.guidance?.trim() ||
-      (result.outcome === 'blocked' && result.summary.trim()) ||
+      (result.outcome === 'blocked' && result.summary?.trim()) ||
       result.findings?.some(activeBlocker) ||
-      result.checks.some((c) => !c.passed)
+      result.checks?.some((c) => !c.passed)
     )
   )
     return [];
