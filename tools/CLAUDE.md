@@ -8,3 +8,4 @@ Developer tooling, never part of Uuli.app.
 - `multilingual/CLAUDE.md`. How Uuli reads every language: the score calibration between the English and multilingual embedding models, and the one shared model with the reaction, moment and question heads (invented questions in eight languages, labelled twice, tested on hand-written ones).
 - `persona-env/CLAUDE.md`. The environment creator: invented people as synthetic home folders, with golden questions that `npm run eval -w @uuli/core` scores.
 - `blind/CLAUDE.md`. Blind test runs: invented people use a scratch copy of Uuli for their own tasks through a browser, and the gaps they hit are merged into one report to compare run by run.
+- `recall-scale/CLAUDE.md`. Offline passage retrieval experiments with invented text.

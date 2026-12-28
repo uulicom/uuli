@@ -1,0 +1,26 @@
+# Passage recall at scale
+
+Run from the checkout root on a development Mac with Node 24, bundled models and native PostgreSQL assets. Use fresh scratch directories. Five million passages need about 45 GB free and memory for a 20 GB index build plus workers. Only generated text is used. The loader replaces indexes in its disposable database.
+
+For a quick test omit the encoding loop and set n=315. For a smaller scale use one shard per 10,000 rows. Reuse the same database across revisions with a fresh label for each measurement. Never run two database commands on it at once.
+
+```sh
+set -e
+T=tools/recall-scale
+D=$(mktemp -d /private/tmp/recall.XXXXXX)
+echo "$D"
+touch "$D/encode.log"
+n=5000000
+for i in {0..9}; do
+  UULI_EMBEDDER=multilingual-e5-small node "$T/encode.mjs" "$D" "$i" 10 500 >>"$D/encode.log" 2>&1 &
+done
+wait
+node "$T/load.mjs" "$D" "$n"
+node "$T/measure.mjs" "$D" "$n" trial
+```
+
+For incremental controls use a separate fresh 100,000-row database. Run control.mjs with the scratch path and mixed, late or early as the next argument before measuring. Each control truncates and reinserts the synthetic rows against the live index. Record the order of controls since physical order can carry over.
+
+The first 84 queries cover 36 designated passages, including four variants of each of 16 questions and 20 persona probes. Check first place and presence in the first ten. The 315 fixed records are followed by short English notes from eight templates. Sixteen common-topic controls run when the background is large enough. The final 16 questions have no answer. Count returned evidence separately from correctness. A match can still be irrelevant or out of date. No generated answers are scored.
+
+The runner calls explicit chat search with the local model and fixed time, one untitled file per passage. Timings exclude query embedding. This stress test probes rare topics surrounded by repeated patterns. It cannot estimate typical customer accuracy. Keep generated files in scratch.
