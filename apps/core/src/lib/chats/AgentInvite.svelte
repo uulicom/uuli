@@ -117,6 +117,8 @@
   const routeKey = $derived(JSON.stringify([tagged.map((a) => a.id), leading.map((a) => a.id)]));
   let override = $state<{ key: string; guests: boolean }>();
   const asking = $derived(override?.key === routeKey ? (override.guests ? tagged : []) : leading);
+  let expanded = $state(false);
+  const people = $derived(asking.length ? asking : tagged);
   export function addresses() {
     return { agents: asking, library, loading: !library && /(?:^|\s)@/u.test(text) };
   }
@@ -380,41 +382,81 @@
 </div>
 {#if tagged.length}
   <div
-    class="flex min-w-0 flex-wrap items-center gap-1.5 rounded-14 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
+    class="agent-route order-first basis-full min-w-0 text-small"
     role="group"
     aria-label="Message routing"
   >
-    <span>{asking.length ? 'Asking' : 'To ' + host + ' · referencing'}</span>
-    {#each asking.length ? asking : tagged as a, i (a.id)}
-      {#if i}{asking.length ? '&' : ','}{/if}
-      <button
-        type="button"
-        aria-label={'Remove ' + a.name}
-        title={a.name + ' · ' + AI_NAME[a.target.cli]}
-        class="flex items-center gap-1 rounded-full font-semibold hover:bg-surface-card"
-        onclick={() => remove(a.id)}
-      >
-        <AgentFace agent={a} size={20} />@{a.name}<Icon name="x" size={12} />
-      </button>
-    {/each}
-    {#if asking.length}in chat{/if}
-    <button
-      type="button"
-      class="ms-auto border-s border-border-control ps-2 font-medium hover:underline"
-      onclick={() => {
-        override = { key: routeKey, guests: !asking.length };
-        box?.focus();
-      }}
-    >
-      {asking.length ? 'Send to ' + host + ' instead' : 'Ask them in chat instead'}
-    </button>
+    <div class="rounded-12 bg-accent-surface text-accent-label">
+      <div class="route-line flex items-center justify-between gap-1 px-2 py-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onclick={() => (expanded = !expanded)}
+          class="inline-flex gap-2 items-center min-w-0 rounded-8 py-1 px-1 font-medium hover:bg-surface-card"
+        >
+          <span class="faces flex shrink-0 -space-x-1.5">
+            {#each people.slice(0, 4) as a (a.id)}
+              <span class="grid rounded-full ring-2 ring-accent-surface">
+                <AgentFace agent={a} size={21} />
+              </span>
+            {/each}
+          </span>
+          <span class="truncate">
+            {#if asking.length}Asking {people.length === 1
+                ? '@' + people[0].name
+                : people.length + ' agents'} in chat
+            {:else}To {host} · {people.length === 1
+                ? '@' + people[0].name
+                : people.length + ' references'}{/if}
+          </span>
+          <Icon
+            name="chevron-down"
+            class={expanded ? 'rotate-180 shrink-0' : 'shrink-0'}
+            size={14}
+          />
+        </button>
+        <button
+          type="button"
+          class="rounded-8 px-2 py-1 font-medium hover:bg-surface-card max-w-[46%] wrap-anywhere"
+          onclick={() => {
+            override = { key: routeKey, guests: !asking.length };
+            expanded = false;
+            box?.focus();
+          }}
+        >
+          {asking.length ? 'Send to ' + host : 'Ask in chat'}
+        </button>
+      </div>
+      {#if expanded}
+        <div
+          class="border-t border-border-subtle flex flex-wrap gap-1.5 p-2 overflow-y-auto max-h-32"
+        >
+          {#each people as a (a.id)}
+            <button
+              type="button"
+              aria-label={'Remove ' + a.name}
+              title={a.name + ' · ' + AI_NAME[a.target.cli]}
+              class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-surface-card px-2 py-1 font-medium hover:bg-surface-card-hover"
+              onclick={() => remove(a.id)}
+            >
+              <AgentFace agent={a} size={20} /><span class="truncate">@{a.name}</span><Icon
+                name="x"
+                size={13}
+                class="shrink-0"
+              />
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#if asking.length && !limitedGuest(library, asking)}
+      <p class="mt-1 text-caption text-content-muted">
+        {Array.from(new Set(asking.map((a) => AI_NAME[a.target.cli]))).join(' · ')} · Guests can search
+        this chat for up to three excerpts. With live reads on, they can check run results and read project
+        files.
+      </p>
+    {/if}
   </div>
-  {#if asking.length && !limitedGuest(library, asking)}
-    <span class="basis-full text-caption text-content-muted">
-      {asking.map((a) => AI_NAME[a.target.cli]).join(' · ')} · Guests can search this chat for up to three
-      excerpts. With live reads on, they can check run results and read project files.
-    </span>
-  {/if}
 {/if}
 {#if !open && !tagged.length && suggested.length}<button
     type="button"
@@ -452,3 +494,27 @@
     }}
   />
 {/if}
+
+<style>
+  .agent-route {
+    container-type: inline-size;
+  }
+  @container (max-width: 23rem) {
+    .faces {
+      display: none;
+    }
+    .route-line {
+      font-size: var(--text-caption);
+      padding-inline: 0.25rem;
+    }
+  }
+  @container (max-width: 16rem) {
+    .route-line {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .route-line button {
+      max-width: 100%;
+    }
+  }
+</style>

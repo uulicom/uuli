@@ -28,6 +28,28 @@ export function chainStages(
   name: (id: string) => string,
   brief = ''
 ): StageDefinition[] {
+  if (chain.some((s) => s.path))
+    return chain.map((s, index) => {
+      const p = s.path;
+      return {
+        id: 'chain-' + (index + 1),
+        name: p?.name || name(s.agentId),
+        agentId: s.agentId,
+        role: s.role,
+        goal: s.goal,
+        interaction: 'autonomous',
+        parallelism: 'single',
+        gate: s.gate,
+        briefTemplate: brief,
+        dependsOn: p?.after.map((i) => 'chain-' + i),
+        forEach: p?.forEach,
+        integrate: p?.integrate,
+        revisions: p?.revisions,
+        workspace: p?.filesFrom
+          ? { mode: 'shared_worktree', fromStageId: 'chain-' + p.filesFrom }
+          : { mode: 'new_worktree' }
+      };
+    });
   return withRework(
     chain.map(({ agentId, role, goal, workspace, gate }, index) => ({
       id: 'chain-' + (index + 1),

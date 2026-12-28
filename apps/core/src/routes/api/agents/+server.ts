@@ -287,6 +287,10 @@ export async function GET({ url }) {
         spec: workerSpec(first?.id, first?.target),
         id: s.id,
         dependsOn: s.dependsOn,
+        item: (s as Step).item,
+        forEach: s.forEach,
+        integrate: s.integrate,
+        revisions: s.revisions,
         name: s.name,
         role: s.role,
         goal: s.goal,
@@ -325,7 +329,7 @@ export async function GET({ url }) {
     );
     const events = await db.query(
       `select kind,payload from workflow_events where run_id=$1 and
-      (kind in ('review','orchestrator_answer') or
+      (kind in ('review','orchestrator_answer','path_template') or
        (kind='proposal' and task_id=$2 and created_at >=
           (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
        order by created_at,id`,
@@ -347,9 +351,17 @@ export async function GET({ url }) {
           return url ? [{ name: p.service || 'Preview', url }] : [];
         })
       : [];
+    const integration = stages.some((s) => s.integrate)
+      ? await (
+          await import('#lib/server/workflows/integration.ts')
+        )
+          .integrationReview(row.run_id, row.version)
+          .catch(() => undefined)
+      : undefined;
     return json(
       {
         pull,
+        integration: integration?.task === task ? integration : undefined,
         buildPlan: (await buildChoices(row.run_id))?.plan,
         previews,
         linked: Object.keys(links ?? {}).length > 0,
@@ -357,6 +369,7 @@ export async function GET({ url }) {
         slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
+        template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
         steps: [
           ...steps.rows.map(({ target, ...step }) => ({
@@ -638,7 +651,7 @@ export async function POST({ request }) {
               async () => (await requestChanges(id, version, content)) || error(409)
             )
           : decision === 'resume'
-            ? await resume(id, version, content, body.switchTo)
+            ? await resume(id, version, content, body.switchTo, undefined, body.integration)
             : await decide(db, id, version, decision, content, builds, choices?.choices);
     if (!ok) error(409);
     void drain();

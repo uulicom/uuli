@@ -12,6 +12,8 @@ import { type ChatBatch } from '../../permits/types.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { saveProposal, waiting } from '../workflows/proposals.ts';
 import { addProfile, resolveWorker, workerSpec, type RequestedWorker } from '../workflows/spec.ts';
+import { chainStages } from '../../chats/handoff-plan.ts';
+import { pathProblem } from '../../chats/workflow-paths.ts';
 import type { Proposed } from '../workflows/chain-schema.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { sameProfile } from '../chat-context.ts';
@@ -250,7 +252,30 @@ export async function handoffRoster(chat: string, question = '') {
   const roster = safe
     .map((a) => a.name.replace(/\s+/g, ' ') + ' (' + a.id + ', ' + a.role + ')')
     .join(', ');
-  return refs.length ? roster + '\nReferenced in this message: ' + JSON.stringify(refs) : roster;
+  const flows = await availablePlans(rows[0].folder_id ?? undefined);
+  const list = flows
+    .filter((f) => !aimedAtAi(f.name) && !hasToken(f.name))
+    .slice(0, 40)
+    .map((f) => ({ name: f.name, workflowSlug: f.slug }));
+  return (
+    roster +
+    (refs.length ? '\nReferenced in this message: ' + JSON.stringify(refs) : '') +
+    (list.length ? '\nAvailable path workflows: ' + JSON.stringify(list) : '')
+  );
+}
+async function availablePlans(folder?: string) {
+  const { library } = await import('../workflows/library.ts');
+  return (await library((await memory()).db, folder)).filter(
+    (f) =>
+      f.stages[0]?.dependsOn &&
+      f.stages.every(
+        (s) =>
+          s.agentId &&
+          !s.targetOverride &&
+          !s.briefTemplate &&
+          s.workspace.mode !== 'attach_pr_or_branch'
+      )
+  );
 }
 
 // A dispatch freezes the reviewed assignment. Later profile or folder edits must
@@ -272,7 +297,7 @@ export async function handoffBrief(chat: string, parent: string) {
 }
 
 type RequestTask = Omit<ChatBatch['tasks'][number], 'chain'> &
-  RequestedWorker & { chain?: Proposed[] };
+  RequestedWorker & { chain?: Proposed[]; workflowSlug?: string };
 export type Proposal = {
   parent: string;
   where: Destination;
@@ -286,7 +311,8 @@ export async function startChats(
   turn: LiveTurn,
   requested: RequestTask[],
   projectName?: string,
-  proposedPermissions?: ChatBatch['proposedPermissions']
+  proposedPermissions?: ChatBatch['proposedPermissions'],
+  resultsOnly = false
 ) {
   const parent = turn.chat;
   const line = turn.list?.line;
@@ -297,10 +323,63 @@ export async function startChats(
     requested.some((t) => hasToken(t.title + t.brief) || /[\r\n]/.test(t.title))
   )
     return said('Use distinct titles and omit sensitive or withheld details from each handoff.');
+  if (requested.some((t) => t.workflowSlug)) {
+    const folder = (await destination(parent, line, turn))?.folder;
+    const flows = await availablePlans(folder);
+    const resolved: RequestTask[] = [];
+    for (const { workflowSlug, ...t } of requested) {
+      if (!workflowSlug) {
+        resolved.push(t);
+        continue;
+      }
+      const matching = flows.filter((f) => f.slug === workflowSlug);
+      if (t.chain || matching.length !== 1)
+        return said('Choose one available workflow by its exact slug, without a chain.');
+      const stages = matching[0].stages;
+      const position = (id: string) => stages.findIndex((s) => s.id === id) + 1;
+      resolved.push({
+        ...t,
+        chain: stages.map((s) => ({
+          agentId: s.agentId,
+          role: s.role,
+          goal: s.goal,
+          gate: s.gate,
+          path: {
+            name: s.name,
+            after: s.dependsOn!.map(position),
+            filesFrom: s.workspace.fromStageId ? position(s.workspace.fromStageId) : undefined,
+            forEach: s.forEach,
+            integrate: s.integrate,
+            revisions: s.revisions
+          }
+        }))
+      });
+    }
+    requested = resolved;
+  }
   const ordered = requested.some((t) => t.chain);
   const preview = requested.some((t) => t.preview);
+  if (
+    resultsOnly &&
+    (requested.length !== 1 ||
+      projectName ||
+      proposedPermissions ||
+      preview ||
+      !requested[0]?.chain?.length ||
+      requested[0].chain.some(
+        (s) =>
+          !s.path ||
+          s.path.filesFrom ||
+          s.path.integrate ||
+          s.path.revisions ||
+          s.workspace === 'shared_worktree' ||
+          s.role === 'build' ||
+          (s.mode && s.mode !== 'plan')
+      ))
+  )
+    return said('Use one read-only path plan without builds, permissions or worktrees.');
   const building =
-    ordered ||
+    (ordered && !resultsOnly) ||
     !!(
       projectName ||
       preview ||
@@ -321,6 +400,7 @@ export async function startChats(
   const where = await destination(parent, line, turn);
   if (!where || turn.signal.aborted)
     return said('Check the current chat, AI and project before starting chats.');
+  if (resultsOnly && where.hidden) return refuse('Review the plan from a shared chat.');
   if (building) {
     if (where.hidden && (ordered || !where.project))
       return refuse('Start a new shared chat to set up this project. This chat stays private.');
@@ -360,7 +440,41 @@ export async function startChats(
             refused: true as const
           };
         const { role, goal, workspace, gate } = stage;
-        stages.push({ agentId: worker.agentId, role, goal, workspace, gate, mode: stage.mode });
+        const path = stage.path;
+        if (path && hasToken(path.name ?? ''))
+          return refuse('Remove withheld details from step names.');
+        // Snapshot the saved mode for the launch review. The planner cannot grant
+        // elevated access. The selected card mode is revalidated at dispatch.
+        const target =
+          path && stage.agentId ? agents.find((a) => a.id === worker.agentId)?.target : undefined;
+        const savedMode =
+          target && supportsAuto(target.cli) && where.developer?.isolated ? target.mode : undefined;
+        const defaultMode =
+          path?.integrate && (!savedMode || savedMode === 'plan') ? 'ask' : savedMode;
+        stages.push({
+          agentId: worker.agentId,
+          role: role ?? (path?.revisions ? 'review' : undefined),
+          goal,
+          workspace: path ? (path.filesFrom ? 'shared_worktree' : 'new_worktree') : workspace,
+          gate,
+          mode: resultsOnly ? 'plan' : (stage.mode ?? defaultMode),
+          ...(path && { path })
+        });
+      }
+      if (stages.some((s) => s.path)) {
+        const issue = pathProblem(
+          chainStages(
+            stages.map((s) => ({
+              ...s,
+              mode: s.mode ?? 'ask',
+              role: s.role ?? 'custom',
+              gate: s.gate ?? 'auto',
+              workspace: s.workspace ?? 'new_worktree'
+            })),
+            (id) => id
+          )
+        );
+        if (issue) return refuse(issue);
       }
       tasks.push({ ...task, chain: stages });
     } else {
@@ -398,7 +512,7 @@ export async function startChats(
   if (tasks.some((t) => t.chain)) {
     const sameFolder =
       where.folder && where.folderProject && where.project?.shown === where.folderProject;
-    if (!sameFolder) {
+    if (!resultsOnly && !sameFolder) {
       const { registeredProject } = await import('../projects.ts');
       needsProject =
         !where.project ||
@@ -406,6 +520,7 @@ export async function startChats(
         !(await registeredProject(where.project.shown));
     }
     if (
+      !resultsOnly &&
       !needsProject &&
       (where.project?.kind !== 'code' || (!where.base && !where.developer?.isolated))
     )
@@ -448,7 +563,8 @@ export async function startChats(
     turn.guest?.id ?? (where.context?.startsWith('agent:') ? where.context.slice(6) : undefined);
   // Keep plain chat work available on the phone. A build that needs a copy must never
   // downgrade to a chat-only launch when a client cannot review the destination.
-  const canOffer = !where.project && !where.hidden && !where.developer && !needsProject;
+  const canOffer =
+    !resultsOnly && !where.project && !where.hidden && !where.developer && !needsProject;
   const requiresCopy = building && !ordered;
   if (canOffer && requiresCopy) needsProject = true;
   const offerProject = canOffer && !needsProject;
@@ -513,11 +629,18 @@ export async function startChats(
       reasoning: where.target.effort,
       mode: 'ask'
     },
-    project: where.project?.shown,
-    developer: where.developer ? (where.developer.isolated ? 'isolated' : 'direct') : undefined,
-    base:
-      where.base &&
-      { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
+    ...(resultsOnly && { resultsOnly }),
+    project: resultsOnly ? undefined : where.project?.shown,
+    developer:
+      !resultsOnly && where.developer
+        ? where.developer.isolated
+          ? 'isolated'
+          : 'direct'
+        : undefined,
+    base: resultsOnly
+      ? undefined
+      : where.base &&
+        { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
   // At most one batch per turn, even when a driver retries the tool or issues concurrent calls.
   if (!turn.canStartChats || turn.closed || turn.signal.aborted)
@@ -603,8 +726,7 @@ export async function prepareLaunch(
         chain: choice.chains![i]
       }));
       if (
-        !where.project ||
-        where.project.kind !== 'code' ||
+        (!batch.resultsOnly && where.project?.kind !== 'code') ||
         !(await currentDestination()) ||
         items.some((item) => hasToken(item.brief))
       )
@@ -613,13 +735,13 @@ export async function prepareLaunch(
       await launchChains(
         parent,
         where.folder,
-        where.project.shown,
+        batch.resultsOnly ? undefined : where.project!.shown,
         batchId,
         items,
         agents,
         notes,
         signal,
-        !where.folder || where.project.shown !== where.folderProject,
+        !batch.resultsOnly && (!where.folder || where.project!.shown !== where.folderProject),
         permissions
       );
       accepted += indices.length;

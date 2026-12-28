@@ -1,3 +1,5 @@
+import { chainStages } from '../../chats/handoff-plan.ts';
+import { pathProblem } from '../../chats/workflow-paths.ts';
 import { z } from 'zod';
 import { workerCommand } from '../live/worker-commands.ts';
 import { hasToken } from '../gate/stand-ins.ts';
@@ -32,9 +34,28 @@ export const workerFields = {
   provider: z.enum(['claude', 'codex', 'agy', 'acp', 'grok', 'ollama', 'lmstudio']).optional(),
   model: z.string().trim().min(1).max(200).optional(),
   reasoning: z.string().trim().min(1).max(40).optional(),
-  mode: mode.optional()
+  mode: mode
+    .optional()
+    .describe(
+      'Omit for named builders to use their saved permission mode. Supply an override only when explicitly requested. Use plan for read-only work.'
+    )
 };
+const position = z.number().int().min(1).max(20);
+const path = z.strictObject({
+  name: z.string().trim().min(1).max(100).optional(),
+  after: z.array(position).max(19),
+  filesFrom: position.optional(),
+  forEach: z
+    .strictObject({
+      max: z.number().int().min(1).max(16),
+      concurrency: z.number().int().min(1).max(16)
+    })
+    .optional(),
+  integrate: z.boolean().optional(),
+  revisions: z.number().int().min(0).max(5).optional()
+});
 const stage = z.strictObject({
+  path: path.optional(),
   ...workerFields,
   role: z.enum(['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom']).optional(),
   goal: z.string().trim().min(1).max(3000),
@@ -42,12 +63,18 @@ const stage = z.strictObject({
   gate: z.enum(['pause', 'auto']).optional()
 });
 export const proposedChain = z.array(stage).min(1).max(20);
-const reviewed = stage.omit({ provider: true, model: true, reasoning: true }).required();
+const reviewed = stage
+  .omit({ provider: true, model: true, reasoning: true })
+  .required()
+  .extend({ path: path.optional() });
 export type Proposed = z.infer<typeof stage>;
 export type Reviewed = z.infer<typeof reviewed>;
 
 // Resolve provider requests to a card-local ID before review.
-export type ResolvedStage = Pick<Proposed, 'role' | 'goal' | 'workspace' | 'gate' | 'mode'> & {
+export type ResolvedStage = Pick<
+  Proposed,
+  'path' | 'role' | 'goal' | 'workspace' | 'gate' | 'mode'
+> & {
   agentId: string;
 };
 
@@ -58,7 +85,16 @@ export function reviewedChains(batch: ChatBatch, value: unknown, developer: bool
   if (!parsed.success) return;
   for (const [i, steps] of parsed.data.entries()) {
     if (steps.length !== (batch.tasks[i].chain?.length ?? 0)) return;
+    if (steps.some((s, j) => !!s.path !== !!batch.tasks[i].chain?.[j].path)) return;
+    if (steps.some((s) => s.path) && pathProblem(chainStages(steps, (id) => id))) return;
     for (const [j, s] of steps.entries()) {
+      if (
+        s.path &&
+        (hasToken(s.path.name ?? '') ||
+          (s.path.integrate && s.mode === 'plan') ||
+          s.workspace !== (s.path.filesFrom ? 'shared_worktree' : 'new_worktree'))
+      )
+        return;
       const agent = batch.specialists?.find((a) => a.id === s.agentId);
       if (
         !agent ||
@@ -177,14 +213,36 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
 
   const hasChains = batch.tasks.some((t) => t.chain);
   const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
+  const combine = steps?.some((chain) => chain.some((s) => s.path?.integrate));
+  if (
+    batch.resultsOnly &&
+    (worktrees ||
+      developer ||
+      !steps?.length ||
+      steps.some((chain) =>
+        chain.some(
+          (s) =>
+            s.mode !== 'plan' ||
+            !s.path ||
+            s.path.filesFrom ||
+            s.path.integrate ||
+            s.role === 'build'
+        )
+      ))
+  )
+    return;
+  if (combine && (selection as ChatSelection).combine !== true) return;
   if (
     hasChains &&
-    (!steps || (!worktrees && !developer) || (developer && batch.developer !== 'isolated'))
+    (!steps ||
+      (!batch.resultsOnly && !worktrees && !developer) ||
+      (developer && batch.developer !== 'isolated'))
   )
     return;
   if (!hasChains && chains !== undefined) return;
   return {
     ...(steps ? { chains: steps } : {}),
+    ...(combine && { combine }),
     ...(modes ? { modes: [...modes] } : {}),
     ...(gates ? { gates: [...gates] } : {}),
     ...(briefs ? { briefs: [...briefs] } : {}),

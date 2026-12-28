@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { stepNumber, pathOptions } from './workflow-paths.ts';
   import { reviewURL } from './forge.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
@@ -45,6 +46,7 @@
     type Ticket,
     type Details
   } from './workflow-activity.ts';
+  import IntegrationReview from './IntegrationReview.svelte';
   import TeamActivity from './TeamActivity.svelte';
   import TeamRun from './TeamRun.svelte';
   import BuildPlan from './BuildPlan.svelte';
@@ -147,7 +149,7 @@
           .trim()
           .replace(/[^a-z0-9]+/g, '-'),
         folder: details.folder,
-        stages: details.stages
+        stages: details.template ?? details.stages
       });
       saved = true;
     } catch {
@@ -171,6 +173,7 @@
   );
   let switchProfile = $state('');
   let details = $state<Details>();
+  let approvedFiles = $state(false);
   let patch = $state('');
   let request = 0;
   let drawer = $state<ReturnType<typeof Drawer>>();
@@ -234,6 +237,7 @@
       openChat(t.parent, 'review-run:' + t.id);
       return;
     }
+    approvedFiles = false;
     trigger = event?.currentTarget as HTMLElement;
     changes = '';
     blockerNote = '';
@@ -315,6 +319,10 @@
             : decision === 'refine'
               ? content + '\n\nFeedback\n' + guidance
               : content,
+        integration:
+          decision === 'resume' && approvedFiles && details?.integration
+            ? { task: details.integration.task, digest: details.integration.digest }
+            : undefined,
         switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
       });
       void drawer?.close();
@@ -856,9 +864,12 @@
             Review the goals and briefs. Any ticket details in a brief will also be saved.
           </p>
           <ol class="grid gap-3">
-            {#each details.stages as stage, i}
+            {#each details.template ?? details.stages as stage, i}
               <li class="rounded-12 border border-border-subtle bg-surface-card p-4">
-                <h3 class="font-semibold">{i + 1}. {stage.name}</h3>
+                <h3 class="font-semibold">
+                  {stepNumber(details.template ?? details.stages, i)}. {stage.name}
+                </h3>
+                {pathOptions(stage)}
                 <p class="copyable mt-2 whitespace-pre-wrap">{stage.goal}</p>
                 {#if stage.briefTemplate}<p
                     class="copyable mt-2 whitespace-pre-wrap text-small text-content-secondary"
@@ -955,6 +966,8 @@
                 portal={dialog}
               />
             {/if}
+          {:else if s === 'interrupted' && details.integration}
+            <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
           {:else if s === 'needs_user'}
             <RunGuidance ticket={selected} {details} inline />
           {:else}
@@ -1172,8 +1185,16 @@
                   refresh={() => void drawer?.close()}
                 />
               {:else if ['interrupted', 'paused_quota'].includes(s)}
-                <Button {busy} onclick={() => decide('resume')}>
-                  {switchProfile ? 'Switch and resume' : 'Resume'}
+                <Button
+                  {busy}
+                  disabled={!!details.integration && !approvedFiles}
+                  onclick={() => decide('resume')}
+                >
+                  {details.integration
+                    ? 'Apply and resume'
+                    : switchProfile
+                      ? 'Switch and resume'
+                      : 'Resume'}
                 </Button>
               {/if}
 

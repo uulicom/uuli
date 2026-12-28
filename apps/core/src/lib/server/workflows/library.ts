@@ -18,6 +18,14 @@ import { resolvedFolder, folderDefaults } from '../folder-defaults.ts';
 const key = z.string().regex(/^[a-z0-9-]{1,80}$/);
 const words = z.string().trim().min(1).max(100);
 const stageSchema = z.object({
+  forEach: z
+    .strictObject({
+      max: z.number().int().min(1).max(16),
+      concurrency: z.number().int().min(1).max(16)
+    })
+    .optional(),
+  integrate: z.boolean().optional(),
+  revisions: z.number().int().min(0).max(5).optional(),
   dependsOn: z.array(key).max(19).optional(),
   id: key,
   name: words,
@@ -185,6 +193,45 @@ export function starters() {
         }
       ]
     },
+    {
+      id: 'builtin-feature-team',
+      slug: 'feature-team',
+      name: 'Build and integrate features',
+      stages: [
+        {
+          ...pm,
+          name: 'Define features',
+          dependsOn: [],
+          workspace: { mode: 'new_worktree' },
+          gate: 'pause',
+          goal: 'Investigate the requested ticket or brief. Summarize the acceptance criteria. Return one self-contained item per independent feature, with clear file ownership. Ask for missing information. Do not edit files.'
+        },
+        {
+          ...build,
+          name: 'Build each feature',
+          dependsOn: ['pm'],
+          forEach: { max: 12, concurrency: 3 },
+          workspace: { mode: 'new_worktree' },
+          goal: 'Implement only the assigned feature. Check its acceptance criteria and report the changed files.'
+        },
+        {
+          ...architect,
+          name: 'Integrate changes',
+          dependsOn: ['build'],
+          integrate: true,
+          workspace: { mode: 'new_worktree' },
+          goal: 'Reconcile the combined changes, resolve conflicts and check how the features work together. Summarize the evidence and untested areas.'
+        },
+        {
+          ...review,
+          name: 'Review the implementation',
+          dependsOn: ['plan'],
+          workspace: { mode: 'shared_worktree', fromStageId: 'plan' },
+          revisions: 2,
+          goal: 'Review the combined implementation against the original acceptance criteria. Identify each fixable blocker by its responsible build step ID. Return a single final review.'
+        }
+      ] satisfies StageDefinition[]
+    },
     flow('Bug Hunt & Fix', 'bugfix', [
       { ...architect, goal: 'Diagnose the bug and identify a reproduction.' },
       build,
@@ -278,7 +325,9 @@ export function compile(
         }
         if (!agent?.target.profileId) error(409, 'Choose an available agent.');
         const mode =
-          s.role === 'build' || s.role === 'verify' ? ('ask' as const) : ('plan' as const);
+          s.integrate || s.role === 'build' || s.role === 'verify'
+            ? ('ask' as const)
+            : ('plan' as const);
         return {
           id,
           target: { ...agent.target, mode },
@@ -332,6 +381,7 @@ export function launchRevision(
     .digest('hex');
 }
 const launch = z.object({
+  combine: z.boolean().optional(),
   controls: z
     .array(
       z.object({
@@ -456,6 +506,12 @@ export async function launchBatch(
   const reviewedStages = flow.stages.map((s, i) =>
     controls ? { ...s, gate: controls[i].gate, interaction: controls[i].interaction } : s
   );
+  if (
+    reviewedStages.some(
+      (s, i) => s.integrate && (!parsed.data.combine || !controls || controls[i].mode === 'plan')
+    )
+  )
+    error(400, 'Review the integration and choose an editing mode.');
   const steps = compile(reviewedStages, agents, notes);
   if (steps.some((s) => s.workers.some((w) => !w.target.profileId))) error(409);
   for (const stage of steps)

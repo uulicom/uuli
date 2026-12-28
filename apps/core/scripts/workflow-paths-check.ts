@@ -9,25 +9,43 @@ import { readFile } from 'node:fs/promises';
 import { starterAgents } from '#lib/server/workflows/builtins.ts';
 import { starters, compile, definition } from '#lib/server/workflows/library.ts';
 
+import { reviewSelection } from '#lib/server/workflows/chain-schema.ts';
+import type { ChatBatch } from '#lib/permits/types.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const agents = starterAgents([{ cli: 'codex', profileId: 'fixture', mode: 'plan' }], '2026-01-01');
 const template = starters().find((s) => s.slug === 'parallel-fix')!;
 const bundle = await build({
   root,
   configFile: false,
-  resolve: { alias: { '#lib': root + 'src/lib' } },
+  define: { __UULI_LOCAL_REVEAL_DIAGNOSTICS__: false, __UULI_VERSION__: JSON.stringify('0.0.0') },
+  resolve: {
+    alias: {
+      '#lib': root + 'src/lib',
+      '$app/state': root + 'router.js',
+      '$app/navigation': root + 'router.js'
+    }
+  },
   plugins: [
     svelte({ configFile: false }),
     tailwind(),
     {
       name: 'workflow-paths-check',
       resolveId(id) {
+        if (id === root + 'router.js') return id;
         if (id === '/fixture.js') return root + 'fixture.js';
       },
       load(id) {
+        if (id === root + 'router.js')
+          return 'export const page={url:new URL(location.href)},goto=async()=>{},invalidateAll=async()=>{},beforeNavigate=()=>{},afterNavigate=()=>{};';
         if (id === root + 'fixture.js')
           return `
       export {mount} from 'svelte';
+      export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
+      export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
+      export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
+      export {platform} from './src/lib/platform.svelte.ts';
+      export {default as Card} from './src/lib/permits/HandoffCard.svelte';
+      export {default as Launch} from './src/lib/chats/BatchLauncher.svelte';
       export {default as Editor} from './src/lib/chats/WorkflowEditor.svelte';
       export {default as Paths} from './src/lib/chats/WorkflowPaths.svelte';
       import './src/app.css';`;
@@ -55,7 +73,58 @@ try {
   const page = await browser.newPage({ viewport: { width: 1024, height: 890 } });
   page.setDefaultTimeout(6000);
   const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
+  const batch: ChatBatch = {
+    folder: 'fixture',
+    base: 'main',
+    provider: 'Codex',
+    project: '~/Code/fixture',
+    specialists: agents.map((a) => ({
+      id: a.id,
+      role: a.role,
+      label: a.name,
+      preferred: a.target.mode,
+      instructions: a.instructions,
+      icon: a.icon
+    })),
+    tasks: [
+      {
+        title: 'Build web calculator v1',
+        brief: 'Build a keyboard-friendly calculator with a visible history.',
+        chain: [
+          {
+            agentId: 'builtin-pm',
+            goal: 'Plan',
+            path: { after: [], name: 'Plan features' },
+            gate: 'pause'
+          },
+          {
+            agentId: 'builtin-architect',
+            goal: 'Define independent changes and acceptance criteria.',
+            path: { after: [1], name: 'Split workstreams' }
+          },
+          {
+            agentId: 'builtin-builder',
+            goal: 'Implement your assigned part of the calculator. Check keyboard navigation and cover the new behavior with a regression test.',
+            path: { after: [2], name: 'Build workstream', forEach: { max: 6, concurrency: 2 } }
+          },
+          {
+            agentId: 'builtin-architect',
+            goal: 'Combine',
+            mode: 'ask',
+            path: { after: [3], name: 'Combine work', integrate: true }
+          },
+          {
+            agentId: 'builtin-reviewer',
+            goal: 'Review',
+            mode: 'plan',
+            path: { after: [4], name: 'Review', filesFrom: 4, revisions: 2 }
+          }
+        ]
+      }
+    ]
+  };
+  let approved = false;
   let saved: ReturnType<typeof definition.parse> | undefined;
   await page.route('**/*', async (route) => {
     const request = route.request(),
@@ -65,6 +134,16 @@ try {
         contentType: 'text/html',
         body: '<!doctype html><html><body></body></html>'
       });
+    if (url === origin + 'api/permits/handoff-demo') {
+      const choice = reviewSelection(batch, request.postDataJSON().selection);
+      approved =
+        !!choice?.combine &&
+        choice.chains?.[0][2].path?.forEach?.concurrency === 3 &&
+        choice.chains[0][2].mode === 'auto';
+      return route.fulfill({ json: { outcome: 'started' } });
+    }
+    if (url.startsWith(origin + 'api/agents?sidebar'))
+      return route.fulfill({ json: { runs: [], waiting: [], summaries: [] } });
     if (url === origin + 'api/agents') {
       saved = definition.parse(request.postDataJSON());
       compile(saved.stages, agents);
@@ -140,9 +219,253 @@ try {
   assert.equal(await map.getByText('Complete', { exact: true }).count(), 2);
   assert.equal(await map.getByText('Running', { exact: true }).count(), 1);
   assert.equal(await map.getByText('Waiting for inputs').count(), 1);
+  async function mountReview(chat: boolean) {
+    await page.goto(origin);
+    const css = output.find((c) => c.fileName.endsWith('.css'));
+    assert(css?.type === 'asset');
+    await page.addStyleTag({ content: String(css.source) });
+    await page.evaluate(
+      async ({ template, agents, batch, chat }) => {
+        const url = '/fixture.js';
+        const { mount, Card, Launch } = await import(url);
+        const props = chat
+          ? { ask: { id: 'handoff-demo', code: 'fixture', chat: 'demo' }, batch }
+          : {
+              folder: 'fixture',
+              library: {
+                project: '~/Code/fixture',
+                workflows: [template],
+                profiles: [{ id: 'fixture', cli: 'codex', label: 'Default' }],
+                agents
+              },
+              close: () => {},
+              started: () => {},
+              edit: () => {}
+            };
+        mount(chat ? Card : Launch, { target: document.body, props });
+      },
+      { template, agents, batch, chat }
+    );
+  }
+  await mountReview(false);
+  await page.getByPlaceholder(/Describe the task/).fill('Fix double orders');
+  await page.getByRole('button', { name: 'Review and start' }).click();
+  for (const label of [
+    '1. Write the brief',
+    '2a. Design the regression test',
+    '2b. Implement the fix',
+    '3. Review the fix'
+  ])
+    assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
+  await mountReview(true);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  const launch = page.getByRole('button', { name: /Run team/ });
+  assert(await launch.isDisabled());
+  const editPlan = page.getByRole('button', { name: 'Edit plan' });
+  await editPlan.click();
+  const permission = page.getByRole('combobox', { name: 'Permission mode' });
+  assert.match(await permission.innerText(), /Ask me/);
+  await page.keyboard.press('Escape');
+  batch.developer = 'isolated';
+  await mountReview(true);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await editPlan.click();
+  const modal = page.getByRole('dialog', { name: 'Edit plan' });
+  const parallel = modal.getByRole('spinbutton', { name: 'At once' });
+  assert.match(await permission.innerText(), /Auto.*Agent default/);
+  await permission.click();
+  await page.getByRole('option', { name: 'Ask me' }).click();
+  assert.match(await permission.innerText(), /Ask me/);
+  await parallel.fill('3');
+  await page.setViewportSize({ width: 390, height: 780 });
+  assert(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await modal.getByRole('combobox', { name: 'Select step' }).click();
+  await page.getByRole('option', { name: /Combine work/ }).click();
+  assert.equal(
+    await modal.getByRole('button', { name: 'Combine files' }).getAttribute('aria-pressed'),
+    'true'
+  );
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await page.setViewportSize({ width: 1024, height: 890 });
+  await editPlan.click();
+  assert.equal(await parallel.inputValue(), '2');
+  assert.match(await permission.innerText(), /Auto/);
+  await parallel.fill('3');
+  await modal.getByLabel('Maximum items').fill('2');
+  assert(await modal.getByRole('button', { name: 'Apply changes' }).isDisabled());
+  await modal.getByLabel('Maximum items').fill('6');
+  await modal.getByRole('button', { name: /Review.*Scout/ }).click();
+  assert.equal(await modal.getByLabel('Revision rounds').inputValue(), '2');
+  await modal.getByLabel('Save as workflow').check();
+  await modal.getByLabel('Workflow name').fill('Calculator team');
+  await modal.getByRole('button', { name: 'Save and apply' }).click();
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(saved?.stages[2].forEach?.concurrency, 3);
+  await page.getByRole('checkbox', { name: /Combine eligible text edits/ }).check();
+  const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  await sent;
+  assert(approved);
+
+  // Long prompts keep their references in a single row and leave the controls usable.
+  await page.goto(origin);
+  const styles = output.find((c) => c.fileName.endsWith('.css'));
+  assert(styles?.type === 'asset');
+  await page.addStyleTag({ content: String(styles.source) });
+  await page.evaluate(async (agents) => {
+    const url = '/fixture.js';
+    const { mount, Invite, ReviewFiles } = await import(url);
+    document.documentElement.classList.add('dark');
+    const bar = document.createElement('div');
+    bar.style.cssText =
+      'display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:690px;padding:12px';
+    const tools = document.createElement('span');
+    tools.textContent = 'Codex · GPT · High · Ask me';
+    bar.append(tools);
+    document.body.append(bar);
+    mount(Invite, {
+      target: bar,
+      props: {
+        conversation: { agents, profiles: [] },
+        parent: 'demo',
+        folder: 'fixture',
+        text: 'Have @Mira plan a calculator, @Leo split it, one @Byte per workstream and @Scout combine and review.',
+        answer: '',
+        clear: () => {},
+        change: (text: string) => {
+          document.title = text;
+        }
+      }
+    });
+    const send = document.createElement('button');
+    send.textContent = 'Send';
+    send.style.marginInlineStart = 'auto';
+    bar.append(send);
+    mount(ReviewFiles, {
+      target: document.body,
+      props: {
+        review: {
+          task: 'fixture',
+          digest: 'demo',
+          files: [
+            {
+              name: 'package.json',
+              why: 'This changes the package scripts.',
+              before: null,
+              text: '{"scripts":{"test":"node --test"}}'
+            }
+          ]
+        }
+      }
+    });
+  }, agents);
+  const routing = page.getByRole('group', { name: 'Message routing' });
+  await routing.getByText(/4 references/).waitFor();
+  for (const width of [700, 390, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert(
+      await routing.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height < 50
+      )
+    );
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await routing.getByText('Ask in chat').click();
+  await routing.getByText('Send to Uuli').click();
+  await routing.getByText(/4 references/).click();
+  await routing.getByLabel('Remove Leo').click();
+  assert.doesNotMatch(await page.title(), /@Leo/);
+  assert.match(await page.title(), /@Byte/);
+  await page.getByText('package.json', { exact: true }).waitFor();
+  const approval = page.getByLabel(/Allow these exact changes/);
+  assert(!(await approval.isChecked()));
+  await approval.check();
+  await page.setViewportSize({ width: 1024, height: 890 });
+
+  // Set up a project, grant Developer Mode, then adjust worker limits in the same form.
+  const grant = { scope: 'folder', identity: 'a'.repeat(64), connections: [] };
+  const writes: Array<{ developer?: unknown; maxConcurrentWorkers?: number; project?: string }> =
+    [];
+  let ready = false;
+  await page.route(origin + 'api/**', async (route) => {
+    const req = route.request();
+    const profile = {
+      id: 'fixture',
+      cli: 'codex',
+      label: 'Default',
+      models: [],
+      saved: {},
+      inherited: {}
+    };
+    switch (new URL(req.url()).pathname) {
+      case '/api/platform':
+        return route.fulfill({ json: { os: 'darwin', features: {}, macDesktop: true } });
+      case '/api/agents':
+        if (!new URL(req.url()).searchParams.has('library')) return route.fallback();
+        return route.fulfill({ json: { agents, workflows: [] } });
+      case '/api/live-writes':
+        return route.fulfill({ json: { folders: [], isolated: true } });
+      case '/api/projects':
+        return route.fulfill({ json: { projects: [], chats: [], defaults: {} } });
+      case '/api/chat-models':
+        return route.fulfill({ json: { profiles: [profile], primary: profile.id } });
+      case '/api/chats/folders/fixture': {
+        const body = req.postDataJSON();
+        if (body?.startProject) {
+          ready ||= body.revision === 'first';
+          return route.fulfill({ json: ready ? { ready } : { kind: 'create', revision: 'first' } });
+        }
+        if (req.method() === 'PUT') {
+          writes.push(body);
+          return route.fulfill({
+            json: { ...body, developer: body.developer ? grant : undefined }
+          });
+        }
+      }
+    }
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, Settings, platform } = await import(url);
+    await platform.load();
+    mount(Settings, {
+      target: document.body,
+      props: {
+        folder: { id: 'fixture', name: 'Team Demo' },
+        defaults: {},
+        close: () => {
+          document.title = 'Closed';
+        }
+      }
+    });
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('New project').click();
+  await button('Create and save').click();
+  await button('Check project setup').waitFor();
+  assert.equal(writes[0].project, '~/Uuli/Projects/team-demo');
+  assert.equal(await page.title(), '');
+  await button('Enable Developer Mode').click();
+  await button('Enable and save').click();
+  await page
+    .getByText(/On for this folder/)
+    .first()
+    .waitFor();
+  assert.equal(writes[1].developer, true);
+  assert.equal(await page.title(), '');
+  assert(await button('Save settings').isDisabled());
+  await page.getByText('Workflow and agent notes for this folder').click();
+  await page.getByLabel('Concurrent workers').fill('2');
+  await button('Save settings').click();
+  await page.waitForFunction(() => document.title === 'Closed');
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[2].developer, grant);
+  assert.equal(writes[2].maxConcurrentWorkers, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, join validation, save, reopen, adding a branch and out-of-order progress.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, dynamic chat approval and folder saves.'
   );
 } finally {
   await browser.close();

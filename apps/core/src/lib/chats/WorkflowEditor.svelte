@@ -1,6 +1,7 @@
 <script lang="ts">
   import WorkflowPaths from './WorkflowPaths.svelte';
-  import { pathLabel, pathProblem } from './workflow-paths.ts';
+  import PathSettings from './PathSettings.svelte';
+  import { pathLabel, pathProblem, stepNumber } from './workflow-paths.ts';
   import AgentFace from './AgentFace.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { missingAgents, roleLabel } from './team.ts';
@@ -68,6 +69,9 @@
     for (const [i, step] of stages.entries()) {
       if (!enabled) {
         delete step.dependsOn;
+        delete step.forEach;
+        delete step.integrate;
+        delete step.revisions;
         if (step.workspace.fromStageId === stages[i - 1]?.id) delete step.workspace.fromStageId;
         continue;
       }
@@ -254,7 +258,8 @@
   </label>
   {#if paths}
     <p class="text-small text-content-secondary">
-      Each step waits for all selected results. Only the worktree you choose carries files forward.
+      Each step waits for all selected results. Choose a file source or combine changes in a fresh
+      copy.
     </p>
     <WorkflowPaths {stages} {agents} selected={expanded} select={(id) => (expanded = id)} />
     {#if issue}<p role="alert" class="text-small text-status-caution-label">{issue}</p>{/if}
@@ -273,7 +278,7 @@
         : 'border-border-subtle'}"
     >
       <div class="flex items-center gap-3">
-        <span class="text-small text-content-muted">{i + 1}</span>
+        <span class="text-small text-content-muted">{stepNumber(stages, i)}</span>
         {#if person && !step.targetOverride}<AgentFace agent={person} size={40} />{:else}<Icon
             name="people"
           />{/if}
@@ -377,7 +382,7 @@
                     checked={step.dependsOn?.includes(prior.id)}
                     onchange={(e) => inputs(step, prior.id, e.currentTarget.checked)}
                   />
-                  {j + 1}. {prior.name || 'Untitled step'}
+                  {stepNumber(stages, j)}. {prior.name || 'Untitled step'}
                 </label>
               {/each}
               <Dropdown
@@ -400,6 +405,10 @@
                     })),
                   { value: 'attach_pr_or_branch', label: 'Attach to existing PR or branch' }
                 ]}
+              />
+              <PathSettings
+                bind:options={stages[i]}
+                review={step.role === 'review' && i === stages.length - 1}
               />
             </fieldset>
           {/if}

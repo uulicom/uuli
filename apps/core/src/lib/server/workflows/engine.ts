@@ -20,7 +20,19 @@ import { queueSummary } from './posted.ts';
 import { activeBlocker } from '../../chats/review-findings.ts';
 import { reconcile } from './receipt.ts';
 
+import {
+  canRevise,
+  expand,
+  integrationInputs,
+  listProblem,
+  persistStages,
+  revise
+} from './expansion.ts';
 export interface Step extends StageDefinition {
+  resultsOnly?: boolean;
+  group?: { id: string; concurrency: number };
+  item?: { title: string; brief: string; index: number; count: number };
+  issues?: HandoffFinding[];
   slice?: BuildSlice;
   project?: string;
   chatProject?: boolean;
@@ -55,6 +67,10 @@ export interface Task {
   goal: string;
   workspace: StageDefinition['workspace'] & {
     claim?: string;
+    integrated?: boolean;
+    integrationApproval?: string;
+    conflicts?: string[];
+    seal?: string;
     checkout?: string;
     resumeFrom?: string;
     pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };
@@ -99,6 +115,15 @@ export async function enqueue(
 ) {
   if (run.stages[0]?.dependsOn) {
     if (run.status !== 'draft' || index !== 0) throw Error('Start at the first step');
+    await event(
+      tx,
+      run.id,
+      'path_template',
+      run.stages.map(({ workers, permissions, project, chatProject, briefTemplate, ...step }) => ({
+        ...step,
+        briefTemplate: run.workflow_id ? briefTemplate : ''
+      }))
+    );
     return schedulePaths(tx, run);
   }
   await queueStep(tx, run, index, extra, rework, source);
@@ -204,6 +229,8 @@ async function queueStep(
       worker.instructions,
       stage.goal,
       stage.briefTemplate,
+      stage.item && 'Your assignment only: ' + JSON.stringify(stage.item),
+      stage.issues && 'Fix these assigned blockers: ' + JSON.stringify(stage.issues),
       ...Object.values(run.artifacts).map((a) => a.title + '\n' + a.content),
       !fix && !verify && focus,
       scope &&
@@ -263,7 +290,16 @@ async function schedulePaths(tx: Tx, run: Run) {
     if (!task) {
       const inputs = step.dependsOn!;
       if (!inputs.every((id) => ready.has(id))) continue;
-      const brief = inputs.map((id) => ready.get(id)).join('\n\n');
+      const context = new Set(inputs);
+      // Preserve the original brief and acceptance criteria across the join.
+      if (step.integrate || step.role === 'review') {
+        context.add(run.stages[0].id);
+        for (const input of integrationInputs(run, step)) context.add(input.id);
+      }
+      const brief = [...context]
+        .map((id) => ready.get(id))
+        .filter(Boolean)
+        .join('\n\n');
       await queueStep(tx, run, index, brief, undefined, run);
       if (active < 0) active = index;
       if (inputs.length > 1) record('team.paths', { outcome: 'joined' });
@@ -282,6 +318,8 @@ async function schedulePaths(tx: Tx, run: Run) {
         step.id,
         JSON.stringify({
           step: index + 1,
+          id: step.id,
+          ...(step.group && { files: result.changedFiles?.slice(0, 100).map((f) => f.path) }),
           name: step.name,
           agent: agent.name,
           summary: result.summary,
@@ -326,6 +364,13 @@ export function reportState(stage: Step, result: HandoffReceipt, reported: boole
 }
 
 async function unresolved(tx: Tx, stage: Step, task: Task, result: HandoffReceipt) {
+  if (
+    stage.issues?.some(
+      (issue) =>
+        !result.findings?.some((f) => f.id === issue.id && f.resolution?.status === 'fixed')
+    )
+  )
+    return 'Resolve each assigned finding and report its ID as fixed.';
   if (stage.role !== 'build' || task.stage_attempt <= 1) return;
   const checklist = await tx.query<{ payload: { required: string[] } }>(
     "select payload from workflow_events where run_id=$1 and task_id=$2 and kind='rework_checklist'",
@@ -368,6 +413,10 @@ export async function handoffPreview(tx: Tx, run: Run, task: Task, result: Hando
     (result.guidance
       ? ''
       : ' Report again with guidance asking one specific question. Give your recommendation in summary.');
+  const issue = listProblem(run, stage.id, result);
+  if (issue) return pause(issue);
+  if (canRevise(run, stage, result))
+    return 'The assigned builders will revise their work before a fresh integration and review.';
   if (state === 'waiting_alignment') return 'Finishing this turn will wait for user alignment.';
   if (state === 'waiting_user') return pause();
   const reason = await unresolved(tx, stage, task, result);
@@ -427,8 +476,12 @@ export async function settle(
         (state === 'completed' && reportState(stage, result, true) !== 'completed'))
     )
       state = 'waiting_user';
+    const revisions =
+      paths && ['waiting_user', 'completed'].includes(state) && canRevise(run, stage, result);
+    if (revisions) state = 'completed';
     if (state === 'completed') {
-      const reason = await unresolved(tx, stage, task, result);
+      const reason =
+        listProblem(run, stage.id, result) || (await unresolved(tx, stage, task, result));
       if (reason) {
         state = 'waiting_user';
         result = { ...result, summary: result.summary + '\n' + reason };
@@ -441,12 +494,23 @@ export async function settle(
       [task.id, state, JSON.stringify(result), run.id, task.workspace?.claim ?? null]
     );
     if (!done.rows.length) return false;
+    if (paths && task.workspace.seal && state === 'completed')
+      await tx.query('update workflow_tasks set workspace=workspace||$2::jsonb where id=$1', [
+        task.id,
+        JSON.stringify({ seal: task.workspace.seal })
+      ]);
     await event(tx, run.id, state, { attempt: task.stage_attempt }, task.id);
     if (paths) {
       if (state === 'cancelled') {
         await cancelTasks(tx, [run.id]);
         await transition(tx, run, 'cancelled');
         return false;
+      }
+      if (state === 'completed') {
+        if (revisions) {
+          revise(run, stage, result);
+          await persistStages(tx, run, 'revising');
+        } else if (expand(run, stage, result)) await persistStages(tx, run, 'expanded');
       }
       if (state !== 'completed') record('team.paths', { outcome: 'blocked' });
       await schedulePaths(tx, run);

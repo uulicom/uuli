@@ -143,6 +143,8 @@ export async function setRunMode(
         .slice(run.current_stage_index)
         .filter((s) => (current ? s === stage : stageRole === 'all' || s.role === 'build'));
       if (!affected.length) continue;
+      if (affected.some((s) => s.resultsOnly && mode !== 'plan'))
+        error(409, 'This plan only shares results.');
       if (
         reviewed &&
         faster(mode) &&

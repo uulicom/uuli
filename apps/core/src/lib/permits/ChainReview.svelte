@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { stepNumber, pathProblem } from '../chats/workflow-paths.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { send } from '#lib/api.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -15,6 +16,9 @@
     title
   }: { batch: ChatBatch; steps: Reviewed[]; developer: boolean; title: string } = $props();
   const agents = $derived(batch.specialists?.filter((a) => !a.profile || a.spec) ?? []);
+  const stages = $derived(
+    chainStages(steps, (id) => agents.find((a) => a.id === id)?.label.split(' · ')[0] ?? 'Agent')
+  );
   let saving = $state(false);
   let name = $state('');
   let status = $state('');
@@ -44,7 +48,7 @@
     {@const label = title + ' · Step ' + (j + 1)}
     <li class="grid gap-2 border-s-2 border-border-subtle ps-3">
       <div class="flex flex-wrap items-center gap-2">
-        <strong>{j + 1}</strong>
+        <strong>{stepNumber(stages, j)}</strong>
         {#if agent?.spec}<WorkerIdentity spec={agent.spec} size={24} iconOnly />{/if}
         <Dropdown
           label={label + ' agent'}
@@ -53,14 +57,19 @@
             step.agentId = id;
             const selected = agents.find((a) => a.id === id);
             step.role = selected?.role ?? 'custom';
-            step.mode = reviewedMode(
-              [selected?.preferred ?? (['build', 'verify'].includes(step.role) ? 'ask' : 'plan')],
-              developer
-            );
+            step.mode = batch.resultsOnly
+              ? 'plan'
+              : reviewedMode(
+                  [
+                    selected?.preferred ??
+                      (['build', 'verify'].includes(step.role) ? 'ask' : 'plan')
+                  ],
+                  developer
+                );
           }}
           options={agents.map((a) => ({ label: a.label, value: a.id }))}
         />
-        {#if agent?.preferred}
+        {#if batch.resultsOnly}Plan{:else if agent?.preferred}
           <Dropdown
             label={label + ' mode'}
             options={modes.filter(
@@ -77,7 +86,7 @@
         maxlength="3000"
         bind:value={step.goal}></textarea>
       <div class="flex flex-wrap gap-2 items-center text-content-secondary">
-        {#if j}
+        {#if batch.resultsOnly}Read-only chat{:else if j}
           <Dropdown
             label={label + ' workspace'}
             bind:value={step.workspace}
@@ -108,7 +117,7 @@
     </li>
   {/each}
 </ol>
-{#if !steps.some((step) => agents.some((a) => a.id === step.agentId && a.spec))}
+{#if !steps.some((step) => agents.some((a) => a.id === step.agentId && a.profile))}
   <details class="py-2">
     <summary class="cursor-pointer font-medium text-accent-label">Save as workflow…</summary>
     <p class="my-2 text-content-secondary">
@@ -128,6 +137,7 @@
         variant="secondary"
         disabled={!!saving ||
           !name.trim() ||
+          !!pathProblem(stages) ||
           steps.some((s) => !s.goal.trim()) ||
           status === 'Saved to Workflows'}
         onclick={save}

@@ -11,7 +11,7 @@ import type { Reviewed } from './chain-schema.ts';
 export async function launchChains(
   parent: string,
   folder: string | undefined,
-  project: string,
+  project: string | undefined,
   batch: string,
   items: { title: string; brief: string; chain: Reviewed[] }[],
   agents: AgentDefinition[],
@@ -29,15 +29,29 @@ export async function launchChains(
     if (
       !chats.rows.length ||
       (await markedPrivate(chats.rows, tx)).size ||
-      (chatProject
-        ? !(await chatProjectMatches(tx, parent, project))
-        : !folder || (await resolvedFolder(tx, folder)).defaults.project !== project)
+      (project !== undefined &&
+        (chatProject
+          ? !(await chatProjectMatches(tx, parent, project))
+          : !folder || (await resolvedFolder(tx, folder)).defaults.project !== project))
     )
       throw Error('Destination changed');
     for (const { title, brief, chain } of items) {
       const stages = chainStages(chain, (id) => agents.find((a) => a.id === id)!.name, brief);
       const steps = compile(stages, agents, notes);
       for (const [i, step] of steps.entries()) {
+        if (project === undefined) {
+          if (
+            permissions ||
+            chatProject ||
+            !step.dependsOn ||
+            step.integrate ||
+            step.workspace.mode !== 'new_worktree' ||
+            chain[i].mode !== 'plan' ||
+            step.role === 'build'
+          )
+            throw Error('Invalid results-only plan');
+          step.resultsOnly = true;
+        }
         step.project = project;
         step.permissions = permissions;
         if (chatProject) step.chatProject = true;

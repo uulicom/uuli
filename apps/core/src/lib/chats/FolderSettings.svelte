@@ -114,10 +114,11 @@
         }
       : undefined
   );
+  let saved = $state.raw<typeof defaults>(initial);
   const developer = $derived(
     !!trusted &&
       !!profile &&
-      (!trusted.legacy || initial.choice?.profile === profile) &&
+      (!trusted.legacy || saved.choice?.profile === profile) &&
       trusted.project === project.trim() &&
       (mode === 'auto' || (!mode && !trusted.legacy && !supportsAuto(active?.cli))) &&
       checkout === (trusted.direct ? 'current' : 'new')
@@ -130,7 +131,7 @@
     checkout = checkout === 'current' ? 'current' : 'new';
     approveFresh = true;
     trusted = { project: project.trim(), legacy: false, direct: checkout === 'current' };
-    await submit();
+    await submit('inline');
   }
   let canChooseProject = $state(false);
   let choosing = $state(false);
@@ -154,7 +155,7 @@
       approveFresh,
       developer
     ]);
-  const before = untrack(fingerprint);
+  let before = $state(untrack(fingerprint));
   $effect(() => {
     dirty = fingerprint() !== before;
   });
@@ -261,7 +262,7 @@
     mode = value;
   }
   type StartPlan = { kind: 'create' | 'initialize' | 'commit'; revision: string };
-  let plan = $state<StartPlan & { path: string }>();
+  let plan = $state<StartPlan & { path: string; closeAfter: boolean }>();
   const isolated = $derived(checkout === 'new' || (!checkout && globalIsolation !== false));
 
   function newProject() {
@@ -280,7 +281,7 @@
     }
   }
 
-  async function submit(intent: 'new' | 'check' | 'save' = 'save') {
+  async function submit(intent: 'new' | 'check' | 'inline' | 'save' = 'save') {
     if (busy || (!ids && !data)) return;
     busy = true;
     failure = '';
@@ -319,7 +320,7 @@
         const configure =
           developer && checkout === 'new' && (links.length || command || cargoTarget);
         if (project.trim() && (configure || setup.docs)) {
-          if (setup.identity && initial.project !== project.trim()) {
+          if (setup.identity && saved.project !== project.trim()) {
             failure =
               'Clear the previous worktree setup and documentation access before changing projects.';
             return;
@@ -328,7 +329,7 @@
             links: configure ? links : [],
             ...(configure ? { command, cargoTarget } : {}),
             docs: !!setup.docs,
-            identity: approveFresh && initial.developerStale ? undefined : setup.identity
+            identity: approveFresh && saved.developerStale ? undefined : setup.identity
           };
         }
         if (!inherit) next.inheritDeveloper = false;
@@ -373,10 +374,11 @@
           next.project &&
           isolated &&
           (plan ||
-            next.project !== initial.project ||
-            (checkout === 'new' && initial.isolated !== true) ||
+            next.project !== saved.project ||
+            (checkout === 'new' && saved.isolated !== true) ||
             approveFresh ||
-            intent !== 'save')
+            intent === 'new' ||
+            intent === 'check')
         ) {
           const path = next.project;
           const approved = plan?.path === path;
@@ -396,7 +398,7 @@
             return;
           }
           if ('kind' in result) {
-            plan = { ...result, path };
+            plan = { ...result, path, closeAfter: intent === 'save' };
             return;
           }
           if (intent === 'new') {
@@ -413,12 +415,31 @@
             checkout = 'new';
           }
         }
-        await send(url, 'PUT', {
+        const result = await send<FolderDefaults>(url, 'PUT', {
           ...next,
           ...(developer
-            ? { developer: developerApproval(initial, approveFresh, approvedConnections) }
+            ? { developer: developerApproval(saved, approveFresh, approvedConnections) }
             : {})
         });
+        if (intent === 'inline') {
+          // Keep the form mounted. Later saves must reuse the server's grant and
+          // setup identity, never replay the one-time Developer Mode approval.
+          saved = { ...result, inherited: saved.inherited };
+          project = result.project ?? '';
+          source = project;
+          approveFresh = false;
+          approvedConnections = undefined;
+          trusted = result.developer
+            ? {
+                project,
+                direct: result.isolated === false,
+                legacy: result.developer.scope !== 'folder'
+              }
+            : undefined;
+          setup = structuredClone(result.checkoutSetup ?? { links: [] });
+          nativeFiles = result.nativeFiles ?? [];
+          before = fingerprint();
+        }
         if (next.project) void refreshProjects();
         folders.accessRevision++;
         toast(
@@ -427,7 +448,7 @@
       }
       busy = false;
       dirty = false;
-      close();
+      if (intent === 'save') close();
     } catch (e) {
       plan = undefined;
       if (prepared) {
@@ -436,7 +457,7 @@
         return;
       }
       failure =
-        e instanceof Refused && e.status === 409 && initial.developer
+        e instanceof Refused && e.status === 409 && saved.developer
           ? 'Check the project folder. Reopen Folder Settings and enable Developer Mode again.'
           : (setup.docs || setup.command || setup.cargoTarget || setup.links.length) &&
               e instanceof Refused
@@ -595,7 +616,7 @@
           Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
         </label>
       {/if}
-      {#if initial.development}<p class="text-caption">
+      {#if saved.development}<p class="text-caption">
           Isolated previews for this project use the destination folder’s setup. Private variables
           need approval.
         </p>{/if}
@@ -636,7 +657,7 @@
         {/if}
       </div>
     </header>
-    <div class="min-h-0 flex-1 overflow-y-auto px-5 @2xl:px-9 py-6">
+    <div inert={busy} class="min-h-0 flex-1 overflow-y-auto px-5 @2xl:px-9 py-6">
       <div class="mx-auto max-w-[68rem]">
         {#if data}
           <div hidden={tab !== 'General'}>
@@ -824,7 +845,7 @@
                   <CheckoutSettings
                     id={folder.id}
                     selectedProject={project.trim()}
-                    project={project.trim() === initial.project ? initial.project : undefined}
+                    project={project.trim() === saved.project ? saved.project : undefined}
                     trusted={developer && checkout === 'new'}
                     bind:setup
                     {busy}
@@ -935,7 +956,7 @@
                           ? 'Direct checkout'
                           : 'Isolated worktrees'}
                       </p>
-                    {:else if initial.developerStale && initial.project === project.trim()}
+                    {:else if saved.developerStale && saved.project === project.trim()}
                       <p class="text-small text-status-caution-label">
                         Uuli can’t verify the previous approval. Check the project folder, then
                         enable Developer Mode again.
@@ -975,11 +996,11 @@
                     <input type="checkbox" bind:checked={inherit} disabled={busy} />
                     Inherit Developer Mode from the parent folder for the same project and checkout
                   </label>
-                  {#if inherit && initial.inherited}
+                  {#if inherit && saved.inherited}
                     <p class="text-caption wrap-anywhere">
-                      Parent folder {initial.inherited.name} uses {initial.inherited.isolated
+                      Parent folder {saved.inherited.name} uses {saved.inherited.isolated
                         ? 'an isolated worktree'
-                        : 'direct checkout'} in {initial.inherited.project}. A different project,
+                        : 'direct checkout'} in {saved.inherited.project}. A different project,
                       checkout or explicit chat mode takes precedence.
                     </p>
                   {/if}
@@ -993,11 +1014,11 @@
                         : 'Connected tools follow profile settings'}.{/if} Preview servers keep their
                     own launch permissions.
                   </p>
-                {:else if initial.developer && !initial.developerStale}
+                {:else if saved.developer && !saved.developerStale}
                   <p class="text-caption">
                     Save to remove remembered access. Review chat defaults in General.
                   </p>
-                {:else if !project.trim() && !(inherit && initial.inherited)}
+                {:else if !project.trim() && !(inherit && saved.inherited)}
                   <p class="text-caption">Choose a project folder in General to get started.</p>
                 {:else if !active}
                   <p class="text-caption">Choose an available AI profile in General.</p>
@@ -1022,13 +1043,13 @@
             {#if tab === 'CLI access'}
               {#key folder.id}<CliAccess
                   {folder}
-                  project={initial.project === project ? project : ''}
+                  project={saved.project === project ? project : ''}
                   developerIdentity={developer &&
                   !approveFresh &&
-                  initial.developer?.scope === 'folder' &&
-                  initial.project === project &&
-                  (checkout === 'current') === (initial.isolated === false)
-                    ? initial.developer.identity
+                  saved.developer?.scope === 'folder' &&
+                  saved.project === project &&
+                  (checkout === 'current') === (saved.isolated === false)
+                    ? saved.developer.identity
                     : undefined}
                   onConnections={(keys) => (approvedConnections = keys)}
                   connected={connections !== 'off'}
@@ -1080,7 +1101,7 @@
       confirm={plan.kind === 'create' ? 'Create and save' : 'Set up and save'}
       danger={false}
       {busy}
-      onconfirm={submit}
+      onconfirm={() => submit(plan?.closeAfter ? 'save' : 'inline')}
       oncancel={cancelStart}
     >
       <p class="font-medium wrap-anywhere">{plan.path}</p>
@@ -1104,7 +1125,7 @@
       oncancel={() => (confirmDeveloper = false)}
     >
       <p class="wrap-anywhere">{project.trim()}</p>
-      {#if initial.developerStale && (setup.links.length || setup.command || setup.cargoTarget || setup.docs)}
+      {#if saved.developerStale && (setup.links.length || setup.command || setup.cargoTarget || setup.docs)}
         <p>Check the saved worktree setup before approving it for this project.</p>
         {#if setup.command}<code class="wrap-anywhere">{setup.command}</code>{/if}
         {#if setup.links.length}<p class="wrap-anywhere">
@@ -1139,7 +1160,7 @@
     >
       <p>
         This resets the project path, AI preferences, work session defaults and connected tool
-        settings.{#if development || initial.development}
+        settings.{#if development || saved.development}
           It also removes this folder’s development launch configurations.{/if}
       </p>
       <p>

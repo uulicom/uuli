@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { StageDefinition, AgentDefinition } from '@uuli/contract';
-  import { pathLabel, pathLayers } from './workflow-paths.ts';
+  import { pathLabel, pathLayers, stepNumber, pathOptions } from './workflow-paths.ts';
   import { statusLabel } from './workflow-activity.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
@@ -43,8 +43,13 @@
             {#if agent}<AgentFace {agent} size={24} />{agent.name}{:else}{step.targetOverride
                 ?.cli ?? 'Choose an agent'}{/if}
           </span>
-          <strong>{step.name || 'Untitled step'}</strong>
+          <strong>
+            {stepNumber(stages, stages.indexOf(step))}. {step.name || 'Untitled step'}
+          </strong>
           <span class="text-caption text-content-secondary">{pathLabel(stages, step)}</span>
+          {#if pathOptions(step)}<span class="text-caption text-content-secondary">
+              {pathOptions(step)}
+            </span>{/if}
           {#if progress}
             <span
               class="text-caption font-medium {task?.status === 'completed'

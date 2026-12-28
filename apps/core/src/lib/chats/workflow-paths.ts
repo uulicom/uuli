@@ -3,7 +3,12 @@ import type { StageDefinition } from '@uuli/contract';
 // Require topological order, a single start and one final result. Only a
 // direct dependency can lend its checkout, and only along a single path.
 export function pathProblem(stages: StageDefinition[]) {
-  if (!stages.some((s) => s.dependsOn !== undefined)) return '';
+  if (!stages.some((s) => s.dependsOn !== undefined))
+    return stages.some((s) => s.forEach || s.integrate || s.revisions)
+      ? 'Enable parallel paths for this plan.'
+      : '';
+  if (stages.reduce((n, s) => n + (s.forEach?.max ?? 1), 0) > 64)
+    return 'Limit the expanded plan to 64 steps.';
   const seen = new Set<string>();
   const ends = new Set<string>();
   const shared = new Set<string>();
@@ -26,7 +31,46 @@ export function pathProblem(stages: StageDefinition[]) {
       stage.interaction !== 'autonomous'
     )
       return 'Use one agent per step on parallel paths. Choose Run autonomously and return blockers to yourself.';
+    if (
+      stage.forEach &&
+      ![stage.forEach.max, stage.forEach.concurrency].every(
+        (n) => Number.isInteger(n) && n > 0 && n <= 16
+      )
+    )
+      return 'Choose item and worker limits from 1 to 16.';
+    if (
+      stage.revisions !== undefined &&
+      (!Number.isInteger(stage.revisions) || stage.revisions < 0 || stage.revisions > 5)
+    )
+      return 'Choose 0 to 5 revision rounds.';
+    const parents = stages.filter((s) => inputs.includes(s.id));
+    if (
+      stage.forEach &&
+      (inputs.length !== 1 ||
+        parents[0].forEach ||
+        workspace.mode !== 'new_worktree' ||
+        stage.integrate ||
+        stage.forEach.concurrency > stage.forEach.max ||
+        !stages.some((s) => s.dependsOn?.includes(id)))
+    )
+      return 'For each needs one list source, a new worktree per item, a valid worker limit and a following step.';
+    if (
+      stage.integrate &&
+      (!inputs.length ||
+        workspace.mode !== 'new_worktree' ||
+        parents.some((s) => stages.some((next) => next.workspace.fromStageId === s.id)))
+    )
+      return 'Combine files in a new worktree. Each input must have its own finished checkout.';
+    if (
+      stage.revisions &&
+      (stage.role !== 'review' ||
+        i !== stages.length - 1 ||
+        !parents.some((s) => s.integrate && workspace.fromStageId === s.id))
+    )
+      return 'Revision rounds need a final review using the combined worktree.';
     if (workspace.mode === 'shared_worktree') {
+      if (parents.some((s) => s.forEach && s.id === workspace.fromStageId))
+        return 'Combine the item worktrees or choose a fresh copy.';
       const from = workspace.fromStageId;
       if (!from || !inputs.includes(from)) return 'Choose which input supplies the worktree.';
       if (shared.has(from))
@@ -53,6 +97,33 @@ export function pathLabel(
     : inputs.length
       ? 'After ' + name(inputs[0])
       : 'Start';
+}
+
+export function stepNumber(
+  stages: Pick<StageDefinition, 'id' | 'dependsOn' | 'forEach'>[],
+  index: number
+) {
+  if (!stages[0]?.dependsOn) return String(index + 1);
+  const layers = pathLayers(stages);
+  for (const [level, layer] of layers.entries()) {
+    const column = layer.indexOf(stages[index]);
+    if (column < 0) continue;
+    let suffix = '';
+    for (let n = column + 1; n > 0; n = Math.floor((n - 1) / 26))
+      suffix = String.fromCharCode(97 + ((n - 1) % 26)) + suffix;
+    return String(level + 1) + (layer.length > 1 ? suffix : stages[index].forEach ? 'a…' : '');
+  }
+  return String(index + 1);
+}
+export function pathOptions(step: Pick<StageDefinition, 'forEach' | 'integrate' | 'revisions'>) {
+  const list = step.forEach;
+  return [
+    list && 'One worker per item · ' + list.max + ' item limit · ' + list.concurrency + ' at once',
+    step.integrate && 'Combine input files in a new worktree',
+    step.revisions && 'Up to ' + step.revisions + ' revision rounds'
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // Group independent steps for display. Scheduling always follows the actual edges.

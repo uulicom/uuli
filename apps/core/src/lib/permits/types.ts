@@ -24,6 +24,7 @@ export interface WorkerPermissionProposal {
   reason?: string;
 }
 export interface ChatSelection {
+  combine?: boolean;
   chains?: import('../server/workflows/chain-schema.ts').Reviewed[][];
   briefs?: string[];
   specialists?: string[];
@@ -45,6 +46,7 @@ export type WorkerSpec = {
 };
 
 export interface ChatBatch {
+  resultsOnly?: boolean;
   proposedPermissions?: WorkerPermissionProposal;
   requestedBy?: string;
   needsProject?: boolean;
