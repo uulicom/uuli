@@ -1,5 +1,5 @@
 import { awakeActions, phoneAwake } from './awake.ts';
-import { repoActions, repoAction, repoSummary } from './workbench-repo.ts';
+import { verifyProposal, repoActions, repoAction, repoSummary } from './workbench-repo.ts';
 import { terminalActions, phoneTerminal, disconnectTerminal } from './workbench-terminal.ts';
 import { artifactActions, artifacts } from '../artifacts.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -139,6 +139,10 @@ const request = z.discriminatedUnion('type', [
     chatId,
     approvalId: z.string().regex(/^[\w-]{43}$/),
     decision: z.enum(['allow', 'deny']),
+    proposalRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     choice: z.number().int().nonnegative().optional(),
     confirmed: z.literal(true).optional(),
     replies: z
@@ -304,14 +308,20 @@ async function availableCards(extended = false) {
   return within(cards.filter((item) => allowed.has(item.chatId)));
 }
 
-async function decide(action: Extract<Action, { type: 'permits.decide' }>, active: () => boolean) {
+async function decide(
+  action: Extract<Action, { type: 'permits.decide' }>,
+  active: () => boolean,
+  peer: string
+) {
   if (action.decision !== 'allow' && action.decision !== 'deny') throw Error();
   const current = permitAsks().find(
     (item) => item.chat === action.chatId && reviewCard(item)?.approvalId === action.approvalId
   );
   if (current) {
     if (review(current)?.approvalId !== action.approvalId || !active()) throw Error();
-    await answerReview(current, action);
+    await answerReview(current, action, () =>
+      verifyProposal(action.chatId, action.approvalId, action.proposalRevision, peer, active)
+    );
     return { permits: await availableCards(true) };
   }
   if (action.confirmed || action.choice !== undefined || action.replies !== undefined)
@@ -1095,7 +1105,11 @@ export function desktopBridge(
         return { permits };
       }
       case 'permits.decide':
-        return decide(action, () => ready(peer));
+        return decide(
+          action,
+          live,
+          [bridgeId, peerKey(peer.deviceId), connectionGeneration ?? 0].join(':')
+        );
       case 'cancel_turn':
         if (!action.stopLine || !stopAnswer(action.chatId, action.stopLine)) throw Error();
         return {};

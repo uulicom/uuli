@@ -14,6 +14,7 @@ export interface DiffFile {
   staged: boolean;
   unstaged: boolean;
   binary: boolean;
+  truncated?: boolean;
   revision: string;
 }
 export interface DiffPage {
@@ -26,6 +27,7 @@ export interface DiffPage {
   removed: number;
 }
 export interface ReviewLine {
+  continuation?: true;
   op: ' ' | '+' | '-' | '…';
   text: string;
   old: number | null;
@@ -48,6 +50,7 @@ export type RepoAction =
       type: 'repo.changes';
       chatId: string;
       scope: DiffScope;
+      approvalId?: string;
       turnId?: string;
       focus?: string;
       offset?: number;
@@ -56,6 +59,7 @@ export type RepoAction =
       type: 'repo.diff';
       chatId: string;
       scope: DiffScope;
+      approvalId?: string;
       turnId?: string;
       path: string;
       revision: string;
@@ -124,6 +128,7 @@ export type WorkbenchResult = {
   repoTurn?: DiffTurn;
   repoChanges?: DiffPage & {
     scope: DiffScope;
+    proposal?: { approvalId: string; revision: string; kind: 'commit' | 'pull' };
     branch?: string;
     writable: boolean;
     next?: number;

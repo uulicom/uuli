@@ -21,7 +21,7 @@ export async function repoPreview(bytes: Buffer | null) {
           );
     const { width, height, data } = source;
     if (!width || !height || width > 4096 || height > 4096) return;
-    for (const size of [640, 320, 160, 80]) {
+    for (const size of [640, 320, 160, 80, 48]) {
       const scale = Math.min(1, size / Math.max(width, height));
       const target = new PNG({
         width: Math.max(1, Math.round(width * scale)),
@@ -35,7 +35,7 @@ export async function repoPreview(bytes: Buffer | null) {
         }
       }
       const png = PNG.sync.write(target, { deflateLevel: 3 });
-      if (png.length <= 30 * 1024) return 'data:image/png;base64,' + png.toString('base64');
+      if (png.length <= 14 * 1024) return 'data:image/png;base64,' + png.toString('base64');
     }
   } catch {
     // Leave unsupported, malformed or active artwork as text or a binary notice.

@@ -4,7 +4,8 @@ import { memory } from '@uuli/memory';
 import type { DiffTurn, RepoAction, Result } from '@uuli/remote-protocol';
 import { z } from 'zod';
 import { markedPrivate } from '../chat-privacy.ts';
-import { changedFiles } from '../live/checkpoint-diff.ts';
+import { proposalSnapshot } from './proposal.ts';
+import { changedFiles, describe, inspectFile } from '../live/checkpoint-diff.ts';
 import { changeDiff, previewRevert, revertTurn, reviewDiff } from '../live/checkpoint-review.ts';
 import {
   capture,
@@ -30,6 +31,10 @@ export const repoActions = [
     type: z.literal('repo.changes'),
     chatId,
     scope,
+    approvalId: z
+      .string()
+      .regex(/^[\w-]{43}$/)
+      .optional(),
     turnId: turnId.optional(),
     focus: path.optional(),
     offset
@@ -38,6 +43,10 @@ export const repoActions = [
     type: z.literal('repo.diff'),
     chatId,
     scope,
+    approvalId: z
+      .string()
+      .regex(/^[\w-]{43}$/)
+      .optional(),
     turnId: turnId.optional(),
     path,
     revision,
@@ -77,6 +86,9 @@ export const repoActions = [
 const unavailable = 'Open this chat with repository access enabled on your computer.';
 const stale = 'The checkout or review changed. Refresh Changes and review it again.';
 const maxBytes = 94 * 1024;
+// Leave space for the v4 response, authentication tag, base64 and transport
+// envelope inside a 64 KiB wire frame. Other messages retain their own caps.
+const diffBytes = 44 * 1024;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const protectedName =
   /^(?:\.npmrc|\.pypirc|\.netrc|\.authinfo|\.git-credentials|\.ssh|\.aws|\.gnupg|\.kube|\.docker|credentials(?:\..*)?|secrets?(?:\..*)?|\.secrets?(?:\..*)?)$/i;
@@ -254,6 +266,35 @@ async function changes(
   action: Extract<RepoAction, { type: 'repo.changes' }>
 ): Promise<Result> {
   const offset = action.offset ?? 0;
+  if (action.approvalId) {
+    const { approvalId, scope } = action;
+    const snap = await proposalSnapshot(c, approvalId);
+    requireState(
+      !action.focus && !action.turnId && scope === (snap.kind === 'commit' ? 'working' : 'branch')
+    );
+    const list = await describe(c, snap.before, snap.after);
+    requireState(list.total === snap.paths.length && snap.current() && offset < list.total);
+    const revision = stamp(review.id, snap.binding);
+    const files = page(list.files.slice(offset), 100, diffBytes - 2048).map((file) => ({
+      ...file,
+      revision: stamp(revision, file.path)
+    }));
+    const end = offset + files.length;
+    return {
+      repoChanges: {
+        ...list,
+        files,
+        turns: [],
+        git: true,
+        scope,
+        writable: false,
+        branch: validRef(c.branch) ? c.branch : undefined,
+        base: snap.base,
+        proposal: { approvalId, revision, kind: snap.kind },
+        next: end < list.total ? end : undefined
+      }
+    };
+  }
   const turnId =
     action.scope === 'turn' ? (action.turnId ?? (await latestTurn(c))?.turnId) : undefined;
   const scope = action.scope === 'turn' && !turnId ? 'working' : action.scope;
@@ -263,8 +304,8 @@ async function changes(
     { expected: c, permitted }
   );
   requireState('files' in list && list.git);
-  const turns = page(list.turns, 100, 26 * 1024);
-  const files = page(list.files, 100, 62 * 1024).map((file) => ({
+  const turns = page(list.turns, 100, 12 * 1024);
+  const files = page(list.files, 100, diffBytes - bytes(turns) - 2048).map((file) => ({
     ...file,
     revision: review.issue(file.revision, scope, turnId, file.path)
   }));
@@ -289,17 +330,64 @@ async function detail(
   action: Extract<RepoAction, { type: 'repo.diff' }>
 ): Promise<Result> {
   const { scope, turnId, path, offset = 0 } = action;
+  if (action.approvalId) {
+    const snap = await proposalSnapshot(c, action.approvalId);
+    requireState(
+      !turnId &&
+        scope === (snap.kind === 'commit' ? 'working' : 'branch') &&
+        snap.paths.includes(path) &&
+        action.revision === stamp(stamp(review.id, snap.binding), path)
+    );
+    const { view } = await inspectFile(
+      c,
+      path,
+      snap.before,
+      snap.after,
+      undefined,
+      true,
+      repoPreview
+    );
+    requireState(snap.current());
+    return diffPage(view, offset);
+  }
   const revision = review.use(action.revision, scope, turnId, path);
   const result = await reviewDiff(
     c.chat,
     { scope, turnId, path, revision },
     { expected: c, permitted, preview: repoPreview }
   );
-  requireState('lines' in result && offset <= result.lines.length);
+  requireState('lines' in result);
+  return diffPage(result, offset);
+}
+
+function diffPage(result: NonNullable<Result['repoDiff']>, offset: number): Result {
   const used = bytes({ ...result, lines: [] });
-  const lines = page(result.lines.slice(offset), 400, maxBytes - used - 512);
+  const limit = diffBytes - used - 512;
+  requireState(limit > 1024);
+  // Continuations retain original line numbers. Split before paging so an
+  // oversized first line can never strand subsequent lines or split UTF-16.
+  const rows = result.lines.flatMap((row) => {
+    const max = Math.floor((limit - 128) / 6);
+    if (row.text.length <= max || bytes(row) < limit) return [row];
+    const parts: typeof result.lines = [];
+    for (let pos = 0; pos < row.text.length;) {
+      let end = Math.min(row.text.length, pos + limit - 128);
+      while (end - pos > max && bytes(row.text.slice(pos, end)) > limit - 128)
+        end = pos + Math.floor((end - pos) / 2);
+      if (end < row.text.length && /[\uD800-\uDBFF]/.test(row.text[end - 1])) end--;
+      parts.push({
+        ...row,
+        text: row.text.slice(pos, end),
+        ...(pos ? { continuation: true } : {})
+      });
+      pos = end;
+    }
+    return parts;
+  });
+  requireState(offset <= rows.length);
+  const lines = page(rows.slice(offset), 400, limit);
   const end = offset + lines.length;
-  const more = end < result.lines.length;
+  const more = end < rows.length;
   return {
     repoDiff: {
       ...result,
@@ -308,6 +396,28 @@ async function detail(
       truncated: result.truncated || (more && !lines.length)
     }
   };
+}
+
+export async function verifyProposal(
+  chatId: string,
+  approvalId: string,
+  revision: string | undefined,
+  peer: string,
+  active: () => boolean
+) {
+  const c = await checkout(chatId);
+  requireState(c && revision);
+  const id = reviewFor(c, peer).id;
+  const snap = await proposalSnapshot(c, approvalId);
+  const latest = await checkout(chatId);
+  await assertActive(active);
+  requireState(
+    latest &&
+      reviewFor(latest, peer).id === id &&
+      snap.current() &&
+      revision === stamp(id, snap.binding)
+  );
+  snap.authorize();
 }
 
 async function mutate(
@@ -376,7 +486,7 @@ export async function repoAction(
     await assertActive(active);
     const latest = await checkout(c.chat);
     requireState(c.current() && latest && reviewFor(latest, peer).id === review.id);
-    requireState(bytes(result) <= maxBytes);
+    requireState(bytes(result) <= (result.repoChanges || result.repoDiff ? diffBytes : maxBytes));
     return result;
   } catch {
     // Filesystem and Git errors may carry absolute paths. Keep details local.

@@ -11,11 +11,14 @@ const change = { type: z.literal('awake.change'), review: z.uuid(), confirmed: z
 export const awakeActions = [
   z.strictObject({ type: z.literal('awake.status') }),
   z.strictObject({ type: z.literal('awake.reminders'), hour: z.boolean(), final: z.boolean() }),
-  z.strictObject({
-    ...change,
-    operation: z.enum(['start', 'extend', 'stop']),
-    seconds: z.literal([1800, 3600, 14400]).optional()
-  })
+  z.discriminatedUnion('operation', [
+    z.strictObject({
+      ...change,
+      operation: z.enum(['start', 'extend']),
+      seconds: z.literal([1800, 3600, 14400])
+    }),
+    z.strictObject({ ...change, operation: z.literal('stop') })
+  ])
 ] as const;
 const timer = z.strictObject({
   mode: z.enum(['timed', 'until', 'indefinite', 'while-working']).nullable(),

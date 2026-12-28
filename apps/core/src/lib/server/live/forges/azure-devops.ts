@@ -110,6 +110,17 @@ export function azure(repo: string): Operations {
       requireMatch(p.name === name && validRef(b));
       return b;
     },
+    async tip(base) {
+      const { value } = await rest<{ value: { name: string; objectId: string }[] }>(
+        root +
+          'git/repositories/' +
+          name +
+          '/refs?filter=' +
+          encodeURIComponent('heads/' + base) +
+          '&api-version=7.1'
+      );
+      return value.find((item) => item.name === 'refs/heads/' + base)?.objectId ?? '';
+    },
     async compareBase(base, parent) {
       const params = new URLSearchParams({
         baseVersion: parent,

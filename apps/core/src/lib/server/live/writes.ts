@@ -1680,13 +1680,16 @@ export async function commit(
       .filter(Boolean)
       .join(' ');
     const yes = await withPausedIdle(turn, () =>
-      w.requestCommit!({
-        Folder: s.shown,
-        Branch: review.branch,
-        Message: message,
-        Reason: why,
-        Files: selection.files.join('\n')
-      })
+      w.requestCommit!(
+        {
+          Folder: s.shown,
+          Branch: review.branch,
+          Message: message,
+          Reason: why,
+          Files: selection.files.join('\n')
+        },
+        { kind: 'commit', folder: s.folder, ...selection }
+      )
     );
     if (!windows && yes === null && ordinary) deferGrant(w, 'commitsFine');
     if (!yes)

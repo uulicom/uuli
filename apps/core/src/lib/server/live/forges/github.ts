@@ -4,6 +4,17 @@ export function gitHub(repo: string): Operations {
   const [owner, name] = repo.split('/');
   return {
     authStatus: () => gh.account(),
+    async tip(base) {
+      const result = JSON.parse(
+        await gh.forgeOutput('gh', [
+          'api',
+          'repos/' + repo + '/git/ref/heads/' + encodeURIComponent(base)
+        ])
+      );
+      return result.ref === 'refs/heads/' + base && result.object?.type === 'commit'
+        ? result.object.sha
+        : '';
+    },
     destination: () => gh.destination(repo),
     compareBase: (base, parent) => gh.compareBase(repo, base, parent),
     createReview: (branch, base, sha, title) => gh.openPull(repo, branch, base, sha, title),

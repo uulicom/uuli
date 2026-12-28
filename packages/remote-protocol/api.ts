@@ -147,6 +147,7 @@ export type Permit = {
   title: string;
   detail: string;
   review?: 'desktop';
+  proposal?: 'commit' | 'pull';
   fields?: { name: string; value: string }[];
   choices?: { label: string; confirm?: string }[];
   decline?: string;
@@ -285,6 +286,7 @@ export type Action =
       approvalId: string;
       chatId: string;
       decision: 'allow' | 'deny';
+      proposalRevision?: string;
       choice?: number;
       confirmed?: true;
       replies?: string[][];

@@ -54,6 +54,8 @@ const { activeMembership, updateBranch, checkUpdate } =
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
     account: async () => user,
+    forgeOutput: async () =>
+      JSON.stringify({ ref: 'refs/heads/main', object: { type: 'commit', sha: 'c'.repeat(40) } }),
     viewPull: async () => {
       await beforeView?.();
       return current;
@@ -204,6 +206,16 @@ test('a persisted watch merges once, respects stop and never follows a new head 
   assert.equal((await load(id))?.state, 'paused');
   assert.equal(merges, 0);
   user = '7';
+  await save(id, {
+    ...job,
+    profile: idOf(agent),
+    reviewedBase: 'b'.repeat(40),
+    until: Date.now() + 60000
+  });
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'review');
+  assert.equal(merges, 0);
   await start();
   await pollPulls();
   await Promise.all([pollPulls(), pollPulls()]);

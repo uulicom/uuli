@@ -165,3 +165,26 @@ test('Azure requires a matching organization identity and pins the completion co
   assert.equal(body.completionOptions.bypassPolicy, false);
   assert.equal(body.lastMergeSourceCommit.commitId, sha);
 });
+
+test('the mobile comparison checks the exact approved destination for each code host', async () => {
+  const branch = 'release/next';
+  const ref = 'refs/heads/' + branch;
+  replies = [
+    { ref, object: { type: 'commit', sha } },
+    { commit: { id: sha } },
+    {
+      value: [
+        { name: ref + '2', objectId: 'other' },
+        { name: ref, objectId: sha }
+      ]
+    }
+  ];
+  calls.length = 0;
+  for (const repo of ['team/test', job.repo, 'dev.azure.com/company/group/_git/thing'])
+    assert.equal(await forge(repo).tip(branch), sha);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['gh', 'glab', 'az']
+  );
+  assert.ok(calls.every((c) => c.some((arg) => arg.includes('release%2Fnext'))));
+});
