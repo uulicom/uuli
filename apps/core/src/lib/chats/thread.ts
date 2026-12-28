@@ -53,6 +53,7 @@ export function bubbleText(line: Line) {
 }
 
 export interface Line {
+  inbox_unread?: boolean;
   created_at?: string;
   id: string;
   role: 'you' | 'uuli';

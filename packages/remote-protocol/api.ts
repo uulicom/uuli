@@ -39,7 +39,23 @@ export type PhoneMedia = {
   size?: number;
 };
 export type AlertMode = 'off' | 'decisions' | 'grouped' | 'all';
-export type AlertRoute = { handle: string; group: string; quiet: boolean };
+export type AlertRoute = { handle: string; group: string; quiet: boolean; ttl?: number };
+export type QuietHours = { start: string; end: string };
+export type AlertSettings = {
+  zone: string;
+  quiet: QuietHours | null;
+  pausedUntil: number;
+};
+export type Inbox = AlertSettings & {
+  replies: { chatId: string; item: string; count: number }[];
+  total: number;
+  runs: { chatId: string; runId: string; muted: boolean }[];
+  handles: string[];
+  retired: string[];
+  mode?: AlertMode;
+  primary: boolean;
+  devices: number;
+};
 export type Message = {
   replyId?: string;
   role: 'user' | 'assistant';
@@ -247,7 +263,18 @@ export type Action =
   | { type: 'tasks.detail'; id: string }
   | { type: 'tasks.change'; id: string; change: TaskChange }
   | { type: 'capture'; kind: 'task' | 'note'; text: string; due?: string }
-  | { type: 'alerts.set'; mode: AlertMode; sandboxToken?: string; previewKey?: string }
+  | {
+      type: 'alerts.set';
+      mode: AlertMode;
+      refresh?: true;
+      sandboxToken?: string;
+      previewKey?: string;
+    }
+  | { type: 'alerts.inbox' }
+  | { type: 'alerts.quiet'; hours: QuietHours | null }
+  | { type: 'alerts.pause'; paused: boolean }
+  | { type: 'alerts.primary' }
+  | { type: 'alerts.mute'; chatId: string; runId: string; muted: boolean }
   | { type: 'alerts.test' }
   | { type: 'alerts.activity'; token: string; chatId?: string }
   | { type: 'alerts.open'; handle: string }
@@ -278,6 +305,8 @@ export type Result = WorkbenchResult & {
   canKeepAwake?: true;
   awake?: PhoneAwake & { review: string; reminders?: { hour: boolean; final: boolean } };
   alerts?: boolean;
+  hasInbox?: true;
+  inbox?: Inbox;
   sandboxPush?: boolean;
   canTestPush?: boolean;
   alertItem?: string;
@@ -312,6 +341,7 @@ export type Result = WorkbenchResult & {
   queued?: boolean;
 };
 export type Progress = {
+  inboxChanged?: true;
   listDelta?: ListDelta;
   chatList?: { chats: Chat[]; folders: Folder[] };
   queueDepth?: number;

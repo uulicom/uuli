@@ -34,6 +34,7 @@
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import WorkResults from '#lib/chats/WorkResults.svelte';
   import { groupHandoffs, handoffId } from '#lib/chats/sidebar-runs.ts';
+  import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
@@ -864,10 +865,8 @@
 
   function visibleReply(node: HTMLElement, line: Line) {
     if (
-      !import.meta.env.DEV ||
-      import.meta.env.VITE_UULI_DESKTOP_DEV !== 'daily' ||
-      !line.created_at ||
-      Date.now() - Date.parse(line.created_at) > 120000
+      !line.inbox_unread &&
+      (!line.created_at || Date.now() - Date.parse(line.created_at) > 120000)
     )
       return;
     let visible = false;
@@ -893,7 +892,11 @@
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-uuli-devices': '1' },
           body: JSON.stringify({ action: 'seen', replyId: line.id })
-        }).catch(() => {});
+        })
+          .then((response) => {
+            if (response.ok) window.dispatchEvent(new Event('uuli-inbox-read'));
+          })
+          .catch(() => {});
       }, 900);
     }
     const observer = new IntersectionObserver(
@@ -2358,6 +2361,7 @@
           </div>
         {/if}
         <div class="more flex items-center">
+          {#if workerRun && !workerRun.finished}<RunAlerts ticket={workerRun} />{/if}
           <ChatMenu
             archived={!!chat?.archived_at}
             archive={chat
