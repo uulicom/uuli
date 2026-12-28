@@ -61,7 +61,7 @@ export function localWithoutFolder(
   }
 }
 
-async function profiles(primary: AgentChoice) {
+export async function profiles(primary: AgentChoice) {
   const home = readHome();
   if (!home) return [];
   const agents = await detectAgents({ home, foldersOnly: true });

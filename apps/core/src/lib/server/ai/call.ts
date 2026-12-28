@@ -29,7 +29,14 @@ import { othersEntered, chatScope } from '../live/taint.ts';
 import { TurnTime, WORKER_SILENCE_MS, AGY_WORKER_SILENCE_MS } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
-import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driver.ts';
+import { localPrograms } from './local-programs.ts';
+import {
+  connectedTurn,
+  chatPreview,
+  inlineDriver,
+  reviewTool,
+  type Preview
+} from './chat-driver.ts';
 import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp, nativeCodexArgs, trustedCodexArgs } from './codex-app.ts';
@@ -1426,11 +1433,34 @@ async function send<T>(
       ? chatServers(req.agent)
       : undefined;
   native?.status?.configure(Object.keys(servers ?? {}));
+  // Never send local launch definitions to a provider, including via --mcp-config.
+  const approved =
+    tools &&
+    !native &&
+    !req.workerTurn &&
+    interactiveChat(req) &&
+    req.live?.mode !== 'plan' &&
+    req.preview?.driver === 'claude-sdk' &&
+    req.agent.cli === 'claude'
+      ? req.preview.localPrograms
+      : undefined;
+  const localNames =
+    approved && Object.keys(approved).length && servers
+      ? (await localPrograms(req.agent, Object.keys(approved)))
+          .filter(
+            ({ name, id }) =>
+              approved[name] === id &&
+              !Object.keys(servers).some((key) => key.replaceAll(':', '_') === name)
+          )
+          .map((p) => p.name)
+      : [];
   const permit =
     tools && req.permit
       ? openPermitCall(
           req.permit,
-          req.agent.cli === 'claude' ? Object.keys(servers ?? loginServers(req.agent)) : [],
+          req.agent.cli === 'claude'
+            ? [...Object.keys(servers ?? loginServers(req.agent)), ...localNames]
+            : [],
           !!req.preview
         )
       : null;
@@ -1467,7 +1497,17 @@ async function send<T>(
     };
     const checkTool =
       permit && servers
-        ? reviewTool(permit, req.agent, req.signal, servers, uploads, req.live?.mode === 'plan')
+        ? reviewTool(
+            permit,
+            req.agent,
+            req.signal,
+            servers,
+            uploads,
+            req.live?.mode === 'plan',
+            req.live?.mode === 'auto' && !native && !req.workerTurn && interactiveChat(req)
+              ? req.preview
+              : undefined
+          )
         : undefined;
     const review: typeof checkTool = checkTool
       ? (...args) => {
@@ -1889,6 +1929,25 @@ async function send<T>(
                       ? onLoginRequired
                       : undefined,
                   review,
+                  programs:
+                    localNames.length && approved && permit?.writes
+                      ? {
+                          names: localNames,
+                          async current(name, signal) {
+                            const id = approved[name];
+                            if (
+                              !id ||
+                              !localNames.includes(name) ||
+                              !(await connectedTurn(permit, req.agent, signal)) ||
+                              (await chatPreview(req.agent))?.localPrograms?.[name] !== id
+                            )
+                              return;
+                            return (await localPrograms(req.agent, [name])).find(
+                              (p) => p.id === id
+                            );
+                          }
+                        }
+                      : undefined,
                   uploads,
                   writes: permit?.writes
                 })

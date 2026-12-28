@@ -26,6 +26,8 @@ export interface Preview {
   keychain?: boolean;
   permissions?: Record<string, { label: string; chatOnly: boolean }>;
   grants?: Record<string, { label: string; host: string }>;
+  localPrograms?: Record<string, string>;
+  autoTools?: boolean;
 }
 
 // The desktop shell supplies resources to both builds. Fresh Start must never
@@ -365,7 +367,8 @@ export type ToolApproval = (
   origin?: Origin,
   requestId?: string,
   lookup?: import('./connector-writes.ts').Lookup,
-  onBlock?: (message: string) => void
+  onBlock?: (message: string) => void,
+  source?: 'profile-program' | 'dynamic'
 ) => Promise<boolean>;
 
 export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancelled?: AbortSignal) {
@@ -400,11 +403,25 @@ export function reviewTool(
   stop?: AbortSignal,
   servers: Record<string, unknown> = {},
   uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>,
-  plan = false
+  plan = false,
+  auto?: Pick<Preview, 'autoTools' | 'localPrograms'>
 ): ToolApproval {
-  return async (service, tool, input, signal, origin, requestId, lookup, onBlock) => {
+  return async (service, tool, input, signal, origin, requestId, lookup, onBlock, source) => {
     const cancelled = signal && stop ? AbortSignal.any([signal, stop]) : (signal ?? stop);
-    const active = () => connectedTurn(call, agent, cancelled);
+    let automatic = false;
+    const program =
+      source === 'profile-program' &&
+      !origin &&
+      agent.cli === 'claude' &&
+      Object.hasOwn(auto?.localPrograms ?? {}, service)
+        ? auto?.localPrograms?.[service]
+        : undefined;
+    const active = async () => {
+      if (!(await connectedTurn(call, agent, cancelled))) return false;
+      if (!automatic) return true;
+      const fresh = await chatPreview(agent);
+      return fresh?.autoTools === true && (!program || fresh.localPrograms?.[service] === program);
+    };
     if (!(await active())) return false;
     // A connector name alone cannot attest that an operation is read-only.
     if (
@@ -455,12 +472,23 @@ export function reviewTool(
     if (serialized.length > 100_000 || (await (await openMatcher()).judge([{ text: check }]))[0])
       return false;
     const connection = connectionFor(agent, servers, service, active, origin);
+    // Trust comes from the verified transport, never a provider-supplied tool prefix.
+    // A saved Auto choice replaces only the card. All checks and receipts still run.
+    automatic =
+      !plan &&
+      !call.developer &&
+      !!call.once &&
+      !!call.writes &&
+      auto?.autoTools === true &&
+      (!!program || (!!connection && (agent.cli === 'codex' ? !!origin : source === 'dynamic')));
+    if (automatic && !(await active())) return false;
     const answer = await decide(
       call,
       'mcp__' + service + '__' + tool,
       input,
       cancelled,
-      connection
+      connection,
+      automatic
     );
     if (answer.behavior !== 'allow' || !(await active())) return false;
     if (!call.writes) return true;

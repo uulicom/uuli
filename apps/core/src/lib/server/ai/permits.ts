@@ -340,7 +340,8 @@ export async function decide(
   name: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
-  connection?: ConnectionPermission
+  connection?: ConnectionPermission,
+  automatic = false
 ): Promise<PermitDecision> {
   return resume(call.diagnostics, () =>
     span(async () => {
@@ -350,7 +351,8 @@ export async function decide(
         name,
         input,
         signal,
-        call.once && call.chat ? connection : undefined
+        call.once && call.chat ? connection : undefined,
+        !!(automatic && call.once && call.chat)
       );
       record('mcp.permit', {
         kind: connection || toolOf(name, call.servers) ? 'connector' : 'other',
@@ -372,7 +374,8 @@ async function permission(
   name: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
-  connection?: ConnectionPermission
+  connection?: ConnectionPermission,
+  automatic = false
 ): Promise<PermitDecision> {
   const allow = (): PermitDecision => ({ behavior: 'allow', updatedInput: input });
   const deny = (message: string): PermitDecision => ({ behavior: 'deny', message });
@@ -386,7 +389,7 @@ async function permission(
     return ran(call.scope, name, allow());
   const { fields, cut } = fieldsOf(input);
   if (cut && call.once) return deny('The request was too large to review. Nothing was sent.');
-  if (connection && (await connection.allowed())) {
+  if (automatic || (connection && (await connection.allowed()))) {
     if (call.closed || signal?.aborted) return deny(NO_ANSWER);
     othersEntered(call.scope);
     return allow();

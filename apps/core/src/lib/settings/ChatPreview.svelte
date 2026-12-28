@@ -1,11 +1,26 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { send, READ_FAILED } from '#lib/api.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import AgentTools from './AgentTools.svelte';
   let { fullText, legacy }: { fullText: boolean; legacy: boolean } = $props();
+  type Program = {
+    id: string;
+    name: string;
+    enabled: boolean;
+    executable: string;
+    arguments: number;
+    variables: number;
+  };
+  let reviewing = $state('');
+  let revision = $state(0);
+  let profile = $state('');
   type State = {
+    toolProfile: string | null;
+    toolProfiles: { value: string; label: string }[];
+    programs: Program[];
     available: boolean;
     cli: string | null;
     driver: 'codex-app' | 'claude-sdk' | null;
@@ -13,6 +28,7 @@
     commands: string | null;
     skills: string | null;
     connectors: boolean;
+    autoTools: boolean;
     keychain: boolean;
     allowed: boolean;
     permissions: { id: string; label: string; chatOnly: boolean }[];
@@ -22,9 +38,14 @@
   let busy = $state(false);
   let failed = $state(false);
   $effect(() => {
+    void revision;
     const controller = new AbortController();
     const allowed = fullText;
-    fetch('/api/agent-tools?preview', { signal: controller.signal })
+    fetch(
+      '/api/agent-tools?preview&profiles' +
+        (profile ? '&profile=' + encodeURIComponent(profile) : ''),
+      { signal: controller.signal }
+    )
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
@@ -44,7 +65,10 @@
     if (!previewState?.commands || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revokeCommands: previewState.commands });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revokeCommands: previewState.commands
+      });
       previewState.commands = null;
     } catch {
       toast('Could not clear command permissions. Check the selected AI profile.');
@@ -56,7 +80,10 @@
     if (!previewState?.skills || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revokeSkills: previewState.skills });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revokeSkills: previewState.skills
+      });
       previewState.skills = null;
       previewState.commands = null;
     } catch {
@@ -81,7 +108,11 @@
     if (!previewState || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revoke: id, driver: previewState.driver });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revoke: id,
+        driver: previewState.driver
+      });
       previewState.permissions = previewState.permissions.filter((g) => g.id !== id);
       previewState.grants = previewState.grants.filter((g) => g.id !== id);
     } catch {
@@ -90,19 +121,61 @@
       busy = false;
     }
   }
+  async function changeAuto(on: boolean) {
+    if (!previewState?.toolProfile || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState.toolProfile,
+        driver: previewState.driver,
+        autoTools: on
+      });
+      previewState.autoTools = on;
+    } catch {
+      toast('Could not change Auto permissions. Check your profile and try again.');
+    } finally {
+      busy = false;
+    }
+  }
+  async function changeProgram(program: Program) {
+    if (busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        program: program.id,
+        enableProgram: !program.enabled
+      });
+      toast(
+        program.enabled
+          ? 'Local server access removed.'
+          : 'Local server enabled for this Claude profile.'
+      );
+    } catch {
+      toast('Check your Claude profile and review the server again.');
+    } finally {
+      reviewing = '';
+      busy = false;
+      revision++;
+    }
+  }
   async function change(connectors: boolean, keychain = false) {
     if (!previewState || busy) return;
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
         connectors,
         keychain,
         driver: previewState.driver
       });
+      reviewing = '';
+      revision++;
       previewState = {
         ...previewState,
         connectors,
         keychain,
+        autoTools: connectors && previewState.autoTools,
         permissions: connectors ? previewState.permissions : [],
         grants: connectors ? previewState.grants : []
       };
@@ -115,8 +188,31 @@
   }
 </script>
 
+{#if previewState && previewState.toolProfiles.length > 0}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">Tool permissions for</div>
+      <p class="text-content-muted text-small mt-0.5">
+        Choosing a profile here keeps your primary AI unchanged.
+      </p>
+    </div>
+    <Dropdown
+      label="Tool permissions for"
+      size="sm"
+      options={previewState.toolProfiles}
+      value={previewState.toolProfile ?? ''}
+      disabled={busy}
+      onchange={(id) => {
+        reviewing = '';
+        profile = id;
+      }}
+    />
+  </div>
+{/if}
 {#if failed}
   <p class="text-small text-content-muted px-4 py-3">{READ_FAILED}</p>
+{:else if profile && previewState?.toolProfile !== profile}
+  <p class="text-small text-content-muted px-4 py-3">Checking permissions…</p>
 {:else if previewState?.driver}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
@@ -124,9 +220,9 @@
       <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
         {previewState.driver === 'codex-app'
           ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
-          : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
-        Uuli asks before a service runs unless you always allow it. Turning tools off clears saved service
-        and window permissions.
+          : 'Use supported HTTPS servers from Claude Code. Review local servers individually below.'}
+        Uuli asks before a service runs unless you’ve given permission in advance. Turning tools off clears
+        saved service and window permissions.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
       </p>
     </div>
@@ -138,6 +234,83 @@
       />{/key}
   </div>
   {#if previewState.connectors}
+    <div class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">Allow connected tools in Auto</div>
+        <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          In Auto, this profile can use all connections you enable, including future ones, without
+          asking. Tools can send messages, change records and delete data.
+        </p>
+      </div>
+      {#key busy}<Toggle
+          label="Allow connected tools in Auto"
+          checked={previewState.autoTools}
+          disabled={busy || (!previewState.allowed && !previewState.autoTools)}
+          onchange={changeAuto}
+        />{/key}
+    </div>
+    {#each previewState.programs ?? [] as program (program.id)}
+      <div class="px-4 py-3">
+        <div class="flex items-center gap-4">
+          <div class="min-w-0 flex-1">
+            <div class="text-body font-medium break-words">{program.name}</div>
+            <p class="text-content-muted text-small mt-0.5">
+              {!program.executable
+                ? 'Changed or unavailable. Access paused.'
+                : program.enabled
+                  ? previewState.autoTools
+                    ? 'Local server · Allowed in Auto'
+                    : 'Local server · Ask before every call'
+                  : 'Local server · Off'}
+            </p>
+          </div>
+          {#if program.enabled}
+            <button
+              class="pressable text-small text-content-primary rounded-4"
+              type="button"
+              disabled={busy}
+              onclick={() => changeProgram(program)}
+            >
+              Remove access
+            </button>
+          {:else}
+            <button
+              class="pressable text-small text-content-primary rounded-4"
+              type="button"
+              disabled={busy || !previewState.allowed}
+              aria-expanded={reviewing === program.id}
+              onclick={() => (reviewing = reviewing === program.id ? '' : program.id)}
+            >
+              {reviewing === program.id ? 'Cancel' : 'Review'}
+            </button>
+          {/if}
+        </div>
+        {#if reviewing === program.id && !program.enabled}
+          <div class="text-small mt-2 space-y-2">
+            <code class="block break-all">{program.executable}</code>
+            {#if program.arguments || program.variables}
+              <p>
+                Check the {program.arguments} arguments and {program.variables} environment variables
+                in this profile’s .claude.json before allowing access. Values stay hidden here.
+              </p>
+            {/if}
+            <p>
+              This program can start when you chat with this Claude profile. It runs as you and can
+              access your files, sign-ins and network as soon as it starts. Only allow programs you
+              trust.
+            </p>
+            <button
+              class="pressable text-content-primary rounded-4 font-medium"
+              type="button"
+              disabled={busy}
+              onclick={() => changeProgram(program)}
+            >
+              Allow this program
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/each}
     {#each previewState.permissions as grant (grant.id)}
       <div class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">

@@ -1,3 +1,4 @@
+import { localTools, type LocalTools } from './local-tools.ts';
 import type { ClaudeStop } from '../../chats/claude-recovery.ts';
 import { claudeEventIssue, claudeIssue } from './provider-issue.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
@@ -29,6 +30,7 @@ interface Conversation {
   email: string;
 }
 interface Turn {
+  programs?: LocalTools;
   providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
   lease?: import('./continuity.ts').ThreadLease;
@@ -176,6 +178,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
     const capture = (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-4096);
     };
+    let proxy: ReturnType<typeof localTools> | undefined;
     let started = false;
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -247,9 +250,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
       const failed = new Set<string>();
       const expired = new Set<string>();
       let pending = false;
-      const mcpServers = uploads
+      const transfer = uploads
         ? await uploadServer(uploads, () => stream, abortController.signal)
         : undefined;
+      if (turn.programs && turn.review && turn.writes && !turn.native)
+        proxy = localTools(turn.programs, turn.review, turn.writes, abortController.signal);
+      const mcpServers = proxy ? { ...transfer, ...proxy.servers } : transfer;
       const options: Options = {
         abortController,
         resume,
@@ -363,6 +369,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
             return ok ? { behavior: 'allow', updatedInput: input } : denied();
           }
           const match = /^mcp__(.+?)__(.+)$/.exec(name);
+          // The proxy reviews the actual arguments immediately before dispatch.
+          if (match && proxy && Object.hasOwn(proxy.servers, match[1])) {
+            return options.mcpServer?.source === 'sdk' && options.mcpServer.name === match[1]
+              ? { behavior: 'allow', updatedInput: input }
+              : denied();
+          }
           if (match && match[1] === transferServer) {
             if (
               uploads &&
@@ -410,7 +422,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
               undefined,
               (message) => {
                 denial = message;
-              }
+              },
+              server?.source === 'dynamic' && server.name === service ? 'dynamic' : undefined
             ))
           ) {
             if (options.toolUseID) attempted.set(options.toolUseID, service);
@@ -789,6 +802,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
           (started ? 'claude-stopped' : 'claude-startup')
       );
     } finally {
+      if (proxy) {
+        abortController.abort();
+        await proxy.close();
+      }
       child?.stderr?.off('data', capture);
       stderr = '';
       signal.removeEventListener('abort', cancel);

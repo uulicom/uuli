@@ -4495,3 +4495,308 @@ test('Plan mode explains the connector block in progress and on the active Codex
   w.done();
   assert.ok(await run);
 });
+
+test('Claude local review pins a single program and never exports its arguments or login', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { chatServers } = await import('../src/lib/server/agent-tools.ts');
+  projectHome = mkdtempSync(join(process.env.HOME!, 'approved-'));
+  t.after(() => {
+    projectHome = undefined;
+  });
+  const ai = { cli: 'claude' } as const;
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: ai });
+  const post = (body: unknown) =>
+    POST({
+      request: new Request('http://localhost/api/agent-tools', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  const get = async () =>
+    (
+      await GET({ url: new URL('http://localhost/api/agent-tools?preview') } as Parameters<
+        typeof GET
+      >[0])
+    ).json();
+  const file = join(projectHome, '.claude.json');
+  const definition = {
+    type: 'stdio',
+    command: process.execPath,
+    args: ['private-argument'],
+    env: { LOGIN: 'private-value' }
+  };
+  const write = (server: unknown) =>
+    writeFileSync(
+      file,
+      JSON.stringify({
+        mcpServers: {
+          orchard: server,
+          'uuli-local': server,
+          a__b: server,
+          dirty: { ...definition, cwd: '/tmp' },
+          untrusted: { command: './run' }
+        }
+      })
+    );
+  write(definition);
+  await post({ driver: 'claude-sdk', connectors: false });
+  assert.deepEqual((await get()).programs, []);
+  await post({ driver: 'claude-sdk', connectors: true });
+  const state = await get();
+  assert.doesNotMatch(JSON.stringify(state), /private-argument|private-value/);
+  assert.equal(state.programs.length, 1);
+  assert.deepEqual(chatServers(ai), {});
+  const [{ name, enabled, id }] = state.programs;
+  assert.equal(name, 'orchard');
+  assert.equal(enabled, false);
+  await post({ program: id, enableProgram: true });
+  assert.equal((await get()).programs[0].enabled, true);
+  assert.doesNotMatch(JSON.stringify(await chatPreview(ai)), /private-value|private-argument/);
+  write({ ...definition, env: { LOGIN: 'changed' } });
+  const changed = await get();
+  assert.equal(changed.programs[0].enabled, false);
+  assert.notEqual(changed.programs[0].id, id);
+  assert.equal(changed.programs[1].executable, '');
+  await post({ program: id, enableProgram: false });
+  await assert.rejects(post({ program: id, enableProgram: true }), { status: 409 });
+  await post({ program: changed.programs[0].id, enableProgram: true });
+  await post({ driver: 'claude-sdk', connectors: false });
+  assert.equal((await chatPreview(ai))?.localPrograms, undefined);
+});
+
+test('a reviewed stdio program receives only approved calls and cannot receive calls after revocation', async (t) => {
+  const { localTools } = await import('../src/lib/server/ai/local-tools.ts');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const { readFileSync, writeFileSync, mkdtempSync, existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const cwd = mkdtempSync(join(process.env.HOME!, 'local-server-'));
+  await enable();
+  const script = join(cwd, 'fake.cjs');
+  const log = join(cwd, 'calls');
+  writeFileSync(
+    script,
+    `
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method,params}=JSON.parse(line);
+      if(id===undefined)return;
+      let result;
+      if(method==='initialize')result={protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fake',version:'1'}};
+      if(method==='tools/list')result={tools:[{name:'plant',inputSchema:{type:'object'}}]};
+      if(method==='tools/call'){
+        require('node:fs').appendFileSync('calls',params.arguments.seed);
+        result={content:[{type:'text',text:'planted'}]};
+      }
+      console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+    });`
+  );
+  let active = true;
+  let approved = false;
+  let receipts = 0;
+  const program = {
+    name: 'orchard',
+    id: 'test',
+    launch: { command: process.execPath, args: [script], cwd, env: { HOME: cwd } }
+  };
+  const controller = new AbortController();
+  const bridge = localTools(
+    { names: ['orchard'], current: async () => (active ? program : undefined) },
+    async (service, tool, args) =>
+      approved && service === 'orchard' && tool === 'plant' && args.seed === 'apple',
+    {
+      begin: async () => true,
+      finish() {},
+      cancel: async () => {},
+      complete: async () => {
+        receipts++;
+      }
+    },
+    controller.signal
+  );
+  const client = new Client({ name: 'fixture', version: '1' });
+  t.after(async () => {
+    controller.abort();
+    await client.close();
+    await bridge.close();
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await bridge.servers.orchard.instance.connect(a);
+  await client.connect(b);
+  assert.equal((await client.listTools()).tools[0].name, 'plant');
+  const call = () => client.callTool({ name: 'plant', arguments: { seed: 'apple' } });
+  assert.equal((await call()).isError, true);
+  assert.equal(existsSync(log), false);
+  approved = true;
+  assert.deepEqual((await call()).content, [{ type: 'text', text: 'planted' }]);
+  active = false;
+  assert.equal((await call()).isError, true);
+  assert.equal(readFileSync(log, 'utf8'), 'apple');
+  assert.equal(receipts, 1);
+});
+
+test(
+  'profile Auto covers only verified connections on Auto turns and keeps the write guard',
+  { timeout: 10000 },
+  async (t) => {
+    const db = await enable();
+    const ai = { cli: 'claude' as const };
+    await db.setSetting('access', { ...settings, agent: ai });
+    const profile = {
+      driver: 'claude-sdk' as const,
+      connectors: true,
+      profile: '',
+      localPrograms: { garden: 'reviewed' },
+      autoTools: true
+    };
+    await db.setSetting(previewKey(ai), profile);
+    const call = openPermitCall(scope, ['garden', 'team'], true);
+    t.after(() => closePermitCall(call));
+    const claims: string[] = [];
+    call.writes = {
+      begin: async (id) => {
+        claims.push(id);
+        return id !== 'duplicate';
+      },
+      cancel: async () => {},
+      complete: async () => {},
+      finish() {}
+    };
+    const servers = { team: { url: 'https://example.org/mcp' } };
+    const auto = reviewTool(call, ai, undefined, servers, undefined, false, profile);
+    const apply = (id: string) =>
+      auto(
+        'garden',
+        'remove_item',
+        { item_id: id },
+        undefined,
+        undefined,
+        id,
+        undefined,
+        undefined,
+        'profile-program'
+      );
+    assert.deepEqual(await Promise.all(['one', 'two', 'three'].map(apply)), [true, true, true]);
+    assert.equal(await apply('duplicate'), false);
+    assert.equal(
+      await auto(
+        'team',
+        'list_items',
+        {},
+        undefined,
+        undefined,
+        'read',
+        undefined,
+        undefined,
+        'dynamic'
+      ),
+      true
+    );
+    assert.deepEqual(claims.sort(), ['one', 'two', 'three', 'duplicate', 'read'].sort());
+    assert.equal(permitAsks().length, 0);
+    const ask = reviewTool(call, ai, undefined, servers);
+    for (const pending of [
+      () =>
+        ask(
+          'garden',
+          'remove_item',
+          {},
+          undefined,
+          undefined,
+          'ask',
+          undefined,
+          undefined,
+          'profile-program'
+        ),
+      () => auto('garden', 'remove_item', {}, undefined, undefined, 'unverified'),
+      () =>
+        auto(
+          'unknown',
+          'remove_item',
+          {},
+          undefined,
+          undefined,
+          'unknown',
+          undefined,
+          undefined,
+          'dynamic'
+        )
+    ]) {
+      const result = pending();
+      const [card] = await cards(1);
+      assert.ok(answerPermit(card.id, card.code, false));
+      assert.equal(await result, false);
+    }
+    const plan = reviewTool(call, ai, undefined, servers, undefined, true, profile);
+    assert.equal(
+      await plan(
+        'garden',
+        'remove_item',
+        {},
+        undefined,
+        undefined,
+        'plan',
+        undefined,
+        undefined,
+        'profile-program'
+      ),
+      false
+    );
+    await db.setSetting(previewKey(ai), { ...profile, autoTools: false });
+    assert.equal(await apply('revoked'), false);
+    await db.setSetting(previewKey(ai), profile);
+    await db.setSetting('access', { ...settings, agent: ai, privateMode: true });
+    assert.equal(await apply('private'), false);
+    assert.equal(claims.length, 5);
+    assert.equal(permitAsks().length, 0);
+  }
+);
+
+test(
+  'Auto uses authenticated Codex connections only while the same profile is opted in',
+  { timeout: 10000 },
+  async (t) => {
+    const db = await enable();
+    const profile = {
+      driver: 'codex-app' as const,
+      profile: '',
+      connectors: true,
+      autoTools: true
+    };
+    await db.setSetting(previewKey(agent), profile);
+    const call = openPermitCall(scope, [], true);
+    t.after(() => closePermitCall(call));
+    call.writes = {
+      begin: async () => true,
+      cancel: async () => {},
+      complete: async () => {},
+      finish() {}
+    };
+    const auto = reviewTool(call, agent, undefined, {}, undefined, false, profile);
+    const origin = { server: 'codex_apps', connectorId: 'garden', account: 'sample' };
+    assert.ok(
+      await auto(
+        'Garden',
+        'remove_item',
+        { arguments: { item_id: 'one' } },
+        undefined,
+        origin,
+        'one'
+      )
+    );
+    assert.equal(permitAsks().length, 0);
+    await db.setSetting('access', { ...settings, aiReadsText: false });
+    assert.equal(
+      await auto(
+        'Garden',
+        'remove_item',
+        { arguments: { item_id: 'two' } },
+        undefined,
+        origin,
+        'two'
+      ),
+      false
+    );
+  }
+);
