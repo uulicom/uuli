@@ -1569,12 +1569,15 @@ export async function recall(
         : [line.text, ...(line.theirs ?? []).map((w) => w.words)].join(' ');
       const vector = line.vector ?? extra.get(line.n);
       const meaning = qvec && vector ? similarity(qvec, vector) : undefined;
-      const rank = Math.max(
-        searchScore(words, line.whole ?? content, meaning, RELEVANT),
-        search.scores.get(key) ?? search.scores.get(line.cite) ?? 0,
-        nodeScores.get(key) ?? 0,
-        direct.has(key) ? 1 : related.has(line.cite) ? FIND_MEANING : 0
-      );
+      const rank =
+        search.matches.route === 'deep' && line.passage && search.scores.has(line.cite)
+          ? search.scores.get(line.cite)!
+          : Math.max(
+              searchScore(words, line.whole ?? content, meaning, RELEVANT),
+              search.scores.get(key) ?? search.scores.get(line.cite) ?? 0,
+              nodeScores.get(key) ?? 0,
+              direct.has(key) ? 1 : related.has(line.cite) ? FIND_MEANING : 0
+            );
 
       if (rank) ranks.set(line.n, rank);
     }

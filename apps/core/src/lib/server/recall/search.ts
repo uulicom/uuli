@@ -1,6 +1,7 @@
 // Explicit searches share relevance and limits. Ordinary chat context has its own budgets.
 import { memory } from '@uuli/memory';
-import { embedOne } from '@uuli/models';
+import type { Retrieval } from './rerank.ts';
+import { embedOne, hasReranker } from '@uuli/models';
 import type { Gate } from '../gate/index.ts';
 import { timeRead } from '../timing.ts';
 import { FIND_MEANING, listFound, memoryMatches, searchWords, tokensOf } from '../kept-search.ts';
@@ -15,6 +16,7 @@ export async function searchContext(
   gate: Gate,
   now: Date,
   options: {
+    retrieval?: Retrieval;
     limit?: number;
     offset?: number;
     about?: string[];
@@ -44,7 +46,8 @@ export async function searchContext(
         FIND_MEANING,
         (p) => maySend(p, gate, gate.passages),
         signal,
-        PASSAGES_GATHERED * 2
+        PASSAGES_GATHERED * 2,
+        { query, mode: options.retrieval ?? (hasReranker() ? 'adaptive' : 'original') }
       ),
       listFound(words, { most: true, limit, vector, min: FIND_MEANING, now, signal }),
       words.length === 2 && tokensOf(query).length === 2 && !options.about?.length
@@ -146,6 +149,7 @@ export async function searchContext(
     items,
     found,
     notes,
+    route: matches.route,
     documents: matches.passages.filter((p) => p.source === 'files' && p.kind === 'doc')
   };
 }

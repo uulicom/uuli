@@ -1,5 +1,7 @@
 # packages/models
 
+- `src/CLAUDE.md`. Local inference, model pins and worker code.
+
 Local models through `@huggingface/transformers` on onnxruntime-node: `Xenova/bge-small-en-v1.5` (q8, 384 numbers) or, by one switch, `Xenova/multilingual-e5-small`, and `onnx-community/whisper-base.en` (encoder fp32, decoder q8).
 
 - `node packages/models/scripts/prepare-decima.mjs` checks the pinned Decima Base Clean INT8 inputs in `packages/models/dev-assets/source/` (flatten the tokenizer directory, include upstream LICENSE). It prepares memory-mapped weights and compact BPE tables beside them in `dev-assets/decima/`. Neither directory ships in the installer. The release checks the pinned inputs with `--fetch` and uses the verified `decima` runtime pack under `uuli/decima`. `src/decision.ts` runs the offline classifier in a disposable Node process for spoken app requests (see `docs/decisions/2026-12-16_ask-uuli-can-open-an-app-in-dev.md`).
