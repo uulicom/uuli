@@ -40,6 +40,8 @@ const bundle = await build({
         if (id === root + 'fixture.js')
           return `
       export {mount} from 'svelte';
+      export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
+      export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
       export {platform} from './src/lib/platform.svelte.ts';
       export {default as Card} from './src/lib/permits/HandoffCard.svelte';
@@ -304,6 +306,81 @@ try {
   await launch.click();
   await sent;
   assert(approved);
+
+  // Long prompts keep their references in a single row and leave the controls usable.
+  await page.goto(origin);
+  const styles = output.find((c) => c.fileName.endsWith('.css'));
+  assert(styles?.type === 'asset');
+  await page.addStyleTag({ content: String(styles.source) });
+  await page.evaluate(async (agents) => {
+    const url = '/fixture.js';
+    const { mount, Invite, ReviewFiles } = await import(url);
+    document.documentElement.classList.add('dark');
+    const bar = document.createElement('div');
+    bar.style.cssText =
+      'display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:690px;padding:12px';
+    const tools = document.createElement('span');
+    tools.textContent = 'Codex · GPT · High · Ask me';
+    bar.append(tools);
+    document.body.append(bar);
+    mount(Invite, {
+      target: bar,
+      props: {
+        conversation: { agents, profiles: [] },
+        parent: 'demo',
+        folder: 'fixture',
+        text: 'Have @Mira plan a calculator, @Leo split it, one @Byte per workstream and @Scout combine and review.',
+        answer: '',
+        clear: () => {},
+        change: (text: string) => {
+          document.title = text;
+        }
+      }
+    });
+    const send = document.createElement('button');
+    send.textContent = 'Send';
+    send.style.marginInlineStart = 'auto';
+    bar.append(send);
+    mount(ReviewFiles, {
+      target: document.body,
+      props: {
+        review: {
+          task: 'fixture',
+          digest: 'demo',
+          files: [
+            {
+              name: 'package.json',
+              why: 'This changes the package scripts.',
+              before: null,
+              text: '{"scripts":{"test":"node --test"}}'
+            }
+          ]
+        }
+      }
+    });
+  }, agents);
+  const routing = page.getByRole('group', { name: 'Message routing' });
+  await routing.getByText(/4 references/).waitFor();
+  for (const width of [700, 390, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert(
+      await routing.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height < 50
+      )
+    );
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await routing.getByText('Ask in chat').click();
+  await routing.getByText('Send to Uuli').click();
+  await routing.getByText(/4 references/).click();
+  await routing.getByLabel('Remove Leo').click();
+  assert.doesNotMatch(await page.title(), /@Leo/);
+  assert.match(await page.title(), /@Byte/);
+  await page.getByText('package.json', { exact: true }).waitFor();
+  const approval = page.getByLabel(/Allow these exact changes/);
+  assert(!(await approval.isChecked()));
+  await approval.check();
+  await page.setViewportSize({ width: 1024, height: 890 });
 
   // Set up a project, grant Developer Mode, then adjust worker limits in the same form.
   const grant = { scope: 'folder', identity: 'a'.repeat(64), connections: [] };

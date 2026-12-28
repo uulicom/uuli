@@ -753,10 +753,11 @@ async function execute(worker: Worker) {
     if (stage.integrate) {
       reason =
         'Could not combine the inputs. Check for changed worktrees, different base commits, deletions or files that require separate approval.';
+      const { combineWorktrees, IntegrationProblem } = await import('./integration.ts');
       try {
-        const { combineWorktrees } = await import('./integration.ts');
         await combineWorktrees(worker, session!, latest);
       } catch (err) {
+        if (err instanceof IntegrationProblem) reason = err.message;
         (await import('../diagnostics.ts')).record('team.paths', { outcome: 'refused' });
         throw err;
       }
@@ -775,7 +776,7 @@ async function execute(worker: Worker) {
       (maxItems
         ? 'Return the acceptance criteria in summary and 1 to ' +
           maxItems +
-          ' independent assignments in report_handoff.items, each with a distinct title and self-contained brief. Do not launch workers yourself. '
+          ' independent assignments in report_handoff.items. This reviewed maximum replaces any suggested count or range in the stage instructions. Choose as many independent items as needed up to the maximum, without padding the list. Give each item a distinct title and self-contained brief. Do not launch workers yourself. '
         : '') +
       (stage.item ? 'Work only on your assigned item. Use the full brief as context. ' : '') +
       (stage.issues
@@ -1165,6 +1166,12 @@ export async function drain() {
         );
         if (!claimed.rows.length) return;
         Object.assign(task, claimed.rows[0]);
+        // Consume a one-shot review in the same transaction as the claim.
+        if (task.workspace.integrationApproval)
+          await tx.query(
+            "update workflow_tasks set workspace=workspace-'integrationApproval' where id=$1",
+            [task.id]
+          );
         return r;
       });
       if (!run) {
@@ -1282,9 +1289,23 @@ export async function resume(
   version: number,
   feedback: string,
   switchTo?: { task: string; profile: string },
-  reply?: InputReply
+  reply?: InputReply,
+  integration?: { task: string; digest: string }
 ) {
   const db = (await memory()).db;
+  if (integration) {
+    if (
+      reply ||
+      switchTo ||
+      typeof integration.task !== 'string' ||
+      typeof integration.digest !== 'string'
+    )
+      return false;
+    const { integrationReview } = await import('./integration.ts');
+    const review = await integrationReview(id, version).catch(() => undefined);
+    if (!review || review.task !== integration.task || review.digest !== integration.digest)
+      return false;
+  }
   const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
     if (
@@ -1295,6 +1316,16 @@ export async function resume(
     )
       return false;
     if (await stageFileInputPending(tx, run, reply?.task)) return false;
+    if (integration) {
+      if (run.status !== 'interrupted' || !run.stages[run.current_stage_index].integrate)
+        return false;
+      const grant = await tx.query(
+        "update workflow_tasks set workspace=workspace||jsonb_build_object('integrationApproval',$1::text) where id=$2 and run_id=$3 and stage_id=$4 and status='interrupted' returning id",
+        [integration.digest, integration.task, id, run.stages[run.current_stage_index].id]
+      );
+      if (!grant.rows.length) return false;
+      await event(tx, run.id, 'integration_approved', {}, integration.task);
+    }
     if (switchTo) {
       if (run.status !== 'paused_quota') return false;
       const task = (

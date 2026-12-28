@@ -67,6 +67,11 @@ export type BuildPlan = {
   revision: string;
 };
 export type Details = {
+  integration?: {
+    task: string;
+    digest: string;
+    files: { name: string; why: string | null; before: string | null; text: string }[];
+  };
   template?: import('@uuli/contract').StageDefinition[];
   buildPlan?: BuildPlan;
   slice?: import('@uuli/contract').BuildSlice;

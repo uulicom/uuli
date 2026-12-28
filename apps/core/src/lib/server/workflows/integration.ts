@@ -13,7 +13,7 @@ import { hashOf, applyFile } from '../live/journal.ts';
 import { shown } from '../live/scope.ts';
 import { validSvg } from '../live/svg.ts';
 import type { Worker } from './active.ts';
-import type { Task } from './engine.ts';
+import type { Task, Run } from './engine.ts';
 
 type Input = { id: string; text: string };
 const marker = /^(?:<<<<<<<|=======|>>>>>>>) UULI-INPUT/m;
@@ -108,11 +108,9 @@ export async function sealInput(tree: Worktree, access: AccessChoice) {
   return (await capture(tree, access)).seal;
 }
 
-export async function combineWorktrees(worker: Worker, session: Session, access: AccessChoice) {
-  const { run, task } = worker;
+export class IntegrationProblem extends Error {}
+async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoice) {
   const stage = run.stages[run.current_stage_index];
-  const tree = session.worktree!;
-  if (task.workspace.integrated) return;
   if (
     !stage.integrate ||
     task.target.mode === 'plan' ||
@@ -145,7 +143,10 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
     )
       throw Error();
     const { files, seal } = await capture(src, access);
-    if (seal !== input.workspace.seal) throw Error();
+    if (seal !== input.workspace.seal)
+      throw new IntegrationProblem(
+        'An input changed after its worker finished. Restore the reviewed changes in that worktree before combining.'
+      );
     for (const [name, text] of files) {
       if (!byFile.has(name)) {
         const key = name.normalize('NFC').toLowerCase();
@@ -157,18 +158,72 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
       byFile.get(name)!.push({ id, text });
     }
   }
-  if ((await integrationPaths(tree)).length) throw Error();
+  if ((await integrationPaths(tree)).length)
+    throw new IntegrationProblem(
+      'The integration worktree already has changes. Review and move those edits before combining.'
+    );
   const plan = [...byFile].map(([name, inputs]) => {
     const before = file(tree, name, access).text;
     const text = combine(before, inputs);
-    if (
-      text.length > NEW_TEXT_MAX ||
-      secondLook(name, before, text, false) ||
-      (/\.svg$/i.test(name) && !validSvg(text))
-    )
-      throw Error();
-    return { name, before, text };
+    if (text.length > NEW_TEXT_MAX || (/\.svg$/i.test(name) && !validSvg(text))) throw Error();
+    return { name, before, text, why: secondLook(name, before, text, false) };
   });
+  const files = plan.filter((f) => f.why);
+  // Bind the second look to this checkout and the exact reviewed inputs. No
+  // contents are written into workflow events, receipts or standing grants.
+  const digest = hashOf(JSON.stringify([run.id, task.id, tree.folder, tree.initial, inputs, plan]));
+  return { plan, files, digest };
+}
+
+// Reconstruct the preview for interrupted runs too, including older versions
+// which stopped at a generic error before writing the first file.
+export async function integrationReview(id: string, version: number) {
+  const mem = await memory();
+  const run = (
+    await mem.db.query<Run>(
+      "select * from workflow_runs where id=$1 and version=$2 and status='interrupted'",
+      [id, version]
+    )
+  ).rows[0];
+  const stage = run?.stages[run.current_stage_index];
+  if (!run || !stage?.integrate) return;
+  const task = (
+    await mem.db.query<Task>(
+      "select * from workflow_tasks where run_id=$1 and stage_id=$2 and status='interrupted' order by stage_attempt desc limit 1",
+      [id, stage.id]
+    )
+  ).rows[0];
+  if (!task?.child_chat_id || task.workspace.integrated || !task.workspace.checkout) return;
+  const tree = await mem.getSetting<Worktree>(treeKey(task.child_chat_id));
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (
+    !tree ||
+    tree.folder !== task.workspace.checkout ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false
+  )
+    return;
+  const { files, digest } = await prepare(run, task, tree, access);
+  if (files.length) return { files, digest, task: task.id };
+}
+
+export async function combineWorktrees(worker: Worker, session: Session, access: AccessChoice) {
+  const { run, task } = worker;
+  if (task.workspace.integrated) return;
+  const tree = session.worktree!;
+  const { plan, files, digest } = await prepare(run, task, tree, access);
+  if (files.length && task.workspace.integrationApproval !== digest)
+    throw new IntegrationProblem(
+      'Review the proposed changes to ' +
+        files
+          .map((f) => f.name)
+          .join(', ')
+          .slice(0, 300) +
+        ' in Activity before combining the worktrees. No files have been applied.'
+    );
+  const mem = await memory();
   const fresh = await mem.getSetting<AccessChoice>('access');
   if (!fresh) throw Error();
   const set = newSet(session.chat, 'session', tree.folder, session.id);

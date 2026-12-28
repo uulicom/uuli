@@ -68,6 +68,7 @@ export interface Task {
   workspace: StageDefinition['workspace'] & {
     claim?: string;
     integrated?: boolean;
+    integrationApproval?: string;
     conflicts?: string[];
     seal?: string;
     checkout?: string;

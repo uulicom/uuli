@@ -255,7 +255,13 @@ test(
           } else {
             active++;
             peak = Math.max(peak, active);
-            if (label === 'Cart') owner = stage.id;
+            if (label === 'Cart') {
+              owner = stage.id;
+              writeFileSync(
+                join(folder, 'package.json'),
+                JSON.stringify({ private: true, type: 'module', scripts: { test: 'node --test' } })
+              );
+            }
             if (active === 2) together.resolve();
             if (calls.length <= 3)
               await Promise.race([together.promise, wait(6000, undefined, { ref: false })]);
@@ -326,6 +332,42 @@ test(
     assert.equal(await decide(mem.db, paused.id, paused.version, 'advance', ''), false);
     await drain();
     for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
+    const { integrationReview } = await import('#lib/server/workflows/integration.ts');
+    const { resume } = await import('#lib/server/workflows/runtime.ts');
+    for (const expectedCalls of [4, 7]) {
+      const stopped = (
+        await mem.db.query<{ version: number; status: string }>(
+          'select version,status from workflow_runs where id=$1',
+          [paused.id]
+        )
+      ).rows[0];
+      assert.equal(stopped.status, 'interrupted');
+      assert.equal(calls.length, expectedCalls);
+      const review = await integrationReview(paused.id, stopped.version);
+      assert.ok(review);
+      assert.equal(review.files[0].name, 'package.json');
+      assert.match(review.files[0].why!, /scripts/);
+      assert.match(review.files[0].text, /node --test/);
+      const action = (digest: string) =>
+        resume(paused.id, stopped.version, '', undefined, undefined, { task: review.task, digest });
+      const { GET } = await import('../src/routes/api/agents/+server.ts');
+      const response = await GET({
+        url: new URL('http://localhost/api/agents?details=' + review.task)
+      } as Parameters<typeof GET>[0]);
+      const displayed = await response.json();
+      assert.equal(displayed.integration.digest, review.digest);
+      assert.equal(displayed.integration.files[0].name, 'package.json');
+      assert.equal(await action('incorrect'), false);
+      const source = join(calls.find((c) => c.name.includes('Cart'))!.folder, 'package.json');
+      const original = readFileSync(source, 'utf8');
+      writeFileSync(source, original + '\n');
+      assert.equal(await action(review.digest), false);
+      writeFileSync(source, original);
+      assert.equal(await action(review.digest), true);
+      assert.equal(await action(review.digest), false);
+      await drain();
+      for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
+    }
     const rows = (
       await mem.db.query("select stage_id,status,receipt->>'summary' as result from workflow_tasks")
     ).rows;
@@ -335,6 +377,7 @@ test(
     assert.equal(new Set(calls.slice(1, 4).map((c) => c.folder)).size, 3);
     assert.equal(calls[4].body, 'Cart done\nReceipt done\nAddress done\n');
     assert.equal(calls[4].folder, calls[5].folder);
+    assert.match(readFileSync(join(calls[4].folder, 'package.json'), 'utf8'), /node --test/);
     assert.equal(calls[6].folder, calls.find((c) => c.name.includes('Cart'))!.folder);
     assert.equal(calls[7].body, 'Cart corrected\nReceipt done\nAddress done\n');
     assert.equal(calls[7].folder, calls[8].folder);

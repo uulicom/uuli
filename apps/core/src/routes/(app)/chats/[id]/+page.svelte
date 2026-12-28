@@ -3753,6 +3753,9 @@
     border-inline-start: 1px solid var(--color-border-subtle);
     padding-inline-start: 0.5rem;
   }
+  .invite-row:has(> :global(.agent-route)) {
+    display: contents;
+  }
   .bench-tab {
     display: flex;
     align-items: center;

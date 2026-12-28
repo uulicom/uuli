@@ -46,6 +46,7 @@
     type Ticket,
     type Details
   } from './workflow-activity.ts';
+  import IntegrationReview from './IntegrationReview.svelte';
   import TeamActivity from './TeamActivity.svelte';
   import TeamRun from './TeamRun.svelte';
   import BuildPlan from './BuildPlan.svelte';
@@ -172,6 +173,7 @@
   );
   let switchProfile = $state('');
   let details = $state<Details>();
+  let approvedFiles = $state(false);
   let patch = $state('');
   let request = 0;
   let drawer = $state<ReturnType<typeof Drawer>>();
@@ -235,6 +237,7 @@
       openChat(t.parent, 'review-run:' + t.id);
       return;
     }
+    approvedFiles = false;
     trigger = event?.currentTarget as HTMLElement;
     changes = '';
     blockerNote = '';
@@ -316,6 +319,10 @@
             : decision === 'refine'
               ? content + '\n\nFeedback\n' + guidance
               : content,
+        integration:
+          decision === 'resume' && approvedFiles && details?.integration
+            ? { task: details.integration.task, digest: details.integration.digest }
+            : undefined,
         switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
       });
       void drawer?.close();
@@ -959,6 +966,8 @@
                 portal={dialog}
               />
             {/if}
+          {:else if s === 'interrupted' && details.integration}
+            <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
           {:else if s === 'needs_user'}
             <RunGuidance ticket={selected} {details} inline />
           {:else}
@@ -1176,8 +1185,16 @@
                   refresh={() => void drawer?.close()}
                 />
               {:else if ['interrupted', 'paused_quota'].includes(s)}
-                <Button {busy} onclick={() => decide('resume')}>
-                  {switchProfile ? 'Switch and resume' : 'Resume'}
+                <Button
+                  {busy}
+                  disabled={!!details.integration && !approvedFiles}
+                  onclick={() => decide('resume')}
+                >
+                  {details.integration
+                    ? 'Apply and resume'
+                    : switchProfile
+                      ? 'Switch and resume'
+                      : 'Resume'}
                 </Button>
               {/if}
 

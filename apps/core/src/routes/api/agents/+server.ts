@@ -351,9 +351,17 @@ export async function GET({ url }) {
           return url ? [{ name: p.service || 'Preview', url }] : [];
         })
       : [];
+    const integration = stages.some((s) => s.integrate)
+      ? await (
+          await import('#lib/server/workflows/integration.ts')
+        )
+          .integrationReview(row.run_id, row.version)
+          .catch(() => undefined)
+      : undefined;
     return json(
       {
         pull,
+        integration: integration?.task === task ? integration : undefined,
         buildPlan: (await buildChoices(row.run_id))?.plan,
         previews,
         linked: Object.keys(links ?? {}).length > 0,
@@ -643,7 +651,7 @@ export async function POST({ request }) {
               async () => (await requestChanges(id, version, content)) || error(409)
             )
           : decision === 'resume'
-            ? await resume(id, version, content, body.switchTo)
+            ? await resume(id, version, content, body.switchTo, undefined, body.integration)
             : await decide(db, id, version, decision, content, builds, choices?.choices);
     if (!ok) error(409);
     void drain();
