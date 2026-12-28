@@ -35,6 +35,22 @@ function deliveryKey(key: string) {
 const scalarId = (v: unknown) =>
   (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v));
 
+const idName = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+const container = /^(?:calendar|project|team|folder|list|board|database|channel|workspace)_id$/;
+
+// A create can share a destination with other new items. Unknown IDs, including
+// those inside a batch, keep the stricter protection for existing records.
+function hasRecordId(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasRecordId);
+  return Object.entries(object(value)).some(([key, child]) => {
+    if (deliveryKey(key)) return false;
+    const name = idName(key);
+    if (/(?:^|_)ids?$/.test(name) && !container.test(name) && child != null && child !== '')
+      return true;
+    return !!child && typeof child === 'object' && hasRecordId(child);
+  });
+}
+
 function targetFields(args: Fields) {
   // Keep the six original slots (including the empty create target) byte-compatible
   // with saved receipts. Canonicalize additional identifier names before hashing.
@@ -45,7 +61,7 @@ function targetFields(args: Fields) {
   function collect(source: Fields, prefix = '') {
     for (const [key, value] of Object.entries(source)) {
       if (deliveryKey(key)) continue;
-      const name = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+      const name = idName(key);
       if (!/(?:^|_)ids?$/.test(name)) continue;
       if (!prefix && ['id', 'issue_id', 'parent_id'].includes(name)) continue;
       if (scalarId(value)) ids[prefix + name] = value;
@@ -80,7 +96,7 @@ type Receipt = {
 };
 type Prior = { source: string; receipt: Receipt };
 const uncertain =
-  'This change may already have gone through. I did not send it again. Check the destination before making another change.';
+  'Blocked as a possible duplicate. This change may already have gone through. I did not send it again. Check the destination before making another change.';
 
 function dataOf(value: unknown): unknown {
   const result = object(value);
@@ -94,6 +110,39 @@ function dataOf(value: unknown): unknown {
   } catch {
     return;
   }
+}
+
+// Only an explicit MCP failure with evidence of rejection can release a receipt.
+// Never infer failure from ordinary tool output or a transport error alone.
+const rejectedCode =
+  /^(?:-32602|400|401|403|404|405|413|415|422|INVALID_ARGUMENT|INVALID_PARAMS|VALIDATION_ERROR)$/;
+const validation =
+  /^(?:MCP error -32602:|invalid (?:params|parameters|arguments|input)\b|(?:input |schema |argument )?validation (?:error|failed)\b)/i;
+const uncertainOutcome =
+  /\b(?:408|5\d\d)\b|timeout|timed out|disconnect|connection (?:lost|reset)|partial|already (?:saved|created)|after (?:saving|creating)|stream (?:closed|ended)/i;
+
+function rejected(result: Fields) {
+  if (result.isError !== true && result.is_error !== true) return false;
+  const content = result.content;
+  if (Array.isArray(content) && content.length > 1) return false;
+  const text = string(Array.isArray(content) ? object(content[0]).text : content).trim();
+  if (text.length > 4096) return false;
+  const data = object(result.structuredContent ?? dataOf({ content }));
+  const error = object(data.error ?? result.error);
+  const messages = [text, string(result.message), string(data.message), string(error.message)];
+  if (messages.some((m) => m.length > 4096 || uncertainOutcome.test(m))) return false;
+  const codes = [result, data, error].flatMap((part) =>
+    [part.status, part.statusCode, part.code].filter(
+      (v) =>
+        typeof v === 'number' ||
+        (typeof v === 'string' && (/^\d{3}$/.test(v) || rejectedCode.test(v)))
+    )
+  );
+  if (codes.length) return codes.every((v) => rejectedCode.test(String(v)));
+  return messages.some(
+    (m) =>
+      validation.test(m) || rejectedCode.test(/^HTTP(?: error)?[: ]+(\d{3})\b/i.exec(m)?.[1] ?? '')
+  );
 }
 
 // Keep only Linear identifiers. Never store the tool response, titles, comment bodies or URLs.
@@ -174,6 +223,7 @@ export function connectorWrites(call: PermitCall) {
     entry: Receipt,
     operation: string,
     mutable: boolean,
+    create: boolean,
     samePayload: (receipt: Receipt) => boolean
   ): Promise<Prior | undefined> {
     const db = (await memory()).db;
@@ -192,6 +242,7 @@ export function connectorWrites(call: PermitCall) {
         ) ??
         rows.find(
           ({ receipt: r, source }) =>
+            !create &&
             r.target === entry.target &&
             (r.prompt === entry.prompt || source === line) &&
             (r.attempt !== entry.attempt || !r.confirmed)
@@ -257,7 +308,10 @@ export function connectorWrites(call: PermitCall) {
         /^(?:set|edit|update)_/.test(tool) ||
         (hasId &&
           /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:update|edit|set|patch|rsvp)(?:_|$)/i.test(tool));
-      const prior = await claim(entry, operation, mutable, samePayload);
+      const create =
+        /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:create|add|insert)_\w+$/i.test(tool) &&
+        !hasRecordId(args);
+      const prior = await claim(entry, operation, mutable, create, samePayload);
       if (prior) {
         const receipt = prior.receipt;
         if (receipt.confirmed) {
@@ -270,14 +324,14 @@ export function connectorWrites(call: PermitCall) {
             { reason: samePayload(receipt) ? 'duplicate_payload' : 'duplicate_target' },
             'warn'
           );
-          return notice(message + ref + '. I did not send it again.');
+          return notice('Blocked as a duplicate. ' + message + ref + '. I did not send it again.');
         }
         if (linear && lookup && samePayload(receipt)) {
           const ref = await checkLinear(tool, args, receipt, lookup).catch(() => undefined);
           if (ref) {
             record('connector.writeBlocked', { reason: 'duplicate_payload' }, 'warn');
             return notice(
-              'I found a matching ' +
+              'Blocked as a duplicate. I found a matching ' +
                 (tool === 'save_issue' ? 'issue' : 'comment') +
                 ' in Linear (' +
                 ref +
@@ -326,6 +380,7 @@ export function connectorWrites(call: PermitCall) {
   async function complete(id: string, success: boolean, result: unknown) {
     const op = pending.get(id);
     if (!op) return;
+    if (rejected(object(result))) return cancel(id);
     pending.delete(id);
     if (!success || object(result).isError || object(result).is_error) return;
     const ref = op.linear ? reference(op.tool, dataOf(result)) : undefined;

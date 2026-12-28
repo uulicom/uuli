@@ -532,3 +532,175 @@ test('exact pre-upgrade writes with request metadata stay protected without bloc
   );
   guard.close();
 });
+
+const dinners = ['Sopra', 'Cabin', 'The Woods'].map((summary, i) => ({
+  calendar_id: 'chef@example.test',
+  summary,
+  start: '2030-01-0' + (i + 1) + 'T18:00:00Z'
+}));
+
+type Guard = ReturnType<Awaited<ReturnType<typeof fixture>>['turn']>;
+const dinner = (guard: Guard, id: string, index: number) =>
+  guard.begin(
+    id,
+    'profile',
+    'calendar.create_event',
+    dinners[index],
+    false,
+    undefined,
+    false,
+    true
+  );
+
+for (const parallel of [true, false]) {
+  test(
+    'same calendar accepts three dinners ' + (parallel ? 'in parallel' : 'sequentially'),
+    async () => {
+      const { turn, messages } = await fixture();
+      const guard = turn();
+      if (parallel) {
+        assert.deepEqual(await Promise.all(dinners.map((_, i) => dinner(guard, String(i), i))), [
+          true,
+          true,
+          true
+        ]);
+        assert.equal(await dinner(guard, 'repeat', 0), false);
+        assert.match(messages.at(-1)!, /duplicate.*may already/);
+      }
+      for (let i = 0; i < dinners.length; i++) {
+        if (!parallel) assert.ok(await dinner(guard, String(i), i));
+        await guard.complete(String(i), true, {});
+      }
+      assert.equal(await dinner(guard, 'repeat', 1), false);
+      assert.match(messages.at(-1)!, /duplicate.*already confirmed/);
+      guard.close();
+    }
+  );
+}
+
+for (const restart of [false, true]) {
+  test(
+    'an uncertain dinner protects only itself after ' + (restart ? 'a retry' : 'a question'),
+    async () => {
+      const { turn } = await fixture();
+      const first = turn();
+      assert.ok(await dinner(first, 'first', 0));
+      await first.complete('first', false, null);
+      if (restart) first.close();
+      const next = restart ? turn() : first;
+      assert.ok(await dinner(next, 'second', 1));
+      assert.ok(await dinner(next, 'third', 2));
+      assert.equal(await dinner(next, 'repeat', 0), false);
+      next.close();
+    }
+  );
+}
+
+test('create operations share containers but keep record and delivery protections', async () => {
+  const { turn } = await fixture();
+  const guard = turn();
+  for (const [tool, args] of Object.entries({
+    create_event: { calendarId: 'a' },
+    add_event: {},
+    insert_event: { calendar_id: 'a' },
+    batch_create_events: { calendar_id: 'a' },
+    create_task: { project_id: 1, teamId: 2 },
+    add_row: { database_id: 1, workspace_id: 2 },
+    insert_card: { board_id: 1, list_id: 2 },
+    create_file: { folder_id: 1 },
+    add_message: { channel: 'test' }
+  })) {
+    const begin = (title: string, request_id: string) =>
+      guard.begin(tool + request_id, 'profile', tool, { ...args, title, request_id }, false);
+    assert.ok(await begin('One', 'a'), tool);
+    assert.ok(await begin('Two', 'b'), tool);
+    assert.equal(await begin('One', 'c'), false, tool);
+  }
+  for (const [i, record] of [
+    { id: 'a' },
+    { event_id: 'a' },
+    { issueId: 'a' },
+    { message_id: 'a' },
+    { record_id: 'a' },
+    { comment_id: 'a' },
+    { event: { id: 'a' } },
+    { unknown_id: 1 },
+    { events: [{ id: 'a' }] }
+  ].entries()) {
+    const add = (title: string) =>
+      guard.begin(
+        String(i) + title,
+        'connection' + i,
+        'create_event',
+        { calendar_id: 'test', ...record, title },
+        false
+      );
+    assert.ok(await add('One'));
+    assert.equal(await add('Two'), false);
+  }
+  for (const tool of ['update', 'delete', 'rsvp', 'patch', 'remove', 'edit']) {
+    const change = (title: string) =>
+      guard.begin(
+        tool + title,
+        'profile',
+        'calendar.' + tool + '_event',
+        { event_id: 'a', calendar_id: 'test', title },
+        false
+      );
+    assert.ok(await change('One'));
+    assert.equal(await change('Two'), false);
+  }
+  guard.close();
+});
+
+test('only explicit pre-execution rejections release the claim and clear history', async () => {
+  const { turn, chat, db } = await fixture();
+  const guard = turn();
+  for (const result of [
+    { isError: true, content: [{ type: 'text', text: 'Input validation error: missing start' }] },
+    { is_error: true, structuredContent: { error: { code: -32602 } } },
+    {
+      isError: true,
+      content: [{ type: 'text', text: '{"error":{"code":400,"message":"Bad Request"}}' }]
+    },
+    { isError: true, statusCode: 422 },
+    { isError: true, structuredContent: { error: { code: 'INVALID_ARGUMENT' } } },
+    { isError: true, content: [{ type: 'text', text: 'HTTP 403 Forbidden' }] }
+  ]) {
+    assert.ok(await dinner(guard, 'one', 0));
+    await guard.complete('one', false, result);
+    const { rows } = await db.query(
+      "select trail->'connectorWrites' as receipts from chat_messages where chat_id=$1",
+      [chat]
+    );
+    assert.deepEqual(rows[0].receipts, {});
+  }
+  assert.ok(await dinner(guard, 'one', 0));
+  await guard.complete('one', true, { content: [{ type: 'text', text: 'HTTP 400' }] });
+  assert.equal(await dinner(guard, 'again', 0), false);
+  guard.close();
+});
+
+test('lost replies and ambiguous service errors still protect the exact dinner', async () => {
+  const { turn } = await fixture();
+  const guard = turn();
+  for (const [i, result] of [
+    null,
+    {},
+    { isError: true },
+    { status: 400 },
+    { isError: true, status: 408 },
+    { isError: true, status: 503, message: 'Validation failed' },
+    { isError: true, content: 'Connection lost' },
+    { isError: true, content: 'HTTP 500' },
+    { isError: true, content: 'HTTP 400: upstream timeout' },
+    { isError: true, content: 'Could not verify the event after saving: HTTP 400' }
+  ].entries()) {
+    const create = (id: string) =>
+      guard.begin(id + i, 'profile' + i, 'create_event', dinners[0], false);
+    assert.ok(await create('one'));
+    await guard.complete('one' + i, false, result);
+    assert.equal(await create('again'), false);
+  }
+  guard.close();
+});

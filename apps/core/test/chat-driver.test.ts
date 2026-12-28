@@ -4386,3 +4386,112 @@ test('Codex archives only recorded developer threads on success, errors, timeout
     assert.equal(await run, scenario !== 'stop' && scenario !== 'wrong-id', scenario);
   }
 });
+
+test('Codex calendar approvals survive a question and distinguish duplicates from permission refusals', async (t) => {
+  const db = await enable();
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { connectorWrites } = await import('../src/lib/server/ai/connector-writes.ts');
+  const { rememberPermit } = await import('../src/lib/server/ai/permits.ts');
+  const chat = (await createChat({})).id;
+  const line = crypto.randomUUID();
+  await db.db.query(
+    "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Add three dinners')",
+    [line, chat]
+  );
+  const decisions: string[] = [];
+  const call = openPermitCall(
+    {
+      chat,
+      line,
+      scope: 'chat:' + chat,
+      where: 'A chat',
+      decision: (text) => decisions.push(text)
+    },
+    [],
+    true
+  );
+  t.after(() => closePermitCall(call));
+  call.writes = connectorWrites(call);
+  const w = wire();
+  const run = codexApp({
+    ...base,
+    review: reviewTool(call, agent),
+    writes: call.writes,
+    ask: async () => [['Proceed']]
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready(false);
+  const send = (id: number, summary: string) => {
+    const tool = 'calendar.create_event';
+    const args = { calendar_id: 'chef@example.test', summary };
+    const event = {
+      type: 'mcpToolCall',
+      server: 'codex_apps',
+      tool,
+      arguments: args,
+      id: 'call' + id
+    };
+    w.send('item/started', { ...ids, item: event });
+    w.ask(id, {
+      serverName: event.server,
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        tool_name: tool,
+        tool_params: args,
+        connector_name: 'Calendar',
+        connector_id: 'calendar-test'
+      }
+    });
+    return event;
+  };
+  const reply = (id: number) => waitForUpload(() => w.writes.find((f) => f.id === id)?.result);
+  const first = send(101, 'Sopra');
+  const card = await waitForUpload(() => permitAsks()[0]);
+  assert.ok(await rememberPermit(card.id, card.code));
+  assert.deepEqual(await reply(101), { action: 'accept', content: {} });
+  w.send('item/completed', {
+    ...ids,
+    item: { ...first, status: 'failed', error: { message: 'timeout' } }
+  });
+  w.receive({
+    id: 102,
+    method: 'item/tool/requestUserInput',
+    params: { ...ids, itemId: 'q', questions: [exampleQuestion] }
+  });
+  assert.deepEqual(await reply(102), { answers: { color: { answers: ['Proceed'] } } });
+  const other = [send(103, 'Cabin'), send(104, 'The Woods')];
+  for (const id of [103, 104]) assert.deepEqual(await reply(id), { action: 'accept', content: {} });
+  for (const event of other)
+    w.send('item/completed', { ...ids, item: { ...event, status: 'completed', result: {} } });
+  send(105, 'Sopra');
+  assert.deepEqual(await reply(105), { action: 'decline', content: null });
+  const steer = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+  assert.match(JSON.stringify(steer.params), /duplicate checking/);
+  assert.doesNotMatch(JSON.stringify(steer.params), /Sopra|chef@/);
+  assert.match(decisions.at(-1)!, /possible duplicate/);
+  w.receive({ id: steer.id, result: { turnId: 'turn' } });
+  w.done();
+  assert.ok(await run);
+});
+
+test('Plan mode explains the connector block in progress and on the active Codex turn', async (t) => {
+  await enable();
+  const decisions: string[] = [];
+  const call = openPermitCall({ ...scope, decision: (text) => decisions.push(text) }, [], true);
+  t.after(() => closePermitCall(call));
+  const w = wire();
+  const run = codexApp({
+    ...base,
+    review: reviewTool(call, agent, undefined, {}, undefined, true)
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  w.ask(101);
+  const reply = await waitForUpload(() => w.writes.find((f) => f.id === 101));
+  assert.deepEqual(reply.result, { action: 'decline', content: null });
+  assert.match(decisions[0], /Plan mode blocked/);
+  const steer = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+  assert.match(JSON.stringify(steer.params), /Plan mode blocked/);
+  w.receive({ id: steer.id, result: { turnId: 'turn' } });
+  assert.deepEqual(permitAsks(), []);
+  w.done();
+  assert.ok(await run);
+});
