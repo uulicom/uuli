@@ -451,3 +451,14 @@ test('working copy review needs a matching checkout, receipt and current branch'
   assert.equal(await resultCopy(parent, line, task.id), undefined);
   assert.equal(await resultItem(parent, line, set, item.id), undefined);
 });
+
+test('preview multi-file sites and app entry points, keeping single documents inline', async () => {
+  const { appFiles } = await import('#lib/server/workflows/results.ts');
+  const app = (...names: string[]) => appFiles(names.map((path) => ({ path })));
+  assert.ok(app('index.html', 'src/main.js'));
+  assert.ok(app('site/home.html', 'site/style.css'));
+  assert.ok(app('src/routes/+page.svelte'));
+  assert.ok(app('app/page.tsx'));
+  assert.ok(!app('guide.html'));
+  assert.ok(!app('index.js', 'package.json'));
+});

@@ -60,6 +60,7 @@ export interface ChatBatch {
   resetMode?: boolean;
   sourceLine?: string;
   providerSpec?: WorkerSpec;
+  defaultWorker?: string;
   projectName?: string;
   folder?: string;
   specialists?: {

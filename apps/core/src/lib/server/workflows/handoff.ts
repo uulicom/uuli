@@ -5,7 +5,7 @@ import { chatChoiceKey, chatTarget, idOf } from '../chat-models.ts';
 import {
   developerFolder,
   developerIdentityMatches,
-  folderDefaults,
+  resolvedFolder,
   projectKey,
   treeKey,
   connectorKey
@@ -46,12 +46,15 @@ export async function checkHandoff(run: Run, id: string, access: AccessChoice) {
   if (!h) throw Error();
   const parent = await chatTarget(run.parent_chat_id);
   const active = sessionOf(run.parent_chat_id);
+  const defaults = run.folder_id
+    ? (await resolvedFolder(mem.db, run.folder_id)).defaults
+    : undefined;
   const path =
     active?.worktree?.source ??
     active?.folder ??
-    (await mem.getSetting<string>(projectKey(run.parent_chat_id)));
+    (await mem.getSetting<string>(projectKey(run.parent_chat_id))) ??
+    defaults?.project;
   const root = path ? addable(path, access) : undefined;
-  const defaults = run.folder_id ? await folderDefaults(run.folder_id) : undefined;
   if (
     !parent ||
     idOf(parent.agent) !== h.parentProfile ||
@@ -167,7 +170,7 @@ export async function handoffWorkspace(
     mode &&
     mode !== 'ask' &&
     mode !== 'plan' &&
-    !setPreset(id, session.id, h.choice.profile, mode, false)
+    !setPreset(id, session.id, h.choice.profile, mode, false, !(h.preview && h.shared))
   )
     throw Error();
   return session;

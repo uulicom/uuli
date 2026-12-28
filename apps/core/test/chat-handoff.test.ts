@@ -596,6 +596,25 @@ test(
       choice: { profile, mode: 'auto' },
       developer: { scope: 'folder', identity: developerIdentity(folder, repo), connections: [] }
     });
+    await t.test(
+      'a chat without its own project uses its folder, including Developer Mode',
+      async () => {
+        const { destination } = await import('#lib/server/live/start-chats.ts');
+        const { projectKey } = await import('#lib/server/folder-defaults.ts');
+        const chat = (await createChat({ folder, title: 'Earlier chat' })).id;
+        await mem.db.query('delete from settings where key=$1', [projectKey(chat)]);
+        const source = crypto.randomUUID();
+        await mem.db.query(
+          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build a site')",
+          [source, chat]
+        );
+        const where = await destination(chat, source);
+        assert.equal(where?.project?.shown, project);
+        assert.equal(where?.developer?.isolated, true);
+        await mem.setSetting(projectKey(chat), '~/Code/missing');
+        assert.equal(await destination(chat, source), undefined);
+      }
+    );
     const { id } = await createChat({ folder, title: 'Parent' });
     await mem.setSetting(chatChoiceKey(id), { profile, mode: 'auto', autoProject: project });
     const source = await beginWork(id, repo, 'local', undefined, false);
@@ -919,6 +938,114 @@ test(
           // Finish the preview and its tool-free summary before replacing the fake
           // provider with the next test's parent-only handoff handler.
           await until((await import('#lib/server/workflows/runtime.ts')).queueIdle);
+
+          const { proposePreview, workflowResults } =
+            await import('#lib/server/workflows/results.ts');
+          const summary = (
+            await mem.db.query<{ id: string }>(
+              `
+            select m.id from chat_messages m join workflow_tasks t on t.id=$2
+            where m.chat_id=$1 and exists(select 1 from jsonb_array_elements(m.trail->'runs') r where r->>'id'=t.run_id)
+            limit 1`,
+              [id, row.id]
+            )
+          ).rows[0];
+          assert.ok(summary);
+          assert.equal(await proposePreview(id, summary.id, row.id), 'unavailable');
+          for (const name of ['index.html', 'style.css', 'app.js'])
+            writeFileSync(join(tree.folder, name), '');
+          await mem.db.query(
+            "update workflow_tasks set receipt=jsonb_set(receipt,'{changedFiles}',$2) where id=$1",
+            [
+              row.id,
+              JSON.stringify(['index.html', 'style.css', 'app.js'].map((path) => ({ path })))
+            ]
+          );
+          assert.ok(
+            (await workflowResults(id, summary.id)).find((r) => r.task === row.id)?.copy?.app
+          );
+          assert.equal(await proposePreview('another', summary.id, row.id), 'unavailable');
+          assert.equal(await proposePreview(id, summary.id, row.id), 'waiting');
+          assert.equal(await proposePreview(id, summary.id, row.id), 'waiting');
+          const proposals = permitAsks().filter((a) => a.chats?.tasks[0].preview);
+          assert.equal(proposals.length, 1);
+          const proposal = proposals[0];
+          const picked = proposal.chats!.tasks[0];
+          assert.equal(picked.sharedBranch, tree.branch);
+          assert.equal(picked.sourceTask, row.id);
+          instructions = '';
+          assert.equal(
+            await answerHandoff(proposal.id, proposal.code, true, {
+              ...choice,
+              selected: [0],
+              developer: true,
+              specialists: [picked.agentId],
+              modes: ['approve']
+            }),
+            'started'
+          );
+          await until(() => !!instructions);
+          assert.match(instructions, /Use dev_server start/);
+          const previewChat = (await listChats()).find((c) => c.title === picked.title)!;
+          const { effectiveSession } = await import('#lib/server/live/mode.ts');
+          const session = await effectiveSession(previewChat.id);
+          assert.equal(session?.folder, tree.folder);
+          assert.ok(session?.commandsFine);
+          await until((await import('#lib/server/workflows/runtime.ts')).queueIdle);
+          if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+            const { supervise, previewRows, stopPreview } =
+              await import('#lib/server/live/dev-server.ts');
+            writeFileSync(
+              join(tree.folder, 'index.html'),
+              '<link rel="stylesheet" href="style.css"><button>Sum</button><script type="module" src="app.js"></script>'
+            );
+            writeFileSync(join(tree.folder, 'style.css'), 'button{font-size:32px}');
+            writeFileSync(
+              join(tree.folder, 'app.js'),
+              'document.querySelector("button").onclick=e=>e.target.textContent=2+3'
+            );
+            writeFileSync(
+              join(tree.folder, 'serve.cjs'),
+              `
+              const files={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript']};
+              require('node:http').createServer((req,res)=>{
+                if(!Object.hasOwn(files,req.url)) return res.writeHead(404).end();
+                const [file,type]=files[req.url];
+                res.writeHead(200,{'content-type':type}).end(require('node:fs').readFileSync(file));
+              }).listen(0,'127.0.0.1');`
+            );
+            const server = supervise(session, {
+              port: 0,
+              dynamic: true,
+              command: 'node serve.cjs'
+            });
+            try {
+              await until(
+                () =>
+                  !!server.exit || previewRows().some((p) => p.ready && p.session === session.id)
+              );
+              const result = (await workflowResults(id, summary.id)).find((r) => r.task === row.id);
+              assert.ok(result?.copy?.preview, server.exit);
+              assert.equal(await proposePreview(id, summary.id, row.id), 'ready');
+              const { chromium } = await import('playwright-core');
+              const browser = await chromium.launch({
+                executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+              });
+              try {
+                const page = await browser.newPage();
+                await page.goto(result.copy.preview);
+                const button = page.getByRole('button');
+                assert.equal(await button.evaluate((el) => getComputedStyle(el).fontSize), '32px');
+                await button.click();
+                assert.equal(await button.textContent(), '5');
+              } finally {
+                await browser.close();
+              }
+            } finally {
+              await stopPreview(session.id);
+              await server.done;
+            }
+          }
         }
       );
       await t.test(

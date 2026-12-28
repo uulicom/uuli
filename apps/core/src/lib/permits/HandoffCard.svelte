@@ -13,6 +13,7 @@
   import { suggestedDraft, stepCaption } from './build-review.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import PlanEditor from './PlanEditor.svelte';
+  import TeamAccess from '#lib/chats/TeamAccess.svelte';
   import AutoModes from '#lib/chats/AutoModes.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import ChainReview from './ChainReview.svelte';
@@ -75,9 +76,9 @@
   );
   const graph = $derived(paths.some((p) => p[0]?.dependsOn));
   let editor = $state<{ index: number; step: number }>();
-  const filePlan = $derived(JSON.stringify(paths.filter((p) => p.some((s) => s.integrate))));
+  const needsCombine = $derived(selected.some((i) => paths[i].some((s) => s.integrate)));
   let coordinate = $state(true);
-  let approvedPlan = $state('');
+  let combine = $state(true);
   const issue = $derived(
     paths.map(pathProblem).find(Boolean) ||
       (chains.some((c) => c.some((s) => s.path?.integrate && s.mode === 'plan'))
@@ -139,11 +140,14 @@
     !batch.resultsOnly && (developer ? batch.developer === 'isolated' : ordered || worktrees)
   );
   let commands = $state(
-    untrack(() => !!(requested?.commands ?? requested?.commandPrefixes?.length))
+    untrack(
+      () =>
+        !batch.resultsOnly && !batch.tasks.some((t) => t.preview) && requested?.commands !== false
+    )
   );
   let autoSave = $state(untrack(() => !!requested?.autoSave));
   let prefixes = $state(untrack(() => [...suggested]));
-  let allChecks = $state(untrack(() => !suggested.length));
+  let allChecks = $state(true);
   let limitAuto = $state(false);
   let limitEdits = $state(false);
   let starterPackage = $state(false);
@@ -191,12 +195,16 @@
                 ? {
                     chains,
                     ...(graph && { coordinate }),
-                    combine: filePlan !== '[]' && approvedPlan === filePlan
+                    combine: needsCombine && combine
                   }
                 : {}),
               briefs,
               gates,
-              specialists,
+              specialists: specialists.map((id, i) =>
+                !id && !chains[i].length && stageModes[i] === 'auto'
+                  ? (batch.defaultWorker ?? id)
+                  : id
+              ),
               overrides,
               modes: stageModes,
               developer,
@@ -335,7 +343,9 @@
           target?.provider ?? target?.label.split(' · ')[agent?.icon ? 1 : 0] ?? batch.provider;
         return {
           key: JSON.stringify([i, j, step.agentId, target?.id]),
-          eligible: !!target?.preferred && !target.managedOnly,
+          eligible:
+            (!!target?.preferred && !target.managedOnly) ||
+            (!step.agentId && !!batch.defaultWorker),
           set: (mode: ChatMode) => {
             if (chains[i].length) chains[i][j].mode = mode;
             else stageModes[i] = mode;
@@ -383,6 +393,13 @@
       : (linking && selection ? chosen?.path : batch.project) || ''
   );
   const preview = $derived(selected.some((i) => batch.tasks[i].preview));
+  const previewOnly = $derived(
+    batch.tasks.length === 1 &&
+      !!batch.tasks[0].preview &&
+      !!batch.tasks[0].sharedBranch &&
+      !requested
+  );
+  const previewBlocked = $derived(previewOnly && !['approve', 'auto'].includes(stageModes[0]));
   const invalid = $derived(
     briefs.some((b) => !b.trim() || b.length > 16000) ||
       chains.some((steps) => steps.some((s) => !s.goal.trim()))
@@ -516,82 +533,40 @@
           {/each}
           {#if roster.length > 6}<span>+{roster.length - 6} more</span>{/if}
         </div>{/if}
-      <div class="grid gap-1">
-        <p>
-          Share {draft && linking ? 'the selected file and ' : ''}{team
-            ? 'the briefs'
-            : 'the brief'} with {providers}.
-          {#if isolated}
-            {#if batch.tasks[0].sharedBranch}
-              Continue on {batch.tasks[0].sharedBranch}, including local changes.
-            {:else if base}
-              {linking ? 'Link this chat and start' : 'Start'} from {base}. Uncommitted changes stay
-              behind.
-            {:else}
-              Uuli will link the new project to this chat.
-            {/if}
-            {#if autoSave}Auto-save edits in the working copy only.{:else if autoEdits}Auto steps
-              save ordinary edits in their own copies.{/if}
-            {#if commands && platform.projectCommands && (!autoCommands || roster.some((s) => s.mode !== 'auto' && s.mode !== 'plan'))}
-              {autoCommands ? 'Other editing steps can run' : 'Allow'}
-              {allChecks ? 'all supported checks' : 'checks starting with ' + prefixes.join(', ')} in
-              the sandbox.
-            {/if}
-            {#if preview}Start a managed preview.{/if}
+      <p class="text-caption text-content-secondary">
+        Share {draft && linking ? 'the selected file and ' : ''}{team ? 'briefs' : 'the brief'} with {providers}.
+        {#if isolated}
+          {#if batch.tasks[0].sharedBranch}
+            Continue on {batch.tasks[0].sharedBranch}, including local changes.
+          {:else if base}
+            {linking ? 'Link this chat and start' : 'Start'} from {base}, without uncommitted
+            changes.
+          {:else if linking}
+            Link the new project to this chat.
+          {:else}
+            Use a separate working copy.
           {/if}
-          {#if developer}
-            Developer Mode lets agents edit and run commands in {isolated
-              ? 'the copy'
-              : 'the shared project folder'}.
-            {#if roster.some((member) => member.mode === 'auto')}
-              {#if autoCommands}Auto can run offline commands without asking. The sandbox keeps the
-                checkout read-only during commands.
-              {:else if scopedAuto || requested || commands || autoSave}Auto follows the file and
-                command limits you approve here.{:else}Auto can act without asking.{/if}
-            {/if}
+          {#if autoSave}Auto-save edits in the copy.{:else if autoEdits}Auto saves ordinary edits in
+            its copy.{/if}
+          {#if commands && platform.projectCommands}
+            {allChecks
+              ? 'All supported sandboxed checks'
+              : 'Checks starting with ' + prefixes.join(', ')} allowed.
           {/if}
-        </p>
-        <p class="text-content-secondary text-caption">
-          Uses your AI connections.
-          {#if graph}Parallel steps wait for all selected inputs.
-          {:else if ordered}
-            {selected.length === 1
-              ? 'Steps run in order.'
-              : count + ' start separately. Steps run in order.'}
-          {:else if team}{count} run separately.{/if}
-          {#if roster.some((m) => m.gate === 'pause')}Pauses for your review at selected steps.{/if}
-        </p>
-      </div>
+          {#if autoCommands}Auto can also run offline commands with read-only files.{/if}
+          {#if preview}Review the local server before it starts.{/if}
+        {:else if developer}Agents can edit and run commands in the shared folder.{/if}
+        {#if roster.some((m) => m.gate === 'pause')}Pauses for review at selected steps.{/if}
+      </p>
     {/if}
-    {#if developer && !batch.resultsOnly && (ordered || team)}
-      <AutoModes steps={roster} />
-    {/if}
-    {#if graph}<label class="flex items-start gap-2 text-small">
-        <input type="checkbox" class="mt-1 shrink-0" bind:checked={coordinate} disabled={busy} />
-        <span>
-          Let parallel agents coordinate <span class="block text-caption text-content-secondary">
-            Agents with the same inputs can share short messages, file paths and results through
-            their listed AI profiles. Each keeps its own permissions.
-          </span>
-        </span>
-      </label>{/if}
-    {#if packageOption}
-      <label class="flex items-start gap-2 text-small">
-        <input
-          type="checkbox"
-          class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
-          bind:checked={starterPackage}
-        />
-        <span>
-          Allow Auto to create and combine a new private <code>package.json</code> for this run.
-          <span class="block text-caption text-content-secondary">
-            No dependencies. Only <code>test</code> with <code>node --test</code> and optional
-            <code>dev</code>
-            with <code>node scripts/dev.mjs</code>.
-          </span>
-        </span>
-      </label>
-    {/if}
+    <AutoModes
+      steps={roster}
+      reason={batch.resultsOnly
+        ? 'Read-only plan. Auto needs a working copy.'
+        : !developer
+          ? 'Enable Developer Mode for this folder to use Auto.'
+          : undefined}
+    />
     {#if graph}
       {#each paths as stages, i}
         {#if stages[0]?.dependsOn}
@@ -690,8 +665,7 @@
     {/if}
     <details>
       <summary class="cursor-pointer font-medium text-accent-label">
-        {#if graph}Review access and files{:else}Review {team ? 'briefs' : 'brief'}, access and
-          files{/if}
+        {#if graph}Access and files{:else}Review {team ? 'briefs' : 'brief'}, access and files{/if}
       </summary>
       <div class="mt-3 grid min-w-0 gap-3">
         {#if batch.tasks.length > 1}
@@ -840,8 +814,8 @@
                       />
                       <p class="text-small text-content-secondary">
                         {gates[i] === 'pause'
-                          ? 'Stops here and shows you the results before starting the next step. Best after planning or before publishing changes.'
-                          : 'Moves straight to the next step as soon as this one finishes cleanly. Best when you want your agents moving fast without waiting on clicks.'}
+                          ? 'Review results before continuing.'
+                          : 'Continue after success.'}
                       </p>
                       {#if batch.specialists?.length}
                         <Dropdown
@@ -893,20 +867,36 @@
                 </div>{/if}
             {/each}
           </div>{/if}
+        {#if graph || needsCombine || packageOption}
+          <section class="grid gap-3 rounded-12 border border-border-control p-3">
+            <TeamAccess {graph} {needsCombine} {busy} bind:coordinate bind:combine />
+            {#if packageOption}
+              <label class="flex items-start gap-2 text-small">
+                <input
+                  type="checkbox"
+                  class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+                  bind:checked={starterPackage}
+                />
+                <span>
+                  Allow Auto to create and combine a private <code>package.json</code> once.
+                  <span class="block text-caption text-content-secondary">
+                    No dependencies. Only <code>test</code> with <code>node --test</code> and
+                    optional
+                    <code>dev</code>
+                    with <code>node scripts/dev.mjs</code>.
+                  </span>
+                </span>
+              </label>
+            {/if}
+          </section>
+        {/if}
         {#if batch.resultsOnly}
-          <p>
-            Share the brief and selected results in read-only chats. No working copies, edits or
-            commands.
-          </p>
+          <p>Read-only chats share briefs and results. No files or commands.</p>
         {:else if graph}
-          <p class="text-content-secondary">
-            Each agent gets the brief and the results of its selected inputs. Open a step to review
-            its instructions.
-          </p>
+          <p class="text-content-secondary">Each step gets the brief and all selected results.</p>
         {:else if ordered}
           <p class="text-content-secondary">
-            Each run starts in its own worktree. Agents receive the brief and the previous step’s
-            result.
+            Separate copies per run. Steps receive the brief and previous result.
           </p>
         {:else}
           <details class="text-content-secondary">
@@ -927,23 +917,23 @@
                 limitAuto = false;
                 limitEdits = false;
                 worktrees = !developer && !!batch.requiresCopy && !!batch.base;
-                commands = autoSave = false;
+                autoSave = false;
                 for (const steps of chains)
                   for (const step of steps) step.mode = preferred(step.agentId, step.role);
                 stageModes = specialists.map((id, i) => preferred(overrides[i] || id));
               }}
             />
             <span>
-              Approve the selected briefs with this folder’s Developer Mode.
+              Use folder Developer Mode.
               {batch.tasks[0].sharedBranch
                 ? 'The agent can edit the selected worktree.'
                 : batch.developer === 'isolated'
-                  ? 'Each chat can run commands and edit its own worktree.'
-                  : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
+                  ? 'Edit and run commands in separate copies.'
+                  : 'Shared edits and commands may overlap.'}
               {#if developer && isolated && (requested || commands || autoSave)}
-                The permissions below take precedence over Auto. Plan stays read-only.
+                Limits apply to Auto. Plan stays read-only.
               {:else if developer && selected.some((i) => chains[i].some((s) => s.mode === 'auto') || stageModes[i] === 'auto')}
-                Auto lets your provider make changes without asking.
+                Auto can edit without asking.
               {/if}
             </span>
           </label>
@@ -955,23 +945,21 @@
               type="checkbox"
               bind:checked={worktrees}
               onchange={() => {
-                commands = false;
                 autoSave = false;
               }}
             />
             <span>
               New isolated worktree · {batch.base}
               <span class="block text-content-secondary">
-                Gives this agent its own clean copy of the repo on a new branch. Use this for
-                independent tasks or parallel work so agents never step on each other's files.
+                Start on a new branch without local edits.
               </span>
             </span>
           </label>
         {/if}
-        {#if isolated || requested}
+        {#if (isolated || requested) && !previewOnly}
           <section class="grid gap-3 border border-border-control rounded-12 p-3">
             <div>
-              <h3 class="font-semibold">Permissions for these workers</h3>
+              <h3 class="font-semibold">Working copy permissions</h3>
               {#if requested}
                 <p class="mt-1 text-content-secondary wrap-anywhere">
                   <span class="font-medium">
@@ -985,9 +973,9 @@
               <p class="text-content-secondary">These permissions require an isolated worktree.</p>
             {/if}
             <div class="flex items-center justify-between gap-3">
-              <span>Auto-save edits inside isolated worktrees</span>
+              <span>Auto-save edits</span>
               <Toggle
-                label="Auto-save edits inside isolated worktrees"
+                label="Auto-save edits"
                 disabled={!isolated}
                 checked={isolated && autoSave}
                 onchange={(value) => {
@@ -1005,7 +993,7 @@
                   bind:checked={limitEdits}
                   onchange={() => (starterPackage = false)}
                 />
-                Require review for ordinary Auto edits too
+                Review Auto edits too
               </label>
             {/if}
             {#if platform.projectCommands}
@@ -1016,17 +1004,17 @@
                     class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
                     bind:checked={limitAuto}
                   />
-                  Limit Auto to the same checks as other workers
+                  Limit Auto to these checks
                 </label>
               {/if}
               <div class="flex items-center justify-between gap-3">
                 <span>
                   {platform.os === 'darwin'
-                    ? 'Run sandboxed checks inside isolated worktrees'
-                    : 'Run offline checks in temporary copies of isolated worktrees'}
+                    ? 'Run sandboxed checks'
+                    : 'Run checks offline in temporary copies'}
                 </span>
                 <Toggle
-                  label="Run sandboxed checks inside isolated worktrees"
+                  label="Run sandboxed checks"
                   disabled={!isolated}
                   checked={isolated && commands}
                   onchange={(value) => {
@@ -1072,13 +1060,11 @@
                 </div>
               {/if}
               <p class="text-content-secondary">
-                Scoped to these isolated worktrees only. Commits, pushes, deletes, secrets, and
-                external tools still ask you.
+                Only in these copies. Commits, pushes, deletes, secrets and external tools still
+                need approval.
               </p>
             {:else}
-              <p class="text-content-secondary">
-                Edits stay in the isolated worktree. Workers can’t run shell commands or tests here.
-              </p>
+              <p class="text-content-secondary">Edits only. Commands and tests are unavailable.</p>
             {/if}
           </section>
         {/if}
@@ -1090,17 +1076,12 @@
       </p>
     {/if}
     {#if issue}<p role="alert">{issue}</p>{/if}
-    {#if filePlan !== '[]'}
-      <label class="flex items-start gap-2 text-small">
-        <input
-          type="checkbox"
-          checked={approvedPlan === filePlan}
-          onchange={(e) => (approvedPlan = e.currentTarget.checked ? filePlan : '')}
-        />
-        Combine eligible text edits in fresh isolated worktrees with Undo, including approved revision
-        rounds. The original checkout stays unchanged.
-      </label>
-    {/if}
+    {#if previewBlocked}<p role="alert">
+        Choose Approve for me or Auto to run a managed server in this copy.
+      </p>{/if}
+    {#if needsCombine && !combine}<p role="alert">
+        Enable Combine edits in Access and files, or remove the integration step in Edit plan.
+      </p>{/if}
     {#if invalid}<p role="alert">
         Review the briefs and goals. Fill in blank fields and shorten long briefs.
       </p>{/if}
@@ -1114,21 +1095,24 @@
         {busy}
         disabled={!selected.length ||
           !!issue ||
-          (filePlan !== '[]' && approvedPlan !== filePlan) ||
+          previewBlocked ||
+          (needsCombine && !combine) ||
           (batch.requiresCopy && !developer && !isolated) ||
           invalid ||
           (linking && (selection ? !chosen : checkingDrafts || !projectSlug(proposedName)))}
         onclick={() => void reply(true)}
       >
-        {team
-          ? graph
-            ? 'Run team'
-            : 'Start team'
-          : isolated && base && !batch.tasks[0].sharedBranch
-            ? 'Start in a copy'
-            : isolated || developer
-              ? 'Start building'
-              : 'Start chat'}
+        {preview
+          ? 'Request preview'
+          : team
+            ? graph
+              ? 'Run team'
+              : 'Start team'
+            : isolated && base && !batch.tasks[0].sharedBranch
+              ? 'Start in a copy'
+              : isolated || developer
+                ? 'Start building'
+                : 'Start chat'}
         <span aria-hidden="true">→</span>
       </Button>
     </div>
@@ -1147,7 +1131,6 @@
     apply={(steps, brief) => {
       chains[index] = steps;
       briefs[index] = brief;
-      approvedPlan = '';
       editor = undefined;
     }}
   />
