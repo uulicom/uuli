@@ -53,3 +53,39 @@ Each stage used the same database. The baseline includes the runner only. Stage 
 | Median ms on original 84      |      706 |  1199 |    2114 |        2077 |
 
 An exploratory offline replay gave GPT-OSS 20B up to ten synthetic notes in rank order and each version's guidance about factual answers. On 16 paraphrases and 16 competing-fact questions the model cited the designated note 11 times at baseline and 21 times after the changes. Across 16 unanswered probes it declined all 16 at baseline and 15 in the final replay. It still guessed the wrong dish for a dietary question and attributed approval to an unrelated person. The answer guidance was tuned on this replay. Treat it as a diagnostic, not an independent evaluation of production chat. The runner itself calls no answering model.
+
+## Optional local cross-encoder
+
+Use an Apple silicon development Mac. The app never provisions this model automatically. This experiment has no release manifest or production download. The [multilingual MiniLM cross-encoder](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tree/1427fd652930e4ba29e8149678df786c240d8825) runs the ARM64 quantized ONNX export with a 384-token pair limit. The provisioning script downloads only pinned public model files, verifies their SHA-256 hashes, and installs in a developer-supplied assets root. Inference uses Uuli's existing local model process. No questions or passages are included in a download.
+
+For a disposable overlay separate from the running app, run the following in the checkout root after loading the synthetic database. Use an ordinary checkout with local model assets and no pack overrides. Keep the overlay for all commands below.
+
+```sh
+overlay=$(mktemp -d /private/tmp/recall.XXXXXX)
+assets="$overlay/server/packages/models/assets"
+mkdir -p "$assets"
+for part in Xenova uuli; do ln -s "$PWD/packages/models/assets/$part" "$assets/$part"; done
+node tools/recall-scale/provision.mjs "$assets"
+export UULI_RESOURCES="$overlay"
+for mode in original fast deep adaptive; do
+  VALIDATE=1 ROUTE="$mode" node tools/recall-scale/measure.mjs "$D" "$n" "$mode"
+done
+for index in {0..5}; do
+  person=$(mktemp -d /private/tmp/recall.XXXXXX)
+  touch "$person/encode.log"
+  node tools/recall-scale/history-run.mjs "$person" "$index"
+  echo "$person/history.ndjson"
+done
+```
+
+Original uses the preceding exact and centered search. Fast uses indexed and word results. Deep scores the expanded candidates on every vector lookup. Adaptive can finish on fast results or continue to deep scoring. The route field records what ran, including unavailable if scoring failed. These explicit overrides are for evaluation only. Ordinary chat setup and quick find do not run the new scorer.
+
+Each history has six designated facts with competing versions, twelve records in all, plus a separate slice of fictional background correspondence. The first four questions per person use different wording, the last two target specific details and two further probes are unanswerable. These small isolated archives complement the highly repetitive large corpus. Keep both evaluations separate. Count source retrieval, rank and any returned material on negatives separately from actual generated answers.
+
+Compare the four files in mode order with `node tools/recall-scale/compare.mjs "$D"/{original,fast,deep,adaptive}.ndjson`. For the small histories pass their six history.ndjson paths instead. The comparison checks the same ordered labels, counts early exits, and flags hits lost relative to deep search. Fast means the leading candidate uniquely covered every key term. Verified means the three leading candidates were checked locally and the first scored high with a clear lead. Both avoid the full scans in adaptive mode. Forced fast mode always stops after the index.
+
+These histories are development cases. We used them to fix the missing center estimate on small archives and to exclude weak unrelated semantic hits when two lexical results agree on at least two terms. With fewer than 128 sampled embeddings the deep route estimates the center from the whole history only if there are at most 6,400 embeddings. The ranker combines the local model score with reciprocal rank from centered search. A high score is a relevance signal only. Check generated answers separately, especially when a plausible source mentions the subject but omits the requested detail.
+
+Search timings include retrieval and pair scoring. They exclude query embedding and answer generation. Use the same database for all modes, record which ran first, and compare early exits against the same questions in deep mode. Approximate index rebuilds and cache warming can change results.
+
+The repeated-vocabulary controls exposed a regression when the model preferred a similarly named place. They informed the final ranking rule. For queries with at least five key terms, deep search protects a unique lexical candidate covering all but at most one term with a contiguous sequence of three key terms. It applies the same number and version checks as early stopping. This changes ordering only. Treat the controls as development cases too.

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { RANK_MODEL } from './reranker.ts';
 import { background } from './background.ts';
 import type { Input, infer } from './inference.ts';
 import { uuliVoiceFiles } from './voice.ts';
@@ -531,6 +532,29 @@ async function runHeads(first: string, text: string): Promise<HeadsOut> {
     };
   });
   return (await headsRun)(first, text);
+}
+
+export function hasReranker() {
+  return existsSync(join(assetsDir(), RANK_MODEL, 'onnx', 'model_quantized.onnx'));
+}
+
+// Single pairs avoid padding effects and let cancellation stop between candidates.
+export async function scorePassages(question: string, texts: string[], signal?: AbortSignal) {
+  const scores: number[] = [];
+  for (const text of texts) {
+    signal?.throwIfAborted();
+    const { logits } = await runPair({
+      model: RANK_MODEL,
+      first: question.slice(0, 700),
+      second: text.slice(0, 1000),
+      max: 384,
+      idsOnly: true
+    });
+    if (logits?.length !== 1 || !Number.isFinite(logits[0])) throw Error('Invalid relevance score');
+    scores.push(logits[0]);
+  }
+  signal?.throwIfAborted();
+  return scores;
 }
 
 async function runPair(ask: PairAsk): Promise<PairOut> {

@@ -12,6 +12,13 @@
 //
 // Nothing here judges or sends: each caller passes what it finds through its own guard or gate.
 // Decision: docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md.
+import {
+  sharedSubject,
+  shortcut,
+  rerank,
+  type Retrieval,
+  type SearchRoute
+} from './recall/rerank.ts';
 import { itemId } from '@uuli/funnel';
 import type { Memory, SearchHit } from '@uuli/memory';
 import { embed, embedOne, similarity } from '@uuli/models';
@@ -226,17 +233,27 @@ async function exactPassages(
 }
 
 // Compare both the whole question and its content words with the archive's usual language.
-// Center only for ordering. The original scale still decides eligibility (test/floors/search.ts).
+// The original scale gates ordinary results. Deep search separately checks expanded candidates.
 async function centeredPassages(
   mem: Memory,
   vector: number[],
   words: string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  expanded?: PassageFound[]
 ): Promise<PassageFound[]> {
   const sample = await mem.db.query<{ center: string | null }>(`
    select avg(embedding)::text as center from passages tablesample system (2) repeatable (1)
    where embedding is not null having count(*) >= 128`);
-  const center = sample.rows[0]?.center;
+  let center = sample.rows[0]?.center;
+  // Small histories may not fill the block sample. Bound this read even on sparse tables.
+  if (!center && expanded) {
+    signal?.throwIfAborted();
+    const small = await mem.db.query<{ center: string | null }>(`
+     select avg(embedding)::text as center from (
+      select embedding from passages where embedding is not null limit 6401
+     ) small having count(*) between 2 and 6400`);
+    center = small.rows[0]?.center;
+  }
   if (!center) return [];
   signal?.throwIfAborted();
   const terms = await embedOne(words.join(' '), { query: true, signal }).catch(() => null);
@@ -254,12 +271,14 @@ async function centeredPassages(
           1-distance as contrast
    from nearest join passages p on p.id=nearest.id
    order by distance,p.id`,
-    [vec(blend), center, FOUND_PASSAGES * 2, vec(vector), vec(terms)]
+    [vec(blend), center, expanded ? 64 : FOUND_PASSAGES * 2, vec(vector), vec(terms)]
   );
   signal?.throwIfAborted();
   return rows.flatMap(({ contrast, ...r }): PassageFound[] => {
     const score = onScale(r.score);
-    if (!Number.isFinite(contrast) || contrast <= 0 || !(score >= RELEVANT)) return [];
+    if (!Number.isFinite(contrast) || contrast <= 0 || !Number.isFinite(score)) return [];
+    expanded?.push({ ...r, by: 'meaning', score: (contrast + score) / 2 });
+    if (score < RELEVANT) return [];
     return [{ ...r, by: 'meaning', score: (contrast + score) / 2 }];
   });
 }
@@ -436,9 +455,13 @@ export async function memoryMatches(
   min: number,
   allowed: (passage: PassageFound) => boolean,
   signal?: AbortSignal,
-  exactLimit?: number
+  exactLimit?: number,
+  retrieval?: { mode: Retrieval; query: string }
 ) {
-  const [pw, nearest, nm] = await Promise.all([
+  const probe =
+    !!exactLimit && !!vector && (retrieval?.mode === 'fast' || retrieval?.mode === 'adaptive');
+  let route: SearchRoute = 'original';
+  const [pw, initial, nm] = await Promise.all([
     passagesByWords(mem, words, {
       listed: false,
       perGroup: FOUND_PASSAGES,
@@ -446,10 +469,14 @@ export async function memoryMatches(
       vector,
       signal
     }),
-    vector && exactLimit
+    vector && exactLimit && !probe
       ? exactPassages(mem, vector, exactLimit)
       : vector
-        ? passagesByMeaning(mem, vector, { listed: false, limit: FOUND_PASSAGES * 2, min })
+        ? passagesByMeaning(mem, vector, {
+            listed: false,
+            limit: exactLimit ?? FOUND_PASSAGES * 2,
+            min: probe ? -1 : min
+          })
         : [],
     vector ? nodesByMeaning(mem, vector, { limit: FOUND_NODES, min }) : []
   ]);
@@ -457,24 +484,68 @@ export async function memoryMatches(
   signal?.throwIfAborted();
   const nw = await nodesByWords(mem, words, { limit: FOUND_NODES, most: true });
   signal?.throwIfAborted();
+  let nearest = initial;
+  if (probe && vector && exactLimit && retrieval) {
+    const fast = merged(
+      pw,
+      initial.slice(0, FOUND_PASSAGES * 2).filter((p) => p.score >= min)
+    ).filter(allowed);
+    const done =
+      retrieval.mode === 'fast' ? 'fast' : await shortcut(retrieval.query, words, fast, signal);
+    if (done) route = done;
+    else nearest = await exactPassages(mem, vector, exactLimit);
+  }
+  signal?.throwIfAborted();
+  const deep =
+    route === 'original' &&
+    !!vector &&
+    !!exactLimit &&
+    (retrieval?.mode === 'adaptive' || retrieval?.mode === 'deep');
+  const expanded: PassageFound[] = [];
   const perItem = new Map<string, number>();
   const pm = nearest.slice(0, FOUND_PASSAGES * 2).filter((p) => p.score >= min);
   const primary = merged(pw, pm).filter(allowed);
   const extra =
-    vector && exactLimit && words.length >= 4 && embedderName() === 'multilingual-e5-small'
-      ? await centeredPassages(mem, vector, words, signal)
+    route === 'original' &&
+    vector &&
+    exactLimit &&
+    (words.length >= 4 || (deep && words.length >= 2)) &&
+    embedderName() === 'multilingual-e5-small'
+      ? await centeredPassages(mem, vector, words, signal, deep ? expanded : undefined)
       : [];
   // Reserve a few places for alternative wording even when one repeated phrase fills the list.
   const half = Math.floor(FOUND_PASSAGES / 2);
-  const candidates = extra.filter(allowed).slice(0, half);
+  const candidates = words.length >= 4 ? extra.filter(allowed).slice(0, half) : [];
   const preferred = merged(primary.slice(0, half), candidates);
   const rest = primary.slice(half).filter((p) => !preferred.some((x) => x.id === p.id));
-  const passages = [...preferred, ...rest]
+  let ordered = [...preferred, ...rest];
+  if (deep && retrieval) {
+    try {
+      ordered = await rerank(
+        retrieval.query,
+        ordered,
+        nearest.filter(allowed),
+        expanded.filter(allowed),
+        signal,
+        { words, subject: sharedSubject(words, primary) }
+      );
+      route = 'deep';
+    } catch {
+      signal?.throwIfAborted();
+      route = 'unavailable';
+    }
+  }
+  const passages = ordered
     .filter((p) => {
       const n = perItem.get(p.item) ?? 0;
       perItem.set(p.item, n + 1);
       return n < 2;
     })
     .slice(0, FOUND_PASSAGES);
-  return { passages, nodes: merged(nw, nm), nearest: exactLimit ? nearest : undefined };
+  return {
+    passages,
+    nodes: merged(nw, nm),
+    route,
+    nearest: route === 'deep' ? [] : exactLimit ? nearest : undefined
+  };
 }

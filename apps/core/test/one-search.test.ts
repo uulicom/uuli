@@ -363,3 +363,26 @@ test('a second reading finds permitted evidence without relaxing short searches'
     setEmbedder(previous);
   }
 });
+
+test('without the optional reranker explicit search keeps its exact results', async (t) => {
+  const { hasReranker } = await import('@uuli/models');
+  if (hasReranker()) {
+    t.skip('local reranker is provisioned');
+    return;
+  }
+  const { searchContext } = await import('../src/lib/server/recall/search.ts');
+  const options = { vector: near(10) };
+  const query = 'where is the page about throwing cups?';
+  const normal = await searchContext(query, await openGate('chat'), NOW, options);
+  const failed = await searchContext(query, await openGate('chat'), NOW, {
+    ...options,
+    retrieval: 'deep'
+  });
+  assert.equal(normal.route, 'original');
+  assert.equal(failed.route, 'unavailable');
+  assert.ok(normal.items.length);
+  assert.deepEqual(
+    failed.items.map((r) => r.cite),
+    normal.items.map((r) => r.cite)
+  );
+});

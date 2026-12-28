@@ -2,7 +2,7 @@ import { root, m, q, log, fixtures } from './db.mjs';
 import { questions, personaQuestions } from './questions.mjs';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const { embed } = await import('@uuli/models');
+const { embed, hasReranker } = await import('@uuli/models');
 const { openGate } = await import('../../apps/core/src/lib/server/gate/index.ts');
 const { searchContext } = await import('../../apps/core/src/lib/server/recall/search.ts');
 for (const [needle, text] of personaQuestions) {
@@ -18,6 +18,9 @@ const tag = process.argv[4];
 assert.match(tag, /^[a-z0-9-]+$/);
 const file = join(root, tag + '.ndjson');
 try {
+  const mode = process.env.ROUTE;
+  if (mode) assert.ok(['fast', 'original', 'deep', 'adaptive'].includes(mode), 'Unknown route');
+  if (mode === 'deep' || mode === 'adaptive') assert.ok(hasReranker(), 'Provision the model first');
   const count = await q('select count(*) n,count(embedding) vectors from passages');
   assert.equal(Number(count[0].n), n);
   assert.equal(Number(count[0].vectors), n);
@@ -66,10 +69,24 @@ try {
   writeFileSync(file, '', { flag: 'wx' });
   for (const [j, { text, id, group }] of questions.entries()) {
     const start = performance.now();
-    const answer = await searchContext(text, gate, now, { vector: async () => vectors[j] });
+    const answer = await searchContext(text, gate, now, {
+      retrieval: process.env.ROUTE,
+      vector: async () => vectors[j]
+    });
+    assert.notEqual(answer.route, 'unavailable', 'Model failed to score a query');
+    if (mode && mode !== 'adaptive') assert.equal(answer.route, mode);
     const ids = answer.items.map((x) => x.cite.replace(/^passage:/, ''));
     const rank = ids.includes(id) ? ids.indexOf(id) + 1 : null;
-    const row = { n, j, id, group, rank, ids, ms: Math.round(performance.now() - start) };
+    const row = {
+      n,
+      j,
+      id,
+      group,
+      rank,
+      ids,
+      route: answer.route,
+      ms: Math.round(performance.now() - start)
+    };
     rows.push(row);
     appendFileSync(file, JSON.stringify(row) + '\n');
     log(j, group, rank, row.ms);
