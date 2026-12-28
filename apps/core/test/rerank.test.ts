@@ -139,3 +139,14 @@ test('two agreeing word hits keep a weak unrelated price out of the evidence', a
     ['b', 'a']
   );
 });
+
+test('preserve a unique phrase when the model prefers a similarly named place', async () => {
+  const a = note('a', 'Joanna booked the South Lake cabin on Friday.');
+  const b = note('b', 'Joanna booked the South Park cabin on Sunday.');
+  const words = ['joanna', 'book', 'south', 'lake', 'cabin'];
+  const query = 'When did Joanna book the South Lake cabin?';
+  const run = (second: PassageFound) =>
+    rerank(query, [a, second], [], [], undefined, { words, score: async () => [1, 6] });
+  assert.equal((await run(b))[0].id, 'a');
+  assert.equal((await run(note('c', 'Joanna booked the South Lake cabin last year.')))[0].id, 'c');
+});

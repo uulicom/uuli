@@ -233,7 +233,7 @@ async function exactPassages(
 }
 
 // Compare both the whole question and its content words with the archive's usual language.
-// Center only for ordering. The original scale still decides eligibility (test/floors/search.ts).
+// The original scale gates ordinary results. Deep search separately checks expanded candidates.
 async function centeredPassages(
   mem: Memory,
   vector: number[],
@@ -527,7 +527,7 @@ export async function memoryMatches(
         nearest.filter(allowed),
         expanded.filter(allowed),
         signal,
-        { subject: sharedSubject(words, primary) }
+        { words, subject: sharedSubject(words, primary) }
       );
       route = 'deep';
     } catch {

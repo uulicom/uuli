@@ -76,13 +76,36 @@ export function sharedSubject(words: string[], primary: PassageFound[]) {
   return shared.length >= 2 ? shared : [];
 }
 
+// A cross-encoder can confuse similar place or project names. Preserve a unique
+// long lexical match with a contiguous phrase, even if one verb differs in tense.
+function phraseMatch(query: string, words: string[], pool: PassageFound[]) {
+  if (words.length < 5) return;
+  const phrases = words.slice(2).map((_, i) => words.slice(i, i + 3).join(' '));
+  const matches = pool.filter((p) => {
+    if (p.by === 'meaning') return false;
+    const tokens =
+      passageText(p)
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu) ?? [];
+    const vocabulary = new Set(tokens);
+    if (words.filter((w) => vocabulary.has(w)).length < words.length - 1) return false;
+    const text = ' ' + tokens.join(' ') + ' ';
+    return phrases.some((phrase) => text.includes(' ' + phrase + ' '));
+  });
+  return matches.length === 1 && canStop(query, words, matches) ? matches[0].id : undefined;
+}
+
 export async function rerank(
   query: string,
   primary: PassageFound[],
   exact: PassageFound[],
   centered: PassageFound[],
   signal?: AbortSignal,
-  { score = scorePassages, subject = [] }: { score?: typeof scorePassages; subject?: string[] } = {}
+  {
+    score = scorePassages,
+    subject = [],
+    words = []
+  }: { words?: string[]; score?: typeof scorePassages; subject?: string[] } = {}
 ) {
   const pool = [...new Map([...exact, ...centered, ...primary].map((p) => [p.id, p])).values()];
   if (!pool.length) return [];
@@ -93,6 +116,7 @@ export async function rerank(
   // Increase the reciprocal-rank contribution from the independent centered search in that case.
   const strength = logits.some((x) => x > 0) ? 6 : 18;
   const boosts = new Map(centered.map((p, i) => [p.id, strength / (2 + i)]));
+  const protectedId = phraseMatch(query, words, pool);
   const nearest = new Set(exact.slice(0, 3).map((x) => x.id));
   const topics = new Set(centered.slice(0, 5).map((x) => x.id));
   const pairs = new Set([...pool.keys()].sort((a, b) => logits[b] - logits[a]).slice(0, 5));
@@ -113,7 +137,7 @@ export async function rerank(
         if (!subject.some((word) => tokens.has(word))) return [];
       }
       const relevance = 0.5 + Math.atan((logits[i] + (boosts.get(p.id) ?? 0)) / 4) / Math.PI;
-      return [{ ...p, score: relevance }];
+      return [{ ...p, score: p.id === protectedId ? 1 : relevance }];
     })
     .sort((a, b) => b.score - a.score);
 }
