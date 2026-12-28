@@ -4635,3 +4635,62 @@ test('a reviewed stdio program receives only approved calls and cannot receive c
   assert.equal(readFileSync(log, 'utf8'), 'apple');
   assert.equal(receipts, 1);
 });
+
+test('reviewing a secondary profile uses the composer registry and leaves the primary AI alone', async (t) => {
+  const { mkdirSync, writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join, delimiter } = await import('node:path');
+  const { idOf } = await import('../src/lib/server/chat-models.ts');
+  const db = await enable();
+  projectHome = mkdtempSync(join(process.env.HOME!, 'permissions-'));
+  const dir = join(projectHome, '.claude-work');
+  const bin = join(projectHome, 'bin');
+  const path = process.env.PATH;
+  t.after(() => {
+    projectHome = undefined;
+    process.env.PATH = path;
+  });
+  mkdirSync(bin);
+  mkdirSync(dir);
+  writeFileSync(join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude'), '', {
+    mode: 0o700
+  });
+  process.env.PATH = bin + delimiter + path;
+  writeFileSync(join(dir, 'settings.json'), '{}');
+  writeFileSync(
+    join(dir, '.claude.json'),
+    JSON.stringify({ mcpServers: { orchard: { command: process.execPath } } })
+  );
+  const ai = { cli: 'claude' as const, profileDir: dir };
+  const id = idOf(ai);
+  const key = 'dev-ai:claude:' + dir;
+  const post = (body: unknown) =>
+    POST({
+      request: new Request('http://localhost/api/agent-tools', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  const get = async () =>
+    (
+      await GET({
+        url: new URL(
+          'http://localhost/api/agent-tools?preview&profiles&profile=' + encodeURIComponent(id)
+        )
+      } as Parameters<typeof GET>[0])
+    ).json();
+  await assert.rejects(get(), { status: 409 });
+  await db.setSetting(key, true);
+  await post({ toolProfile: id, driver: 'claude-sdk', connectors: true });
+  const state = await get();
+  assert.equal(state.toolProfile, id);
+  assert.ok(state.toolProfiles.some((p: { value: string }) => p.value === id));
+  const program = state.programs[0].id;
+  await post({ toolProfile: id, program, enableProgram: true });
+  assert.equal((await get()).programs[0].enabled, true);
+  assert.equal((await chatPreview(agent))?.localPrograms, undefined);
+  assert.deepEqual(await db.getSetting('access'), settings);
+  await post({ toolProfile: id, program, enableProgram: false });
+  assert.equal((await get()).programs[0].enabled, false);
+  await db.setSetting(key, false);
+  await assert.rejects(post({ toolProfile: id, program, enableProgram: true }), { status: 409 });
+});

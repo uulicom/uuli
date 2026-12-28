@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { send, READ_FAILED } from '#lib/api.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -15,7 +16,10 @@
   };
   let reviewing = $state('');
   let revision = $state(0);
+  let profile = $state('');
   type State = {
+    toolProfile: string | null;
+    toolProfiles: { value: string; label: string }[];
     programs: Program[];
     available: boolean;
     cli: string | null;
@@ -36,7 +40,11 @@
     void revision;
     const controller = new AbortController();
     const allowed = fullText;
-    fetch('/api/agent-tools?preview', { signal: controller.signal })
+    fetch(
+      '/api/agent-tools?preview&profiles' +
+        (profile ? '&profile=' + encodeURIComponent(profile) : ''),
+      { signal: controller.signal }
+    )
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
@@ -56,7 +64,10 @@
     if (!previewState?.commands || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revokeCommands: previewState.commands });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revokeCommands: previewState.commands
+      });
       previewState.commands = null;
     } catch {
       toast('Could not clear command permissions. Check the selected AI profile.');
@@ -68,7 +79,10 @@
     if (!previewState?.skills || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revokeSkills: previewState.skills });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revokeSkills: previewState.skills
+      });
       previewState.skills = null;
       previewState.commands = null;
     } catch {
@@ -93,7 +107,11 @@
     if (!previewState || busy) return;
     busy = true;
     try {
-      await send('/api/agent-tools', 'POST', { revoke: id, driver: previewState.driver });
+      await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
+        revoke: id,
+        driver: previewState.driver
+      });
       previewState.permissions = previewState.permissions.filter((g) => g.id !== id);
       previewState.grants = previewState.grants.filter((g) => g.id !== id);
     } catch {
@@ -107,6 +125,7 @@
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
         program: program.id,
         enableProgram: !program.enabled
       });
@@ -128,6 +147,7 @@
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', {
+        toolProfile: previewState?.toolProfile ?? undefined,
         connectors,
         keychain,
         driver: previewState.driver
@@ -150,8 +170,31 @@
   }
 </script>
 
+{#if previewState && previewState.toolProfiles.length > 0}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">Tool permissions for</div>
+      <p class="text-content-muted text-small mt-0.5">
+        Choosing a profile here keeps your primary AI unchanged.
+      </p>
+    </div>
+    <Dropdown
+      label="Tool permissions for"
+      size="sm"
+      options={previewState.toolProfiles}
+      value={previewState.toolProfile ?? ''}
+      disabled={busy}
+      onchange={(id) => {
+        reviewing = '';
+        profile = id;
+      }}
+    />
+  </div>
+{/if}
 {#if failed}
   <p class="text-small text-content-muted px-4 py-3">{READ_FAILED}</p>
+{:else if profile && previewState?.toolProfile !== profile}
+  <p class="text-small text-content-muted px-4 py-3">Checking permissions…</p>
 {:else if previewState?.driver}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">

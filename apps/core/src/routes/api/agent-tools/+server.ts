@@ -1,3 +1,5 @@
+import { profiles, idOf, chatAgent } from '#lib/server/chat-models.ts';
+import { withChatTarget } from '#lib/server/chat-context.ts';
 import { programChoices } from '#lib/server/ai/local-programs.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import {
@@ -25,6 +27,26 @@ import {
 } from '#lib/server/agent-tools.ts';
 import { NO_HOME, readHome } from '#lib/server/homes.ts';
 import type { OwnSetupRead } from '#lib/settings/words.ts';
+
+// Resolve the same registered login as the composer. Never accept a directory
+// from the settings client or change the primary AI to manage a second login.
+async function forProfile<T>(id: unknown, run: (access: AccessChoice | null) => Promise<T>) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (id === undefined || id === null) return run(access);
+  if (
+    !access?.agent ||
+    access.privateMode ||
+    !chatToolsAvailable() ||
+    typeof id !== 'string' ||
+    !id
+  )
+    error(403, 'Check your AI privacy settings.');
+  const target = await chatAgent({ profile: id });
+  if (!target || !availableDriver(target.agent)) error(409, 'Choose a connected profile.');
+  return withChatTarget({ ...target, model: undefined, effort: undefined }, () =>
+    run({ ...access, agent: target.agent })
+  );
+}
 
 /**
  * Whether the saved AI's calls may leave its own setup out. `available` is `null` while Uuli is
@@ -59,58 +81,81 @@ export async function GET({ url }) {
     );
   }
   if (url.searchParams.has('preview')) {
-    const driver = availableDriver(access?.agent);
-    const preview = await chatPreview(access?.agent);
-    const selected = access?.agent;
-    const skills =
-      selected &&
-      chatToolsAvailable() &&
-      !access.privateMode &&
-      (selected.cli === 'codex' || selected.cli === 'claude')
-        ? skillKey(selected)
-        : null;
-    return json(
-      {
-        available: chatToolsAvailable(),
-        driver,
-        cli: access?.agent?.cli ?? null,
-        commands: skills && (await (await memory()).getSetting(skills + ':runs')) ? skills : null,
-        skills: skills && (await (await memory()).getSetting(skills)) === true ? skills : null,
-        otherPreviews: !!(
-          await (
-            await memory()
-          ).db.query(
-            "select 1 from settings where key like $1 and key not in ($2,$3,$4) and value <> 'null'::jsonb limit 1",
-            [
-              PREVIEW_SETTING + ':%',
-              selected ? previewKey(selected) : '',
-              selected ? skillKey(selected) : '',
-              selected ? skillKey(selected) + ':runs' : ''
-            ]
-          )
-        ).rows.length,
-        permissions: Object.entries(preview?.permissions ?? {}).map(
-          ([id, { label, chatOnly }]) => ({ id, label, chatOnly })
-        ),
-        grants: Object.entries(preview?.grants ?? {}).map(([id, { label, host }]) => ({
-          id,
-          label,
-          host
-        })),
-        programs:
-          selected &&
-          driver === 'claude-sdk' &&
-          preview?.connectors &&
-          (await fullTextAllowed(access))
-            ? await programChoices(selected, preview.localPrograms)
-            : [],
-        connectors: preview?.connectors === true,
-        keychain:
-          driver === 'codex-app' && preview?.connectors === true && preview.keychain === true,
-        allowed: !!driver && (await fullTextAllowed(access))
-      },
-      { headers: { 'cache-control': 'no-store' } }
-    );
+    const primary = access?.agent;
+    const choices =
+      primary && !access.privateMode && chatToolsAvailable() && url.searchParams.has('profiles')
+        ? (await profiles(primary))
+            .filter((p) => availableDriver(p.agent))
+            .map((p) => ({
+              value: p.id,
+              label:
+                (p.agent.cli === 'claude'
+                  ? 'Claude Code'
+                  : p.agent.cli === 'codex'
+                    ? 'Codex'
+                    : p.agent.cli) +
+                ' · ' +
+                p.label
+            }))
+        : [];
+    return forProfile(url.searchParams.get('profile'), async (access) => {
+      const driver = availableDriver(access?.agent);
+      const preview = await chatPreview(access?.agent);
+      const selected = access?.agent;
+      const skills =
+        selected &&
+        chatToolsAvailable() &&
+        !access.privateMode &&
+        (selected.cli === 'codex' || selected.cli === 'claude')
+          ? skillKey(selected)
+          : null;
+      return json(
+        {
+          available: chatToolsAvailable(),
+          toolProfiles: choices,
+          toolProfile: selected && driver ? idOf(selected) : null,
+          driver,
+          cli: access?.agent?.cli ?? null,
+          commands: skills && (await (await memory()).getSetting(skills + ':runs')) ? skills : null,
+          skills: skills && (await (await memory()).getSetting(skills)) === true ? skills : null,
+          otherPreviews:
+            (!primary || (selected && idOf(selected) === idOf(primary))) &&
+            !!(
+              await (
+                await memory()
+              ).db.query(
+                "select 1 from settings where key like $1 and key not in ($2,$3,$4) and value <> 'null'::jsonb limit 1",
+                [
+                  PREVIEW_SETTING + ':%',
+                  selected ? previewKey(selected) : '',
+                  selected ? skillKey(selected) : '',
+                  selected ? skillKey(selected) + ':runs' : ''
+                ]
+              )
+            ).rows.length,
+          permissions: Object.entries(preview?.permissions ?? {}).map(
+            ([id, { label, chatOnly }]) => ({ id, label, chatOnly })
+          ),
+          grants: Object.entries(preview?.grants ?? {}).map(([id, { label, host }]) => ({
+            id,
+            label,
+            host
+          })),
+          programs:
+            selected &&
+            driver === 'claude-sdk' &&
+            preview?.connectors &&
+            (await fullTextAllowed(access))
+              ? await programChoices(selected, preview.localPrograms)
+              : [],
+          connectors: preview?.connectors === true,
+          keychain:
+            driver === 'codex-app' && preview?.connectors === true && preview.keychain === true,
+          allowed: !!driver && (await fullTextAllowed(access))
+        },
+        { headers: { 'cache-control': 'no-store' } }
+      );
+    });
   }
   const cli = (url.searchParams.get('cli') as AgentCli | null) ?? access?.agent?.cli;
   const dir = url.searchParams.has('cli')
@@ -139,6 +184,7 @@ export async function POST({ request }) {
     on?: unknown;
     ownSetup?: unknown;
     agent?: unknown;
+    toolProfile?: unknown;
     program?: unknown;
     enableProgram?: unknown;
     revoke?: unknown;
@@ -150,118 +196,129 @@ export async function POST({ request }) {
     keychain?: unknown;
     driver?: unknown;
   };
-  if (body.program !== undefined) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    const agent = access?.agent;
-    const preview = await chatPreview(agent);
-    if (
-      !agent ||
-      agent.cli !== 'claude' ||
-      preview?.driver !== 'claude-sdk' ||
-      !preview.connectors ||
-      typeof body.program !== 'string' ||
-      typeof body.enableProgram !== 'boolean' ||
-      access?.privateMode ||
-      (body.enableProgram && !(await fullTextAllowed(access)))
-    )
-      error(403, 'Check your selected Claude profile and sharing settings.');
-    // Resolve again. The client can only choose a fingerprint, never a command.
-    const programs = await programChoices(agent, preview.localPrograms);
-    const program = programs.find((p) => p.id === body.program);
-    if (
-      !program ||
-      program.enabled === body.enableProgram ||
-      (body.enableProgram && !program.executable)
-    )
-      error(409, 'The server changed. Review it again.');
-    const next = { ...preview.localPrograms };
-    if (body.enableProgram) next[program.name] = program.id;
-    else delete next[program.name];
-    const saved = await mem.db.query(
-      "update settings set value=jsonb_set(value,'{localPrograms}',$2::jsonb) where key=$1 and value=$3::jsonb returning key",
-      [previewKey(agent), JSON.stringify(next), JSON.stringify(preview)]
-    );
-    if (!saved.rows.length) error(409, 'The profile changed. Review it again.');
-    stopSharing();
-    record('chat.connection', {
-      driver: preview.driver,
-      outcome: body.enableProgram ? 'saved' : 'revoked'
+  if (
+    body.program !== undefined ||
+    body.revokeCommands !== undefined ||
+    body.revokeSkills !== undefined ||
+    body.resetOthers === true ||
+    body.revoke !== undefined ||
+    body.connectors !== undefined
+  )
+    return forProfile(body.toolProfile, async (access) => {
+      if (body.program !== undefined) {
+        const agent = access?.agent;
+        const preview = await chatPreview(agent);
+        if (
+          !agent ||
+          agent.cli !== 'claude' ||
+          preview?.driver !== 'claude-sdk' ||
+          !preview.connectors ||
+          typeof body.program !== 'string' ||
+          typeof body.enableProgram !== 'boolean' ||
+          access?.privateMode ||
+          (body.enableProgram && !(await fullTextAllowed(access)))
+        )
+          error(403, 'Check your selected Claude profile and sharing settings.');
+        // Resolve again. The client can only choose a fingerprint, never a command.
+        const programs = await programChoices(agent, preview.localPrograms);
+        const program = programs.find((p) => p.id === body.program);
+        if (
+          !program ||
+          program.enabled === body.enableProgram ||
+          (body.enableProgram && !program.executable)
+        )
+          error(409, 'The server changed. Review it again.');
+        const next = { ...preview.localPrograms };
+        if (body.enableProgram) next[program.name] = program.id;
+        else delete next[program.name];
+        const saved = await mem.db.query(
+          "update settings set value=jsonb_set(value,'{localPrograms}',$2::jsonb) where key=$1 and value=$3::jsonb returning key",
+          [previewKey(agent), JSON.stringify(next), JSON.stringify(preview)]
+        );
+        if (!saved.rows.length) error(409, 'The profile changed. Review it again.');
+        stopSharing();
+        record('chat.connection', {
+          driver: preview.driver,
+          outcome: body.enableProgram ? 'saved' : 'revoked'
+        });
+        return json({ ok: true });
+      }
+      if (body.revokeCommands !== undefined) {
+        if (
+          !chatToolsAvailable() ||
+          !access?.agent ||
+          body.revokeCommands !== skillKey(access.agent)
+        )
+          error(409, 'Check the selected AI profile.');
+        await mem.db.query('delete from settings where key=$1', [skillKey(access.agent) + ':runs']);
+        stopSharing();
+        return json({ ok: true });
+      }
+      if (body.revokeSkills !== undefined) {
+        if (!chatToolsAvailable() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
+          error(409, 'Check the selected AI profile.');
+        await mem.db.query('delete from settings where key in ($1,$2)', [
+          skillKey(access.agent),
+          skillKey(access.agent) + ':runs'
+        ]);
+        stopSharing();
+        return json({ ok: true });
+      }
+      if (body.resetOthers === true) {
+        if (body.toolProfile !== undefined) error(400, 'Reset from the primary profile.');
+        await clearPreviews(access?.agent);
+        stopSharing();
+        return json({ ok: true });
+      }
+      if (body.revoke !== undefined) {
+        const preview = await chatPreview(access?.agent);
+        if (
+          !access?.agent ||
+          !preview?.connectors ||
+          preview.driver !== body.driver ||
+          typeof body.revoke !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(body.revoke) ||
+          !(preview.grants?.[body.revoke] || preview.permissions?.[body.revoke])
+        )
+          error(404, 'Permission not found.');
+        await mem.db.query(
+          `update settings set value=(value #- ARRAY['grants',$2::text]) #- ARRAY['permissions',$2::text] where key=$1`,
+          [previewKey(access.agent), body.revoke]
+        );
+        stopSharing();
+        record('chat.connection', { driver: preview.driver, outcome: 'revoked' });
+        return json({ ok: true });
+      }
+      if (body.connectors !== undefined) {
+        const driver = availableDriver(access?.agent);
+        if (
+          !access?.agent ||
+          access.privateMode ||
+          !driver ||
+          body.driver !== driver ||
+          typeof body.connectors !== 'boolean' ||
+          (body.keychain !== undefined && typeof body.keychain !== 'boolean') ||
+          (body.keychain && (driver !== 'codex-app' || !body.connectors)) ||
+          (body.connectors && !(await fullTextAllowed(access)))
+        )
+          error(403, 'Check the selected AI and sharing settings.');
+        const current = await chatPreview(access.agent);
+        if (body.connectors && current?.connectors) {
+          if (!(await changeKeychain({ ...current, keychain: body.keychain === true })))
+            error(409, 'Check the selected AI.');
+        } else
+          await mem.setSetting(previewKey(access.agent), {
+            driver,
+            profile: access.agent.profileDir ?? '',
+            connectors: body.connectors,
+            keychain: body.keychain === true
+          });
+        stopSharing();
+        return json({ ok: true });
+      }
+      error(400, 'Unknown permission.');
     });
-    return json({ ok: true });
-  }
-  if (body.revokeCommands !== undefined) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    if (!chatToolsAvailable() || !access?.agent || body.revokeCommands !== skillKey(access.agent))
-      error(409, 'Check the selected AI profile.');
-    await mem.db.query('delete from settings where key=$1', [skillKey(access.agent) + ':runs']);
-    stopSharing();
-    return json({ ok: true });
-  }
-  if (body.revokeSkills !== undefined) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    if (!chatToolsAvailable() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
-      error(409, 'Check the selected AI profile.');
-    await mem.db.query('delete from settings where key in ($1,$2)', [
-      skillKey(access.agent),
-      skillKey(access.agent) + ':runs'
-    ]);
-    stopSharing();
-    return json({ ok: true });
-  }
-  if (body.resetOthers === true) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    await clearPreviews(access?.agent);
-    stopSharing();
-    return json({ ok: true });
-  }
-  if (body.revoke !== undefined) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    const preview = await chatPreview(access?.agent);
-    if (
-      !access?.agent ||
-      !preview?.connectors ||
-      preview.driver !== body.driver ||
-      typeof body.revoke !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(body.revoke) ||
-      !(preview.grants?.[body.revoke] || preview.permissions?.[body.revoke])
-    )
-      error(404, 'Permission not found.');
-    await mem.db.query(
-      `update settings set value=(value #- ARRAY['grants',$2::text]) #- ARRAY['permissions',$2::text] where key=$1`,
-      [previewKey(access.agent), body.revoke]
-    );
-    stopSharing();
-    record('chat.connection', { driver: preview.driver, outcome: 'revoked' });
-    return json({ ok: true });
-  }
-  if (body.connectors !== undefined) {
-    const access = await mem.getSetting<AccessChoice>('access');
-    const driver = availableDriver(access?.agent);
-    if (
-      !access?.agent ||
-      access.privateMode ||
-      !driver ||
-      body.driver !== driver ||
-      typeof body.connectors !== 'boolean' ||
-      (body.keychain !== undefined && typeof body.keychain !== 'boolean') ||
-      (body.keychain && (driver !== 'codex-app' || !body.connectors)) ||
-      (body.connectors && !(await fullTextAllowed(access)))
-    )
-      error(403, 'Check the selected AI and sharing settings.');
-    const current = await chatPreview(access.agent);
-    if (body.connectors && current?.connectors) {
-      if (!(await changeKeychain({ ...current, keychain: body.keychain === true })))
-        error(409, 'Check the selected AI.');
-    } else
-      await mem.setSetting(previewKey(access.agent), {
-        driver,
-        profile: access.agent.profileDir ?? '',
-        connectors: body.connectors,
-        keychain: body.keychain === true
-      });
-    stopSharing();
-    return json({ ok: true });
-  }
+  if (body.toolProfile !== undefined) error(400, 'Unknown permission.');
   for (const field of ['on', 'ownSetup'] as const)
     if (body[field] !== undefined && typeof body[field] !== 'boolean')
       error(400, `${field}: not true or false`);
