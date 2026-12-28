@@ -704,3 +704,32 @@ test('lost replies and ambiguous service errors still protect the exact dinner',
   }
   guard.close();
 });
+
+test('multi-action tools require an explicit create action and no record ID', async () => {
+  const { turn } = await fixture();
+  const guard = turn();
+  for (const tool of ['manage_event', 'service.manage_item']) {
+    const create = (i: number) =>
+      guard.begin(tool + i, 'profile', tool, { action: 'create', ...dinners[i] }, false);
+    assert.deepEqual(await Promise.all(dinners.map((_, i) => create(i))), [true, true, true]);
+    assert.equal(await create(0), false);
+    for (const action of ['update', 'delete', 'rsvp', 'move', 'create', 'unknown']) {
+      const change = (title: string) =>
+        guard.begin(
+          tool + action + title,
+          action,
+          tool,
+          {
+            action,
+            title,
+            calendar_id: 'primary',
+            ...(action === 'unknown' ? {} : { event_id: 'a' })
+          },
+          false
+        );
+      assert.ok(await change('one'));
+      assert.equal(await change('two'), false);
+    }
+  }
+  guard.close();
+});

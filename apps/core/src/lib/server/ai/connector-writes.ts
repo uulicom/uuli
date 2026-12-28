@@ -308,8 +308,13 @@ export function connectorWrites(call: PermitCall) {
         /^(?:set|edit|update)_/.test(tool) ||
         (hasId &&
           /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:update|edit|set|patch|rsvp)(?:_|$)/i.test(tool));
+      // Some servers expose one manage_* tool for several explicit actions.
+      const verb = /^(?:[a-z0-9_-]+\.)?(?:batch_)?(create|add|insert|manage)_\w+$/i
+        .exec(tool)?.[1]
+        .toLowerCase();
       const create =
-        /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:create|add|insert)_\w+$/i.test(tool) &&
+        !!verb &&
+        (verb !== 'manage' || /^(?:create|add|insert)$/i.test(string(args.action))) &&
         !hasRecordId(args);
       const prior = await claim(entry, operation, mutable, create, samePayload);
       if (prior) {
