@@ -331,3 +331,35 @@ test('explicit search reuses its exact candidates for the second passage lookup'
   assert.equal(reply.items[0]?.cite, 'passage:page-clay:0');
   assert.equal(repeated.mock.callCount(), 0);
 });
+
+test('a second reading finds permitted evidence without relaxing short searches', async (t) => {
+  const { setEmbedder, embedderName } = await import('@uuli/models');
+  const { memoryMatches } = await import('../src/lib/server/kept-search.ts');
+  const previous = embedderName();
+  setEmbedder('multilingual-e5-small');
+  const mem = await memory();
+  const read = mem.db.query.bind(mem.db);
+  // A tiny fixture has no sample. Supply just its center and exercise both real distance queries.
+  t.mock.method(mem.db, 'query', (sql: string, params: unknown[]) =>
+    sql.includes('tablesample system')
+      ? Promise.resolve({ rows: [{ center: JSON.stringify(axis(305)) }] })
+      : read(sql, params)
+  );
+  useEmbedder(async (texts) => texts.map(() => axis(10)));
+  const terms = ['bisque', 'vessels', 'shaping', 'supplies'];
+  const lookup = (words: string[], allow: boolean) =>
+    memoryMatches(mem, words, axis(300), 0.6, () => allow, undefined, 28);
+  try {
+    const id = 'page-clay:0';
+    assert.ok((await lookup(terms, true)).passages.some((p) => p.id === id));
+    assert.equal((await lookup(terms, false)).passages.length, 0);
+    assert.ok(!(await lookup(terms.slice(0, 2), true)).passages.some((p) => p.id === id));
+    useEmbedder(async () => {
+      throw Error('Unavailable');
+    });
+    assert.ok(!(await lookup(terms, true)).passages.some((p) => p.id === id));
+  } finally {
+    useEmbedder(ownAxes());
+    setEmbedder(previous);
+  }
+});
