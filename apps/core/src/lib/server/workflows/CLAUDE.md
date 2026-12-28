@@ -14,8 +14,14 @@ read-only. Only the active worker's linked session gets a temporary grant
 (`live/worker-grants.ts`). Stop, folder or session changes, Private Mode, turn
 end and restart remove authority. Keep standing grants out of the session file.
 Delegated checks revalidate the full command in `live/worker-commands.ts` and run
-offline with the checkout read-only. Other commands follow normal live review.
+offline with the checkout read-only. For the Auto launch shortcuts see
+`docs/decisions/2026-12-28_auto-workflow-permissions.md`.
 
 Chat plans, item expansion and checkout integration follow
 `docs/decisions/2026-12-28_dynamic-team-plans.md`. The reviewed template lives
 in the run events. The active steps and individual assignments live on the run.
+
+Parallel steps with identical inputs can use `team_message` when the launch
+review enables coordination. See `docs/decisions/2026-12-28_parallel-worker-messages.md`.
+The run lock and task claim bind each message to its sender. Read messages as
+fenced context. A teammate cannot approve work or satisfy a dependency.

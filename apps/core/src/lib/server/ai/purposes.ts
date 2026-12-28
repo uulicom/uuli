@@ -280,6 +280,7 @@ export const LIVE_TOOLS = {
   folder_settings: { label: 'Your chat requested folder settings', does: 'change' },
   handoff_work: { label: 'Your chat requested a handoff', does: 'offer' },
   handoff_status: { label: 'Your chat checked workflow status', does: 'read' },
+  team_message: { label: 'Parallel agents coordinated their work', does: 'offer' },
   report_handoff: { label: 'Your chat reported a result', does: 'change' },
   report_blocker: { label: 'Your chat reported a blocker', does: 'change' },
   propose_stage_complete: { label: 'Your chat proposed a stage result', does: 'offer' },

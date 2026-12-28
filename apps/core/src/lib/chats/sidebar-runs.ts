@@ -145,10 +145,12 @@ export function folderItemCount(
   return standalone + runs.size;
 }
 
+export function runActivityLink({ folder, id }: Pick<SidebarRun, 'folder' | 'id'>) {
+  return agentsLink(folder ?? '', 'activity') + '&run=' + encodeURIComponent(id);
+}
+
 export function runLink(run: SidebarRun) {
-  return run.child
-    ? '/chats/' + encodeURIComponent(run.child)
-    : agentsLink(run.folder ?? '', 'activity') + '&run=' + encodeURIComponent(run.id);
+  return run.child ? '/chats/' + encodeURIComponent(run.child) : runActivityLink(run);
 }
 
 export function runBadge(

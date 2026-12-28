@@ -24,6 +24,10 @@ export interface WorkerPermissionProposal {
   reason?: string;
 }
 export interface ChatSelection {
+  autoEdits?: boolean;
+  autoCommands?: boolean;
+  starterPackage?: boolean;
+  coordinate?: boolean;
   combine?: boolean;
   chains?: import('../server/workflows/chain-schema.ts').Reviewed[][];
   briefs?: string[];
@@ -152,6 +156,7 @@ export interface PermitAsk {
       stageName: string;
       worker?: import('../chats/progress.ts').HandoffAgent;
       rework?: boolean;
+      retryFiles?: boolean;
       parent?: string;
     };
     folderSettings?: true;

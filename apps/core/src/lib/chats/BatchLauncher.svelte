@@ -13,6 +13,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { reviewedMode } from './workflow-ui.ts';
   import { modes, supportsAuto } from './models.ts';
+  import AutoModes from './AutoModes.svelte';
   import { tick, untrack } from 'svelte';
   import { kept } from '#lib/keepers/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -76,6 +77,7 @@
   let busy = $state(false);
   let problem = $state('');
   let reviewed = $state(false);
+  let coordinate = $state(true);
   let reviewing = $state(false);
   let heading = $state<HTMLHeadingElement>();
   async function step(review: boolean) {
@@ -273,6 +275,7 @@
         folder,
         items,
         controls,
+        ...(flow?.stages[0]?.dependsOn && { coordinate }),
         combine: flow?.stages.some((s) => s.integrate),
         project: library.project,
         branch: needsBranch ? branch : undefined,
@@ -608,6 +611,20 @@
             </p>{/if}
         {/each}
         <h3 class="font-semibold">Steps and permissions</h3>
+        <AutoModes
+          steps={controls.flatMap((step, i) =>
+            assignments[i].skipped
+              ? []
+              : [
+                  {
+                    key: JSON.stringify([step.id, assignments[i].targets.map((a) => a.target)]),
+                    mode: step.mode,
+                    eligible: assignments[i].elevated,
+                    set: (mode) => adjust(i, { mode })
+                  }
+                ]
+          )}
+        />
         <p class="text-small text-content-secondary">
           Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!platform.projectCommands
             ? ' Workflows here support Plan and Ask me. Shell commands and test runs are unavailable.'
@@ -724,6 +741,22 @@
       class="grid shrink-0 gap-3 border-t border-border-subtle bg-surface-card px-6 py-4 wrap-anywhere"
     >
       {#if reviewing}
+        {#if flow?.stages[0]?.dependsOn}<label class="flex items-start gap-2 text-small">
+            <input
+              type="checkbox"
+              class="mt-1 shrink-0"
+              bind:checked={coordinate}
+              disabled={busy}
+            />
+            <span>
+              Let parallel agents coordinate <span
+                class="block text-caption text-content-secondary"
+              >
+                Agents with the same inputs can share short messages, file paths and results through
+                their listed AI profiles. Each keeps its own permissions.
+              </span>
+            </span>
+          </label>{/if}
         <label class="flex items-start gap-2 text-small">
           <input type="checkbox" class="mt-1 shrink-0" bind:checked={reviewed} disabled={busy} />
           <span>

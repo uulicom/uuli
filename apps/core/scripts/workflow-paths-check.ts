@@ -41,6 +41,8 @@ const bundle = await build({
           return `
       export {mount} from 'svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
+      export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
+      export {default as Activity} from './src/lib/chats/MissionControl.svelte';
       export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
       export {platform} from './src/lib/platform.svelte.ts';
@@ -77,6 +79,7 @@ try {
   const batch: ChatBatch = {
     folder: 'fixture',
     base: 'main',
+    proposedPermissions: { autoSave: true, commands: true, commandPrefixes: ['node --test'] },
     provider: 'Codex',
     project: '~/Code/fixture',
     specialists: agents.map((a) => ({
@@ -138,8 +141,12 @@ try {
       const choice = reviewSelection(batch, request.postDataJSON().selection);
       approved =
         !!choice?.combine &&
+        !!choice.coordinate &&
         choice.chains?.[0][2].path?.forEach?.concurrency === 3 &&
-        choice.chains[0][2].mode === 'auto';
+        choice.chains[0].every((s) => s.mode === 'auto') &&
+        choice.chains[0][0].gate === 'pause' &&
+        !!choice.autoCommands &&
+        !!choice.starterPackage;
       return route.fulfill({ json: { outcome: 'started' } });
     }
     if (url.startsWith(origin + 'api/agents?sidebar'))
@@ -227,13 +234,17 @@ try {
     await page.evaluate(
       async ({ template, agents, batch, chat }) => {
         const url = '/fixture.js';
-        const { mount, Card, Launch } = await import(url);
+        const { mount, Card, Launch, platform } = await import(url);
+        await platform.load(async () =>
+          Response.json({ os: 'darwin', features: {}, macDesktop: true })
+        );
         const props = chat
           ? { ask: { id: 'handoff-demo', code: 'fixture', chat: 'demo' }, batch }
           : {
               folder: 'fixture',
               library: {
                 project: '~/Code/fixture',
+                canElevate: true,
                 workflows: [template],
                 profiles: [{ id: 'fixture', cli: 'codex', label: 'Default' }],
                 agents
@@ -257,7 +268,13 @@ try {
     '3. Review the fix'
   ])
     assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
+  const allAuto = page.getByRole('button', { name: 'Set all to Auto' });
+  const undoAuto = page.getByRole('button', { name: 'Undo Auto' });
+  await allAuto.click();
+  assert.equal(await page.locator('summary strong').filter({ hasText: 'Auto' }).count(), 4);
+  await undoAuto.click();
   await mountReview(true);
+  assert.equal(await allAuto.count(), 0);
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   const launch = page.getByRole('button', { name: /Run team/ });
   assert(await launch.isDisabled());
@@ -268,6 +285,10 @@ try {
   await page.keyboard.press('Escape');
   batch.developer = 'isolated';
   await mountReview(true);
+  await allAuto.click();
+  await page.getByText('All steps use Auto.', { exact: false }).waitFor();
+  await undoAuto.click();
+  await page.getByText(/Mira · Plan/).waitFor();
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await editPlan.click();
   const modal = page.getByRole('dialog', { name: 'Edit plan' });
@@ -301,6 +322,12 @@ try {
   await modal.getByRole('button', { name: 'Save and apply' }).click();
   await modal.waitFor({ state: 'hidden' });
   assert.equal(saved?.stages[2].forEach?.concurrency, 3);
+  await allAuto.click();
+  const coordinate = page.getByRole('checkbox', { name: /Let parallel agents coordinate/ });
+  assert(await coordinate.isChecked());
+  await coordinate.uncheck();
+  await coordinate.check();
+  await page.getByRole('checkbox', { name: /Allow Auto to create/ }).check();
   await page.getByRole('checkbox', { name: /Combine eligible text edits/ }).check();
   const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
@@ -463,9 +490,160 @@ try {
   assert.equal(writes.length, 3);
   assert.deepEqual(writes[2].developer, grant);
   assert.equal(writes[2].maxConcurrentWorkers, 2);
+  await page.goto(origin);
+  await page.addStyleTag({ content: String(styles.source) });
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, WatchWork } = await import(url);
+    const row = {
+      id: 'a',
+      title: 'Earlier',
+      folder: 'my folder',
+      runstate: 'interrupted',
+      status: 'interrupted',
+      started: 1
+    };
+    mount(WatchWork, {
+      target: document.body,
+      props: {
+        runs: [
+          row,
+          {
+            ...row,
+            id: 'b&c',
+            title: 'Calculator ' + 'x'.repeat(100),
+            child: 'worker',
+            runstate: 'running',
+            status: 'running',
+            started: 3
+          },
+          { ...row, id: 'done', runstate: 'completed' }
+        ]
+      }
+    });
+  });
+  const links = page.getByRole('link', { name: /Watch the work/ });
+  assert.equal(await links.count(), 2);
+  assert.match(await links.first().innerText(), /Calculator/);
+  assert.match(await links.last().innerText(), /Needs input/);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const destination = origin + 'agents?folder=my+folder&tab=activity&run=b%26c';
+  await page.route(destination, (r) =>
+    r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
+  );
+  await links.first().click();
+  await page.waitForURL(destination);
+  await page.setViewportSize({ width: 1400, height: 850 });
+  await page.addStyleTag({ content: String(styles.source) });
+  const stages = [
+    { name: 'Plan features', agentId: 'builtin-pm', dependsOn: [] },
+    { name: 'Split into workstreams', agentId: 'builtin-architect', dependsOn: ['0'] },
+    ...[
+      'Calculator engine',
+      'Acceptance test suite',
+      'Page markup and styles',
+      'Button and keyboard controller',
+      'Package scripts and dev server'
+    ].map((title) => ({
+      name: 'Build workstream · ' + title,
+      item: { title },
+      agentId: 'builtin-builder',
+      dependsOn: ['1']
+    })),
+    {
+      name: 'Combine workstreams',
+      agentId: 'builtin-reviewer',
+      dependsOn: ['2', '3', '4', '5', '6'],
+      integrate: true
+    },
+    { name: 'Review', agentId: 'builtin-reviewer', dependsOn: ['7'] }
+  ].map((s, i) => ({ ...s, id: String(i), workspace: { mode: 'new_worktree' } }));
+  const steps = stages.slice(0, 7).map((s, i) => ({
+    stage: s.id,
+    agent: s.agentId,
+    task: i === 3 ? 'task' : 'task' + i,
+    child: 'worker' + i,
+    attempt: 1,
+    ms: 5600,
+    tokens: 320,
+    status: i === 3 ? 'running' : i === 6 ? 'waiting_user' : 'completed'
+  }));
+  await page.route(origin + 'api/agents?folder=*', (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: 'b&c',
+          parent: 'demo',
+          child: 'worker3',
+          title: 'Build a basic web calculator',
+          stage: stages[3].name,
+          goal: 'Verify all operations and keyboard shortcuts.',
+          status: 'running',
+          runstate: 'running',
+          task: 'task',
+          version: 1,
+          chain: stages.map((s) => s.name),
+          idx: 3,
+          started: new Date().toISOString(),
+          tokens: '0',
+          agent: 'builtin-builder',
+          cli: 'codex'
+        }
+      ]
+    })
+  );
+  await page.route(origin + 'api/agents?details=task', (r) =>
+    r.fulfill({
+      json: {
+        version: 1,
+        stages,
+        steps,
+        profiles: [],
+        events: [
+          {
+            kind: 'team_message',
+            payload: { from: '2', to: '3', text: 'Import calculate from engine.mjs' }
+          }
+        ]
+      }
+    })
+  );
+  await page.evaluate(async (agents) => {
+    const url = '/fixture.js';
+    const { mount, Activity } = await import(url);
+    document.documentElement.classList.add('dark');
+    mount(Activity, {
+      target: document.body,
+      props: { folder: new URL(location.href).searchParams.get('folder'), library: { agents } }
+    });
+  }, agents);
+  await page.getByRole('heading', { name: 'Team chat' }).waitFor();
+  await page.getByRole('heading', { name: 'Team progress' }).waitFor();
+  await page.getByRole('group', { name: 'Workflow paths' }).waitFor();
+  await page.getByText('Agent messages · 1').click();
+  await page.getByText('Import calculate from engine.mjs').waitFor();
+  await page.getByText(/3a · Calculator engine → 3b · Acceptance test suite/).waitFor();
+  await page.getByRole('button', { name: /Time and tokens/ }).click();
+  const overview = page.getByRole('dialog');
+  await overview.getByRole('button', { name: 'Overview' }).click();
+  await overview.getByText('5 of 9 complete').waitFor();
+  assert.match(
+    await overview.getByRole('link', { name: /3e.*Package scripts/ }).innerText(),
+    /Needs your input/
+  );
+  assert.equal(
+    await overview.getByRole('link', { name: /3b.*Acceptance/ }).getAttribute('href'),
+    '/chats/worker3'
+  );
+  if (process.env.UULI_OVERVIEW_PREVIEW) {
+    await page.setViewportSize({ width: 1200, height: 1024 });
+    await overview.screenshot({ path: process.env.UULI_OVERVIEW_PREVIEW });
+  }
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth));
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, dynamic chat approval and folder saves.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, watch links and the run overview.'
   );
 } finally {
   await browser.close();

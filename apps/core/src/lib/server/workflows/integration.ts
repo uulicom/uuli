@@ -7,6 +7,7 @@ import { record } from '../diagnostics.ts';
 import { treeKey } from '../folder-defaults.ts';
 import { integrationPaths, linked, type Worktree } from '../live/worktree.ts';
 import { sessionOf, type Session } from '../live/session.ts';
+import { approvedStarter } from '../live/worker-grants.ts';
 import { checkWrite, writeRoots, secondLook, NEW_TEXT_MAX } from '../live/write-scope.ts';
 import { applied, newSet, projectPath } from '../live/changes.ts';
 import { hashOf, applyFile } from '../live/journal.ts';
@@ -166,7 +167,23 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
     const before = file(tree, name, access).text;
     const text = combine(before, inputs);
     if (text.length > NEW_TEXT_MAX || (/\.svg$/i.test(name) && !validSvg(text))) throw Error();
-    return { name, before, text, why: secondLook(name, before, text, false) };
+    const starter =
+      inputs.length === 1 &&
+      rows.some(
+        (input) =>
+          input.stage_id === inputs[0].id &&
+          input.target.mode === 'auto' &&
+          input.child_chat_id &&
+          approvedStarter(stage.permissions, input.child_chat_id, name, before, text) &&
+          approvedStarter(stage.permissions, task.child_chat_id!, name, before, text)
+      );
+    return {
+      name,
+      before,
+      text,
+      starter,
+      why: starter ? null : secondLook(name, before, text, false)
+    };
   });
   const files = plan.filter((f) => f.why);
   // Bind the second look to this checkout and the exact reviewed inputs. No
@@ -241,7 +258,18 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
       !linked(tree)
     )
       throw Error();
-    for (const { name, text, before } of plan) {
+    for (const { name, text, before, starter } of plan) {
+      if (
+        starter &&
+        !approvedStarter(
+          run.stages[run.current_stage_index].permissions,
+          session.chat,
+          name,
+          before,
+          text
+        )
+      )
+        throw Error();
       const dest = file(tree, name, fresh);
       if (dest.text !== before) throw Error();
       if (text === before) continue;

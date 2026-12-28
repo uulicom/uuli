@@ -29,6 +29,7 @@ import {
   revise
 } from './expansion.ts';
 export interface Step extends StageDefinition {
+  coordinate?: boolean;
   resultsOnly?: boolean;
   group?: { id: string; concurrency: number };
   item?: { title: string; brief: string; index: number; count: number };
@@ -119,10 +120,12 @@ export async function enqueue(
       tx,
       run.id,
       'path_template',
-      run.stages.map(({ workers, permissions, project, chatProject, briefTemplate, ...step }) => ({
-        ...step,
-        briefTemplate: run.workflow_id ? briefTemplate : ''
-      }))
+      run.stages.map(
+        ({ workers, permissions, coordinate, project, chatProject, briefTemplate, ...step }) => ({
+          ...step,
+          briefTemplate: run.workflow_id ? briefTemplate : ''
+        })
+      )
     );
     return schedulePaths(tx, run);
   }

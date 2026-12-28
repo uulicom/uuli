@@ -742,7 +742,8 @@ export async function prepareLaunch(
         notes,
         signal,
         !batch.resultsOnly && (!where.folder || where.project!.shown !== where.folderProject),
-        permissions
+        permissions,
+        choice.coordinate
       );
       accepted += indices.length;
     }

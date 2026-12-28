@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   activateWorkerPermissions,
+  approvedStarter,
   activeWorkerGrant,
   reviewWorkerPermissions,
   revokeWorkerPermissions,
@@ -27,6 +28,63 @@ const approved = () =>
     autoSave: true,
     commandPrefixes: ['node --test']
   })!;
+
+test('declining both Auto shortcuts keeps a restricted grant instead of restoring defaults', () => {
+  const limited = reviewWorkerPermissions('parent', ['folder'], {
+    selected: [0],
+    worktrees: false,
+    developer: true,
+    commands: false,
+    autoSave: false,
+    autoCommands: false,
+    autoEdits: false
+  });
+  assert.ok(limited);
+  assert.ok(!limited.autoSave && !limited.commands && !limited.autoCommands && !limited.autoEdits);
+});
+
+test('only reviewed Auto workers get offline commands and approved starter scripts during the turn', () => {
+  const stop = new AbortController();
+  const grant = {
+    ...approved(),
+    autoSave: false,
+    autoEdits: true,
+    autoCommands: true,
+    starterPackage: true
+  };
+  const text = JSON.stringify({
+    name: 'demo',
+    version: '1.0.0',
+    private: true,
+    type: 'module',
+    scripts: { dev: 'node scripts/dev.mjs', test: 'node --test' }
+  });
+  const check = (contents: string, name = 'package.json', before: string | null = null) =>
+    approvedStarter(grant, session.chat, name, before, contents);
+  assert.ok(check(text));
+  assert.ok(!check(text, 'nested/package.json'));
+  assert.ok(!check(text, 'package.json', '{}'));
+  for (const invalid of [
+    text.replace('node --test', 'node --test && echo unexpected'),
+    text.replace('"dev":', '"install":"node post.js","dev":'),
+    text.replace('true', 'false'),
+    text.replace('"scripts":', '"dependencies":{},"scripts":'),
+    text.replace('"scripts":', '"scripts":{"install":"echo duplicate"},"scripts":'),
+    'invalid'
+  ])
+    assert.ok(!check(invalid));
+  const other = activateWorkerPermissions(session, grant, stop.signal)!;
+  assert.ok(!activeWorkerGrant(session)?.permissions.autoSave);
+  assert.ok(!workerCommandSignal(session, 'node --version'));
+  other();
+  const release = activateWorkerPermissions(session, grant, stop.signal, true)!;
+  assert.ok(activeWorkerGrant(session)?.permissions.autoSave);
+  const command = workerCommandSignal(session, 'node --version');
+  assert.ok(command && !command.aborted);
+  revokeWorkerPermissions(['parent']);
+  assert.ok(command.aborted && !check(text));
+  release();
+});
 
 test('grants bind a linked checkout to the worker session and last only for its active turn', () => {
   const stop = new AbortController();

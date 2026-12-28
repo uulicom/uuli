@@ -35,6 +35,12 @@
       : [value];
     if (instant) void reply(true);
   }
+  async function retryFromFiles() {
+    if (!input || busy) return;
+    custom[0] =
+      'Recheck the current files and any teammate replies. Verify what has already been applied and retry the affected checks in this checkout. If a check needs another workstream, identify the missing dependency and hand that check to the integration step. Respect all permission limits and report any remaining failures.';
+    await reply(true);
+  }
   async function reply(send: boolean) {
     if (busy || (send && !ready)) return;
     busy = true;
@@ -143,6 +149,11 @@
     <Button size="sm" disabled={busy || !ready} onclick={() => reply(true)}>
       {ask.recovered ? 'Send in new turn' : questions.length === 1 ? 'Send answer' : 'Send answers'}
     </Button>
+    {#if input?.retryFiles}
+      <Button size="sm" variant="secondary" disabled={busy} onclick={retryFromFiles}>
+        Recheck files and retry
+      </Button>
+    {/if}
     <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
       {input ? 'Cancel run' : ask.recovered ? 'Dismiss' : 'Cancel and stop'}
     </Button>

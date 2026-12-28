@@ -329,7 +329,7 @@ export async function GET({ url }) {
     );
     const events = await db.query(
       `select kind,payload from workflow_events where run_id=$1 and
-      (kind in ('review','orchestrator_answer','path_template') or
+      (kind in ('review','orchestrator_answer','path_template','team_message') or
        (kind='proposal' and task_id=$2 and created_at >=
           (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
        order by created_at,id`,
@@ -402,6 +402,7 @@ export async function GET({ url }) {
       stage: string;
       built: boolean;
       paths: boolean;
+      teamMessages?: number;
       pathStates?: string[];
       chain: string[];
       idx: number;
@@ -433,6 +434,7 @@ export async function GET({ url }) {
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
       (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
       r.stages->0 ? 'dependsOn' as paths,
+      case when r.stages->0 ? 'coordinate' then (select count(*)::int from workflow_events where run_id=r.id and kind='team_message') end as "teamMessages",
       case when r.stages->0 ? 'dependsOn' then array(select
         (select w.status from workflow_tasks w where w.run_id=r.id and w.stage_id=step->>'id' limit 1)
         from jsonb_array_elements(r.stages) step) end as "pathStates",
@@ -512,6 +514,7 @@ export async function GET({ url }) {
       return {
         ...r,
         built: !r.paths && r.built,
+        teamMessages: show ? r.teamMessages : undefined,
         pathStates: show ? r.pathStates : undefined,
         folder: undefined,
         folderName: show && !folder && !parent ? r.folderName : undefined,

@@ -12,6 +12,7 @@ import type { HandoffReceipt } from '@uuli/contract';
 const dir = useThrowawayHome('team-plan', { scan: true });
 const home = realpathSync(join(dir, 'home'));
 process.env.UULI_SCAN_HOME = home;
+const { siblings } = await import('#lib/server/workflows/teammates.ts');
 const { combine } = await import('#lib/server/workflows/integration.ts');
 const { chainStages } = await import('#lib/chats/handoff-plan.ts');
 const { stepNumber, pathProblem } = await import('#lib/chats/workflow-paths.ts');
@@ -83,6 +84,10 @@ test('numbers siblings together and validates expansion without accepting extra 
     run.stages.map((_, i) => stepNumber(run.stages, i)),
     ['1', '2a', '2b', '2c', '3', '4']
   );
+  assert.deepEqual(siblings(run.stages, run.stages[1].id), []);
+  const enabled = run.stages.map((s) => ({ ...s, coordinate: true }));
+  assert.deepEqual(siblings(enabled, enabled[1].id), enabled.slice(2, 4));
+  assert.deepEqual(siblings(enabled, enabled[4].id), []);
   assert.deepEqual(
     run.stages[4].dependsOn,
     run.stages.slice(1, 4).map((s) => s.id)
@@ -190,6 +195,9 @@ test(
     const parent = await createChat({ title: 'Team', folder: 'checkout' });
     const calls: { name: string; folder: string; body: string; prompt: string }[] = [];
     const together = Promise.withResolvers<void>();
+    const sequence: string[] = [];
+    const asked = Promise.withResolvers<void>();
+    const replied = Promise.withResolvers<void>();
     let proposed = false,
       reason = '',
       owner = '',
@@ -255,16 +263,100 @@ test(
           } else {
             active++;
             peak = Math.max(peak, active);
+            const order =
+              sequence.push(stepNumber(worker.run.stages, worker.run.current_stage_index)) - 1;
+            if (active === 2) together.resolve();
+            await Promise.race([together.promise, wait(10000, undefined, { ref: false })]);
+            if (order === 0) {
+              const roster = await toolThrough(run, 'team_message', {});
+              assert.match(roster, /assignment/);
+              assert.match(roster, /their_words_/);
+              assert.match(
+                await toolThrough(run, 'team_message', { to: '3', message: 'Unrelated target' }),
+                /Unknown recipient/
+              );
+              const question = { to: sequence[1], message: 'Where is the price export?' };
+              assert.match(await toolThrough(run, 'team_message', question), /Saved for that step/);
+              assert.match(await toolThrough(run, 'team_message', question), /Already sent/);
+              asked.resolve();
+              await Promise.race([replied.promise, wait(7000, undefined, { ref: false })]);
+              const reply = await toolThrough(run, 'team_message', {});
+              assert.match(reply, /price.mjs/);
+            } else if (order === 1) {
+              await Promise.race([asked.promise, wait(7000, undefined, { ref: false })]);
+              assert.match(await toolThrough(run, 'team_message', {}), /Where is the price export/);
+              for (const to of [
+                sequence[0],
+                ...['2a', '2b', '2c'].filter((n) => !sequence.includes(n))
+              ])
+                assert.match(
+                  await toolThrough(run, 'team_message', {
+                    to,
+                    message: 'Use the named price export from price.mjs'
+                  }),
+                  /Saved for that step/
+                );
+              replied.resolve();
+              writeFileSync(join(folder, 'price.mjs'), 'export const price = 12;');
+            } else {
+              const inbox = await toolThrough(run, 'team_message', {});
+              assert.doesNotMatch(inbox, /Where is the price export/);
+              const path = inbox.match(/named price export from ([a-z]+\.mjs)/)?.[1];
+              assert.equal(path, 'price.mjs');
+              writeFileSync(
+                join(folder, 'price.test.mjs'),
+                `import {price} from './${path}'; import assert from 'node:assert/strict'; assert.equal(price, 12);`
+              );
+              result.summary = 'After integration, run node --test price.test.mjs';
+            }
+
             if (label === 'Cart') {
               owner = stage.id;
-              writeFileSync(
-                join(folder, 'package.json'),
-                JSON.stringify({ private: true, type: 'module', scripts: { test: 'node --test' } })
+              const manifest = JSON.stringify({
+                name: 'demo-store',
+                version: '0.1.0',
+                private: true,
+                type: 'module',
+                scripts: { dev: 'node scripts/dev.mjs', test: 'node --test' }
+              });
+              const wrote = await toolThrough(run, 'write_file', {
+                path: 'package.json',
+                text: manifest
+              });
+              assert.match(wrote, /Applied in the work session/);
+              assert.equal(readFileSync(join(folder, 'package.json'), 'utf8'), manifest);
+              assert.match(
+                await toolThrough(run, 'run_command', { command: 'node --version' }),
+                /exit code 0/
               );
+              // A nested package still needs an independent review at the join.
+              mkdirSync(join(folder, 'tools'));
+              const { setsOf, applySet, codeFor } = await import('#lib/server/live/changes.ts');
+              const pending = toolThrough(run, 'write_file', {
+                path: 'tools/package.json',
+                text: JSON.stringify({
+                  private: true,
+                  type: 'module',
+                  scripts: { test: 'node --test' }
+                })
+              });
+              const waiting = () =>
+                setsOf(usage.chatId!).find(
+                  (set) =>
+                    set.workerTask === worker.task.id &&
+                    set.items.some((i) => i.state === 'waiting')
+                );
+              for (let i = 0; i < 200 && !waiting(); i++) await wait(10);
+              const set = waiting();
+              assert.ok(set);
+              assert.equal(worker.pendingInput?.(), true);
+              assert.equal(await Promise.race([pending, wait(30, 'waiting')]), 'waiting');
+              const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
+              assert.equal(applySet(set, codeFor(set), access!).applied, 1);
+              assert.match(await pending, /user applied/);
+              assert.ok(!worker.pendingInput?.());
             }
-            if (active === 2) together.resolve();
-            if (calls.length <= 3)
-              await Promise.race([together.promise, wait(6000, undefined, { ref: false })]);
+
             await wait(label === 'Cart' ? 200 : 30);
             writeFileSync(file(folder), body.replace(label, label + ' done'));
             active--;
@@ -306,6 +398,9 @@ test(
         chains: [steps],
         combine,
         autoSave: true,
+        autoCommands: true,
+        starterPackage: true,
+        coordinate: true,
         commands: false,
         worktrees: false,
         developer: true
@@ -345,7 +440,10 @@ test(
       assert.equal(calls.length, expectedCalls);
       const review = await integrationReview(paused.id, stopped.version);
       assert.ok(review);
-      assert.equal(review.files[0].name, 'package.json');
+      assert.deepEqual(
+        review.files.map((f) => f.name),
+        ['tools/package.json']
+      );
       assert.match(review.files[0].why!, /scripts/);
       assert.match(review.files[0].text, /node --test/);
       const action = (digest: string) =>
@@ -355,8 +453,12 @@ test(
         url: new URL('http://localhost/api/agents?details=' + review.task)
       } as Parameters<typeof GET>[0]);
       const displayed = await response.json();
+      assert.equal(
+        displayed.events.filter((e: { kind: string }) => e.kind === 'team_message').length,
+        3
+      );
       assert.equal(displayed.integration.digest, review.digest);
-      assert.equal(displayed.integration.files[0].name, 'package.json');
+      assert.equal(displayed.integration.files[0].name, 'tools/package.json');
       assert.equal(await action('incorrect'), false);
       const source = join(calls.find((c) => c.name.includes('Cart'))!.folder, 'package.json');
       const original = readFileSync(source, 'utf8');
@@ -375,7 +477,19 @@ test(
     assert.equal(peak, 2);
     assert.equal(reviews, 2);
     assert.equal(new Set(calls.slice(1, 4).map((c) => c.folder)).size, 3);
+    for (const c of calls.slice(1, 4)) assert.match(c.prompt, /tests needing sibling files/);
+    assert.match(calls[4].prompt, /Run the cross-workstream checks/);
     assert.equal(calls[4].body, 'Cart done\nReceipt done\nAddress done\n');
+    assert.match(calls[4].prompt, /After integration, run node --test price.test.mjs/);
+    for (const i of [4, 7])
+      assert.match(
+        execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'price.test.mjs'], {
+          cwd: calls[i].folder,
+          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          encoding: 'utf8'
+        }),
+        /# pass 1/
+      );
     assert.equal(calls[4].folder, calls[5].folder);
     assert.match(readFileSync(join(calls[4].folder, 'package.json'), 'utf8'), /node --test/);
     assert.equal(calls[6].folder, calls.find((c) => c.name.includes('Cart'))!.folder);

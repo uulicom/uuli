@@ -340,6 +340,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   },
   'live:handoff_work': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:handoff_status': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:team_message': {
+    unitOnly: 'test/gate.test.ts covers gating messages between workflow workers.'
+  },
   'live:report_handoff': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:report_blocker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:propose_stage_complete': {
