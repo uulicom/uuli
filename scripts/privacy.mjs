@@ -2,6 +2,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { EXITS } from '../apps/core/src/lib/server/gate/index.ts';
 import { purposeLabel } from '../apps/core/src/lib/server/ai/purposes.ts';
 const destinations = {
+  'github-star': 'GitHub',
   'live:pull_request': 'Your selected GitHub, GitLab or Azure DevOps repository',
   'remote-ssh': 'Your verified SSH host',
   'remote-session': 'Uuli Relay or your phone directly',
