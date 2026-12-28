@@ -67,6 +67,7 @@ import {
 import { besides, heldMatters, standInOf, type HeldRead } from './held.ts';
 import { traceRecall, type Filled, type RecallTrace } from './trace.ts';
 import type { CutWhy, Why } from '#lib/chats/turn-trace.ts';
+import { rankRevisions } from './revisions.ts';
 import { maySend, passageLines } from './passages.ts';
 import { pastDay, pastLines, type PastDays } from './past.ts';
 import {
@@ -1577,6 +1578,7 @@ export async function recall(
 
       if (rank) ranks.set(line.n, rank);
     }
+    rankRevisions(question, allowed, ranks);
   }
   signal?.throwIfAborted();
   const kept = search

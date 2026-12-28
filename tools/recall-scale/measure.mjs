@@ -24,6 +24,37 @@ try {
   if (n > fixtures.length + 128)
     for (const [i, text] of frequent) questions.push({ id: 'b' + i, text, group: 'common' });
   for (const text of missing) questions.push({ id: null, text, group: 'negative' });
+  // Leave the original suite in its original order. These probes were written after tuning.
+  if (process.env.VALIDATE) {
+    for (const [needle, text] of [
+      ['chalk bag back', 'Which bit of climbing gear am I supposed to return?'],
+      ['timer test flaky', 'Is the automated timing check still unreliable?'],
+      ['delivery log line', 'Which two retry numbers are recorded when sending something?'],
+      ['December rota', 'Where should I look for the holiday month work schedule?'],
+      ['starting the Faure', 'Which composer are we singing at rehearsal tonight?'],
+      [
+        'justify-content moves',
+        'Which CSS property controls horizontal distribution in a flex row?'
+      ],
+      ['May 16 in Lisbon', 'When and where are the Portuguese nuptials?'],
+      ['east car park', 'What is the new location for the weekend stalls?'],
+      ['letterpress menu cards', 'Which products still need image descriptions on the storefront?'],
+      ['600 gsm cotton', 'Which paper stock avoids marks on the reverse after printing?'],
+      ['lighthouse on the order', 'What audit was I going to run on the checkout screen?'],
+      [
+        'walking distance from the tram',
+        'How many accommodation options are close to public transportation?'
+      ],
+      ['Four horses', 'What was the wager per animal in the weekend bet?'],
+      ['Paid you back the 300', 'How much did the child reimburse their father?'],
+      ['new hinge clamp', 'What replacement part will be purchased this evening?'],
+      ['three thumbnail sizes', 'How many preview dimensions do we need per installment?']
+    ]) {
+      const matches = fixtures.filter((r) => r.text.includes(needle));
+      assert.equal(matches.length, 1, needle);
+      questions.push({ id: matches[0].id, text, group: 'validation' });
+    }
+  }
   const vectors = await embed(
     questions.map((x) => x.text),
     { query: true }

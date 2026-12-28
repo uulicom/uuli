@@ -31,3 +31,5 @@ To compare encoders independently of the app and its gates on 315 fixed and 2,00
 UULI_EMBEDDER=multilingual-e5-small node tools/recall-scale/encoders.mjs
 UULI_EMBEDDER=multilingual-e5-base node tools/recall-scale/encoders.mjs
 ```
+
+Set VALIDATE=1 for 16 additional paraphrases about different persona records. Keep them separate from the 84-question development suite. The extra probes were written after the ranking changes. To compare revisions, use this same measure.mjs for every revision and point it at the same synthetic database. Roll up the first 84 lines only for the original metric.
