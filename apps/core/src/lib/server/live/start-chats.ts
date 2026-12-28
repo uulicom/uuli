@@ -62,11 +62,15 @@ export async function destination(
   const hidden = (await markedPrivate([source])).has(parent);
   if (turn?.guest && hidden) return;
   const session = sessionOf(parent);
+  const folderProject = source.folder_id
+    ? (await resolvedFolder(mem.db, source.folder_id)).defaults.project
+    : undefined;
   const path =
     session?.worktree?.source ??
     session?.folder ??
     requestedProject ??
-    (await mem.getSetting<string>(projectKey(parent)));
+    (await mem.getSetting<string>(projectKey(parent))) ??
+    folderProject;
   const project = path ? addable(path, access) : undefined;
   if (project && !project.ok) return;
   const base =
@@ -89,7 +93,7 @@ export async function destination(
     context: source.context,
     connectors,
     folder: source.folder_id ?? undefined,
-    folderProject: source.folder_id ? (await folderDefaults(source.folder_id)).project : undefined,
+    folderProject,
     hidden,
     target: { ...target, mode: undefined, autoProject: undefined },
     choice: { profile: choice.profile, override: choice.override },
@@ -306,6 +310,72 @@ export type Proposal = {
   notes?: Record<string, string>;
   shared?: import('../workflows/store.ts').Handoff['shared'];
 };
+
+export async function proposeAppPreview(parent: string, line: string, task: string) {
+  const where = await destination(parent, line);
+  if (!where || where.hidden || !where.project || !where.folder) return 'unavailable';
+  if (!where.developer?.isolated) return 'developer';
+  const { agent, model, effort } = where.target;
+  if (!supportsAuto(agent.cli)) return 'profile';
+  const { shareableCheckout } = await import('../workflows/handoff.ts');
+  const tree = await shareableCheckout(parent, task, where.project.path);
+  if (!tree || hasToken(tree.branch)) return 'unavailable';
+  const agents: AgentDefinition[] = [];
+  const agentId = addProfile(agents, {
+    profileId: where.choice.profile,
+    cli: agent.cli,
+    model,
+    effort,
+    mode: 'approve'
+  });
+  const provider = AI_NAME[agent.cli];
+  const spec = workerSpec(agentId, agents[0].target);
+  const batch: ChatBatch = {
+    folder: where.folder,
+    project: where.project.shown,
+    requiresCopy: true,
+    developer: 'isolated',
+    provider,
+    providerSpec: spec,
+    specialists: [
+      {
+        id: agentId,
+        label: provider,
+        provider,
+        profile: true,
+        spec,
+        preferred: 'approve',
+        instructions: ''
+      }
+    ],
+    tasks: [
+      {
+        title: 'Preview the app',
+        agentId,
+        preview: true,
+        sourceTask: task,
+        sharedBranch: tree.branch,
+        brief:
+          'Preview the finished web app in this exact working copy. Do not edit files, install packages or deploy. Check dev_server status first. Use dev_server start for the local foreground server, with the project’s own dev command if available. Verify readiness and report the local URL. If blocked, explain the next action. Never show the HTML file alone.'
+      }
+    ]
+  };
+  if (
+    !(await validWorkers(
+      { where, agents, batch },
+      { selected: [0], worktrees: false, commands: false, autoSave: false }
+    ))
+  )
+    return 'profile';
+  await saveProposal(line, {
+    parent,
+    where,
+    agents,
+    batch,
+    shared: { task, folder: tree.folder, branch: tree.branch }
+  });
+  return 'waiting';
+}
 
 export async function startChats(
   turn: LiveTurn,
@@ -568,7 +638,29 @@ export async function startChats(
   const requiresCopy = building && !ordered;
   if (canOffer && requiresCopy) needsProject = true;
   const offerProject = canOffer && !needsProject;
+  // A solo task can use the current chat profile without a named agent.
+  // Give Auto a reviewed profile ID instead of guessing from the provider label.
+  const defaultWorker =
+    where.developer &&
+    !resultsOnly &&
+    supportsAuto(where.target.agent.cli) &&
+    tasks.some((t) => !t.agentId && !t.chain) &&
+    profiles.some(
+      (p) =>
+        p.id === where.choice.profile &&
+        !p.limited &&
+        validChoice(p, { model: where.target.model ?? '', effort: where.target.effort ?? '' })
+    )
+      ? addProfile(agents, {
+          profileId: where.choice.profile,
+          cli: where.target.agent.cli,
+          model: where.target.model,
+          effort: where.target.effort,
+          mode: 'ask'
+        })
+      : undefined;
   const batch: ChatBatch = {
+    defaultWorker,
     proposedPermissions,
     requestedBy: proposedPermissions && agents.find((a) => a.id === proposer)?.name,
     ...(needsProject && { needsProject: true }),

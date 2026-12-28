@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { record } from '#lib/server/diagnostics.ts';
 import { getSet } from '#lib/server/live/changes.ts';
 import {
+  proposePreview,
   resultCopy,
   resultItem,
   resultVersion,
@@ -13,6 +14,7 @@ import {
 const noStore = { headers: { 'cache-control': 'private, no-store' } };
 const id = z.string().min(1).max(160);
 const body = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('preview'), line: id, task: id }),
   z.strictObject({ action: z.literal('folder'), line: id, task: id }),
   z.strictObject({ action: z.literal('review'), line: id, task: id, file: z.string().min(1) }),
   z.strictObject({ action: z.literal('copy'), line: id, set: id, item: id, version: id })
@@ -45,6 +47,9 @@ export async function POST({ params, request }) {
     } finally {
       record('file.reuse', { outcome: ok ? 'ready' : 'unavailable' });
     }
+  }
+  if (data.action === 'preview') {
+    return json({ status: await proposePreview(params.id, data.line, data.task) }, noStore);
   }
   if (data.action === 'folder') {
     const copy = await resultCopy(params.id, data.line, data.task);

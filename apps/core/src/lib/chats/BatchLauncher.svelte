@@ -13,6 +13,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { reviewedMode } from './workflow-ui.ts';
   import { modes, supportsAuto } from './models.ts';
+  import TeamAccess from './TeamAccess.svelte';
   import AutoModes from './AutoModes.svelte';
   import { tick, untrack } from 'svelte';
   import { kept } from '#lib/keepers/store.svelte.ts';
@@ -78,6 +79,7 @@
   let problem = $state('');
   let reviewed = $state(false);
   let coordinate = $state(true);
+  let combine = $state(true);
   let reviewing = $state(false);
   let heading = $state<HTMLHeadingElement>();
   async function step(review: boolean) {
@@ -236,25 +238,27 @@
   const blocked = $derived(
     !flow
       ? 'Choose a workflow.'
-      : reviewing && flow.stages.some((s, i) => s.integrate && controls[i]?.mode === 'plan')
-        ? 'Choose an editing mode to combine worktrees.'
-        : flow.stages.some((s) => missingAgents(s, library.agents).length)
-          ? 'This workflow needs an agent. Assign one in Workflows first.'
-          : items.some((item) => item.title.length > 3000)
-            ? 'Shorten each task to 3,000 characters or fewer.'
-            : items.length > 16
-              ? 'Choose up to 16 tasks.'
-              : needsBranch && !branch && items.some((item) => !item.selection?.sha)
-                ? 'Choose a local branch for tasks without a PR.'
-                : agents.length !== ids.size ||
-                    [...agents, ...inline].some(
-                      (a) =>
-                        !library.profiles.some(
-                          (p) => p.id === a.target.profileId && p.cli === a.target.cli
-                        )
-                    )
-                  ? 'Check the workflow’s agents and provider profiles.'
-                  : ''
+      : reviewing && !combine && flow.stages.some((s) => s.integrate)
+        ? 'Enable Combine edits in Access and files, or edit this workflow.'
+        : reviewing && flow.stages.some((s, i) => s.integrate && controls[i]?.mode === 'plan')
+          ? 'Choose an editing mode to combine worktrees.'
+          : flow.stages.some((s) => missingAgents(s, library.agents).length)
+            ? 'This workflow needs an agent. Assign one in Workflows first.'
+            : items.some((item) => item.title.length > 3000)
+              ? 'Shorten each task to 3,000 characters or fewer.'
+              : items.length > 16
+                ? 'Choose up to 16 tasks.'
+                : needsBranch && !branch && items.some((item) => !item.selection?.sha)
+                  ? 'Choose a local branch for tasks without a PR.'
+                  : agents.length !== ids.size ||
+                      [...agents, ...inline].some(
+                        (a) =>
+                          !library.profiles.some(
+                            (p) => p.id === a.target.profileId && p.cli === a.target.cli
+                          )
+                      )
+                    ? 'Check the workflow’s agents and provider profiles.'
+                    : ''
   );
   $effect(() => {
     if (needsBranch || loadBranches)
@@ -276,7 +280,7 @@
         items,
         controls,
         ...(flow?.stages[0]?.dependsOn && { coordinate }),
-        combine: flow?.stages.some((s) => s.integrate),
+        combine: combine && flow?.stages.some((s) => s.integrate),
         project: library.project,
         branch: needsBranch ? branch : undefined,
         agents: [...agents, ...inline].map((a) => ({ id: a.id, profile: a.target.profileId }))
@@ -610,6 +614,20 @@
               Fetch PR head {item.selection.sha.slice(0, 10)} into an isolated worktree.
             </p>{/if}
         {/each}
+        {#if flow?.stages[0]?.dependsOn || flow?.stages.some((s) => s.integrate)}
+          <details class="text-small">
+            <summary class="cursor-pointer font-medium text-accent-label">Access and files</summary>
+            <div class="grid gap-3 mt-3">
+              <TeamAccess
+                graph={!!flow?.stages[0]?.dependsOn}
+                needsCombine={!!flow?.stages.some((s) => s.integrate)}
+                {busy}
+                bind:coordinate
+                bind:combine
+              />
+            </div>
+          </details>
+        {/if}
         <h3 class="font-semibold">Steps and permissions</h3>
         <AutoModes
           steps={controls.flatMap((step, i) =>
@@ -741,31 +759,12 @@
       class="grid shrink-0 gap-3 border-t border-border-subtle bg-surface-card px-6 py-4 wrap-anywhere"
     >
       {#if reviewing}
-        {#if flow?.stages[0]?.dependsOn}<label class="flex items-start gap-2 text-small">
-            <input
-              type="checkbox"
-              class="mt-1 shrink-0"
-              bind:checked={coordinate}
-              disabled={busy}
-            />
-            <span>
-              Let parallel agents coordinate <span
-                class="block text-caption text-content-secondary"
-              >
-                Agents with the same inputs can share short messages, file paths and results through
-                their listed AI profiles. Each keeps its own permissions.
-              </span>
-            </span>
-          </label>{/if}
         <label class="flex items-start gap-2 text-small">
           <input type="checkbox" class="mt-1 shrink-0" bind:checked={reviewed} disabled={busy} />
           <span>
-            {#if flow?.stages.some((s) => s.integrate)}Combine eligible text edits from the selected
-              steps in new isolated worktrees, with Undo. Keep the original project unchanged.
-            {/if}Send these briefs and each step’s results to the listed profiles. Let the first
-            agent compare parallel reviews and check questions against approved specs. Start
-            isolated worktrees and let later steps share them. Use the modes above.{#if platform.can('live-commands')}
-              Edits, Approve and Auto require an existing folder Developer Mode grant.{/if}
+            Share briefs and results with the listed profiles. Let the first agent compare reviews
+            and check questions against approved specs. Use the modes and working copies shown
+            above.
           </span>
         </label>
       {:else}

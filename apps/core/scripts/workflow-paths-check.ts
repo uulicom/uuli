@@ -40,6 +40,7 @@ const bundle = await build({
         if (id === root + 'fixture.js')
           return `
       export {mount} from 'svelte';
+      export {default as Results} from './src/lib/chats/WorkResults.svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
       export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
       export {default as Activity} from './src/lib/chats/MissionControl.svelte';
@@ -142,6 +143,8 @@ try {
       approved =
         !!choice?.combine &&
         !!choice.coordinate &&
+        !!choice.commands &&
+        !choice.commandPrefixes &&
         choice.chains?.[0][2].path?.forEach?.concurrency === 3 &&
         choice.chains[0].every((s) => s.mode === 'auto') &&
         choice.chains[0][0].gate === 'pause' &&
@@ -274,10 +277,10 @@ try {
   assert.equal(await page.locator('summary strong').filter({ hasText: 'Auto' }).count(), 4);
   await undoAuto.click();
   await mountReview(true);
-  assert.equal(await allAuto.count(), 0);
+  assert(await allAuto.isDisabled());
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   const launch = page.getByRole('button', { name: /Run team/ });
-  assert(await launch.isDisabled());
+  assert(await launch.isEnabled());
   const editPlan = page.getByRole('button', { name: 'Edit plan' });
   await editPlan.click();
   const permission = page.getByRole('combobox', { name: 'Permission mode' });
@@ -323,16 +326,98 @@ try {
   await modal.waitFor({ state: 'hidden' });
   assert.equal(saved?.stages[2].forEach?.concurrency, 3);
   await allAuto.click();
-  const coordinate = page.getByRole('checkbox', { name: /Let parallel agents coordinate/ });
-  assert(await coordinate.isChecked());
-  await coordinate.uncheck();
-  await coordinate.check();
+  assert.equal(await page.getByRole('switch', { name: /coordinate/ }).count(), 0);
+  if (process.env.UULI_PROPOSAL_PREVIEW) {
+    await page.setViewportSize({ width: 700, height: 850 });
+    await page.screenshot({ fullPage: true, path: process.env.UULI_PROPOSAL_PREVIEW });
+    await page.setViewportSize({ width: 1024, height: 890 });
+  }
+  await page.getByText('Access and files', { exact: true }).click();
+  const coordinate = page.getByRole('switch', { name: /Let parallel agents coordinate/ });
+  const combine = page.getByRole('switch', { name: /Combine eligible text edits/ });
+  const checks = page.getByRole('switch', { name: 'Allow all supported sandboxed checks' });
+  for (const toggle of [coordinate, combine, checks]) {
+    assert(await toggle.isChecked());
+    await toggle.click();
+    assert(!(await toggle.isChecked()));
+    if (toggle === combine) assert(await launch.isDisabled());
+    await toggle.click();
+  }
+  const limitedChecks = page.getByRole('checkbox', { name: 'Limit Auto to these checks' });
+  assert(await limitedChecks.isChecked());
+  await limitedChecks.uncheck();
   await page.getByRole('checkbox', { name: /Allow Auto to create/ }).check();
-  await page.getByRole('checkbox', { name: /Combine eligible text edits/ }).check();
   const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
   await sent;
   assert(approved);
+
+  // A solo proposal can switch the current profile to Auto and back.
+  const originalTasks = batch.tasks;
+  batch.defaultWorker = batch.specialists![0].id;
+  batch.tasks = [{ title: 'Build the garden', brief: 'Add herbs' }];
+  await mountReview(true);
+  await allAuto.click();
+  assert(await allAuto.isDisabled());
+  await undoAuto.click();
+  assert(await allAuto.isEnabled());
+  batch.tasks = originalTasks;
+  delete batch.defaultWorker;
+
+  await page.goto(origin);
+  let previewTask = '';
+  await page.route('**/api/chats/demo/results*', async (route) => {
+    if (route.request().method() === 'POST') {
+      const data = route.request().postDataJSON();
+      if (data.action === 'preview') previewTask = data.task;
+      return route.fulfill({ json: { status: 'waiting' } });
+    }
+    return route.fulfill({
+      json: [
+        {
+          run: 'app',
+          task: 'worker',
+          child: 'worker',
+          files: [{ id: 'page', name: 'index.html', media: 'html' }],
+          checks: [],
+          blockers: 0,
+          copy: { changes: [] }
+        },
+        {
+          run: 'app',
+          task: 'integrated',
+          child: 'review',
+          copyTask: 'integrated',
+          files: [],
+          checks: [],
+          blockers: 0,
+          copy: { app: true, changes: [{ path: 'index.html' }, { path: 'main.js' }] }
+        }
+      ]
+    });
+  });
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, Results } = await import(url);
+    mount(Results, {
+      target: document.body,
+      props: {
+        parent: 'demo',
+        line: 'summary',
+        folder: 'fixture',
+        runs: [{ id: 'app', title: 'Garden', status: 'Completed' }],
+        live: []
+      }
+    });
+  });
+  await page.getByRole('button', { name: 'Preview app' }).click();
+  await page.getByText(/Review “Preview the app”/).waitFor();
+  assert.equal(previewTask, 'integrated');
+  assert.equal(await page.locator('iframe').count(), 0);
+  assert.equal(
+    await page.getByRole('button', { name: /Source files/ }).getAttribute('aria-expanded'),
+    'false'
+  );
 
   // Long prompts keep their references in a single row and leave the controls usable.
   await page.goto(origin);

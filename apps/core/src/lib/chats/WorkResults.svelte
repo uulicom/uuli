@@ -104,8 +104,14 @@
       .sort((a, b) => Number(!!b.file.media) - Number(!!a.file.media))
   );
   const copies = $derived(results.filter((row) => row.copy));
-  const active = $derived(outputs.find((o) => o.file.id === selected) ?? outputs[0]);
-  const primary = $derived(active?.row ?? copies[0]);
+  const apps = $derived(copies.filter((row) => row.copy?.app || row.copy?.preview));
+  let showSource = $state(false);
+  const active = $derived(
+    apps.length && !showSource
+      ? undefined
+      : (outputs.find((o) => o.file.id === selected) ?? outputs[0])
+  );
+  const primary = $derived(active?.row ?? apps[0] ?? copies[0]);
   const currentCopy = $derived(copies.find((r) => r.task === primary?.copyTask));
   const changes = $derived(copies.reduce((count, r) => count + (r.copy?.changes.length ?? 0), 0));
   const checks = $derived(results.flatMap((row) => row.checks));
@@ -127,6 +133,36 @@
       .filter(Boolean)
       .join(' · ')
   );
+
+  async function preview(row: WorkflowResult) {
+    if (busy) return;
+    busy = true;
+    message = '';
+    try {
+      const { status } = await send<{ status: string }>(path, 'POST', {
+        action: 'preview',
+        line,
+        task: row.task
+      });
+      if (!results.includes(row)) return;
+      if (status === 'ready') {
+        retry++;
+        return;
+      }
+      message =
+        status === 'waiting'
+          ? 'Review “Preview the app” in this chat to continue.'
+          : status === 'developer'
+            ? 'Enable Developer Mode with isolated copies in Folder settings, then try again.'
+            : status === 'profile'
+              ? 'Choose a chat profile that supports Developer Mode, then try again.'
+              : 'This copy is busy or unavailable. Check Activity and refresh.';
+    } catch {
+      message = 'Couldn’t prepare a preview. Refresh and try again.';
+    } finally {
+      busy = false;
+    }
+  }
 
   async function inspect(row: WorkflowResult, file?: string) {
     if (busy) return;
@@ -184,6 +220,10 @@
     >
       Open preview ↗
     </a>
+  {:else if row.copy?.app}
+    <Button size="sm" disabled={busy} onclick={() => void preview(row)}>
+      <Icon name="play" size={15} />Preview app
+    </Button>
   {/if}
   <Button variant="secondary" size="sm" disabled={busy} onclick={() => void inspect(row)}>
     <Icon name="folder" size={14} /> Open working copy
@@ -191,7 +231,7 @@
 {/snippet}
 
 {#snippet actions()}
-  {#if currentCopy}{@render copyActions(currentCopy)}{/if}
+  {#if currentCopy && !apps.includes(currentCopy)}{@render copyActions(currentCopy)}{/if}
 {/snippet}
 
 <div bind:this={root} class="grid min-w-0 gap-2">
@@ -199,7 +239,13 @@
     <ActionCard
       icon={active ? 'file' : 'layers'}
       tone={finished ? 'done' : 'neutral'}
-      label={finished ? (active ? 'Saved on this computer' : 'Working copy') : 'Team progress'}
+      label={apps.length && !active
+        ? 'Web app'
+        : finished
+          ? active
+            ? 'Saved on this computer'
+            : 'Working copy'
+          : 'Team progress'}
       title={runName(primary.run)}
     >
       {#snippet headerEnd()}
@@ -221,6 +267,28 @@
           </span>
         {/if}
       {/snippet}
+      {#if apps.length}
+        {#each apps as app (app.task)}
+          <div class="grid gap-2">
+            {#if apps.length > 1}<strong class="wrap-anywhere">{runName(app.run)}</strong>{/if}
+            <p class="text-small text-content-secondary">
+              {app.copy?.preview
+                ? 'The local server is running.'
+                : 'Want to see the full app? Start a local server from this working copy to load its styles and scripts.'}
+            </p>
+            <div class="action-footer">{@render copyActions(app)}</div>
+          </div>
+        {/each}
+        {#if outputs.length}
+          <button
+            class="flex w-fit gap-1 items-center text-small text-content-link hover:underline"
+            aria-expanded={showSource}
+            onclick={() => (showSource = !showSource)}
+          >
+            <Icon name={showSource ? 'chevron-down' : 'chevron-right'} size={14} />Source files ({outputs.length})
+          </button>
+        {/if}
+      {/if}
       {#if active}
         {#key active.file.id}
           <WorkOutput
@@ -232,7 +300,7 @@
             refresh={() => retry++}
           />
         {/key}
-      {:else}
+      {:else if !apps.length}
         <div class="action-footer">{@render actions()}</div>
       {/if}
       {#if message}<div class="action-footer text-small" role="status">
@@ -262,7 +330,9 @@
                   <p class="font-semibold wrap-anywhere">{runName(row.run)}</p>
                 {/if}
                 <div class="action-footer">
-                  {#if row.task !== currentCopy?.task}{@render copyActions(row)}{/if}
+                  {#if row.task !== currentCopy?.task && !apps.includes(row)}{@render copyActions(
+                      row
+                    )}{/if}
                   <a
                     class="text-content-link hover:underline"
                     href={'/chats/' + encodeURIComponent(row.child)}

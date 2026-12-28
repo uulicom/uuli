@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
   import type { ChatMode } from './models.ts';
 
@@ -8,9 +9,9 @@
     eligible: boolean;
     set: (mode: ChatMode) => void;
   };
-  let { steps }: { steps: Step[] } = $props();
-  const eligible = $derived(steps.filter((s) => s.eligible));
-  const allAuto = $derived(eligible.every((s) => s.mode === 'auto'));
+  let { steps, reason }: { steps: Step[]; reason?: string } = $props();
+  const eligible = $derived(reason ? [] : steps.filter((s) => s.eligible));
+  const allAuto = $derived(eligible.length > 0 && eligible.every((s) => s.mode === 'auto'));
   const selection = $derived(JSON.stringify(eligible.map((s) => s.key)));
   let previous = $state<{ selection: string; modes: ChatMode[] }>();
   // Don't restore permissions over a subsequent individual edit or a different team.
@@ -30,20 +31,27 @@
   }
 </script>
 
-{#if eligible.length}
-  <div class="flex flex-wrap gap-x-3 gap-y-1.5 items-center">
-    <Button size="sm" variant="secondary" disabled={allAuto && !previous} onclick={change}>
-      {allAuto ? (previous ? 'Undo Auto' : 'Already on Auto') : 'Set all to Auto'}
-    </Button>
-    <span class="flex-1 min-w-40 text-caption text-content-secondary" role="status">
-      {#if eligible.length !== steps.length}
-        {eligible.length} of {steps.length} steps support Auto.
-      {:else if allAuto}
-        All steps use Auto.
-      {:else if eligible.some((s) => s.mode === 'plan')}
-        Includes Plan steps.
-      {/if}
-      Auto can edit without asking. Review pauses stay in place.
-    </span>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-12 bg-surface-inset px-3 py-2.5">
+  <div class="min-w-36 flex-1 text-caption text-content-secondary" role="status">
+    {#if !eligible.length}
+      {reason || 'Choose a compatible agent with Developer Mode to use Auto.'}
+    {:else}
+      <strong class="block text-small text-content-primary">
+        {allAuto && eligible.length === steps.length
+          ? 'All steps use Auto.'
+          : eligible.length !== steps.length
+            ? eligible.length + ' of ' + steps.length + ' steps support Auto.'
+            : 'Team permissions'}
+      </strong>
+      {eligible.some((s) => s.mode === 'plan')
+        ? 'Auto allows edits even on Plan steps.'
+        : 'Auto allows edits without asking.'} Review pauses stay in place.
+    {/if}
   </div>
-{/if}
+  {#if previous && allAuto}
+    <Button size="sm" variant="quiet" onclick={change}>Undo Auto</Button>
+  {/if}
+  <Button size="sm" variant="secondary" disabled={!eligible.length || allAuto} onclick={change}>
+    <Icon name={allAuto ? 'check' : 'rocket'} size={15} />Set all to Auto
+  </Button>
+</div>

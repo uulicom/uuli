@@ -30,6 +30,8 @@ type Row = {
   task: string;
   child: string;
   checkout: string | null;
+  completed: boolean;
+  integration: boolean;
   project: string | null;
   receipt: HandoffReceipt | null;
 };
@@ -42,6 +44,9 @@ async function scope(parent: string, line: string) {
   const { rows } = await mem.db.query<Row>(
     `select seed.id as seed,r.id as run,t.id as task,t.child_chat_id as child,
       t.workspace->>'checkout' as checkout,t.receipt,
+      r.status='completed' and t.status='completed' as completed,
+      exists(select 1 from jsonb_array_elements(r.stages) s
+        where s->>'id'=t.stage_id and s->>'integrate'='true') as integration,
       (select stage->>'project' from jsonb_array_elements(r.stages) stage
         where stage->>'id'=t.stage_id limit 1) as project
       ${batchRuns}
@@ -114,6 +119,26 @@ function saved(item: Item, access: AccessChoice, tree?: Worktree) {
   );
 }
 
+// Look only at scoped filenames. A standalone HTML document stays a document.
+export function appFiles(files: { path: string }[]) {
+  const names = files.map((f) => f.path.replaceAll('\\', '/'));
+  return (
+    (names.some((n) => /\.html?$/i.test(n)) &&
+      names.some((n) => /\.(?:css|[cm]?[jt]sx?)$/i.test(n))) ||
+    names.some((n) =>
+      /(?:^|\/)(?:app|pages|src)\/(?:.*\/)?(?:[+]?(?:layout|page)|index|main|app)\.(?:jsx|tsx|vue|svelte|astro)$/i.test(
+        n
+      )
+    )
+  );
+}
+
+function appCopy(row: Row, rows: Row[], changes: { path: string }[]) {
+  if (!row.completed || !row.checkout || !appFiles(changes)) return false;
+  const integrations = rows.filter((r) => r.run === row.run && r.integration);
+  return !integrations.length || integrations.some((r) => r.checkout === row.checkout);
+}
+
 export async function workflowResults(parent: string, line: string) {
   const current = await scope(parent, line);
   if (!current) return [];
@@ -148,22 +173,41 @@ export async function workflowResults(parent: string, line: string) {
     if (tree && !copies.has(tree.folder)) {
       copies.set(tree.folder, task);
       const { previewRows } = await import('../live/dev-server.ts');
-      const preview = previewRows().find(
-        (p) =>
-          p.ready &&
-          rows.some(
-            (r) =>
-              r.child === p.chat &&
-              r.checkout === tree.folder &&
-              sessionOf(p.chat)?.id === p.session &&
-              sessionOf(p.chat)?.worktree?.folder === tree.folder
+      // A reviewed preview may run in its own child chat after the build.
+      // Match the live session and the recorded handoff to this exact task.
+      let preview;
+      for (const p of previewRows()) {
+        if (!p.ready) continue;
+        const session = sessionOf(p.chat);
+        if (session?.id !== p.session || session.worktree?.folder !== tree.folder) continue;
+        const original = rows.some((r) => r.child === p.chat && r.checkout === tree.folder);
+        if (!original) {
+          const shared = await (
+            await memory()
+          ).db.query<{ id: string }>(
+            `
+            select r.id from workflow_runs r join workflow_tasks t on t.run_id=r.id
+            where r.parent_chat_id=$1 and t.child_chat_id=$2
+              and r.stages->0->'handoff'->>'preview'='true'
+              and r.stages->0->'handoff'->'shared'->>'task'=$3`,
+            [parent, p.chat, task]
+          );
+          if (
+            !shared.rows.length ||
+            !(await visibleSummary((await memory()).db, { parent, run: shared.rows[0].id }))
           )
+            continue;
+        }
+        preview = p;
+        break;
+      }
+      const changes = (receipt?.changedFiles ?? []).filter((f) =>
+        inCopy(join(tree.folder, f.path), tree, access)
       );
       copy = {
         preview: preview && localPreviewUrl(preview.port, preview.launchUrl),
-        changes: (receipt?.changedFiles ?? []).filter((f) =>
-          inCopy(join(tree.folder, f.path), tree, access)
-        )
+        app: appCopy(row, rows, changes),
+        changes
       };
     }
     results.push({
@@ -181,6 +225,36 @@ export async function workflowResults(parent: string, line: string) {
 }
 
 export type WorkflowResult = Awaited<ReturnType<typeof workflowResults>>[number];
+
+// A click can only propose a preview. Dispatch rechecks the exact checkout and
+// Developer Mode grant again after the person approves the handoff.
+const preparing = new Set<string>();
+export async function proposePreview(parent: string, line: string, task: string) {
+  if (preparing.has(task)) return 'waiting';
+  preparing.add(task);
+  try {
+    const result = (await workflowResults(parent, line)).find((r) => r.task === task);
+    if (!result?.copy?.app) return 'unavailable';
+    if (result.copy.preview) return 'ready';
+    const { db } = await memory();
+    const { rows } = await db.query<{ source: string; pending: boolean }>(
+      `
+      select m.id as source, exists(select 1 from workflow_proposals p
+        where p.status='waiting' and p.proposal->>'parent'=$1
+        and p.proposal->'shared'->>'task'=$3 and p.proposal->'batch'->'tasks'->0->>'preview'='true') as pending
+      from chat_messages m join chat_messages summary on summary.id=$2 and summary.chat_id=m.chat_id
+      where m.chat_id=$1 and m.role='you' and m.created_at<=summary.created_at
+      order by m.created_at desc limit 1`,
+      [parent, line, task]
+    );
+    if (!rows.length) return 'unavailable';
+    if (rows[0].pending) return 'waiting';
+    const { proposeAppPreview } = await import('../live/start-chats.ts');
+    return await proposeAppPreview(parent, rows[0].source, task);
+  } finally {
+    preparing.delete(task);
+  }
+}
 
 // Recheck scope on each click and page of media. Only the exact version
 // produced by this worker may be opened from its parent's result.
