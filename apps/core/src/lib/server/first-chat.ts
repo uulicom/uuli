@@ -20,15 +20,21 @@ import { selectionKey, switching, terminalActive } from './hosts/selection.ts';
 import { addable } from './live/write-scope.ts';
 import { startProject } from './project-start.ts';
 
-async function available(db: Tx, folder: string, chat: string, lock = false) {
-  const { rows } = await db.query(
-    `select id from chats c where id=$1 and folder_id=$2 and context is null
+async function available(db: Tx, folder: string, chat: string | undefined, lock = false) {
+  const { rows } =
+    chat !== undefined
+      ? await db.query(
+          `select id from chats c where id=$1 and folder_id=$2 and context is null
      and archived_at is null and title_private is not true
      and not exists(select 1 from chats where folder_id=$2 and id<>$1)
      and not exists(select 1 from chat_messages where chat_id=$1)
      ${lock ? 'for update' : ''}`,
-    [chat, folder]
-  );
+          [chat, folder]
+        )
+      : await db.query(
+          'select id from chat_folders where id=$1 and not exists(select 1 from chats where folder_id=$1)',
+          [folder]
+        );
   if (!rows.length) return;
   const { defaults } = await resolvedFolder(db, folder);
   if (
@@ -41,22 +47,23 @@ async function available(db: Tx, folder: string, chat: string, lock = false) {
   const settings = await db.query<{ key: string; value: unknown }>(
     'select key,value from settings where key=any($1::text[])',
     [
-      [
-        'access',
-        chatChoiceKey(chat),
-        projectKey(chat),
-        isolationKey(chat),
-        treeKey(chat),
-        selectionKey(chat)
-      ]
+      chat === undefined
+        ? ['access']
+        : [
+            'access',
+            chatChoiceKey(chat),
+            projectKey(chat),
+            isolationKey(chat),
+            treeKey(chat),
+            selectionKey(chat)
+          ]
     ]
   );
   const values = new Map(settings.rows.map(({ key, value }) => [key, value]));
   const access = values.get('access') as AccessChoice | undefined;
+  if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
+  if (chat === undefined) return { defaults, access };
   if (
-    !access?.liveReads ||
-    !access.liveWrites ||
-    access.privateMode ||
     values.has(treeKey(chat)) ||
     values.has(selectionKey(chat)) ||
     switching.has(chat) ||
@@ -71,7 +78,7 @@ async function available(db: Tx, folder: string, chat: string, lock = false) {
   return { defaults, access };
 }
 
-async function inspect(folder: string, chat: string) {
+async function inspect(folder: string, chat?: string) {
   const state = await available((await memory()).db, folder, chat);
   if (!state) return;
   const { defaults, access } = state;
@@ -101,13 +108,13 @@ async function inspect(folder: string, chat: string) {
   };
 }
 
-export async function firstChatSetup(folder: string, chat: string) {
+export async function firstChatSetup(folder: string, chat?: string) {
   return (await inspect(folder, chat))?.offer ?? null;
 }
 
 export async function setupFirstChat(folder: string, input: Record<string, unknown>) {
   const chat = input.setupChat;
-  if (typeof chat !== 'string') error(400);
+  if (typeof chat !== 'string' || !chat) error(400);
   const state = await inspect(folder, chat);
   if (!state) error(409);
   const { defaults, offer } = state;

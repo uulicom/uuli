@@ -64,6 +64,13 @@ export type Message = {
   media?: PhoneMedia[];
   updates?: string[];
 };
+export type FolderSetup = {
+  folderPath: string;
+  revision: string;
+  canEnable: boolean;
+  project?: string;
+  connectionsOff?: boolean;
+};
 export type Folder = { id: string; name: string; parent?: string };
 export type PickModel = { profile: string; model: string; effort: string };
 export type NewChat = { folder?: string; agent?: string; choice?: PickModel; task?: string };
@@ -279,6 +286,15 @@ export type Action =
   | { type: 'chats.read'; chatId: string; known?: string }
   | { type: 'chats.send'; chatId?: string; text: string; setup?: NewChat }
   | { type: 'media.read'; chatId: string; mediaId: string; offset: number; page?: number }
+  | { type: 'folders.create'; name: string; parent?: string }
+  | { type: 'folders.setup'; folderId: string; chatId?: string }
+  | {
+      type: 'folders.configure';
+      folderId: string;
+      chatId: string;
+      revision: string;
+      change: { action: 'create'; name: string } | { action: 'enable'; confirmed: true };
+    }
   | { type: 'chats.create'; setup: NewChat }
   | { type: 'workspace.read'; chatId: string; search?: string; offset?: number }
   | { type: 'workspace.change'; chatId: string; revision: string; change: WorkspaceChange }
@@ -362,6 +378,10 @@ export type Result = WorkbenchResult & {
   teamRevision?: string;
   saved?: 'created' | 'existing' | 'changed' | 'held';
   stopLine?: string;
+  canCreateFolder?: true;
+  createdFolder?: Folder;
+  setupFolderId?: string;
+  folderSetup?: FolderSetup;
   canDeleteChats?: boolean;
   deleteReview?: DeleteReview;
   cleanupWarning?: string;
