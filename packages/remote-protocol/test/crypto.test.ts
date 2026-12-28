@@ -547,3 +547,18 @@ test('Keep Awake reviews, changes and reminders require a live connection', () =
   ])
     assert.throws(() => readAction({ ...update, ...invalid }));
 });
+
+test('team activity is scoped to signed live reads', () => {
+  const runId = crypto.randomUUID();
+  const known = 'a'.repeat(43);
+  for (const action of [
+    { type: 'workflows.status', known },
+    { type: 'workflows.team', runId, known }
+  ]) {
+    assert.deepEqual(readAction(action), action);
+    assert.throws(() => readAction(action, 'offline'));
+    assert.throws(() => readAction({ ...action, known: 'bad' }));
+    assert.throws(() => readAction({ ...action, text: 'send' }));
+  }
+  assert.throws(() => readAction({ type: 'workflows.team', runId: 'invalid' }));
+});

@@ -678,10 +678,18 @@ export function verifyRequest(
     case 'cancel_turn':
       check(id(a.chatId));
       break;
+    case 'workflows.team':
+    case 'workflows.status':
+      if (a.type === 'workflows.team') {
+        fields('runId', 'known');
+        uuid(a.runId);
+      } else fields('known');
+      if (a.known !== undefined)
+        check(typeof a.known === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(a.known));
+      break;
     case 'chats.list':
     case 'permits.list':
     case 'tasks.list':
-    case 'workflows.status':
     case 'revoke_device':
       break;
     default:
