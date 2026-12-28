@@ -204,6 +204,27 @@ export async function passagesByWords(
   });
 }
 
+// Keep the scan narrow. Adding zero forces exact distance ordering even with an HNSW index.
+// Only fetch passage text for the winners. Both rounds of explicit recall share these rows.
+async function exactPassages(
+  mem: Memory,
+  vector: number[],
+  limit: number
+): Promise<PassageFound[]> {
+  const { rows } = await mem.db.query<PassageFound>(
+    `with nearest as materialized (
+    select id, (embedding <=> $1::vector) + 0 as distance
+    from passages where embedding is not null
+    order by distance, id limit $2
+  )
+  select ${PASSAGE_COLUMNS}, 1 - nearest.distance as score
+  from nearest join passages p on p.id=nearest.id
+  order by nearest.distance, p.id`,
+    [vec(vector), limit]
+  );
+  return rows.map((row) => ({ ...row, score: onScale(row.score), by: 'meaning' }));
+}
+
 /** Passages nearest in meaning, on the English model's scale, at `min` or above. */
 export async function passagesByMeaning(
   mem: Memory,
@@ -375,9 +396,10 @@ export async function memoryMatches(
   vector: number[] | null,
   min: number,
   allowed: (passage: PassageFound) => boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  exactLimit?: number
 ) {
-  const [pw, pm, nm] = await Promise.all([
+  const [pw, nearest, nm] = await Promise.all([
     passagesByWords(mem, words, {
       listed: false,
       perGroup: FOUND_PASSAGES,
@@ -385,7 +407,11 @@ export async function memoryMatches(
       vector,
       signal
     }),
-    vector ? passagesByMeaning(mem, vector, { listed: false, limit: FOUND_PASSAGES * 2, min }) : [],
+    vector && exactLimit
+      ? exactPassages(mem, vector, exactLimit)
+      : vector
+        ? passagesByMeaning(mem, vector, { listed: false, limit: FOUND_PASSAGES * 2, min })
+        : [],
     vector ? nodesByMeaning(mem, vector, { limit: FOUND_NODES, min }) : []
   ]);
   // Queue the contact scan separately so PGlite can yield after the passage and vector reads.
@@ -393,6 +419,7 @@ export async function memoryMatches(
   const nw = await nodesByWords(mem, words, { limit: FOUND_NODES, most: true });
   signal?.throwIfAborted();
   const perItem = new Map<string, number>();
+  const pm = nearest.slice(0, FOUND_PASSAGES * 2).filter((p) => p.score >= min);
   const passages = merged(pw, pm)
     .filter(allowed)
     .filter((p) => {
@@ -401,5 +428,5 @@ export async function memoryMatches(
       return n < 2;
     })
     .slice(0, FOUND_PASSAGES);
-  return { passages, nodes: merged(nw, nm) };
+  return { passages, nodes: merged(nw, nm), nearest: exactLimit ? nearest : undefined };
 }

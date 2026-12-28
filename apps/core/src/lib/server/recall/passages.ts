@@ -98,16 +98,24 @@ export async function passageLines(
   mem: Memory,
   question: string,
   qvec: number[] | null,
-  opts: { gate: Gate; theirs: boolean; relevant: number; direct?: PassageHit[] }
+  opts: {
+    gate: Gate;
+    theirs: boolean;
+    relevant: number;
+    direct?: PassageHit[];
+    nearest?: PassageHit[];
+  }
 ): Promise<PassageLine[]> {
   if (!question) return [];
   // Meaning first, with a light lean toward what is recent. With the multilingual model a question
   // in one language scores a little lower against text in another: when few passages clear the
   // bar, the closest few just under it come too.
   const slack = embedderName() === 'bge-small-en' ? 0 : CROSS_LANGUAGE_SLACK;
-  const found = qvec
-    ? await mem.searchPassages(qvec, { limit: PASSAGES_GATHERED * 2, min: opts.relevant - slack })
-    : [];
+  const found = opts.nearest
+    ? opts.nearest.filter((p) => p.score >= opts.relevant - slack)
+    : qvec
+      ? await mem.searchPassages(qvec, { limit: PASSAGES_GATHERED * 2, min: opts.relevant - slack })
+      : [];
   const clear = found.filter((p) => p.score >= opts.relevant);
   const near =
     clear.length >= CROSS_LANGUAGE_FEW ? [] : found.filter((p) => p.score < opts.relevant);

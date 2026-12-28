@@ -1456,7 +1456,8 @@ export async function recall(
       gate,
       theirs: theirPassages,
       relevant: opts.search ? FIND_MEANING : RELEVANT,
-      direct: line === question ? direct?.passages : undefined
+      direct: line === question ? direct?.passages : undefined,
+      nearest: line === question ? opts.search?.matches.nearest : undefined
     });
   // The core sends none: the AI reads them with `search_memory` and `read_text`.
   signal?.throwIfAborted();
