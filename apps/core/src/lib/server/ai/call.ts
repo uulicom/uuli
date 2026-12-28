@@ -304,7 +304,7 @@ export type AiResult<T> =
  * How a call ended. `toolsUsed` is set only when the app's events were read; absent, the ledger
  * row keeps what its start wrote (none with tools off, could not tell with them on).
  */
-type Answer<T> = { ok: true; value: T } | { ok: false; why: AiFailure };
+type Answer<T> = { ok: true; value: T } | { ok: false; why: AiFailure; accessFailed?: true };
 type Sent<T> = Answer<T> & TokenCounts & { toolsUsed?: ToolUse[] | null };
 
 /** The exits that put a stand-in's words back themselves, by who the answer is for (`ask.ts`). */
@@ -2440,7 +2440,9 @@ function exited(out: CliOut, req: Asked): Answer<never> | null {
             ? 'arguments'
             : 'exit';
     if (!req.signal?.aborted) providerFailure(req.agent.cli, reason);
-    return { ok: false, why: 'failed' };
+    return reason === 'permission'
+      ? { ok: false, why: 'failed', accessFailed: true }
+      : { ok: false, why: 'failed' };
   }
   return null;
 }

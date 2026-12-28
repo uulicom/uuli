@@ -45,6 +45,39 @@ test('isolated timeouts allow retry, repeated outages back off and recovery clea
   assert.equal(providerHealth(agent), undefined);
 });
 
+test('permission failures explain the sorting pause without exposing provider output', async (t) => {
+  const agent = { cli: 'codex' as const };
+  const access = { agent, aiReadsText: true, sources: {}, folders: [] };
+  await (await memory()).setSetting('access', access);
+  useEmbedder(async (texts) => texts.map(() => [1, ...Array(383).fill(0)]));
+  t.after(() => {
+    useCliRunner(null);
+    useEmbedder(null);
+    trackRequest(agent)({ ok: true });
+  });
+  const fake = fakeCli(() => ({ code: 1 }));
+  useCliRunner(async (run) => ({
+    ...(await fake.runner(run)),
+    stderr: 'Error: Operation not permitted (os error 1) private detail'
+  }));
+  for (let count = 1; count <= 3; count++) {
+    const panel = await overlayAsk('ask', {}, 'How are the pottery classes?');
+    assert.ok('error' in panel);
+    if (count < 3) assert.equal(providerNotice(access), undefined);
+  }
+  const notice = providerNotice(access);
+  assert.equal(notice?.issue, 'unavailable');
+  assert.equal(notice?.accessFailed, true);
+  assert.doesNotMatch(JSON.stringify(notice), /private detail/);
+  assert.equal(providerNotice({ ...access, privateMode: true }), undefined);
+  trackRequest(agent)({ ok: false, why: 'failed', accessFailed: true });
+  assert.equal(providerNotice(access)?.id, notice.id);
+  trackRequest(agent)({ ok: false, why: 'timeout' });
+  assert.equal(providerNotice(access)?.accessFailed, undefined);
+  trackRequest(agent)({ ok: true });
+  assert.equal(providerNotice(access), undefined);
+});
+
 for (const cli of ['codex', 'claude'] as const) {
   test(
     cli +

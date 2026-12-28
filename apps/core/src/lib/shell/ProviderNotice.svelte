@@ -39,8 +39,10 @@
         <strong>Sign in to {name} again.</strong> Uuli paused background sorting.
       {:else if notice.issue === 'limit'}
         <strong>{name} reported a usage limit.</strong> Uuli will retry background sorting later.
+      {:else if notice.accessFailed}
+        <strong>Permission denied while running {name}.</strong> Uuli will retry background sorting later.
       {:else}
-        <strong>{name} hasn’t answered.</strong> Uuli will retry background sorting later.
+        <strong>Background sorting paused.</strong> Uuli will try {name} again later.
       {/if}
     </p>
     {#if connection.waiting}

@@ -388,6 +388,8 @@ export function useCodexRules(profile: string, home: string) {
   }
 }
 
+const setupDirs = ['plugins', 'hooks', 'skills'];
+
 // Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
@@ -426,7 +428,7 @@ export function turnHome(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   if (
-    setup ||
+    (setup && native) ||
     (config.cli_auth_credentials_store && config.cli_auth_credentials_store !== 'file')
   ) {
     env.CODEX_HOME = profile;
@@ -441,6 +443,20 @@ export function turnHome(
   if (info) {
     if (!info.isFile()) throw new Error('Expected a regular sign-in file.');
     symlinkSync(auth, join(dir, 'auth.json'));
+  }
+  if (setup) {
+    // Codex exec needs a writable home even for ephemeral, read-only requests.
+    // Link just the setup paths the sandbox already lets the user opt into.
+    // Leave history, caches and startup writes in the disposable turn folder.
+    for (const name of ['config.toml', ...setupDirs]) {
+      const source = join(profile, name);
+      const entry = lstatSync(source, { throwIfNoEntry: false });
+      if (!entry) continue;
+      if (name === 'config.toml' ? !entry.isFile() : !entry.isDirectory())
+        throw Error('Invalid Codex setup entry.');
+      symlinkSync(source, join(dir, name));
+    }
+    return config.model_reasoning_effort === 'persistent' ? 'low' : undefined;
   }
   const keys = [
     'model',
@@ -577,7 +593,7 @@ export function providerBox(
     if (setup || (status && !bound)) allow(join(home, '.claude.json'));
     if (setup) allow(join(profile, 'settings.json'));
   }
-  if (setup) for (const dir of ['plugins', 'hooks', 'skills']) allow(join(profile, dir), 'subpath');
+  if (setup) for (const dir of setupDirs) allow(join(profile, dir), 'subpath');
   for (const image of images) allow(image);
   rules.push('(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))');
   allow(folder, 'subpath', 'file-read* file-write*');
@@ -827,6 +843,7 @@ function runProcess(
         run.cli === 'codex' &&
         env.CODEX_HOME &&
         env.CODEX_HOME !== profile &&
+        !setup && // Opted-in turns link the same config. Keep the original server flags and effort.
         run.argsForCodexHome
       )
         args = run.argsForCodexHome(env.CODEX_HOME);

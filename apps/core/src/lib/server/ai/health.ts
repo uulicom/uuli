@@ -11,6 +11,7 @@ type Issue = 'sign-in' | 'limit' | 'unavailable';
 type Health = {
   id: string;
   issue: Issue;
+  accessFailed?: boolean;
   failures: number;
   retryAt: number;
 };
@@ -34,7 +35,14 @@ export function providerNotice(access: AccessChoice | null | undefined) {
   const state = providerHealth(agent);
   if (!state?.retryAt) return;
   const { id, issue, failures, retryAt } = state;
-  return { id, cli: agent.cli, issue, failures, retryAt };
+  return {
+    id,
+    cli: agent.cli,
+    issue,
+    failures,
+    retryAt,
+    ...(state.accessFailed ? { accessFailed: true } : {})
+  };
 }
 
 export function sortingPaused(agent: AgentChoice, now = Date.now()) {
@@ -52,7 +60,10 @@ export function trackRequest(agent: AgentChoice) {
   const started = ++sequence;
   const k = providerKey(agent);
 
-  return (result: { ok: true } | { ok: false; why: string }, now = Date.now()) => {
+  return (
+    result: { ok: true } | { ok: false; why: string; accessFailed?: boolean },
+    now = Date.now()
+  ) => {
     if (
       (agent.cli === 'ollama' || agent.cli === 'lmstudio') &&
       !result.ok &&
@@ -105,6 +116,7 @@ export function trackRequest(agent: AgentChoice) {
         id: current?.issue === issue ? current.id : randomUUID(),
         issue,
         failures,
+        ...(issue === 'unavailable' && result.accessFailed ? { accessFailed: true } : {}),
         retryAt: delay ? now + delay : 0
       }
     });

@@ -165,6 +165,45 @@ test(
   }
 );
 
+test(
+  'Codex can start with its own setup without writing to the selected profile',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = mkdtempSync(join(root, 'setup-'));
+    const profile = join(home, '.codex');
+    mkdirSync(profile);
+    const folder = mkdtempSync(join(root, 'uuli-ai-'));
+    const env: NodeJS.ProcessEnv = {};
+    const config = 'model_reasoning_effort="persistent"';
+    writeFileSync(join(profile, 'config.toml'), config);
+    writeFileSync(join(profile, 'history.jsonl'), 'private');
+    writeFileSync(join(profile, 'auth.json'), 'fixture');
+    for (const dir of ['hooks', 'skills', 'plugins']) mkdirSync(join(profile, dir));
+    assert.equal(turnHome('codex', home, profile, folder, env, true), 'low');
+    const work = env.CODEX_HOME!;
+    assert.equal(work, join(folder, '.codex'));
+    for (const name of ['config.toml', 'auth.json', 'hooks', 'skills', 'plugins'])
+      assert.equal(readlinkSync(join(work, name)), join(profile, name));
+    assert.equal(existsSync(join(work, 'history.jsonl')), false);
+    const run = (...cmd: string[]) =>
+      spawnSync(
+        '/usr/bin/sandbox-exec',
+        [...providerBox('codex', home, profile, folder, { setup: true }), ...cmd],
+        { encoding: 'utf8' }
+      );
+    assert.equal(run('/bin/cat', join(work, 'config.toml')).stdout, config);
+    assert.equal(run('/bin/mkdir', join(work, 'tmp')).status, 0);
+    assert.equal(existsSync(join(profile, 'tmp')), false);
+    assert.notEqual(run('/usr/bin/touch', join(work, 'config.toml')).status, 0);
+    assert.notEqual(run('/bin/cat', join(profile, 'history.jsonl')).status, 0);
+    turnHome('codex', home, profile, folder, env, true, true);
+    assert.equal(env.CODEX_HOME, profile);
+    writeFileSync(join(profile, 'config.toml'), 'cli_auth_credentials_store="keyring"');
+    turnHome('codex', home, profile, folder, env, true);
+    assert.equal(env.CODEX_HOME, profile);
+  }
+);
+
 test('a prompt has disposable settings while the selected sign-in stays in place', () => {
   const home = join(root, 'login');
   for (const cli of ['codex', 'claude'] as const) {
