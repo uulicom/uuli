@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quit-review"
+description = "Enables the quit_review command without any pre-configured scope."
+commands.allow = ["quit_review"]
+
+[[permission]]
+identifier = "deny-quit-review"
+description = "Denies the quit_review command without any pre-configured scope."
+commands.deny = ["quit_review"]

@@ -14,7 +14,7 @@ import {
 } from '../chats/projects.ts';
 import { readHome } from './homes.ts';
 import { addable } from './live/write-scope.ts';
-import { sessionOf } from './live/session.ts';
+import { clearOffers, sessionOf } from './live/session.ts';
 import {
   projectKey,
   treeKey,
@@ -276,6 +276,7 @@ export async function linkSeededProject(chat: string, project: string, switchToA
       error(409);
     return attach(tx, chat, saved, switchToAsk);
   });
+  clearOffers(chat);
   if (switched) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
 }
 async function savePaths(paths: string[], access: AccessChoice | null, title?: string) {
@@ -302,9 +303,9 @@ async function savePaths(paths: string[], access: AccessChoice | null, title?: s
   return { id: items[0].id };
 }
 // Check before creating a directory for a chat, then check again under the link transaction.
-export async function checkNewProject(chat: string, switchToAsk = false) {
+export async function checkNewProject(chat: string) {
   const mem = await memory();
-  await mem.db.transaction((tx) => checkLink(tx, chat, null, switchToAsk));
+  await mem.db.transaction((tx) => checkLink(tx, chat, null));
 }
 const launchProject = z.union([
   z.strictObject({
@@ -358,7 +359,7 @@ export async function resolveLaunchProject(chat: string, raw: unknown) {
   if ('id' in choice) project = choice.id;
   else {
     await buildAccess();
-    await checkNewProject(chat, choice.switchToAsk);
+    await checkNewProject(chat);
     const created = choice.draft
       ? await (await import('./creations.ts')).createDraftProject(chat, choice.name, choice.draft)
       : await changeProject({ action: 'create', name: choice.name });
@@ -373,7 +374,7 @@ export async function resolveLaunchProject(chat: string, raw: unknown) {
   };
 }
 import { selectionKey, switching } from './hosts/selection.ts';
-async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: boolean) {
+async function checkLink(tx: Tx, chat: string, p: Project | null) {
   const current = (
     await tx.query<{ context: string | null; folder_id: string | null }>(
       'select context,folder_id from chats where id=$1 and archived_at is null for update',
@@ -412,8 +413,12 @@ async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: b
         'This folder has Developer Mode enabled. Use a separate chat outside it for a different project.'
       );
   }
-  // A new workspace must never inherit approvals for the previous location.
-  // Only the handoff's explicit confirmation may narrow this chat's mode.
+}
+
+async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
+  await checkLink(tx, chat, p);
+  // Mode, model and login are chat preferences. A checkout approval belongs to one
+  // workspace. Older review cards may still explicitly request a switch to Ask.
   const choiceKey = chatChoiceKey(chat);
   const choice = (
     await tx.query<{ value: ChatChoice | null }>(
@@ -421,24 +426,15 @@ async function checkLink(tx: Tx, chat: string, p: Project | null, switchToAsk: b
       [choiceKey]
     )
   ).rows[0]?.value;
-  const resetMode = faster(choice?.mode);
-  if (resetMode && !switchToAsk) {
-    const problem = {
-      message:
-        'Switch this chat to Ask me before linking a project. This keeps existing approvals out of the new workspace.',
-      needsAskMode: true
-    };
-    error(409, problem);
-  }
-  return resetMode;
-}
-async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
-  const resetMode = await checkLink(tx, chat, p, switchToAsk);
-  if (resetMode) {
-    await tx.query(
-      "update settings set value=jsonb_set(value - 'autoProject', '{mode}', to_jsonb('ask'::text)) where key=$1",
-      [chatChoiceKey(chat)]
-    );
+  const resetMode = switchToAsk && faster(choice?.mode);
+  if (choice && (resetMode || choice.autoProject)) {
+    const next = { ...choice };
+    delete next.autoProject;
+    if (resetMode) next.mode = 'ask';
+    await tx.query('update settings set value=$2::jsonb where key=$1', [
+      choiceKey,
+      JSON.stringify(next)
+    ]);
   }
   await tx.query('delete from settings where key=any($1::text[])', [
     [projectKey(chat), isolationKey(chat)]
@@ -496,7 +492,10 @@ export async function changeProject(body: z.infer<typeof projectChange>) {
         switched = await attach(tx, body.chat, p, body.switchToAsk);
       });
       if (switched) await logApproval(body.chat, 'chat-mode', 'revoked', 'chat');
-    } else await mem.db.transaction((tx) => attach(tx, body.chat, p));
+    } else {
+      await mem.db.transaction((tx) => attach(tx, body.chat, p));
+      clearOffers(body.chat);
+    }
   }
   return { id: body.id };
 }

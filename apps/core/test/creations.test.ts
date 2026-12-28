@@ -135,13 +135,8 @@ test('A promoted draft survives the first checkout and keeps the chat history. L
   assert.ok(!(await mem.getSetting(projectKey(id))));
   const choice = { profile: 'test', mode: 'auto', autoProject: '~/Other' };
   await mem.setSetting(chatChoiceKey(id), choice);
-  await assert.rejects(
-    promoteCreation(id, draft.id, 'Orchard poll'),
-    (e: unknown) => (e as { body: { needsAskMode?: boolean } }).body.needsAskMode === true
-  );
-  assert.deepEqual(await mem.getSetting(chatChoiceKey(id)), choice);
-  await promoteCreation(id, draft.id, 'Orchard poll', true);
-  assert.deepEqual(await mem.getSetting(chatChoiceKey(id)), { profile: 'test', mode: 'ask' });
+  await promoteCreation(id, draft.id, 'Orchard poll');
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(id)), { profile: 'test', mode: 'auto' });
   assert.equal(await mem.getSetting(projectKey(id)), '~/Uuli/Projects/orchard-poll');
   const cwd = join(home, 'Uuli', 'Projects', 'orchard-poll');
   assert.equal(

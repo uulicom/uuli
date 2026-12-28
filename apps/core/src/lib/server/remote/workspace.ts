@@ -11,7 +11,7 @@ import type {
   Result
 } from '@uuli/remote-protocol';
 import { z } from 'zod';
-import { chatModes, faster, modes, supportsAuto } from '../../chats/models.ts';
+import { chatModes, modes, supportsAuto } from '../../chats/models.ts';
 import { projectSlug, type Project } from '../../chats/projects.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { catalog } from '../chat-models.ts';
@@ -151,7 +151,6 @@ export async function workspace(
         return { issue: 'Choose a provider that supports this mode on the computer.' };
       await saveChatChoice({ chat, choice: { ...choice, mode: change.mode }, reviewed: scope });
     } else {
-      if (faster(summary.mode)) return { issue: 'Switch to Ask me before changing projects.' };
       let id: string;
       if (change.action === 'create') {
         const body = projectChange.safeParse(change);

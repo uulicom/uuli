@@ -5,6 +5,7 @@
   import '../app.css';
   import { watchAppearance } from '#lib/settings/appearance.svelte.ts';
   import { activityTarget } from '#lib/chats/hud.ts';
+  import QuitReview from '#lib/shell/QuitReview.svelte';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount, tick } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
@@ -192,6 +193,7 @@
 
 <svelte:window ondragover={preventFileNavigation} ondrop={preventFileNavigation} />
 <svelte:document oncopy={copySelection} />
+<QuitReview />
 
 <div class="relative h-full" class:sample-screen={platform.sample && page.url.pathname !== '/'}>
   {#if page.route.id === '/' || page.route.id?.startsWith('/(app)/')}

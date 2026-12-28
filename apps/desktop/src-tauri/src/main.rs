@@ -290,6 +290,7 @@ fn main() {
         hud::hud_settings,
         hud::hud_action,
         microphone::voice_inputs,
+        tray_lifecycle::quit_review,
         pty::pty_list,
         pty::pty_create,
         pty::pty_attach,
@@ -309,6 +310,7 @@ fn main() {
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        tray_lifecycle::quit_review,
         pty::pty_list,
         pty::pty_create,
         pty::pty_attach,
@@ -332,6 +334,7 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        tray_lifecycle::quit_review,
         pty::pty_list,
         pty::pty_create,
         pty::pty_attach,

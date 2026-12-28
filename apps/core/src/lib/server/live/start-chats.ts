@@ -4,7 +4,7 @@ import { track, roster } from '../workflows/store.ts';
 import { reviewWorkerPermissions, type WorkerPermissions } from './worker-grants.ts';
 import { folderDefaults, isolateByDefault, resolvedFolder } from '../folder-defaults.ts';
 import { catalog, checkedChoice, validChoice } from '../chat-models.ts';
-import { faster, supportsAuto } from '../../chats/models.ts';
+import { supportsAuto } from '../../chats/models.ts';
 import type { AgentDefinition, AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { ChatChoice } from '../../chats/models.ts';
@@ -463,9 +463,6 @@ export async function startChats(
       !building && { preferCopy: await isolateByDefault(parent, 'review') }),
     ...((needsProject || offerProject) && {
       sourceLine: line,
-      resetMode: faster(
-        (await (await memory()).getSetting<ChatChoice>(chatChoiceKey(parent)))?.mode
-      ),
       projectName:
         projectName && !hasToken(projectName) && !aimedAtAi(projectName) ? projectName : undefined
     }),

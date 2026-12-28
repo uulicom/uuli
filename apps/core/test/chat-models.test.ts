@@ -876,7 +876,7 @@ test('a paired phone opens folder and loose chats, chooses a named agent and cha
   await assert.rejects(send(request));
 });
 
-test('phone mode reviews follow the active provider and project and never carry faster modes into a new project', async (t) => {
+test('phone mode reviews follow the active provider and project and preserve the mode when creating a project', async (t) => {
   const { desktopBridge } = await import('#lib/server/remote/bridge.ts');
   const { projectKey, treeKey } = await import('#lib/server/folder-defaults.ts');
   const { markPrivate } = await import('#lib/server/chat-privacy.ts');
@@ -918,10 +918,9 @@ test('phone mode reviews follow the active provider and project and never carry 
     assert.equal((await mem.getSetting<{ mode: string }>(chatChoiceKey(chatId)))?.mode, mode);
   }
   const create = { action: 'create' as const, name: 'Stage notes' };
-  if (available('live-commands')) {
-    assert.match((await change(view.revision, create)).issue!, /Ask me/);
-    assert.ok(!existsSync(join(home, 'Uuli', 'Projects', 'stage-notes')));
-  } else assert.ok((await change(view.revision, { action: 'mode', mode: 'auto' })).issue);
+  if (!available('live-commands'))
+    assert.ok((await change(view.revision, { action: 'mode', mode: 'auto' })).issue);
+  const selected = view.mode;
   const previous = view.revision;
   view = (await change(view.revision, { action: 'mode', mode: 'plan' })).workspace!;
   assert.ok((await change(previous, create)).issue);
@@ -929,9 +928,10 @@ test('phone mode reviews follow the active provider and project and never carry 
   assert.match((await change(view.revision, create)).issue!, /worktree/);
   assert.ok(!existsSync(join(home, 'Uuli', 'Projects', 'stage-notes')));
   await mem.setSetting(treeKey(chatId), null);
-  view = (await change((await get()).revision, { action: 'mode', mode: 'ask' })).workspace!;
+  view = (await change((await get()).revision, { action: 'mode', mode: selected })).workspace!;
   const before = view.revision;
   view = (await change(before, create)).workspace!;
+  assert.equal(view.mode, selected);
   assert.equal(view.project?.name, create.name);
   assert.equal(await mem.getSetting(projectKey(chatId)), '~/Uuli/Projects/stage-notes');
   assert.equal(

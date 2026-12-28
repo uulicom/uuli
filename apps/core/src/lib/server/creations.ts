@@ -178,7 +178,7 @@ export async function promoteCreation(chat: string, id: string, name: string, sw
   const mem = await memory();
   if (await mem.getSetting(projectKey(chat)))
     error(409, 'This chat already has a project. Use a new chat to work in another project.');
-  await checkNewProject(chat, switchToAsk);
+  await checkNewProject(chat);
   const created = await createDraftProject(chat, name, id);
   try {
     await linkSeededProject(chat, created.id, switchToAsk);

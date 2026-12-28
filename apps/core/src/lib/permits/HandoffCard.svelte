@@ -152,15 +152,13 @@
           : undefined,
         allow && linking
           ? {
-              ...(selection ? selection : { name: proposedName, ...(draft && { draft }) }),
-              ...(needsAskMode && { switchToAsk: true as const })
+              ...(selection ? selection : { name: proposedName, ...(draft && { draft }) })
             }
           : undefined
       );
       if (allow) void refreshRuns();
     } catch (error) {
       if (error instanceof BuildRefused) {
-        if (error.switchToAsk) needsAskMode = true;
         problem = error.message;
         void refreshProjects();
       } else if (durable && error instanceof Refused && error.status === 409) {
@@ -181,7 +179,6 @@
   );
   type ReviewedProject = { id: string; base: 'main' | 'local' | 'head' };
   let selection = $state<ReviewedProject>();
-  let needsAskMode = $state(untrack(() => !!batch.resetMode));
   const linking = $derived(offering && isolated);
   const chosen = $derived(projects.projects.find((p) => p.id === selection?.id));
   const request = $derived(
@@ -478,9 +475,6 @@
             {/if}
           {/if}
         </p>
-        {#if linking && needsAskMode}<p>
-            This chat will switch to Ask me before linking the project.
-          </p>{/if}
         <p class="text-content-secondary text-caption">
           Uses your AI connections.
           {#if ordered}

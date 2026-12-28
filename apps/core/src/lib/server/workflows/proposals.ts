@@ -1,3 +1,4 @@
+import { clearOffers } from '../live/session.ts';
 import { error } from '@sveltejs/kit';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -280,6 +281,7 @@ async function prepare(
     if (!claim.rows.length) error(409, 'The handoff has already changed.');
     return attach(tx);
   });
+  clearOffers(parent);
   if (switched) {
     const { logApproval } = await import('../approval-history.ts');
     await logApproval(parent, 'chat-mode', 'revoked', 'chat');

@@ -66,8 +66,9 @@ pub fn watch(app: AppHandle) {
             if crate::pty::active_count() == 0
                 && matches!(server::request(4610, head), Some((200, body)) if body == "idle")
             {
+                // The tray can still cancel a quit. Keep listening until the process exits.
                 app.exit(0);
-                break;
+                continue;
             }
             let _ = fs::write(root.join(format!("busy-{instance}")), "busy");
         }
