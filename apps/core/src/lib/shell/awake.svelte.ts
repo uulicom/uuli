@@ -38,6 +38,8 @@ function accept(next: AwakeStatus) {
         '%.'
     );
   }
+  if (next.supported && (next.active || previous?.active))
+    void powerPost('awake-observe', { status: powerStatus(next) }).catch(() => {});
   awake.status = next.supported ? next : null;
   awake.now = Date.now();
 }
@@ -185,4 +187,71 @@ export function watchAwake() {
     if (action === 'start') untrack(() => void start('while-working'));
     if (action === 'stop') untrack(() => void stop());
   });
+}
+
+function powerStatus(s: AwakeStatus) {
+  const { mode, startedAtMs, endsAtMs } = s;
+  return {
+    mode,
+    startedAtMs,
+    endsAtMs,
+    minBatteryPercent: s.active ? s.minBatteryPercent : awake.defaults.minBatteryPercent
+  };
+}
+async function powerPost(action: string, fields: Record<string, unknown> = {}) {
+  const reply = await fetch('/api/remote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Uuli-Devices': '1' },
+    body: JSON.stringify({ action, ...fields })
+  });
+  if (!reply.ok) throw Error();
+  return reply.json();
+}
+export async function respondToPhone() {
+  if (!shell) return;
+  const job = await powerPost('awake-claim').catch(() => null);
+  if (!job) return;
+  let status;
+  try {
+    if (!shell || awake.busy || !awake.loaded) return;
+    const current = await shell.invoke('awake_status');
+    if (!shell || awake.busy || !current.supported || Date.now() >= job.expires) return;
+    accept(current);
+    const action = job.action;
+    if (action.type === 'awake.change') {
+      const checkedRevision = revision;
+      if (
+        !(await powerPost('awake-authorize', { id: job.id })) ||
+        checkedRevision !== revision ||
+        !shell ||
+        awake.busy ||
+        Date.now() >= job.expires
+      )
+        return;
+      const exp = job.expected;
+      if (
+        !exp ||
+        exp.mode !== current.mode ||
+        exp.startedAtMs !== current.startedAtMs ||
+        exp.endsAtMs !== current.endsAtMs ||
+        exp.minBatteryPercent !== powerStatus(current).minBatteryPercent
+      )
+        return;
+      const timed = current.active && !!current.endsAtMs && current.endsAtMs > Date.now();
+      const seconds = action.seconds;
+      if (action.operation === 'stop') {
+        if (!timed || !(await stop())) return;
+      } else if (![1800, 3600, 14400].includes(seconds)) return;
+      else if (action.operation === 'extend') {
+        if (!timed || !(await command('awake_extend', { seconds }))) return;
+      } else if (action.operation !== 'start' || current.active || !(await start('timed', seconds)))
+        return;
+      toast('Keep Awake updated from your phone.');
+    }
+    if (awake.status) status = powerStatus(awake.status);
+  } catch {
+    // Never repeat a command when a desktop status check fails.
+  } finally {
+    await powerPost('awake-result', { id: job.id, status }).catch(() => {});
+  }
 }

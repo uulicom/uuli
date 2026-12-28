@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { b64, session } from '../../../packages/remote-protocol/crypto.ts';
 import { PNG } from 'pngjs';
 import type { Action, Peer, RepoAction } from '@uuli/remote-protocol';
 import { useThrowawayHome } from './home.ts';
@@ -35,6 +36,18 @@ const peer: Peer = {
 };
 const access = { liveReads: true, liveWrites: true, aiReadsText: true, folders: [], sources: {} };
 const size = (data: unknown) => Buffer.byteLength(JSON.stringify(data));
+function assertWire(result: unknown) {
+  const a = randomUUID(),
+    b = randomUUID();
+  const key = crypto.getRandomValues(new Uint8Array(32)),
+    id = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const desktop = session(a, b, key.slice(), id, false),
+    phone = session(b, a, key, id, true);
+  const message = { type: 'response', nonce: randomUUID(), result };
+  const wire = desktop.encrypt(message);
+  assert.ok(size(wire) < 64 * 1024);
+  assert.deepEqual(phone.decrypt(wire), JSON.parse(JSON.stringify(message)));
+}
 
 async function project(t: TestContext) {
   const root = join(home, 'Shop ' + randomUUID());
@@ -116,6 +129,7 @@ test('the phone follows a turn into a diff without receiving a checkout path or 
   assert.ok((await ask(diff, { ...peer, deviceId: randomUUID() })).issue);
   const image = await ask({ ...diff, path: art.path, revision: art.revision });
   assert.ok(image.repoDiff);
+  assertWire(image);
   assert.ok(image.repoDiff.beforeImage?.startsWith('data:image/png;base64,'));
   assert.ok(image.repoDiff.afterImage?.startsWith('data:image/png;base64,'));
   assert.notEqual(image.repoDiff.beforeImage, image.repoDiff.afterImage);
@@ -287,9 +301,16 @@ test('review pages remain within the wire budget, and a read continuation needs 
     revision: repoChanges!.files[0].revision
   } as const;
   const lines = await ask(diff);
-  assert.ok(lines.repoDiff?.next && size(lines) < 96 * 1024);
+  assert.ok(lines.repoDiff?.next);
+  assertWire({ repoChanges });
+  assert.doesNotMatch(JSON.stringify(repoChanges), /zzzz|🍊|Image|lines/);
+  assertWire(lines);
   const more = await ask({ ...diff, offset: lines.repoDiff.next });
-  assert.equal(more.repoDiff?.lines[0].new, lines.repoDiff.next + 1);
+  assertWire(more);
+  assert.equal(more.repoDiff?.lines[0].new, 1);
+  assert.equal(more.repoDiff.lines[0].continuation, true);
+  assert.equal(lines.repoDiff.lines[0].text + more.repoDiff.lines[0].text, original.split('\n')[0]);
+  assert.equal(more.repoDiff.lines[1].new, 2);
   put(path, 'different\n');
   assert.ok((await ask({ ...read, offset, revision })).issue);
   assert.ok((await ask({ ...read, offset })).issue);
@@ -384,4 +405,170 @@ test('privacy changes during the final check cancel a discard', async (t) => {
   assert.ok(await privacy);
   assert.ok(result.issue);
   assert.equal(get(path), 'keep\n');
+});
+
+const { askLocal, openPermitCall, closePermitCall } = await import('#lib/server/ai/permits.ts');
+const { bindProposal } = await import('#lib/server/live/proposal.ts');
+
+test('commit review only grants the exact selection on the reviewing device and connection', async (t) => {
+  const { root, chatId, ask, put, get, bridge } = await project(t);
+  const call = openPermitCall({ scope: 'chat:' + chatId, chat: chatId, where: 'A chat' }, [], true);
+  t.after(() => closePermitCall(call));
+  const path = 'src/cart.ts';
+  put(path, 'selected\n');
+  put('outside.txt', 'unrelated\n');
+  const waiting = askLocal(
+    call,
+    bindProposal(
+      { title: 'Commit?', detail: 'Only selected files', commit: true },
+      {
+        kind: 'commit',
+        folder: root,
+        files: [path],
+        stillCurrent: () => get(path) === 'selected\n'
+      }
+    ),
+    { Folder: 'Shop', Branch: 'main', Message: 'Cart', Reason: '', Files: path },
+    new AbortController().signal
+  );
+  const [card] = (await ask({ type: 'permits.list', watch: true })).permits!;
+  assert.equal(card.proposal, 'commit');
+  const query = { chatId, approvalId: card.approvalId, scope: 'working' } as const;
+  const summary = { type: 'repo.changes', ...query } as const;
+  const { repoChanges: page } = await ask(summary);
+  assert.ok(page?.proposal);
+  assert.deepEqual(
+    page.files.map((f) => f.path),
+    [path]
+  );
+  assert.equal(page.writable, false);
+  assert.doesNotMatch(JSON.stringify(page), /selected|unrelated|Image/);
+  const file = { type: 'repo.diff', ...query, path, revision: page.files[0].revision } as const;
+  assert.equal((await ask(file)).repoDiff?.lines.at(-1)?.text, 'selected');
+  assert.ok((await ask({ ...file, path: 'outside.txt' })).issue);
+  assert.ok((await ask({ ...file, approvalId: undefined })).issue);
+  const grant = {
+    type: 'permits.decide',
+    approvalId: card.approvalId,
+    chatId,
+    choice: 0,
+    decision: 'allow',
+    proposalRevision: page.proposal.revision
+  } as const;
+  await assert.rejects(ask({ ...grant, proposalRevision: undefined }));
+  await assert.rejects(ask(grant, { ...peer, deviceId: randomUUID() }));
+  put(path, 'replaced\n');
+  assert.ok((await ask(file)).issue);
+  await assert.rejects(ask(grant));
+  put(path, 'selected\n');
+  bridge.unsubscribe(peer.deviceId);
+  await assert.rejects(ask(grant));
+  const fresh = (await ask(summary)).repoChanges!;
+  put('outside.txt', 'other edits');
+  await ask({ ...grant, proposalRevision: fresh.proposal!.revision });
+  assert.equal(await waiting, true);
+  assert.ok((await ask(summary)).issue);
+  await assert.rejects(ask(grant));
+});
+
+test('PR review uses committed head and destination, blocks changed base and never includes loose edits', async (t) => {
+  const { root, chatId, ask, put, git } = await project(t);
+  const call = openPermitCall({ scope: 'chat:' + chatId, chat: chatId, where: 'A chat' }, [], true);
+  t.after(() => closePermitCall(call));
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git('switch', '-c', 'pricing');
+  put('src/cart.ts', 'committed\n');
+  git('commit', '-am', 'Adjust cart');
+  put('src/cart.ts', 'not committed\n');
+  put('local.txt', 'loose');
+  const head = git('rev-parse', 'HEAD');
+  const proposal: import('#lib/server/live/proposal.ts').PullProposal = {
+    kind: 'pull',
+    folder: root,
+    head,
+    current: async () => true
+  };
+  const waiting = askLocal(
+    call,
+    bindProposal(
+      { title: 'Open?', detail: 'Team/shop', pullRequest: { suggested: 'create' } },
+      proposal
+    ),
+    { Branch: 'pricing', Commit: head },
+    new AbortController().signal
+  );
+  const [card] = (await ask({ type: 'permits.list', watch: true })).permits!;
+  assert.equal(card.proposal, 'pull');
+  const query = { chatId, approvalId: card.approvalId, scope: 'branch' } as const;
+  const summary = { type: 'repo.changes', ...query } as const;
+  const page = (await ask(summary)).repoChanges;
+  assert.ok(page?.proposal);
+  assert.equal(page.base, 'main');
+  assert.equal(page.total, 1);
+  assert.deepEqual(
+    card.choices?.map((c) => c.label),
+    ['Create PR', 'Monitor checks', 'Merge when green', 'Monitor merge CI']
+  );
+  const file = {
+    type: 'repo.diff',
+    ...query,
+    path: 'src/cart.ts',
+    revision: page.files[0].revision
+  } as const;
+  assert.equal((await ask(file)).repoDiff?.lines.at(-1)?.text, 'committed');
+  const grant = {
+    type: 'permits.decide',
+    approvalId: card.approvalId,
+    chatId,
+    choice: 0,
+    decision: 'allow',
+    proposalRevision: page.proposal.revision,
+    confirmed: true
+  } as const;
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.ok((await ask(file)).issue);
+  await assert.rejects(ask(grant));
+  git('update-ref', 'refs/remotes/origin/main', 'main');
+  await ask(grant);
+  assert.equal(await waiting, true);
+  assert.equal(proposal.approved?.oid, git('rev-parse', 'main'));
+});
+
+test('a hidden selection cannot yield a partial approval or a working-tree fallback', async (t) => {
+  const { chatId, ask, put, root } = await project(t);
+  put('public.md', 'included');
+  put('credentials.txt', 'protected');
+  const files = ['public.md', 'credentials.txt'];
+  const call = openPermitCall({ scope: 'chat:' + chatId, chat: chatId, where: 'A chat' }, [], true);
+  t.after(() => closePermitCall(call));
+  const waiting = askLocal(
+    call,
+    bindProposal(
+      { title: 'Commit?', detail: 'Local only', commit: true },
+      { kind: 'commit', folder: root, files, stillCurrent: () => true }
+    ),
+    { Folder: 'Shop', Branch: 'main', Message: 'Work', Reason: '', Files: files.join('\n') },
+    new AbortController().signal
+  );
+  const [card] = (await ask({ type: 'permits.list', watch: true })).permits!;
+  const summary = await ask({
+    type: 'repo.changes',
+    chatId,
+    scope: 'working',
+    approvalId: card.approvalId
+  });
+  assert.ok(summary.issue);
+  assert.equal(summary.repoChanges, undefined);
+  await ask({ type: 'permits.decide', chatId, approvalId: card.approvalId, decision: 'deny' });
+  assert.equal(await waiting, false);
+});
+
+test('oversize source listings mark partial previews and withhold file contents', async (t) => {
+  const { chatId, ask, put } = await project(t);
+  put('large.txt', 'local content\n'.repeat(50001));
+  const result = await ask({ type: 'repo.changes', chatId, scope: 'working' });
+  assert.equal(result.repoChanges?.files[0].truncated, true);
+  assert.doesNotMatch(JSON.stringify(result), /local content|beforeImage|afterImage|lines/);
+  assertWire(result);
 });

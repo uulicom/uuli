@@ -92,7 +92,10 @@ export interface WriteTurn {
   credentialSignal?: AbortSignal;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };
-  requestCommit?: (fields: Record<string, string>) => Promise<boolean | null>;
+  requestCommit?: (
+    fields: Record<string, string>,
+    proposal: import('./proposal.ts').CommitProposal
+  ) => Promise<boolean | null>;
   requestCommands?: (command?: string) => Promise<boolean>;
   requestDownloads?: (command: string) => Promise<boolean>;
   roots: WriteRoot[];

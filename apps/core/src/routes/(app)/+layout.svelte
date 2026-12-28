@@ -30,7 +30,7 @@
   import WorktreeCleanup from '#lib/chats/WorktreeCleanup.svelte';
   import HudActivity from '#lib/shell/HudActivity.svelte';
   import Sidebar from '#lib/shell/Sidebar.svelte';
-  import { watchAwake } from '#lib/shell/awake.svelte.ts';
+  import { watchAwake, respondToPhone } from '#lib/shell/awake.svelte.ts';
   import { pollWatch } from '#lib/shell/watch.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
@@ -80,6 +80,7 @@
       typeof EventSource === 'undefined' ? null : new EventSource('/api/keepers/events');
     const refresh = () => void refreshKept();
     if (events) events.onmessage = refresh;
+    events?.addEventListener('awake', respondToPhone);
     const stopActivity = watchActivity(events);
     window.addEventListener('focus', refresh);
     return () => {

@@ -188,7 +188,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
               }
             : undefined;
         const sender =
-          import.meta.env?.DEV && desktopDev() && (!hosted || fallback)
+          import.meta.env?.DEV && desktopDev() && hosted && fallback
             ? await readSecret({ service: 'ai.uuli.remote.dev', account: 'sandbox-push' }).catch(
                 () => null
               )
@@ -261,6 +261,7 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       }
       await assertActive(active);
       latest = client.status();
+      bridge?.resumeAlerts();
       running = { client, bridge, direct: listener?.direct };
       failed = false;
       record('phone.action', { operation: 'start', outcome: 'ok' });
@@ -449,12 +450,18 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
         connected: p.connected
       }));
   }
-  return { resumePhones, change, devices, connected, terminalPeers };
+  function alertPeers() {
+    return lifetime.sleeping
+      ? []
+      : (running?.client.status().peers ?? []).filter((p) => !blocked.has(p.deviceId));
+  }
+  return { resumePhones, change, devices, connected, terminalPeers, alertPeers };
 }
 
 const direct = connection(false, directLife, directSettings);
 const relay = relayTarget && connection(true, relayLifetime, relayTarget.profile);
 export const devices = direct.devices;
+export const pairedAlertPhones = () => relay?.alertPeers() ?? [];
 export const connectedPhones = () => direct.connected() || !!relay?.connected();
 export const pairedTerminalPhones = () => [
   ...direct.terminalPeers(),

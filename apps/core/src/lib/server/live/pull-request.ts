@@ -15,6 +15,7 @@ import { effectiveSession } from './mode.ts';
 import { validRef } from './repo.ts';
 import { commonDir, linked, featureBranch } from './worktree.ts';
 import { steps, recordPublished } from './journal.ts';
+import { bindProposal, type PullProposal } from './proposal.ts';
 import { checkout, nativeRange } from './commit.ts';
 import { macCommandsAvailable, reviewable } from './mac-command.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
@@ -242,6 +243,16 @@ export async function publish(
       session.preset.profile === profile &&
       (step === 'create' || step === 'merge') &&
       directRequest(work.typed, merges(step));
+    const proposal: PullProposal = {
+      kind: 'pull',
+      folder,
+      head: sha,
+      target: parentBranch ?? prior?.base,
+      current: async () =>
+        !!(await valid()) &&
+        (await github.origin(folder, true)) === repo &&
+        (await checkout(folder)).branch === branch
+    };
     if (!auto) {
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
@@ -251,13 +262,16 @@ export async function publish(
         };
         const ok = await askLocal(
           call,
-          {
-            pullRequest,
-            title: prior
-              ? 'Update ' + reviewNumber(repo, prior.number) + '?'
-              : 'Create a ' + noun + '?',
-            detail: repo
-          },
+          bindProposal(
+            {
+              pullRequest,
+              title: prior
+                ? 'Update ' + reviewNumber(repo, prior.number) + '?'
+                : 'Create a ' + noun + '?',
+              detail: repo
+            },
+            proposal
+          ),
           {
             Title: title,
             Branch: branch,
@@ -298,6 +312,16 @@ export async function publish(
             'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
           );
         if (!(await stillValid()) || (await adapter.authStatus()) !== account) return said(stopped);
+        // A phone reviewed a specific comparison. Never publish it against
+        // a different destination, even if the original branch moved forward.
+        const reviewed = proposal.approved;
+        if (
+          reviewed &&
+          (base !== reviewed.target ||
+            (await adapter.tip(base)) !== reviewed.oid ||
+            !(await stillValid()))
+        )
+          return said(stopped);
         // A change of monitoring scope for the same revision needs no new push.
         if (sha !== prior?.sha) {
           phase = 'Could not confirm the push. Check the remote branch before retrying.';
@@ -333,6 +357,7 @@ export async function publish(
           profile,
           step,
           merge: merges(step),
+          ...(reviewed ? { reviewedBase: reviewed.oid } : {}),
           state: step === 'create' ? 'created' : 'waiting',
           until: Date.now() + 86400000
         });
@@ -532,6 +557,13 @@ async function updateCheckedOut(
   const destination = separate ? branch + '-followup-' + sha.slice(0, 10) : target.branch;
   const title = 'Follow-up to PR #' + number;
   const auto = explicit && !separate;
+  const proposal: PullProposal = {
+    kind: 'pull',
+    folder,
+    head: sha,
+    target: separate ? target.branch : target.baseRef,
+    current: async () => !!(await current())
+  };
   if (!(await current())) return pause('The local commit or checkout changed.');
   if (auto) {
     if (!(await logApproval(chat, 'update-pr', 'allowed', 'request', turn.agent)))
@@ -541,13 +573,16 @@ async function updateCheckedOut(
     try {
       const ok = await askLocal(
         call,
-        {
-          preview: 'update-pr',
-          title: separate ? 'Open a separate PR?' : 'Push changes to PR #' + number + '?',
-          detail: separate
-            ? 'Push a new branch for review against the PR branch. The original stays unchanged. GitHub may run checks.'
-            : 'Use your GitHub CLI account to update this branch. GitHub may run checks. Uuli will leave the PR open.'
-        },
+        bindProposal(
+          {
+            preview: 'update-pr',
+            title: separate ? 'Open a separate PR?' : 'Push changes to PR #' + number + '?',
+            detail: separate
+              ? 'Push a new branch for review against the PR branch. The original stays unchanged. GitHub may run checks.'
+              : 'Use your GitHub CLI account to update this branch. GitHub may run checks. Uuli will leave the PR open.'
+          },
+          proposal
+        ),
         {
           Repository: repo,
           Account: '@' + user.login,
@@ -581,7 +616,10 @@ async function updateCheckedOut(
     !latest ||
     latest.user.id !== user.id ||
     latest.target?.branch !== target.branch ||
-    latest.target.sha !== target.sha
+    latest.target.sha !== target.sha ||
+    (proposal.approved &&
+      (proposal.approved.target !== (separate ? latest.target.branch : latest.target.baseRef) ||
+        proposal.approved.oid !== (separate ? latest.target.sha : latest.target.baseSha)))
   )
     return pause('The GitHub account or destination changed during review.');
   let pushed = false;

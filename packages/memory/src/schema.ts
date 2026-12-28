@@ -300,6 +300,20 @@ create table if not exists chat_messages (
   sources jsonb,
   created_at timestamptz not null default now()
 );
+-- Installed copies start with an empty Inbox. A successful answer and its
+-- unread marker commit together. No copy of the answer is kept elsewhere.
+alter table chat_messages add column if not exists inbox_unread boolean not null default false;
+create index if not exists unread_answers on chat_messages(chat_id, created_at desc) where inbox_unread;
+-- Null the chat link on deletion so the phone can still clear an opaque alert.
+-- Never store a token, decision code, card or preview here.
+create table if not exists phone_alerts (
+  device text not null, pairing text not null, item text not null,
+  chat_id text references chats(id) on delete set null,
+  kind text not null, queued_at timestamptz not null default now(),
+  handle text unique, sent_at timestamptz, retired boolean not null default false,
+  primary key(pairing,item)
+);
+create index if not exists phone_alert_expiry on phone_alerts(queued_at);
 create table if not exists saved_artifacts (
  id text primary key,
  chat_id text not null references chats(id) on delete cascade,
@@ -770,6 +784,7 @@ create table if not exists workflow_runs (
   stages jsonb not null, artifacts jsonb not null default '{}', soft_token_alert bigint,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
+alter table workflow_runs add column if not exists alerts_muted boolean not null default false;
 alter table workflow_runs add column if not exists initiative_id text;
 alter table workflow_runs add column if not exists initiative_title text;
 alter table workflow_runs add column if not exists build_wave integer;

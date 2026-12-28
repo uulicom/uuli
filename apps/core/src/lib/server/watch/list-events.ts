@@ -1,6 +1,11 @@
 // A wake-up only. No message, contact, id or list contents travel on this stream.
-const g = globalThis as unknown as { uuliListListeners?: Set<(event?: 'chat' | 'model') => void> };
+const g = globalThis as unknown as {
+  uuliListListeners?: Set<(event?: 'chat' | 'model' | 'awake') => void>;
+};
 const listeners = (g.uuliListListeners ??= new Set());
+export function awakeRequested() {
+  for (const wake of listeners) wake('awake');
+}
 export function listUpdated() {
   for (const wake of listeners) wake();
 }
@@ -20,7 +25,7 @@ export function listEvents(signal: AbortSignal) {
           stop();
         }
       };
-      const wake = (event?: 'chat' | 'model') =>
+      const wake = (event?: 'chat' | 'model' | 'awake') =>
         write(event ? 'event: ' + event + '\ndata: refresh\n\n' : 'data: refresh\n\n');
       const ping = setInterval(() => write(': connected\n\n'), 25_000);
       stop = () => {

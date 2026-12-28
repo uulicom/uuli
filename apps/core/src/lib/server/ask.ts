@@ -1654,7 +1654,8 @@ async function answerTurn(
         ) ?? memberCheckoutIntent(g.q);
     }
     const session = work.session;
-    work.requestCommit = async (fields) => {
+    work.requestCommit = async (fields, proposal) => {
+      const { bindProposal } = await import('./live/proposal.ts');
       const { askLocal, openPermitCall, closePermitCall } = await import('./ai/permits.ts');
       const permit = openPermitCall(
         { scope: 'chat:' + work.chat, chat: work.chat, where: 'A chat' },
@@ -1664,12 +1665,15 @@ async function answerTurn(
       try {
         const granted = await askLocal(
           permit,
-          {
-            commit: true,
-            title: 'Commit these files locally?',
-            detail:
-              'Includes every current edit in the listed files. You can choose fewer files in Review changes. Nothing will be pushed.'
-          },
+          bindProposal(
+            {
+              commit: true,
+              title: 'Commit these files locally?',
+              detail:
+                'Includes every current edit in the listed files. You can choose fewer files in Review changes. Nothing will be pushed.'
+            },
+            proposal
+          ),
           fields,
           workSignal
         );

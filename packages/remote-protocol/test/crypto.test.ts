@@ -191,6 +191,12 @@ test('phone features require a live session and preserve the selected chat setti
     { type: 'alerts.open', handle: crypto.randomUUID() },
     { type: 'alerts.seen', item: chatId },
     { type: 'alerts.seen', item: 'A'.repeat(43) },
+    { type: 'alerts.inbox' },
+    { type: 'alerts.pause', paused: true },
+    { type: 'alerts.quiet', hours: { start: '22:00', end: '08:00' } },
+    { type: 'alerts.quiet', hours: null },
+    { type: 'alerts.primary' },
+    { type: 'alerts.mute', runId: crypto.randomUUID(), chatId, muted: true },
     { type: 'alerts.test' },
     { type: 'chats.send', text: 'Plan the rehearsal.', setup },
     { type: 'media.read', chatId, mediaId: 'A'.repeat(43), offset: 72 * 1024, page: 2 },
@@ -266,6 +272,10 @@ test('invalid app actions are refused before dispatch', () => {
     { type: 'alerts.activity', token: 'ab'.repeat(32), chatId: 'bad' },
     { type: 'alerts.open', handle: 'invalid' },
     { type: 'alerts.seen', item: 42 },
+    { type: 'alerts.primary', deviceId: crypto.randomUUID() },
+    { type: 'alerts.quiet', hours: { start: '23:00', end: '24:00' } },
+    { type: 'alerts.quiet', hours: { start: '22:00', end: '22:00' } },
+    { type: 'alerts.mute', runId: 'fake', chatId: crypto.randomUUID(), muted: true },
     { type: 'alerts.test', extra: true },
     { ...send, chatId, setup: { choice } },
     { ...send, setup: { folder: '' } },
@@ -480,7 +490,17 @@ test('review and terminal requests travel only on live paired channels', () => {
     },
     { type: 'terminal.cancel', chatId, challenge: 'q'.repeat(43) },
     { type: 'terminal.read', chatId, tab, since: 27, size: { cols: 94, rows: 36 } },
-    { type: 'terminal.end', chatId, tab, grant: revision, seq: 2 }
+    { type: 'terminal.end', chatId, tab, grant: revision, seq: 2 },
+    { type: 'repo.changes', chatId, scope: 'branch', approvalId: 'a'.repeat(43) },
+    { type: 'repo.diff', chatId, scope: 'branch', approvalId: 'a'.repeat(43), revision, path },
+    {
+      type: 'permits.decide',
+      chatId,
+      approvalId: 'a'.repeat(43),
+      proposalRevision: revision,
+      choice: 0,
+      decision: 'allow'
+    }
   ];
   for (const a of actions) {
     assert.deepEqual(readAction(a), a);
@@ -500,4 +520,30 @@ test('review and terminal requests travel only on live paired channels', () => {
   assert.throws(() => readAction({ ...actions[4], confirm: false }));
   assert.throws(() => readAction({ ...actions[8], seq: 0 }));
   assert.throws(() => readAction({ ...actions[8], data: 'x'.repeat(4097) }));
+});
+
+test('Keep Awake reviews, changes and reminders require a live connection', () => {
+  const update = {
+    type: 'awake.change',
+    operation: 'extend',
+    seconds: 3600,
+    review: crypto.randomUUID(),
+    confirmed: true
+  };
+  for (const a of [
+    update,
+    { type: 'awake.status' },
+    { type: 'awake.reminders', hour: true, final: false }
+  ]) {
+    assert.deepEqual(readAction(a), a);
+    assert.throws(() => readAction(a, 'offline'));
+  }
+  for (const invalid of [
+    { seconds: 1 },
+    { review: 'stale' },
+    { confirmed: false },
+    { operation: 'stop' },
+    { operation: 'other' }
+  ])
+    assert.throws(() => readAction({ ...update, ...invalid }));
 });

@@ -1,4 +1,5 @@
-import { repoActions, repoAction, repoSummary } from './workbench-repo.ts';
+import { awakeActions, phoneAwake } from './awake.ts';
+import { verifyProposal, repoActions, repoAction, repoSummary } from './workbench-repo.ts';
 import { terminalActions, phoneTerminal, disconnectTerminal } from './workbench-terminal.ts';
 import { artifactActions, artifacts } from '../artifacts.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -42,7 +43,17 @@ import { chatFamily } from '../workflows/cascade.ts';
 import { logApproval } from '../approval-history.ts';
 import { finishWorkRequest, workRequest } from '../live/work-wait.ts';
 import { assertActive } from './ledger.ts';
-import { mobileAlerts, type AlertTransport } from './alerts.ts';
+import { watchSavedReplies } from '../chats.ts';
+import {
+  alertChanges,
+  alertMode,
+  changeAlerts,
+  inbox as readInbox,
+  pairing,
+  setPrimary,
+  watchInbox
+} from './inbox.ts';
+import { mobileAlerts, replySeen, type AlertTransport } from './alerts.ts';
 import { reviewCard, answerReview } from './reviews.ts';
 
 // Leave room for the signed envelope and base64url encoding. Never cut a permission card.
@@ -50,13 +61,18 @@ const MAX_REPLY = 112 * 1024;
 const chatId = z.uuid();
 const revision = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const request = z.discriminatedUnion('type', [
+  ...awakeActions,
   ...repoActions,
   ...terminalActions,
   ...artifactActions,
   ...companionActions,
+  ...alertChanges,
+  z.strictObject({ type: z.literal('alerts.inbox') }),
+  z.strictObject({ type: z.literal('alerts.primary') }),
   z.strictObject({ type: z.literal('alerts.test') }),
   z.strictObject({
     type: z.literal('alerts.set'),
+    refresh: z.literal(true).optional(),
     mode: z.enum(['off', 'decisions', 'grouped', 'all']),
     previewKey: z
       .string()
@@ -123,6 +139,10 @@ const request = z.discriminatedUnion('type', [
     chatId,
     approvalId: z.string().regex(/^[\w-]{43}$/),
     decision: z.enum(['allow', 'deny']),
+    proposalRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     choice: z.number().int().nonnegative().optional(),
     confirmed: z.literal(true).optional(),
     replies: z
@@ -288,14 +308,20 @@ async function availableCards(extended = false) {
   return within(cards.filter((item) => allowed.has(item.chatId)));
 }
 
-async function decide(action: Extract<Action, { type: 'permits.decide' }>, active: () => boolean) {
+async function decide(
+  action: Extract<Action, { type: 'permits.decide' }>,
+  active: () => boolean,
+  peer: string
+) {
   if (action.decision !== 'allow' && action.decision !== 'deny') throw Error();
   const current = permitAsks().find(
     (item) => item.chat === action.chatId && reviewCard(item)?.approvalId === action.approvalId
   );
   if (current) {
     if (review(current)?.approvalId !== action.approvalId || !active()) throw Error();
-    await answerReview(current, action);
+    await answerReview(current, action, () =>
+      verifyProposal(action.chatId, action.approvalId, action.proposalRevision, peer, active)
+    );
     return { permits: await availableCards(true) };
   }
   if (action.confirmed || action.choice !== undefined || action.replies !== undefined)
@@ -454,11 +480,13 @@ export function desktopBridge(
   origin: 'direct' | 'relay' = 'direct'
 ) {
   const peerKey = (id: string) => origin + ':' + id;
+  const power = phoneAwake(transport, (peer) => ready(peer));
   const bridgeId = randomUUID();
   const generations = new Map<string, number>();
   // A reconnect must not revive an old, in-flight working copy or terminal request.
   function invalidate(id: string) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
+    power.forget(id);
     disconnectTerminal(peerKey(id));
   }
   const watching = new Map<string, { chatId: string; stop: () => void; progress: Stream }>();
@@ -517,6 +545,23 @@ export function desktopBridge(
   // This subscription outlives the selected turn. A worker can ask while
   // the phone is reading the parent chat or another tab entirely.
   const inboxes = new Map<string, { peer: Peer; progress: Stream; last?: string }>();
+  // Coalesce notifications. Only clients that requested Inbox understand this
+  // progress event. Fetch the filtered snapshot over the current paired link.
+  const readers = new Set<string>();
+  let changed: ReturnType<typeof setTimeout> | undefined;
+  function tellReaders() {
+    if (closed || changed || !readers.size) return;
+    changed = setTimeout(() => {
+      changed = undefined;
+      for (const id of readers) {
+        const sub = inboxes.get(id);
+        if (sub && ready(sub.peer)) sub.progress({ chatId: '', inboxChanged: true });
+      }
+    }, 120);
+  }
+  const stopUpdates = watchInbox(tellReaders);
+  const stopReplies = watchSavedReplies(tellReaders);
+  const stopChanges = watchChatList(tellReaders);
   let generation = 0;
   const fingerprint = (items: Permit[]) => items.map((item) => item.approvalId).join(',');
   function inboxChanged() {
@@ -575,6 +620,7 @@ export function desktopBridge(
     invalidate(device);
     sidebars.delete(device);
     inboxes.delete(device);
+    readers.delete(device);
     unsubscribe(device);
   }
   const watches = new Map<string, ReturnType<typeof setTimeout>>();
@@ -628,7 +674,7 @@ export function desktopBridge(
     disconnectTerminal(peerKey(device), true);
     lists.delete(device);
     threads.delete(device);
-    alerts?.forget(device);
+    if (!closed) alerts?.forget(device);
     for (const turn of turns.get(device) ?? []) turn.abort();
     turns.delete(device);
   }
@@ -761,6 +807,10 @@ export function desktopBridge(
       await assertActive(() => ready(peer));
     }
     switch (action.type) {
+      case 'awake.status':
+      case 'awake.change':
+      case 'awake.reminders':
+        return power.request(peer, action, () => assertActive(live));
       case 'repo.changes':
       case 'repo.diff':
       case 'repo.files':
@@ -783,6 +833,27 @@ export function desktopBridge(
       case 'terminal.release':
         await assertActive(live);
         return phoneTerminal(action, peerKey(peer.deviceId), live, peer.identityPubKey);
+      case 'alerts.inbox':
+        readers.add(peer.deviceId);
+        return {
+          inbox: await readInbox(
+            peer,
+            transport?.peers() ?? [],
+            await availableCards(true),
+            visible
+          )
+        };
+      case 'alerts.primary':
+        if (!alerts || (await alertMode(peer)) === 'off') throw Error();
+        await assertActive(live);
+        await setPrimary(pairing(peer));
+        return {};
+      case 'alerts.pause':
+      case 'alerts.quiet':
+      case 'alerts.mute':
+        if (!alerts && action.type !== 'alerts.mute') throw Error();
+        await changeAlerts(action, live);
+        return {};
       case 'alerts.test':
         if (!transport?.sandbox) throw Error();
         await transport.sandbox.test(peer.deviceId);
@@ -794,8 +865,24 @@ export function desktopBridge(
         if (!action.sandboxToken) untrack(peer.deviceId);
         if (!alerts) throw Error();
         return alerts.action(peer, action);
+      case 'alerts.seen': {
+        const {
+          rows: [row]
+        } = await (
+          await memory()
+        ).db.query<{ chat_id: string }>(
+          'select chat_id from chat_messages where id=$1 and inbox_unread',
+          [action.item]
+        );
+        if (row && (await visible([row.chat_id])).has(row.chat_id)) {
+          await assertActive(live);
+          await replySeen(action.item);
+          return {};
+        }
+        return alerts ? alerts.action(peer, action) : {};
+      }
       case 'alerts.open':
-      case 'alerts.seen':
+        if (power.matches(peer, action.handle)) return { timerReminder: true };
         if (!alerts) throw Error();
         return alerts.action(peer, action);
       case 'artifacts.list':
@@ -832,7 +919,9 @@ export function desktopBridge(
           ...(listDelta ? { listDelta } : list),
           incrementalChats: true,
           canDeleteChats: true,
+          canKeepAwake: true,
           liveApprovals: true,
+          hasInbox: true,
           ...(alerts ? { alerts: true } : {}),
           ...(transport?.sandbox ? { sandboxPush: true, canTestPush: true } : {})
         };
@@ -948,7 +1037,7 @@ export function desktopBridge(
         if (!found.messages.length) await touchEmptyChat(action.chatId);
         const lines = found.messages.filter((line) => !line.trail?.internalPrompt).slice(-100);
         const attachments = await mediaForChat(action.chatId, lines);
-        const messages = lines.map<Message>(({ id, role, text, trail }) => ({
+        const messages = lines.map<Message>(({ id, role, text, trail, inbox_unread }) => ({
           ...(role === 'uuli' && trail?.profileReply
             ? { agent: null }
             : role === 'uuli' &&
@@ -965,7 +1054,9 @@ export function desktopBridge(
               }
             : {}),
           role: role === 'you' ? 'user' : 'assistant',
-          ...(alerts && role === 'uuli' ? { replyId: id } : {}),
+          ...((readers.has(peer.deviceId) ? inbox_unread : alerts) && role === 'uuli'
+            ? { replyId: id }
+            : {}),
           text: text.length > 18000 ? text.slice(0, 18000) + '…' : text
         }));
         await assertActive(() => ready(peer));
@@ -1015,7 +1106,11 @@ export function desktopBridge(
         return { permits };
       }
       case 'permits.decide':
-        return decide(action, () => ready(peer));
+        return decide(
+          action,
+          live,
+          [bridgeId, peerKey(peer.deviceId), connectionGeneration ?? 0].join(':')
+        );
       case 'cancel_turn':
         if (!action.stopLine || !stopAnswer(action.chatId, action.stopLine)) throw Error();
         return {};
@@ -1059,6 +1154,10 @@ export function desktopBridge(
   }
 
   return {
+    resumeAlerts: () =>
+      alerts
+        ?.resume()
+        .catch(() => record('phone.action', { operation: 'push', outcome: 'failed' }, 'warn')),
     forget,
     unsubscribe: disconnect,
     action(action: Action, files: Media[], progress: Stream, peer: Peer) {
@@ -1095,6 +1194,12 @@ export function desktopBridge(
       threads.clear();
       for (const id of watches.keys()) untrack(id);
       alerts?.close();
+      power.close();
+      clearTimeout(changed);
+      readers.clear();
+      stopReplies();
+      stopUpdates();
+      stopChanges();
       inboxes.clear();
       for (const device of watching.keys()) unsubscribe(device);
       for (const device of turns.keys()) forget(device);

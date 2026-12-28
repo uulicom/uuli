@@ -77,6 +77,7 @@ export async function inspectFile(
     staged: !!index && !sameEntry(a, staged),
     unstaged: !!index && !sameEntry(b, staged),
     binary,
+    ...(old === false || next === false ? { truncated: true } : {}),
     added: 0,
     removed: 0
   };

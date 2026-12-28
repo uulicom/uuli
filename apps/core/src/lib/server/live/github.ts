@@ -186,7 +186,9 @@ export function updateBranch(
 export async function updateTarget(repo: string, number: number) {
   const base = await destination(repo);
   const data = await api('repos/' + repo + '/pulls/' + number);
-  return updateBranch(data, repo, number, base);
+  const branch = updateBranch(data, repo, number, base);
+  if (!branch) return;
+  return { ...branch, baseRef: String(data.base.ref), baseSha: String(data.base.sha) };
 }
 
 export async function signedInUser() {

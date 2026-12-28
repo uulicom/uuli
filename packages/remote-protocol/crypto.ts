@@ -403,7 +403,8 @@ export function verifyRequest(
     check(Object.keys(a).every((k) => k === 'type' || allowed.includes(k)));
   switch (a.type) {
     case 'alerts.set':
-      fields('mode', 'sandboxToken', 'previewKey');
+      fields('mode', 'sandboxToken', 'previewKey', 'refresh');
+      if (a.refresh !== undefined) check(a.refresh === true);
       if (a.previewKey !== undefined)
         check(
           !!a.sandboxToken &&
@@ -418,6 +419,33 @@ export function verifyRequest(
       check(pushToken(a.token));
       if (a.chatId !== undefined) uuid(a.chatId);
       break;
+    case 'alerts.quiet': {
+      fields('hours');
+      const hours = a.hours;
+      const time = (v: unknown) => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+      check(
+        hours === null ||
+          (typeof hours === 'object' &&
+            !!hours &&
+            Object.keys(hours).length === 2 &&
+            time(hours.start) &&
+            time(hours.end) &&
+            hours.start !== hours.end)
+      );
+      break;
+    }
+    case 'alerts.mute':
+      fields('chatId', 'runId', 'muted');
+      uuid(a.chatId);
+      uuid(a.runId);
+      check(typeof a.muted === 'boolean');
+      break;
+    case 'alerts.pause':
+      fields('paused');
+      check(typeof a.paused === 'boolean');
+      break;
+    case 'alerts.primary':
+    case 'alerts.inbox':
     case 'alerts.test':
       fields();
       break;
@@ -582,6 +610,27 @@ export function verifyRequest(
         );
       if (a.type === 'repo.revert' && a.confirm !== undefined)
         check(a.confirm === true && id(a.revision));
+      break;
+    case 'awake.reminders':
+      check(
+        !drop &&
+          typeof a.hour === 'boolean' &&
+          typeof a.final === 'boolean' &&
+          Object.keys(a).length === 3
+      );
+      break;
+    case 'awake.status':
+      check(!drop && Object.keys(a).length === 1);
+      break;
+    case 'awake.change':
+      check(!drop && a.confirmed === true && json(a).length <= 256);
+      uuid(a.review);
+      check(
+        a.operation === 'stop'
+          ? !('seconds' in a)
+          : (a.operation === 'start' || a.operation === 'extend') &&
+              [1800, 3600, 14400].includes(a.seconds)
+      );
       break;
     case 'terminal.challenge':
     case 'terminal.start':

@@ -17,6 +17,7 @@
     hasSeparateWorker,
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
+  import RunInbox from './RunInbox.svelte';
   import RunStack from './RunStack.svelte';
   import BuildLabel from './BuildLabel.svelte';
   import {
@@ -1313,6 +1314,7 @@
     </div>
   {/if}
 
+  {#if runsTab && !selecting}<RunInbox />{/if}
   {#if runsTab && counts.length && !selecting}
     <div
       class="filters flex items-center gap-1 px-1 pb-2"

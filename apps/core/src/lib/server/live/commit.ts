@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnv } from '@uuli/funnel';
 import { forgeProgram, forgeEnvironment, os, run, type RunResult } from '@uuli/platform';
+import { validRef } from './repo.ts';
 import { readHome, worktreeDesktop } from '../homes.ts';
 import { changesDir, recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
 
@@ -87,6 +88,25 @@ const git = async (repo: string, args: string[], input?: string): Promise<RunRes
     ...(input !== undefined ? { input } : {})
   });
 };
+
+// Work entirely from local objects until a person authorizes a publish.
+// Refuse missing or ambiguous merge bases.
+export async function proposedRange(repo: string, head: string, target?: string) {
+  const origin = 'refs/remotes/origin/';
+  if (!target) {
+    const ref = await git(repo, ['symbolic-ref', '-q', origin + 'HEAD']);
+    if (!ref.ok || !ref.stdout.startsWith(origin)) return;
+    target = ref.stdout.trim().slice(origin.length);
+  }
+  if (!validRef(target) || !/^[a-f0-9]{40}$/.test(head)) return;
+  const tip = await git(repo, ['rev-parse', '--verify', origin + target + '^{commit}']);
+  const oid = tip.stdout.trim();
+  if (!tip.ok || !/^[a-f0-9]{40}$/.test(oid)) return;
+  const base = await git(repo, ['merge-base', '--all', oid, head]);
+  const from = base.stdout.trim();
+  if (!base.ok || !/^[a-f0-9]{40}$/.test(from)) return;
+  return { target, oid, from };
+}
 
 export const COMMIT_WORDS = {
   signs:
