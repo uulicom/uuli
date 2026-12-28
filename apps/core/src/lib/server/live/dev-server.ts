@@ -32,12 +32,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { run } from '@uuli/platform';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { effectiveSession } from './mode.ts';
+import { previewSession, previewRemaining, resultOnly } from './preview-session.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
-import { previousPreviews, rememberPreview, remainingFor, type Session } from './session.ts';
+import { previousPreviews, rememberPreview, type Session } from './session.ts';
 
 import {
   localPreviewUrl,
@@ -640,7 +640,7 @@ async function discoverEndpoints(s: Server, online: boolean) {
 }
 
 async function authorized(session: Session, developer?: string) {
-  const current: Session | null = await effectiveSession(session.chat);
+  const current: Session | null = await previewSession(session);
   const access = await (await memory()).getSetting<AccessChoice>('access');
   return (
     !!access?.liveReads &&
@@ -750,7 +750,7 @@ export function supervise(
       developer: !!(session.preset?.native && session.preset.native.developer),
       evidence: s.evidence,
       port: s.port,
-      remaining: () => remainingFor(session),
+      remaining: () => previewRemaining(session),
       onGroup: (pid) => (s.group = pid)
     }
   })
@@ -788,7 +788,7 @@ export function supervise(
         removeEndpoints(s);
         return;
       }
-      if (controller.signal.aborted || !remainingFor(session)) {
+      if (controller.signal.aborted || !previewRemaining(session)) {
         if (servers.get(s.port) === s) servers.delete(s.port);
       } else
         setTimeout(() => {
@@ -807,10 +807,7 @@ async function sameEnvironment(session: Session, env: Environment) {
   if (!current || current.stamp !== env.stamp) return false;
   for (const service of current.launch.services) {
     if (!service.credentials.length) continue;
-    if (
-      session.connectors === false ||
-      (await effectiveSession(session.chat))?.connectors === false
-    )
+    if (session.connectors === false || (await previewSession(session))?.connectors === false)
       return false;
     await currentBindings(current, service);
   }
@@ -1125,13 +1122,21 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (!input.port || input.port === one.port)))
       ? profile
       : undefined;
+  if (
+    resultOnly(session) &&
+    env &&
+    (env.launch.trusted ||
+      env.launch.install ||
+      env.launch.services.some((s) => s.credentials.length || s.files.length || s.internet))
+  )
+    return precondition('Review this configuration in a work session.');
   if (app && profile && !env)
     return precondition('Start the matching configuration by name alone.');
   if (named && !env) return precondition('Check the configuration name.');
   if (restart && !env && !old)
     return precondition('Choose a running server or configuration to restart.');
   const command = restart ? old?.command : input.command;
-  if (!env && (!port || !command || /[\r\n]/.test(command)))
+  if (!env && ((!port && !resultOnly(session)) || !command || /[\r\n]/.test(command)))
     return precondition('Provide the foreground command and loopback port with start.');
   let services = env?.launch.services ?? [
     { name: 'App', port, command: command!, files: [], credentials: [] }
@@ -1441,7 +1446,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
               onGroup: () => {},
               port: 0,
               evidence: log,
-              remaining: () => remainingFor(session),
+              remaining: () => previewRemaining(session),
               developer: !!session.developerSession
             }
           },
@@ -1505,7 +1510,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     if (privateSettings) await checkPreviewFiles(session.worktree, paths);
     if (cancelled() || (protectedLaunch && !(await allowed())))
       return said('Session or preview settings changed.');
-    const live: Session | null = await effectiveSession(session.chat);
+    const live: Session | null = await previewSession(session);
     if (
       !live ||
       live.id !== session.id ||

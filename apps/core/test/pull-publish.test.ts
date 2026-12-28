@@ -107,6 +107,7 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
   await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto' });
   session = {
     id: 'test',
+    chat,
     folder: '/tmp/orchard',
     worktree: { branch, folder: '/tmp/orchard', common: '/tmp/git' },
     commandsFine: true,
@@ -125,8 +126,14 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
     }
   } as unknown as LiveTurn;
   const { checkoutPull } = await import('../src/lib/server/live/checkout-pull.ts');
-  assert.ok(
-    await (await import('../src/lib/server/live/preview-approval.ts')).previewAllowed(turn)
+  const { previewAllowed } = await import('../src/lib/server/live/preview-approval.ts');
+  assert.ok(await previewAllowed(turn));
+  assert.equal(
+    await previewAllowed({
+      ...turn,
+      write: { ...turn.write!, session: { ...session, chat: 'other' } }
+    }),
+    false
   );
   for (const allowed of [false, true]) {
     const checkout = checkoutPull(turn, 829);

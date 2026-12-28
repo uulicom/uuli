@@ -134,33 +134,79 @@
       .join(' · ')
   );
 
-  async function preview(row: WorkflowResult) {
+  let starting = $state('');
+  let help = $state('');
+  $effect(() => {
+    if (!results.some((r) => r.copy?.control)) return;
+    const timer = setInterval(async () => {
+      if (document.hidden || busy) return;
+      const current = results;
+      try {
+        const next = await send<WorkflowResult[]>(
+          path + '?' + new URLSearchParams({ line }),
+          'GET'
+        );
+        if (
+          !busy &&
+          current === results &&
+          (next.length !== current.length ||
+            next.some(
+              (r, i) =>
+                r.copy?.preview !== current[i]?.copy?.preview ||
+                r.copy?.control !== current[i]?.copy?.control
+            ))
+        )
+          results = next;
+      } catch {
+        /* A temporary disconnect can recover on the next poll. */
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  });
+
+  async function preview(
+    row: WorkflowResult,
+    action: 'preview' | 'restart' | 'stop' | 'help' = 'preview'
+  ) {
     if (busy) return;
     busy = true;
+    starting = action === 'preview' || action === 'restart' ? row.task : '';
+    help = '';
     message = '';
     try {
       const { status } = await send<{ status: string }>(path, 'POST', {
-        action: 'preview',
+        action,
         line,
-        task: row.task
+        task: row.task,
+        ...(action === 'restart' || action === 'stop' ? { control: row.copy?.control } : {})
       });
       if (!results.includes(row)) return;
-      if (status === 'ready') {
+      if (status === 'ready' || status === 'stopped' || status === 'busy') {
         retry++;
         return;
       }
-      message =
-        status === 'waiting'
-          ? 'Review “Preview the app” in this chat to continue.'
-          : status === 'developer'
-            ? 'Enable Developer Mode with isolated copies in Folder settings, then try again.'
-            : status === 'profile'
-              ? 'Choose a chat profile that supports Developer Mode, then try again.'
-              : 'This copy is busy or unavailable. Check Activity and refresh.';
+      if (action === 'restart')
+        results = results.map((r) =>
+          r === row && r.copy
+            ? { ...r, copy: { ...r.copy, control: undefined, preview: undefined } }
+            : r
+        );
+      if (status === 'failed' || status === 'unsupported') help = row.task;
+      const messages: Record<string, string> = {
+        waiting: 'Review “Troubleshoot app preview” in this chat to continue.',
+        developer: 'Enable Developer Mode with isolated copies in Folder settings, then try again.',
+        profile: 'Choose a chat profile that supports Developer Mode, then try again.',
+        plan: 'Switch out of Plan mode to run a server command.',
+        failed: 'The preview didn’t start. Try again or ask Uuli to investigate.',
+        unsupported: 'This app needs help choosing a launch command.',
+        declined: 'Preview cancelled.'
+      };
+      message = messages[status] ?? 'This copy is busy or unavailable. Check Activity and refresh.';
     } catch {
       message = 'Couldn’t prepare a preview. Refresh and try again.';
     } finally {
       busy = false;
+      starting = '';
     }
   }
 
@@ -211,7 +257,9 @@
 {/snippet}
 
 {#snippet copyActions(row: WorkflowResult)}
-  {#if row.copy?.preview}
+  {#if starting === row.task}
+    <span role="status" class="text-small text-content-secondary">Starting preview…</span>
+  {:else if row.copy?.preview}
     <a
       class="text-small text-content-link hover:underline"
       href={row.copy.preview}
@@ -220,9 +268,32 @@
     >
       Open preview ↗
     </a>
+    {#if row.copy.control}
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={busy}
+        onclick={() => void preview(row, 'restart')}
+      >
+        Restart
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void preview(row, 'stop')}>
+        Stop
+      </Button>
+    {/if}
+  {:else if row.copy?.control}
+    <span role="status">Starting preview…</span>
+    <Button variant="quiet" size="sm" disabled={busy} onclick={() => void preview(row, 'stop')}>
+      Cancel
+    </Button>
   {:else if row.copy?.app}
     <Button size="sm" disabled={busy} onclick={() => void preview(row)}>
       <Icon name="play" size={15} />Preview app
+    </Button>
+  {/if}
+  {#if help === row.task}
+    <Button variant="secondary" size="sm" disabled={busy} onclick={() => void preview(row, 'help')}>
+      Ask Uuli for help
     </Button>
   {/if}
   <Button variant="secondary" size="sm" disabled={busy} onclick={() => void inspect(row)}>
@@ -274,7 +345,7 @@
             <p class="text-small text-content-secondary">
               {app.copy?.preview
                 ? 'The local server is running.'
-                : 'Want to see the full app? Start a local server from this working copy to load its styles and scripts.'}
+                : 'Preview the full app locally from this working copy.'}
             </p>
             <div class="action-footer">{@render copyActions(app)}</div>
           </div>

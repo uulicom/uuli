@@ -964,6 +964,46 @@ test(
           assert.ok(
             (await workflowResults(id, summary.id)).find((r) => r.task === row.id)?.copy?.app
           );
+          const { controlPreview } = await import('#lib/server/live/result-preview.ts');
+          const direct = (action: 'preview' | 'restart' | 'stop', control?: string) =>
+            controlPreview(id, summary.id, row.id, action, control);
+          const current = async () =>
+            (await workflowResults(id, summary.id)).find((r) => r.task === row.id)?.copy;
+          const count = (await listChats()).length;
+          const parentSession = sessionOf(id)?.id;
+          instructions = '';
+          assert.equal(
+            await controlPreview('another', summary.id, row.id, 'preview'),
+            'unavailable'
+          );
+          const first = direct('preview');
+          assert.equal(await direct('preview'), 'busy');
+          assert.equal(await first, 'ready');
+          const started = await current();
+          assert.ok(started?.control && started.preview);
+          assert.equal(await direct('preview'), 'ready');
+          assert.equal((await current())?.preview, started.preview);
+          assert.equal(
+            await controlPreview('another', summary.id, row.id, 'stop', started.control),
+            'unavailable'
+          );
+          assert.equal(await direct('restart', started.control), 'ready');
+          const restarted = await current();
+          assert.ok(restarted?.control && restarted.preview);
+          assert.notEqual(restarted.control, started.control);
+          assert.equal(await direct('stop', started.control), 'unavailable');
+          assert.equal(await direct('stop', restarted.control), 'stopped');
+          assert.equal((await current())?.preview, undefined);
+          writeFileSync(
+            join(tree.folder, 'package.json'),
+            JSON.stringify({ scripts: { 'dev:app': 'node serve.cjs' } })
+          );
+          assert.equal(await direct('preview'), 'unsupported');
+          assert.equal((await current())?.control, undefined);
+          assert.equal((await listChats()).length, count);
+          assert.equal(sessionOf(id)?.id, parentSession);
+          assert.equal(instructions, '');
+          assert.equal(permitAsks().length, 0);
           assert.equal(await proposePreview('another', summary.id, row.id), 'unavailable');
           assert.equal(await proposePreview(id, summary.id, row.id), 'waiting');
           assert.equal(await proposePreview(id, summary.id, row.id), 'waiting');

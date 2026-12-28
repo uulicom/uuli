@@ -5,7 +5,7 @@ import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
-import { effectiveSession } from './mode.ts';
+import { previewSession } from './preview-session.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
@@ -108,6 +108,7 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
     !s ||
     !w.macCommand ||
     w.chat !== turn.chat ||
+    s.chat !== w.chat ||
     (!macCommandsAvailable() && (!desktopBoxAvailable() || !!automatic))
   )
     return false;
@@ -121,7 +122,7 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
     return false;
   const choice = await (await memory()).getSetting<{ profile: string }>(chatChoiceKey(w.chat));
   if (!access.agent || (choice?.profile ?? idOf(access.agent)) !== idOf(turn.agent)) return false;
-  const active: Session | null = await effectiveSession(w.chat);
+  const active: Session | null = await previewSession(s);
   if (
     automatic &&
     (turn.mode !== 'auto' ||

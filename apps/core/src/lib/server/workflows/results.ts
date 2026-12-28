@@ -204,8 +204,11 @@ export async function workflowResults(parent: string, line: string) {
       const changes = (receipt?.changedFiles ?? []).filter((f) =>
         inCopy(join(tree.folder, f.path), tree, access)
       );
+      const { currentPreview } = await import('../live/result-preview.ts');
+      const direct = await currentPreview(parent, line, task, tree.folder);
       copy = {
-        preview: preview && localPreviewUrl(preview.port, preview.launchUrl),
+        control: direct?.id,
+        preview: direct?.url ?? (preview && localPreviewUrl(preview.port, preview.launchUrl)),
         app: appCopy(row, rows, changes),
         changes
       };
@@ -226,8 +229,20 @@ export async function workflowResults(parent: string, line: string) {
 
 export type WorkflowResult = Awaited<ReturnType<typeof workflowResults>>[number];
 
-// A click can only propose a preview. Dispatch rechecks the exact checkout and
-// Developer Mode grant again after the person approves the handoff.
+export async function previewTarget(parent: string, line: string, task: string) {
+  const current = await scope(parent, line);
+  const row = current?.rows.find((r) => r.task === task);
+  if (!current || !row || !current.access.liveWrites) return;
+  const tree = await checkoutOf(row, current.access);
+  if (!tree) return;
+  const changes = (row.receipt?.changedFiles ?? []).filter((f) =>
+    inCopy(join(tree.folder, f.path), tree, current.access)
+  );
+  if (!appCopy(row, current.rows, changes)) return;
+  return { tree, paths: changes.map((f) => f.path), access: current.access };
+}
+
+// Explicit troubleshooting only. Review the proposal before contacting a provider.
 const preparing = new Set<string>();
 export async function proposePreview(parent: string, line: string, task: string) {
   if (preparing.has(task)) return 'waiting';

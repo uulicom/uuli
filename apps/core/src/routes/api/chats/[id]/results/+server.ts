@@ -14,7 +14,8 @@ import {
 const noStore = { headers: { 'cache-control': 'private, no-store' } };
 const id = z.string().min(1).max(160);
 const body = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('preview'), line: id, task: id }),
+  z.strictObject({ action: z.enum(['preview', 'help']), line: id, task: id }),
+  z.strictObject({ action: z.enum(['restart', 'stop']), line: id, task: id, control: id }),
   z.strictObject({ action: z.literal('folder'), line: id, task: id }),
   z.strictObject({ action: z.literal('review'), line: id, task: id, file: z.string().min(1) }),
   z.strictObject({ action: z.literal('copy'), line: id, set: id, item: id, version: id })
@@ -48,13 +49,37 @@ export async function POST({ params, request }) {
       record('file.reuse', { outcome: ok ? 'ready' : 'unavailable' });
     }
   }
-  if (data.action === 'preview') {
+  if (data.action === 'preview' || data.action === 'restart' || data.action === 'stop') {
+    const { controlPreview } = await import('#lib/server/live/result-preview.ts');
+    const status = await controlPreview(
+      params.id,
+      data.line,
+      data.task,
+      data.action,
+      'control' in data ? data.control : undefined
+    );
+    record('chat.preview', {
+      step: 'dev-server',
+      outcome:
+        status === 'ready'
+          ? 'ready'
+          : status === 'stopped' || status === 'declined'
+            ? 'cancelled'
+            : status === 'busy'
+              ? 'retry'
+              : 'failed',
+      reason: 'request'
+    });
+    return json({ status }, noStore);
+  }
+  if (data.action === 'help') {
     return json({ status: await proposePreview(params.id, data.line, data.task) }, noStore);
   }
   if (data.action === 'folder') {
     const copy = await resultCopy(params.id, data.line, data.task);
     return json({ ok: !!copy?.folder && (await openItem(copy.folder)) === true }, noStore);
   }
+  if (data.action !== 'review') error(400);
   const copy = await resultCopy(params.id, data.line, data.task, data.file);
   return json({ patch: copy?.patch, saved: copy?.saved }, noStore);
 }
