@@ -68,6 +68,17 @@ export async function claimPower() {
   }
   return state.job === item && item.job.expires > Date.now() ? item.job : null;
 }
+export async function allowPower(id: unknown) {
+  const item = state.job;
+  if (!item?.claimed || item.job.id !== id || item.job.action.type !== 'awake.change') return false;
+  try {
+    await item.check();
+  } catch {
+    item.finish();
+    return false;
+  }
+  return state.job === item && item.job.expires > Date.now();
+}
 export function finishPower(body: { id: unknown; status: unknown }) {
   const item = state.job;
   if (item?.claimed && item.job.id === body.id)
@@ -87,8 +98,12 @@ async function preferences(p: Peer) {
 export function phoneAwake(transport?: AlertTransport, ready: (p?: Peer) => boolean = () => false) {
   const reviews = new Map<string, { id: string; expires: number; s: PhoneAwake }>();
   let stop = () => {};
-  if (transport) stop = reminders(transport, ready);
+  const routes = new Map<string, string>();
+  if (transport) stop = reminders(transport, ready, routes);
   return {
+    matches(peer: Peer, handle: string) {
+      return routes.get(handle) === pairing(peer);
+    },
     close() {
       stop();
       reviews.clear();
@@ -131,13 +146,18 @@ export function phoneAwake(transport?: AlertTransport, ready: (p?: Peer) => bool
 
 // Only a live, opted-in Relay transport can arm remote reminders. Recheck the
 // native timer at delivery because the computer may have slept or hit cutoff.
-function reminders(transport: AlertTransport, ready: (p?: Peer) => boolean) {
+function reminders(
+  transport: AlertTransport,
+  ready: (p?: Peer) => boolean,
+  routes: Map<string, string>
+) {
   let end: number | null = null,
     closed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   function clear() {
     for (const t of timers) clearTimeout(t);
     timers.clear();
+    routes.clear();
   }
   function observe(s: PhoneAwake) {
     if (s.endsAtMs === end) return;
@@ -166,22 +186,37 @@ function reminders(transport: AlertTransport, ready: (p?: Peer) => boolean) {
       expected > Date.now() &&
       Date.now() <= expected - lead + 60000;
     if (!valid()) return;
-    const current = await askShell(status, () => assertActive(valid));
+    let current: PhoneAwake | undefined;
+    for (let attempt = 0; attempt < 5 && valid(); attempt++) {
+      try {
+        current = await askShell(status, () => assertActive(valid));
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    }
+    if (!current) return;
     if (current.endsAtMs !== expected || !valid()) return;
     const peers = transport.peers();
-    for (const peer of peers) {
-      const mode = await alertDelivery(peer, peers, 'reminder');
-      if (!mode || !(await preferences(peer))[pref]) continue;
-      await assertActive(() => valid() && ready(peer));
-      await transport
-        .send(peer.deviceId, 'reminder', {
-          handle: randomUUID(),
-          group: randomUUID(),
-          quiet: mode.quiet,
-          ttl: Math.min(120, Math.ceil((expected - Date.now()) / 1000))
-        })
-        .catch(() => {});
-    }
+    await Promise.allSettled(
+      peers.map(async (peer) => {
+        const mode = await alertDelivery(peer, peers, 'reminder');
+        if (!mode || !(await preferences(peer))[pref]) return;
+        await assertActive(() => valid() && ready(peer));
+        const handle = randomUUID();
+        routes.set(handle, pairing(peer));
+        await transport
+          .send(peer.deviceId, 'reminder', {
+            handle,
+            group: randomUUID(),
+            quiet: mode.quiet,
+            ttl: Math.min(120, Math.ceil((expected - Date.now()) / 1000))
+          })
+          .catch(() => {
+            routes.delete(handle);
+          });
+      })
+    );
   }
   state.listeners.add(observe);
   return () => {

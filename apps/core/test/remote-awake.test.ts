@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { Peer } from '@uuli/remote-protocol';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('remote-awake');
-const { phoneAwake, claimPower, finishPower } = await import('../src/lib/server/remote/awake.ts');
+const { phoneAwake, claimPower, finishPower, allowPower } =
+  await import('../src/lib/server/remote/awake.ts');
 const peer = { deviceId: crypto.randomUUID() } as Peer;
 const off = { mode: null, startedAtMs: null, endsAtMs: null, minBatteryPercent: 10 };
 const check = async () => {};
@@ -26,6 +27,8 @@ test('one shot confirmation binds the computer state and paired session', async 
   const start = await claimPower();
   assert.ok(start);
   assert.deepEqual(start.expected, off);
+  assert.equal(await allowPower(start.id), true);
+  assert.equal(await allowPower(crypto.randomUUID()), false);
   finishPower({
     id: start.id,
     status: { ...off, mode: 'timed', startedAtMs: 100, endsAtMs: 3600100 }

@@ -305,6 +305,7 @@ export type Result = WorkbenchResult & {
   listDelta?: ListDelta;
   messageDelta?: RowDelta<Message>;
   canKeepAwake?: true;
+  timerReminder?: true;
   awake?: PhoneAwake & { review: string; reminders?: { hour: boolean; final: boolean } };
   alerts?: boolean;
   hasInbox?: true;

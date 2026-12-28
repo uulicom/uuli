@@ -882,6 +882,7 @@ export function desktopBridge(
         return alerts ? alerts.action(peer, action) : {};
       }
       case 'alerts.open':
+        if (power.matches(peer, action.handle)) return { timerReminder: true };
         if (!alerts) throw Error();
         return alerts.action(peer, action);
       case 'artifacts.list':

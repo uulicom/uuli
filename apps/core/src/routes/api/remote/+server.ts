@@ -1,4 +1,4 @@
-import { claimPower, finishPower, observePower } from '#lib/server/remote/awake.ts';
+import { allowPower, claimPower, finishPower, observePower } from '#lib/server/remote/awake.ts';
 import { z } from 'zod';
 import { replySeen } from '#lib/server/remote/alerts.ts';
 import { error, json } from '@sveltejs/kit';
@@ -31,6 +31,7 @@ export async function POST({ request }: { request: Request }) {
     return json({}, { headers });
   }
   if (body?.action === 'awake-claim') return json(await claimPower(), { headers });
+  if (body?.action === 'awake-authorize') return json(await allowPower(body.id), { headers });
   if (body?.action === 'awake-result') return json(finishPower(body), { headers });
   if (body?.action === 'awake-observe') return json(observePower(body), { headers });
   const input = choice.safeParse(body);

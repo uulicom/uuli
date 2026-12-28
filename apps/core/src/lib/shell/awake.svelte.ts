@@ -219,6 +219,15 @@ export async function respondToPhone() {
     accept(current);
     const action = job.action;
     if (action.type === 'awake.change') {
+      const checkedRevision = revision;
+      if (
+        !(await powerPost('awake-authorize', { id: job.id })) ||
+        checkedRevision !== revision ||
+        !shell ||
+        awake.busy ||
+        Date.now() >= job.expires
+      )
+        return;
       const exp = job.expected;
       if (
         !exp ||
