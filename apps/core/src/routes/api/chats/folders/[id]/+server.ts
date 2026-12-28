@@ -7,6 +7,7 @@ import {
   folderAccess,
   folderView
 } from '#lib/server/folder-defaults.ts';
+import { firstChatSetup, setupFirstChat } from '#lib/server/first-chat.ts';
 import { record } from '#lib/server/diagnostics.ts';
 
 export async function POST({ params, request }) {
@@ -43,8 +44,13 @@ export async function POST({ params, request }) {
 }
 
 export async function GET({ params, url }) {
+  const chat = url.searchParams.get('setup');
   return json(
-    url.searchParams.has('access') ? await folderAccess(params.id) : await folderView(params.id),
+    chat
+      ? await firstChatSetup(params.id, chat)
+      : url.searchParams.has('access')
+        ? await folderAccess(params.id)
+        : await folderView(params.id),
     { headers: { 'cache-control': 'no-store' } }
   );
 }
@@ -52,12 +58,15 @@ export async function GET({ params, url }) {
 export async function PUT({ params, request }) {
   try {
     const data = await request.json().catch(() => null);
-    const defaults = await saveDefaults(
-      params.id,
-      data,
-      undefined,
-      data?.developer === true ? { connections: [] } : undefined
-    );
+    const defaults =
+      data?.setupChat !== undefined
+        ? await setupFirstChat(params.id, data)
+        : await saveDefaults(
+            params.id,
+            data,
+            undefined,
+            data?.developer === true ? { connections: [] } : undefined
+          );
     record('chat.modelChoice', {
       scope: 'folder',
       outcome: defaults.choice || defaults.project ? 'saved' : 'reset'

@@ -1,7 +1,8 @@
 <script lang="ts">
   import ChatProject from '#lib/chats/ChatProject.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
-  import { archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
+  import FirstChatSetup from '#lib/chats/FirstChatSetup.svelte';
+  import { folders, archiveChats, unarchiveChats } from '#lib/chats/folders.svelte.ts';
   import {
     openClips,
     asksForFrames,
@@ -177,7 +178,7 @@
   import HostPicker from '#lib/chats/HostPicker.svelte';
   import ProjectActions from '#lib/chats/ProjectActions.svelte';
   import BuilderWorkbench from '#lib/chats/BuilderWorkbench.svelte';
-  import { library as projectLibrary } from '#lib/chats/projects.svelte.ts';
+  import { library as projectLibrary, refreshProjects } from '#lib/chats/projects.svelte.ts';
   import { palette } from '#lib/shell/palette.svelte.ts';
   import type { Command } from '#lib/ui/commands.ts';
   import type { DiffPage } from '#lib/chats/diff-types.ts';
@@ -3170,56 +3171,96 @@
                 {/if}
               </div>
             {:else if !thinking}
-              <div
-                class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
-              >
-                <div>
-                  {#if platform.sample}
-                    <h2 class="text-heading font-semibold">Try a draft</h2>
-                    <p class="text-content-muted text-body mt-1">
-                      Type a message to see how it fits. The sample clears your draft when you close
-                      it.
-                    </p>
-                  {:else if composer.reference}
-                    {@const source = composer.reference.provider}
-                    <div class="flex justify-center" aria-hidden="true">
-                      <WorkerIdentity
-                        iconOnly
-                        size={48}
-                        spec={{
-                          provider:
-                            source === 'Claude Code'
-                              ? 'claude'
-                              : source === 'Codex'
-                                ? 'codex'
-                                : 'agy',
-                          mode: 'ask'
-                        }}
-                      />
-                    </div>
-                    <h2 class="text-heading mt-3 font-semibold">Continue from {source}</h2>
-                    <p class="text-content-secondary text-body mt-1">
-                      Review your message below. When you send it, {currentAI
-                        ? AI_NAME[currentAI]
-                        : 'your AI'} can read the selected session.
-                    </p>
-                  {:else if specialist}
-                    <AgentFace agent={specialist} size={74} />
-                    <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
-                    <p class="text-content-secondary mt-1">{roleLabel(specialist)}</p>
-                  {:else}
-                    <h2 class="text-heading font-semibold">What's on your mind?</h2>
-                    <p class="text-content-muted text-body mt-1">
-                      Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
-                    </p>
-                  {/if}
+              {@const setupFolder =
+                chat?.folder_id &&
+                !chat.context &&
+                !chat.agentId &&
+                !chat.private &&
+                !chat.count &&
+                !room &&
+                !platform.sample &&
+                !composer.reference &&
+                platform.worktreeHandoffs &&
+                selected?.privateMode === false
+                  ? folders.list.find((f) => f.id === chat?.folder_id)
+                  : undefined}
+              {#snippet welcome()}
+                <div
+                  class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
+                >
+                  <div>
+                    {#if platform.sample}
+                      <h2 class="text-heading font-semibold">Try a draft</h2>
+                      <p class="text-content-muted text-body mt-1">
+                        Type a message to see how it fits. The sample clears your draft when you
+                        close it.
+                      </p>
+                    {:else if composer.reference}
+                      {@const source = composer.reference.provider}
+                      <div class="flex justify-center" aria-hidden="true">
+                        <WorkerIdentity
+                          iconOnly
+                          size={48}
+                          spec={{
+                            provider:
+                              source === 'Claude Code'
+                                ? 'claude'
+                                : source === 'Codex'
+                                  ? 'codex'
+                                  : 'agy',
+                            mode: 'ask'
+                          }}
+                        />
+                      </div>
+                      <h2 class="text-heading mt-3 font-semibold">Continue from {source}</h2>
+                      <p class="text-content-secondary text-body mt-1">
+                        Review your message below. When you send it, {currentAI
+                          ? AI_NAME[currentAI]
+                          : 'your AI'} can read the selected session.
+                      </p>
+                    {:else if specialist}
+                      <AgentFace agent={specialist} size={74} />
+                      <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
+                      <p class="text-content-secondary mt-1">{roleLabel(specialist)}</p>
+                    {:else}
+                      <h2 class="text-heading font-semibold">What's on your mind?</h2>
+                      <p class="text-content-muted text-body mt-1">
+                        Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
+                      </p>
+                    {/if}
+                  </div>
+                  <div class="flex flex-wrap justify-center gap-1.5">
+                    {#each room || platform.sample || composer.reference ? [] : SUGGEST as s (s)}
+                      <Chip onclick={() => submit(s)}>{s}</Chip>
+                    {/each}
+                  </div>
                 </div>
-                <div class="flex flex-wrap justify-center gap-1.5">
-                  {#each room || platform.sample || composer.reference ? [] : SUGGEST as s (s)}
-                    <Chip onclick={() => submit(s)}>{s}</Chip>
-                  {/each}
-                </div>
-              </div>
+              {/snippet}
+              {#if setupFolder}
+                {#key id + ':' + setupFolder.id}
+                  <FirstChatSetup
+                    folder={setupFolder}
+                    chat={id}
+                    changed={(target, enabled) => {
+                      folders.accessRevision++;
+                      void refreshProjects();
+                      if (target !== id) return;
+                      window.dispatchEvent(new Event('uuli-chat-models'));
+                      void work.load(id);
+                      toast(
+                        enabled
+                          ? 'Developer Mode is on. This chat now uses Auto.'
+                          : 'Project created for this folder.'
+                      );
+                    }}
+                    finish={() => box?.focus()}
+                  >
+                    {@render welcome()}
+                  </FirstChatSetup>
+                {/key}
+              {:else}
+                {@render welcome()}
+              {/if}
             {/if}
           {/each}
           {#if room && invitation && specialist && !thinking && !chat?.private}
