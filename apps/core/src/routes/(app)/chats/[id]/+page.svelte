@@ -2185,7 +2185,14 @@
                 toggleTerminal={() => terminalDrawer?.toggle()}
               />{/key}
           {/if}
-          {#if platform.macDesktop || platform.projectCommands}<ChatResources chat={id} />{/if}
+        {/if}
+        {#if platform.projectDesktop}
+          <ChatResources
+            chat={id}
+            local={localProject && !!(platform.macDesktop || platform.projectCommands)}
+            inspectTerminal={terminalDrawer ? (tab) => terminalDrawer?.inspect(tab) : undefined}
+            removed={(tab) => terminalDrawer?.forget(tab)}
+          />
         {/if}
         {#if chat && !chat.archived_at && (platform.projectDesktop || !roomContext?.startsWith('handoff:'))}
           <div class="col-span-full flex min-w-0 flex-wrap items-center gap-1 text-small">

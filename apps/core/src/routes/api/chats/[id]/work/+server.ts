@@ -221,6 +221,16 @@ export async function GET({ params, url }) {
  */
 export async function POST({ params, request }) {
   const body = (await request.json()) as Record<string, unknown>;
+  if (body.terminalEnd === 'ended' || body.terminalEnd === 'failed') {
+    record('chat.terminalEnd', { outcome: body.terminalEnd });
+    return json({ ok: true });
+  }
+  if (typeof body.endTerminal === 'string') {
+    const { terminalEndGrant } = await import('#lib/server/sign-in.ts');
+    const grant = terminalEndGrant(params.id, body.endTerminal);
+    if (!grant) error(403);
+    return json(grant, { headers: { 'cache-control': 'no-store' } });
+  }
   if (body.terminal === true) {
     const { terminalScope, actionRequest } = await import('#lib/server/live/terminal.ts');
     const task = actionRequest.optional().safeParse(body.projectAction);

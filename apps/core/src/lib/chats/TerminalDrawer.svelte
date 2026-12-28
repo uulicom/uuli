@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { toast } from '../ui/toast.svelte.ts';
   import { Refused } from '../api.ts';
   import type { ApprovedAction } from './repo-config.ts';
   import { platform } from '../platform.svelte.ts';
@@ -121,16 +122,51 @@
     message = '';
     try {
       await client.close(id);
-      tabs = tabs.filter((t) => t.ptyId !== id);
-      panes = panes.filter((p) => p !== id);
-      if (id === active) select(panes[0] ?? tabs.at(-1)?.ptyId ?? '');
-      if (!tabs.length) hide();
+      forget(id);
     } catch (e) {
       problem(e);
     } finally {
       busy = false;
     }
   }
+  export function forget(id: string) {
+    if (!tabs.some((t) => t.ptyId === id)) return;
+    tabs = tabs.filter((t) => t.ptyId !== id);
+    panes = panes.filter((p) => p !== id);
+    if (!tabs.length) {
+      active = '';
+      hide();
+    } else if (id === active) select(panes[0] ?? tabs.at(-1)!.ptyId);
+  }
+
+  // A status click can only reattach. Never fall back to starting a shell,
+  // switching checkouts or opening an external app when the target is gone.
+  export async function inspect(id: string) {
+    if (busy || ended) return;
+    busy = true;
+    try {
+      const listing = await client.list();
+      if (ended) return;
+      if (!listing.tabs.some((t) => t.ptyId === id && t.alive)) throw Error();
+      tabs = listing.tabs;
+      shells = listing.shells;
+      panes = [id];
+      active = id;
+      message = '';
+      recovery = undefined;
+      ready = true;
+      opened = true;
+      onvisibility?.(true);
+    } catch {
+      if (!ended)
+        toast(
+          'This terminal isn’t available in the current workspace. You can still end it from the chat header.'
+        );
+    } finally {
+      busy = false;
+    }
+  }
+
   function hide() {
     opened = false;
     onvisibility?.(false);

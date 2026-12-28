@@ -292,6 +292,8 @@ fn main() {
         microphone::voice_inputs,
         tray_lifecycle::quit_review,
         pty::pty_list,
+        pty::pty_activity,
+        pty::pty_end,
         pty::pty_create,
         pty::pty_attach,
         pty::pty_write,
@@ -312,6 +314,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         tray_lifecycle::quit_review,
         pty::pty_list,
+        pty::pty_activity,
+        pty::pty_end,
         pty::pty_create,
         pty::pty_attach,
         pty::pty_write,
@@ -336,6 +340,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         tray_lifecycle::quit_review,
         pty::pty_list,
+        pty::pty_activity,
+        pty::pty_end,
         pty::pty_create,
         pty::pty_attach,
         pty::pty_write,

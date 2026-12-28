@@ -8,6 +8,8 @@
   "permissions": [
     "allow-pty-create",
     "allow-pty-list",
+    "allow-pty-activity",
+    "allow-pty-end",
     "allow-pty-attach",
     "allow-pty-write",
     "allow-pty-resize",

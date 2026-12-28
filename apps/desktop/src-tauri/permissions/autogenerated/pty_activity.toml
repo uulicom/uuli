@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pty-activity"
+description = "Enables the pty_activity command without any pre-configured scope."
+commands.allow = ["pty_activity"]
+
+[[permission]]
+identifier = "deny-pty-activity"
+description = "Denies the pty_activity command without any pre-configured scope."
+commands.deny = ["pty_activity"]

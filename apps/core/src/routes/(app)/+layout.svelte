@@ -5,6 +5,8 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { restoreTyping } from '#lib/unfinished.svelte.ts';
   onMount(restoreTyping);
+  import { watchTerminals } from '#lib/chats/terminal-activity.svelte.ts';
+  onMount(watchTerminals);
   import { startHud } from '#lib/settings/hud.svelte.ts';
   onMount(() => {
     if (platform.os !== 'darwin' && !platform.sample) void startHud();

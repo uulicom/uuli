@@ -260,7 +260,14 @@
         >
           <Icon name="dock-full" size={17} />
         </button>
-        <button class={button} title="Close workbench" aria-label="Close workbench" onclick={close}>
+        <button
+          class={button}
+          title={selected === 'terminal'
+            ? 'Hide workbench and keep terminals running'
+            : 'Close workbench'}
+          aria-label="Close workbench"
+          onclick={close}
+        >
           <Icon name="x" size={17} />
         </button>
       </nav>

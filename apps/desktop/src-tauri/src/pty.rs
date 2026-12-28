@@ -107,15 +107,19 @@ struct Ticket {
 }
 
 impl Grant {
-    fn verify(&self, key: &str, now: u64, path: &str, closing: bool) -> Result<Scope> {
+    fn authenticate(&self, key: &str, domain: &[u8]) -> Result<()> {
         if self.payload.len() > 32768 || self.signature.len() != 44 {
             return Err(DENIED);
         }
         let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| DENIED)?;
-        mac.update(b"uuli-terminal-v1\0");
+        mac.update(domain);
         mac.update(self.payload.as_bytes());
         mac.verify_slice(&STANDARD.decode(&self.signature).map_err(|_| DENIED)?)
             .map_err(|_| DENIED)?;
+        Ok(())
+    }
+    fn verify(&self, key: &str, now: u64, path: &str, closing: bool) -> Result<Scope> {
+        self.authenticate(key, b"uuli-terminal-v1\0")?;
         let ticket: Ticket = serde_json::from_str(&self.payload).map_err(|_| DENIED)?;
         let dedicated = match &ticket.scope.phone_start {
             Some(id)
@@ -148,24 +152,30 @@ impl Grant {
         self.window_scope(window, false)
     }
     fn window_scope(&self, window: &WebviewWindow, closing: bool) -> Result<Scope> {
-        let url = window.url().map_err(|_| DENIED)?;
-        if window.label() != crate::MAIN
-            || url.scheme() != "http"
-            || url.host_str() != Some("127.0.0.1")
-            || url.port() != Some(PORT.load(std::sync::atomic::Ordering::Relaxed))
-        {
-            return Err(DENIED);
-        }
         self.verify(
             server::key().ok_or(DENIED)?,
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| DENIED)?
-                .as_millis() as u64,
-            url.path(),
+            now_ms()?,
+            dashboard(window)?.path(),
             closing,
         )
     }
+}
+fn now_ms() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| DENIED)?
+        .as_millis() as u64)
+}
+fn dashboard(window: &WebviewWindow) -> Result<tauri::Url> {
+    let url = window.url().map_err(|_| DENIED)?;
+    if window.label() != crate::MAIN
+        || url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port() != Some(PORT.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        return Err(DENIED);
+    }
+    Ok(url)
 }
 
 static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
@@ -701,6 +711,104 @@ fn find(scope: &Scope, id: &str) -> Result<Arc<Session>> {
     }
     Ok(session)
 }
+// Outside the owning chat the sidebar only needs one chat ID per live tab.
+// Never return command lines, paths, PIDs, grants or terminal data here.
+#[derive(Serialize)]
+pub struct Activity {
+    chat: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<Detail>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detail {
+    pty_id: String,
+    title: String,
+    number: usize,
+    remote: bool,
+    phone_start: Option<String>,
+}
+
+fn activity(tabs: &[Arc<Session>], path: &str) -> Vec<Activity> {
+    tabs.iter()
+        .enumerate()
+        .filter_map(|(index, tab)| {
+            let info = lock(&tab.info);
+            if !info.alive {
+                return None;
+            }
+            let chat = tab.scope.chat.clone();
+            let detail = (path == format!("/chats/{chat}")).then(|| Detail {
+                pty_id: info.pty_id.clone(),
+                title: info.title.clone(),
+                // Match the drawer, including tabs retained for their exit output.
+                number: 1 + tabs[..index]
+                    .iter()
+                    .filter(|other| other.scope == tab.scope)
+                    .count(),
+                remote: tab.scope.remote.is_some(),
+                phone_start: tab.scope.phone_start.clone(),
+            });
+            Some(Activity { chat, detail })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn pty_activity(window: WebviewWindow) -> Result<Vec<Activity>> {
+    let url = dashboard(&window)?;
+    Ok(activity(&lock(&TABS), url.path()))
+}
+
+// A checkout can disappear while its shell is still alive. A fresh end-only
+// ticket names a unique tab in this launch, never a PID or a new checkout.
+// It cannot attach, read, start or type, and cannot control a phone session.
+#[derive(Deserialize)]
+struct EndTicket {
+    chat: String,
+    tab: String,
+    expires: u64,
+}
+
+fn end_target(
+    tabs: &[Arc<Session>],
+    grant: &Grant,
+    key: &str,
+    now: u64,
+    path: &str,
+) -> Result<Arc<Session>> {
+    grant.authenticate(key, b"uuli-terminal-end-v1\0")?;
+    let ticket: EndTicket = serde_json::from_str(&grant.payload).map_err(|_| DENIED)?;
+    if ticket.expires <= now
+        || ticket.expires > now + 65_000
+        || path != format!("/chats/{}", ticket.chat)
+    {
+        return Err(DENIED);
+    }
+    tabs.iter()
+        .find(|s| {
+            s.scope.chat == ticket.chat && s.scope.phone_start.is_none() && {
+                let info = lock(&s.info);
+                info.pty_id == ticket.tab && info.alive
+            }
+        })
+        .cloned()
+        .ok_or(CLOSED)
+}
+
+#[tauri::command]
+pub async fn pty_end(window: WebviewWindow, grant: Grant) -> Result<()> {
+    let url = dashboard(&window)?;
+    let session = end_target(
+        &lock(&TABS),
+        &grant,
+        server::key().ok_or(DENIED)?,
+        now_ms()?,
+        url.path(),
+    )?;
+    close_tab(session).await
+}
+
 #[derive(Serialize)]
 pub struct Listing {
     tabs: Vec<Tab>,
@@ -816,7 +924,10 @@ pub async fn pty_close(window: WebviewWindow, grant: Grant, pty_id: String) -> R
     if let Some(remote) = &mut scope.remote {
         remote.open = false;
     }
-    let session = find(&scope, &pty_id)?;
+    close_tab(find(&scope, &pty_id)?).await
+}
+
+async fn close_tab(session: Arc<Session>) -> Result<()> {
     blocking(move || {
         session.reap(true);
         lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
@@ -986,6 +1097,53 @@ mod tests {
         tab.reap(true);
         panic!("shell output did not contain the expected response");
     }
+    #[test]
+    fn activity_is_live_only_and_cleanup_is_exact_and_end_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().canonicalize().unwrap();
+        let spawn = || Session::spawn(sample(&path), interactive(), dimensions(80, 20)).unwrap();
+        let first = spawn();
+        let second = spawn();
+        let tabs = [first.clone(), second.clone()];
+        let counts = activity(&tabs, "/chats/other");
+        assert_eq!(
+            serde_json::to_value(counts).unwrap(),
+            serde_json::json!([{"chat":"test"},{"chat":"test"}])
+        );
+        let key = server::new_key().unwrap();
+        let signed = |id: &str, chat: &str| {
+            let payload = serde_json::json!({"chat":chat,"tab":id,"expires":30000}).to_string();
+            let mut signer = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
+            signer.update(b"uuli-terminal-end-v1\0");
+            signer.update(payload.as_bytes());
+            Grant {
+                payload,
+                signature: STANDARD.encode(signer.finalize().into_bytes()),
+            }
+        };
+        let id = lock(&first.info).pty_id.clone();
+        let grant = signed(&id, "test");
+        let route = "/chats/test";
+        assert!(grant.verify(&key, 500, route, true).is_err());
+        assert!(end_target(&tabs, &grant, &key, 500, "/chats/other").is_err());
+        assert!(end_target(&tabs, &grant, &key, 30000, route).is_err());
+        let other_key = server::new_key().unwrap();
+        assert!(end_target(&tabs, &grant, &other_key, 500, route).is_err());
+        assert!(end_target(&tabs, &signed(&id, "other"), &key, 500, "/chats/other").is_err());
+        assert!(end_target(&tabs, &signed("no such tab", "test"), &key, 500, route).is_err());
+        let target = end_target(&tabs, &grant, &key, 500, route).unwrap();
+        assert!(Arc::ptr_eq(&target, &first));
+        assert!(target.reap(true));
+        assert!(end_target(&tabs, &grant, &key, 500, route).is_err());
+        let live = activity(&tabs, route);
+        assert_eq!(live.len(), 1);
+        let detail = live[0].detail.as_ref().unwrap();
+        assert_eq!(detail.number, 2);
+        assert_eq!(detail.pty_id, lock(&second.info).pty_id);
+        assert!(second.reap(true));
+        assert!(activity(&tabs, route).is_empty());
+    }
+
     #[test]
     fn tab_echo_resize_reattach_and_close() {
         let tmp = tempfile::tempdir().unwrap();

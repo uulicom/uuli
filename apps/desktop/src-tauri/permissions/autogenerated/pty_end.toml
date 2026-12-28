@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pty-end"
+description = "Enables the pty_end command without any pre-configured scope."
+commands.allow = ["pty_end"]
+
+[[permission]]
+identifier = "deny-pty-end"
+description = "Denies the pty_end command without any pre-configured scope."
+commands.deny = ["pty_end"]
