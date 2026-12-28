@@ -1,4 +1,9 @@
 <script lang="ts">
+  import StarInvite from './StarInvite.svelte';
+  import { unfinished } from '#lib/unfinished.svelte.ts';
+  import { palette } from './palette.svelte.ts';
+  import { toasts } from '#lib/ui/toast.svelte.ts';
+  import { updates } from '#lib/settings/updates.svelte.ts';
   import { page } from '$app/state';
   import { SvelteSet } from 'svelte/reactivity';
   import { chats, loadChats, readAgain, workflowReviews } from '#lib/chats/store.svelte.ts';
@@ -71,3 +76,7 @@
     };
   });
 </script>
+
+{#if page.url.pathname.startsWith('/chats/') && page.params.id && !palette.open && !updates.review && !toasts.list.length && !permits.asks.length && !unfinished('chat:' + page.params.id).entry && !hudRows.some((row) => row.status !== 'finished' || row.reviews)}
+  {#key page.params.id}<StarInvite place="idle" />{/key}
+{/if}

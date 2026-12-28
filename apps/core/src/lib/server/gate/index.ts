@@ -94,6 +94,7 @@ export const EXITS = {
   'remote-blob': OWN_WORDS,
   'remote-push': OWN_WORDS,
   telemetry: OWN_WORDS,
+  'github-star': OWN_WORDS,
   'provider-login': OWN_WORDS,
   'remote-ssh': OWN_WORDS,
   models: OWN_WORDS,

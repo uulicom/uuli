@@ -38,6 +38,7 @@ export const AI_PURPOSES = {
   'remote-blob': { label: 'Transferring an encrypted attachment', tools: false },
   'remote-push': { label: 'Waking a paired phone', tools: false },
   telemetry: { label: 'Sharing optional diagnostics', tools: false },
+  'github-star': { label: 'GitHub accounts and starring Uuli', tools: false },
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
   'remote-ssh': { label: 'Connecting to a project host', tools: false },
@@ -70,6 +71,7 @@ export type AiPurpose = Exclude<
   | 'send'
   | `remote-${string}`
   | 'telemetry'
+  | 'github-star'
   | 'provider-login'
   | 'install'
   | 'models'

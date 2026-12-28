@@ -41,6 +41,7 @@
   import type { Placed } from '#lib/keepers/order-types.ts';
   import OrderRow from '#lib/keepers/OrderRow.svelte';
   import { homeRequests } from '#lib/permits/permits.svelte.ts';
+  import StarInvite from '#lib/shell/StarInvite.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { starterFaces } from '#lib/chats/starter-faces.ts';
   import { kept, refreshKept, waitingCount } from '#lib/keepers/store.svelte.ts';
@@ -611,6 +612,9 @@
             {/if}
             Learn Uuli
           </button>
+        {/if}
+        {#if returning && !detail && !panel && !composer.text && !composer.files.length && !starting}
+          <StarInvite place="home" />
         {/if}
         {#if !returning}{@render daily()}{/if}
       </div>
