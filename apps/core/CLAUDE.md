@@ -309,7 +309,7 @@ Decisions for the first run: `docs/decisions/2026-12-06_the-first-run-reads-with
 
 ## Software updates
 
-Only the Software updates panel polls `src/lib/settings/updates.svelte.ts`. Installed desktop apps offer verified updates at launch on the bundled splash. Linux requires system approval and skips overnight scheduling. Launch approval expires if either idle check fails. The shell posts through `/api/updates` with the window cookie and the launch key. `src/lib/server/updates.ts` holds release choices in memory. Only the automatic check preference and local hour are saved.
+The main layout's `UpdateBanner.svelte` and Software updates share one local status reader. The installed shell posts through `/api/updates` with the window cookie and launch key. `src/lib/server/updates.ts` tracks separate download and restart choices for the offered version. Linux requires system approval and skips overnight scheduling. See `docs/decisions/2026-12-12_mac-updates-wait-for-you.md`.
 
 ## Tests
 

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 static START: Once = Once::new();
@@ -55,20 +55,7 @@ pub fn enabled() -> bool {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Phase {
-    Waiting,
-    Checking,
-    Offer,
-    Downloading,
-    Installing,
-    Failed,
-    Open,
-}
-
-// Both the local splash and Settings read the same snapshot. Chunk callbacks
-// only count bytes. They never wait on the core or send a request per chunk.
+// Chunk callbacks only count bytes. They never wait on the core.
 #[derive(Clone, Copy)]
 struct Transfer {
     received: u64,
@@ -148,146 +135,22 @@ const NETWORK_FAILED: &str =
 const VERIFY_FAILED: &str = "Uuli couldn’t verify the update. Nothing was installed.";
 const SAVE_FAILED: &str = "Uuli couldn’t save the update. Check the available disk space.";
 
-struct Launch {
-    transfer: Option<Transfer>,
-    failure: Option<&'static str>,
-    phase: Phase,
-    version: String,
-    last_poll: Option<Instant>,
-}
+static TRANSFER: Mutex<Option<Transfer>> = Mutex::new(None);
 
-impl Launch {
-    const fn new() -> Self {
-        Self {
-            phase: Phase::Waiting,
-            transfer: None,
-            failure: None,
-            version: String::new(),
-            last_poll: None,
-        }
-    }
-
-    fn progress(&self) -> Option<Value> {
-        self.transfer.map(|t| t.snapshot(Instant::now()))
-    }
-
-    fn status(&self) -> Value {
-        let progress = self.progress();
-        json!({"systemApproval":cfg!(target_os = "linux"),"phase":self.phase,"version":self.version,"progress":progress,"failure":self.failure})
-    }
-
-    fn offer(&mut self, version: &str) {
-        if self.phase == Phase::Checking {
-            self.version = version.to_owned();
-            self.phase = Phase::Offer;
-        }
-    }
-
-    fn choose(&mut self, action: &str, version: Option<&str>) {
-        match action {
-            "open" if !matches!(self.phase, Phase::Waiting | Phase::Installing) => {
-                self.phase = Phase::Open
-            }
-            "install" if self.phase == Phase::Offer && version == Some(self.version.as_str()) => {
-                self.phase = Phase::Downloading
-            }
-            _ => {}
-        }
-    }
-
-    fn finish(&mut self) {
-        self.phase = match self.phase {
-            Phase::Downloading | Phase::Installing | Phase::Offer | Phase::Failed => Phase::Failed,
-            _ => Phase::Open,
-        };
-    }
-}
-
-static LAUNCH: Mutex<Launch> = Mutex::new(Launch::new());
-
-// Only the local loading window has this command. No release URL or package
-// ever comes from the page, and a late choice cannot authorize another version.
-pub fn launch_update(action: String, version: Option<String>) -> Value {
-    let mut launch = LAUNCH.lock().unwrap();
-    launch.last_poll = Some(Instant::now());
-    launch.choose(&action, version.as_deref());
-    launch.status()
-}
-
-// Keep the supervisor free to reap Node during installation. A core restart
-// while the offer is visible must not create a second window or updater.
-pub fn watch(app: AppHandle, port: u16, open: impl FnOnce(AppHandle) + Send + 'static) {
-    let mut first = false;
+pub fn watch(app: AppHandle, port: u16) {
     START.call_once(|| {
-        first = true;
-        LAUNCH.lock().unwrap().phase = Phase::Checking;
-        let worker = app.clone();
-        thread::spawn(move || run(worker, port));
+        thread::spawn(move || run(app, port));
     });
-    if first {
-        thread::spawn(move || {
-            wait_for_launch(&app);
-            open(app);
-        });
-    } else if LAUNCH.lock().unwrap().phase == Phase::Open {
-        open(app);
-    }
 }
 
-const POLL: Duration = Duration::from_millis(100);
-
-fn wait_for_launch(app: &AppHandle) {
-    let start = Instant::now();
-    loop {
-        let closed = app.get_webview_window(crate::LOADING).is_none();
-        {
-            let mut launch = LAUNCH.lock().unwrap();
-            // Don't hold the app hostage to the network or a missing splash script.
-            if closed
-                || (start.elapsed() >= Duration::from_secs(5)
-                    && (launch.phase == Phase::Checking
-                        || launch
-                            .last_poll
-                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))))
-            {
-                launch.choose("open", None);
-            }
-            if launch.phase == Phase::Open {
-                return;
-            }
-        }
-        thread::sleep(POLL);
-    }
-}
-
-// Once the signed archive is ready, wait only if the offer is still on screen.
-// Opening Uuli during the download withdraws the choice before it reaches Node.
-fn launch_install() -> bool {
-    loop {
-        {
-            let mut launch = LAUNCH.lock().unwrap();
-            match launch.phase {
-                Phase::Offer => (),
-                Phase::Downloading => {
-                    launch.phase = Phase::Installing;
-                    return true;
-                }
-                _ => return false,
-            }
-        }
-        thread::sleep(POLL);
-    }
-}
-
-fn tell(port: u16, phase: &str, version: Option<&str>, launch: bool) -> Option<Value> {
-    let mut body = json!({"phase":phase,"version":version,"launch":launch,"terminals":crate::pty::active_count()});
+fn tell(port: u16, phase: &str, version: Option<&str>, failure: Option<&str>) -> Option<Value> {
+    let mut body = json!({"phase":phase,"version":version,"terminals":crate::pty::active_count()});
     if phase == "downloading" {
-        body["progress"] = json!(LAUNCH.lock().unwrap().progress());
+        body["progress"] = json!(TRANSFER.lock().unwrap().map(|t| t.snapshot(Instant::now())));
     } else if phase == "failed" {
-        body["failure"] = json!(LAUNCH.lock().unwrap().failure);
+        body["failure"] = json!(failure);
     }
-    let body = body.to_string();
-    let (status, answer) = server::update_request(port, &body)?;
+    let (status, answer) = server::update_request(port, &body.to_string())?;
     if status != 200 {
         return None;
     }
@@ -336,6 +199,108 @@ fn matches_file(signature: &str, url: &str, version: &str) -> bool {
         })
 }
 
+const EARLY_SECONDS: i64 = 3 * 60 * 60;
+
+// One local draw for this release. Never send a device ID or the draw to GitHub.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Rollout {
+    version: String,
+    early: bool,
+    first_seen: i64,
+    published: Option<i64>,
+}
+
+fn publication(data: &Value, version: &str) -> Option<i64> {
+    if data["tag_name"] != format!("v{version}")
+        || data["draft"] != false
+        || data["prerelease"] != false
+    {
+        return None;
+    }
+    time::OffsetDateTime::parse(
+        data["published_at"].as_str()?,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()
+    .map(|t| t.unix_timestamp())
+}
+
+async fn published_at(version: &str) -> Option<i64> {
+    let client = reqwest::Client::builder()
+        .user_agent("Uuli-Updater")
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let mut response = client
+        .get(format!(
+            "https://api.github.com/repos/uulicom/uuli/releases/tags/v{version}"
+        ))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    publication(&serde_json::from_slice(&bytes).ok()?, version)
+}
+
+fn eligible(path: &Path, version: &str) -> bool {
+    rollout(
+        path,
+        version,
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+        || getrandom::u32().ok(),
+        || tauri::async_runtime::block_on(published_at(version)),
+    )
+}
+
+fn rollout(
+    path: &Path,
+    version: &str,
+    now: i64,
+    draw: impl FnOnce() -> Option<u32>,
+    published: impl FnOnce() -> Option<i64>,
+) -> bool {
+    let saved = fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Rollout>(&data).ok())
+        .filter(|r| r.version == version);
+    let fresh = saved.is_none();
+    let mut r = saved.unwrap_or_else(|| Rollout {
+        version: version.to_owned(),
+        early: draw().is_some_and(|n| n < u32::MAX / 10),
+        first_seen: now,
+        published: None,
+    });
+    // If GitHub's metadata API is offline or rate limited, first observation
+    // is a conservative upper bound. Try for the actual time on the next check.
+    let mut changed = fresh;
+    if !r.early && r.published.is_none() && now.saturating_sub(r.first_seen) < EARLY_SECONDS {
+        r.published = published().filter(|&t| t > 0 && t <= now);
+        changed |= r.published.is_some();
+    }
+    let public = now.saturating_sub(r.published.unwrap_or(r.first_seen)) >= EARLY_SECONDS;
+    if changed {
+        let save = || -> std::io::Result<()> {
+            let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+            serde_json::to_writer(&mut tmp, &r)?;
+            tmp.persist(path)?;
+            Ok(())
+        };
+        if save().is_err() {
+            return public;
+        }
+    }
+    r.early || public
+}
+
 fn check(app: &AppHandle) -> Result<Option<Update>, String> {
     let updater = app
         .updater_builder()
@@ -379,57 +344,47 @@ fn cached(update: &Update, path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn prepare(app: &AppHandle, port: u16, path: &Path) -> Result<Option<Update>, &'static str> {
-    LAUNCH.lock().unwrap().failure = None;
-    let Some(mut update) = check(app).map_err(|_| CHECK_FAILED)? else {
-        let _ = fs::remove_file(path);
-        return Ok(None);
-    };
-    LAUNCH.lock().unwrap().offer(&update.version);
-    if cached(&update, path).is_none() {
-        update.timeout = Some(Duration::from_secs(15 * 60));
-        LAUNCH.lock().unwrap().transfer = Some(Transfer::new(Instant::now()));
-        let result = thread::scope(|scope| {
-            // Join the reporter before ready/failed so a late sample cannot undo it.
-            let (done, stop) = std::sync::mpsc::channel::<()>();
-            let version = &update.version;
-            scope.spawn(move || loop {
-                tell(port, "downloading", Some(version), false);
-                if !matches!(
-                    stop.recv_timeout(Duration::from_millis(600)),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    break;
-                }
-            });
-            let result = download(&update, path);
-            drop(done);
-            result
+fn prepare(mut update: Update, port: u16, path: &Path) -> Result<(), &'static str> {
+    update.timeout = Some(Duration::from_secs(15 * 60));
+    *TRANSFER.lock().unwrap() = Some(Transfer::new(Instant::now()));
+    let result = thread::scope(|scope| {
+        // Join the reporter before ready/failed so a late sample cannot undo it.
+        let (done, stop) = std::sync::mpsc::channel::<()>();
+        let version = &update.version;
+        scope.spawn(move || loop {
+            tell(port, "downloading", Some(version), None);
+            if !matches!(
+                stop.recv_timeout(Duration::from_millis(600)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                break;
+            }
         });
-        LAUNCH.lock().unwrap().transfer = None;
-        result?;
-    }
-    Ok(Some(update))
+        let result = download(&update, path);
+        drop(done);
+        result
+    });
+    *TRANSFER.lock().unwrap() = None;
+    result
 }
 
 fn download(update: &Update, path: &Path) -> Result<(), &'static str> {
     let bytes = tauri::async_runtime::block_on(update.download(
         |bytes, total| {
-            if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+            if let Some(t) = TRANSFER.lock().unwrap().as_mut() {
                 t.chunk(bytes, total, Instant::now());
             }
         },
         || {
-            if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+            if let Some(t) = TRANSFER.lock().unwrap().as_mut() {
                 t.finishing = Some(VERIFY);
             }
         },
     ))
     .map_err(|_| {
-        if LAUNCH
+        if TRANSFER
             .lock()
             .unwrap()
-            .transfer
             .is_some_and(|t| t.finishing.is_some())
         {
             VERIFY_FAILED
@@ -437,7 +392,7 @@ fn download(update: &Update, path: &Path) -> Result<(), &'static str> {
             NETWORK_FAILED
         }
     })?;
-    if let Some(t) = LAUNCH.lock().unwrap().transfer.as_mut() {
+    if let Some(t) = TRANSFER.lock().unwrap().as_mut() {
         t.finishing = Some("Saving the update…");
     }
     use std::io::Write;
@@ -538,61 +493,100 @@ fn run(app: AppHandle, port: u16) {
     } else {
         "desktop-update.bin"
     });
-    let mut ready: Option<Update> = None;
+    let mut offer: Option<Update> = None;
     let mut phase = "idle";
+    let mut failure = None;
     loop {
-        let launch = ready.is_some() && launch_install();
         let reply = tell(
             port,
             phase,
-            ready.as_ref().map(|u| u.version.as_str()),
-            launch,
+            offer.as_ref().map(|u| u.version.as_str()),
+            failure,
         );
         if let Some(reply) = reply {
             if reply["check"] == true {
-                match prepare(&app, port, &path) {
-                    Ok(update) => {
-                        ready = update;
-                        if ready.is_none() {
-                            LAUNCH.lock().unwrap().finish();
-                        }
-                        phase = if ready.is_some() { "ready" } else { "current" };
+                failure = None;
+                match check(&app) {
+                    Ok(Some(update))
+                        if eligible(
+                            &path.with_file_name("update-rollout.json"),
+                            &update.version,
+                        ) =>
+                    {
+                        let same = offer
+                            .as_ref()
+                            .is_some_and(|old| old.signature == update.signature);
+                        let verified = if same {
+                            phase == "ready"
+                        } else {
+                            cached(&update, &path).is_some()
+                        };
+                        phase = if verified { "ready" } else { "available" };
+                        offer = Some(update);
                     }
-                    Err(message) => {
-                        let mut state = LAUNCH.lock().unwrap();
-                        state.failure = Some(message);
-                        state.finish();
-                        drop(state);
-                        server::note(&log, message);
+                    Ok(_) => {
+                        let _ = fs::remove_file(&path);
+                        phase = "current";
+                        offer = None;
+                    }
+                    Err(_) => {
+                        server::note(&log, CHECK_FAILED);
+                        failure = Some(CHECK_FAILED);
                         phase = "failed";
-                        ready = None;
+                        offer = None;
                     }
                 }
                 continue;
             }
-            if let Some(update) = &ready {
-                if reply["install"].as_str() == Some(update.version.as_str()) {
+            if let Some(update) = &offer {
+                // Don't act on an offer that was pulled or replaced during the wait.
+                let download_requested = phase == "available"
+                    && reply["download"].as_str() == Some(update.version.as_str());
+                let install_requested =
+                    phase == "ready" && reply["install"].as_str() == Some(update.version.as_str());
+                if download_requested || install_requested {
+                    let issue = match check(&app) {
+                        Ok(Some(current)) if current.version == update.version && current.signature == update.signature => None,
+                        Err(_) => Some(CHECK_FAILED),
+                        _ => Some("This update is no longer available. Check again for the latest version."),
+                    };
+                    if let Some(message) = issue {
+                        failure = Some(message);
+                        phase = "failed";
+                        offer = None;
+                        continue;
+                    }
+                }
+                if download_requested {
+                    match prepare(update.clone(), port, &path) {
+                        Ok(()) => phase = "ready",
+                        Err(message) => {
+                            server::note(&log, message);
+                            failure = Some(message);
+                            phase = "failed";
+                            offer = None;
+                        }
+                    }
+                    continue;
+                }
+                if install_requested {
                     // NSIS can close other running copies by filename, including Dev.
                     #[cfg(windows)]
                     if server::port_taken(4610) || server::port_taken(4611) {
-                        let mut state = LAUNCH.lock().unwrap();
-                        state.failure = Some("Close Uuli Dev and try the update again.");
-                        state.finish();
-                        ready = None;
+                        failure = Some("Close Uuli Dev and try the update again.");
+                        offer = None;
                         phase = "failed";
                         continue;
                     }
                     let Some(package) = install_package(update, &path) else {
-                        let mut state = LAUNCH.lock().unwrap();
-                        state.failure = Some(VERIFY_FAILED);
-                        state.finish();
-                        ready = None;
+                        failure = Some(VERIFY_FAILED);
+                        offer = None;
                         phase = "failed";
                         continue;
                     };
                     // Check consent and idle state again after reading the large archive.
                     if crate::pty::reserve_restart()
-                        && tell(port, "confirm", Some(&update.version), launch)
+                        && tell(port, "confirm", Some(&update.version), None)
                             .is_some_and(|a| a["install"].as_str() == Some(update.version.as_str()))
                     {
                         server::note(&log, "installing update");
@@ -616,7 +610,6 @@ fn run(app: AppHandle, port: u16) {
                 }
             }
         }
-        LAUNCH.lock().unwrap().finish();
         thread::sleep(Duration::from_secs(4));
     }
 }
@@ -656,51 +649,44 @@ mod tests {
     }
 
     #[test]
-    fn a_splash_choice_does_not_restart_the_transfer() {
-        let mut launch = Launch::new();
-        launch.phase = Phase::Checking;
-        launch.offer("1.2.3");
-        let mut t = Transfer::new(Instant::now());
-        t.chunk(10, Some(40), Instant::now());
-        launch.transfer = Some(t);
-        assert_eq!(launch.status()["progress"]["percent"], 25);
-        launch.choose("install", Some("1.2.3"));
-        assert_eq!(launch.status()["progress"]["percent"], 25);
-        launch.choose("open", None);
-        assert_eq!(launch.phase, Phase::Open);
+    fn one_draw_per_release_and_three_hours_from_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout");
+        fn never<T>() -> T {
+            panic!("unexpected redraw or lookup")
+        }
+        assert!(rollout(&file, "1.0.0", 3000, || Some(0), never));
+        assert!(rollout(&file, "1.0.0", 3001, never, never));
+        assert!(!rollout(
+            &file,
+            "1.0.1",
+            4000,
+            || Some(u32::MAX / 10),
+            || Some(2000)
+        ));
+        assert!(!rollout(&file, "1.0.1", 12799, never, never));
+        assert!(rollout(&file, "1.0.1", 12800, never, never));
+        assert!(rollout(
+            &file,
+            "1.0.2",
+            18000,
+            || Some(u32::MAX),
+            || Some(6000)
+        ));
     }
 
     #[test]
-    fn opening_during_a_check_or_download_revokes_the_offer() {
-        let mut launch = Launch::new();
-        launch.phase = Phase::Checking;
-        launch.choose("open", None);
-        launch.offer("1.2.3");
-        assert_eq!(launch.phase, Phase::Open);
-        launch.phase = Phase::Checking;
-        launch.offer("1.2.3");
-        launch.choose("install", Some("1.2.4"));
-        assert_eq!(launch.phase, Phase::Offer);
-        launch.choose("install", Some("1.2.3"));
-        assert_eq!(launch.phase, Phase::Downloading);
-        launch.choose("open", None);
-        launch.choose("install", Some("1.2.3"));
-        assert_eq!(launch.phase, Phase::Open);
-    }
-
-    #[test]
-    fn a_failed_check_continues_but_a_failed_install_explains() {
-        let mut launch = Launch::new();
-        launch.phase = Phase::Checking;
-        launch.finish();
-        assert_eq!(launch.phase, Phase::Open);
-        launch.phase = Phase::Installing;
-        launch.choose("open", None);
-        assert_eq!(launch.phase, Phase::Installing);
-        launch.finish();
-        assert_eq!(launch.phase, Phase::Failed);
-        launch.choose("open", None);
-        assert_eq!(launch.phase, Phase::Open);
+    fn unavailable_metadata_never_expands_the_early_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout");
+        assert!(!rollout(&file, "1.0.0", 5000, || None, || None));
+        assert!(!rollout(&file, "1.0.0", 15799, || Some(0), || None));
+        assert!(rollout(&file, "1.0.0", 15800, || None, || None));
+        let mut data = json!({"draft":false,"prerelease":false,"tag_name":"v1.2.3","published_at":"1970-01-01T01:00:00Z","created_at":"1970-01-01T00:00:00Z"});
+        assert_eq!(publication(&data, "1.2.3"), Some(3600));
+        assert_eq!(publication(&data, "1.2.2"), None);
+        data["draft"] = json!(true);
+        assert_eq!(publication(&data, "1.2.3"), None);
     }
 
     #[test]

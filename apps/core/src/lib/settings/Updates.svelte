@@ -5,10 +5,8 @@
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
-  import { updates, choose, watchUpdates } from './updates.svelte.ts';
+  import { updates, choose } from './updates.svelte.ts';
   const v = $derived(updates.view);
-  const pending = $derived(v?.phase === 'checking' || v?.phase === 'downloading');
-  $effect(() => watchUpdates(pending));
   const time = (hour: number) => clock(new Date(2000, 0, 1, hour));
   const when = (date: number) => dateWords(new Date(date));
 </script>
@@ -53,6 +51,7 @@
         <div class="min-w-48 flex-1" role="status">
           <strong>
             {#if v.phase === 'installing'}Restarting Uuli…
+            {:else if v.phase === 'available'}Uuli {v.version} is available
             {:else if v.phase === 'ready'}Uuli {v.version} is ready
             {:else}Uuli {v.current}{/if}
           </strong>
@@ -60,6 +59,12 @@
             {#if v.phase === 'checking'}Checking for updates…
             {:else if v.phase === 'failed'}{v.failure ??
                 'Uuli couldn’t check or download the update. Try again later.'}
+            {:else if v.phase === 'available'}<a
+                class="underline"
+                href={'https://github.com/uulicom/uuli/releases/tag/v' + v.version}
+              >
+                What’s new
+              </a>
             {:else if v.phase === 'current'}You’re up to date.
             {:else if v.phase === 'idle'}No checks yet this session.
             {:else if v.now}Uuli will restart once runs finish and you close open terminals and
@@ -82,7 +87,11 @@
               {updates.problem}
             </p>{/if}
         </div>
-        {#if v.phase === 'ready'}
+        {#if v.phase === 'available'}
+          <Button size="sm" disabled={updates.saving} onclick={() => choose('download')}>
+            Download
+          </Button>
+        {:else if v.phase === 'ready'}
           {#if v.now || v.scheduled !== null}
             <Button
               size="sm"
@@ -124,8 +133,7 @@
       <div>
         <strong>Check for updates automatically</strong>
         <p class="text-content-muted">
-          Check GitHub at launch and every four hours. Uuli downloads updates in the background and
-          asks before restarting.
+          Check GitHub at launch and once an hour. You choose when to download and install.
         </p>
       </div>
       {#key updates.saving}

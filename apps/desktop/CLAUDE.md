@@ -68,7 +68,7 @@ Keep a clean checkout of `main` and fast-forward it from origin. Start each feat
 3. Makes this launch's key (32 bytes from the system's random source, as hex,
    `server::new_key`), starts Node (env in the table below) and writes the key
    as the first line on Node's stdin. Asks `GET /api/health` every half second for up
-   to 90 seconds. On a 200 the installed desktop checks for updates on the splash (see Desktop updates below).
+   to 90 seconds. On a 200 the installed desktop starts background update checks (see Desktop updates below).
    When startup continues, the main window opens on the server's
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
    and goes on to Home, and the loading window closes.
@@ -408,7 +408,7 @@ Each installer draft includes a checksummed model inventory tied to its source c
 
 ## Desktop updates
 
-The installed shell checks the public latest release through `src/update.rs`. Once the local core can read the automatic check preference, the splash waits up to five seconds for the offer. Only the bundled loading window can invoke `launch_update`. Open Uuli skips the offer or withdraws an install during download. An install needs an exact-version choice and two idle checks. A busy app leaves the download in Settings with no queued restart. Background checks do not reopen the splash.
+The installed shell checks the public GitHub feed in the background through `src-tauri/src/update.rs`. The main window and Settings share one offer. The shell owns release timing, installer URLs and signatures. Download and Install are separate exact-version choices. Installation requires two idle checks. See `docs/decisions/2026-12-12_mac-updates-wait-for-you.md`.
 
 Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An older copy without this updater needs one manual upgrade.
 

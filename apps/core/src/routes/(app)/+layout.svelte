@@ -29,6 +29,7 @@
   import { reportError } from '#lib/report-error.ts';
   import Palette from '#lib/shell/Palette.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
+  import UpdateBanner from '#lib/settings/UpdateBanner.svelte';
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
   import WorktreeCleanup from '#lib/chats/WorktreeCleanup.svelte';
   import HudActivity from '#lib/shell/HudActivity.svelte';
@@ -225,6 +226,7 @@
       class="sheet border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
       aria-hidden="true"
     ></div>
+    <UpdateBanner />
     <ProviderNotice />
     <div
       id="screen"

@@ -10,7 +10,7 @@ The main-only `release` environment uses the same updater key as the Mac. The Wi
 
 Check the signatures in `latest.json` and all checksums before publication. A draft cannot trigger the public updater. For an upgrade test, use a previous updater-enabled build and a newer public release on a disposable profile. Older releases without this support need one manual installation first. Dev and the Windows sample stay out of this flow.
 
-- Check that **Open Uuli** defers the splash offer and **Software updates** shows the same transfer. Start a chat before choosing **Install now** and verify that the restart waits until idle.
+- Verify that the installed app opens immediately and an eligible release appears without downloading. Check that **Download** starts the same transfer shown in **Software updates**. Start a chat before choosing **Install** and verify that the restart waits until idle.
 - On Windows, quit Dev first, then verify that NSIS reopens the installed app with the same profile.
 - On Linux, cancel the system prompt once and check that Uuli reopens on the old version. Retry and approve. Verify the installed version with `dpkg-query -W uuli` or `rpm -q uuli`. Linux does not schedule an unattended install.
 

@@ -175,7 +175,16 @@ export const featureEvents = {
   }),
   'reveal.failed': z.strictObject({ ms: count }),
   'update.phase': z.strictObject({
-    phase: z.enum(['checking', 'downloading', 'ready', 'current', 'failed', 'installing', 'idle']),
+    phase: z.enum([
+      'checking',
+      'available',
+      'downloading',
+      'ready',
+      'current',
+      'failed',
+      'installing',
+      'idle'
+    ]),
     version: z
       .string()
       .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)

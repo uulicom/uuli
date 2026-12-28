@@ -6,13 +6,22 @@ type UpdateStatus = { progress?: Transfer; failure?: string };
 export type UpdateView = Preferences &
   UpdateStatus & {
     current: string;
-    phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'failed' | 'installing';
+    phase:
+      | 'idle'
+      | 'checking'
+      | 'available'
+      | 'downloading'
+      | 'ready'
+      | 'current'
+      | 'failed'
+      | 'installing';
     checkedAt: number | null;
     version: string | null;
     scheduled: number | null;
     now: boolean;
   };
-export type Report = 'idle' | 'downloading' | 'ready' | 'current' | 'failed' | 'confirm';
+export type Report =
+  'idle' | 'available' | 'downloading' | 'ready' | 'current' | 'failed' | 'confirm';
 
 function nextWindow(now: number, start: number) {
   const day = dayOf(now);
@@ -23,7 +32,6 @@ function nextWindow(now: number, start: number) {
 export class DesktopUpdates {
   view: UpdateView;
   private manual = false;
-  private launchVersion: string | null = null;
   private nextCheck = 0;
 
   private readonly interactive: boolean;
@@ -45,9 +53,18 @@ export class DesktopUpdates {
   choose(action: unknown, version: unknown, time = Date.now()): boolean {
     const v = this.view;
     if (!v.current || v.phase === 'installing') return false;
-    this.launchVersion = null;
+    if (action === 'download') {
+      if (v.phase !== 'available' || !v.version || version !== v.version) return false;
+      v.phase = 'downloading';
+      return true;
+    }
     if (action === 'check') {
-      if (v.phase !== 'ready' && v.phase !== 'checking' && v.phase !== 'downloading') {
+      if (
+        v.phase !== 'available' &&
+        v.phase !== 'ready' &&
+        v.phase !== 'checking' &&
+        v.phase !== 'downloading'
+      ) {
         this.manual = true;
         v.phase = 'checking';
         delete v.failure;
@@ -67,15 +84,13 @@ export class DesktopUpdates {
     version: string | null,
     busy: boolean,
     time = Date.now(),
-    launch = false,
     status: UpdateStatus = {}
-  ): { check?: true; install?: string } {
+  ): { check?: true; download?: string; install?: string } {
     const v = this.view;
     if (!v.current) return {};
-    // A splash click authorizes one immediate ready/confirm pair. Unlike the
-    // Settings choice, it must never queue a restart after the window opens.
-    const approved = this.launchVersion;
-    this.launchVersion = null;
+    // A download choice only applies to the exact offer the person saw.
+    if (phase === 'available' && version && version === v.version && v.phase === 'downloading')
+      return { download: version };
     if (phase === 'confirm') {
       if (v.phase !== 'ready' || version !== v.version) return {};
     } else {
@@ -86,7 +101,7 @@ export class DesktopUpdates {
       if (
         !this.manual &&
         phase !== v.phase &&
-        (phase === 'current' || phase === 'failed' || phase === 'ready')
+        (phase === 'current' || phase === 'failed' || phase === 'available' || phase === 'ready')
       )
         v.checkedAt = time;
       v.phase = phase;
@@ -99,12 +114,13 @@ export class DesktopUpdates {
       }
       if (phase === 'failed' && status.failure) v.failure = status.failure;
       // The shell can already have a verified archive when Node restarts.
-      if (phase === 'ready' && !this.nextCheck) this.nextCheck = time + 4 * HOUR_MS;
+      if ((phase === 'available' || phase === 'ready') && !this.nextCheck)
+        this.nextCheck = time + HOUR_MS;
       // A package left in Settings should not mask a newer release.
-      if (phase !== 'ready' || (!launch && !v.now && v.scheduled === null)) {
+      if (phase !== 'ready' || (!v.now && v.scheduled === null)) {
         if (this.manual || (v.auto && time >= this.nextCheck)) {
           this.manual = false;
-          this.nextCheck = time + 4 * HOUR_MS;
+          this.nextCheck = time + HOUR_MS;
           v.phase = 'checking';
           delete v.failure;
           v.version = null;
@@ -115,11 +131,7 @@ export class DesktopUpdates {
     }
     // Never restart on waking after the two-hour window.
     if (v.scheduled !== null && time >= v.scheduled + 2 * HOUR_MS) v.scheduled = null;
-    if (launch) {
-      if (busy || !v.version || (phase === 'confirm' && approved !== version)) return {};
-      if (phase === 'ready') this.launchVersion = v.version;
-    }
-    if (!busy && v.version && (launch || v.now || (v.scheduled !== null && time >= v.scheduled))) {
+    if (!busy && v.version && (v.now || (v.scheduled !== null && time >= v.scheduled))) {
       if (phase === 'confirm') {
         v.phase = 'installing';
         v.now = false;

@@ -1,7 +1,8 @@
 import { get, send } from '#lib/api.ts';
 import type { UpdateView } from '#lib/server/updates.ts';
 
-// Poll only while Software updates is mounted. A late read cannot undo a click.
+// One local status reader for both the app banner and Settings. The shell
+// alone contacts GitHub. A late status read cannot undo a choice.
 const path = '/api/updates';
 export const updates = $state<{ view?: UpdateView; saving: boolean; problem: string }>({
   saving: false,
@@ -11,7 +12,7 @@ let generation = 0;
 export function watchUpdates(pending: boolean) {
   // A manual check switches to the faster cadence immediately, even if
   // the last idle poll just finished.
-  const delay = pending ? 750 : 5000;
+  const delay = pending ? 750 : 30000;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   async function read() {
@@ -34,7 +35,7 @@ export function watchUpdates(pending: boolean) {
 }
 
 export async function choose(
-  action: 'now' | 'later' | 'tonight' | 'check' | 'preferences',
+  action: 'download' | 'now' | 'later' | 'tonight' | 'check' | 'preferences',
   auto = updates.view?.auto,
   hour = updates.view?.hour
 ) {
