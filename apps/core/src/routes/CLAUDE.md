@@ -65,3 +65,5 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 
 - `api/terminal-start/CLAUDE.md` describes the desktop review, revocation and dedicated shell launch route.
 - `api/chats/[id]/terminal-share/CLAUDE.md` describes desktop coordination for explicitly shared project terminal tabs.
+
+- [Storage](api/storage/CLAUDE.md) reports local sizes and handles confirmed optimization.
