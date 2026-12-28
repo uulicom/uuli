@@ -45,6 +45,7 @@ const bundle = await build({
       export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
       export {default as Activity} from './src/lib/chats/MissionControl.svelte';
       export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
+      export {default as FirstChatSetup} from './src/lib/chats/FirstChatSetup.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
       export {platform} from './src/lib/platform.svelte.ts';
       export {default as Card} from './src/lib/permits/HandoffCard.svelte';
@@ -575,6 +576,88 @@ try {
   assert.equal(writes.length, 3);
   assert.deepEqual(writes[2].developer, grant);
   assert.equal(writes[2].maxConcurrentWorkers, 2);
+  // Starting with Developer Mode still requires two distinct confirmations.
+  const actions: string[] = [];
+  const project = '~/Uuli/Projects/team-demo';
+  await page.route(origin + 'api/chats/folders/first*', async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET')
+      return route.fulfill({
+        json: actions.length
+          ? {
+              canEnable: true,
+              project,
+              profile: 'fixture',
+              identity: grant.identity,
+              connectionsOff: false
+            }
+          : { canEnable: true }
+      });
+    const data = req.postDataJSON();
+    assert.equal(data.setupChat, 'empty');
+    if (data.action === 'create') {
+      if (data.name === 'Taken') return route.fulfill({ status: 422, json: {} });
+      assert.equal(data.name, 'Team Demo');
+      assert.equal(data.identity, undefined);
+    } else {
+      assert.equal(data.identity, grant.identity);
+      assert.equal(data.project, project);
+    }
+    actions.push(data.action);
+    return route.fulfill({ json: {} });
+  });
+  const quick = async () => {
+    await page.goto(origin);
+    await page.addStyleTag({ content: String(styles.source) });
+    await page.evaluate(async () => {
+      const url = '/fixture.js';
+      const { mount, FirstChatSetup } = await import(url);
+      document.body.style.cssText = 'min-height:100vh;display:flex;padding:16px';
+      mount(FirstChatSetup, {
+        target: document.body,
+        props: {
+          folder: { id: 'first', name: 'Team Demo' },
+          chat: 'empty',
+          changed: (_: string, enabled: boolean) =>
+            (document.title += enabled ? 'Enabled' : 'Created'),
+          finish: () => (document.title += 'Done')
+        }
+      });
+    });
+  };
+  await page.setViewportSize({ width: 570, height: 540 });
+  await quick();
+  await button('Just chat').waitFor();
+  await button('Just chat').click();
+  await page.waitForFunction(() => document.title === 'Done');
+  await page.setViewportSize({ width: 330, height: 480 });
+  await quick();
+  await page.getByRole('button', { name: /^Create project/ }).click();
+  await page.keyboard.press('Escape');
+  assert.equal(actions.length, 0);
+  const enable = page.getByRole('button', { name: /^Enable Developer Mode/ });
+  await enable.click();
+  const review = page.getByRole('alertdialog', { name: 'Create a new project?' });
+  await review.getByLabel('Project name').fill('Taken');
+  await review.getByRole('button', { name: 'Create project' }).click();
+  await review.getByRole('alert').waitFor();
+  await review.getByLabel('Project name').fill('Team Demo');
+  await review.getByRole('button', { name: 'Create project' }).dblclick();
+  const developerReview = page.getByRole('alertdialog', {
+    name: 'Enable Developer Mode for this folder?'
+  });
+  await developerReview.waitFor();
+  assert(await developerReview.getByText(/as your Mac user/).isVisible());
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(actions, ['create']);
+  await developerReview.getByRole('button', { name: 'Cancel' }).click();
+  await developerReview.waitFor({ state: 'hidden' });
+  await page.getByText('Project ready').waitFor();
+  await enable.click();
+  await button('Enable and save').click();
+  await page.waitForFunction(() => document.title === 'CreatedEnabledDone');
+  assert.deepEqual(actions, ['create', 'enable']);
+  await page.setViewportSize({ width: 1024, height: 890 });
   await page.goto(origin);
   await page.addStyleTag({ content: String(styles.source) });
   await page.evaluate(async () => {
@@ -728,7 +811,7 @@ try {
   assert(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth));
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, watch links and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links and the run overview.'
   );
 } finally {
   await browser.close();

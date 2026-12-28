@@ -543,12 +543,13 @@ export async function rememberDeveloperCli(
   });
 }
 
-// Only the settings screen and an explicit native access card can create trust.
+// Only an explicit settings or native access confirmation can create trust.
 export async function saveDefaults(
   id: string,
   raw: unknown,
   expected?: FolderDefaults,
-  approveDeveloper?: { identity?: string; connections: string[] }
+  approveDeveloper?: { identity?: string; connections: string[] },
+  applyToChat?: (tx: Tx, next: FolderDefaults) => Promise<void>
 ) {
   const defaults = await checkDefaults(raw, id, !!approveDeveloper);
   if (approveDeveloper) {
@@ -619,6 +620,7 @@ export async function saveDefaults(
       JSON.stringify(safeFolderDefaults(result.rows[0].value ?? {})) !== JSON.stringify(expected)
     )
       error(409);
+    await applyToChat?.(tx, defaults);
     if (
       !defaults.mcp &&
       !defaults.choice &&
