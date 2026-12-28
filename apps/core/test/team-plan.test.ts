@@ -101,6 +101,30 @@ test('numbers siblings together and validates expansion without accepting extra 
     )
   );
 });
+test('assignments follow the reviewed work even when one custom agent owns several jobs', async () => {
+  const { assignmentHeader } = await import('#lib/server/workflows/assignment.ts');
+  const stages = chainStages(
+    chain.map((s) => ({ ...s, role: 'custom', agentId: 'writer' })),
+    () => 'Editor'
+  );
+  const run = {
+    title: 'Publish a field guide',
+    stages,
+    current_stage_index: 0
+  } as import('#lib/server/workflows/engine.ts').Run;
+  assert.ok(expand(run, run.stages[0], { items } as HandoffReceipt));
+  const header = (index: number, goal: string) =>
+    assignmentHeader({ ...run, current_stage_index: index }, 'Editor', goal);
+  const intro = header(0, 'Draft a table of contents');
+  assert.match(intro, /Your assignment: Draft a table of contents/);
+  assert.match(intro, /Starting step.*No earlier result/);
+  assert.match(intro, /Later steps.*2a.*2b.*2c/);
+  assert.doesNotMatch(intro, /Combine the changes|Build one feature/);
+  assert.match(header(2, 'Write the second entry'), /Your item 2 of 3.*Later steps.*3\./s);
+  assert.match(header(4, 'Join entries'), /integration.*Preceding steps: 2a.*2b.*2c/s);
+  assert.match(header(5, 'Proofread'), /Final step on this path/);
+});
+
 test('combines separate hunks, preserves identical edits and surfaces conflicting edits', () => {
   const base = 'a\nb\nc\n',
     left = { id: 'a', text: 'A\nb\nc\n' },
@@ -209,6 +233,10 @@ test(
         const usage = workflowUsage.getStore();
         if (!usage?.chatId || !usage.stageId) {
           if (!proposed) {
+            assert.match(
+              JSON.stringify([run.input, run.args, run.chatInput?.system]),
+              /what that worker owns.*what it hands off and where it stops/
+            );
             proposed = true;
             reason = await toolThrough(run, 'handoff_work', {
               requestedPermissions: { autoSave: true, commandPrefixes: ['node --test'] },
@@ -238,6 +266,7 @@ test(
           summary: 'Done ' + stage.name
         };
         if (stage.role === 'pm') {
+          assert.equal(worker.task.target.mode, 'auto');
           result.items = items;
           result.summary = 'Require all three labels.';
         }
@@ -391,7 +420,7 @@ test(
       chain.map((s) => s.path)
     );
     assert.equal(card.chats.tasks[0].chain?.[1].mode, 'auto');
-    const approved = chain.map((s) => (s.role === 'build' ? { ...s, mode: 'auto' as const } : s));
+    const approved = chain.map((s) => ({ ...s, mode: 'auto' as const }));
     const review = (steps: unknown, combine = true) =>
       answerHandoff(card.id, card.code, true, {
         selected: [0],
@@ -421,6 +450,14 @@ test(
         'select id,version,status,stages from workflow_runs'
       )
     ).rows[0];
+    assert.match(calls[0].prompt, /You are Mira.*Your step: 1\./);
+    assert.match(calls[0].prompt, /Your assignment: Plan the features/);
+    assert.match(
+      calls[0].prompt,
+      /Shared project brief .*background only.*Improve all three sections/s
+    );
+    assert.match(calls[0].prompt, /Auto lets you complete that assignment independently/);
+    assert.match(calls[0].prompt, /Scope each item to its own deliverable/);
     assert.equal(paused.status, 'waiting_gate');
     assert.equal(paused.stages.length, 6);
     assert.ok(await decide(mem.db, paused.id, paused.version, 'advance', ''));

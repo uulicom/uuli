@@ -37,7 +37,7 @@ export const workerFields = {
   mode: mode
     .optional()
     .describe(
-      'Omit for named builders to use their saved permission mode. Supply an override only when explicitly requested. Use plan for read-only work.'
+      'Omit for named builders to use their saved permission mode. Honor the requested mode. A permission mode never expands the assigned task.'
     )
 };
 const position = z.number().int().min(1).max(20);

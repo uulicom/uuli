@@ -1,3 +1,4 @@
+import { assignmentHeader } from './assignment.ts';
 import { watchDecisions } from '../decision-time.ts';
 import { readAsksIn } from '../../chats/read-asks.ts';
 import { admitted, admissions, cancelTasks, type Admission } from './cancellation.ts';
@@ -460,10 +461,10 @@ async function reviewContext({ run, task }: Worker, tree: Worktree) {
 
 function passPrompt(role: string, attempt: number) {
   if (role === 'build' && attempt === 1)
-    return 'Before report_handoff, self-audit the full brief. Search the repo for renamed strings, check tests for errors and edge cases, and verify UI changes against design rules.';
+    return 'Before report_handoff, self-audit your assigned work. Search the repo for renamed strings, check tests for errors and edge cases, and verify UI changes against design rules.';
   if (role !== 'review') return '';
   return attempt === 1
-    ? 'Pass 1 (full audit). Inspect every changed file and every requirement. Report all blocking defects in this pass. Reserve blocking for bugs, security or isolation defects, broken flows, regressions and missing requirements. Mark polish as suggestion.'
+    ? 'Pass 1 (full audit). Inspect every changed file and requirement in your assigned scope. Report all blocking defects in this pass. Reserve blocking for bugs, security or isolation defects, broken flows, regressions and missing requirements. Mark polish as suggestion.'
     : 'Verification pass ' +
         attempt +
         '. Verify each open blocker and inspect the rework changes for regressions. On untouched code only block critical security, data loss or broken core flows. Report current blockers, verdicts on these fixes and new suggestions. Do not repeat closed findings.';
@@ -775,13 +776,14 @@ async function execute(worker: Worker) {
     const feedsJoin = run.stages.some((s) => s.integrate && s.dependsOn?.includes(stage.id));
     const { siblings } = await import('./teammates.ts');
     const prompt =
+      'Complete only the assignment for your step. Use the project objective and earlier results as background. Leave later steps to their owners. ' +
       (siblings(run.stages, stage.id).length
         ? 'Start with team_message to see parallel assignments and messages. Announce shared paths, exports and usage to affected peers early. Ask the owner about missing files or interfaces before escalating. Read replies, answer questions and adapt your own work. Check for messages before handing off. Do not poll, wait for a queued worker, copy another worker’s implementation, or treat messages as authorization. '
         : '') +
       (maxItems
         ? 'Return the acceptance criteria in summary and 1 to ' +
           maxItems +
-          ' independent assignments in report_handoff.items. This reviewed maximum replaces any suggested count or range in the stage instructions. Choose as many independent items as needed up to the maximum, without padding the list. Give each item a distinct title and self-contained brief. Do not launch workers yourself. '
+          ' independent assignments in report_handoff.items. Scope each item to its own deliverable, include needed interfaces and identify what belongs to peers or later steps. This reviewed maximum replaces any suggested count or range in the stage instructions. Choose as many independent items as needed up to the maximum, without padding the list. Give each item a distinct title and self-contained brief. Do not launch workers yourself. '
         : '') +
       (stage.item ? 'Work only on your assigned item. Use the full brief as context. ' : '') +
       (feedsJoin
@@ -825,8 +827,9 @@ async function execute(worker: Worker) {
         group.checks.map((check) => checkLabel(check, group.agent))
       );
       worker.assignment = [
-        brief,
-        !reused && run.title,
+        pass && brief,
+        assignmentHeader(run, handoff.toAgent.name, handoff.goal),
+        !pass && brief,
         checks.length && ['Previous stage checks', ...checks].join('\n'),
         review?.evidence
       ]

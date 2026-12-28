@@ -1091,6 +1091,10 @@ test('one brief, two independent checkouts, one review in the builder checkout a
       (await tasks()).some((t) => t.stage_id === 'build' && t.status === 'completed')
     );
     assert.equal((await tasks()).length, 3);
+    assert.match(prompts.get('pm')!, /You are Mira.*Your step: 1\. Write the brief/);
+    assert.match(prompts.get('pm')!, /Project objective \(background only\): Fix double orders/);
+    assert.match(prompts.get('plan')!, /You are Leo.*2a\./);
+    assert.match(prompts.get('build')!, /You are New builder.*2b\./);
     assert.match(prompts.get('plan')!, /Shared brief/);
     assert.match(prompts.get('build')!, /Shared brief/);
     assert.doesNotMatch(prompts.get('plan')!, /Disabled submit/);
