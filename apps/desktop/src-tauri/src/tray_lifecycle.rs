@@ -10,13 +10,17 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 static START: Once = Once::new();
 static PORT: AtomicU16 = AtomicU16::new(0);
 static LATEST: Mutex<Option<Status>> = Mutex::new(None);
-static PROMPT: AtomicBool = AtomicBool::new(false);
+static REVIEW: Mutex<Option<Review>> = Mutex::new(None);
+struct Review {
+    id: String,
+    shown: bool,
+}
 static CONFIRMED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -31,7 +35,7 @@ struct Status {
 }
 impl Status {
     fn active(self) -> bool {
-        self.runs > 0 || self.previews > 0 || self.approvals > 0 || self.terminals > 0 || self.phone
+        self.runs > 0 || self.previews > 0 || self.approvals > 0 || self.terminals > 0
     }
     fn summary(self) -> String {
         let mut parts = Vec::new();
@@ -120,6 +124,55 @@ pub fn close(app: AppHandle) {
         }
     });
 }
+fn quit(app: &AppHandle) {
+    CONFIRMED.store(true, Ordering::Release);
+    app.exit(0);
+}
+
+fn answer(pending: &mut Option<Review>, id: &str, action: &str) -> bool {
+    let Some(review) = pending.as_mut().filter(|r| r.id == id) else {
+        return false;
+    };
+    if action == "shown" {
+        review.shown = true;
+        return true;
+    }
+    if !review.shown || !matches!(action, "cancel" | "keep" | "quit") {
+        return false;
+    }
+    *pending = None;
+    true
+}
+
+// Only a pending request issued by the shell can be answered. A stale page or a
+// different WebView must never be able to close a new session.
+#[tauri::command]
+pub fn quit_review(window: WebviewWindow, id: String, action: String) -> bool {
+    if window.label() != crate::MAIN
+        || !window.url().is_ok_and(|url| {
+            url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1")
+                && url.port() == Some(PORT.load(Ordering::Acquire))
+        })
+    {
+        return false;
+    }
+    let mut pending = REVIEW.lock().unwrap_or_else(|e| e.into_inner());
+    if !answer(&mut pending, &id, &action) {
+        return false;
+    }
+    if action == "shown" {
+        return true;
+    }
+    drop(pending);
+    match action.as_str() {
+        "keep" => keep(window.app_handle()),
+        "quit" => quit(window.app_handle()),
+        _ => (),
+    }
+    true
+}
+
 pub fn intercept(app: &AppHandle) -> bool {
     if CONFIRMED.load(Ordering::Acquire)
         || PORT.load(Ordering::Acquire) == 0
@@ -127,54 +180,88 @@ pub fn intercept(app: &AppHandle) -> bool {
     {
         return false;
     }
-    if PROMPT.swap(true, Ordering::AcqRel) {
-        return true;
-    }
     let app = app.clone();
     thread::spawn(move || {
         let state = current();
         if !state.active() {
-            CONFIRMED.store(true, Ordering::Release);
-            app.exit(0);
+            quit(&app);
             return;
         }
-        const STOP: &str = "Stop all runs and quit";
-        let prompt = app
-            .dialog()
-            .message(format!(
-                "{}. Quitting ends active work and disconnects your phone.",
-                state.summary()
-            ))
-            .title("Quit Uuli?")
-            .buttons(MessageDialogButtons::YesNoCancelCustom(
-                "Keep running in background".into(),
-                STOP.into(),
-                "Cancel".into(),
-            ));
-        prompt.show_with_result(move |reply| {
-            match reply {
-                MessageDialogResult::No => {
-                    CONFIRMED.store(true, Ordering::Release);
-                    app.exit(0);
-                }
-                MessageDialogResult::Custom(label) if label == STOP => {
-                    CONFIRMED.store(true, Ordering::Release);
-                    app.exit(0);
-                }
-                MessageDialogResult::Yes => keep(&app),
-                MessageDialogResult::Custom(label) if label == "Keep running in background" => {
-                    keep(&app)
-                }
-                _ => (),
+        let Ok(id) = server::new_key() else {
+            return fallback(app, state);
+        };
+        {
+            let mut pending = REVIEW.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.as_ref().is_some_and(|r| !r.shown) {
+                return;
             }
-            PROMPT.store(false, Ordering::Release);
-        });
+            *pending = Some(Review {
+                id: id.clone(),
+                shown: false,
+            });
+        }
+        if let Some(window) = app.get_webview_window(crate::MAIN) {
+            let data = serde_json::json!({"id":id, "summary":state.summary()});
+            crate::show(&app);
+            if window
+                .eval(format!(
+                    "window.dispatchEvent(new CustomEvent('uuli-quit',{{detail:{data}}}))"
+                ))
+                .is_ok()
+            {
+                thread::sleep(Duration::from_secs(3));
+            }
+        }
+        let mut pending = REVIEW.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.as_ref().is_some_and(|r| r.id == id && !r.shown) {
+            *pending = None;
+            drop(pending);
+            fallback(app, state);
+        }
     });
     true
 }
+
+// Keep a way to quit with a crashed or unavailable renderer.
+fn fallback(app: AppHandle, state: Status) {
+    const STOP: &str = "Quit Uuli";
+    let prompt = app
+        .dialog()
+        .message(format!("{}. Quitting stops this work.", state.summary()))
+        .title("Quit Uuli?")
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            "Keep running in background".into(),
+            STOP.into(),
+            "Cancel".into(),
+        ));
+    prompt.show_with_result(move |reply| match reply {
+        MessageDialogResult::No => quit(&app),
+        MessageDialogResult::Custom(label) if label == STOP => quit(&app),
+        MessageDialogResult::Yes => keep(&app),
+        MessageDialogResult::Custom(label) if label == "Keep running in background" => keep(&app),
+        _ => (),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_shown_current_review_can_be_consumed_once() {
+        for action in ["keep", "cancel", "quit"] {
+            let mut pending = Some(Review {
+                id: "current".into(),
+                shown: false,
+            });
+            assert!(!answer(&mut pending, "current", action));
+            assert!(!answer(&mut pending, "old", "shown"));
+            assert!(answer(&mut pending, "current", "shown"));
+            assert!(!answer(&mut pending, "old", action));
+            assert!(!answer(&mut pending, "current", "unknown"));
+            assert!(answer(&mut pending, "current", action));
+            assert!(!answer(&mut pending, "current", action));
+        }
+    }
     #[test]
     fn counts_are_pluralized_and_include_phone_and_previews() {
         assert!(!Status::default().active());
@@ -188,11 +275,33 @@ mod tests {
             s.summary(),
             "2 agents running · 1 approval waiting · 3 terminals open"
         );
-        assert!(Status {
+        let connected = Status {
             phone: true,
             ..Default::default()
+        };
+        assert!(!connected.active());
+        assert_eq!(connected.summary(), "Phone connected");
+        for status in [
+            Status {
+                runs: 1,
+                ..connected
+            },
+            Status {
+                approvals: 1,
+                ..connected
+            },
+            Status {
+                terminals: 1,
+                ..connected
+            },
+            Status {
+                previews: 1,
+                ..connected
+            },
+        ] {
+            assert!(status.active());
+            assert!(status.summary().ends_with("Phone connected"));
         }
-        .active());
         assert!(Status {
             previews: 1,
             ..Default::default()

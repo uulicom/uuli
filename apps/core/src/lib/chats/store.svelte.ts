@@ -315,10 +315,6 @@ export async function startChat(
       return null;
     }
   }
-  if (projectId && choice?.mode && choice.mode !== 'ask' && choice.mode !== 'plan') {
-    toast('Choose Ask me or Plan to start in a new project. You can adjust access there.');
-    return null;
-  }
   const moveDraft = files.length > 0;
   const made = await runSave(async () => {
     return await createChat(

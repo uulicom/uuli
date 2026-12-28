@@ -19,7 +19,6 @@
   import SamplePoll from '#lib/ideas/SamplePoll.svelte';
   import StartHere from '#lib/ideas/StartHere.svelte';
   import { homeDraft } from '#lib/chats/projects.svelte.ts';
-  import { faster } from '#lib/chats/models.ts';
   import IdeaDeck from '#lib/ideas/IdeaDeck.svelte';
   import { clashKey, loadClashes, type ClashView } from '#lib/clashes/clashes.ts';
   import ScaleQuestion from '#lib/knowyou/ScaleQuestion.svelte';
@@ -291,7 +290,6 @@
    * there comes as a draft card). Make something opens only from its own buttons.
    */
   let homeChoice = $state<import('#lib/chats/models.ts').ChatChoice | null>(null);
-  const needsReviewMode = $derived(project && faster(homeChoice?.mode));
   async function emptyChat() {
     if (starting || composer.files.length || composer.text) return;
     starting = true;
@@ -538,26 +536,6 @@
             </div>
           {/snippet}
         </StartHere>
-        {#if needsReviewMode}
-          <p class="text-small text-content-secondary px-2">
-            Start in Ask me so earlier approvals stay out of this project.
-            <button
-              type="button"
-              class="pressable text-accent-label ms-1 font-medium"
-              onclick={() => {
-                if (homeChoice)
-                  homeChoice = {
-                    profile: homeChoice.profile,
-                    override: homeChoice.override,
-                    mode: 'ask'
-                  };
-                focus();
-              }}
-            >
-              Switch to Ask me
-            </button>
-          </p>
-        {/if}
       </div>
     {/if}
     {#if boxed}

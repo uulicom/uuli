@@ -104,6 +104,30 @@ test('folder defaults, chat overrides and private titles use the same library', 
   assert.equal((await library()).chats.length, 1);
   assert.equal((await mem.getSetting<{ project: string }>(folderKey(f.id)))?.project, project);
 });
+test('linking and unlinking preserve the chat choice but never transfer checkout approval', async () => {
+  const { chatChoiceKey } = await import('#lib/server/chat-models.ts');
+  const { offer, offersOf } = await import('#lib/server/live/session.ts');
+  const first = await changeProject({ action: 'create', name: 'First grove' });
+  const second = await changeProject({ action: 'create', name: 'Second grove' });
+  for (const mode of ['auto', 'approve', 'edits', 'ask', 'plan']) {
+    const { id: chat } = await createChat({});
+    const key = chatChoiceKey(chat);
+    const choice = { profile: 'a'.repeat(32), mode, override: { model: 'model', effort: 'low' } };
+    await mem.setSetting(key, choice);
+    await changeProject({ action: 'link', chat, id: first.id! });
+    assert.deepEqual(await mem.getSetting(key), choice);
+    for (const id of [second.id!, null]) {
+      const autoProject = await mem.getSetting(projectKey(chat));
+      assert.ok(autoProject);
+      offer(chat, 'earlier');
+      await mem.setSetting(key, { ...choice, autoProject });
+      await changeProject({ action: 'link', chat, id });
+      assert.deepEqual(offersOf(chat), []);
+      assert.deepEqual(await mem.getSetting(key), choice);
+    }
+    assert.ok(!(await mem.getSetting(projectKey(chat))));
+  }
+});
 test(
   'creation never follows a link to an existing project',
   { skip: process.platform === 'win32' },
@@ -253,10 +277,6 @@ test(
         switchToAsk
       });
     await assert.rejects(prepare(card.code, true), { status: 409 });
-    await assert.rejects(prepare(restored.code), (e: unknown) => {
-      const err = e as { status: number; body: { needsAskMode?: boolean; message: string } };
-      return err.status === 409 && err.body.needsAskMode === true;
-    });
     assert.deepEqual(await mem.getSetting(key), original);
     assert.ok(read().chats?.needsProject);
     assert.ok(!(await mem.getSetting(projectKey(parent))));
@@ -495,7 +515,7 @@ test(
         const batch = pending.chats!;
         assert.equal(batch.sourceLine, line);
         assert.equal(batch.providerSpec?.provider, 'codex');
-        assert.ok(batch.resetMode);
+        assert.equal(batch.resetMode, undefined);
         if (scenario === 'optional') {
           assert.equal(batch.offerProject, true);
           assert.equal(batch.requiresCopy, undefined);
@@ -539,8 +559,7 @@ test(
               ).json())
             }
           : { name, draft };
-        const run = () =>
-          answerHandoff(pending.id, pending.code, true, reviewed, { ...choice, switchToAsk: true });
+        const run = () => answerHandoff(pending.id, pending.code, true, reviewed, choice);
         const click = async () => {
           const response = await POST({
             params: { id: pending.id },
@@ -551,7 +570,7 @@ test(
                 allow: true,
                 code: pending.code,
                 selection: reviewed,
-                project: { ...choice, switchToAsk: true }
+                project: choice
               })
             })
           } as Parameters<typeof POST>[0]);
@@ -586,9 +605,6 @@ test(
             })
           );
         }
-        await assert.rejects(answerHandoff(pending.id, pending.code, true, reviewed, choice), {
-          status: 409
-        });
         assert.deepEqual(await mem.getSetting(key), original);
         assert.ok(!(await mem.getSetting(projectKey(chat))));
         assert.equal((await readTasks(chat)).length, 0);
@@ -598,7 +614,7 @@ test(
           404
         ]);
         assert.equal(await run(), false);
-        assert.deepEqual(await mem.getSetting(key), { profile, mode: 'ask' });
+        assert.deepEqual(await mem.getSetting(key), { profile, mode: 'auto' });
         const slug = existing ? 'orchard-labels' : projectSlug(name);
         assert.equal(await mem.getSetting(projectKey(chat)), '~/Uuli/Projects/' + slug);
         let tasks = await readTasks(chat);

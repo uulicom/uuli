@@ -98,14 +98,7 @@ export async function answer(
     window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }
 
-export class BuildRefused extends Error {
-  constructor(
-    message: string,
-    readonly switchToAsk: boolean
-  ) {
-    super(message);
-  }
-}
+export class BuildRefused extends Error {}
 async function startInCopy(path: string, body: unknown) {
   const response = await fetch(path, {
     method: 'POST',
@@ -114,10 +107,7 @@ async function startInCopy(path: string, body: unknown) {
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data?.ok)
-    throw new BuildRefused(
-      data?.message || 'Check the project and try again.',
-      data?.needsAskMode === true
-    );
+    throw new BuildRefused(data?.message || 'Check the project and try again.');
   const { refreshProjects } = await import('../chats/projects.svelte.ts');
   const { work } = await import('../chats/work.svelte.ts');
   void refreshProjects();

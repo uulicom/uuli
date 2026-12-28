@@ -103,11 +103,9 @@
     {#if step === 'choose'}
       {#if previous}
         <p class="text-small text-content-secondary wrap-anywhere">
-          Choosing a different project changes this chat’s working folder. Files in <bdi
-            class="font-mono"
-          >
+          This chat keeps its mode. Files and project permissions stay with <bdi class="font-mono">
             {previous}
-          </bdi> stay where they are.
+          </bdi>.
         </p>
       {/if}
       {#if current && detach}

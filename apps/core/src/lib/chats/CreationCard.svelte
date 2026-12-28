@@ -60,7 +60,6 @@
   let status = $state('');
   let name = $state('');
   let confirm = $state<'project' | 'restore'>();
-  let switchToAsk = $state(false);
   const current = $derived(versions.find((v) => v.current));
   const selected = $derived(versions.find((v) => v.id === selection));
   const other = $derived(selected === current ? versions.find((v) => v !== selected) : current);
@@ -220,7 +219,6 @@
     problem = '';
     status = '';
     confirm = undefined;
-    switchToAsk = false;
   }
   async function read() {
     const q = item
@@ -263,11 +261,7 @@
       const payload = {
         action,
         id: target.id,
-        ...(action === 'project'
-          ? { name, switchToAsk: switchToAsk || undefined }
-          : action === 'restore'
-            ? { current: current?.id }
-            : {})
+        ...(action === 'project' ? { name } : action === 'restore' ? { current: current?.id } : {})
       };
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -280,17 +274,13 @@
       });
       const result = await response.json().catch(() => null);
       if (!response.ok) {
-        if (action === 'project' && response.status === 409 && result?.needsAskMode) {
-          switchToAsk = true;
-          return;
-        }
         problem = result?.message || changed;
         return;
       }
       confirm = undefined;
       if (action === 'project') {
         promoted = result.id;
-        if (switchToAsk) window.dispatchEvent(new Event('uuli-chat-models'));
+        window.dispatchEvent(new Event('uuli-chat-models'));
         status = 'Project created. Keep building in this chat.';
         await refreshProjects();
         if (work.chat === chat) await work.load(chat);
@@ -602,11 +592,6 @@
             Uuli will create a local Git project with version {selected.version} and link it to this chat.
             Your other versions stay here.
           </span>
-          {#if switchToAsk}
-            <span role="status">
-              Switch this chat to Ask me so previous approvals stay out of the new project.
-            </span>
-          {/if}
         {:else}
           <span class="wrap-anywhere font-semibold">
             Restore version {selected.version} of {selected.name}?
@@ -626,11 +611,7 @@
             disabled={confirm === 'project' && !projectSlug(name)}
             onclick={() => confirm && save(confirm)}
           >
-            {confirm === 'project'
-              ? switchToAsk
-                ? 'Switch and create'
-                : 'Create and link'
-              : 'Restore'}
+            {confirm === 'project' ? 'Create and link' : 'Restore'}
           </Button>
         </div>
       </div>

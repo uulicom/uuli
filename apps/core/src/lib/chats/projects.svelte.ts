@@ -38,7 +38,6 @@ export async function refreshProjects() {
 export function projectHref(id: string) {
   return '/projects?id=' + id;
 }
-export class ProjectModeConflict extends Error {}
 export async function projectAction(body: Record<string, unknown>) {
   const r = await fetch('/api/projects', {
     method: 'POST',
@@ -46,9 +45,9 @@ export async function projectAction(body: Record<string, unknown>) {
     body: JSON.stringify(body)
   });
   const data = await r.json().catch(() => null);
-  if (r.status === 409 && data?.needsAskMode) throw new ProjectModeConflict(data.message);
   if (!r.ok || !data) throw Error(data?.message || 'Couldn’t save that change.');
-  if (body.switchToAsk) window.dispatchEvent(new Event('uuli-chat-models'));
+  if (body.action === 'link' || body.action === 'prepare')
+    window.dispatchEvent(new Event('uuli-chat-models'));
   await refreshProjects();
   if (body.chat && body.chat === work.chat) await work.load(work.chat);
   return data.id as string;

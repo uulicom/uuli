@@ -83,6 +83,7 @@ fn main() {
             "window_ready",
             "desktop_startup",
             "startup_export",
+            "quit_review",
             "pty_create",
             "pty_list",
             "pty_attach",
