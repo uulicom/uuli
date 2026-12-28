@@ -1127,7 +1127,8 @@ mod tests {
         assert!(grant.verify(&key, 500, route, true).is_err());
         assert!(end_target(&tabs, &grant, &key, 500, "/chats/other").is_err());
         assert!(end_target(&tabs, &grant, &key, 30000, route).is_err());
-        assert!(end_target(&tabs, &grant, "another launch", 500, route).is_err());
+        let other_key = server::new_key().unwrap();
+        assert!(end_target(&tabs, &grant, &other_key, 500, route).is_err());
         assert!(end_target(&tabs, &signed(&id, "other"), &key, 500, "/chats/other").is_err());
         assert!(end_target(&tabs, &signed("no such tab", "test"), &key, 500, route).is_err());
         let target = end_target(&tabs, &grant, &key, 500, route).unwrap();
