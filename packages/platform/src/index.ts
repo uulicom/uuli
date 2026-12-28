@@ -52,6 +52,12 @@ export {
 } from './actions/files.ts';
 export { frontApp, frontWindowTitle, windowsIdleMs } from './actions/front.ts';
 export { windowsWorktreeAvailable, windowsWorktreeGit } from './actions/git-windows.ts';
+export {
+  checkoutName,
+  checkoutSlug,
+  registrationName,
+  markWorktreeRoot
+} from './actions/worktree-indexing.ts';
 export { linuxWorktreeAvailable, linuxWorktreeCommand } from './actions/git-linux.ts';
 export { linuxDefender, type LinuxDefender } from './actions/defender-linux.ts';
 export {

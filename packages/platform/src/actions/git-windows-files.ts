@@ -2,6 +2,7 @@
 // explicit Uuli operations. Never expose the host fs or local Git configuration.
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { lstat, mkdir, open, readdir, realpath, writeFile, rename } from 'node:fs/promises';
+import { registrationName } from './worktree-indexing.ts';
 import { cloudOnly } from '../cloud.ts';
 import { os } from '../os.ts';
 import type { WindowsTree } from './git-windows.ts';
@@ -102,7 +103,7 @@ export async function registered(tree: WindowsTree, cwd: string, removed = false
   requireSafe(basename(common) === '.git');
   await folder(common);
   if (marker === common) return common;
-  const reg = join(common, 'worktrees', safeName(basename(cwd)));
+  const reg = join(common, 'worktrees', safeName(registrationName(basename(cwd))));
   await folder(reg);
   const line = async (path: string) =>
     (await contents(path, 8192)).toString().trimEnd().replaceAll('\\', '/');

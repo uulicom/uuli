@@ -4,6 +4,7 @@
 // https://docs.kernel.org/userspace-api/landlock.html
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { checkoutSlug, registrationName } from './worktree-indexing.ts';
 import { os } from '../os.ts';
 import { available } from '../capabilities.ts';
 
@@ -69,7 +70,7 @@ def grant(path, access, make=False, fresh=False):
     check(lib.syscall(445, rules, 1, struct.pack("=Qi", access, fd), 0))
     os.close(fd)
 
-mode, src, common, dest, scratch, namespace = sys.argv[1:7]
+mode, src, common, dest, scratch, namespace, registration = sys.argv[1:8]
 if namespace not in ("uuli","feat"): sys.exit(1)
 git = "/usr/bin/git"
 grant(git, execute | read)
@@ -86,11 +87,11 @@ if mode == "create":
     grant(join(common, "worktrees"), ro | rw, make=True)
     for parent in (common, join(common, "logs")):
         grant(join(parent, "refs", "heads", namespace), ro | files, make=True)
-    if os.path.lexists(join(common, "worktrees", basename(dest))): sys.exit(1)
+    if os.path.lexists(join(common, "worktrees", registration)): sys.exit(1)
     grant(dest, ro | rw | link | refer, fresh=True)
 elif mode in ("remove", "unregister"):
     parent = join(common, "worktrees")
-    grant(join(parent, basename(dest)), ro | rw)
+    grant(join(parent, registration), ro | rw)
     grant(parent, ro | rmdir)
     if mode == "remove":
         grant(dest, ro | unlink | rmdir)
@@ -104,7 +105,7 @@ else:
 check(lib.syscall(446, rules, 0))
 os.close(rules)
 os.environ.update(GIT_EXEC_PATH="/usr/bin", GIT_COMMITTER_NAME="Uuli", GIT_COMMITTER_EMAIL="uuli@localhost")
-os.execv(git, [git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *sys.argv[7:]])
+os.execv(git, [git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *sys.argv[8:]])
 `;
 
 type Target = { source: string; folder: string; common: string; branch: string };
@@ -122,10 +123,10 @@ export function linuxWorktreeCommand(
   const same = (...expected: string[]) =>
     args.length === expected.length && expected.every((word, i) => word === args[i]);
   if (mode === 'create' || mode === 'remove' || mode === 'unregister') {
-    const name = basename(folder);
+    const name = checkoutSlug(basename(folder), 'linux');
     if (
       basename(dirname(folder)) !== 'Uuli Worktrees' ||
-      !/^[a-zA-Z0-9_-]{1,48}-[a-f0-9]{12}$/.test(name) ||
+      !name ||
       (branch !== 'uuli/' + name && !/^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch)) ||
       folder === source
     )
@@ -180,6 +181,7 @@ export function linuxWorktreeCommand(
     common,
     folder,
     scratch ?? '',
-    branch.startsWith('feat/') ? 'feat' : 'uuli'
+    branch.startsWith('feat/') ? 'feat' : 'uuli',
+    registrationName(basename(folder), 'linux')
   ];
 }

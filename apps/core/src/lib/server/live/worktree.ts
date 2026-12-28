@@ -26,6 +26,10 @@ import {
   run,
   runGrouped,
   trashFiles,
+  checkoutName,
+  checkoutSlug,
+  registrationName,
+  markWorktreeRoot,
   linuxWorktreeAvailable,
   linuxWorktreeCommand,
   windowsWorktreeAvailable,
@@ -186,7 +190,7 @@ export function linkedCheckout(tree: Worktree): { branch?: string } | false {
     )
       return false;
     const marker = join(folder, '.git');
-    const reg = join(tree.common, 'worktrees', basename(folder));
+    const reg = registration(tree);
     if (markerTarget(marker) !== reg || !identifies(reg, marker, tree.common)) return false;
     const value = (name: string) => registrationValue(join(reg, name));
     const head = value('HEAD');
@@ -283,7 +287,7 @@ async function macWorktreeCommand(tree: Worktree, mode: GitMode, scratch?: strin
     ...(scratch ? { SCRATCH: scratch, OBJECTS: join(root, 'objects') } : {}),
     DEST: tree.folder,
     WORKTREES: join(root, 'worktrees'),
-    REG: join(root, 'worktrees', basename(tree.folder)),
+    REG: registration(tree),
     HEADS: join(heads, tree.branch.startsWith('feat/') ? 'feat' : 'uuli'),
     LOGS: join(logs, tree.branch.startsWith('feat/') ? 'feat' : 'uuli'),
     REF: join(heads, tree.branch),
@@ -949,7 +953,12 @@ async function create(
       .slice(0, 48) +
     '-' +
     randomBytes(6).toString('hex');
-  const tree: Worktree = { source, common, folder: join(root, slug), branch: 'uuli/' + slug };
+  const tree: Worktree = {
+    source,
+    common,
+    folder: join(root, checkoutName(slug)),
+    branch: 'uuli/' + slug
+  };
   if (branch) {
     if (!featureBranch.test(branch)) return failure('Choose a short feature name.');
     tree.branch = branch;
@@ -1006,6 +1015,7 @@ async function create(
   });
   let ok = false;
   try {
+    await markWorktreeRoot(root);
     const r = await git(tree, source, [
       'worktree',
       'add',
@@ -1043,7 +1053,8 @@ export function startingWork(chat: string) {
 }
 const unsafe = 'Uuli couldn’t verify this worktree. You can still end the session and keep it.';
 const inUse = 'Finish the running work before cleaning up this worktree.';
-const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));
+const registration = (tree: Worktree) =>
+  join(tree.common, 'worktrees', registrationName(basename(tree.folder)));
 
 // A stopped checkout is a cleanup target only. Never start a session or grant
 // writes to inspect it. Use the latest saved record in preference to older ones.
@@ -1122,11 +1133,13 @@ export async function mergedTrees(
     if (c.worktree?.source === project.path) candidates.set(c.folder, c);
   for (const s of steps()) {
     if (s.kind !== 'worktree' || !s.ok || candidates.has(s.path) || !existsSync(s.path)) continue;
+    const slug = checkoutSlug(basename(s.path));
+    if (!slug) continue;
     const tree = {
       source: project.path,
       common,
       folder: s.path,
-      branch: 'uuli/' + basename(s.path)
+      branch: 'uuli/' + slug
     };
     if (linked(tree))
       candidates.set(s.path, { worktree: tree, id: null, chat: s.chat, folder: s.path });
@@ -1226,15 +1239,15 @@ function orphaned(tree: Worktree) {
 }
 
 function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, orphan: boolean) {
+  const slug = checkoutSlug(basename(tree.folder));
   if (
     !readHome() ||
     dirname(tree.folder) !== location() ||
     !directory(tree.folder) ||
     session.folder !== tree.folder ||
     tree.source === tree.folder ||
-    (tree.branch !== 'uuli/' + basename(tree.folder) &&
-      !(tree.identity && featureBranch.test(tree.branch))) ||
-    !/^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder))
+    !slug ||
+    (tree.branch !== 'uuli/' + slug && !(tree.identity && featureBranch.test(tree.branch)))
   )
     return unsafe;
   if (sharedCheckout(session, chats)) return shared;

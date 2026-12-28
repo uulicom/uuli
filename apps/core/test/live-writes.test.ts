@@ -2623,11 +2623,12 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const fresh = await review();
       const gone = paths.find((path) => path.endsWith('/' + fresh.trees[0].name))!;
       assert.ok(gone);
+      const branchBeforeRemoval = git('-C', gone, 'branch', '--show-current');
       assert.deepEqual((await remove(fresh.revision)).deletedChatIds, [chatId]);
       assert.ok(!(await getChat(chatId)));
       assert.ok(!existsSync(gone));
       assert.ok(existsSync(paths.find((path) => path !== gone)!));
-      assert.ok(git('rev-parse', 'uuli/' + fresh.trees[0].name));
+      assert.ok(git('rev-parse', branchBeforeRemoval));
     } finally {
       bridge.close();
       stopSession(chatId);
