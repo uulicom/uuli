@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Session } from '../src/lib/server/live/session.ts';
 import { useThrowawayHome } from './home.ts';
 
-const root = realpathSync(useThrowawayHome('development-compat', { tmp: true }));
+const root = realpathSync(useThrowawayHome('development-compat', { tmp: true, scan: true }));
 const mac = await import('../src/lib/server/live/mac-command.ts');
 const sessions = await import('../src/lib/server/live/session.ts');
 // Supply only the desktop grant and a test lease. Use the real launchers, task
@@ -393,5 +393,69 @@ test(
     assert.equal((await install('npm ci')).code, 0, evidence.read());
     assert.ok(existsSync(join(s.folder, 'installed')));
     assert.match(evidence.read(), /installed locally/);
+  }
+);
+
+test(
+  'a one-time result session launches the reviewed package script in the sandbox',
+  macOnly,
+  async () => {
+    const { memory } = await import('@uuli/memory');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+    const { resultSession } = await import('../src/lib/server/live/preview-session.ts');
+    const { manageServer } = await import('../src/lib/server/live/dev-server.ts');
+    const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+    const { folder } = project('result');
+    const agent = { cli: 'codex' as const };
+    const access = {
+      agent,
+      liveReads: true,
+      liveWrites: true,
+      aiReadsText: true,
+      folders: [],
+      sources: {}
+    };
+    await (await memory()).setSetting('access', access);
+    const { id: chat } = await createChat({});
+    const session = resultSession(
+      chat,
+      { folder } as NonNullable<Session['worktree']>,
+      async () => true
+    );
+    json(folder, 'package.json', { name: 'preview-example', scripts: { dev: 'node server.cjs' } });
+    writeFileSync(join(folder, 'server.cjs'), serve);
+    const signal = AbortSignal.timeout(25000);
+    const turn = openTurn({
+      agent,
+      access,
+      chat,
+      mode: 'approve',
+      firstLine: 1,
+      now: new Date(),
+      signal
+    });
+    assert.ok(turn?.write);
+    turn.write.session = session;
+    turn.write.macCommand = { signal, decision: () => {} };
+    try {
+      const started = manageServer(turn, { action: 'start', command: 'npm run dev' });
+      for (let i = 0; i < 200 && !permitAsks().length; i++) await wait(20);
+      const card = permitAsks()[0];
+      assert.equal(card?.chat, chat);
+      assert.equal(card?.local?.preview, 'dev-server');
+      assert.ok(answerPermit(card.id, card.code, true));
+      const result = await started;
+      assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+      closeTurn(turn);
+      const row = previewRows().find((r) => r.session === session.id);
+      assert.ok(row?.ready);
+      const url = await readyUrl(session.id, row.port);
+      assert.ok(url);
+      assert.equal(await (await fetch(url)).text(), 'ok');
+    } finally {
+      closeTurn(turn);
+      await stopPreview(session.id);
+    }
   }
 );

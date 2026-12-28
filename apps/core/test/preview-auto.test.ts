@@ -338,6 +338,28 @@ async function decline(result: Promise<unknown>, kind: string) {
   await result;
 }
 
+test('parent result previews require local review and recheck the checkout after approval', async () => {
+  const { turn, chat } = await setup('codex', '');
+  const { resultSession } = await import('../src/lib/server/live/preview-session.ts');
+  let valid = true;
+  const lease = resultSession(chat, session.worktree!, async () => valid);
+  turn.write!.session = lease;
+  turn.mode = 'approve';
+  const input = { action: 'start' as const, command: 'npm run dev' };
+  await decline(manageServer(turn, input), 'dev-server');
+  assert.equal(running, false);
+  turn.write!.previewIntent = undefined;
+  const pending = manageServer(turn, input);
+  for (let n = 0; n < 120 && !permitAsks().length; n++) await new Promise((r) => setTimeout(r, 10));
+  const card = permitAsks()[0];
+  assert.equal(card?.chat, chat);
+  assert.match(JSON.stringify(card.fields), /npm run dev/);
+  valid = false;
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.notEqual((await pending).actionOutcome, 'changed');
+  assert.equal(running, false);
+});
+
 test('member checkout is scoped to the exact pull and active login, with no authority to launch', async () => {
   for (const text of [
     'Please pull PR #829 and run tests',

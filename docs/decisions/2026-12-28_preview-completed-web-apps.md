@@ -1,5 +1,5 @@
-Decision (2026-12-28, owner): Offer to preview a completed web app from its working copy. Keep individual files available behind the app. Starting a local server uses the existing reviewed preview handoff and server permissions.
+Decision (2026-12-28, owner): Start a completed web app locally from the parent chat. Keep individual files behind the app. Only offer a reviewed AI troubleshooting handoff if local startup needs help.
 
-Showing just the HTML can hide the styles and behavior the team built. Use the combined copy when the workflow joins edits. A summary or an agent-supplied URL cannot start a server.
+Use the finished, combined working copy so the page loads its styles and scripts. Serve static web assets from the visible result or review the sandboxed server command in the parent chat. Verify readiness and offer Open preview, Restart and Stop. Keep the parent’s workspace and grants unchanged. A summary or agent-supplied URL cannot start a server.
 
-Code in `apps/core/src/lib/server/workflows/results.ts` and `apps/core/src/lib/chats/WorkResults.svelte`.
+Code in `apps/core/src/lib/server/live/result-preview.ts` and `apps/core/src/lib/chats/WorkResults.svelte`.

@@ -368,11 +368,27 @@ try {
 
   await page.goto(origin);
   let previewTask = '';
+  let previewActive = false;
+  const previewActions: string[] = [];
   await page.route('**/api/chats/demo/results*', async (route) => {
     if (route.request().method() === 'POST') {
       const data = route.request().postDataJSON();
       if (data.action === 'preview') previewTask = data.task;
-      return route.fulfill({ json: { status: 'waiting' } });
+      if (['stop', 'restart'].includes(data.action)) assert.equal(data.control, 'lease');
+      previewActions.push(data.action);
+      previewActive = previewActions.length <= 2;
+      return route.fulfill({
+        json: {
+          status:
+            data.action === 'help'
+              ? 'waiting'
+              : data.action === 'stop'
+                ? 'stopped'
+                : previewActive
+                  ? 'ready'
+                  : 'failed'
+        }
+      });
     }
     return route.fulfill({
       json: [
@@ -393,7 +409,11 @@ try {
           files: [],
           checks: [],
           blockers: 0,
-          copy: { app: true, changes: [{ path: 'index.html' }, { path: 'main.js' }] }
+          copy: {
+            app: true,
+            ...(previewActive ? { control: 'lease', preview: 'http://127.0.0.1:4444/' } : {}),
+            changes: [{ path: 'index.html' }, { path: 'main.js' }]
+          }
         }
       ]
     });
@@ -413,7 +433,14 @@ try {
     });
   });
   await page.getByRole('button', { name: 'Preview app' }).click();
-  await page.getByText(/Review “Preview the app”/).waitFor();
+  const openPreview = page.getByRole('link', { name: /Open preview/ });
+  assert.equal(await openPreview.getAttribute('href'), 'http://127.0.0.1:4444/');
+  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview app' }).click();
+  await page.getByRole('button', { name: 'Ask Uuli for help' }).click();
+  await page.getByText(/Review “Troubleshoot app preview”/).waitFor();
+  assert.deepEqual(previewActions, ['preview', 'restart', 'stop', 'preview', 'help']);
   assert.equal(previewTask, 'integrated');
   assert.equal(await page.locator('iframe').count(), 0);
   assert.equal(

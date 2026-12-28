@@ -350,13 +350,13 @@ export async function proposeAppPreview(parent: string, line: string, task: stri
     ],
     tasks: [
       {
-        title: 'Preview the app',
+        title: 'Troubleshoot app preview',
         agentId,
         preview: true,
         sourceTask: task,
         sharedBranch: tree.branch,
         brief:
-          'Preview the finished web app in this exact working copy. Do not edit files, install packages or deploy. Check dev_server status first. Use dev_server start for the local foreground server, with the project’s own dev command if available. Verify readiness and report the local URL. If blocked, explain the next action. Never show the HTML file alone.'
+          'Troubleshoot a local preview that could not start for the finished web app in this exact working copy. Do not edit files, install packages or deploy. Check dev_server status first. Use dev_server start for the local foreground server, with the project’s own dev command if available. Verify readiness and report the local URL. If blocked, explain the next action. Never show the HTML file alone.'
       }
     ]
   };
