@@ -51,6 +51,7 @@ const operations = new Set<Action['type']>([
   'permits.decide',
   'cancel_turn',
   'workflows.status',
+  'workflows.team',
   'tasks.list',
   'revoke_device'
 ]);

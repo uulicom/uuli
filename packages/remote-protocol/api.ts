@@ -110,11 +110,38 @@ export type PhoneOptions = {
   folders: Folder[];
 };
 export type PhoneRun = {
+  runId?: string;
+  parentChatId?: string;
+  started?: number;
+  finished?: number;
+  step?: number;
+  total?: number;
+  taskStatus?: string;
+  agentId?: string;
   chatId: string;
   title: string;
   status: string;
   stage?: string;
   agent?: string;
+};
+export type TeamStep = {
+  taskId: string;
+  stage: string;
+  agent: string;
+  agentId?: string;
+  attempt: number;
+  status: string;
+  chatId?: string;
+  summary?: string;
+  files?: number;
+  started?: number;
+  finished?: number;
+};
+export type TeamChat = {
+  run: PhoneRun & { runId: string; parentChatId: string };
+  steps: TeamStep[];
+  messages: { from: string; to: string; text: string; at: number }[];
+  partial?: true;
 };
 export type PhoneTask = {
   id: string;
@@ -292,7 +319,8 @@ export type Action =
       replies?: string[][];
     }
   | { type: 'cancel_turn'; chatId: string; stopLine?: string }
-  | { type: 'workflows.status' }
+  | { type: 'workflows.status'; known?: string }
+  | { type: 'workflows.team'; runId: string; known?: string }
   | { type: 'tasks.list' }
   | { type: 'revoke_device' };
 export type Result = WorkbenchResult & {
@@ -328,6 +356,10 @@ export type Result = WorkbenchResult & {
   notes?: string[];
   related?: Chat[];
   runs?: PhoneRun[];
+  runsRevision?: string;
+  teamRunId?: string;
+  team?: TeamChat;
+  teamRevision?: string;
   saved?: 'created' | 'existing' | 'changed' | 'held';
   stopLine?: string;
   canDeleteChats?: boolean;

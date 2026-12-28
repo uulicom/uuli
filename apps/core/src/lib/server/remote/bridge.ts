@@ -33,8 +33,7 @@ import { record, trace } from '../diagnostics.ts';
 import { listRows } from '../truth/list.ts';
 import { chatUpdated } from '../watch/list-events.ts';
 import { answerHandoff } from '../workflows/proposals.ts';
-import { workerCapacity } from '../workflows/runtime.ts';
-import { sidebarRuns } from '../workflows/sidebar.ts';
+import { relatedTeam, teamActivity } from './team.ts';
 import { changeOf, confirmChange, declineChange, watchCalendarOffers } from '../live/calendar.ts';
 import { calendarOffers, matches } from './calendar.ts';
 import { companionActions, setupSchema, companion, startPhoneChat, folders } from './companion.ts';
@@ -152,7 +151,8 @@ const request = z.discriminatedUnion('type', [
       .optional()
   }),
   z.strictObject({ type: z.literal('tasks.list') }),
-  z.strictObject({ type: z.literal('workflows.status') })
+  z.strictObject({ type: z.literal('workflows.status'), known: revision.optional() }),
+  z.strictObject({ type: z.literal('workflows.team'), runId: z.uuid(), known: revision.optional() })
 ]);
 const length = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function within<T>(items: T[], budget = MAX_REPLY - 512) {
@@ -1074,6 +1074,7 @@ export function desktopBridge(
           : undefined;
         return {
           chatId: action.chatId,
+          teamRunId: await relatedTeam(visible, action.chatId),
           ...(await repoSummary(action.chatId).catch(() => ({}))),
           ...(agent ? { agent } : {}),
           ...(delta && length({ messageDelta: delta }) < length({ messages: rows })
@@ -1118,36 +1119,10 @@ export function desktopBridge(
         const tasks = await listRows({ status: 'open', unsure: true }, { now: new Date() });
         return { tasks: within(tasks.slice(0, 100).map((task) => task.title)) };
       }
-      case 'workflows.status': {
-        const mem = await memory();
-        const runs = await sidebarRuns(
-          mem.db,
-          {
-            limit: (await mem.getSetting<number>('maxConcurrentWorkers')) ?? 3,
-            ...workerCapacity()
-          },
-          null
-        );
-        const allowed = await visible(
-          runs.flatMap((r) => [r.parent, ...(r.child ? [r.child] : [])])
-        );
-        const shown = runs
-          .filter((r) => allowed.has(r.parent))
-          .slice(-50)
-          .reverse();
-        return {
-          runs: shown.map((r) => ({
-            chatId: r.child && allowed.has(r.child) ? r.child : r.parent,
-            title: r.title.slice(0, 180),
-            status: r.runstate.replaceAll('_', ' '),
-            agent: r.stages[r.idx]?.agent,
-            stage: r.stages[r.idx]?.name?.slice(0, 180)
-          })),
-          workflows: shown.map(
-            (r) => r.title.slice(0, 180) + ' · ' + r.runstate.replaceAll('_', ' ')
-          )
-        };
-      }
+      case 'workflows.status':
+        return teamActivity(visible, action.known);
+      case 'workflows.team':
+        return teamActivity(visible, action.known, action.runId);
       default:
         return companion(action, () => ready(peer), visible);
     }
