@@ -12,10 +12,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mac-main-draft
-  cancel-in-progress: false
-
 jobs:
   plan:
     if: github.ref == 'refs/heads/main'
@@ -28,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -849,6 +845,13 @@ jobs:
       needs.sign.outputs.signing == 'notarized' &&
       (needs.plan.outputs.desktop == 'false' ||
        (needs.native.result == 'success' && needs.windows-sign.result == 'success' && needs.windows-install.result == 'success' && needs.sign-desktop-updates.result == 'success'))
+    # Keep the same group as earlier whole-workflow runs during rollout.
+    # A late older build must not evict a newer waiting draft.
+    concurrency:
+      group: mac-main-draft
+      queue: max
+      cancel-in-progress: false
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -862,25 +865,34 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - id: current
+        name: Skip superseded installers before downloading packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ needs.plan.outputs.sha }}
+        run: node apps/desktop/scripts/mac-draft.mjs current
+      - if: steps.current.outputs.current == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mac-installer
           path: dist
       - name: Verify downloaded assets
+        if: steps.current.outputs.current == 'true'
         working-directory: dist
         run: sha256sum -c SHA256SUMS-*.txt
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.plan.outputs.desktop == 'true'
+        if: steps.current.outputs.current == 'true' && needs.plan.outputs.desktop == 'true'
         with:
           pattern: desktop-installer-*
           merge-multiple: true
           path: installers
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.plan.outputs.desktop == 'true'
+        if: steps.current.outputs.current == 'true' && needs.plan.outputs.desktop == 'true'
         with:
           name: desktop-update-signatures
       - name: Require both architectures and checksum the six desktop installers
-        if: needs.plan.outputs.desktop == 'true'
+        if: steps.current.outputs.current == 'true' && needs.plan.outputs.desktop == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           DESKTOP_BUILD: ${{ needs.sign-desktop-updates.outputs.build }}
@@ -899,6 +911,8 @@ jobs:
           echo "DESKTOP_BUILD=$DESKTOP_BUILD" >> "$GITHUB_ENV"
           printf '\nWindows preview (x64 and Arm64) signed with Azure Artifact Signing. Linux preview (x86-64 and ARM64) includes unsigned Debian and RPM packages. Check the desktop SHA-256 list before installing.\n' >> dist/notes.md
       - id: attach
+        if: steps.current.outputs.current == 'true'
+        timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
