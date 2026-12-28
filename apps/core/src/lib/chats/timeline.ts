@@ -2,6 +2,7 @@ import type { DecisionEntry, DecisionReceipt, FollowUp } from './progress.ts';
 import { commandOnly } from './change-head.ts';
 import type { PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
+import type { SidebarRun } from './sidebar-runs.ts';
 import type { WorkSet } from './work.svelte.ts';
 
 type Card = { id: string; key?: never; at: number; seq?: number } & (
@@ -9,6 +10,7 @@ type Card = { id: string; key?: never; at: number; seq?: number } & (
   | { permit: PermitAsk }
   | { decision: DecisionReceipt }
   | { action: string }
+  | { workflow: SidebarRun }
   | { delivery: FollowUp['delivery'] }
 );
 
@@ -44,7 +46,8 @@ export function withCards(
   live: WorkSet[] = [],
   asks: PermitAsk[] = [],
   liveDecisions: DecisionEntry[] = [],
-  liveFollowUps: FollowUp[] = []
+  liveFollowUps: FollowUp[] = [],
+  runs: readonly SidebarRun[] = []
 ) {
   const result: (ThreadLine | Card)[] = [];
   const seen = new Set<string>();
@@ -59,6 +62,11 @@ export function withCards(
           seq: a.seq,
           action: a.text
         });
+  // Anchor live workflows to launch time, even when discovered on a later poll.
+  for (const run of runs) {
+    if (['completed', 'cancelled', 'failed'].includes(run.runstate)) continue;
+    actions.push({ id: 'watch-' + run.id, at: run.started, workflow: run });
+  }
   actions.sort((a, b) => a.at - b.at);
   let nextAction = 0;
   let start = 0;

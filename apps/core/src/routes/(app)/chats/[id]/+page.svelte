@@ -440,13 +440,15 @@
       observer.disconnect();
     };
   });
+  const delegatedRuns = $derived(runsByParent(id));
   const timeline = $derived(
     withCards(
       messages,
       thinking ? chats.liveSets?.[id] : undefined,
       chatAsks,
       thinking ? progress?.decisions : undefined,
-      thinking ? progress?.followUps : undefined
+      thinking ? progress?.followUps : undefined,
+      historyReady ? delegatedRuns : undefined
     )
   );
   const awaitingApproval = $derived(
@@ -1435,7 +1437,6 @@
   const delegated = $derived(
     chats.list.filter((row) => row.context === 'handoff:' + id && !runForChat(row.id))
   );
-  const delegatedRuns = $derived(runsByParent(id));
   const day = $derived(chat?.context?.startsWith('day:') ? chat.context.slice(4) : '');
   const SUGGEST =
     new Date().getHours() < 12
@@ -2489,7 +2490,6 @@
       {#if delegated.length || delegatedRuns.length}
         {#key id}
           <div class="mission-panel mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
-            <WatchWork runs={delegatedRuns} />
             <details>
               <summary class="cursor-pointer text-content-secondary">
                 Mission Control ·
@@ -2595,6 +2595,8 @@
                 >
                   {@render decisions([l.decision.text])}
                 </div>
+              {:else if 'workflow' in l}
+                <WatchWork run={l.workflow} />
               {:else if 'action' in l}
                 {@render decisions([l.action], true)}
               {:else if 'delivery' in l}

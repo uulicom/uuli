@@ -371,3 +371,49 @@ test('a click after a reply stays before the next request', async () => {
     ['a', 'action-a:save', 'q']
   );
 });
+
+test('watch links stay at launch across polling, replies and a reopened parent chat', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const run: import('../src/lib/chats/sidebar-runs.ts').SidebarRun = {
+    id: 'team',
+    parent: 'parent',
+    folder: null,
+    title: 'Garden plan',
+    started: 1500,
+    idx: 0,
+    stages: [],
+    runstate: 'running',
+    status: 'running'
+  };
+  const message = (id: string, role: Line['role'], at: number): Line => ({
+    id,
+    role,
+    text: id,
+    created_at: new Date(at).toISOString()
+  });
+  const rows = [message('prompt', 'you', 1000), message('response', 'uuli', 2000)];
+  const timeline = (runs: (typeof run)[]) => withCards(rows, [], [], [], [], runs);
+  assert.deepEqual(
+    withCards([], [], [], [], [], [run]).map((item) => item.id),
+    ['watch-team']
+  );
+  assert.deepEqual(
+    timeline([run]).map((item) => item.id),
+    ['prompt', 'watch-team', 'response']
+  );
+  rows.push(message('follow-up', 'you', 3000));
+  const next = { ...run, id: 'other', started: 2500 };
+  const paused = { ...run, runstate: 'interrupted' as const };
+  const items = timeline([next, paused]);
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['prompt', 'watch-team', 'response', 'watch-other', 'follow-up']
+  );
+  assert.ok('workflow' in items[1] && items[1].workflow === paused);
+  assert.deepEqual(timeline([paused, next]), items);
+  for (const runstate of ['completed', 'failed', 'cancelled'] as const)
+    assert.deepEqual(
+      timeline([{ ...run, runstate }, next]).map((item) => item.id),
+      ['prompt', 'response', 'watch-other', 'follow-up']
+    );
+});
