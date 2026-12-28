@@ -9,6 +9,10 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'storage.local': z.strictObject({
+    action: z.enum(['measure', 'optimize']),
+    result: z.enum(['done', 'space', 'busy', 'failed'])
+  }),
   'scan.record': z.strictObject({
     source: z.enum([
       'apps',

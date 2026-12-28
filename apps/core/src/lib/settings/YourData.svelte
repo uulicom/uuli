@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Storage from './Storage.svelte';
   import Retention from './Retention.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { refreshWatch } from '#lib/shell/watch.svelte.ts';
@@ -83,6 +84,8 @@
     }
   }
 </script>
+
+<Storage />
 
 <Retention />
 

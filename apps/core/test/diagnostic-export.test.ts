@@ -915,3 +915,18 @@ test('worker reviews store and export only closed outcomes', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   for (const outcome of outcomes) assert.ok(strFromU8(files['events.jsonl']).includes(outcome));
 });
+
+test('storage diagnostics keep only actions and outcomes', async (t) => {
+  const db = openHistory(join(root, 'storage-test'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('storage.local', { action: 'measure', result: 'done' });
+    // @ts-expect-error reject paths in diagnostics
+    record('storage.local', { action: 'optimize', result: 'failed', path: secret });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /storage.local/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
