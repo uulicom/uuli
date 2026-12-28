@@ -67,8 +67,7 @@
               </a>
             {:else if v.phase === 'current'}You’re up to date.
             {:else if v.phase === 'idle'}No checks yet this session.
-            {:else if v.now}Uuli will restart once runs finish and you close open terminals and
-              previews.
+            {:else if v.now}Waiting for work to finish before restarting.
             {:else if v.scheduled !== null}Scheduled for {when(v.scheduled)}. Keep Uuli open.
             {:else if v.phase === 'ready'}{platform.os === 'linux'
                 ? 'Your system will ask for permission to install and restart Uuli.'
@@ -92,6 +91,11 @@
             Download
           </Button>
         {:else if v.phase === 'ready'}
+          {#if v.now}
+            <Button size="sm" disabled={updates.saving} onclick={() => choose('review')}>
+              Review
+            </Button>
+          {/if}
           {#if v.now || v.scheduled !== null}
             <Button
               size="sm"
@@ -113,7 +117,7 @@
                   Install tonight
                 </Button>{/if}
               <Button size="sm" disabled={updates.saving} onclick={() => choose('now')}>
-                Install update when current runs finish
+                Install update
               </Button>
             </div>
           {/if}

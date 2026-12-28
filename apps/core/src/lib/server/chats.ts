@@ -758,6 +758,39 @@ function joinNow(l: Live) {
 // abort reason because it restarts the turn, while Stop must never replay it.
 // A reloaded route must send the same stop reason the running turn recognizes.
 const STOP_ANSWER = Symbol.for('uuli.chat.stopAnswer');
+// An update stops this turn and the reviewed queue together. A later
+// message must never inherit a stop requested for an earlier turn.
+export function restartChats() {
+  return Array.from(live, ([chat, turn]) => {
+    const controller = turn.stop;
+    const line = turn.asking.at(-1)?.line;
+    const queued = turn.queued.map((w) => w.line);
+    const stop =
+      controller && !controller.signal.aborted && line && !turn.steering
+        ? () => {
+            if (
+              live.get(chat)?.stop !== controller ||
+              turn.steering ||
+              turn.queued.length !== queued.length ||
+              turn.queued.some((w, i) => w.line !== queued[i]) ||
+              !stopAnswer(chat, line)
+            )
+              return false;
+            for (const w of turn.queued.splice(0)) w.done(null);
+            return true;
+          }
+        : undefined;
+    return {
+      chat,
+      instance: controller ?? turn,
+      line,
+      queued,
+      stop,
+      provider: turn.progress?.activity().provider
+    };
+  });
+}
+
 export function stopAnswer(id: string, line: string) {
   const l = live.get(id);
   if (!l?.stop || l.stop.signal.aborted || l.asking.at(-1)?.line !== line) return false;

@@ -685,6 +685,48 @@ pub fn active_count() -> usize {
         .filter(|tab| lock(&tab.info).alive)
         .count()
 }
+// A close-only reference for this version. Keep PTY handles, paths, grants
+// and output inside their ordinary chat-scoped interface.
+fn restart_key(version: &str, id: &str) -> String {
+    use sha2::Digest;
+    STANDARD.encode(Sha256::digest(format!("restart:{version}:{id}")))
+}
+
+pub fn restart_tabs(version: &str) -> Vec<serde_json::Value> {
+    let tabs = lock(&TABS);
+    tabs.iter()
+        .enumerate()
+        .filter_map(|(index, tab)| {
+            let info = lock(&tab.info);
+            let kind = if tab.scope.remote.is_some() {
+                "remote"
+            } else if tab.scope.phone_start.is_some() {
+                "phone"
+            } else {
+                "terminal"
+            };
+            info.alive.then(|| {
+                serde_json::json!({
+                    "key": restart_key(version, &info.pty_id),
+                    "chat": tab.scope.chat,
+                    "number": tab_number(&tabs,index),
+                    "kind": kind
+                })
+            })
+        })
+        .collect()
+}
+
+pub fn end_for_restart(version: &str, keys: &[String]) {
+    let tabs = lock(&TABS).clone();
+    for tab in tabs {
+        let key = restart_key(version, &lock(&tab.info).pty_id);
+        if keys.contains(&key) {
+            end_tab(tab);
+        }
+    }
+}
+
 pub fn reconcile() {
     let tabs = lock(&TABS).clone();
     for tab in tabs {
@@ -729,6 +771,14 @@ struct Detail {
     phone_start: Option<String>,
 }
 
+// Match the drawer, including tabs retained for their exit output.
+fn tab_number(tabs: &[Arc<Session>], index: usize) -> usize {
+    1 + tabs[..index]
+        .iter()
+        .filter(|other| other.scope == tabs[index].scope)
+        .count()
+}
+
 fn activity(tabs: &[Arc<Session>], path: &str) -> Vec<Activity> {
     tabs.iter()
         .enumerate()
@@ -741,11 +791,7 @@ fn activity(tabs: &[Arc<Session>], path: &str) -> Vec<Activity> {
             let detail = (path == format!("/chats/{chat}")).then(|| Detail {
                 pty_id: info.pty_id.clone(),
                 title: info.title.clone(),
-                // Match the drawer, including tabs retained for their exit output.
-                number: 1 + tabs[..index]
-                    .iter()
-                    .filter(|other| other.scope == tab.scope)
-                    .count(),
+                number: tab_number(tabs, index),
                 remote: tab.scope.remote.is_some(),
                 phone_start: tab.scope.phone_start.clone(),
             });
@@ -927,10 +973,14 @@ pub async fn pty_close(window: WebviewWindow, grant: Grant, pty_id: String) -> R
     close_tab(find(&scope, &pty_id)?).await
 }
 
+fn end_tab(session: Arc<Session>) {
+    session.reap(true);
+    lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
+}
+
 async fn close_tab(session: Arc<Session>) -> Result<()> {
     blocking(move || {
-        session.reap(true);
-        lock(&TABS).retain(|tab| !Arc::ptr_eq(tab, &session));
+        end_tab(session);
         Ok(())
     })
     .await
@@ -1200,6 +1250,29 @@ mod tests {
         // SAFETY: signal zero again, after waiting for the OS to reap the process.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
+    #[test]
+    fn restart_ends_only_the_reviewed_tab_for_that_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = sample(&tmp.path().canonicalize().unwrap());
+        let spawn = || Session::spawn(scope.clone(), interactive(), dimensions(80, 20)).unwrap();
+        let first = spawn();
+        lock(&TABS).push(first.clone());
+        let keys = vec![restart_key("1.2.3", &lock(&first.info).pty_id)];
+        let rows = restart_tabs("1.2.3");
+        let row = rows.iter().find(|r| r["key"] == keys[0]).unwrap();
+        assert_eq!(row.as_object().unwrap().len(), 4);
+        assert_eq!(row["number"], 1);
+        assert_eq!(row["chat"], "test");
+        let later = spawn();
+        lock(&TABS).push(later.clone());
+        end_for_restart("1.2.4", &keys);
+        assert!(lock(&first.info).alive);
+        end_for_restart("1.2.3", &keys);
+        assert!(!lock(&first.info).alive);
+        assert!(lock(&later.info).alive);
+        end_tab(later);
+    }
+
     #[test]
     fn natural_exit_is_retained_after_disconnect() {
         let tmp = tempfile::tempdir().unwrap();

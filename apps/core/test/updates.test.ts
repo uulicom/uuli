@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { RestartReview, type Job } from '../src/lib/server/restart-review.ts';
 import { DesktopUpdates } from '../src/lib/server/updates.ts';
 
 const hour = 3600000;
@@ -163,4 +164,105 @@ test('Linux keeps system approval interactive and still requires an idle app', (
   assert.deepEqual(app.report('ready', version, true), {});
   assert.deepEqual(app.report('ready', version, false), { install: version });
   assert.deepEqual(app.report('confirm', version, false), { install: version });
+});
+
+const tab = { key: 'first', chat: 'one', number: 1, kind: 'terminal' as const };
+
+test('Stop all drains protected work and the shell must report fresh idle before confirmation', async () => {
+  const app = ready();
+  const review = new RestartReview();
+  review.report(version, [tab]);
+  let stops = 0;
+  const jobs = async (): Promise<Job[]> => [
+    ...review.terminals(),
+    {
+      kind: 'agent',
+      key: 'turn',
+      stop: () => {
+        stops++;
+        return true;
+      }
+    },
+    { kind: 'send', key: 'send' }
+  ];
+  assert.equal(await review.stop(app, version, ['turn', 'first'], true, jobs), true);
+  assert.equal(stops, 1);
+  assert.equal(app.view.now, true);
+  const later = { ...tab, key: 'later', number: 2 };
+  assert.deepEqual(review.report(version, [tab, later]), {
+    stopFor: version,
+    endTerminals: ['first']
+  });
+  assert.equal(review.report(version, [later]), undefined);
+  assert.deepEqual(app.report('ready', version, true), {});
+  assert.deepEqual(app.report('ready', version, false), { install: version });
+  assert.deepEqual(app.report('confirm', version, true), {});
+  assert.deepEqual(app.report('confirm', version, false), { install: version });
+});
+
+test('A changed inventory, repeated key or replaced package cannot stop anything', async () => {
+  const app = ready();
+  const review = new RestartReview();
+  review.report(version, [tab]);
+  let stopped = false;
+  const jobs = async (): Promise<Job[]> => [
+    ...review.terminals(),
+    { key: 'new', kind: 'run', stop: () => (stopped = true) }
+  ];
+  for (const keys of [['first'], ['new', 'old'], ['first', 'first'], []]) {
+    assert.equal(await review.stop(app, version, keys, true, jobs), false);
+  }
+  assert.equal(await review.stop(app, '0.0.3', ['new'], false, jobs), false);
+  assert.equal(
+    await review.stop(app, version, ['new'], false, async () => {
+      app.report('ready', '0.0.3', false);
+      return jobs();
+    }),
+    false
+  );
+  assert.equal(stopped, false);
+  assert.equal(app.view.now, false);
+  assert.equal(review.report(version, [tab]), undefined);
+});
+
+test('Individual stops never authorize an install and pending shell requests expire', async () => {
+  for (const reason of ['cancel', 'expired', 'replaced']) {
+    const app = ready();
+    const review = new RestartReview();
+    review.report(version, [tab]);
+    assert.equal(
+      await review.stop(app, version, ['first'], false, async () => review.terminals()),
+      true
+    );
+    assert.equal(app.view.now, false);
+    if (reason === 'cancel') review.cancel();
+    if (reason === 'expired')
+      assert.equal(review.report(version, [tab], Date.now() + 16000), undefined);
+    if (reason === 'replaced') assert.equal(review.report('0.0.3', [tab]), undefined);
+    assert.equal(review.report(version, [tab]), undefined);
+  }
+});
+
+test('Failed stops do not restart or release the gate before other stops settle', async () => {
+  const app = ready();
+  const review = new RestartReview();
+  review.report(version);
+  const done = Promise.withResolvers<boolean>();
+  const jobs = async (): Promise<Job[]> => [
+    { key: 'preview', kind: 'preview', stop: () => done.promise },
+    {
+      key: 'run',
+      kind: 'run',
+      stop: () => {
+        throw Error('stale run');
+      }
+    }
+  ];
+  const request = review.stop(app, version, ['preview', 'run'], true, jobs);
+  assert.equal(await review.stop(app, version, ['preview'], false, jobs), false);
+  assert.equal(review.stopping, true);
+  done.resolve(true);
+  assert.equal(await request, false);
+  assert.equal(review.stopping, false);
+  assert.equal(app.view.now, false);
 });

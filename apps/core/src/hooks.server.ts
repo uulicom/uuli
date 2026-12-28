@@ -378,8 +378,9 @@ export const handle: Handle = async ({ event, resolve }) => {
     return new Response(null, { status: 204 });
   }
   // The shell authenticates with this launch's key, independent of the
-  // WebView's pre-command cookie. Only tray counts and PTY leases use it.
-  const shellRuntime = event.url.pathname === '/api/runtime' && fromShell(event.request);
+  // WebView's pre-command cookie. Allow its runtime and updater polls only.
+  const shellRuntime =
+    ['/api/runtime', '/api/updates'].includes(event.url.pathname) && fromShell(event.request);
   const refused = denied ?? (shellRuntime ? null : whileCommandsRun(event));
   if (refused) {
     if (event.request.method === 'POST' && event.url.pathname.startsWith('/api/permits/'))

@@ -145,6 +145,11 @@ pub fn watch(app: AppHandle, port: u16) {
 
 fn tell(port: u16, phase: &str, version: Option<&str>, failure: Option<&str>) -> Option<Value> {
     let mut body = json!({"phase":phase,"version":version,"terminals":crate::pty::active_count()});
+    if let ("ready", Some(version)) = (phase, version) {
+        let tabs = crate::pty::restart_tabs(version);
+        body["terminals"] = json!(tabs.len());
+        body["tabs"] = json!(tabs);
+    }
     if phase == "downloading" {
         body["progress"] = json!(TRANSFER.lock().unwrap().map(|t| t.snapshot(Instant::now())));
     } else if phase == "failed" {
@@ -503,7 +508,7 @@ fn run(app: AppHandle, port: u16) {
             offer.as_ref().map(|u| u.version.as_str()),
             failure,
         );
-        if let Some(reply) = reply {
+        if let Some(mut reply) = reply {
             if reply["check"] == true {
                 failure = None;
                 match check(&app) {
@@ -540,6 +545,15 @@ fn run(app: AppHandle, port: u16) {
             }
             if let Some(update) = &offer {
                 // Don't act on an offer that was pulled or replaced during the wait.
+                if phase == "ready" && reply["stopFor"].as_str() == Some(update.version.as_str()) {
+                    if let Ok(keys) =
+                        serde_json::from_value::<Vec<String>>(reply["endTerminals"].take())
+                    {
+                        crate::pty::end_for_restart(&update.version, &keys);
+                    }
+                    // Always sample a fresh inventory before considering installation.
+                    continue;
+                }
                 let download_requested = phase == "available"
                     && reply["download"].as_str() == Some(update.version.as_str());
                 let install_requested =
