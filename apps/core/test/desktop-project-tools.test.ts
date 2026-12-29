@@ -29,6 +29,9 @@ mock.module('../src/lib/server/live/desktop-box.ts', {
       throw Error('No snapshot in schema checks');
     },
     desktopBoxAvailable: () => enabled,
+    snapshotProject: () => {
+      throw Error('schema checks must never copy a checkout');
+    },
     desktopPreviewOwned: () => false,
     runDesktopBox: () => {
       throw Error('schema checks must never run a command');
