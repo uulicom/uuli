@@ -1323,6 +1323,16 @@ try {
   assert.equal(messages.length, 0);
   const message = 'Could you double-check the keyboard shortcut?\nInclude a regression test.';
   assert.equal(await composer.inputValue(), message);
+  const switchMap = page.getByRole('button', { name: 'Work map', exact: true });
+  const workMap = page.getByRole('group', { name: 'Team work map' });
+  assert.equal(await switchMap.getAttribute('aria-pressed'), 'false');
+  await switchMap.click();
+  await workMap.waitFor();
+  assert.equal(await switchMap.getAttribute('aria-pressed'), 'true');
+  await switchMap.click();
+  await workMap.waitFor({ state: 'hidden' });
+  assert.equal(await switchMap.getAttribute('aria-pressed'), 'false');
+  assert.equal(await composer.inputValue(), message);
   await composer.press('Enter');
   await team
     .getByRole('alert')
@@ -1485,7 +1495,7 @@ try {
     return r.fulfill({ json: { ok: true } });
   });
   const reviewStyles = String(styles.source);
-  async function pausedTeam() {
+  async function showTeam() {
     await page.goto(destination);
     await page.addStyleTag({ content: reviewStyles });
     await page.evaluate(async (agents) => {
@@ -1499,7 +1509,7 @@ try {
     }, agents);
   }
   await page.setViewportSize({ width: 1250, height: 800 });
-  await pausedTeam();
+  await showTeam();
   const recovery = team.getByRole('region', { name: 'Shared starting copy' });
   const openFiles = recovery.getByRole('button', { name: 'Review starting files' });
   await recovery.getByRole('heading', { name: '7 steps paused before starting' }).waitFor();
@@ -1561,7 +1571,7 @@ try {
   await openFiles.click();
   await resumeDialog.getByText(recoveryProblem).waitFor();
   assert(await resumeSteps.isDisabled());
-  await pausedTeam();
+  await showTeam();
   await recovery.getByText(/A file is no longer available/).waitFor();
   assert.equal(await openFiles.count(), 0);
   assert.equal(
@@ -1627,9 +1637,192 @@ try {
   await page.setViewportSize({ width: 980, height: 610 });
   await drawer.waitFor({ state: 'detached' });
   await checkSelected();
+  // Each design or engineering branch owns half the builds. Only the join takes all four.
+  async function checkoutMap(count: number) {
+    const jobs = ['Order lock', 'Retry tests', 'Button states', 'Keyboard flow'];
+    const builders = Array.from({ length: count }, (_, i) => ({
+      id: 'build-' + i,
+      agentId: 'builtin-builder',
+      name:
+        jobs[i] ??
+        'Acceptance tests for a delayed checkout response on mobile devices, case ' + (i + 1),
+      dependsOn: [i < count / 2 ? 'logic' : 'design']
+    }));
+    const plan = [
+      { id: 'brief', name: 'Write brief', agentId: 'builtin-pm', dependsOn: [] },
+      { id: 'logic', name: 'Plan changes', agentId: 'builtin-architect', dependsOn: ['brief'] },
+      {
+        id: 'design',
+        name: 'Design flow',
+        agentId: 'guest-design',
+        standIn: { ...added.standIn, icon: 'portrait:guest-24' },
+        dependsOn: ['brief']
+      },
+      ...builders,
+      {
+        id: 'join',
+        name: 'Combine work',
+        agentId: 'builtin-architect',
+        dependsOn: builders.map((b) => b.id),
+        integrate: true
+      },
+      { id: 'review', name: 'Review fix', agentId: 'builtin-reviewer', dependsOn: ['join'] }
+    ];
+    const tasks = plan.slice(0, -2).map((s, i) => ({
+      stage: s.id,
+      agent: s.agentId,
+      task: 'map-' + s.id,
+      child: 'chat-' + s.id,
+      attempt: 1,
+      status: i < 4 ? 'completed' : i === 6 ? 'waiting_user' : 'running',
+      started: new Date(Date.now() - (10 - Math.min(i, 8)) * 60000).toISOString(),
+      summary:
+        [
+          'A second click should never place another order. Keep the cart intact if checkout fails.',
+          'I split the fix into the order lock and retry tests.',
+          'The button now has a pending state and a clear way to retry.',
+          'The order lock is ready. I verified two clicks produce one request.',
+          'I’m checking what happens when a request times out.',
+          'I’m connecting the button to the order lock.',
+          'Should we return focus to the retry button?'
+        ][i] ?? ''
+    }));
+    const current = tasks[4];
+    await page.route(origin + 'api/agents?folder=*', (r) =>
+      r.fulfill({
+        json: [
+          {
+            id: 'b&c',
+            parent: 'demo',
+            managed: true,
+            paths: true,
+            child: current.child,
+            title: 'Fix double orders at checkout',
+            stage: plan[4].name,
+            goal: 'Test the retry path after a timeout.',
+            status: current.status,
+            runstate: 'running',
+            task: current.task,
+            version: 1,
+            chain: plan.map((s) => s.name),
+            idx: 4,
+            started: tasks[0].started,
+            tokens: '15600',
+            agent: current.agent,
+            cli: 'codex'
+          }
+        ]
+      })
+    );
+    await page.route(origin + 'api/agents?details=' + current.task, (r) =>
+      r.fulfill({
+        json: {
+          version: 1,
+          stages: plan,
+          steps: tasks,
+          profiles: [],
+          events: []
+        }
+      })
+    );
+    await showTeam();
+    await switchMap.click();
+    await workMap.waitFor();
+  }
+  async function mapShot(name: string) {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (process.env.UULI_PORTRAIT_MAP)
+      await page.screenshot({
+        path: process.env.UULI_PORTRAIT_MAP + '-' + name + '.png',
+        animations: 'disabled'
+      });
+  }
+  const collapse = page.getByRole('button', { name: /Collapse parallel steps/ });
+  const expand = page.getByRole('button', { name: /Expand parallel steps/ });
+  const nodes = workMap.locator('button[aria-pressed]');
+  const edges = workMap.locator('svg [data-edge]');
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await checkoutMap(4);
+  assert.equal(await nodes.count(), 9);
+  assert.equal(await edges.count(), 11);
+  assert(
+    await edges.evaluateAll((items) =>
+      items.every((el) => (el as SVGGeometryElement).getTotalLength() > 0)
+    )
+  );
+  const design = workMap.getByRole('button', { name: /2b.*Art/ });
+  const retryTests = workMap.getByRole('button', { name: /3b.*Byte/ });
+  assert.match((await design.getAttribute('aria-label')) ?? '', /Design flow/);
+  assert.match((await retryTests.getAttribute('aria-label')) ?? '', /Retry tests/);
+  assert.match((await retryTests.getAttribute('aria-label')) ?? '', /Running/);
+  const reviewStep = workMap.getByRole('button', { name: /5.*Scout/ });
+  assert.match((await reviewStep.getAttribute('aria-label')) ?? '', /Upcoming/);
+  await retryTests.click();
+  assert.equal(await retryTests.getAttribute('aria-pressed'), 'true');
+  const selectedStep = page.getByRole('group', { name: 'Selected step' });
+  const openSelected = selectedStep.getByRole('link', { name: 'Open chat', exact: true });
+  assert.equal(await openSelected.getAttribute('href'), '/chats/chat-build-1');
+  await mapShot('desktop-dark');
+  await reviewStep.focus();
+  await reviewStep.press('Enter');
+  assert.equal(await reviewStep.getAttribute('aria-pressed'), 'true');
+  assert.equal(await openSelected.count(), 0);
+  await collapse.click();
+  await expand.waitFor();
+  assert.equal(await edges.count(), 6);
+  assert.equal(await retryTests.count(), 0);
+  await mapShot('folded');
+  await expand.click();
+  await design.click();
+  assert.equal(await design.getAttribute('aria-pressed'), 'true');
+  assert.equal(await openSelected.getAttribute('href'), '/chats/chat-design');
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await mapShot('desktop-light');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mapShot('narrow-light');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await retryTests.click();
+  assert.equal(await openSelected.getAttribute('href'), '/chats/chat-build-1');
+  await mapShot('narrow-dark');
+  await reviewStep.click();
+  assert.equal(await reviewStep.getAttribute('aria-pressed'), 'true');
+  assert.match(await selectedStep.innerText(), /Scout · Review fix/);
+  await retryTests.click();
+  await selectedStep.getByRole('button', { name: 'Show in Team chat' }).click();
+  await workMap.waitFor({ state: 'hidden' });
+  await page
+    .locator('[data-post]:focus')
+    .filter({ hasText: 'I’m checking what happens when a request times out.' })
+    .waitFor();
+  await switchMap.click();
+  assert.equal(await retryTests.getAttribute('aria-pressed'), 'true');
+  await page.route(origin + 'chats/chat-build-1', (r) =>
+    r.fulfill({ contentType: 'text/html', body: 'Agent chat' })
+  );
+  await openSelected.click();
+  await page.waitForURL(origin + 'chats/chat-build-1');
+  await page.setViewportSize({ width: 1130, height: 800 });
+  await checkoutMap(40);
+  const lateWorker = workMap.getByRole('button', { name: /3an.*Byte/ });
+  const nextSteps = workMap.getByRole('button', { name: /Next steps/ });
+  const prevSteps = workMap.getByRole('button', { name: /Previous steps/ });
+  assert.ok((await nodes.count()) < 45);
+  await nextSteps.click();
+  await prevSteps.click();
+  await workMap.getByRole('button', { name: /3a .*Byte/ }).waitFor();
+  for (let i = 0; i < 20 && !(await lateWorker.count()); i++) await nextSteps.click();
+  assert.equal(await nextSteps.count(), 0);
+  await lateWorker.click();
+  assert.equal(await openSelected.getAttribute('href'), '/chats/chat-build-39');
+  await mapShot('large');
+  await collapse.click();
+  await expand.waitFor();
+  await switchMap.click();
+  await composer.waitFor();
+  await mapShot('off');
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, shared starting copies, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, folding and navigating the work map, shared starting copies, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
   );
 } finally {
   await browser.close();

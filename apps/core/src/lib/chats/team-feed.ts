@@ -67,6 +67,7 @@ export function teamRows(
       name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
       count,
+      state,
       done,
       live,
       needs,
