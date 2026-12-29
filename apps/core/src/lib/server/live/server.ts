@@ -1314,7 +1314,7 @@ function buildServer(
       {
         title: 'Inspect or adjust a team plan',
         description:
-          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can also post a brief progress update.',
+          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Use op extend to append a full round to a reviewed parallel build. Give the read-only item planner via specialist or change.agentId, change.name and goal, and change.batch with build, combine and review instructions, max and concurrency. Reuses the approved builders, integrator and reviewer on copies of the finished result. For a single step use append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can also post a brief progress update.',
         inputSchema: planInput
       },
       (input) => answer(turn, 'workflow_plan', () => workflowPlan(turn, input, worker || undefined))
@@ -1325,7 +1325,7 @@ function buildServer(
       'manage_handoffs',
       {
         description:
-          'Only at the user’s request, manage this chat’s runs. Use handoff_status for IDs. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
+          'Only at the user’s request, manage this chat’s runs. Stop the team with action stop and scope current. For individual IDs use handoff_status. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
         inputSchema: management.manageSchema
       },
       (input) => answer(turn, 'manage_handoffs', () => management.manageHandoffs(turn, input))
@@ -1354,7 +1354,7 @@ function buildServer(
       'handoff_status',
       {
         description:
-          'Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
+          'For additions or edits to ongoing work use workflow_plan inspect then change. Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
         inputSchema: {}
       },
       () =>
@@ -1406,6 +1406,17 @@ function buildServer(
             ...tasks
           ];
           if (!notes.length) return said('No runs.');
+          if (
+            management &&
+            statuses.rows.some((r) =>
+              ['running', 'waiting_gate', 'needs_user', 'waiting_alignment', 'aligning'].includes(
+                r.status
+              )
+            )
+          )
+            notes.unshift(
+              'You can change upcoming work during a run. For additions call workflow_plan with action inspect, then change using its version. Use append for one step or extend for another parallel build and review. Do not wait for completion. For a requested stop use manage_handoffs with action stop and scope current.'
+            );
           const seen = new Set<string>();
           return {
             heading: 'Workflow progress',

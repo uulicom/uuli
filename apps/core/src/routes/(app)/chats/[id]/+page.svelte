@@ -34,7 +34,7 @@
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import WorkResults from '#lib/chats/WorkResults.svelte';
-  import { groupHandoffs, handoffId } from '#lib/chats/sidebar-runs.ts';
+  import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import { resourceChildren, runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
@@ -530,6 +530,7 @@
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
   type WorkerContext = {
+    id: string;
     spec?: import('#lib/permits/types.ts').WorkerSpec;
     child: string;
     private: boolean;
@@ -2103,11 +2104,21 @@
     {#if workerRun}
       <StageStrip run={workerRun} {id} />
     {:else if chat?.context?.startsWith('handoff:')}
+      {@const context = workerContext?.child === id && !chat.private ? workerContext : undefined}
       <nav
         aria-label="Worker navigation"
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
       >
-        <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        {#if context?.id}
+          <a
+            class="pressable inline-flex h-8 items-center gap-1.5 px-2.5 rounded-8 bg-accent-surface shrink-0 text-accent-label font-semibold hover:underline"
+            href={runActivityLink({ folder: chat.folder_id ?? null, id: context.id })}
+          >
+            <Icon name="arrow-right" class="rotate-180" size={15} />Back to team chat
+          </a>
+        {:else}
+          <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        {/if}
         {#if !workerSpec && workerContext && workerContext.child === id && !chat.private}
           <span class="text-content-secondary truncate">
             Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
@@ -2119,7 +2130,11 @@
               .join(' · ')}
           </span>
         {/if}
-        <a href={agentsLink(chat.folder_id ?? '', 'activity')}> Team activity </a>
+        {#if context?.id}
+          <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>Parent chat</a>
+        {:else}
+          <a href={agentsLink(chat.folder_id ?? '', 'activity')}>Team activity</a>
+        {/if}
       </nav>
     {/if}
     {#key id}

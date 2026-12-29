@@ -15,11 +15,24 @@ const text = (max: number) =>
     .refine((s) => !hasToken(s) && !/[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/u.test(s));
 const key = text(100);
 export const changeSchema = z.strictObject({
-  op: z.enum(['append', 'insert', 'parallel', 'replace', 'remove', 'rewire']),
+  op: z.enum(['extend', 'append', 'insert', 'parallel', 'replace', 'remove', 'rewire']),
+  batch: z
+    .strictObject({
+      build: text(2000),
+      combine: text(2000),
+      review: text(2000),
+      max: z.number().int().min(1).max(16),
+      concurrency: z.number().int().min(1).max(16),
+      builderStepId: key.optional()
+    })
+    .optional()
+    .describe(
+      'Only for extend. Give each assignment, the maximum items and simultaneous workers. Reuses the latest integration and review team.'
+    ),
   stepId: key
     .optional()
     .describe(
-      'Target step ID. Insert before it or work in parallel alongside it. Omit only for append.'
+      'Target step ID. Insert before it or work in parallel alongside it. Omit for append and extend.'
     ),
   name: text(100).optional(),
   goal: text(3000).optional(),
@@ -132,7 +145,18 @@ function prerequisites(stages: Step[], inputs: string[]) {
 
 function validChange(change: Change, specialist?: Worker) {
   const { op, stepId, name, goal, role, agentId, after, filesFrom } = change;
-  if ((op === 'append') !== !stepId) return false;
+  if (op === 'extend')
+    return !!(
+      name &&
+      goal &&
+      (specialist || agentId) &&
+      change.batch &&
+      !stepId &&
+      !after &&
+      !filesFrom &&
+      (!role || ['plan', 'pm', 'custom'].includes(role))
+    );
+  if (change.batch || (op === 'append') !== !stepId) return false;
   if (op === 'rewire' || op === 'remove')
     return (
       !name &&
@@ -145,6 +169,56 @@ function validChange(change: Change, specialist?: Worker) {
   if (op === 'replace')
     return !!(name || goal || agentId || specialist) && !after && !filesFrom && !role;
   return !!(name && goal && (agentId || specialist));
+}
+
+// A complete second batch is one decision. Reuse exact reviewed worker snapshots,
+// never accept a workspace path, mode, provider or new grant from the model.
+export function continuation(stages: Step[], id?: string) {
+  const review = stages.at(-1);
+  if (
+    !review ||
+    review.resultsOnly ||
+    review.role !== 'review' ||
+    !review.dependsOn ||
+    review.workers.length !== 1
+  )
+    return;
+  const join = stages.find((s) => s.id === review.workspace.fromStageId && s.integrate);
+  if (
+    !join ||
+    !review.dependsOn.includes(join.id) ||
+    join.workers.length !== 1 ||
+    join.workers[0].target.mode === 'plan'
+  )
+    return;
+  const candidates = stages.filter(
+    (s) =>
+      join.dependsOn?.includes(s.id) &&
+      s.role === 'build' &&
+      !s.integrate &&
+      s.workers.length === 1 &&
+      !s.workers[0].standIn &&
+      s.workers[0].target.mode !== 'plan'
+  );
+  const builder = id ? candidates.find((s) => s.id === id) : candidates[0];
+  if (
+    !builder ||
+    (!id &&
+      candidates.some(
+        (s) =>
+          JSON.stringify([s.workers, s.permissions, s.gate]) !==
+          JSON.stringify([builder.workers, builder.permissions, builder.gate])
+      ))
+  )
+    return;
+  const limit = builder.forEach ?? builder.group;
+  return {
+    builder,
+    join,
+    review,
+    max: limit?.max ?? candidates.length,
+    concurrency: limit?.concurrency ?? 1
+  };
 }
 
 export async function previewAmend(
@@ -202,7 +276,59 @@ export async function previewAmend(
   const previous = stages[index - 1];
   const consumers = (id: string) => stages.filter((s) => s.dependsOn?.includes(id));
   let changedId = stepId!;
-  if (op === 'replace') {
+  if (op === 'extend') {
+    const batch = change.batch!;
+    const team = continuation(stages, batch.builderStepId);
+    if (!team)
+      return reject(
+        'For another parallel build, finish the plan with review of an integration. Pick its builderStepId if more than one builder was approved. You can still append individual steps.'
+      );
+    const { builder, join, review } = team;
+    if (
+      rows.rows.some((t) => t.stage_id === join.id && t.status === 'completed') &&
+      !(
+        await tx.query(
+          "select 1 from workflow_tasks where run_id=$1 and stage_id=$2 and status='completed' and workspace->>'seal' is not null and workspace->>'integrated'='true'",
+          [run.id, join.id]
+        )
+      ).rows.length
+    )
+      return reject(
+        'This earlier integration has no verified snapshot to copy. You can still append a read-only review.'
+      );
+    const planner = assignment(stages, agentId, 'plan', specialist);
+    if (!planner) return reject('Choose a teammate or a temporary specialist to plan the items.');
+    const list = addedStep(first, name!, goal!, 'plan', planner, [review.id], review.id);
+    changedId = list.id;
+    function reuse(template: Step, label: string, brief: string, input: string, shared = false) {
+      const owner = {
+        workers: structuredClone(template.workers),
+        agentId: template.workers[0].id,
+        permissions: template.permissions
+      };
+      return {
+        ...addedStep(
+          first,
+          label,
+          brief,
+          template.role,
+          owner,
+          [input],
+          shared ? input : undefined
+        ),
+        gate: template.gate
+      };
+    }
+    const build = reuse(builder, 'Build each item', batch.build, list.id);
+    build.forEach = { max: batch.max, concurrency: batch.concurrency };
+    build.seedFrom = join.id;
+    const combine = reuse(join, 'Combine changes', batch.combine, build.id);
+    combine.integrate = true;
+    combine.seedFrom = join.id;
+    const check = reuse(review, 'Review changes', batch.review, combine.id, true);
+    check.revisions = review.revisions;
+    stages.push(list, build, combine, check);
+  } else if (op === 'replace') {
     if (
       target.issues ||
       target.integrate ||
@@ -345,11 +471,12 @@ export async function previewAmend(
     if (beside) {
       const successors = consumers(target.id);
       if (
+        target.seedFrom ||
         successors.some(
           (s) =>
             claimed.has(s.id) ||
             s.forEach ||
-            (s.integrate && (role !== 'build' || from)) ||
+            (s.integrate && (role !== 'build' || from || s.seedFrom)) ||
             s.issues
         )
       )
@@ -385,6 +512,10 @@ export async function previewAmend(
   )
     return reject('Results-only plans cannot use a checkout or edit files.');
   if (paths) {
+    for (const s of stages) {
+      if (!s.seedFrom) continue;
+      if (!prerequisites(stages, s.dependsOn ?? []).has(s.seedFrom)) return reject(guard);
+    }
     const readers = concurrentReaders(stages);
     if (stages.some((s) => readers.has(s.id) && s.workers.some((w) => w.target.mode !== 'plan')))
       return reject('Parallel access to the same checkout requires Plan mode for every reader.');

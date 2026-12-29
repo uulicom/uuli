@@ -651,6 +651,7 @@ async function execute(worker: Worker) {
           sessionOf(id) ||
           stage.permissions ||
           stage.integrate ||
+          stage.seedFrom ||
           hidden
         )
           throw Error();
@@ -751,7 +752,8 @@ async function execute(worker: Worker) {
     if (stage.permissions && (!session?.worktree || !restrictWorkerSession(id, session.id)))
       throw Error();
     const tree = session?.worktree;
-    if (stage.integrate) {
+    const seed = stage.seedFrom && !stage.integrate && !stage.issues;
+    if (stage.integrate || seed) {
       reason =
         'Could not combine the inputs. Check for changed worktrees, different base commits, deletions or files that require separate approval.';
       const { combineWorktrees, IntegrationProblem } = await import('./integration.ts');
@@ -794,6 +796,9 @@ async function execute(worker: Worker) {
         : '') +
       (stage.issues
         ? 'Resolve the assigned findings. Report each exact finding ID as fixed or deferred. '
+        : '') +
+      (seed
+        ? 'This isolated checkout starts with the earlier integrated result. Preserve its existing work and implement only your assignment. '
         : '') +
       (stage.integrate
         ? 'The input files have been combined in your isolated checkout. Inspect the real changes. Resolve every conflict marked UULI-INPUT and check the integrated result. Run the cross-workstream checks listed in the input summaries against the combined files and report the results. '
@@ -976,7 +981,13 @@ async function execute(worker: Worker) {
           );
           return;
         }
-        if (feedsJoin) task.workspace.seal = await sealInput(tree, now);
+        // A live amendment can arrive after this worker started. Keep a seal
+        // when possible, without blocking a final result that needs no copy.
+        const required = feedsJoin || run.stages.some((s) => s.seedFrom === stage.id);
+        task.workspace.seal = await sealInput(tree, now).catch((error) => {
+          if (required) throw error;
+          return undefined;
+        });
       } catch {
         await settle(
           mem.db,
@@ -1329,8 +1340,8 @@ export async function resume(
       return false;
     if (await stageFileInputPending(tx, run, reply?.task)) return false;
     if (integration) {
-      if (run.status !== 'interrupted' || !run.stages[run.current_stage_index].integrate)
-        return false;
+      const stage = run.stages[run.current_stage_index];
+      if (run.status !== 'interrupted' || !(stage.integrate || stage.seedFrom)) return false;
       const grant = await tx.query(
         "update workflow_tasks set workspace=workspace||jsonb_build_object('integrationApproval',$1::text) where id=$2 and run_id=$3 and stage_id=$4 and status='interrupted' returning id",
         [integration.digest, integration.task, id, run.stages[run.current_stage_index].id]

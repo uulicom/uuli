@@ -143,6 +143,14 @@ test('the parent can inspect a real plan through MCP and approve one change with
     const body = await response.json();
     assert.match(JSON.stringify(body), /Assess/);
     assert.doesNotMatch(JSON.stringify(body), /profileId/);
+    const { localCatalog } = await import('#lib/server/ai/local-catalog.ts');
+    const catalog = await localCatalog(turn);
+    for (const name of ['workflow_plan', 'manage_handoffs', 'handoff_status']) {
+      assert.equal(catalog?.spec.tools.find((t) => t.name === name)?.deferLoading, false);
+    }
+    const status = await catalog!.call('handoff_status', {}, turn.signal);
+    assert.match(JSON.stringify(status), /workflow_plan/);
+    assert.match(JSON.stringify(status), /manage_handoffs/);
     const started = edit(1);
     await review(true);
     assert.equal((await started).actionOutcome, 'changed');

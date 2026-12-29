@@ -4,4 +4,6 @@ Follow the plan asks before a change. Adapt the plan delegates adjustments to up
 
 Every change checks the current run and version. Started work, required reviews, project permissions and provider boundaries stay in place. The run keeps a history of decisions.
 
+A single change can also add a planner, one isolated build per item, integration and another review. The new work starts from verified eligible text changes in the preceding integration. A revision moves the later work to the corrected result. Older results without a verified snapshot cannot supply a new batch. Each new copy retains Undo and the usual review for protected files. Exceeding the previously approved item or concurrency limit requires a fresh decision.
+
 Code in `apps/core/src/lib/server/workflows/adaptive.ts`.

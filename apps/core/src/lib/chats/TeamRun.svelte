@@ -1,16 +1,35 @@
+<script module lang="ts">
+  type Destination = { value: string; name: string; label: string };
+  // Keep a single round trip in this window. Never put a draft in the URL or storage.
+  let visit:
+    | {
+        run: string;
+        scroll: number;
+        anchor?: string;
+        offset: number;
+        rail: number;
+        shown: string[];
+        more: string[];
+        selected: string;
+        note: string;
+        recipient?: Destination;
+      }
+    | undefined;
+</script>
+
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import TeamGraph from './TeamGraph.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
-  import { teamRows, teamFeed, splitUpdate } from './team-feed.ts';
+  import { teamRows, teamFeed, splitUpdate, teamMentions, type TeamRow } from './team-feed.ts';
   import PlanHistory from './PlanHistory.svelte';
   import { stepNumber, pathLayers } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
-  import { tick } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { tick, untrack } from 'svelte';
+  import { beforeNavigate, goto } from '$app/navigation';
   import { get } from '#lib/api.ts';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
@@ -58,6 +77,10 @@
     library?: TeamLibrary;
     now: number;
   } = $props();
+  const previous = untrack(() =>
+    visit?.run === ticket.id && !peers.some((peer) => peer.private) ? visit : undefined
+  );
+  visit = undefined;
   let data = $state<Details>();
   let problem = $state(false);
   let expanded = $state(false);
@@ -104,7 +127,10 @@
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
   const needs = $derived(stages.find((r) => r.needs && r.step));
-  let shown = $state<string[]>([]);
+  const mentions = $derived(teamMentions(stages));
+  let shown = $state<string[]>(previous?.shown ?? []);
+  let more = $state<string[]>(previous?.more ?? []);
+  let selected = $state(previous?.selected ?? '');
   function toggle(id: string) {
     shown = shown.includes(id) ? shown.filter((value) => value !== id) : [...shown, id];
   }
@@ -152,7 +178,41 @@
     return n + ' changed ' + (n === 1 ? 'file' : 'files');
   }
   let feed = $state<HTMLElement>();
-  let follow = $state(true);
+  let rail = $state<HTMLElement>();
+  let follow = $state(!previous);
+  let restored = false;
+  $effect(() => {
+    if (!details || !feed || !previous || restored) return;
+    restored = true;
+    const anchor = Array.from(feed.querySelectorAll<HTMLElement>('[data-post]')).find(
+      (el) => el.dataset.post === previous.anchor
+    );
+    feed.scrollTop = anchor
+      ? anchor.getBoundingClientRect().top - feed.getBoundingClientRect().top - previous.offset
+      : previous.scroll;
+    if (rail) rail.scrollTop = previous.rail;
+    follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  });
+  beforeNavigate(({ to }) => {
+    if (!feed || !details || !steps.some((s) => s.child && chat(s.child) === to?.url.pathname))
+      return;
+    const top = feed.getBoundingClientRect().top;
+    const anchor = Array.from(feed.querySelectorAll<HTMLElement>('[data-post]')).find(
+      (el) => el.getBoundingClientRect().bottom > top
+    );
+    visit = {
+      run: ticket.id,
+      anchor: anchor?.dataset.post,
+      offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
+      scroll: feed.scrollTop,
+      rail: rail?.scrollTop ?? 0,
+      shown: [...shown],
+      more: [...more],
+      selected,
+      note,
+      recipient
+    };
+  });
   async function jump(id: string) {
     expanded = false;
     follow = false;
@@ -173,9 +233,8 @@
       });
   });
   // Keep a partially typed note addressed to the original worker across handoffs.
-  let note = $state('');
-  type Destination = { value: string; name: string; label: string };
-  let recipient = $state<Destination>();
+  let note = $state(previous?.note ?? '');
+  let recipient = $state<Destination | undefined>(previous?.recipient);
   let conflict = $state(false);
   const destinations = $derived.by(() => {
     const choices: Destination[] = [
@@ -209,6 +268,7 @@
       conflict = true;
       return;
     }
+    if (note.trim()) note = '';
     void goto(chat(target.value));
   }
 </script>
@@ -223,20 +283,28 @@
     </time>{/if}
 {/snippet}
 
-{#snippet words(text: string)}
+{#snippet words(id: string, text: string, to?: TeamRow)}
   {@const split = splitUpdate(text)}
+  {@const expandedNote = more.includes(id)}
+  {#each mentions(expandedNote ? text : split.preview, to) as part}{#if part.href}<a
+        class="inline-block max-w-full text-content-link font-medium hover:underline rounded-4 bg-accent-surface px-1 py-0.5"
+        href={part.href}
+        title={'Open chat · ' + part.title}
+      >
+        {part.text}
+      </a>{:else if part.title}<span class="font-medium text-accent-label" title={part.title}>
+        {part.text}
+      </span>{:else}{part.text}{/if}{/each}
   {#if split.more}
-    <details class="group">
-      <summary class="cursor-pointer list-none">
-        <span class="group-open:hidden">{split.preview}</span>
-        <span class="block mt-1 text-small text-content-link">
-          <span class="group-open:hidden">Read more</span>
-          <span class="hidden group-open:inline">Show less</span>
-        </span>
-      </summary>
-      {text}
-    </details>
-  {:else}{text}{/if}
+    <button
+      type="button"
+      class="block mt-1 text-small text-content-link hover:underline"
+      aria-expanded={expandedNote}
+      onclick={() => (more = expandedNote ? more.filter((key) => key !== id) : [...more, id])}
+    >
+      {expandedNote ? 'Show less' : 'Read more'}
+    </button>
+  {/if}
 {/snippet}
 
 <div class="run min-h-full h-full min-w-0 flex flex-col">
@@ -360,6 +428,7 @@
           {#each entries as entry (entry.id)}
             {#if entry.kind === 'change'}
               <div
+                data-post={entry.id}
                 class="flex items-start gap-3 my-4 px-2 py-2 text-small text-content-secondary rounded-10 bg-surface-inset"
               >
                 <Icon name="flow" class="shrink-0 text-accent-label mt-0.5" size={16} />
@@ -396,19 +465,43 @@
               {@const blocked =
                 status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
               {@const busyNow = status === 'running' || status === 'aligning'}
+              {@const href = step ? attemptLink(step, steps) : row?.href}
+              {@const name = spec ? AI_NAME[spec.provider] : agent.name}
               <article
                 class="post grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-3 px-2 -mx-2 rounded-10"
                 tabindex="-1"
                 data-post={entry.id}
               >
-                {#if spec}<WorkerIdentity {spec} size={36} iconOnly />{:else}<AgentFace
-                    {agent}
-                    size={36}
-                  />{/if}
+                {#snippet face()}
+                  {#if spec}<WorkerIdentity {spec} size={36} iconOnly />{:else}<AgentFace
+                      {agent}
+                      size={36}
+                    />{/if}
+                {/snippet}
+                {#if href}
+                  <a
+                    class="rounded-full hover:ring-2 hover:ring-accent-line"
+                    {href}
+                    aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
+                    title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
+                  >
+                    {@render face()}
+                  </a>
+                {:else}
+                  {@render face()}
+                {/if}
                 <div class="min-w-0">
                   <div class="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
                     <h3 class="font-semibold text-body">
-                      {spec ? AI_NAME[spec.provider] : agent.name}
+                      {#if href}
+                        <a
+                          {href}
+                          class="hover:text-content-link hover:underline"
+                          title={'Open chat · ' + (row?.title ?? name)}
+                        >
+                          {name}
+                        </a>
+                      {:else}{name}{/if}
                     </h3>
                     {#if step && library?.removed?.some((a) => a.id === step.agent)}
                       <span class="text-caption text-content-muted">Removed</span>
@@ -431,9 +524,7 @@
                     <div
                       class="mt-1 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere"
                     >
-                      {#if to}<span class="font-medium text-accent-label">
-                          @{to.spec ? AI_NAME[to.spec.provider] : to.agent.name}
-                        </span>{' '}{/if}{@render words(text)}
+                      {@render words(entry.id, text, to)}
                     </div>
                   {/if}
                   {#if step}
@@ -646,6 +737,7 @@
       {/if}
     </section>
     <aside
+      bind:this={rail}
       class:expanded
       class="overflow-auto bg-surface-window border-s border-border-subtle min-w-0 px-4 pb-6"
     >
@@ -672,7 +764,7 @@
       </div>
       {#if details}
         <PlanHistory {ticket} {details} />
-        <TeamGraph rows={stages} folder={details.folder} {jump} />
+        <TeamGraph rows={stages} folder={details.folder} {jump} bind:selected />
         {#if finalGate || (!finished && stages.at(-1)?.stage.gate === 'pause')}
           <div
             class="flex items-center gap-3 p-2 rounded-10 {finalGate ? 'bg-accent-surface' : ''}"

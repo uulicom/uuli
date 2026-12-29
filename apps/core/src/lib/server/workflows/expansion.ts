@@ -31,7 +31,7 @@ export function expand(run: Run, source: Step, result: HandoffReceipt) {
   const next: Step[] = [];
   for (const s of run.stages) {
     if (s.forEach && s.dependsOn?.includes(source.id)) {
-      const group = { id: s.id, concurrency: s.forEach.concurrency };
+      const group = { id: s.id, concurrency: s.forEach.concurrency, max: s.forEach.max };
       const copies = result.items!.map((item, i): Step => ({
         ...s,
         id: 'item-' + randomUUID(),
@@ -104,6 +104,7 @@ export function revise(run: Run, review: Step, result: HandoffReceipt) {
   // Keep downstream steps on the latest review, including its actual checkout.
   const position = run.stages.indexOf(review) + 1;
   for (const stage of run.stages.slice(position)) {
+    if (stage.seedFrom === join.id) stage.seedFrom = combined.id;
     if (!stage.dependsOn?.includes(review.id)) continue;
     stage.dependsOn = stage.dependsOn.map((id) => (id === review.id ? followUp.id : id));
     if (stage.workspace.fromStageId === review.id)

@@ -119,6 +119,54 @@ test('add a parallel specialist during review and join exactly once despite out-
     1
   );
 });
+test('append a whole batch while the first planner runs, or reject it without partial work', async (t) => {
+  const first = step('discover', 'pm', []);
+  const build = { ...step('make', 'build', ['discover']), forEach: { max: 5, concurrency: 2 } };
+  const combine = { ...step('combine', 'build', ['make']), integrate: true };
+  const review = step('audit', 'review', ['combine'], 'combine');
+  const { db, current, apply, edit, take } = await fixture(t, [first, build, combine, review]);
+  const [active] = await take();
+  const change = {
+    op: 'extend',
+    name: 'Design options',
+    goal: 'Plan each option',
+    batch: {
+      build: 'Build the option',
+      combine: 'Combine options',
+      review: 'Check the final result',
+      max: 5,
+      concurrency: 2
+    }
+  } as const;
+  const guest = {
+    ...step('guest', 'plan').workers[0],
+    standIn: { id: 'guest', name: 'Robin', icon: 'portrait:pm', specialty: 'Design' }
+  };
+  const snapshot = await current();
+  for (const bad of [{ concurrency: 6 }, { builderStepId: 'combine' }, { max: 100 }])
+    assert.ok('error' in (await apply({ ...change, batch: { ...change.batch, ...bad } }, guest)));
+  assert.deepEqual((await current()).stages, snapshot.stages);
+  const result = await edit(change, guest);
+  const [designer, builders, integrator, check] = result.stages.slice(4);
+  assert.equal(designer.workers[0].target.mode, 'plan');
+  assert.equal(designer.workspace.fromStageId, 'audit');
+  assert.equal(builders.seedFrom, 'combine');
+  assert.equal(integrator.seedFrom, 'combine');
+  assert.deepEqual(builders.workers, build.workers);
+  assert.deepEqual(builders.forEach, { max: 5, concurrency: 2 });
+  assert.deepEqual(check.dependsOn, [integrator.id]);
+  assert.equal(check.workspace.fromStageId, integrator.id);
+  assert.deepEqual(await take(), []);
+  assert.ok('error' in (await db.transaction((tx) => amend(tx, snapshot, change, guest))));
+  await settle(
+    db,
+    active,
+    receipt('Ready', { items: [{ title: 'First', brief: 'Build this' }] }),
+    'completed'
+  );
+  assert.equal((await take()).length, 1);
+  assert.equal((await current()).stages.length, 8);
+});
 test('a middle review redirects later work to the revised checkout and receipt', async (t) => {
   const stages = [
     step('plan', 'plan', []),

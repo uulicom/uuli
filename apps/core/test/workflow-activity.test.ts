@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { teamFeed, splitUpdate } from '../src/lib/chats/team-feed.ts';
+import { teamFeed, splitUpdate, teamMentions } from '../src/lib/chats/team-feed.ts';
 import {
   actionLabel,
   activityGroups,
@@ -277,4 +277,23 @@ test('The timeline keeps the lead readable and tucks long reports into the full 
     more: true
   });
   assert.equal(splitUpdate('🌱'.repeat(300)).preview, '🌱'.repeat(260) + '…');
+});
+
+test('Directed mentions distinguish parallel workers without guessing from names', () => {
+  const rows = [
+    { name: 'Byte', title: 'Controller', number: '3a', href: '/chats/a' },
+    { name: 'Byte', title: 'View', number: '3c', href: '/chats/b#handoff-two' },
+    { name: 'Art Director', title: 'Review', number: '4', href: undefined }
+  ];
+  const mentions = teamMentions(rows);
+  const tag = { text: '@Byte (3c)', title: '3c · View', href: '/chats/b#handoff-two' };
+  assert.deepEqual(mentions('Ready', rows[1]), [tag, { text: ' ' }, { text: 'Ready' }]);
+  assert.deepEqual(mentions('@byte, ready', rows[1]), [tag, { text: ', ready' }]);
+  assert.deepEqual(mentions('@Byte (3c) ready', rows[1]), [tag, { text: ' ready' }]);
+  assert.deepEqual(mentions('See @Byte (3c).'), [{ text: 'See ' }, tag, { text: '.' }]);
+  assert.deepEqual(mentions('@Art Director'), [
+    { text: '@Art Director', title: '4 · Review', href: undefined }
+  ]);
+  for (const text of ['@Byte', '@Byte (9)', 'email@Byte.example', '@Bytecode', '@Byte-mail'])
+    assert.deepEqual(mentions(text), [{ text }]);
 });

@@ -3129,6 +3129,98 @@ test('Codex resumes a trusted thread with current input, falls back before sendi
   }
 });
 
+test('a Codex parent launched before its team gets a fresh tool list and full prompt', async (t) => {
+  const { developerThread, threadKey } = await import('#lib/server/ai/developer-thread.ts');
+  const { localCatalog } = await import('#lib/server/ai/local-catalog.ts');
+  const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
+  const mem = await enable(false);
+  const access = { ...settings, liveReads: true };
+  await mem.setSetting('access', access);
+  const chat = crypto.randomUUID();
+  await mem.db.query("insert into chats(id,title) values($1,'Orchard')", [chat]);
+  const list = async () => {
+    const turn = openTurn({ agent, access, chat, firstLine: 1, now: new Date() })!;
+    t.after(() => closeTurn(turn));
+    turn.canStartChats = true;
+    return (await localCatalog(turn))!;
+  };
+  const open = () =>
+    developerThread(
+      chat,
+      ['grant'],
+      'last',
+      'last',
+      'history and request',
+      '',
+      () => true,
+      () => {},
+      { mode: 'auto', codexProfile: 'fixture' }
+    );
+  const before = await list();
+  const names = before.spec.tools.map((tool) => tool.name);
+  assert.ok(!names.includes('workflow_plan'));
+  const thread = await open();
+  const prior = crypto.randomUUID();
+  thread.bindCodexTools!(names);
+  assert.ok(await thread.recordCodex!(prior));
+  thread.accept(prior);
+  await thread.finish();
+  assert.doesNotMatch(JSON.stringify(await mem.getSetting(threadKey(chat))), /handoff_status/);
+  const same = await open();
+  assert.equal(same.resume, prior);
+  assert.ok(same.bindCodexTools!(names.toReversed()));
+
+  await mem.db.query(
+    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values ($1,$2,'Orchard','running','[]')",
+    [crypto.randomUUID(), chat]
+  );
+  const catalog = await list();
+  assert.equal(
+    catalog.spec.tools.find((tool) => tool.name === 'workflow_plan')?.deferLoading,
+    false
+  );
+  const w = wire();
+  const run = codexApp({
+    ...base,
+    prompt: 'Full history and latest message',
+    catalog,
+    native: {
+      trusted: true,
+      provider: 'codex',
+      folder: base.cwd,
+      current: () => true,
+      command: async () => false,
+      review: async () => {},
+      connection: () => false,
+      addConnection: () => false,
+      thread: await open()
+    }
+  })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: () => {}
+  });
+  w.receive({ id: 0, result: {} });
+  w.receive({ id: 1, result: { config: {} } });
+  w.receive({
+    id: 2,
+    result: { ...autoResponse, cwd: base.cwd, thread: { id: 'thread', ephemeral: true } }
+  });
+  w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+  w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+  w.done();
+  assert.equal(await run, true);
+  assert.ok(!w.writes.some((f) => f.method === 'thread/resume' || f.method === 'thread/unarchive'));
+  const start = w.writes.find((f) => f.method === 'thread/start');
+  assert.match(JSON.stringify(start?.params), /workflow_plan/);
+  assert.match(
+    JSON.stringify(w.writes.find((f) => f.method === 'turn/start')),
+    /Full history and latest message/
+  );
+});
+
 test('only sandboxed Codex requests the Keychain exception with connected tools on', async (t) => {
   const { openTurn } = await import('../src/lib/server/live/turn.ts');
   const { openHistory } = await import('#lib/server/diagnostic-store.ts');

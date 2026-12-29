@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import AgentFace from './AgentFace.svelte';
   import StandIn from '../permits/StandIn.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
@@ -6,11 +7,14 @@
   import Icon from '#lib/ui/Icon.svelte';
   import type { TeamRow } from './team-feed.ts';
   import { pathLayers, pathOptions } from './workflow-paths.ts';
-  let { rows, folder, jump }: { rows: TeamRow[]; folder?: string; jump: (id: string) => void } =
-    $props();
+  let {
+    rows,
+    folder,
+    jump,
+    selected = $bindable('')
+  }: { rows: TeamRow[]; folder?: string; jump: (id: string) => void; selected?: string } = $props();
   const groups = $derived(rows[0]?.dependsOn ? pathLayers(rows) : rows.map((row) => [row]));
   const byId = $derived(new Map(rows.map((row) => [row.id, row])));
-  let selected = $state('');
 </script>
 
 <div role="group" aria-label="Workflow paths">
@@ -33,7 +37,7 @@
         {@const brief = row.stage.item?.brief || row.stage.goal}
         <div
           class:marked={row.needs || row.live || open}
-          class="node relative my-0.5 rounded-10 border {row.needs
+          class="node relative scroll-my-3 my-0.5 rounded-10 border {row.needs
             ? 'border-status-caution/30 bg-status-caution-surface'
             : row.live
               ? 'border-accent-line bg-accent-surface'
@@ -42,12 +46,7 @@
                 : 'border-transparent'}"
         >
           <div class="flex items-center gap-0.5">
-            <button
-              type="button"
-              aria-expanded={open}
-              class="pressable relative flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:bg-surface-card-hover"
-              onclick={() => (selected = open ? '' : row.id)}
-            >
+            {#snippet identity()}
               <span class="relative shrink-0 flex rounded-full bg-surface-window">
                 {#if row.spec}<WorkerIdentity spec={row.spec} size={31} iconOnly />{:else}<AgentFace
                     agent={row.agent}
@@ -86,22 +85,45 @@
                     </span>{/if}
                 </span>
               </span>
-              <Icon
-                name="chevron-right"
-                size={14}
-                class={'shrink-0 text-content-muted ' + (open ? 'rotate-90' : '')}
-              />
-            </button>
+            {/snippet}
             {#if row.href}
               <a
-                class="pressable me-1 grid size-8 place-items-center shrink-0 rounded-8 text-content-secondary hover:text-accent-label hover:bg-surface-card-hover"
+                class="pressable group flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:bg-surface-card-hover hover:text-content-link"
                 href={row.href}
-                aria-label={'Open chat · ' + row.number + ' ' + row.title}
-                title={'Open chat · ' + row.title}
+                aria-label={'Open chat · ' + row.number + ' ' + row.title + ' · ' + row.name}
+                title={'Open chat · ' + row.name + ' (' + row.number + ')'}
               >
-                <Icon name="chat" size={16} />
+                {@render identity()}
+                <Icon
+                  name="chat"
+                  size={15}
+                  class="shrink-0 text-content-muted group-hover:text-content-link"
+                />
               </a>
             {/if}
+            <button
+              type="button"
+              aria-label={row.href ? 'Step details · ' + row.number + ' ' + row.title : undefined}
+              title={open ? 'Hide step details' : 'Show step details'}
+              aria-expanded={open}
+              class="pressable flex items-center gap-2 rounded-8 text-start hover:bg-surface-card-hover {row.href
+                ? 'shrink-0 justify-center me-1 size-8 relative before:absolute before:start-0 before:h-4 before:border-s before:border-border-control'
+                : 'min-w-0 flex-1 px-2 py-2'}"
+              onclick={async (event) => {
+                const node = event.currentTarget.closest('.node');
+                selected = open ? '' : row.id;
+                if (!selected) return;
+                await tick();
+                node?.scrollIntoView({ block: 'nearest' });
+              }}
+            >
+              {#if !row.href}{@render identity()}{/if}
+              <Icon
+                name="chevron-right"
+                size={15}
+                class={'shrink-0 text-content-secondary ' + (open ? 'rotate-90' : '')}
+              />
+            </button>
           </div>
           {#if open}
             <div class="px-3 pb-3 pt-1 text-small text-content-secondary wrap-anywhere grid gap-2">
@@ -112,7 +134,16 @@
                     {row.stage.integrate ? 'Combines files from' : 'After'}
                   </p>
                   {#each inputs as input}
-                    <p class="text-caption">{input.number}. {input.title}</p>
+                    {#if input.href}
+                      <a
+                        href={input.href}
+                        class="block text-caption text-content-link hover:underline"
+                      >
+                        {input.number}. {input.title}
+                      </a>
+                    {:else}
+                      <p class="text-caption">{input.number}. {input.title}</p>
+                    {/if}
                   {/each}
                 </div>
               {/if}
@@ -132,12 +163,6 @@
                     Show in team chat
                   </button>
                 {/if}
-                {#if row.href}<a
-                    class="inline-flex items-center gap-1 hover:underline"
-                    href={row.href}
-                  >
-                    Open chat <Icon name="arrow-right" size={13} />
-                  </a>{/if}
               </div>
             </div>
           {/if}

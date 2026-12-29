@@ -5,6 +5,7 @@ import { noteRevision } from '../truth/now.ts';
 export type DeveloperThread = {
   resume?: string;
   // A new Codex thread is recorded before work begins, but only a completed answer can resume.
+  bindCodexTools?: (names: string[]) => boolean;
   recordCodex?: (id: string) => Promise<boolean>;
   unarchive?: boolean;
   prompt: string;
@@ -14,6 +15,7 @@ export type DeveloperThread = {
 type Link = {
   cli?: 'codex';
   profile?: string;
+  codexTools?: string;
   scope: string;
   answer: string | null;
   id: string;
@@ -63,6 +65,7 @@ export async function developerThread(
       ? prior.id
       : undefined;
   let accepted: string | undefined;
+  let codexTools: string | undefined;
   const block = '\n\n' + history + '\n\n';
   const at = history ? prompt.indexOf(block) : -1;
   const updates =
@@ -87,6 +90,14 @@ export async function developerThread(
   return {
     resume,
     unarchive: !!(resume && profile && prior?.cli === 'codex' && prior.profile === profile),
+    // Only thread/start installs dynamic tools. A pre-launch thread cannot learn
+    // the tools for editing a running plan from updated instructions alone.
+    bindCodexTools: profile
+      ? (names) => {
+          codexTools = digest(names.toSorted());
+          return prior?.codexTools === codexTools;
+        }
+      : undefined,
     recordCodex: profile
       ? async (id) => {
           if (!uuid.test(id)) return false;
@@ -111,7 +122,7 @@ export async function developerThread(
       // Never restore a pointer removed by a concurrent deletion or reset.
       await db.db.query(
         `update settings set value=$2::jsonb where key=$1 and value->>'id'=$3 and value->>'profile'=$4`,
-        [key, JSON.stringify({ ...value, cli: 'codex', profile }), accepted, profile]
+        [key, JSON.stringify({ ...value, cli: 'codex', profile, codexTools }), accepted, profile]
       );
     }
   };

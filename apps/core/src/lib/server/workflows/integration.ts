@@ -113,25 +113,42 @@ export class IntegrationProblem extends Error {}
 async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoice) {
   const stage = run.stages[run.current_stage_index];
   if (
-    !stage.integrate ||
+    (!stage.integrate && !stage.seedFrom) ||
     task.target.mode === 'plan' ||
     task.workspace.mode !== 'new_worktree' ||
     !tree.initial
   )
     throw Error();
   const mem = await memory();
-  const inputs = stage.dependsOn!;
+  const seed = stage.seedFrom;
+  const branches = stage.integrate ? stage.dependsOn! : [];
+  if (seed) {
+    const source = run.stages.find((s) => s.id === seed);
+    if (
+      !source?.integrate ||
+      !source.project ||
+      source.project !== stage.project ||
+      branches.some((id) => run.stages.find((s) => s.id === id)?.seedFrom !== seed)
+    )
+      throw Error();
+  }
+  const inputs = seed ? [seed, ...branches] : branches;
   const { rows } = await mem.db.query<Task>(
     `select t.* from workflow_tasks t join chats c on t.child_chat_id=c.id
     where t.run_id=$1 and t.stage_id=any($2::text[]) and t.status='completed' and c.archived_at is null
     and c.context=$3 and c.folder_id is not distinct from $4`,
     [run.id, inputs, 'handoff:' + run.parent_chat_id, run.folder_id]
   );
+  const sources = new Map<string, { tree: Worktree; files: Map<string, string> }>();
   const byFile = new Map<string, Input[]>();
   const names = new Set<string>();
   let bytes = 0;
   for (const id of inputs) {
     const input = rows.find((r) => r.stage_id === id);
+    if (id === seed && (!input?.workspace.seal || !input.workspace.integrated))
+      throw new IntegrationProblem(
+        'The earlier integration has no verified snapshot. Start a new workflow from the reviewed project.'
+      );
     if (!input?.child_chat_id || !input.workspace.seal) throw Error();
     const src = await mem.getSetting<Worktree>(treeKey(input.child_chat_id));
     if (
@@ -148,6 +165,11 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
       throw new IntegrationProblem(
         'An input changed after its worker finished. Restore the reviewed changes in that worktree before combining.'
       );
+    if (id === seed && !files.size)
+      throw new IntegrationProblem(
+        'The earlier integration has no eligible changes to copy. Check the completed worktree.'
+      );
+    sources.set(id, { tree: src, files });
     for (const [name, text] of files) {
       if (!byFile.has(name)) {
         const key = name.normalize('NFC').toLowerCase();
@@ -155,7 +177,11 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
         names.add(key);
         byFile.set(name, []);
       }
-      if ((bytes += text.length) > 4_000_000) throw Error();
+      if (
+        (!seed || sources.get(seed)?.files.get(name) !== text || id === seed) &&
+        (bytes += text.length) > 4_000_000
+      )
+        throw Error();
       byFile.get(name)!.push({ id, text });
     }
   }
@@ -163,9 +189,28 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
     throw new IntegrationProblem(
       'The integration worktree already has changes. Review and move those edits before combining.'
     );
-  const plan = [...byFile].map(([name, inputs]) => {
+  const plan = [...byFile].map(([name, versions]) => {
     const before = file(tree, name, access).text;
-    const text = combine(before, inputs);
+    const baseline = seed && sources.get(seed)!.files.get(name);
+    let inputs = versions;
+    if (seed && baseline !== undefined) {
+      // Compare only new edits with the common snapshot. A tracked file
+      // reverted to Git's original text disappears from the checkout diff.
+      const changes = branches.flatMap((id) => {
+        const branch = sources.get(id)!;
+        let text = branch.files.get(name);
+        if (text === undefined) {
+          if (before === null || file(branch.tree, name, access).text !== before)
+            throw new IntegrationProblem(
+              'A builder removed or hid a file from the earlier integration. Restore the file before combining.'
+            );
+          text = before;
+        }
+        return text === baseline ? [] : [{ id, text }];
+      });
+      inputs = changes.length ? changes : [{ id: seed, text: baseline }];
+    }
+    const text = combine(baseline ?? before, inputs);
     if (text.length > NEW_TEXT_MAX || (/\.svg$/i.test(name) && !validSvg(text))) throw Error();
     const starter =
       inputs.length === 1 &&
@@ -174,7 +219,11 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
           input.stage_id === inputs[0].id &&
           input.target.mode === 'auto' &&
           input.child_chat_id &&
-          approvedStarter(stage.permissions, input.child_chat_id, name, before, text) &&
+          // Handing the checkout to review closes the old worker session.
+          // Only carry the exact starter previously approved at that join.
+          (seed && input.stage_id === seed
+            ? task.target.mode === 'auto' && input.workspace.starterHash === hashOf(text)
+            : approvedStarter(stage.permissions, input.child_chat_id, name, before, text)) &&
           approvedStarter(stage.permissions, task.child_chat_id!, name, before, text)
       );
     return {
@@ -189,7 +238,7 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
   // Bind the second look to this checkout and the exact reviewed inputs. No
   // contents are written into workflow events, receipts or standing grants.
   const digest = hashOf(JSON.stringify([run.id, task.id, tree.folder, tree.initial, inputs, plan]));
-  return { plan, files, digest };
+  return { plan, files, digest, seedFolder: seed && sources.get(seed)!.tree.folder };
 }
 
 // Reconstruct the preview for interrupted runs too, including older versions
@@ -203,7 +252,7 @@ export async function integrationReview(id: string, version: number) {
     )
   ).rows[0];
   const stage = run?.stages[run.current_stage_index];
-  if (!run || !stage?.integrate) return;
+  if (!run || !(stage?.integrate || stage?.seedFrom)) return;
   const task = (
     await mem.db.query<Task>(
       "select * from workflow_tasks where run_id=$1 and stage_id=$2 and status='interrupted' order by stage_attempt desc limit 1",
@@ -230,7 +279,7 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
   const { run, task } = worker;
   if (task.workspace.integrated) return;
   const tree = session.worktree!;
-  const { plan, files, digest } = await prepare(run, task, tree, access);
+  const { plan, files, digest, seedFolder } = await prepare(run, task, tree, access);
   if (files.length && task.workspace.integrationApproval !== digest)
     throw new IntegrationProblem(
       'Review the proposed changes to ' +
@@ -258,6 +307,17 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
       !linked(tree)
     )
       throw Error();
+    if (seedFolder) {
+      const active = await tx.query(
+        `select id from workflow_tasks where workspace->>'checkout'=$1
+         and status in ('queued','running','aligning') limit 1`,
+        [seedFolder]
+      );
+      if (active.rows.length)
+        throw new IntegrationProblem(
+          'Wait for the earlier checkout to become idle before copying its changes.'
+        );
+    }
     for (const { name, text, before, starter } of plan) {
       if (
         starter &&
@@ -291,10 +351,12 @@ export async function combineWorktrees(worker: Worker, session: Session, access:
         step: result.step
       });
     }
+    const starter = plan.find((p) => p.starter);
+    const starterHash = starter && hashOf(starter.text);
     const conflicts = plan.filter((p) => marker.test(p.text)).map((p) => p.name);
     await tx.query('update workflow_tasks set workspace=workspace||$2::jsonb where id=$1', [
       task.id,
-      JSON.stringify({ integrated: true, conflicts })
+      JSON.stringify({ integrated: true, conflicts, starterHash })
     ]);
     task.workspace.conflicts = conflicts;
     record('team.paths', { outcome: conflicts.length ? 'conflict' : 'integrated' });

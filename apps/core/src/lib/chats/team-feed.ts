@@ -1,4 +1,5 @@
 import type { AgentDefinition } from '@uuli/contract';
+import { AI_NAME } from './progress.ts';
 import { attemptLink } from './sidebar-runs.ts';
 import { statusLabel, workerFace, type Details, type Ticket } from './workflow-activity.ts';
 import { stepNumber } from './workflow-paths.ts';
@@ -57,6 +58,7 @@ export function teamRows(
       title: stage.item?.title ?? stage.name,
       number: stepNumber(details.stages, i),
       agent,
+      name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
       count,
       done,
@@ -70,6 +72,60 @@ export function teamRows(
   });
 }
 export type TeamRow = ReturnType<typeof teamRows>[number];
+
+type Mention = Pick<TeamRow, 'name' | 'number' | 'href' | 'title'>;
+
+// Directed messages know their recipient. Free text must identify a unique
+// teammate or a specific step. A shared name alone never opens a guessed chat.
+export function teamMentions(rows: Mention[]) {
+  const names = new Map<string, Mention[]>();
+  for (const row of rows) {
+    const name = row.name.trim().toLowerCase();
+    if (!name) continue;
+    const group = names.get(name) ?? [];
+    group.push(row);
+    names.set(name, group);
+  }
+  const keys = [...names.keys()].sort((a, b) => b.length - a.length);
+  function link(row: Mention) {
+    const repeated = (names.get(row.name.trim().toLowerCase())?.length ?? 0) > 1;
+    return {
+      text: '@' + row.name + (repeated ? ' (' + row.number + ')' : ''),
+      href: row.href,
+      title: row.number + ' · ' + row.title
+    };
+  }
+  return (text: string, to?: Mention) => {
+    const parts: { text: string; href?: string; title?: string }[] = [];
+    let start = 0;
+    for (const match of text.matchAll(/(?<![\p{L}\p{N}_@])@/gu)) {
+      const i = match.index;
+      if (i < start) continue;
+      const tail = text.slice(i + 1, i + 1 + (keys[0]?.length ?? 0) + 1).toLowerCase();
+      const key = keys.find(
+        (k) => tail.startsWith(k) && !/^[\p{L}\p{M}\p{N}_-]/u.test(tail.slice(k.length))
+      );
+      if (!key) continue;
+      const group = names.get(key)!;
+      const end = i + key.length + 1;
+      const step = /^\s*\((\d+[a-z]*)\)/i.exec(text.slice(end));
+      const row = step
+        ? group.find((r) => r.number === step[1].toLowerCase())
+        : group.length === 1
+          ? group[0]
+          : to && group.includes(to)
+            ? to
+            : undefined;
+      if (!row) continue;
+      if (start < i) parts.push({ text: text.slice(start, i) });
+      parts.push(link(row));
+      start = end + (step?.[0].length ?? 0);
+    }
+    if (start < text.length) parts.push({ text: text.slice(start) });
+    if (to && parts[0]?.title !== link(to).title) parts.unshift(link(to), { text: ' ' });
+    return parts;
+  };
+}
 
 type Step = Details['steps'][number] & { taskId: string };
 type Entry = { id: string; at?: string } & (

@@ -7,7 +7,7 @@ import { hasToken } from '../gate/stand-ins.ts';
 import { actionResult, said, type LiveRead } from '../live/lines.ts';
 import { withPausedIdle, type LiveTurn } from '../live/turn.ts';
 import { workers, type Worker } from './active.ts';
-import { amend, previewAmend, changeSchema, type Change } from './amend.ts';
+import { amend, continuation, previewAmend, changeSchema, type Change } from './amend.ts';
 import { planState, visibleRun, withinBudget } from './autonomy.ts';
 import { face } from './cards.ts';
 import { roster } from './store.ts';
@@ -40,6 +40,7 @@ type Input = z.infer<typeof schema>;
 const ended = 'This run is unavailable. Check the parent chat and current access.';
 const stale = 'The plan changed. Inspect the current plan before deciding what is still needed.';
 const operations = {
+  extend: 'Plan, build, combine and review',
   append: 'Add',
   parallel: 'Run in parallel',
   insert: 'Insert',
@@ -121,7 +122,20 @@ async function inspect(tx: Tx, run: Run, worker?: Worker) {
     [run.id]
   );
   const { autonomy, changes } = await planState(tx, run.id);
+  const team = continuation(run.stages);
   return result({
+    addSteps:
+      'Use change.op append now to add a step after the current plan, even while others are running.',
+    nextBatch: team && {
+      op: 'extend',
+      planner:
+        'Supply change.name, goal and agentId or a top-level specialist. Give batch assignments for build, combine, review.',
+      builderStepId: team.builder.id,
+      combine: team.join.id,
+      review: team.review.id,
+      max: team.max,
+      concurrency: team.concurrency
+    },
     runId: run.id,
     version: run.version,
     status: run.status,
@@ -138,6 +152,8 @@ async function inspect(tx: Tx, run: Run, worker?: Worker) {
       agents: s.workers.map((w) => w.id),
       after: s.dependsOn ?? (i ? [run.stages[i - 1].id] : []),
       filesFrom: s.workspace.fromStageId,
+      forEach: s.forEach,
+      integrate: s.integrate,
       status: tasks.rows.findLast((t) => t.stage_id === s.id)?.status ?? 'upcoming'
     })),
     history: worker
@@ -229,7 +245,8 @@ async function prepare(
     ' ' +
     (next ?? old)!.name +
     placement +
-    (actor ? ' · ' + actor : '');
+    (actor ? ' · ' + actor : '') +
+    (change.batch ? ' · up to ' + change.batch.max + ' items' : '');
   if (
     changes.some(
       (c) =>
@@ -252,10 +269,36 @@ async function prepare(
       fields['Files'] = source ? 'Continue from ' + source : 'Separate working copy';
     if (specialist)
       fields[request ? 'New specialist' : 'Teammate instructions'] = specialist.instructions;
-    if (preview.stages.length > run.stages.length + 1)
+    if (change.batch) {
+      const [build, combine, review] = preview.stages.slice(-3);
+      const label = (s: Step) =>
+        [people.get(s.workers[0].id)?.name, s.workers[0].target.cli, s.workers[0].target.mode]
+          .filter(Boolean)
+          .join(' · ');
+      fields['Parallel work'] =
+        change.batch.max +
+        ' items max · ' +
+        change.batch.concurrency +
+        ' at once. Copy eligible text edits from the reviewed result into isolated worktrees with Undo.';
+      fields['Build'] = label(build) + ' · ' + build.goal;
+      fields['Combine'] = label(combine) + ' · ' + combine.goal;
+      fields['Review'] = label(review) + ' · ' + review.goal;
+    } else if (preview.stages.length > run.stages.length + 1)
       fields['Final step'] = 'Combine both results in a team summary.';
   }
-  const addition = ['parallel', 'insert', 'append'].includes(change.op);
+  const prior = change.batch && continuation(run.stages, change.batch.builderStepId);
+  const sameLimits = !!(
+    prior &&
+    change.batch &&
+    change.batch.max <= prior.max &&
+    change.batch.concurrency <= prior.concurrency &&
+    [prior.builder, prior.join].every(
+      (s) => s.permissions && s.workers[0].target.mode !== 'approve'
+    )
+  );
+  const addition =
+    ['parallel', 'insert', 'append'].includes(change.op) ||
+    (change.op === 'extend' && autonomy.level === 'own' && sameLimits);
   const readOnly = owner?.target.mode === 'plan';
   const canDelegate =
     autonomy.level === 'own' || (autonomy.level === 'adapt' && !specialist && readOnly);

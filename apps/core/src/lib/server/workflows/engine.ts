@@ -30,8 +30,10 @@ import {
 } from './expansion.ts';
 export interface Step extends StageDefinition {
   coordinate?: boolean;
+  // The completed integration whose sealed changes start this wave.
+  seedFrom?: string;
   resultsOnly?: boolean;
-  group?: { id: string; concurrency: number };
+  group?: { id: string; concurrency: number; max?: number };
   item?: { title: string; brief: string; index: number; count: number };
   issues?: HandoffFinding[];
   slice?: BuildSlice;
@@ -77,6 +79,7 @@ export interface Task {
     integrationApproval?: string;
     conflicts?: string[];
     seal?: string;
+    starterHash?: string;
     checkout?: string;
     resumeFrom?: string;
     pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };
@@ -303,6 +306,7 @@ export async function schedulePaths(tx: Tx, run: Run) {
     if (!task) {
       const inputs = step.dependsOn!;
       if (!inputs.every((id) => ready.has(id))) continue;
+      if (step.seedFrom && !ready.has(step.seedFrom)) continue;
       const context = new Set(inputs);
       // Preserve the original brief and acceptance criteria across the join.
       if (step.integrate || step.role === 'review') {

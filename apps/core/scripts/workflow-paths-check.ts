@@ -36,10 +36,18 @@ const bundle = await build({
       },
       load(id) {
         if (id === root + 'router.js')
-          return 'export const page={url:new URL(location.href)},goto=async()=>{},invalidateAll=async()=>{},beforeNavigate=()=>{},afterNavigate=()=>{};';
+          return `let before;
+          export const page={url:new URL(location.href)},goto=async(href)=>{document.title=href},invalidateAll=async()=>{},beforeNavigate=(fn)=>{before=fn},afterNavigate=()=>{};
+          export function navigate(url) {
+            before?.({to:{url}});
+            before=undefined;
+            history.pushState({},'',url);
+            page.url=url;
+          }`;
         if (id === root + 'fixture.js')
           return `
-      export {mount} from 'svelte';
+      export {mount,unmount} from 'svelte';
+      export {navigate} from '$app/navigation';
       export {default as Results} from './src/lib/chats/WorkResults.svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
       export {withCards} from './src/lib/chats/timeline.ts';
@@ -752,6 +760,7 @@ try {
           parent: 'original',
           stages: Array.from({ length: 40 }, (_, i) => ({
             name: 'Acceptance tests · Input validation for keyboard users',
+            after: i === 0 ? [] : i === 1 ? [1] : [2],
             attempts: [
               {
                 child: 'worker-' + i,
@@ -804,7 +813,15 @@ try {
       .count(),
     1
   );
+  const switcher = page.getByRole('combobox', { name: 'Switch agent chat' });
+  assert.match(await switcher.innerText(), /3ag · Byte/);
   if (process.env.UULI_WORKER_NAV) await page.screenshot({ path: process.env.UULI_WORKER_NAV });
+  await switcher.click();
+  await page.getByRole('option', { name: /3c · Byte/ }).click();
+  await page.waitForFunction(() => document.title === '/chats/worker-4');
+  await page.setViewportSize({ width: 1000, height: 700 });
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-worker.png' });
   await page.route(destination, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
   );
@@ -952,11 +969,51 @@ try {
   );
   await page.evaluate(async (agents) => {
     const url = '/fixture.js';
-    const { mount, Activity } = await import(url);
+    const { mount, unmount, Activity, WorkerNav, navigate } = await import(url);
     document.documentElement.classList.add('dark');
-    mount(Activity, {
-      target: document.body,
-      props: { folder: new URL(location.href).searchParams.get('folder'), library: { agents } }
+    const folder = new URL(location.href).searchParams.get('folder');
+    const activity = () =>
+      mount(Activity, {
+        target: document.body,
+        props: { folder, library: { agents } }
+      });
+    let view = activity();
+    document.addEventListener('click', async (e) => {
+      const link = e.target instanceof Element && e.target.closest('a');
+      if (!link) return;
+      const next = new URL(link.href);
+      const child = next.pathname === '/chats/worker3';
+      if (!child && !next.searchParams.has('run')) return;
+      e.preventDefault();
+      navigate(next);
+      await unmount(view);
+      view = child
+        ? mount(WorkerNav, {
+            target: document.body,
+            props: {
+              run: {
+                id: 'b&c',
+                folder,
+                parent: 'demo',
+                stages: [
+                  {
+                    name: 'Acceptance test suite',
+                    attempts: [
+                      {
+                        taskId: 'task',
+                        child: 'worker3',
+                        attempt: 1,
+                        status: 'running',
+                        agent: 'Byte'
+                      }
+                    ]
+                  }
+                ]
+              },
+              id: 'worker3'
+            }
+          })
+        : activity();
     });
   }, agents);
   await page.getByRole('heading', { name: 'Team chat' }).waitFor();
@@ -968,6 +1025,12 @@ try {
   await note.waitFor();
   assert.match(await note.innerText(), /3a · Calculator engine/);
   assert.match(await note.innerText(), /3b · Acceptance test suite/);
+  const mention = note.getByRole('link', { name: '@Byte (3b)' });
+  assert.equal(await mention.getAttribute('href'), '/chats/worker3');
+  assert.equal(
+    await note.getByRole('link', { name: 'Byte', exact: true }).getAttribute('href'),
+    '/chats/worker2'
+  );
   const progress = team.getByText(/I’m checking the keyboard shortcuts/);
   await progress.waitFor();
   const timeline = await team.innerText();
@@ -998,16 +1061,44 @@ try {
     await engine.getByRole('link', { name: '2 changed files' }).getAttribute('href'),
     '/chats/worker2'
   );
+  const position = await team.locator('.feed').evaluate((el) => el.scrollTop);
+  await paths.getByRole('link', { name: /Open chat · 3b.*Acceptance/ }).click();
+  await back.click();
+  await engine.waitFor();
+  assert.match(await engine.innerText(), /Long details/);
+  assert.equal(
+    await team.getByRole('textbox').inputValue(),
+    'Could you double-check the keyboard shortcut?'
+  );
+  assert.match(await recipient.innerText(), /3a/);
+  assert(Math.abs((await team.locator('.feed').evaluate((el) => el.scrollTop)) - position) < 4);
   await page.setViewportSize({ width: 366, height: 760 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await mention.scrollIntoViewIfNeeded();
   if (process.env.UULI_TEAM_PREVIEW)
-    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-light.png' });
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-light.png',
+      animations: 'disabled'
+    });
+  await mention.click();
+  await page.waitForURL(origin + 'chats/worker3');
+  await back.click();
+  await mention.waitFor();
+  assert(
+    await mention.evaluate(
+      (el) =>
+        el.getBoundingClientRect().bottom <= el.closest('.feed')!.getBoundingClientRect().bottom
+    )
+  );
   await page.getByRole('button', { name: /Step 3b of 5/ }).click();
   await paths.getByRole('button', { name: /3e.*Package scripts/ }).click();
   assert(await paths.evaluate((el) => el.scrollWidth <= el.clientWidth));
   if (process.env.UULI_TEAM_PREVIEW)
-    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-rail.png' });
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-rail.png',
+      animations: 'disabled'
+    });
   await page.getByRole('button', { name: /Step 3b of 5/ }).click();
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.setViewportSize({ width: 1400, height: 850 });
@@ -1052,7 +1143,7 @@ try {
   await paths.getByRole('button', { name: 'Keep in My agents' }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, return to team chat and the run overview.'
   );
 } finally {
   await browser.close();
