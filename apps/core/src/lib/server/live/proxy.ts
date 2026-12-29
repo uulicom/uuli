@@ -87,6 +87,35 @@ const {createInterface}=require('node:readline');
 const sockets=new Map();
 let lines;
 const send=(id,body)=>process.stdout.write('\n@registry:'+id+':'+body+'\n');
+// The command owns a single stdin relay. A pooled, idle registry
+// connection must not hold an otherwise completed installer open.
+const https=require('node:https');
+const request=https.request;
+https.request=function(...args){
+ const req=request.apply(this,args);
+ if(!req.headersSent)req.setHeader('connection','close');
+ return req;
+};
+// seccomp rejects named metadata operations. Open files through
+// Landlock first, then operate on those checked handles.
+if(process.platform==='linux'){
+ const fs=require('node:fs');
+ const flags=fs.constants.O_RDONLY|fs.constants.O_NONBLOCK;
+ for(const op of ['chmod','utimes']){
+  fs.promises[op]=async(file,...args)=>{
+   const handle=await fs.promises.open(file,flags);
+   try{await handle[op](...args)}finally{await handle.close()}
+  };
+  fs[op]=(file,...args)=>{
+   const done=args.pop();
+   fs.promises[op](file,...args).then(()=>done(null),done);
+  };
+  fs[op+'Sync']=(file,...args)=>{
+   const fd=fs.openSync(file,flags);
+   try{fs['f'+op+'Sync'](fd,...args)}finally{fs.closeSync(fd)}
+  };
+ }
+}
 const original=tls.connect;
 tls.connect=function(options,...rest){
  if(typeof options!=='object'||options.socket)return original.call(this,options,...rest);

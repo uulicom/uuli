@@ -12,7 +12,7 @@ const enabled = !!process.env.UULI_PROJECT_HELPER && (windows || process.platfor
 const home = realpathSync(useThrowawayHome('guest-auto', { closeMemory: false }));
 test(
   'native Auto helper confines a live checkout and its npm lifecycle',
-  { skip: !enabled, timeout: 150000 },
+  { skip: !enabled, timeout: process.env.UULI_TEST_REGISTRIES === '1' ? 600000 : 150000 },
   async () => {
     const homes = await import('../src/lib/server/homes.ts');
     mock.module('../src/lib/server/homes.ts', {
@@ -110,6 +110,70 @@ test(
       await server;
     }
     await assert.rejects(fetch(url));
+    // Opt in only on a disposable Dev guest. Use public fixture packages
+    // and check the installed files again in a separate, offline invocation.
+    if (process.env.UULI_TEST_REGISTRIES === '1') {
+      const registry = async (cwd: string, command: string, hosts: string[]) => {
+        const argv = ['/bin/bash', '-c', command];
+        const result = await runDesktopBox({
+          folder,
+          cwd,
+          argv,
+          autoWorktree: true,
+          delegated: true,
+          ms: 90000,
+          net: { kind: 'packages', hosts, argv }
+        });
+        assert.equal(result.code, 0, command + ' ' + JSON.stringify(result));
+        return result.out;
+      };
+      for (const name of ['npm', 'yarn', 'bun', 'pnpm']) {
+        const cwd = join(folder, name);
+        mkdirSync(cwd);
+        writeFileSync(
+          join(cwd, 'package.json'),
+          JSON.stringify({
+            name: 'sample',
+            private: true,
+            version: '1.0.0',
+            dependencies: { 'is-number': '^7.0.0' },
+            scripts: { postinstall: "node -e \"require('fs').writeFileSync('installed','ok')\"" }
+          })
+        );
+        await registry(cwd, name + ' install', [
+          'registry.npmjs.org:443',
+          ...(name === 'yarn' ? ['registry.yarnpkg.com:443'] : [])
+        ]);
+        assert.equal(readFileSync(join(cwd, 'installed'), 'utf8'), 'ok');
+        assert.ok(existsSync(join(cwd, 'node_modules', 'is-number', 'package.json')));
+      }
+      const pypi = ['pypi.org:443', 'files.pythonhosted.org:443'];
+      await registry(folder, 'pip install colorama==0.4.6', pypi);
+      await registry(folder, 'uv pip install idna==3.10', pypi);
+      const check = await run(
+        'python3 -c "import colorama,idna;print(colorama.__version__,idna.__version__)"'
+      );
+      assert.equal(check.code, 0, JSON.stringify(check));
+      assert.match(check.out, /0\.4\.6 3\.10/);
+      writeFileSync(
+        join(folder, 'Cargo.toml'),
+        '[package]\nname="guest_test"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nitoa="1"\n'
+      );
+      mkdirSync(join(folder, 'src'));
+      writeFileSync(
+        join(folder, 'src/main.rs'),
+        'fn main(){println!("{}",itoa::Buffer::new().format(100));}\n#[test] fn number(){assert_eq!(itoa::Buffer::new().format(1),"1");}'
+      );
+      const output = await registry(folder, 'cargo run', [
+        'index.crates.io:443',
+        'static.crates.io:443',
+        'crates.io:443'
+      ]);
+      assert.match(output, /100/);
+      const offline = await run('cargo test');
+      assert.equal(offline.code, 0, JSON.stringify(offline));
+      assert.match(offline.out, /1 passed/);
+    }
     writeFileSync(join(reg, 'HEAD'), 'ref: refs/heads/main\n');
     assert.equal((await run('node build.cjs')).started, false);
   }

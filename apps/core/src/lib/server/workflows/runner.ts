@@ -313,7 +313,10 @@ async function execute(worker: Worker) {
     await mem.setSetting(connectorKey(id), false);
     const peers = await tasksFor(db, run.id);
     const source = peers.find((t) => t.id === (stage.fromWorkerId ?? stage.sharedWithWorkerId));
-    if (stage.fromWorkerId && (!source?.workspace.snapshot || source.status !== 'completed'))
+    if (
+      stage.fromWorkerId &&
+      (!source?.workspace.snapshot || !['completed', 'failed'].includes(source.status))
+    )
       throw new WorkflowError('worker_not_found');
     if (
       stage.sharedWithWorkerId &&
@@ -616,6 +619,7 @@ export function runnable(run: Run, task: Task, peers: Task[]) {
           (p) =>
             p.stage_id === id &&
             (p.status === 'completed' ||
+              (p.id === stage.fromWorkerId && p.status === 'failed' && p.workspace.snapshot) ||
               (p.id === stage.sharedWithWorkerId && p.status === 'failed' && p.workspace.checkout))
         )
     )

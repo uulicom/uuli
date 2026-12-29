@@ -253,6 +253,15 @@ async function nativeTools(
   const home = dev.endsWith('.uuli-dev-all') ? dirname(dev) : homedir();
   const prefix = (dir: string) => (env.PATH = dir + delimiter + env.PATH);
   const wrappers: string[] = [];
+  if (install) {
+    for (const manager of ['bun', 'pnpm', 'yarn']) {
+      if (
+        new RegExp('^\\s*' + manager + '\\b').test(command) &&
+        !existsSync(join(tools, manager + (windows ? '.cmd' : '')))
+      )
+        wrappers.push(manager);
+    }
+  }
   if (/\b(cargo|rustc|rustdoc)\b/.test(command)) {
     const rust = join(tools, 'rust');
     for (const folder of [join(home, '.rustup'), join(dev, 'tools', 'rustup')]) {
@@ -345,7 +354,7 @@ async function nativeTools(
       env.PYTHONHOME = python;
       prefix(python);
     }
-    if (install) wrappers.push('pip', 'pip3', 'python', 'python3');
+    if (install) wrappers.push('pip', 'pip3', 'python', 'python3', 'uv');
     else if (windows)
       await copyFile(env.UULI_PYTHON, join(dirname(env.UULI_PYTHON), 'python3.exe'));
   }

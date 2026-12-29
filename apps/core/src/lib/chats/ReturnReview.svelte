@@ -13,7 +13,7 @@
   let choices = $state<Record<string, string[]>>({});
   let busy = $state(false);
   let problem = $state(false);
-  async function send(reviewerId: string, builderIds: string[]) {
+  async function returnFindings(reviewerId: string, builderIds: string[]) {
     busy = true;
     problem = false;
     try {
@@ -66,7 +66,8 @@
       <Button
         size="sm"
         disabled={busy || (builders.length > 1 && !choices[key]?.length)}
-        onclick={() => void send(key, builders.length === 1 ? [builders[0].task!] : choices[key])}
+        onclick={() =>
+          returnFindings(key, builders.length === 1 ? [builders[0].task!] : choices[key])}
       >
         Send back for changes
       </Button>
