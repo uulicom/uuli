@@ -1,79 +1,92 @@
 <script lang="ts">
-  import { page } from '$app/state';
-  import { goto } from '$app/navigation';
-  import {
-    attemptLink,
-    attemptStatus,
-    handoffId,
-    runActivityLink,
-    type SidebarRun
-  } from './sidebar-runs.ts';
-  import { stepNumber } from './workflow-paths.ts';
-  import Dropdown from '../ui/Dropdown.svelte';
+  import type { Snippet } from 'svelte';
+  import { afterNavigate } from '$app/navigation';
+  import Drawer from '../ui/Drawer.svelte';
   import Icon from '../ui/Icon.svelte';
-  let { run, id }: { run: SidebarRun; id: string } = $props();
-  const steps = $derived(
-    run.stages.map((s, i) => ({
-      id: String(i + 1),
-      dependsOn: s.after?.map(String)
-    }))
-  );
-  const attempts = $derived(run.stages.flatMap((s) => s.attempts));
-  const chats = $derived(
-    run.stages.flatMap((stage, i) =>
-      stage.attempts
-        .filter((a) => a.child)
-        .map((a) => ({
-          value: attemptLink(a, attempts)!,
-          attempt: a,
-          label:
-            stepNumber(steps, i) +
-            ' · ' +
-            a.agent +
-            ' · ' +
-            stage.name +
-            (a.attempt > 1 ? ' · Pass ' + a.attempt : '')
-        }))
-    )
-  );
-  const assignments = $derived(chats.filter((chat) => chat.attempt.child === id));
-  const current = $derived(
-    assignments.find(
-      ({ attempt }) => page.url.hash === '#' + encodeURIComponent(handoffId(attempt.taskId))
-    ) ?? assignments.at(-1)
-  );
+  import { runActivityLink, type SidebarRun } from './sidebar-runs.ts';
+  import WorkerPlan from './WorkerPlan.svelte';
+
+  let { run, id, thread }: { run?: SidebarRun; id: string; thread?: Snippet<[Snippet]> } = $props();
+  let expanded = $state(false);
+  let railWidth = $state(0);
+  $effect(() => {
+    if (railWidth) expanded = false;
+  });
+  afterNavigate(() => (expanded = false));
 </script>
 
-<nav aria-label="Worker navigation" class="@container min-w-0 pb-3 text-small">
-  <div class="flex min-w-0 items-center gap-2 @lg:gap-3">
+{#snippet parent()}
+  {#if run}
     <a
-      href={runActivityLink(run)}
-      class="pressable inline-flex h-8 items-center gap-1.5 px-2.5 rounded-8 bg-accent-surface shrink-0 text-accent-label font-semibold hover:underline"
-    >
-      <Icon name="arrow-right" class="rotate-180" size={15} />Back to team chat
-    </a>
-    {#if current}
-      {#if chats.length > 1}
-        <Dropdown
-          label="Switch agent chat"
-          size="sm"
-          options={chats}
-          value={current.value}
-          onchange={(href) => void goto(href)}
-          class="max-w-md flex-1"
-        />
-      {:else}
-        <span title={current.label} class="truncate text-content-secondary">{current.label}</span>
-      {/if}
-      <span class="hidden @xl:inline text-caption shrink-0 text-content-secondary">
-        {attemptStatus[current.attempt.status]}
-      </span>
-    {/if}
-    <a
-      class="ms-auto hidden @lg:inline-flex items-center gap-1.5 text-content-secondary hover:text-content-link hover:underline shrink-0"
+      class="inline-flex items-center gap-1.5 text-content-secondary hover:text-content-link hover:underline shrink-0"
       href={'/chats/' + encodeURIComponent(run.parent)}
     >
       <Icon name="chat" size={14} />Parent chat
     </a>
+  {/if}
+{/snippet}
+
+{#snippet navigation()}
+  {#if run}
+    <nav
+      aria-label="Worker navigation"
+      class="flex flex-wrap min-w-0 items-center justify-between gap-2 pb-3 text-small"
+    >
+      <a
+        href={runActivityLink(run)}
+        class="pressable inline-flex h-8 items-center gap-1.5 px-2.5 rounded-8 bg-accent-surface text-accent-label font-semibold hover:underline"
+      >
+        <Icon name="arrow-right" class="rotate-180" size={15} />Back to team chat
+      </a>
+      <span class="hidden @sm:contents">{@render parent()}</span>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={expanded}
+        onclick={() => (expanded = true)}
+        class="plan-button pressable inline-flex items-center gap-1.5 h-8 px-2.5 rounded-8 font-medium bg-surface-card text-content-primary hover:bg-surface-card-hover border border-border-subtle"
+      >
+        <Icon name="flow" size={15} />Plan
+      </button>
+    </nav>
+  {/if}
+{/snippet}
+
+<div class:workspace={!!run} class="h-full flex min-h-0">
+  <div class="flex min-w-0 flex-1 flex-col">
+    {#if thread}{@render thread(navigation)}{:else}{@render navigation()}{/if}
   </div>
-</nav>
+  {#if run}
+    <aside
+      aria-label="Workflow plan"
+      bind:clientWidth={railWidth}
+      class="shrink-0 flex-col bg-surface-window border-s border-border-subtle px-4 pt-10"
+    >
+      {#if railWidth}<WorkerPlan {run} {id} />{/if}
+    </aside>
+    {#if expanded}
+      <Drawer title="Plan" size="md" onclose={() => (expanded = false)}>
+        <WorkerPlan {run} {id} drawer close={() => (expanded = false)} />
+        {#snippet footer()}{@render parent()}{/snippet}
+      </Drawer>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .workspace {
+    container: worker / inline-size;
+  }
+  aside {
+    display: none;
+    inline-size: clamp(20rem, 27cqi, 23rem);
+  }
+  @container worker (min-width: 50rem) {
+    aside {
+      display: flex;
+    }
+    .plan-button {
+      display: none;
+    }
+  }
+</style>

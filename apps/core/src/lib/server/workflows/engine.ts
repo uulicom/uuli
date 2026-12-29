@@ -429,7 +429,10 @@ export async function handoffPreview(tx: Tx, run: Run, task: Task, result: Hando
     'Finishing this turn will pause for user input.' +
     (result.guidance
       ? ''
-      : ' Report again with guidance asking one specific question. Give your recommendation in summary.');
+      : ' Report again with guidance asking one specific question. Give your recommendation in summary.') +
+    (result.options?.length
+      ? ''
+      : ' Include options that directly answer the question. For yes or no, give both choices and explain each consequence. Omit options only for a free-text answer.');
   const issue = listProblem(run, stage.id, result);
   if (issue) return pause(issue);
   if (canRevise(run, stage, result))

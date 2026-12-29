@@ -89,13 +89,13 @@ export async function changePolicy(input: unknown) {
         reason:
           autonomy.level === 'follow'
             ? levels.follow.text
-            : 'Ask after ' +
+            : 'Ask before the next plan change after ' +
               autonomy.changes +
-              ' changes, ' +
+              (autonomy.changes === 1 ? ' automatic change, ' : ' automatic changes, ') +
               autonomy.minutes +
               ' minutes or ' +
               autonomy.tokens.toLocaleString() +
-              ' reported tokens.',
+              ' tokens, including cached tokens. Approved work continues.',
         outcome: 'policy'
       });
       await tx.query('update workflow_runs set version=version+1,updated_at=now() where id=$1', [

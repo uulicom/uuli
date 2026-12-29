@@ -34,6 +34,7 @@ const files: Record<string, string> = {
   'router.js': `
     export const page={params:location.pathname === '/projects' ? {} : {id:'chat'},url:new URL(location.href),state:{}}
     export const afterNavigate=()=>{}
+    export const beforeNavigate=()=>{}
     export const goto=async path=>{document.body.dataset.destination=path}
     export const replaceState=()=>{}
   `
@@ -587,6 +588,115 @@ try {
         await load();
         await page.getByText('Show me the difference in my reminder schedule.').waitFor();
         assert.equal(await page.locator('[aria-label=Workbench]').count(), 0);
+        if (mac) {
+          // Temporary identities belong to the run, even with no agent library available.
+          const art = { id: 'standin-designer', name: 'Art', icon: 'portrait:guest-24' };
+          const worker = {
+            ...row,
+            agentId: art.id,
+            context: 'handoff:parent',
+            count: 2,
+            private: false
+          };
+          const parent = { ...row, id: 'parent', title: 'Garden team' };
+          const stages = [
+            { name: 'Write the brief', agent: 'Mira', icon: 'portrait:pm', child: 'brief' },
+            { name: 'Design reminder cards', agent: art.name, icon: art.icon, child: 'chat' },
+            { name: 'Implement the cards', agent: 'Byte', icon: 'portrait:builder', child: 'build' }
+          ].map(({ child, ...step }, i) => ({
+            ...step,
+            children: [child],
+            attempts: [
+              {
+                child,
+                taskId: ['brief', 'cards', 'build'][i],
+                attempt: 1,
+                agent: step.agent,
+                status: i === 2 ? 'running' : 'completed'
+              }
+            ]
+          }));
+          const run = {
+            id: 'design',
+            parent: 'parent',
+            title: 'Garden team',
+            folder: 'plants',
+            idx: 2,
+            runstate: 'running',
+            status: 'running',
+            started: Date.now(),
+            stages
+          };
+          await page.route('**/api/agents?sidebar*', (r) =>
+            r.fulfill({ json: { runs: [run], summaries: [], waiting: [] } })
+          );
+          await page.route('**/agent-portraits.png', (r) =>
+            r.fulfill({ path: root + 'static/agent-portraits.png' })
+          );
+          await page.route('**/stand-ins.png', (r) =>
+            r.fulfill({ path: root + 'static/stand-ins.png' })
+          );
+          await page.route('**/api/chats', (r) =>
+            r.fulfill({
+              json: {
+                chats: [
+                  worker,
+                  parent,
+                  ...['brief', 'build'].map((id) => ({ ...row, id, context: 'handoff:parent' }))
+                ],
+                active: {}
+              }
+            })
+          );
+          await page.route('**/api/chats/chat', (r) =>
+            r.fulfill({
+              json: {
+                chat: worker,
+                messages: [
+                  {
+                    id: 'q',
+                    role: 'you',
+                    text: '',
+                    trail: {
+                      handoff: {
+                        direction: 'incoming',
+                        runId: 'design',
+                        taskId: 'cards',
+                        stageId: 'plan',
+                        stageName: 'Design reminder cards',
+                        attempt: 1,
+                        toAgent: art,
+                        goal: 'Choose a layout that works in bright sunlight.'
+                      }
+                    }
+                  },
+                  {
+                    id: 'a',
+                    role: 'uuli',
+                    text: 'I recommend a high-contrast card for every plant.'
+                  }
+                ]
+              }
+            })
+          );
+          await load();
+          const heading = page.locator('.chat-header h1');
+          await heading.getByText('Art', { exact: true }).waitFor();
+          const reply = page.getByRole('article', { name: "Art's answer" });
+          await reply.getByText('Art', { exact: true }).waitFor();
+          await page.getByRole('textbox', { name: 'Message Art' }).waitFor();
+          assert.equal(await heading.locator('.gallery').count(), 1);
+          assert.equal(await reply.locator('.gallery').count(), 1);
+          assert.equal(await button('Edit Art').count(), 0);
+          assert.doesNotMatch(await heading.innerText(), /unavailable|Loading agent/);
+          await page.getByRole('link', { name: 'Back to team chat' }).waitFor();
+          await capture('temporary-worker');
+          worker.private = true;
+          await load();
+          await page.getByRole('article', { name: "Uuli's answer" }).waitFor();
+          assert.doesNotMatch(await heading.innerText(), /Art|unavailable|Loading agent/);
+          assert.equal(await reply.count(), 0);
+        }
         assert.deepEqual(errors, []);
         console.log(os + ' ' + scale + ' passed');
       } catch (err) {

@@ -34,9 +34,13 @@
       aria-expanded={limits}
       onclick={() => (limits = !limits)}
     >
-      <Icon name={limits ? 'chevron-down' : 'chevron-right'} size={14} />Ask after {value.changes} changes,
-      {value.minutes} min or {value.tokens?.toLocaleString()} tokens
+      <Icon name={limits ? 'chevron-down' : 'chevron-right'} size={14} />Automatic plan changes · {value.changes}
+      {value.changes === 1 ? 'change' : 'changes'} ·
+      {value.minutes} min · {value.tokens?.toLocaleString()} tokens
     </button>
+    <p class="text-caption text-content-secondary">
+      Once any limit is reached, Uuli asks before the next plan change. Approved work continues.
+    </p>
     {#if limits}
       <div class="grid gap-2 limits text-caption text-content-secondary">
         {#each [['changes', 'Changes', 1, 12], ['minutes', 'Minutes', 1, 1440], ['tokens', 'Tokens', 1000, 100000000]] as field}
@@ -66,8 +70,8 @@
         {/each}
       </div>
       <p class="text-caption text-content-muted">
-        Limits apply per run. Time and reported tokens count from launch. Work already approved
-        continues. Access stays the same.
+        Time and tokens count from launch, including cached tokens. Only automatic changes count
+        toward the change limit.
       </p>
     {/if}
   {/if}

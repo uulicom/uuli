@@ -26,11 +26,11 @@ export function groupHandoffs(
   const first = new Map<string, string>();
   const repeated = new Set<string>();
   const updates = new Map<string, HandoffCardMeta[]>();
-  let spec: HandoffCardMeta['toAgent']['spec'];
+  let recipient: HandoffCardMeta['toAgent'] | undefined;
   for (const line of lines) {
     const card = line.trail?.handoff;
     if (line.blocked || card?.direction !== 'incoming') continue;
-    spec = card.toAgent.spec;
+    recipient = card.toAgent;
     const key = JSON.stringify([card.runId, card.taskId, card.attempt]);
     const anchor = first.get(key);
     if (!anchor) {
@@ -42,7 +42,7 @@ export function groupHandoffs(
     versions.push(card);
     updates.set(anchor, versions);
   }
-  return { repeated, updates, spec };
+  return { repeated, updates, spec: recipient?.spec, recipient };
 }
 
 type AttemptTarget = Pick<StageAttempt, 'taskId' | 'child'>;

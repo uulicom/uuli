@@ -312,10 +312,12 @@ try {
   await undoAuto.click();
   await page.getByText(/Mira · Plan/).waitFor();
   await page.getByRole('button', { name: 'Adapt the plan' }).click();
-  await page.getByRole('button', { name: /Ask after 4 changes/ }).click();
+  await page.getByRole('button', { name: /Automatic plan changes.*4 changes/ }).click();
   await page.getByRole('spinbutton', { name: 'Changes' }).fill('6');
   await page.getByRole('spinbutton', { name: 'Changes' }).blur();
-  await page.getByRole('button', { name: /Ask after 6 changes/ }).waitFor();
+  await page.getByRole('button', { name: /Automatic plan changes.*6 changes/ }).waitFor();
+  await page.getByText(/Uuli asks before the next plan change/).waitFor();
+  await page.getByText(/including cached tokens/).waitFor();
   if (process.env.UULI_ADAPTIVE_CARD)
     await page.screenshot({ path: process.env.UULI_ADAPTIVE_CARD, fullPage: true });
   await page.evaluate(() => document.documentElement.classList.add('dark'));
@@ -753,27 +755,74 @@ try {
       row,
       { ...row, id: 'done', runstate: 'completed' }
     ];
+    const plan = document.createElement('div');
+    plan.style.blockSize = '100dvh';
+    document.body.append(plan);
+    const names = [
+      'Write the brief',
+      'Split into workstreams',
+      'Calculator engine',
+      'Keyboard controls',
+      'Button layout',
+      'Integration tests',
+      'Package scripts',
+      'Combine changes',
+      'Review the app'
+    ];
     mount(WorkerNav, {
-      target: document.body,
+      target: plan,
       props: {
         run: {
           ...runs[0],
           parent: 'original',
-          stages: Array.from({ length: 40 }, (_, i) => ({
-            name: 'Acceptance tests · Input validation for keyboard users',
-            after: i === 0 ? [] : i === 1 ? [1] : [2],
-            attempts: [
-              {
-                child: 'worker-' + i,
-                attempt: 1,
-                taskId: 'task-' + i,
-                status: 'running',
-                agent: 'Byte'
-              }
-            ]
-          }))
+          idx: 3,
+          stages: names.map((name, i) => {
+            const agent = ['Mira', 'Leo', 'Byte', 'Byte', 'Art', 'Byte', 'Byte', 'Leo', 'Scout'][i];
+            const icon =
+              'portrait:' +
+              [
+                'pm',
+                'architect',
+                'builder',
+                'builder',
+                'guest-24',
+                'builder',
+                'builder',
+                'architect',
+                'reviewer'
+              ][i];
+            const task = {
+              agent,
+              child: 'worker-' + i,
+              attempt: 1,
+              taskId: 'task-' + i,
+              status: i === 3 ? 'running' : i === 5 ? 'waiting_user' : 'completed'
+            };
+            return {
+              name,
+              agent,
+              icon,
+              after: i === 0 ? [] : i === 1 ? [1] : i === 7 ? [3, 4, 5, 6, 7] : i === 8 ? [8] : [2],
+              attempts:
+                i >= 7
+                  ? []
+                  : i === 3
+                    ? [
+                        { ...task, taskId: 'old', status: 'failed' },
+                        { ...task, attempt: 2 }
+                      ]
+                    : [task]
+            };
+          })
         },
-        id: 'worker-34'
+        id: 'worker-3'
+      }
+    });
+    plan.addEventListener('click', (event) => {
+      const link = event.target instanceof Element && event.target.closest('a');
+      if (link) {
+        event.preventDefault();
+        document.title = link.getAttribute('href')!;
       }
     });
     const stream = document.createElement('main');
@@ -807,22 +856,51 @@ try {
   const destination = origin + 'agents?folder=my+folder&tab=activity&run=b%26c';
   const back = page.getByRole('link', { name: 'Back to team chat' });
   assert.equal(await back.evaluate((link) => (link as HTMLAnchorElement).href), destination);
+  const planButton = page.getByRole('button', { name: 'Plan', exact: true });
+  await planButton.click();
+  const drawer = page.getByRole('dialog', { name: 'Plan' });
+  const menu = page.getByRole('navigation', { name: 'Agent chats' });
+  const activePass = menu.locator('[aria-current="page"]');
+  await drawer.waitFor();
+  assert.match(await activePass.innerText(), /Pass 2/);
+  assert.equal(await activePass.getAttribute('href'), '/chats/worker-3#handoff-task-3');
   assert.equal(
-    await page
-      .getByRole('navigation', { name: 'Worker navigation' })
-      .getByText(/Acceptance tests/)
-      .count(),
-    1
+    await drawer.getByRole('link', { name: 'Parent chat' }).getAttribute('href'),
+    '/chats/original'
   );
-  const switcher = page.getByRole('combobox', { name: 'Switch agent chat' });
-  assert.match(await switcher.innerText(), /3ag · Byte/);
-  if (process.env.UULI_WORKER_NAV) await page.screenshot({ path: process.env.UULI_WORKER_NAV });
-  await switcher.click();
-  await page.getByRole('option', { name: /3c · Byte/ }).click();
+  assert(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_WORKER_NAV)
+    await page.screenshot({ path: process.env.UULI_WORKER_NAV, animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'detached' });
+  assert(await planButton.evaluate((el) => el === document.activeElement));
+  await planButton.click();
+  await menu.getByRole('link', { name: /3c.*Art/ }).click();
   await page.waitForFunction(() => document.title === '/chats/worker-4');
+  await drawer.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1000, height: 700 });
-  if (process.env.UULI_TEAM_PREVIEW)
-    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-worker.png' });
+  const rail = page.getByRole('complementary', { name: 'Workflow plan' });
+  await rail.waitFor();
+  assert.equal(await planButton.count(), 0);
+  await activePass.waitFor();
+  assert.equal(await menu.getByRole('link').count(), 8);
+  await menu.getByText('5 parallel steps').waitFor();
+  await rail.getByText('5 of 9 complete').waitFor();
+  assert.equal(await menu.getByText('Upcoming').count(), 2);
+  await menu.getByRole('link', { name: /3d.*Needs your input/ }).waitFor();
+  assert.equal(
+    await menu.getByRole('link', { name: /3b.*Pass 1/ }).getAttribute('href'),
+    '/chats/worker-3#handoff-old'
+  );
+  if (process.env.UULI_TEAM_PREVIEW) {
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await rail.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-worker.png',
+      animations: 'disabled'
+    });
+  }
+  await menu.getByRole('link', { name: /3b.*Pass 1/ }).click();
+  await page.waitForFunction(() => document.title === '/chats/worker-3#handoff-old');
   await page.route(destination, (r) =>
     r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
   );
@@ -1301,6 +1379,60 @@ try {
       path: process.env.UULI_TEAM_PREVIEW + '-reply-narrow.png',
       animations: 'disabled'
     });
+  // A large expansion should reveal the active worker in either layout.
+  await page.goto(origin);
+  await page.addStyleTag({ content: String(styles.source) });
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, WorkerNav } = await import(url);
+    document.body.style.blockSize = '100dvh';
+    mount(WorkerNav, {
+      target: document.body,
+      props: {
+        id: 'worker-34',
+        run: {
+          id: 'big',
+          parent: 'original',
+          runstate: 'running',
+          idx: 34,
+          stages: Array.from({ length: 40 }, (_, i) => ({
+            name: 'Acceptance tests · Input validation for keyboard users',
+            agent: 'Byte',
+            icon: 'portrait:builder',
+            after: i === 0 ? [] : i === 1 ? [1] : [2],
+            attempts: [
+              {
+                child: 'worker-' + i,
+                attempt: 1,
+                taskId: 'task-' + i,
+                status: 'running',
+                agent: 'Byte'
+              }
+            ]
+          }))
+        }
+      }
+    });
+  });
+  await planButton.click();
+  const checkSelected = async () => {
+    await activePass.waitFor();
+    assert.match(await activePass.innerText(), /3ag\./);
+    await page.waitForFunction(() => {
+      const selected = document.querySelector('nav[aria-label="Agent chats"] [aria-current]');
+      const bounds = selected?.getBoundingClientRect();
+      return (
+        bounds &&
+        document.elementFromPoint(bounds.x + 8, bounds.y + 8)?.closest('[aria-current]') ===
+          selected
+      );
+    });
+    assert(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  };
+  await checkSelected();
+  await page.setViewportSize({ width: 980, height: 610 });
+  await drawer.waitFor({ state: 'detached' });
+  await checkSelected();
   assert.deepEqual(errors, []);
   console.log(
     'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'

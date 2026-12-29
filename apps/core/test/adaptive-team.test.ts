@@ -167,6 +167,30 @@ test('the parent can inspect a real plan through MCP and approve one change with
     closeTurn(turn);
   }
 });
+test('cached tokens count once toward the next plan decision, without interrupting active work', async () => {
+  const { id, current, turn, edit, review } = await fixture();
+  try {
+    await changePolicy({
+      action: 'autonomy',
+      runId: id,
+      version: 1,
+      autonomy: { ...policy, level: 'own' }
+    });
+    await db.query(
+      "insert into egress(id,at,purpose,to_ai,bytes,tokens,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,run_id,ok) values($1,now(),'chat','codex',10,10000,9500,500,8000,1000,$2,true)",
+      [randomUUID(), id]
+    );
+    assert.equal((await current()).status, 'running');
+    assert.equal(permitAsks().length, 0);
+    const request = edit(2);
+    await review(true);
+    assert.equal((await request).actionOutcome, 'changed');
+    assert.equal((await planState(db, id)).changes.at(-1)?.automatic, false);
+    assert.equal((await current()).status, 'running');
+  } finally {
+    closeTurn(turn);
+  }
+});
 test('Adapt spends the last change once under concurrency, then asks. Own can add a scoped specialist.', async () => {
   const { id, current, turn, edit, review } = await fixture();
   try {

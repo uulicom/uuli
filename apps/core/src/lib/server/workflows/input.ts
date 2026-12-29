@@ -66,6 +66,9 @@ function choices(receipt: Task['receipt']): ProviderQuestion['choices'] {
       description: description ?? '',
       ...(recommended && { recommended })
     }));
+  // Never attach recovery commands to a worker's question or invent a recommendation.
+  // The answer box stays available for open questions and older saved reports.
+  if (receipt?.guidance?.trim()) return [];
   // A reply is never permission to skip a failed check or bypass a review.
   return [
     {
