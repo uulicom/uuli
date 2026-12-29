@@ -26,6 +26,9 @@ mock.module('../src/lib/server/homes.ts', {
 mock.module('../src/lib/server/live/desktop-box.ts', {
   exports: {
     desktopBoxAvailable: () => enabled,
+    snapshotProject: () => {
+      throw Error('schema checks must never copy a checkout');
+    },
     desktopPreviewOwned: () => false,
     runDesktopBox: () => {
       throw Error('schema checks must never run a command');
