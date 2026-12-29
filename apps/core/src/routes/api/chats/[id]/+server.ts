@@ -11,6 +11,7 @@ import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
+import { z } from 'zod';
 import {
   chatListChanged,
   touchEmptyChat,
@@ -36,6 +37,23 @@ import { moveToo } from '#lib/server/live/list.ts';
 import { pressPage } from '#lib/server/live/pages.ts';
 import { unnote } from '#lib/server/noted.ts';
 import { markPrivate, renameChat } from '#lib/server/chat-privacy.ts';
+
+const teamMessage = z.strictObject({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(16000)
+    .refine((s) => !s.includes('\0')),
+  team: z.strictObject({
+    run: z
+      .string()
+      .min(1)
+      .max(160)
+      .regex(/^[a-zA-Z0-9_-]+$/),
+    nonce: z.uuid().toLowerCase()
+  })
+});
 
 function reviewCard(set: ChangeSet) {
   return {
@@ -166,6 +184,7 @@ export async function POST({ params, request }) {
     );
   }
   const body = (await request.json()) as {
+    team?: unknown;
     review?: unknown;
     text?: string;
     now?: boolean;
@@ -187,6 +206,12 @@ export async function POST({ params, request }) {
     rename?: unknown;
     viewingPlaceholder?: boolean;
   };
+  if (body.team !== undefined) {
+    const parsed = teamMessage.safeParse(body);
+    if (!parsed.success || request.headers.get('prefer') !== 'respond-async') error(400);
+    const { text, team } = parsed.data;
+    return submit((onAccepted) => say(params.id, text, { team, onAccepted }));
+  }
   if (body.viewingPlaceholder === true) {
     await touchEmptyChat(params.id);
     return json({ ok: true });

@@ -100,6 +100,38 @@ test('the board shows the latest task while usage counts every pass in a shared 
   );
 });
 
+test('Team chat shows just the posts shared with this run in its own parent', async () => {
+  const { db } = await memory();
+  await db.exec(`insert into chats(id,title) values('host','Garden'),('other','Elsewhere');
+    insert into chats(id,title,context) values('child','Build','handoff:host');
+    insert into workflow_runs(id,parent_chat_id,title,status,stages)
+      values('shared','host','Garden','running','[{"id":"build","name":"Build","role":"build","workspace":{}}]');
+    insert into workflow_tasks(id,run_id,stage_id,child_chat_id,stage_attempt,agent_id,title,brief,target,workspace,status)
+      values('task','shared','build','child',1,'builtin-builder','Build','Build','{}','{}','running');
+    insert into chat_messages(id,chat_id,role,text,trail) values
+      ('q','host','you','Question','{"teamRun":"shared","teamNonce":"private-tag"}'),
+      ('r','host','uuli','Reply','{"teamRun":"shared"}'),
+      ('s','host','you','Other team','{"teamRun":"different"}'),
+      ('t','host','uuli','Parent only',null),
+      ('u','child','uuli','Worker only','{"teamRun":"shared"}'),
+      ('v','other','you','Other parent','{"teamRun":"shared"}');`);
+  const details: Details = await board('details=task');
+  assert.equal(details.coordinating, false);
+  assert.deepEqual(
+    details.teamPosts?.map(({ role, text }) => [role, text]),
+    [
+      ['you', 'Question'],
+      ['uuli', 'Reply']
+    ]
+  );
+  assert.ok(!JSON.stringify(details.teamPosts).includes('private-tag'));
+  assert.equal((await board('parent=host'))[0].teamMessages, 2);
+  await db.exec("update chats set title_private=true where id='host'");
+  await assert.rejects(board('details=task'), { status: 403 });
+  await db.exec("update chats set title_private=false, archived_at=now() where id='host'");
+  assert.deepEqual((await board('details=task')).teamPosts, []);
+});
+
 test('usage keeps the exact total separate from compact segments and distinguishes unreported counts', () => {
   const base = { stage: 'review', agent: 'reviewer', attempt: 1, tokens: 100, ms: 7 };
   assert.equal(runTotals([base]).parts.at(-1)?.label, 'Unspecified');

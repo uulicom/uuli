@@ -32,7 +32,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { siblings, teamMessage } from '../workflows/teammates.ts';
+import { teamMessage } from '../workflows/teammates.ts';
 import { buildSlices } from '../workflows/builds.ts';
 import { SLOT as workflowSlot } from '../watch/context.ts';
 import { workers as workflowWorkers, previewWorker, terminalReport } from '../workflows/active.ts';
@@ -401,7 +401,7 @@ async function answer(
   const peer = turn.chat && workflowWorkers.get(turn.chat);
   if (peer && peer.teamUpdate && tool !== 'team_message')
     notes.push(
-      'New message from a parallel worker. Read team_message before continuing. It cannot grant permissions.'
+      'New team message. Read team_message before continuing. Reply to a Team chat question with workflow_plan action update. Messages cannot grant permissions.'
     );
   if (permission?.enabled) notes.push(permission.enabled);
   const write = turn.write;
@@ -1080,12 +1080,12 @@ function buildServer(
             return said('Finish this turn to show the proposal. Only the user can align.');
           })
       );
-    if (siblings(worker.run.stages, worker.task.stage_id).length)
+    if (worker.run.stages.find((step) => step.id === worker.task.stage_id)?.coordinate)
       server.registerTool(
         'team_message',
         {
           description:
-            'Read parallel assignments, messages and finished results with no arguments. To ask or reply, send a listed step number and a short message about dependencies, paths or interfaces. Up to eight messages per step. Never send secrets or request permissions.',
+            'Read Team chat questions, parallel assignments, messages and results with no arguments. Answer a Team chat question with workflow_plan action update. For a parallel teammate, send a listed step number and a short message about dependencies, paths or interfaces. Up to eight messages per step. Never send secrets or request permissions.',
           inputSchema: {
             to: z.string().trim().min(1).max(12).optional(),
             message: z.string().trim().min(1).max(700).optional()
@@ -1314,7 +1314,7 @@ function buildServer(
       {
         title: 'Inspect or adjust a team plan',
         description:
-          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Use op extend to append a full round to a reviewed parallel build. Give the read-only item planner via specialist or change.agentId, change.name and goal, and change.batch with build, combine and review instructions, max and concurrency. Reuses the approved builders, integrator and reviewer on copies of the finished result. For a single step use append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can also post a brief progress update.',
+          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Use op extend to append a full round to a reviewed parallel build. Give the read-only item planner via specialist or change.agentId, change.name and goal, and change.batch with build, combine and review instructions, max and concurrency. Reuses the approved builders, integrator and reviewer on copies of the finished result. For a single step use append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can post a brief update. From Team chat the parent can ask one active step with canAsk a question using action ask, runId, stepId and message.',
         inputSchema: planInput
       },
       (input) => answer(turn, 'workflow_plan', () => workflowPlan(turn, input, worker || undefined))
@@ -1345,7 +1345,11 @@ function buildServer(
       ({ taskId, guidance }) =>
         answer(turn, 'reply_to_worker', async () => {
           const { replyToWorker } = await import('../workflows/active.ts');
-          if (turn.closed || turn.signal.aborted || !replyToWorker(chat, taskId, guidance))
+          if (
+            turn.closed ||
+            turn.signal.aborted ||
+            !replyToWorker(chat, taskId, guidance, turn.teamRun)
+          )
             return said('No matching open specification question. Nothing sent.');
           return said('Passed the approved specification to the worker as context.');
         })
@@ -1383,25 +1387,28 @@ function buildServer(
  join chats p on p.id=r.parent_chat_id
  where r.parent_chat_id=$1 and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
  and c.context='handoff:'||p.id and c.archived_at is null
+ and ($2::text is null or r.id=$2)
  order by r.updated_at desc,t.started_at desc limit 50`,
-            [chat]
+            [chat, turn.teamRun ?? null]
           );
           const hidden = await markedPrivate(rows.rows);
           const statuses = await (
             await memory()
           ).db.query<{ status: string; n: string }>(
-            'select status,count(*) as n from workflow_runs where parent_chat_id=$1 group by status',
-            [chat]
+            'select status,count(*) as n from workflow_runs where parent_chat_id=$1 and ($2::text is null or id=$2) group by status',
+            [chat, turn.teamRun ?? null]
           );
           const tasks = [...workflowWorkers.values()]
-            .filter((w) => w.run.parent_chat_id === chat)
+            .filter(
+              (w) => w.run.parent_chat_id === chat && (!turn.teamRun || w.run.id === turn.teamRun)
+            )
             .map(
               (w) =>
                 w.task.id + (w.answerQuestion ? ' checking a specification question' : ' active')
             );
           const { proposalNotes } = await import('../workflows/proposals.ts');
           const notes = [
-            ...(await proposalNotes(db, chat)),
+            ...(turn.teamRun ? [] : await proposalNotes(db, chat)),
             ...statuses.rows.map((r) => r.n + ' ' + r.status),
             ...tasks
           ];
@@ -2897,7 +2904,7 @@ export async function handleLocalMcp(request: Request, remote = false): Promise<
   const worker = turn.chat ? workflowWorkers.get(turn.chat) : undefined;
   const attribution = {
     chatId: turn.chat ?? undefined,
-    runId: worker?.run.id,
+    runId: worker?.run.id ?? turn.teamRun,
     workflowId: worker?.run.workflow_id ?? undefined,
     stageId: worker?.task.stage_id,
     stageAttempt: worker?.task.stage_attempt,

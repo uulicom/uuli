@@ -233,6 +233,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 export interface AskInput {
   onGeneratedImage?: (bytes: Buffer, alt?: string) => boolean;
   answerId?: string;
+  teamRun?: string;
   cancelQuestion?: () => void;
   snapshots?: import('./chat-files.ts').ChatFile[];
   attachments?: ChatAttachment[];
@@ -1382,6 +1383,14 @@ async function answerTurn(
         : [])
     ];
   }
+  if (input.chat && input.teamRun && gate.fullText && !g.access?.privateMode) {
+    (g.assignment ??= []).push(
+      'The user posted in Team chat for run ' +
+        input.teamRun +
+        '. You are the parent chat coordinating this team. Your answer appears in both places. Answer briefly yourself when you can. Keep other runs separate and never speak as a teammate.',
+      'Use workflow_plan action inspect for this run before reporting live status or choosing a responder. For a question best answered by an active teammate, match the requested name and step number to one step with canAsk. If ambiguous, ask which step. Use workflow_plan action ask with runId, stepId and one short, non-sensitive question relevant to that assignment. Never forward a transcript, grant permission or start another chat for a reply. Confirm only what the tool queued. The worker can reply in Team chat. Do not wait or poll. If unavailable, explain and use the latest result.'
+    );
+  }
   if (canStartChats && input.chat) {
     if (
       (
@@ -1395,7 +1404,7 @@ async function answerTurn(
       );
     }
     const { proposalNotes } = await import('./workflows/proposals.ts');
-    const notes = await proposalNotes((await memory()).db, input.chat);
+    const notes = input.teamRun ? [] : await proposalNotes((await memory()).db, input.chat);
     if (notes.length)
       (g.assignment ??= []).push('Recent handoff decisions, newest first.', ...notes);
   }
@@ -1533,6 +1542,7 @@ async function answerTurn(
     turn.webModel = currentTarget()?.model;
     turn.snapshots = input.snapshots;
   }
+  if (turn && input.chat && input.teamRun) turn.teamRun = input.teamRun;
   if (turn?.list?.line && canStartChats) turn.canStartChats = true;
   // A card's "Before you send" names prompt lines by number, said from state (`beforeYouSend`).
   if (turn) draftLinesOn(turn, () => recalled.evidence);

@@ -1,7 +1,13 @@
 import type { AgentDefinition } from '@uuli/contract';
 import { AI_NAME } from './progress.ts';
 import { attemptLink } from './sidebar-runs.ts';
-import { statusLabel, workerFace, type Details, type Ticket } from './workflow-activity.ts';
+import {
+  statusLabel,
+  workerFace,
+  type Details,
+  type Ticket,
+  type TeamPost
+} from './workflow-activity.ts';
 import { stepNumber } from './workflow-paths.ts';
 
 export function teamRows(
@@ -130,13 +136,20 @@ export function teamMentions(rows: Mention[]) {
 type Step = Details['steps'][number] & { taskId: string };
 type Entry = { id: string; at?: string } & (
   | { kind: 'change'; change: NonNullable<Details['changes']>[number] }
+  | { kind: 'post'; post: TeamPost }
   | { kind: 'step'; step: Step }
   | { kind: 'note'; from: string; to?: string; text: string }
 );
 
 // Handoffs appear when the result arrives, even when siblings finish out of order.
-export function teamFeed(details: Pick<Details, 'changes' | 'events'>, steps: Step[]) {
+export function teamFeed(
+  details: Pick<Details, 'changes' | 'events' | 'teamPosts'>,
+  steps: Step[]
+) {
   const entries: Entry[] = [];
+  for (const post of details.teamPosts ?? []) {
+    entries.push({ kind: 'post', id: 'post-' + post.id, at: post.at, post });
+  }
   for (const step of steps) {
     if (step.status === 'queued' && !step.summary) continue;
     entries.push({

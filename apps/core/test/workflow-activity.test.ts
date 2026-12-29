@@ -297,3 +297,31 @@ test('Directed mentions distinguish parallel workers without guessing from names
   for (const text of ['@Byte', '@Byte (9)', 'email@Byte.example', '@Bytecode', '@Byte-mail'])
     assert.deepEqual(mentions(text), [{ text }]);
 });
+
+test('The team timeline interleaves run posts with actual worker notes and keeps failed replies visible', () => {
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  const feed = teamFeed(
+    {
+      events: [
+        {
+          kind: 'team_update',
+          id: 'next',
+          at: at(2),
+          payload: { from: 'build', message: 'Running the new test.' }
+        },
+        { kind: 'other', id: 'unrelated', at: at(3), payload: { text: 'Outside this team.' } }
+      ],
+      teamPosts: [
+        { id: 'ask', role: 'you', at: at(1), text: 'Check this.' },
+        { id: 'answer', role: 'uuli', at: at(4), text: 'Waiting for input.', failed: true }
+      ]
+    },
+    []
+  );
+  assert.deepEqual(
+    feed.map((e) => e.id),
+    ['post-ask', 'event-next', 'post-answer']
+  );
+  assert.ok(feed[0].kind === 'post' && feed[0].post.role === 'you');
+  assert.ok(feed[2].kind === 'post' && feed[2].post.role === 'uuli' && feed[2].post.failed);
+});
