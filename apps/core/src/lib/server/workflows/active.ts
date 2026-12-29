@@ -6,6 +6,7 @@ export interface Worker {
   releaseGrant?: () => void;
   assignment?: string;
   reference?: string;
+  referenceFailure?: import('./errors.ts').WorkflowError;
   turnSession?: string;
   restartSession?: string;
   modeChange?: 'pause' | 'restart';

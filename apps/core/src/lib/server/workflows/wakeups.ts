@@ -150,12 +150,20 @@ export const {
     }
   }
 );
+export function workerProgress(task: Task) {
+  return {
+    contextLeftPct: task.workspace.contextLeftPct ?? null,
+    consecutiveFailures: task.workspace.consecutiveFailures ?? 0,
+    rework: task.workspace.rework
+  };
+}
 export function workerNotice(run: Run, task: Task) {
   const stage = run.stages.find((s) => s.id === task.stage_id);
   const r = task.receipt;
   return JSON.stringify({
     runId: run.id,
     workerId: task.id,
+    ...workerProgress(task),
     who: stage?.workers[0].standIn?.name ?? stage?.workers[0].label ?? task.agent_id,
     label: stage?.name,
     status: task.status,

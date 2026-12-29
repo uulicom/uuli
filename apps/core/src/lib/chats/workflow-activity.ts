@@ -168,6 +168,8 @@ export type Details = {
     cacheWriteTokens?: number;
     ms: number;
     checks?: HandoffReceipt['checks'];
+    canRework?: boolean;
+    returned?: boolean;
     findings?: HandoffFinding[];
   }[];
   events: {

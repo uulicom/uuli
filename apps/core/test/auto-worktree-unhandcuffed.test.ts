@@ -88,6 +88,9 @@ test(
       controller.abort();
       other.abort();
     });
+    // The in-memory launch predates a mid-run file approval.
+    worker.run = structuredClone(a.run);
+    worker.run.stages[0].teamFiles = [];
     await withReferences(worker, chat, agent, async ({ attachments }) =>
       assert.equal(attachments[0].text, 'Use green keys')
     );
@@ -228,5 +231,106 @@ test(
     assert.ok(performance.now() - startTime < 2000);
     assert.ok(await stopRun(a.id));
     assert.equal(readFileSync(file('index.html'), 'utf8'), 'updated');
+  }
+);
+
+test(
+  'review rework targets the selected assignment and wakes the parent with context',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { sendBack } = await import('#lib/server/workflows/review-return.ts');
+    const { settle } = await import('#lib/server/workflows/runner.ts');
+    const { workerNotice, cancelWake } = await import('#lib/server/workflows/wakeups.ts');
+    const { orchestration } = await import('#lib/server/workflows/tools.ts');
+    const { projectKey } = await import('#lib/server/folder-defaults.ts');
+    const { receipt } = await import('#lib/server/workflows/receipt.ts');
+    const repo = join(dir, 'home', 'GardenReview');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-b', 'main', repo]);
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-qm',
+        'Base'
+      ],
+      { cwd: repo }
+    );
+    await mem.setSetting('access', { ...access, liveWrites: true });
+    await mem.setSetting('maxConcurrentWorkers', 0);
+    const a = await team(t, ['running', 'completed', 'running'], undefined, {
+      ...plan,
+      posture: 'auto_worktree',
+      project: { path: repo, baseBranch: 'main' },
+      allowPackageInstalls: true
+    });
+    await mem.setSetting(projectKey(a.parent), repo);
+    const parent = await parentTurn(t, a.parent);
+    const [builder, other, review] = a.rows;
+    const made = await beginWork(builder.child_chat_id!, repo, 'head');
+    assert.ok(made.ok);
+    builder.workspace.checkout = made.session.folder;
+    builder.workspace.contextLeftPct = 19;
+    await db.query(
+      "update workflow_tasks set target=jsonb_set(target,'{mode}','\"auto\"') where id=$1",
+      [builder.id]
+    );
+    await settle(db, builder, receipt('built'), 'completed');
+    await settle(
+      db,
+      review,
+      receipt('fix', {
+        findings: [
+          { id: 'issue', summary: 'Repair the keys', severity: 'blocking', raisedBy: [review.id] }
+        ]
+      }),
+      'completed'
+    );
+    cancelWake(a.id);
+    const version = (await a.current()).version;
+    assert.equal(await sendBack(a.id, version, review.id, [builder.id, other.id]), false);
+    assert.ok(await sendBack(a.id, version, review.id, [builder.id]));
+    assert.equal(await sendBack(a.id, version, review.id, [builder.id]), false);
+    const [again, untouched] = await a.tasks();
+    assert.equal(again.status, 'queued');
+    assert.equal(again.child_chat_id, builder.child_chat_id);
+    assert.equal(again.workspace.checkout, made.session.folder);
+    assert.match(again.brief, /Repair the keys/);
+    assert.equal(untouched.status, 'completed');
+    assert.notEqual(untouched.child_chat_id, again.child_chat_id);
+    const check = await orchestration(parent, 'check_workers', {
+      runId: a.id,
+      workerIds: [builder.id]
+    });
+    assert.ok(!check.refused, JSON.stringify(check));
+    assert.equal(JSON.parse(check.lines[0].passage!.passage).workers[0].contextLeftPct, 19);
+    await db.query("update workflow_tasks set status='running' where id=$1", [again.id]);
+    await settle(db, again, receipt('fixed'), 'completed');
+    assert.equal(wakesIdle(), false);
+    cancelWake(a.id);
+    const notice = JSON.parse(workerNotice(a.run, again));
+    assert.deepEqual(notice.rework, { reviewerId: review.id, builderIds: [builder.id] });
+    assert.equal(notice.contextLeftPct, 19);
+    assert.equal(notice.consecutiveFailures, 0);
+    for (let count = 1; count <= 2; count++) {
+      const follow = await orchestration(parent, 'message_worker', {
+        runId: a.id,
+        workerId: again.id,
+        message: 'Check CI again'
+      });
+      assert.ok(!follow.refused, JSON.stringify(follow));
+      const [next] = await a.tasks();
+      assert.equal(next.child_chat_id, builder.child_chat_id);
+      assert.equal(next.workspace.checkout, made.session.folder);
+      await db.query("update workflow_tasks set status='running' where id=$1", [again.id]);
+      await settle(db, next, receipt('failed'), 'failed');
+      cancelWake(a.id);
+      assert.equal(JSON.parse(workerNotice(a.run, next)).consecutiveFailures, count);
+    }
   }
 );

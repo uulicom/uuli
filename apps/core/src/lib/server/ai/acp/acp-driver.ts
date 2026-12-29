@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { openMatcher } from '../../gate/match.ts';
@@ -11,14 +11,59 @@ import type { WindowsBridge } from './windows.ts';
 import { capabilities } from './registry.ts';
 import { Front, idle, initialize, obj, str, type Row } from './acp-protocol.ts';
 
-const active = (t: AgyTurn) => !t.signal?.aborted && (!t.native || t.native.current());
+import { record } from '../../diagnostics.ts';
+import type { Fields } from '../../diagnostic-events.ts';
+import { autoWorktree, workerPublishCommand } from '../../live/worker-grants.ts';
 
-// The previous tool_call, the RPC and its exact payload must agree. Only Uuli's
-// own server can authorize a scoped grant. A native shell is never equivalent.
+const active = (t: AgyTurn) =>
+  !t.signal?.aborted &&
+  (!t.native || t.native.current()) &&
+  (!t.workerSession || !!autoWorktree(t.workerSession));
+type Reason = Fields<'acp.permissionDenied'>['reason'];
+function denied(tool: Row, reason: Reason) {
+  const name = str(tool.name);
+  const category: Fields<'acp.permissionDenied'>['tool'] =
+    name === 'read_file' || name === 'write_file' || name === 'edit_file' || name === 'run_command'
+      ? name
+      : name === 'call_mcp_tool' || name.startsWith('mcp__')
+        ? 'mcp'
+        : 'other';
+  record('acp.permissionDenied', { tool: category, reason });
+  return false;
+}
+function localPath(folder: string, path: unknown, creating: boolean) {
+  if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path) return false;
+  try {
+    const root = realpathSync(folder);
+    if (!creating && path === folder) return true;
+    const diff = relative(root, path);
+    if (
+      diff === '..' ||
+      diff.startsWith('../') ||
+      diff.startsWith('..\\') ||
+      isAbsolute(diff) ||
+      /(?:^|[\\/])(?:\.git|\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.netrc|\.gnupg|\.pypirc|id_rsa|id_ed25519)(?:[\\/]|$)/i.test(
+        diff
+      )
+    )
+      return false;
+    let target = path;
+    // lstat distinguishes a missing directory from a dangling symlink.
+    while (creating && target !== root && !lstatSync(target, { throwIfNoEntry: false }))
+      target = dirname(target);
+    if (realpathSync(target) !== target || (target !== path && !lstatSync(target).isDirectory()))
+      return false;
+    return !creating || !!diff;
+  } catch {
+    return false;
+  }
+}
+
+// Match the observed call exactly, even for a sandboxed Auto assignment.
 async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, signal: AbortSignal) {
+  const deny = (reason: Reason) => denied(tool, reason);
+  if (!active(t) || signal.aborted) return deny('inactive');
   if (
-    !active(t) ||
-    signal.aborted ||
     !previous ||
     !tool.name ||
     tool.name !== previous.name ||
@@ -26,23 +71,33 @@ async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, sign
     !isDeepStrictEqual(previous.rawInput, tool.rawInput) ||
     (tool.args !== undefined && !isDeepStrictEqual(tool.args, tool.rawInput))
   )
-    return false;
+    return deny('mismatch');
   const args = obj(tool.rawInput);
   const prefix = 'mcp__' + LIVE_SERVER + '__';
   if (t.agent.cli === 'acp' && str(tool.name).startsWith(prefix))
-    return !!t.live && Object.hasOwn(LIVE_TOOLS, str(tool.name).slice(prefix.length));
+    return (
+      (!!t.live && Object.hasOwn(LIVE_TOOLS, str(tool.name).slice(prefix.length))) ||
+      deny('unsupported')
+    );
   if (tool.name === 'call_mcp_tool')
     return (
-      !!t.live &&
-      args.ServerName === LIVE_SERVER &&
-      !!str(args.ToolName) &&
-      (t.agent.cli === 'agy' || Object.hasOwn(LIVE_TOOLS, str(args.ToolName))) &&
-      Object.keys(args).every((k) => ['ServerName', 'ToolName', 'Arguments'].includes(k))
+      (!!t.live &&
+        args.ServerName === LIVE_SERVER &&
+        !!str(args.ToolName) &&
+        (t.agent.cli === 'agy' || Object.hasOwn(LIVE_TOOLS, str(args.ToolName))) &&
+        Object.keys(args).every((k) => ['ServerName', 'ToolName', 'Arguments'].includes(k))) ||
+      deny('unsupported')
     );
-  // Registry agents must go through the guarded live tools for all local actions.
-  if (t.agent.cli !== 'agy') return false;
+  if (t.agent.cli !== 'agy') return deny('unsupported');
   const n = t.native;
-  if (!n?.trusted || n.reviewMode === 'plan') return false;
+  const worker = t.workerSession;
+  if (
+    worker
+      ? !t.live || t.guest || n || !autoWorktree(worker)
+      : !n?.trusted || n.reviewMode === 'plan'
+  )
+    return deny('unavailable');
+  const folder = worker?.folder ?? n!.folder;
   const command = tool.name === 'run_command';
   const read = ['view_file', 'read_file', 'list_dir', 'grep_search', 'find_by_name'].includes(
     str(tool.name)
@@ -50,62 +105,50 @@ async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, sign
   if (
     !command &&
     !read &&
-    !['write_to_file', 'write_file', 'replace_file_content', 'multi_replace_file_content'].includes(
-      str(tool.name)
-    )
+    ![
+      'write_to_file',
+      'write_file',
+      'edit_file',
+      'replace_file_content',
+      'multi_replace_file_content'
+    ].includes(str(tool.name))
   )
-    return false;
-  if (
-    !command &&
-    ['TargetFile', 'AbsolutePath', 'DirectoryPath', 'SearchPath'].filter((key) => key in args)
-      .length !== 1
-  )
-    return false;
-  const path = command
-    ? args.Cwd
-    : (args.TargetFile ?? args.AbsolutePath ?? args.DirectoryPath ?? args.SearchPath);
-  // Never infer a checkout from display text, a model-supplied title or shell syntax.
-  if (typeof path !== 'string' || !isAbsolute(path)) return false;
-  try {
-    const root = realpathSync(n.folder);
-    const target = !command && !read ? realpathSync(dirname(path)) : realpathSync(path);
-    const diff = relative(root, target);
+    return deny('unsupported');
+  const keys = ['Path', 'TargetFile', 'AbsolutePath', 'DirectoryPath', 'SearchPath'].filter(
+    (key) => key in args
+  );
+  if (keys.length !== (command ? 0 : 1)) return deny('path');
+  const path = command ? ('Cwd' in args ? args.Cwd : folder) : args[keys[0]];
+  if (!localPath(folder, path, !command && !read)) return deny('path');
+  if (command) {
+    const line = str(args.CommandLine);
+    // Registry installs and servers require the separately gated Uuli tools.
     if (
-      diff.startsWith('..') ||
-      isAbsolute(diff) ||
-      resolve(path) !== path ||
-      (command && target !== root)
+      !line.trim() ||
+      (worker &&
+        (workerPublishCommand(line) ||
+          /(?:^|[\s;|&/])(?:curl|wget|ssh|scp|(?:npm|pnpm|bun|yarn)\s+(?:i|install|add|ci)|pip3?\s+install|uv\s+sync)(?:\s|$)/.test(
+            line
+          ) ||
+          args.WaitForCompletion === false ||
+          args.IsBackground === true))
     )
-      return false;
-    if (!command && !read) {
-      try {
-        if (realpathSync(path) !== path) return false;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-      }
-    }
-  } catch {
-    return false;
+      return deny('command');
   }
-  if (command && !str(args.CommandLine)) return false;
-  if (
-    !command &&
-    /(?:^|[\\/])(?:\.git|\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.netrc|\.gnupg)(?:[\\/]|$)/i.test(path)
-  )
-    return false;
-  // Expose the entire request, including backgrounding, cwd and edit contents.
   const request = JSON.stringify(args, null, 2);
-  if (request.length > 100_000 || (await (await openMatcher()).judge([{ text: request }]))[0])
-    return false;
-  // Uuli's native.command validates length, display, grant and Stop.
+  if (request.length > 100000 || (await (await openMatcher()).judge([{ text: request }]))[0])
+    return deny('sensitive');
+  if (worker) return (active(t) && !signal.aborted) || deny('inactive');
   const release = t.turnTime?.pauseIdle();
   try {
-    return await n.command(
-      request,
-      n.folder,
-      'Antigravity requested ' + str(tool.name),
-      signal,
-      command ? 'native command' : read ? 'file read' : 'file edit'
+    return (
+      (await n!.command(
+        request,
+        command ? String(path) : folder,
+        'Antigravity requested ' + str(tool.name),
+        signal,
+        command ? 'native command' : read ? 'file read' : 'file edit'
+      )) || deny('declined')
     );
   } finally {
     release?.();
@@ -133,6 +176,7 @@ export function acpDriver(
       host.env.HOME,
       host.env.PATH,
       t.native?.folder,
+      t.workerSession?.id,
       t.native?.reviewMode
     ]);
     const preset = t.agent.cli === 'agy';
@@ -197,10 +241,19 @@ export function acpDriver(
         const tool = obj(params.toolCall);
         const options = Array.isArray(params.options) ? params.options.map(obj) : [];
         const once = options.find((o) => o.kind === 'allow_once');
+        const rejectOnce = options.find((o) => o.kind === 'reject_once');
+        const refusal = () =>
+          !signal.aborted &&
+          !t.signal?.aborted &&
+          str(rejectOnce?.optionId) &&
+          options.filter((o) => o.optionId === rejectOnce?.optionId).length === 1
+            ? { outcome: 'selected', optionId: rejectOnce?.optionId }
+            : { outcome: 'cancelled' };
         const id = str(tool.toolCallId);
         const previous = tools.get(id)?.tool;
         if (!current || !previous || reviewed.has(id)) {
-          front.send({ id: frame.id, result: { outcome: { outcome: 'cancelled' } } });
+          denied(tool, current ? 'mismatch' : 'inactive');
+          front.send({ id: frame.id, result: { outcome: refusal() } });
           return;
         }
         reviewed.add(id);
@@ -209,9 +262,9 @@ export function acpDriver(
         const allowed =
           str(once?.optionId) && options.filter((o) => o.optionId === once?.optionId).length === 1
             ? permission(t, tool, previous, AbortSignal.any([signal, approval.signal]))
-            : Promise.resolve(false);
+            : Promise.resolve(denied(tool, 'options'));
         void allowed
-          .catch(() => false)
+          .catch(() => denied(tool, 'unavailable'))
           .then((ok) => {
             if (approval.signal.aborted || !permissions.delete(id) || !prompting) return;
             const outcome =
@@ -222,7 +275,8 @@ export function acpDriver(
               currentSession() &&
               !signal.aborted
                 ? { outcome: 'selected', optionId: once?.optionId }
-                : { outcome: 'cancelled' };
+                : refusal();
+            if (ok && outcome.optionId !== once?.optionId) denied(tool, 'inactive');
             front.send({ id: frame.id, result: { outcome } });
           });
         return;
@@ -308,7 +362,7 @@ export function acpDriver(
       const session = await front.request(
         resume ? 'session/load' : 'session/new',
         {
-          cwd: bridge?.cwd ?? t.native?.folder ?? t.cwd,
+          cwd: bridge?.cwd ?? t.workerSession?.folder ?? t.native?.folder ?? t.cwd,
           ...(resume ? { sessionId: resume } : {}),
           mcpServers: t.live
             ? bridge
@@ -363,11 +417,13 @@ export function acpDriver(
             t.schema
               ? 'Return only JSON matching this schema. ' + t.schema
               : 'Respond in Markdown.',
-            !t.native
-              ? t.live || preset
-                ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
-                : 'Answer using only this conversation. No tools, file or command access is available.'
-              : '',
+            t.workerSession
+              ? 'Use local tools only inside this sandboxed assignment. Use uuli-local run_command for installs and dev_server for previews. If denied, check the available uuli-local tools.'
+              : !t.native
+                ? t.live || preset
+                  ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
+                  : 'Answer using only this conversation. No tools, file or command access is available.'
+                : '',
             resume ? t.native?.thread?.prompt : t.prompt,
             !preset && t.acpChatReply && t.schema
               ? 'Return one JSON object with answer and sources, even for a greeting. Use [] for no sources. No code fences or commentary.'
@@ -445,7 +501,8 @@ export function acpDriver(
       for (const approval of permissions.values()) approval.abort();
       permissions.clear();
       signal.removeEventListener('abort', cancel);
-      if (preset && success && !signal.aborted && active(t)) front.park(key, host);
+      if (preset && !t.workerSession && success && !signal.aborted && active(t))
+        front.park(key, host);
       else front.stop();
     }
   };

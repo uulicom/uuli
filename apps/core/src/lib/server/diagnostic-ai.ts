@@ -216,6 +216,20 @@ export const aiEvents = {
     failures: count,
     retryInMs: count
   }),
+  'acp.permissionDenied': z.strictObject({
+    tool: z.enum(['read_file', 'write_file', 'edit_file', 'run_command', 'mcp', 'other']),
+    reason: z.enum([
+      'inactive',
+      'mismatch',
+      'unavailable',
+      'path',
+      'command',
+      'sensitive',
+      'declined',
+      'unsupported',
+      'options'
+    ])
+  }),
   'acp.failure': z.strictObject({
     agent: z.enum([
       'acp-agy',

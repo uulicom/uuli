@@ -686,17 +686,17 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   };
   register(
     'spawn_worker',
-    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. To replace a failed worker, keep agentId and choose another provider. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result, sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. To replace a failed worker, keep agentId and choose another provider. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(
     'message_worker',
-    'Send a follow-up to the same worker and working copy. Busy workers receive it after their turn. Never answer a human decision.',
+    'Continue an assignment in its existing chat and working copy for steering, CI, preview fixes and review changes. Use a separate spawn_worker for independent work even with the same agent. Busy workers receive it after their turn. Never answer a human decision.',
     message
   );
   register(
     'check_workers',
-    'Read current workers, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
+    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
     check
   );
   register(
@@ -2050,10 +2050,10 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
       title: 'Manage a local development server',
       description: turn.workflowPreview
         ? 'Reuse the temporary preview across edits. If startup fails, use start again when offered. Check status. For a project dev script that reads PORT use start with command alone, e.g. npm run dev. Otherwise call lease, then start with that port and matching command flags. You can also request a saved offline configuration by name. Read logs, ' +
-          (guest ? '' : 'inspect the page without opening a browser, ') +
+          'inspect the page without opening a browser, ' +
           'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. Auto permits up to six starts or restarts per worker turn. Use restart by port or saved configuration to reload edits. Use run_command to install missing dependencies if approved. Never background commands.'
         : guest
-          ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, port discovery or inspection. Restart to see saved changes. Use Default to open.'
+          ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, or port discovery. Use inspect for a screenshot and page report. Restart to see saved changes. Use Default to open.'
           : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
       inputSchema: {
         ...inspectFields,
@@ -2065,7 +2065,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           'stop',
           'restart',
           ...(turn.workflowPreview ? [] : (['open'] as const)),
-          ...(guest ? [] : ['inspect' as const])
+          'inspect'
         ] as const),
         command: z.string().trim().min(1).max(500).optional(),
         configuration: z.string().trim().min(1).max(48).optional(),
@@ -2086,10 +2086,6 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           said('Use a current workflow session to start, inspect or stop a managed preview.')
         );
       if (input.action === 'inspect') {
-        if (guest)
-          return answer(turn, 'dev_server', async () =>
-            said('Use open to view the preview in the default browser.')
-          );
         let png: Uint8Array | undefined;
         const result = await answer(
           turn,

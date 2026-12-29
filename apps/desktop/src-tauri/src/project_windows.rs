@@ -139,10 +139,17 @@ fn launch(
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| io::ErrorKind::Other)?;
     let purpose = if command.is_none() { "Claude" } else { "Run" };
-    let name = wide(&format!(
-        "Uuli.{purpose}.{:032x}",
-        u128::from_be_bytes(nonce)
-    ));
+    let profile_name = format!("Uuli.{purpose}.{:032x}", u128::from_be_bytes(nonce));
+    let name = wide(&profile_name);
+    if checkout.is_some() {
+        // Windows redirects the linker's GetTempPath into the job's
+        // package profile beneath our isolated LOCALAPPDATA.
+        std::fs::create_dir_all(
+            root.join("home/Packages")
+                .join(profile_name)
+                .join("AC/Temp"),
+        )?;
+    }
     let _profile;
     let mut capabilities = SECURITY_CAPABILITIES::default();
     let mut string = null_mut();

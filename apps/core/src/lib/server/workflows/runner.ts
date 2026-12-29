@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } from '@uuli/contract';
+import { remaining } from '../../chats/context.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { activeChats, createChat, say } from '../chats.ts';
 import { chatChoiceKey, checkedChoice, chatTarget, idOf } from '../chat-models.ts';
@@ -170,6 +171,13 @@ export async function settle(
     const workspace = {
       ...saved.workspace,
       ...task.workspace,
+      consecutiveFailures:
+        state === 'failed'
+          ? (saved.workspace.consecutiveFailures ?? 0) + 1
+          : state === 'completed'
+            ? 0
+            : saved.workspace.consecutiveFailures,
+      returnedTo: undefined,
       messages: queued ? [] : messages,
       unstarted: unstarted || undefined
     };
@@ -181,6 +189,7 @@ export async function settle(
  stage_attempt=stage_attempt+case when $3='queued' then 1 else 0 end where id=$1`,
       [task.id, JSON.stringify(result), status, JSON.stringify(workspace), messages.join('\n')]
     );
+    task.workspace = workspace;
     task.status = status;
     task.receipt = result;
     await event(
@@ -457,6 +466,7 @@ async function execute(worker: Worker) {
     worker.assignment = [
       stage.workers[0].instructions,
       stage.name,
+      task.stage_attempt > 1 && task.brief !== stage.briefTemplate ? stage.briefTemplate : '',
       task.brief,
       ...dependencyBrief(peers, stage.dependsOn)
     ]
@@ -501,6 +511,9 @@ async function execute(worker: Worker) {
     const answer = await workflowUsage.run(usage, () =>
       say(id, trigger, { internalPrompt: true, handoff, target, signal: stop.signal })
     );
+    if (worker.referenceFailure) throw worker.referenceFailure;
+    const window = answer?.reply.trail?.contextReport?.window;
+    if (window) task.workspace.contextLeftPct = remaining(window);
     const result: NonNullable<Task['receipt']> = receipt(
       answer?.reply.text ?? '',
       worker.report,
@@ -749,7 +762,7 @@ export async function steer(tx: Tx, run: Run, task: Task, message: string, answe
       .filter(Boolean)
       .join('\n');
     await tx.query(
-      `update workflow_tasks set status='queued',brief=$2,finished_at=null,escalation=null,workspace=workspace-'messages',
+      `update workflow_tasks set status='queued',brief=$2,finished_at=null,escalation=null,workspace=workspace-'messages'-'rework',
  stage_attempt=stage_attempt+case when status='queued' then 0 else 1 end where id=$1`,
       [task.id, text]
     );

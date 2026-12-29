@@ -649,6 +649,109 @@ pub async fn artifact(
     rx.recv().await.ok_or(())
 }
 
+pub fn inspect(input: &crate::preview_inspect::Request) -> Option<(serde_json::Value, Vec<u8>)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::{json, Value};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    // The parent HWND stays hidden. Only the isolated child controller paints.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let parent = HWND(CreateWindowExW(
+            0,
+            w!("STATIC").as_ptr(),
+            null_mut(),
+            WS_POPUP,
+            0,
+            0,
+            input.width,
+            input.height,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ));
+        if parent.0.is_null() {
+            return None;
+        }
+        let view = View::create(parent, Source::App(input.url.clone())).ok()?;
+        let until = Instant::now() + Duration::from_secs(18);
+        let pump = || {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            (Instant::now() < until && view.state.get() > 0).then_some(())
+        };
+        while view.state.get() == 1 {
+            pump()?
+        }
+        let controller = view.controller.borrow().clone()?;
+        controller
+            .SetBounds(RECT {
+                left: 0,
+                top: 0,
+                right: input.width,
+                bottom: input.height,
+            })
+            .ok()?;
+        controller.SetIsVisible(true).ok()?;
+        let page = controller.CoreWebView2().ok()?;
+        let call = |method: &str, params: Value| -> Option<Value> {
+            let result = Rc::new(RefCell::new(None));
+            let output = result.clone();
+            page.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from(params.to_string()),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, value| {
+                    output.replace(Some(
+                        hr.ok()
+                            .and_then(|_| serde_json::from_str::<Value>(&value).ok()),
+                    ));
+                    Ok(())
+                })),
+            )
+            .ok()?;
+            while result.borrow().is_none() {
+                pump()?
+            }
+            let value = result.take()?;
+            value
+        };
+        call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width":input.width,"height":input.height,"deviceScaleFactor":1,"mobile":false}),
+        )?;
+        call(
+            "Emulation.setEmulatedMedia",
+            json!({"features":[{"name":"prefers-color-scheme","value":input.color_scheme}]}),
+        )?;
+        let report = input.report(
+            |script| {
+                let reply = call(
+                    "Runtime.evaluate",
+                    json!({"expression":script,"returnByValue":true}),
+                )?;
+                let value = &reply["result"]["value"];
+                Some(
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| value.to_string()),
+                )
+            },
+            pump,
+        )?;
+        let (height, scale) = input.size(&report);
+        let shot = call(
+            "Page.captureScreenshot",
+            json!({"format":"png","captureBeyondViewport":true,"clip":{
+            "x":report["scrollX"],"y":report["scrollY"],"width":input.width,"height":height,"scale":scale}}),
+        )?;
+        Some((report, STANDARD.decode(shot["data"].as_str()?).ok()?))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

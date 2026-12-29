@@ -77,6 +77,10 @@ export interface Task {
     claim?: string;
     snapshot?: GitSnapshot;
     unstarted?: boolean;
+    contextLeftPct?: number;
+    consecutiveFailures?: number;
+    rework?: { reviewerId: string; builderIds: string[] };
+    returnedTo?: string[];
     messages?: string[];
     integrated?: boolean;
     conflicts?: string[];

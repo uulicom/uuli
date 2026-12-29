@@ -75,6 +75,8 @@ fn confine(root: &Path, checkout: Option<&Path>) -> io::Result<()> {
         "/usr/bin",
         "/usr/lib",
         "/usr/lib64",
+        "/usr/libexec/gcc",
+        "/usr/include",
         "/usr/share",
         "/lib",
         "/lib64",
@@ -122,6 +124,16 @@ fn filter() -> io::Result<()> {
         stmt(0x20, 0, 0, 0),          // seccomp_data.nr
         stmt(0x35, 0, 1, 0x40000000), // x32 ABI
         stmt(0x06, 0, 0, DENY),
+        // futimens(fd, times) uses utimensat with a null path. Cargo
+        // timestamps files it has already opened under Landlock. Check
+        // both halves of the pointer and still reject every named path.
+        stmt(0x15, 0, 6, libc::SYS_utimensat as u32),
+        stmt(0x20, 0, 0, 24),
+        stmt(0x15, 0, 2, 0),
+        stmt(0x20, 0, 0, 28),
+        stmt(0x15, 1, 0, 0),
+        stmt(0x06, 0, 0, DENY),
+        stmt(0x06, 0, 0, ALLOW),
         // Ask libc to use clone, where namespace flags can be checked.
         stmt(0x15, 0, 1, libc::SYS_clone3 as u32),
         stmt(0x06, 0, 0, 0x50000 | libc::ENOSYS as u32),
@@ -152,7 +164,6 @@ fn filter() -> io::Result<()> {
         libc::SYS_fchmodat,
         452, // fchmodat2
         libc::SYS_fchownat,
-        libc::SYS_utimensat,
         libc::SYS_setxattr,
         libc::SYS_lsetxattr,
         libc::SYS_removexattr,

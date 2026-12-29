@@ -789,3 +789,102 @@ test('only a completed single ACP chat message can stand in for a structured ans
   ])
     assert.equal((await run(text)).ok, false);
 });
+
+test(
+  'Antigravity Auto binds the sandbox to one checkout and recovers after reject_once',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { activateWorkerPermissions, envelopePermissions } =
+      await import('#lib/server/live/worker-grants.ts');
+    const { acpArgs } = await import('#lib/server/ai/agy-acp.ts');
+    const folder = realpathSync(mkdtempSync(join(home, 'worker-')));
+    const source = realpathSync(home);
+    const workerSession = {
+      id: crypto.randomUUID(),
+      chat: 'worker',
+      folder,
+      worktree: { folder, source, branch: 'uuli/team/worker' }
+    } as import('#lib/server/live/session.ts').Session;
+    const grant = envelopePermissions('parent', [], {
+      version: 1,
+      posture: 'auto_worktree',
+      approvedProviders: [],
+      maxConcurrency: 1,
+      allowLocalPreviews: false,
+      project: { path: source, baseBranch: 'main' }
+    });
+    const release = activateWorkerPermissions(
+      workerSession,
+      grant,
+      new AbortController().signal,
+      'auto'
+    );
+    assert.ok(release);
+    t.after(release);
+    const file = join(folder, 'existing');
+    writeFileSync(file, 'text');
+    mkdirSync(join(folder, 'sub'));
+    symlinkSync(source, join(folder, 'out'));
+    symlinkSync(join(source, 'missing'), join(folder, 'broken'));
+    const calls = [
+      ['read_file', { Path: file }, true],
+      ['write_file', { Path: join(folder, 'new', 'deep', 'x') }, true],
+      ['edit_file', { Path: file }, true],
+      ['read_file', { Path: source }, false],
+      ['write_file', { Path: join(folder, 'out', 'child') }, false],
+      ['edit_file', { Path: join(folder, 'broken', 'child') }, false],
+      ['run_command', { CommandLine: 'git push' }, false],
+      ['run_command', { CommandLine: 'node -v', Cwd: join(folder, 'sub') }, true],
+      ['run_command', { CommandLine: 'npm test' }, true]
+    ] as const;
+    let prompt: unknown;
+    let index = 0;
+    function next(send: (r: Frame) => void) {
+      if (index === calls.length) return success({ method: 'session/prompt', id: prompt }, send);
+      const [name, rawInput] = calls[index];
+      const toolCall = { name, rawInput, toolCallId: 'call' + index };
+      send(update({ sessionUpdate: 'tool_call', ...toolCall }));
+      send({
+        method: 'session/request_permission',
+        id: 'permit' + index,
+        params: {
+          sessionId: 's',
+          toolCall,
+          options: [
+            { kind: 'reject_once', optionId: 'no' },
+            { kind: 'allow_once', optionId: 'yes' }
+          ]
+        }
+      });
+    }
+    const h = mockServer((frame, send) => {
+      if (frame.method === 'session/set_mode' || frame.method === 'session/close')
+        return send({ id: frame.id, result: {} });
+      if (frame.method === 'session/prompt') {
+        prompt = frame.id;
+        return next(send);
+      }
+      const ok = calls[index][2];
+      assert.deepEqual(
+        frame.result,
+        { outcome: { outcome: 'selected', optionId: ok ? 'yes' : 'no' } },
+        String(index)
+      );
+      send(
+        update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call' + index,
+          status: ok ? 'completed' : 'failed'
+        })
+      );
+      index++;
+      next(send);
+    });
+    const agy: AgyTurn = { ...turn, agent: { cli: 'agy' }, workerSession };
+    assert.ok(acpArgs(agy).includes('--sandbox'));
+    assert.ok(await driver(agy)(h.host));
+    assert.equal(index, calls.length);
+    assert.equal((h.frames.find((f) => f.method === 'session/new')!.params as Frame).cwd, folder);
+    assert.match(h.summary.stdout(), /green/);
+  }
+);
