@@ -1,7 +1,9 @@
+import { useTeamGitFixture, recordPresets, scopeFor, projectFixture } from './preset-fixture.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('team-plan', { scan: true, closeMemory: true });
+await useTeamGitFixture();
 const { memory } = await import('@uuli/memory');
 const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
 const { agentBrief } = await import('../src/lib/server/workflows/agent-chat.ts');
@@ -9,6 +11,7 @@ const { launchHandoff, launchRevision, starters } =
   await import('../src/lib/server/workflows/library.ts');
 const { agentChoice, agentsLink, participants } = await import('../src/lib/chats/team.ts');
 const mem = await memory();
+const starts = await recordPresets();
 const agents = starterAgents(
   [
     { profileId: 'a', cli: 'codex', mode: 'plan' },
@@ -30,7 +33,9 @@ await db.exec(
   "insert into chat_folders(id,name) values ('a','Alpha'),('b','Beta'); insert into chats(id,folder_id,title,context) values ('my-chat','a','A','agent:builtin-pm')"
 );
 await mem.setSetting('folder-defaults:a', { project: '~/A', agentNotes: notes });
+const root = projectFixture('A');
 const input = {
+  envelope: scopeFor('~/A'),
   parent: 'my-chat',
   folder: 'a',
   project: '~/A',
@@ -71,7 +76,7 @@ test('a reviewed handoff preserves chat and provider order without saving a temp
     await db.query<{
       parent_chat_id: string;
       workflow_id: string | null;
-      stages: import('../src/lib/server/workflows/engine.ts').Step[];
+      stages: import('../src/lib/server/workflows/store-types.ts').Step[];
     }>('select * from workflow_runs where batch_id=$1', [batch])
   ).rows;
   assert.ok(
@@ -86,22 +91,21 @@ test('a reviewed handoff preserves chat and provider order without saving a temp
   );
   assert.equal(run.parent_chat_id, 'my-chat');
   assert.equal(run.workflow_id, null);
+  assert.deepEqual(run.stages[0].envelope, {
+    ...input.envelope,
+    project: { path: root, baseBranch: 'HEAD' }
+  });
+  const [{ id, playbook }] = (
+    await db.query<{ id: string; playbook: string }>(
+      "select run_id as id,payload->>'playbook' as playbook from workflow_events where kind='preset'"
+    )
+  ).rows;
+  assert.deepEqual(starts, [id]);
   assert.deepEqual(
-    run.stages.map((s) => [
-      s.workspace.mode,
-      s.workers[0].target.profileId,
-      s.workers[0].target.mode,
-      s.gate
-    ]),
-    [
-      ['new_worktree', 'a', 'ask', 'auto'],
-      ['shared_worktree', 'b', 'plan', 'pause']
-    ]
+    JSON.parse(playbook).assignments.map((s: { agents: unknown }) => s.agents),
+    [[{ id: 'builtin-builder', mode: 'ask' }], [{ id: 'builtin-reviewer', mode: 'plan' }]]
   );
-  assert.equal(
-    (await db.query("select * from workflow_tasks where status='queued'")).rows.length,
-    1
-  );
+  assert.equal((await db.query('select * from workflow_tasks')).rows.length, 0);
 });
 test('starter shortcuts and chat providers remain explicit', () => {
   assert.deepEqual(
@@ -159,9 +163,9 @@ test('the chat gate carries a selected agent on follow-ups with only names and s
   );
   assert.match(
     prompt.text,
-    /Only when delegating hands-on work to another teammate or launching a workflow or batch, use handoff_work instead of @ask/
+    /Only when delegating hands-on work to another teammate or launching a workflow or batch, use spawn_worker instead of @ask/
   );
-  assert.doesNotMatch(prompt.text, /For requested hands-on work use handoff_work directly/);
+  assert.doesNotMatch(prompt.text, /For requested hands-on work use spawn_worker directly/);
   assert.doesNotMatch(prompt.text, /portrait:|candid and constructive|Check correctness/);
   assert.doesNotMatch(
     (await chatPrompt({ ...ask, context: undefined })).text,

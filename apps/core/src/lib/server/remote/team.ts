@@ -3,7 +3,8 @@ import { revision, type TeamChat, type TeamStep, type Result } from '@uuli/remot
 import { AI_NAME } from '../../chats/progress.ts';
 import { permitAsks } from '../ai/permits.ts';
 import { watchAnswer } from '../chats.ts';
-import { starterName } from '../workflows/sidebar.ts';
+import { gallery } from '../../chats/portraits.ts';
+import { linkedTeam as linked, starterName } from '../workflows/sidebar.ts';
 
 type Visible = (ids: string[]) => Promise<Set<string>>;
 type Run = TeamChat['run'];
@@ -17,10 +18,6 @@ type Row = Omit<Run, 'agent'> &
 // A receipt or a peer message can quote any participant. Check the entire family.
 const family = `r.id as "runId", p.id as "parentChatId",
   array(select distinct child_chat_id from workflow_tasks where run_id=r.id and child_chat_id is not null) as children`;
-const linked = `p.archived_at is null and p.folder_id is not distinct from r.folder_id
-  and not exists (select 1 from workflow_tasks x join chats c on c.id=x.child_chat_id
-    where x.run_id=r.id and (c.archived_at is not null or c.context is distinct from 'handoff:'||p.id
-      or c.folder_id is distinct from r.folder_id))`;
 
 async function visibleTeams<T extends Family>(rows: T[], visible: Visible) {
   if (!rows.length) return [];
@@ -30,9 +27,19 @@ async function visibleTeams<T extends Family>(rows: T[], visible: Visible) {
   );
 }
 
-function identity({ agentId, name, cli, stage }: Pick<Row, 'agentId' | 'name' | 'cli' | 'stage'>) {
+function identity({
+  agentId,
+  name,
+  cli,
+  stage,
+  agentIcon
+}: Pick<Row, 'agentId' | 'name' | 'cli' | 'stage' | 'agentIcon'>) {
   return {
     agentId: agentId && !agentId.startsWith('inline-') ? agentId : undefined,
+    agentIcon:
+      agentId?.startsWith('standin-') && agentIcon && gallery.includes(agentIcon)
+        ? agentIcon
+        : undefined,
     agent: name || starterName(agentId) || (cli && AI_NAME[cli]) || stage || 'Worker'
   };
 }
@@ -43,15 +50,17 @@ async function activity(visible: Visible, runId?: string) {
   const { rows } = await db.query<Row>(
     `
     select ${family}, left(r.title,180) as title,
-      r.status, t.n::int as step, jsonb_array_length(r.stages) as total,
-      left(t.label,160) as stage,
+      r.status, t.n::int as step, case when t.n is not null then jsonb_array_length(r.stages) end as total,
+      coalesce(left(t.label,160),'Organizing the team') as stage,
       floor(extract(epoch from r.created_at)*1000)::float8 as started,
       case when r.status in ('completed','failed','cancelled') then floor(extract(epoch from r.updated_at)*1000)::float8 end as finished,
       coalesce(t.child_chat_id,p.id) as "chatId",t.agent_id as "agentId",t.status as "taskStatus",
-      left(a.name,100) as name,t.target->>'cli' as cli
+      left(coalesce(a.name,t.specialist->>'name',case when t.n is null then 'Uuli' end),100) as name,
+      t.specialist->>'icon' as "agentIcon",t.target->>'cli' as cli
     from workflow_runs r join chats p on p.id=r.parent_chat_id
-    join lateral (
+    left join lateral (
       select x.child_chat_id,x.agent_id,x.status,x.target,s.n,s.stage->>'name' as label,
+        case when s.stage->'workers'->0->>'id'=x.agent_id then s.stage->'workers'->0->'standIn' end as specialist,
         (x.child_chat_id=any($2::text[]) and r.status not in ('completed','cancelled','failed')) as pending
       from workflow_tasks x join jsonb_array_elements(r.stages) with ordinality s(stage,n)
         on s.stage->>'id'=x.stage_id
@@ -59,8 +68,8 @@ async function activity(visible: Visible, runId?: string) {
         (x.child_chat_id=any($2::text[]) and r.status not in ('completed','cancelled','failed')))
       order by pending desc nulls last, x.stage_attempt desc,(x.status='waiting_user') desc,
         (x.status='running') desc,x.created_at desc,x.id limit 1) t on true
-    left join agents a on a.id=t.agent_id
-    where ($1::text is null or r.id=$1) and ${linked}
+    left join agents a on a.id=t.agent_id and (a.scope='global' or a.folder_id=r.folder_id)
+    where ($1::text is null or r.id=$1) and (t.n is not null or r.stages->0->>'preset'='true') and ${linked}
       and ($1 is not null or r.status not in ('completed','failed','cancelled') or
         r.id in (select id from workflow_runs where status in ('completed','failed','cancelled')
           order by updated_at desc,id limit 200))
@@ -72,13 +81,15 @@ async function activity(visible: Visible, runId?: string) {
   const shown = await visibleTeams(rows, visible);
   return shown.map(({ children, name, cli, agentId, finished, ...row }) => ({
     ...row,
-    ...identity({ name, cli, agentId, stage: row.stage }),
+    ...identity({ name, cli, agentId, stage: row.stage, agentIcon: row.agentIcon }),
     finished: finished ?? undefined,
+    step: row.step ?? undefined,
+    total: row.total ?? undefined,
     status: row.status.replaceAll('_', ' '),
     taskStatus:
       !finished && row.chatId !== row.parentChatId && pending.includes(row.chatId)
         ? 'waiting_user'
-        : row.taskStatus
+        : (row.taskStatus ?? undefined)
   }));
 }
 
@@ -130,27 +141,36 @@ export async function teamActivity(
   const { db } = await memory();
   const tasks = await db.query<TeamStep & { name?: string; cli?: keyof typeof AI_NAME }>(
     `
-    select t.id as "taskId", left(s->>'name',160) as stage, t.agent_id as "agentId",left(a.name,100) as name,
+    select t.id as "taskId", left(s->>'name',160) as stage, t.agent_id as "agentId",
+      left(coalesce(a.name,case when s->'workers'->0->>'id'=t.agent_id then s->'workers'->0->'standIn'->>'name' end),100) as name,
+      case when s->'workers'->0->>'id'=t.agent_id then s->'workers'->0->'standIn'->>'icon' end as "agentIcon",
       t.target->>'cli' as cli, t.status,t.stage_attempt as attempt,t.child_chat_id as "chatId",
-      left(t.receipt->>'summary',2000) as summary,
-      case when jsonb_typeof(t.receipt->'changedFiles')='array' then jsonb_array_length(t.receipt->'changedFiles') end as files,
+      case when t.status not in ('queued','running') then left(t.receipt->>'summary',2000) end as summary,
+      case when t.status not in ('queued','running') and jsonb_typeof(t.receipt->'changedFiles')='array' then jsonb_array_length(t.receipt->'changedFiles') end as files,
       floor(extract(epoch from coalesce(t.started_at,t.created_at))*1000)::float8 as started,
       floor(extract(epoch from t.finished_at)*1000)::float8 as finished
     from workflow_tasks t join workflow_runs r on r.id=t.run_id
     join jsonb_array_elements(r.stages) with ordinality parts(s,n) on s->>'id'=t.stage_id
-    left join agents a on a.id=t.agent_id where t.run_id=$1
+    left join agents a on a.id=t.agent_id and (a.scope='global' or a.folder_id=r.folder_id) where t.run_id=$1
     order by t.created_at desc,n desc,t.stage_attempt desc,t.id desc limit 101`,
     [runId]
   );
   const events = await db.query<TeamChat['messages'][number]>(
     `
+    select "from","to",text,floor(extract(epoch from created_at)*1000)::float8 as at from (
     select left(coalesce(f->'item'->>'title',f->>'name'),120) as "from",
       left(coalesce(d->'item'->>'title',d->>'name'),120) as "to",left(e.payload->>'text',2000) as text,
-      floor(extract(epoch from e.created_at)*1000)::float8 as at
+      e.created_at,e.id
     from workflow_events e join workflow_runs r on r.id=e.run_id
     join lateral jsonb_array_elements(r.stages) f on f->>'id'=e.payload->>'from'
     join lateral jsonb_array_elements(r.stages) d on d->>'id'=e.payload->>'to'
-    where e.run_id=$1 and e.kind='team_message' order by e.created_at desc,e.id desc limit 101`,
+    where e.run_id=$1 and e.kind='team_message'
+    union all
+    select case m.role when 'you' then 'You' else 'Uuli' end,'Team',left(m.text,2000),m.created_at,m.id
+    from chat_messages m join workflow_runs r on m.chat_id=r.parent_chat_id
+    where r.id=$1 and m.trail->>'teamRun'=r.id and not (m.trail ? 'internalPrompt')
+      and m.role in ('you','uuli') and not m.failed
+    ) posts order by created_at desc,id desc limit 101`,
     [runId]
   );
   // A worker can move or become private between the metadata and detail reads.
@@ -173,7 +193,7 @@ export async function teamActivity(
   for (const { name, cli, ...row } of tasks.rows) {
     const step: TeamStep = {
       ...row,
-      ...identity({ name, cli, agentId: row.agentId, stage: row.stage }),
+      ...identity({ name, cli, agentId: row.agentId, stage: row.stage, agentIcon: row.agentIcon }),
       files: row.files ?? undefined,
       finished: row.finished ?? undefined,
       chatId: row.chatId ?? undefined,

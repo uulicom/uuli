@@ -2,13 +2,14 @@ import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { asSetup, launchFiles } from '../chats/development.ts';
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { join, isAbsolute } from 'node:path';
 import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory, type Tx } from '@uuli/memory';
 import type { CheckoutSetup, FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
-import { checkedChoice } from './chat-models.ts';
+import { catalog, checkedChoice, validChoice } from './chat-models.ts';
 import { addable } from './live/write-scope.ts';
 
 export const folderKey = (id: string) => 'folder-defaults:' + id;
@@ -311,6 +312,8 @@ export async function checkDefaults(
     Array.isArray(raw) ||
     Object.keys(raw).some(
       (k) =>
+        k !== 'teamLogins' &&
+        k !== 'teamModels' &&
         k !== 'agentNotes' &&
         k !== 'defaultWorkflowId' &&
         k !== 'maxConcurrentWorkers' &&
@@ -338,7 +341,53 @@ export async function checkDefaults(
     checkoutSetup
   } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
-  const { agentNotes, defaultWorkflowId, maxConcurrentWorkers } = raw as FolderDefaults;
+  const { agentNotes, defaultWorkflowId, maxConcurrentWorkers, teamLogins, teamModels } =
+    raw as FolderDefaults;
+  if (
+    teamModels !== undefined &&
+    (!teamModels || typeof teamModels !== 'object' || Array.isArray(teamModels) || !teamLogins)
+  )
+    error(400);
+  if (teamLogins !== undefined) {
+    if (!folder || !teamLogins || typeof teamLogins !== 'object' || Array.isArray(teamLogins))
+      error(400);
+    const { profiles } = await catalog();
+    const prior = await storedDefaults(folder);
+    const saved = prior.teamLogins;
+    for (const [cli, id] of Object.entries(teamLogins)) {
+      // Keep a disconnected preference until the user clears or replaces it.
+      if (
+        typeof id !== 'string' ||
+        !id ||
+        (saved?.[cli] !== id &&
+          !profiles.some(
+            (p) =>
+              p.cli === cli &&
+              p.id === id &&
+              !p.signInId &&
+              !p.chatOnly &&
+              !p.limited &&
+              !p.textLimit
+          ))
+      )
+        error(400, 'Choose a connected team profile for this provider.');
+    }
+    if (Object.keys(teamLogins).length) defaults.teamLogins = teamLogins;
+    for (const [cli, raw] of Object.entries(teamModels ?? {})) {
+      const id = teamLogins[cli];
+      const profile = profiles.find(
+        (p) =>
+          p.cli === cli && p.id === id && !p.signInId && !p.chatOnly && !p.limited && !p.textLimit
+      );
+      const previous = saved?.[cli] === id && prior.teamModels?.[cli];
+      const pick = profile ? validChoice(profile, raw) : null;
+      const keep = previous && raw?.model === previous.model && raw?.effort === previous.effort;
+      if (!id || (!pick && !keep) || raw.effort === 'persistent')
+        error(400, 'Choose an available team model and reasoning level.');
+      if (raw.model || raw.effort)
+        (defaults.teamModels ??= {})[cli] = { model: raw.model, effort: raw.effort };
+    }
+  }
   if (agentNotes !== undefined) {
     if (
       !agentNotes ||
@@ -625,6 +674,7 @@ export async function saveDefaults(
       !defaults.mcp &&
       !defaults.choice &&
       !defaults.maxConcurrentWorkers &&
+      !defaults.teamLogins &&
       !defaults.project &&
       defaults.isolated === undefined &&
       defaults.connectors === undefined &&
@@ -636,7 +686,15 @@ export async function saveDefaults(
         'insert into settings(key,value) values ($1,$2::jsonb) on conflict(key) do update set value=excluded.value',
         [folderKey(id), JSON.stringify(defaults)]
       );
-    revokeWorkerPermissions([id]);
+    // Saved previews and preferred logins are checked at launch. Neither
+    // changes the access of an already reviewed team.
+    if (
+      !isDeepStrictEqual(
+        { ...previous, development: undefined, teamLogins: undefined, teamModels: undefined },
+        { ...defaults, development: undefined, teamLogins: undefined, teamModels: undefined }
+      )
+    )
+      revokeWorkerPermissions([id]);
     return { previous, migrated };
   });
   (await import('./live/session-events.ts')).sessionChanged();

@@ -342,6 +342,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:folder_settings': {
     unitOnly: 'test/folder-settings.test.ts covers folder inspection and approval.'
   },
+  'live:spawn_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:message_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:control_workers': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:check_workers': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:handoff_work': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:handoff_status': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:workflow_plan': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
@@ -359,7 +363,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
   },
   'live:start_chats': {
-    unitOnly: 'test/chat-handoff.test.ts covers selecting and starting separate chats.'
+    unitOnly: 'test/gate.test.ts covers the historical separate chat exit.'
   },
   'live:open_application': {
     unitOnly: 'test/chat-launch.test.ts verifies approval with a simulated app launch.'

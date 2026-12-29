@@ -5,6 +5,7 @@
 // A release build on Windows is a windowed app, so it opens no console window of its own.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod app_preview;
 #[cfg(any(target_os = "macos", windows))]
 mod appearance;
 #[cfg(target_os = "macos")]

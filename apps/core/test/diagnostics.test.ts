@@ -174,18 +174,24 @@ test('context changes store and export only a bounded outcome', async () => {
   const secret = 'fake-private-output@example.invalid';
   await withHistory(db, async () => {
     record('chat.context', { outcome: 'fresh' });
+    record('chat.teamReferences', { outcome: 'ready', files: 2, images: 1 });
+    // @ts-expect-error never log attachment content
+    record('chat.teamReferences', { outcome: 'ready', files: 2, images: 1, text: secret });
+    // @ts-expect-error never log file names
+    record('chat.teamReferences', { outcome: secret, files: 2, images: 1 });
     // @ts-expect-error raw output is forbidden
     record('chat.context', { outcome: 'stale', output: secret });
     // @ts-expect-error only approved statuses
     record('chat.context', { outcome: secret });
   });
-  assert.equal(db.read(0).length, 1);
+  assert.equal(db.read(0).length, 2);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
   assert.ok(report);
   const files = unzipSync(report.bytes);
   assert.match(strFromU8(files['events.jsonl']), /"outcome":"fresh"/);
+  assert.match(strFromU8(files['events.jsonl']), /chat\.teamReferences/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
 
@@ -212,26 +218,32 @@ test('awake defaults only record the result, without settings or filenames', asy
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
 
-test('chat moves keep only the outcome in diagnostics and exports', async () => {
+test('chat changes keep only the outcome in diagnostics and exports', async () => {
   const { bundle } = await import('#lib/server/diagnostic-export.ts');
   const { unzipSync, strFromU8 } = await import('fflate');
   const dir = join(root, 'chat-move');
   const db = openHistory(dir);
   const secret = 'private-worker@example.invalid';
   withHistory(db, () => {
+    record('chat.title', { outcome: 'named' });
+    // @ts-expect-error never record message text or the suggested title
+    record('chat.title', { outcome: 'named', opening: secret, title: secret });
+    // @ts-expect-error outcomes are closed
+    record('chat.title', { outcome: secret });
     record('chat.move', { outcome: 'active' });
     // @ts-expect-error chat titles and folder names stay out
     record('chat.move', { outcome: 'moved', title: secret, folder: secret });
     // @ts-expect-error outcomes are closed
     record('chat.move', { outcome: secret });
   });
-  assert.equal(db.read(0).length, 1);
+  assert.equal(db.read(0).length, 2);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
   assert.ok(report);
   const files = unzipSync(report.bytes);
   assert.match(strFromU8(files['events.jsonl']), /"outcome":"active"/);
+  assert.match(strFromU8(files['events.jsonl']), /"outcome":"named"/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
 

@@ -7,6 +7,7 @@ import { withChatTarget } from '#lib/server/chat-context.ts';
 import { notices, type Notice } from '#lib/chats/card-notices.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
+import { attachedImages } from '#lib/server/chat-media.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
@@ -91,14 +92,20 @@ export async function GET({ params }) {
   await restorePreviewDecisions(params.id, found.messages).catch(() => {
     console.error('Uuli could not display older preview approvals.');
   });
+  const images = found.messages.some((m) => m.role === 'you' && m.trail?.hasFiles)
+    ? await attachedImages(params.id)
+    : undefined;
   // The answer may have landed while we read the chat and restored approvals.
   if (answering && !waiting(params.id).thinking) {
     found = await getChat(params.id);
     if (!found) error(404);
   }
+  const messages = withSets(params.id, found.messages);
   return json({
     ...found,
-    messages: withSets(params.id, found.messages),
+    messages: images?.size
+      ? messages.map((m) => (images.has(m.id) ? { ...m, attachedImages: images.get(m.id) } : m))
+      : messages,
     liveSets: liveFileSets(params.id).map(reviewCard),
     ...waiting(params.id)
   });
@@ -178,7 +185,7 @@ export async function POST({ params, request }) {
     return submit((onAccepted) =>
       withChatTarget(target, () =>
         withAttachments(request, (text, now, attachments) =>
-          say(params.id, text, { now, attachments, target, onAccepted })
+          say(params.id, text, { now, attachments, target, onAccepted, autoTitle: true })
         )
       )
     );
@@ -400,7 +407,9 @@ export async function POST({ params, request }) {
   }
   if (!body.text?.trim()) error(400);
   const text = body.text.trim();
-  return submit((onAccepted) => say(params.id, text, { now: body.now === true, onAccepted }));
+  return submit((onAccepted) =>
+    say(params.id, text, { now: body.now === true, onAccepted, autoTitle: true })
+  );
 }
 
 export async function DELETE({ params }) {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
+  import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import { goto } from '$app/navigation';
@@ -8,6 +10,7 @@
     layers,
     runBadge,
     runLink,
+    runActivityLink,
     runProgress,
     type SidebarRun
   } from '#lib/chats/sidebar-runs.ts';
@@ -30,7 +33,12 @@
   } = $props();
   const badge = $derived(runBadge(run, pending));
   const current = $derived(run.stages[run.idx]);
-  const progress = $derived(run.stages.length > 1 ? runProgress(run) : undefined);
+  const counts = $derived(runProgress(run));
+  const handoff = $derived(
+    run.orchestrated && run.runstate === 'running' && counts.done === counts.total
+  );
+  const progress = $derived(!handoff && counts.total > 1 ? counts : undefined);
+  const lead = $derived(run.parentAgent?.name ?? 'Uuli');
   const duration = $derived(elapsed((run.finished ?? now) - run.started));
   const agent = $derived(current.agent);
   const icon = $derived(current.icon);
@@ -53,22 +61,41 @@
 >
   <a
     class="@container grid grid-cols-1 min-w-0 flex-1 gap-0.5 px-1.5 py-1.5 rounded-8"
-    href={runLink(run)}
+    href={handoff ? runActivityLink(run) : runLink(run)}
     {oncontextmenu}
     aria-current={selected ? 'page' : undefined}
-    title={[title, agent, badge.label, duration].join(' · ')}
+    title={[title, handoff ? lead : agent, badge.label, duration].join(' · ')}
   >
     <span class="flex items-center gap-1.5">
-      {#if spec}<WorkerIdentity {spec} iconOnly size={22} />{:else if icon}<AgentFace
+      {#if handoff}
+        {#if run.parentAgent}<AgentFace agent={run.parentAgent} size={22} />{:else}<MarkCircle
+            size={22}
+            label=""
+          />{/if}
+      {:else if spec}<WorkerIdentity {spec} iconOnly size={22} />{:else if icon}<AgentFace
           agent={{ id: run.id, name: agent, icon }}
           size={22}
         />{/if}
       <span class="flex-1 truncate text-small font-medium">{title}</span>
-      <span class={progress ? '@max-[11rem]:hidden contents' : 'contents'}>
-        {@render status()}
-      </span>
+      {#if !handoff}<span class={progress ? '@max-[11rem]:hidden contents' : 'contents'}>
+          {@render status()}
+        </span>{/if}
     </span>
-    {#if progress}
+    {#if handoff}
+      <span class="ms-7 flex items-center gap-1.5 text-content-secondary">
+        {#if !pending && run.parentState && run.parentState !== 'idle'}<ActivitySpinner />{/if}
+        <span class="truncate">
+          {pending
+            ? 'Needs input'
+            : run.parentState === 'coordinating'
+              ? lead + ' is coordinating'
+              : run.parentState === 'busy'
+                ? lead + ' is working'
+                : 'Waiting for ' + lead}
+        </span>
+        <span class="ms-auto tabular-nums">{duration}</span>
+      </span>
+    {:else if progress}
       {@const { done, total } = progress}
       <span
         class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-1 tabular-nums text-content-secondary @min-[11rem]:gap-y-1 @min-[11rem]:pt-1 {spec ||

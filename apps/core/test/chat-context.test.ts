@@ -8,7 +8,7 @@ import { after, before, beforeEach, describe, mock, test } from 'node:test';
 import type { AccessChoice } from '@uuli/contract';
 import { useEmbedder, useReactor } from '@uuli/models';
 import type { CliRun } from '../src/lib/server/ai/run.ts';
-import { type FakeAnswer, fakeCli } from './fake-cli.ts';
+import { type FakeAnswer, fakeCli, isTitleRequest } from './fake-cli.ts';
 import { emptyMemory, useThrowawayHome } from './home.ts';
 import type { ReactionConfig, ReactionScores } from '@uuli/models';
 import { axis } from './fake-embed.ts';
@@ -48,6 +48,7 @@ let asked: string[] = [];
 const fake = fakeCli((run) => {
   // Not a question (the app's own help, read once): answer at once.
   if (!run.args.includes('-p')) return { stdout: '' };
+  if (isTitleRequest(run)) return { value: { title: 'Weekend plans' } };
   asked.push(run.input);
   return reply(run);
 });
@@ -561,6 +562,7 @@ describe('one turn at a time', () => {
       new Promise((resolve) => {
         // Not a question (the app's own help, read once): answer at once.
         if (!run.args.includes('-p')) return resolve({ stdout: '' });
+        if (isTitleRequest(run)) return resolve({ value: { title: 'Weekend plans' } });
         asked.push(run.input);
         answerNext.push(() => resolve({ text: `Answer ${++n}` }));
         // Stopped by Send now.

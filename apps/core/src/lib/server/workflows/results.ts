@@ -1,11 +1,11 @@
 // Desktop-only view of a posted parent summary. Do not put paths, diffs, media
 // or new authority in chat_messages, model context, or the phone transcript.
-import { lstatSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { AccessChoice, HandoffReceipt } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { activeBlocker } from '../../chats/review-findings.ts';
-import { localPreviewUrl } from '../../chats/development.ts';
+import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { treeKey } from '../folder-defaults.ts';
 import {
   allSets,
@@ -19,19 +19,60 @@ import {
 import { hashNow, hashOf, KEEP_DAYS } from '../live/journal.ts';
 import { check, inside, titlesOnlyAt } from '../live/scope.ts';
 import { sessionOf } from '../live/session.ts';
-import { linked, workflowChanges, type Worktree } from '../live/worktree.ts';
-import { addable, ANY_MAX_BYTES } from '../live/write-scope.ts';
+import {
+  linked,
+  previewHead,
+  cleanPreview,
+  workflowChanges,
+  type Worktree
+} from '../live/worktree.ts';
+import { addable, ANY_MAX_BYTES, WRITE_MAX_BYTES } from '../live/write-scope.ts';
+import type { GitSnapshot } from './git-handoff.ts';
 import { batchRuns } from './posted.ts';
 import { visibleSummary } from './summary.ts';
 
+// Preview troubleshooting can re-open the same approved result after a retry.
+// Exclude only that verified running task from the busy check.
+export async function shareableCheckout(
+  parent: string,
+  task: string,
+  project: string,
+  resuming?: string
+) {
+  const mem = await memory();
+  const { rows } = await mem.db.query<TitledChat & { checkout: string }>(
+    `
+    select c.id,c.title,c.created_at,c.title_private,t.workspace->>'checkout' as checkout
+    from workflow_tasks t join workflow_runs r on r.id=t.run_id
+    join chats c on c.id=t.child_chat_id join chats p on p.id=r.parent_chat_id
+    where t.id=$1 and p.id=$2 and c.context='handoff:'||p.id
+      and c.folder_id is not distinct from p.folder_id and p.folder_id is not distinct from r.folder_id
+      and c.archived_at is null and p.archived_at is null
+      and t.status='completed' and r.status in ('completed','waiting_gate')
+      and not exists (select 1 from workflow_tasks w where w.status='running'
+        and w.id is distinct from $3::text and w.workspace->>'checkout'=t.workspace->>'checkout')`,
+    [task, parent, resuming ?? null]
+  );
+  const row = rows[0];
+  if (!row?.checkout || (await markedPrivate(rows)).size) return;
+  const tree =
+    sessionOf(row.id)?.worktree ??
+    (await mem.getSetting<import('../live/worktree.ts').Worktree>(treeKey(row.id)));
+  if (tree && tree.folder === row.checkout && tree.source === project && linked(tree)) return tree;
+}
+
 type Row = {
   seed: string;
+  started: Date;
+  finished: Date;
+  sole: boolean;
   run: string;
   task: string;
   child: string;
   checkout: string | null;
   completed: boolean;
   integration: boolean;
+  snapshot: GitSnapshot | null;
   project: string | null;
   receipt: HandoffReceipt | null;
 };
@@ -43,10 +84,13 @@ async function scope(parent: string, line: string) {
   const mem = await memory();
   const { rows } = await mem.db.query<Row>(
     `select seed.id as seed,r.id as run,t.id as task,t.child_chat_id as child,
-      t.workspace->>'checkout' as checkout,t.receipt,
+      r.created_at as started,r.updated_at as finished,
+      not exists(select 1 from workflow_runs other
+        where other.parent_chat_id=$2 and other.id<>r.id and other.updated_at>=r.created_at) as sole,
+      t.workspace->>'checkout' as checkout,t.workspace->'snapshot' as snapshot,t.receipt,
       r.status='completed' and t.status='completed' as completed,
-      exists(select 1 from jsonb_array_elements(r.stages) s
-        where s->>'id'=t.stage_id and s->>'integrate'='true') as integration,
+      (t.workspace->>'integrated'='true' or exists(select 1 from jsonb_array_elements(r.stages) s
+        where s->>'id'=t.stage_id and s->>'integrate'='true')) as integration,
       (select stage->>'project' from jsonb_array_elements(r.stages) stage
         where stage->>'id'=t.stage_id limit 1) as project
       ${batchRuns}
@@ -56,7 +100,8 @@ async function scope(parent: string, line: string) {
       where e.id=$1 and r.parent_chat_id=$2 and r.updated_at<=m.created_at
       and exists(select 1 from jsonb_array_elements(m.trail->'runs') a where a->>'id'=r.id)
       and t.stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=r.id and stage_id=t.stage_id)
-      order by t.created_at desc,t.id`,
+      order by (case when t.workspace ? 'snapshot' then t.finished_at end) desc nulls last,t.created_at desc,
+        array_position(array(select stage->>'id' from jsonb_array_elements(r.stages) stage),t.stage_id) desc,t.id`,
     [line, parent]
   );
   if (!rows.length || !(await visibleSummary(mem.db, { parent, run: rows[0].seed }))) return;
@@ -80,6 +125,10 @@ async function checkoutOf(row: Row, access: AccessChoice) {
     tree?.folder === row.checkout &&
     (!project || (project.ok && project.path === tree.source)) &&
     (!row.receipt?.branch || row.receipt.branch === tree.branch) &&
+    (!row.snapshot ||
+      (row.snapshot.branch === tree.branch &&
+        row.snapshot.worktreePath === tree.folder &&
+        !!tree.identity)) &&
     linked(tree) &&
     addable(tree.source, access).ok &&
     !titlesOnlyAt(tree.source, access) &&
@@ -119,27 +168,179 @@ function saved(item: Item, access: AccessChoice, tree?: Worktree) {
   );
 }
 
+const appEntry =
+  /(?:^|\/)(?:app|pages|src)\/(?:.*\/)?(?:[+]?(?:layout|page)|index|main|app)\.(?:jsx|tsx|vue|svelte|astro)$/i;
+
 // Look only at scoped filenames. A standalone HTML document stays a document.
 export function appFiles(files: { path: string }[]) {
   const names = files.map((f) => f.path.replaceAll('\\', '/'));
   return (
     (names.some((n) => /\.html?$/i.test(n)) &&
       names.some((n) => /\.(?:css|[cm]?[jt]sx?)$/i.test(n))) ||
-    names.some((n) =>
-      /(?:^|\/)(?:app|pages|src)\/(?:.*\/)?(?:[+]?(?:layout|page)|index|main|app)\.(?:jsx|tsx|vue|svelte|astro)$/i.test(
-        n
-      )
-    )
+    names.some((n) => appEntry.test(n))
   );
+}
+
+// A shared reviewer and the merge task can both describe one branch. The latest
+// snapshot defines its files even if the reviewer did not report any changes.
+function changedFiles(row: Row, tree: Worktree, access: AccessChoice) {
+  const changes = row.receipt?.changedFiles ?? [];
+  const files = row.snapshot
+    ? row.snapshot.diffStats.files.map((path) => changes.find((f) => f.path === path) ?? { path })
+    : changes;
+  return files.filter((f) => inCopy(join(tree.folder, f.path), tree, access));
 }
 
 function appCopy(row: Row, rows: Row[], changes: { path: string }[]) {
   if (!row.completed || !row.checkout || !appFiles(changes)) return false;
   const integrations = rows.filter((r) => r.run === row.run && r.integration);
-  return !integrations.length || integrations.some((r) => r.checkout === row.checkout);
+  // A separate builder can have a runnable-looking subset. Never present it as
+  // the result once the team has an integration branch.
+  return (
+    !integrations.length ||
+    integrations.some(
+      (r) =>
+        r.checkout === row.checkout && (!row.snapshot || r.snapshot?.branch === row.snapshot.branch)
+    )
+  );
 }
 
-export async function workflowResults(parent: string, line: string) {
+// The parent can keep working after integration. Only identify its live app
+// when the result's entry point is still present with the same bytes. Do not
+// present the rest of the parent's files as the worker's reviewed snapshot.
+function sameApp(
+  tree: Worktree,
+  parent: Worktree,
+  changes: { path: string }[],
+  access: AccessChoice
+) {
+  const entries = changes.filter(({ path }) => /\.html?$/i.test(path) || appEntry.test(path));
+  if (!entries.length || entries.length > 8) return false;
+  // A generic HTML shell alone is not enough to identify a scripted app.
+  // Look for a shared source module too, without requiring every asset to
+  // match. Bound the work on repeated reads of a large project.
+  const scripts = changes.filter(({ path }) => /\.[cm]?[jt]sx?$/i.test(path)).slice(0, 16);
+  const fingerprint = (copy: Worktree, file: string) => {
+    const path = join(copy.folder, file);
+    if (!inCopy(path, copy, access)) return;
+    const disk = lstatSync(path, { throwIfNoEntry: false });
+    if (!disk?.isFile() || disk.nlink !== 1 || !disk.size || disk.size > WRITE_MAX_BYTES) return;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = fstatSync(fd);
+      if (
+        !info.isFile() ||
+        info.dev !== disk.dev ||
+        info.ino !== disk.ino ||
+        info.nlink !== 1 ||
+        info.size !== disk.size ||
+        !inCopy(path, copy, access)
+      )
+        return;
+      const bytes = Buffer.alloc(info.size);
+      if (readSync(fd, bytes) === info.size) return hashOf(bytes);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  function matches({ path }: { path: string }) {
+    const hash = fingerprint(tree, path);
+    return !!hash && fingerprint(parent, path) === hash;
+  }
+  try {
+    return entries.every(matches) && (!scripts.length || scripts.some(matches));
+  } catch {
+    return false;
+  }
+}
+
+async function matchesSnapshot(row: Row, tree: Worktree) {
+  return (
+    !row.snapshot ||
+    ((await previewHead(tree)) === row.snapshot.commit && (await cleanPreview(tree)))
+  );
+}
+
+// A borrowed preview is a link, never a session lease. Only the host can
+// associate another checkout or a troubleshooting chat with this result.
+async function borrowedPreview(
+  parent: string,
+  row: Row,
+  rows: Row[],
+  tree: Worktree,
+  access: AccessChoice,
+  changes: { path: string }[],
+  app: boolean,
+  verify: boolean
+) {
+  const { previewRows, resultUrl, resultLaunch, previewsRunning } =
+    await import('../live/dev-server.ts');
+  if (!access.liveWrites || !previewsRunning()) return;
+  const candidates = new Set([
+    parent,
+    ...rows.filter((r) => r.checkout === tree.folder).map((r) => r.child),
+    ...previewRows().map((p) => p.chat)
+  ]);
+  for (const chat of candidates) {
+    const session = sessionOf(chat);
+    const owner = session?.worktree;
+    if (
+      !session ||
+      !owner ||
+      owner.source !== tree.source ||
+      owner.common !== tree.common ||
+      !linked(owner)
+    )
+      continue;
+    const fromParent = chat === parent;
+    if (!fromParent && owner.folder !== tree.folder) continue;
+    const active = resultLaunch(
+      session,
+      fromParent
+        ? (origin) =>
+            origin.run
+              ? origin.run === row.run
+              : row.sole &&
+                origin.at >= new Date(row.started).getTime() &&
+                origin.at <= new Date(row.finished).getTime()
+        : undefined
+    );
+    if (!active) continue;
+    if (fromParent) {
+      const { effectiveSession } = await import('../live/mode.ts');
+      const current = await effectiveSession(chat);
+      if (
+        current?.id !== session.id ||
+        !current.commandsFine ||
+        !app ||
+        !row.snapshot ||
+        !owner.identity ||
+        !readable(owner.folder, access) ||
+        (owner.folder !== tree.folder && !sameApp(tree, owner, changes, access))
+      )
+        continue;
+    } else if (!rows.some((r) => r.child === chat && r.checkout === tree.folder)) {
+      const { db } = await memory();
+      const shared = await db.query<{ id: string }>(
+        `
+        select r.id from workflow_runs r join workflow_tasks t on t.run_id=r.id
+        where r.parent_chat_id=$1 and t.child_chat_id=$2
+          and r.stages->0->'handoff'->>'preview'='true'
+          and r.stages->0->'handoff'->'shared'->>'task'=$3`,
+        [parent, chat, row.task]
+      );
+      if (!shared.rows.length || !(await visibleSummary(db, { parent, run: shared.rows[0].id })))
+        continue;
+    }
+    if (!(await matchesSnapshot(row, tree))) return;
+    const preview = active.row && (await resultUrl(active.row, verify));
+    if (active.row && !preview) continue;
+    if (sessionOf(chat)?.id !== session.id || !linked(owner)) continue;
+    return { preview, starting: !preview && active.starting, parentPreview: fromParent };
+  }
+}
+
+export async function workflowResults(parent: string, line: string, verify = false) {
   const current = await scope(parent, line);
   if (!current) return [];
   const { rows, access } = current;
@@ -172,44 +373,20 @@ export async function workflowResults(parent: string, line: string) {
     let copy;
     if (tree && !copies.has(tree.folder)) {
       copies.set(tree.folder, task);
-      const { previewRows } = await import('../live/dev-server.ts');
-      // A reviewed preview may run in its own child chat after the build.
-      // Match the live session and the recorded handoff to this exact task.
-      let preview;
-      for (const p of previewRows()) {
-        if (!p.ready) continue;
-        const session = sessionOf(p.chat);
-        if (session?.id !== p.session || session.worktree?.folder !== tree.folder) continue;
-        const original = rows.some((r) => r.child === p.chat && r.checkout === tree.folder);
-        if (!original) {
-          const shared = await (
-            await memory()
-          ).db.query<{ id: string }>(
-            `
-            select r.id from workflow_runs r join workflow_tasks t on t.run_id=r.id
-            where r.parent_chat_id=$1 and t.child_chat_id=$2
-              and r.stages->0->'handoff'->>'preview'='true'
-              and r.stages->0->'handoff'->'shared'->>'task'=$3`,
-            [parent, p.chat, task]
-          );
-          if (
-            !shared.rows.length ||
-            !(await visibleSummary((await memory()).db, { parent, run: shared.rows[0].id }))
-          )
-            continue;
-        }
-        preview = p;
-        break;
-      }
-      const changes = (receipt?.changedFiles ?? []).filter((f) =>
-        inCopy(join(tree.folder, f.path), tree, access)
-      );
+      const changes = changedFiles(row, tree, access);
+      const app = appCopy(row, rows, changes);
       const { currentPreview } = await import('../live/result-preview.ts');
-      const direct = await currentPreview(parent, line, task, tree.folder);
+      const direct = await currentPreview(parent, line, task, tree.folder, verify);
+      const borrowed = direct
+        ? undefined
+        : await borrowedPreview(parent, row, rows, tree, access, changes, app, verify);
       copy = {
         control: direct?.id,
-        preview: direct?.url ?? (preview && localPreviewUrl(preview.port, preview.launchUrl)),
-        app: appCopy(row, rows, changes),
+        staticPreview: direct?.staticPreview,
+        preview: direct?.url ?? borrowed?.preview,
+        starting: direct ? !direct.url : borrowed?.starting,
+        parentPreview: borrowed?.parentPreview,
+        app,
         changes
       };
     }
@@ -235,11 +412,22 @@ export async function previewTarget(parent: string, line: string, task: string) 
   if (!current || !row || !current.access.liveWrites) return;
   const tree = await checkoutOf(row, current.access);
   if (!tree) return;
-  const changes = (row.receipt?.changedFiles ?? []).filter((f) =>
-    inCopy(join(tree.folder, f.path), tree, current.access)
-  );
+  const changes = changedFiles(row, tree, current.access);
+  if (
+    row.snapshot &&
+    (current.rows.find((r) => r.checkout === tree.folder)?.task !== row.task ||
+      !(await matchesSnapshot(row, tree)))
+  )
+    return;
   if (!appCopy(row, current.rows, changes)) return;
-  return { tree, paths: changes.map((f) => f.path), access: current.access };
+  return {
+    tree,
+    commit: row.snapshot?.commit,
+    existing: () =>
+      borrowedPreview(parent, row, current.rows, tree, current.access, changes, true, true),
+    paths: changes.map((f) => f.path),
+    access: current.access
+  };
 }
 
 // Explicit troubleshooting only. Review the proposal before contacting a provider.
@@ -251,6 +439,7 @@ export async function proposePreview(parent: string, line: string, task: string)
     const result = (await workflowResults(parent, line)).find((r) => r.task === task);
     if (!result?.copy?.app) return 'unavailable';
     if (result.copy.preview) return 'ready';
+    if (result.copy.starting) return 'waiting';
     const { db } = await memory();
     const { rows } = await db.query<{ source: string; pending: boolean }>(
       `
@@ -320,7 +509,7 @@ export async function resultCopy(parent: string, line: string, task: string, pat
   if (!tree) return;
   if (path === undefined) return { folder: tree.folder };
   if (
-    !row.receipt?.changedFiles.some((f) => f.path === path) ||
+    !changedFiles(row, tree, current.access).some((f) => f.path === path) ||
     !inCopy(join(tree.folder, path), tree, current.access)
   )
     return;

@@ -8,7 +8,18 @@ import {
   type Ticket,
   type TeamPost
 } from './workflow-activity.ts';
-import { stepNumber } from './workflow-paths.ts';
+import { displaySteps, stepNumber } from './workflow-paths.ts';
+
+// A docked conversation can unmount while the parent uses another tool.
+// Its in-memory draft and retry token belong to this chat page and run only.
+export const teamDraftsKey = Symbol('team-drafts');
+export type TeamDraft = {
+  text: string;
+  sending: boolean;
+  failure: string;
+  attempt?: { text: string; nonce: string };
+  accepted?: string;
+};
 
 export function teamRows(
   details: Details,
@@ -17,6 +28,11 @@ export function teamRows(
   roster: AgentDefinition[]
 ) {
   const attempts = details.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : []));
+  const display = displaySteps(
+    details.stages,
+    !!details.stages[0]?.envelope,
+    details.stages.map((stage) => attempts.find((s) => s.stage === stage.id))
+  );
   return details.stages.map((stage, i) => {
     const history = attempts.filter((s) => s.stage === stage.id);
     const latest = history.filter((s) => s.attempt === history.at(-1)?.attempt);
@@ -60,9 +76,10 @@ export function teamRows(
       stage,
       step,
       id: stage.id,
-      dependsOn: stage.dependsOn,
+      dependsOn: display[i].dependsOn,
+      observedLevel: display[i].observedLevel,
       title: stage.item?.title ?? stage.name,
-      number: stepNumber(details.stages, i),
+      number: stepNumber(display, i),
       agent,
       name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
@@ -138,23 +155,30 @@ type Step = Details['steps'][number] & { taskId: string };
 type Entry = { id: string; at?: string } & (
   | { kind: 'change'; change: NonNullable<Details['changes']>[number] }
   | { kind: 'post'; post: TeamPost }
-  | { kind: 'step'; step: Step }
+  | { kind: 'action'; step?: Step; text: string }
+  | { kind: 'update'; step: Step; text: string }
+  | { kind: 'step'; step: Step; live: boolean }
   | { kind: 'note'; from: string; to?: string; text: string }
 );
 
 // Handoffs appear when the result arrives, even when siblings finish out of order.
 export function teamFeed(
-  details: Pick<Details, 'changes' | 'events' | 'teamPosts'>,
+  details: Pick<Details, 'changes' | 'events' | 'teamPosts' | 'parentActivity' | 'teamHistory'>,
   steps: Step[]
 ) {
   const entries: Entry[] = [];
-  for (const post of details.teamPosts ?? []) {
+  // A saved copy can arrive while the live turn is winding down.
+  const posts = new Map<string, TeamPost>();
+  for (const post of [...(details.parentActivity?.updates ?? []), ...(details.teamPosts ?? [])])
+    posts.set(post.id, post);
+  for (const post of posts.values()) {
     entries.push({ kind: 'post', id: 'post-' + post.id, at: post.at, post });
   }
   for (const step of steps) {
     if (step.status === 'queued' && !step.summary) continue;
     entries.push({
       kind: 'step',
+      live: !step.summary && (step.status === 'running' || step.status === 'aligning'),
       id: 'task-' + step.taskId,
       at: step.finished || step.started,
       step
@@ -174,11 +198,28 @@ export function teamFeed(
         text
       });
   }
+  const tasks = new Map(steps.map((s) => [s.taskId, s]));
+  const seen = new Set<string>();
+  const notes = new Set(
+    entries.flatMap((e) => (e.kind === 'note' ? [e.from + '\n' + e.text.trim()] : []))
+  );
+  for (const item of details.teamHistory ?? []) {
+    const original = item.task ? tasks.get(item.task) : undefined;
+    const step = original && item.attempt ? { ...original, attempt: item.attempt } : original;
+    if ((item.task && !step) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const base = { id: 'history-' + item.id, at: item.at, text: item.text };
+    if (item.action) entries.push({ ...base, kind: 'action', step });
+    else if (step && !notes.has(step.stage + '\n' + item.text.trim()))
+      entries.push({ ...base, kind: 'update', step });
+  }
   for (const change of details.changes ?? []) {
     if (change.outcome === 'applied')
       entries.push({ kind: 'change', id: 'change-' + change.id, at: change.at, change });
   }
-  const when = (e: Entry) => (e.at ? Date.parse(e.at) : 0);
+  // Live indicators sit below the conversation. A completed receipt gets its own time.
+  const when = (e: Entry) =>
+    e.kind === 'step' && e.live ? Number.MAX_SAFE_INTEGER : e.at ? Date.parse(e.at) : 0;
   return entries.sort((a, b) => when(a) - when(b));
 }
 

@@ -180,6 +180,12 @@ export function codexStream(opts: { tools?: FakeTool[]; text: string }): Record<
   return out;
 }
 
+/** A background chat title call is independent of the conversational turn. */
+export function isTitleRequest(run: CliRun) {
+  const system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1];
+  return !!system?.includes('concise sidebar title');
+}
+
 /** Whether `run` reads what the app can do rather than calling it. */
 export const isProbe = (run: CliRun) => run.args[0] === '--help' || run.args[0] === 'features';
 

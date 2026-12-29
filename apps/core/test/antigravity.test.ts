@@ -718,7 +718,7 @@ describe('callAi integration with Antigravity', () => {
 
   test('only an untouched Antigravity worker gets one fresh request after silence', async (t) => {
     const { workers } = await import('../src/lib/server/workflows/active.ts');
-    const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+    const { track, trackedWorker } = await import('./workflow-fixture.ts');
     const mem = await memory();
     const parent = crypto.randomUUID(),
       chat = crypto.randomUUID();

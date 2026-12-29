@@ -43,7 +43,7 @@ const SHARED: FeatureId[] = [
   'word-documents',
   'uuli-voice'
 ];
-const ON_LINUX: FeatureId[] = [...SHARED, 'choose-folder', 'defender'];
+const ON_LINUX: FeatureId[] = [...SHARED, 'choose-folder', 'defender', 'team-git'];
 // Windows also has the readers that use its own stores (the registry, PowerShell) and the
 // actions built on its own APIs.
 const ON_WINDOWS: FeatureId[] = [

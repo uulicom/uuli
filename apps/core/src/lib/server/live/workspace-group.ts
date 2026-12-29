@@ -202,7 +202,8 @@ async function actionView(chat: string, token?: string): Promise<WorkspaceResult
   const { projectAt, changeProject, projectChange } = await import('../projects.ts');
   const project = await projectAt(root.shown);
   if (token && project) return fail('The project link changed. Check the project again.');
-  if (path && path !== root.shown) {
+  // Older team chats saved the verified source as an absolute path.
+  if (path && path !== root.shown && path !== root.path) {
     const selected = await projectAt(path);
     return {
       ...fail(

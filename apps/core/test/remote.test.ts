@@ -457,8 +457,21 @@ test('single-agent handoffs retain their brief, and changed handoffs need a new 
   assert.ok(where);
   const bridge = desktopBridge(() => true, noWake);
   const ask = (action: Action) => bridge.action(action, [], () => {}, peer);
-  const task = { title: 'Plan', brief: 'List the next steps.' };
-  const batch = { provider: 'Claude', tasks: [task] };
+  const provider = { cli: 'claude', profileId: 'hidden-profile' };
+  const task = { title: 'Plan', brief: 'List the next steps.', mode: 'plan' as const, ...provider };
+  const envelope = {
+    version: 1,
+    posture: 'plan' as const,
+    approvedProviders: [provider],
+    maxConcurrency: 2,
+    allowLocalPreviews: false
+  };
+  const batch = {
+    provider: 'Claude',
+    tasks: [task],
+    envelope,
+    providers: [{ ...provider, label: 'Claude' }]
+  };
   const id = await saveProposal(source, { parent: chatId, where, batch, agents: [] });
   t.after(() => {
     removeHandoff(id);
@@ -473,6 +486,17 @@ test('single-agent handoffs retain their brief, and changed handoffs need a new 
     approvalId: first.approvalId
   } as const;
   for (const copy of [
+    { envelope: undefined },
+    { previousEnvelope: envelope },
+    { references: [{ marker: '[#Image 1]', sent: '2026-01-02T00:00:00Z', current: true }] },
+    { envelope: { ...envelope, allowLocalPreviews: true } },
+    {
+      envelope: {
+        ...envelope,
+        posture: 'auto_worktree' as const,
+        project: { path: '~/Code/Sketch', baseBranch: 'main' }
+      }
+    },
     { needsProject: true },
     { requiresCopy: true, base: 'local main', project: '~/Code/Sketch' }
   ]) {
@@ -489,11 +513,13 @@ test('single-agent handoffs retain their brief, and changed handoffs need a new 
   removeHandoff(id);
   showHandoff(id, chatId, { ...batch, tasks: [task, { ...task, title: 'Draft' }] });
   const [group] = (await ask({ type: 'permits.list', watch: true })).permits!;
-  assert.equal(group.choices?.length, 3);
+  assert.equal(group.choices?.length, 1);
   assert.match(group.fields![1].value, /List the next steps/);
-  assert.match(group.choices![2].label, /Draft/);
+  assert.match(group.fields![1].name, /Draft/);
+  assert.match(group.choices![0].label, /Plan mode/);
+  assert.doesNotMatch(JSON.stringify([first, group]), /hidden-profile/);
   await assert.rejects(
-    ask({ ...decision, approvalId: group.approvalId, decision: 'allow', choice: 3 })
+    ask({ ...decision, approvalId: group.approvalId, decision: 'allow', choice: 1 })
   );
   assert.deepEqual(await ask({ type: 'permits.list' }), { permits: [] });
   await assert.rejects(ask(decision));

@@ -224,7 +224,7 @@ export function linked(tree: Worktree) {
 
 // Only Git itself may write the managed checkout and its registration. This profile is never used
 // for chat commands. Disable hooks, external programs, network and global Git configuration.
-type GitMode = 'snapshot' | 'create' | 'inspect' | 'unregister' | 'remove';
+type GitMode = 'worker' | 'snapshot' | 'create' | 'inspect' | 'unregister' | 'remove';
 const profile = (mode: GitMode) => `(version 1)
 (allow default)
 (deny network*)
@@ -238,7 +238,14 @@ ${
     ? `(allow file-write* (subpath (param "DEST"))
   (literal (param "WORKTREES")) (subpath (param "REG"))
   (literal (param "HEADS")) (literal (param "LOGS"))
+  (literal (param "WORKER_HEADS")) (literal (param "WORKER_LOGS"))
   (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))`
+    : ''
+}
+${
+  mode === 'worker'
+    ? `(allow file-write* (subpath (param "REG")) (subpath (param "DEST"))
+  (subpath (param "OBJECTS")) (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))`
     : ''
 }
 (deny process-exec*)
@@ -277,6 +284,31 @@ export async function checkoutGuidance() {
   return 'Check that the Git folder is in its original location and has a local commit. Then refresh.';
 }
 
+// Git metadata can live under a user-controlled project. Resolve only ordinary
+// local directories before granting the sandbox any worker write locations.
+function workerMetadataSafe(tree: Worktree) {
+  try {
+    const root = tree.common;
+    if (!directory(join(root, 'objects'))) return false;
+    const reg = registration(tree);
+    const refs = ['refs/heads', 'logs/refs/heads'].map((dir) => join(root, dir, tree.branch));
+    for (const path of [reg, ...refs]) {
+      for (let parent = dirname(path); parent !== root; parent = dirname(parent)) {
+        if (parent === dirname(parent) || !inside(root, parent)) return false;
+        if (lstatSync(parent, { throwIfNoEntry: false }) && !directory(parent)) return false;
+      }
+    }
+    if (lstatSync(reg, { throwIfNoEntry: false }) && !directory(reg)) return false;
+    for (const path of [...refs, join(reg, 'index'), join(reg, 'MERGE_HEAD')]) {
+      const info = lstatSync(path, { throwIfNoEntry: false });
+      if (info && (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function macWorktreeCommand(tree: Worktree, mode: GitMode, scratch?: string) {
   const gitPath = await macGitPath();
   if (!gitPath) return null;
@@ -284,7 +316,10 @@ async function macWorktreeCommand(tree: Worktree, mode: GitMode, scratch?: strin
   const heads = join(root, 'refs', 'heads');
   const logs = join(root, 'logs', 'refs', 'heads');
   const params = {
-    ...(scratch ? { SCRATCH: scratch, OBJECTS: join(root, 'objects') } : {}),
+    ...(scratch ? { SCRATCH: scratch } : {}),
+    OBJECTS: join(root, 'objects'),
+    WORKER_HEADS: dirname(join(heads, tree.branch)),
+    WORKER_LOGS: dirname(join(logs, tree.branch)),
     DEST: tree.folder,
     WORKTREES: join(root, 'worktrees'),
     REG: registration(tree),
@@ -309,8 +344,11 @@ async function git(
   args: string[],
   mode: GitMode = 'create',
   scratch?: string,
-  prefix?: number
+  prefix?: number,
+  signal?: AbortSignal
 ) {
+  const worker = workerBranch.test(tree.branch);
+  if (worker && !workerMetadataSafe(tree)) return null;
   if (os === 'win32') return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix);
   const command =
     os === 'linux'
@@ -337,6 +375,7 @@ async function git(
     ],
     {
       cwd,
+      signal,
       ms: 120_000,
       observe:
         prefix === undefined
@@ -350,9 +389,19 @@ async function git(
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_NO_LAZY_FETCH: '1',
+        ...(worker ? { GIT_NO_REPLACE_OBJECTS: '1' } : {}),
         GIT_ALLOW_PROTOCOL: '',
         GIT_TERMINAL_PROMPT: '0',
         ...(scratch ? { GIT_INDEX_FILE: join(scratch, 'index') } : {}),
+        ...(mode === 'worker'
+          ? {
+              GIT_AUTHOR_NAME: 'Uuli Worker',
+              GIT_AUTHOR_EMAIL: 'worker@uuli.invalid',
+              GIT_COMMITTER_NAME: 'Uuli Worker',
+              GIT_COMMITTER_EMAIL: 'worker@uuli.invalid',
+              GIT_MERGE_AUTOEDIT: 'no'
+            }
+          : {}),
         GIT_OPTIONAL_LOCKS: '0',
         LC_ALL: 'C'
       }
@@ -373,6 +422,111 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
     ['--git-dir=.git', '--work-tree=.', '--literal-pathspecs', ...args],
     'inspect'
   );
+}
+
+// A handoff can update only a registered worker branch. None of these
+// operations accepts a Git subcommand, destination, message or option from a model.
+export type WorkerOperation =
+  | { action: 'status' | 'conflicts' | 'commit' }
+  | { action: 'add'; paths: string[] }
+  | { action: 'merge' | 'changes'; commit: string };
+export async function workerGit(tree: Worktree, operation: WorkerOperation, signal?: AbortSignal) {
+  if (!workerBranch.test(tree.branch) || !tree.identity || !linked(tree) || signal?.aborted)
+    return null;
+  const inspect = (args: string[]) =>
+    git(tree, tree.folder, [...checkoutArgs, ...args], 'inspect', undefined, undefined, signal);
+  const update = (args: string[]) =>
+    git(
+      tree,
+      tree.folder,
+      [
+        ...checkoutArgs,
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'gc.auto=0',
+        '-c',
+        'maintenance.auto=false',
+        '-c',
+        'merge.autoStash=false',
+        '-c',
+        'rerere.enabled=false',
+        '-c',
+        'merge.verifySignatures=false',
+        ...args
+      ],
+      'worker',
+      undefined,
+      undefined,
+      signal
+    );
+  switch (operation.action) {
+    case 'status':
+      return inspect([
+        'status',
+        '--porcelain=v1',
+        '--no-renames',
+        '-z',
+        '--untracked-files=all',
+        '--ignore-submodules=none'
+      ]);
+    case 'conflicts':
+      return inspect([
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--name-only',
+        '--diff-filter=U',
+        '-z',
+        '--'
+      ]);
+    case 'changes':
+      return treeOid.test(operation.commit)
+        ? inspect([
+            'diff',
+            '--no-ext-diff',
+            '--no-textconv',
+            '--no-renames',
+            '--numstat',
+            '-z',
+            operation.commit,
+            'HEAD',
+            '--'
+          ])
+        : null;
+    case 'add':
+      return operation.paths.length &&
+        operation.paths.every(
+          (file) =>
+            gitFileName(file) && !file.split('/').some((part) => part.toLowerCase() === '.git')
+        )
+        ? update(['add', '-A', '--', ...operation.paths])
+        : null;
+    case 'commit':
+      return update([
+        'commit',
+        '--quiet',
+        '--no-verify',
+        '--no-gpg-sign',
+        '-m',
+        'Save isolated worker changes'
+      ]);
+    case 'merge':
+      return treeOid.test(operation.commit) && tree.branch.endsWith('/integrated')
+        ? update([
+            'merge',
+            '--no-ff',
+            '--no-edit',
+            '--no-gpg-sign',
+            '--no-verify',
+            '--no-overwrite-ignore',
+            '-m',
+            'Combine worker changes',
+            '--',
+            operation.commit
+          ])
+        : null;
+  }
 }
 
 const treeOid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -958,7 +1112,8 @@ async function create(
   selection?: string,
   required: string[] = [],
   reviewed?: ReturnType<typeof reviewedFiles>,
-  branch?: string
+  branch?: string,
+  worker?: WorkerBranch
 ) {
   const root = location();
   const common = commonDir(source);
@@ -985,6 +1140,11 @@ async function create(
     if (!featureBranch.test(branch)) return failure('Choose a short feature name.');
     tree.branch = branch;
   }
+  if (worker) {
+    if (branch || !workerBranch.test(worker.branch) || !treeOid.test(worker.commit))
+      return failure(changedReview);
+    tree.branch = worker.branch;
+  }
   const selected =
     base === 'branch'
       ? (await branchChoices(source)).find((b) => b.ref + '@' + b.sha === selection)
@@ -992,15 +1152,18 @@ async function create(
   if (base === 'branch' && !selected)
     return failure('The branch changed. Choose its current commit again.');
   if (selected) tree.baseRef = selected.ref.replace(/^refs\/(heads|remotes)\//, '');
-  const ref = selected
-    ? selected.ref
-    : base === 'main'
-      ? 'refs/remotes/origin/main'
-      : base === 'local'
-        ? 'refs/heads/main'
-        : 'HEAD';
+  const ref =
+    worker?.commit ??
+    (selected
+      ? selected.ref
+      : base === 'main'
+        ? 'refs/remotes/origin/main'
+        : base === 'local'
+          ? 'refs/heads/main'
+          : 'HEAD');
   const original = await git(tree, source, ['rev-parse', '--verify', '-q', ref + '^{commit}']);
   if (
+    (worker && original !== worker.commit) ||
     (selected && original !== selected.sha) ||
     !original ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(original)
@@ -1269,7 +1432,8 @@ function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, 
     session.folder !== tree.folder ||
     tree.source === tree.folder ||
     !slug ||
-    (tree.branch !== 'uuli/' + slug && !(tree.identity && featureBranch.test(tree.branch)))
+    (tree.branch !== 'uuli/' + slug &&
+      !(tree.identity && (featureBranch.test(tree.branch) || workerBranch.test(tree.branch))))
   )
     return unsafe;
   if (sharedCheckout(session, chats)) return shared;
@@ -1349,6 +1513,17 @@ export async function reviewRemoval(
     const locks = checkoutLocks(tree.folder, chats);
     const mem = await memory();
     if (await workflowUsesCheckout(session.chat, tree)) return { reason: workflow };
+    // A finished team can leave several closed chats on the same integration
+    // branch. A cleanup from just one chat must not remove its peers’ copy.
+    if (workerBranch.test(tree.branch)) {
+      const registrations = await mem.db.query<{ key: string }>(
+        "select key from settings where key like 'chat-worktree:%' and value->>'folder'=$1 and value->>'common'=$2",
+        [tree.folder, tree.common]
+      );
+      const keys = new Set([...chats].map(treeKey));
+      if (registrations.rows.some((r) => !keys.has(r.key)))
+        return { reason: 'Include every chat using this team copy in cleanup.' };
+    }
     const access = await mem.getSetting<AccessChoice>('access');
     if (!access?.liveReads || !access.liveWrites || access.privateMode || worktreeMissing())
       return {
@@ -1578,6 +1753,8 @@ export async function removeWorktree(
 }
 
 const changedReview = 'The checkout or its edits changed. Refresh the review and choose again.';
+const workerBranch = /^uuli\/[a-z0-9_-]{1,32}\/(?:[a-z0-9_-]{1,32})$/;
+type WorkerBranch = { branch: string; commit: string };
 export const featureBranch = /^feat\/[a-z0-9][a-z0-9-]{0,62}$/;
 export type FeaturePlan = {
   branch: string;
@@ -1594,7 +1771,8 @@ export async function beginWork(
   signal?: AbortSignal,
   required: string[] = [],
   selection?: CheckoutSelection,
-  feature?: FeaturePlan
+  feature?: FeaturePlan,
+  worker?: WorkerBranch
 ) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');
@@ -1656,7 +1834,8 @@ export async function beginWork(
         expectedBranch,
         required,
         reviewed,
-        feature?.branch
+        feature?.branch,
+        worker
       );
       if (!made.ok) return made;
       tree = made.tree;

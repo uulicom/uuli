@@ -425,7 +425,7 @@ test('worker moves require their actual parent, but workers archive and delete i
 });
 
 test('moving a parent waits for active runs and keeps finished runs and workers together', async () => {
-  const { track } = await import('#lib/server/workflows/store.ts');
+  const { track } = await import('./workflow-fixture.ts');
   const folder = (await createFolder('Projects'))!.id;
   const parent = await chat('Garden');
   const context = 'handoff:' + parent;

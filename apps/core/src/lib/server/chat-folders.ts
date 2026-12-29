@@ -168,6 +168,7 @@ export async function archiveChats(ids: unknown): Promise<number> {
     // Invalidate grants issued by parent chats without discarding their own pending messages.
     (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
     revokeWorkerPermissions(archived.ids);
+    (await import('./workflows/wakeups.ts')).cancelParentWakes(archived.ids);
     await stopChatWork(archived.handoffs);
     await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
   }

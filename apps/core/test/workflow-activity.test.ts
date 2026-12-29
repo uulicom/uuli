@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { teamFeed, splitUpdate, teamMentions } from '../src/lib/chats/team-feed.ts';
 import {
   actionLabel,
+  ticketLabel,
   activityGroups,
   replyLabel,
   reviewChanges,
@@ -74,6 +75,24 @@ test('Activity counts the final gate and questions separately from completed run
     ['stop', 'error']
   );
 });
+test('settled workers leave a running team in progress while the parent decides what comes next', () => {
+  const failed = task('interrupted-worker', 'running', 'failed');
+  const done = task('done-worker', 'running', 'completed');
+  const cancelled = task('cancelled-worker', 'running', 'cancelled');
+  const active = task('other-worker', 'running', 'failed');
+  active.pathStates = ['failed', 'running'];
+  const stopped = task('stopped-team', 'failed', 'failed');
+  const groups = activityGroups([failed, done, cancelled, active, stopped], new Set());
+  assert.deepEqual(groups.running.map(ticketLabel), [
+    'Needs attention',
+    'Waiting for Uuli',
+    'Waiting for Uuli',
+    'Running'
+  ]);
+  assert.deepEqual(groups.stopped.map(ticketLabel), ['Failed']);
+  assert.equal(ticketLabel({ ...failed, pathStates: ['failed', 'queued'] }), 'Waiting');
+});
+
 test('Private tasks only point to chat, including at the final gate', () => {
   const t = task('x', 'waiting_gate', 'completed');
   assert.equal(actionLabel({ ...t, private: true }, new Set()), 'Open chat');
@@ -311,6 +330,15 @@ test('The team timeline interleaves run posts with actual worker notes and keeps
         },
         { kind: 'other', id: 'unrelated', at: at(3), payload: { text: 'Outside this team.' } }
       ],
+      parentActivity: {
+        started: 1500,
+        at: 3000,
+        status: 'Checking the preview',
+        updates: [
+          { id: 'progress', role: 'uuli', at: at(3), text: 'I’m checking the new layout.' },
+          { id: 'answer', role: 'uuli', at: at(4), text: 'Finishing.' }
+        ]
+      },
       teamPosts: [
         { id: 'ask', role: 'you', at: at(1), text: 'Check this.' },
         { id: 'answer', role: 'uuli', at: at(4), text: 'Waiting for input.', failed: true }
@@ -320,8 +348,52 @@ test('The team timeline interleaves run posts with actual worker notes and keeps
   );
   assert.deepEqual(
     feed.map((e) => e.id),
-    ['post-ask', 'event-next', 'post-answer']
+    ['post-ask', 'event-next', 'post-progress', 'post-answer']
   );
   assert.ok(feed[0].kind === 'post' && feed[0].post.role === 'you');
-  assert.ok(feed[2].kind === 'post' && feed[2].post.role === 'uuli' && feed[2].post.failed);
+  assert.ok(feed[2].kind === 'post' && feed[2].post.text === 'I’m checking the new layout.');
+  assert.ok(feed[3].kind === 'post' && feed[3].post.role === 'uuli' && feed[3].post.failed);
+});
+
+test('published worker posts stay in time order as live indicators give way to receipts', () => {
+  const at = (s: number) => new Date(1000 * s).toISOString();
+  const step = {
+    taskId: 't',
+    agent: 'byte',
+    stage: 'build',
+    started: at(1),
+    status: 'running',
+    attempt: 1,
+    ms: 0,
+    tokens: 0
+  };
+  const note = { id: 'first', at: at(2), task: 't', text: 'I am checking input.' };
+  const details = {
+    events: [],
+    teamHistory: [
+      { id: 'second', at: at(4), task: 't', text: 'I tested keyboard input.' },
+      note,
+      note,
+      { ...note, task: 'elsewhere', id: 'unrelated' },
+      { id: 'activity', action: true as const, at: at(3), text: 'Checking the preview' }
+    ]
+  };
+  const ids = ['history-first', 'history-activity', 'history-second', 'task-t'];
+  const live = teamFeed(details, [step]);
+  assert.deepEqual(
+    live.map((e) => e.id),
+    ids
+  );
+  assert.ok(live.at(-1)?.kind === 'step');
+  const done = teamFeed(details, [
+    { ...step, status: 'completed', finished: at(5), summary: 'The feature passed.' }
+  ]);
+  assert.deepEqual(
+    done.map((e) => e.id),
+    ids
+  );
+  assert.deepEqual(
+    done.slice(0, 3).map((e) => 'text' in e && e.text),
+    [note.text, 'Checking the preview', 'I tested keyboard input.']
+  );
 });

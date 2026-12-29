@@ -3,16 +3,16 @@ import { test, after } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fakeCli } from './fake-cli.ts';
 import { useThrowawayHome } from './home.ts';
-import type { Task } from '../src/lib/server/workflows/engine.ts';
+import type { Task } from '../src/lib/server/workflows/store-types.ts';
 
 useThrowawayHome('run-summary', { scan: true, closeMemory: true });
 const { memory } = await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { withIdleChat, getChat } = await import('../src/lib/server/chats.ts');
-const { settle, recover, decide } = await import('../src/lib/server/workflows/engine.ts');
+const { locked, transition } = await import('../src/lib/server/workflows/store-types.ts');
 const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
 const { startSummaries, summariesIdle } = await import('../src/lib/server/workflows/summary.ts');
-const { cancelRun } = await import('../src/lib/server/workflows/runtime.ts');
+const { cancelRun, recover } = await import('../src/lib/server/workflows/runner.ts');
 const { postedSummaries, ready } = await import('../src/lib/server/workflows/posted.ts');
 const mem = await memory();
 const db = mem.db;
@@ -50,6 +50,33 @@ async function run(id: string, parent: string, batch: string | null = null, paus
       [id]
     )
   ).rows[0];
+}
+// Seed final states recorded by older builds. Once all workers settle,
+// orchestration now explicitly finishes the run rather than auto-advancing.
+async function settle(
+  database: typeof db,
+  task: Task,
+  result: NonNullable<Task['receipt']>,
+  status: 'completed' | 'failed' | 'waiting_user'
+) {
+  await database.transaction(async (tx) => {
+    const current = await locked(tx, task.run_id);
+    assert.ok(current);
+    await tx.query('update workflow_tasks set status=$2,receipt=$3,finished_at=now() where id=$1', [
+      task.id,
+      status,
+      JSON.stringify(result)
+    ]);
+    await transition(
+      tx,
+      current,
+      status === 'waiting_user'
+        ? 'needs_user'
+        : status === 'completed' && current.stages[0].gate === 'pause'
+          ? 'waiting_gate'
+          : status
+    );
+  });
 }
 async function flush() {
   await Promise.all([startSummaries(db), startSummaries(db)]);
@@ -130,7 +157,7 @@ test('one host reply after simultaneous mixed results, no replay or transcript',
   assert.match(lines[0].text, /Two changes/);
   assert.deepEqual(lines[0].trail?.runs?.map((r) => r.id).sort(), ['Garden', 'Path', 'Trees']);
   assert.deepEqual(await postedSummaries(db), [{ id: lines[0].id, parent: 'parent' }]);
-  await decide(db, 'Trees', 2, 'advance', '');
+  await db.transaction(async (tx) => transition(tx, (await locked(tx, 'Trees'))!, 'completed'));
   await recover(db, []);
   await flush();
   assert.equal(fake.runs.length, 1);

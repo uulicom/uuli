@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import type { Run, Task } from '#lib/server/workflows/engine.ts';
+import type { Run, Task } from '#lib/server/workflows/store-types.ts';
 import type { Session } from '#lib/server/live/session.ts';
 import { useThrowawayHome } from './home.ts';
 

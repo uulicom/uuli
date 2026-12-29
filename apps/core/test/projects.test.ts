@@ -5,7 +5,12 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { existsSync, mkdirSync, realpathSync, writeFileSync, symlinkSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ownAxes } from './fake-embed.ts';
-import { handoffName, matchesProject, projectSlug } from '../src/lib/chats/projects.ts';
+import {
+  handoffName,
+  matchesProject,
+  projectPath,
+  projectSlug
+} from '../src/lib/chats/projects.ts';
 import { suggestedDraft, stepCaption } from '../src/lib/permits/build-review.ts';
 import { reviewSelection } from '../src/lib/server/workflows/chain-schema.ts';
 const root = useThrowawayHome('projects', { scan: true, closeMemory: true });
@@ -48,7 +53,7 @@ test('only one clearly matching, current version is suggested for the working co
   assert.equal(stepCaption('ask', 'build'), 'Build');
   assert.equal(stepCaption('auto', 'build'), '🚀 Auto');
 });
-test('a file build accepts explicitly reviewed direct mode, never a plain chat fallback', () => {
+test('a retired file build card cannot start a direct or plain chat', () => {
   const batch = {
     provider: 'Codex',
     tasks: [{ title: 'Garden', brief: 'Build a planner.' }],
@@ -57,7 +62,7 @@ test('a file build accepts explicitly reviewed direct mode, never a plain chat f
   };
   const choice = { selected: [0], worktrees: false, autoSave: false, commands: false };
   assert.equal(reviewSelection(batch, choice), undefined);
-  assert.equal(reviewSelection(batch, { ...choice, developer: true })?.developer, true);
+  assert.equal(reviewSelection(batch, { ...choice, developer: true }), undefined);
   assert.equal(
     reviewSelection(
       { ...batch, tasks: [{ ...batch.tasks[0], preview: true }] },
@@ -137,7 +142,7 @@ test(
   }
 );
 test(
-  'a loose chat can link a project and launch isolated named and provider chains',
+  'one project approval can launch isolated named and inline workers',
   { timeout: 180_000 },
   async (t) => {
     const { workflowUsage } = await import('#lib/server/ai/ledger.ts');
@@ -145,7 +150,8 @@ test(
     const { cleanChatTree, reviewChatTrees } = await import('#lib/server/live/worktree.ts');
     const { useCliRunner } = await import('#lib/server/ai/run.ts');
     const { fakeCli } = await import('./fake-cli.ts');
-    const { startChats } = await import('#lib/server/live/start-chats.ts');
+    const { cancelParentWakes } = await import('#lib/server/workflows/wakeups.ts');
+    const { orchestration } = await import('#lib/server/workflows/tools.ts');
     const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
     const { permitAsks, removeHandoff } = await import('#lib/server/ai/permits.ts');
     const { restoreHandoffs, answerHandoff } = await import('#lib/server/workflows/proposals.ts');
@@ -180,13 +186,23 @@ test(
     };
     await mem.setSetting('access', access);
     const { id: parent } = await createChat({ title: 'Plan the garden' });
+    const { chatChoiceKey, idOf } = await import('#lib/server/chat-models.ts');
+    const profile = idOf(agent);
+    await mem.setSetting(chatChoiceKey(parent), { profile, mode: 'ask' });
+    const { id } = await changeProject({ action: 'create', name: 'Orchard labels' });
+    assert.ok(id);
+    await changeProject({ action: 'link', chat: parent, id });
     const line = crypto.randomUUID();
     await mem.db.query(
       "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Plan then build')",
       [line, parent]
     );
-    const turn = openTurn({ agent, chat: parent, access, firstLine: 1, now: new Date() })!;
-    Object.assign(turn, { list: { chat: parent, line }, canStartChats: true });
+    function parentTurn(chat: string, line: string) {
+      const live = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
+      Object.assign(live, { list: { chat, line }, canStartChats: true });
+      return live;
+    }
+    let turn = parentTurn(parent, line);
     const calls = new Map<
       string,
       { provider: string; model?: string; effort?: string; folder: string }
@@ -215,110 +231,61 @@ test(
       }).runner
     );
     t.after(() => {
+      cancelParentWakes([parent]);
       closeTurn(turn);
       process.env.PATH = prior;
       useCliRunner(null);
       models.useEmbedder(null);
       models.useReactor(null);
     });
-    const chain = [
-      {
-        agentId: 'builtin-architect',
-        role: 'plan',
-        goal: 'Plan it',
-        workspace: 'new_worktree',
-        gate: 'auto',
-        mode: 'plan'
-      },
-      {
-        agentId: 'builtin-builder',
-        role: 'build',
-        goal: 'Build it',
-        workspace: 'shared_worktree',
-        gate: 'auto',
-        mode: 'ask'
-      }
-    ] as const;
-    const direct = chain.map(({ agentId: _id, ...step }) => ({
-      ...step,
-      provider: 'codex' as const,
-      model: 'gpt-5.4',
-      reasoning: 'xhigh'
-    }));
-    const { chatChoiceKey, idOf } = await import('#lib/server/chat-models.ts');
-    const key = chatChoiceKey(parent);
-    const profile = idOf(agent);
-    const original = { profile, mode: 'auto', autoProject: '~/Different' };
-    await mem.setSetting(key, original);
-    const result = await startChats(
-      turn,
-      [
-        { title: 'WX-1 · Plan → Build', brief: 'Make labels', chain: [...chain] },
-        { title: 'WX-2 · Plan → Build', brief: 'Make labels with Codex', chain: direct }
-      ],
-      'Orchard labels'
-    );
     const read = () => permitAsks().find((a) => a.chat === parent)!;
+    const spawn = (who: string | { provider: string; model: string; reasoning: string }) =>
+      orchestration(turn, 'spawn_worker', { who, task: 'Build it', mode: 'ask' });
+    const result = await spawn('builtin-builder');
+    assert.ok(result.waiting, JSON.stringify(result));
+    assert.equal(read(), undefined);
+    const spec = { provider: 'codex', model: 'gpt-5.4', reasoning: 'xhigh' };
+    const next = await spawn(spec);
+    assert.equal(read(), undefined);
+    closeTurn(turn);
     const card = read();
-    assert.ok(card?.chats?.needsProject, JSON.stringify(result));
-    assert.equal(card.chats.projectName, 'Orchard labels');
+    assert.ok(card?.chats?.envelope, JSON.stringify(next));
+    assert.deepEqual(card.chats.envelope.project, {
+      path: '~/Uuli/Projects/orchard-labels',
+      baseBranch: 'main'
+    });
+    assert.equal(card.chats.envelope.posture, 'ask');
+    assert.deepEqual(card.chats.envelope.approvedProviders, [{ cli: 'codex', profileId: profile }]);
+    assert.equal(card.chats?.tasks.length, 2, JSON.stringify(next));
+    assert.equal(card.chats.tasks[0].agentId, 'builtin-builder');
+    assert.match(card.chats.tasks[1].agentId!, /^inline-/);
+    assert.equal(permitAsks().filter((a) => a.chat === parent).length, 1);
+    assert.equal(
+      await answerHandoff(card.id, card.code, true, {
+        selected: [0],
+        envelope: card.chats.envelope
+      }),
+      false
+    );
     removeHandoff(card.id);
     await restoreHandoffs();
-    const restored = read();
-    const { id } = await changeProject({ action: 'create', name: 'Orchard labels' });
-    assert.ok(id);
-    const prepare = (code: string, switchToAsk?: true) =>
-      changeProject({
-        action: 'prepare',
-        chat: parent,
-        id,
-        proposal: restored.id,
-        code,
-        switchToAsk
-      });
-    await assert.rejects(prepare(card.code, true), { status: 409 });
-    assert.deepEqual(await mem.getSetting(key), original);
-    assert.ok(read().chats?.needsProject);
-    assert.ok(!(await mem.getSetting(projectKey(parent))));
-    await mem.setSetting(treeKey(parent), { folder: 'locked' });
-    await assert.rejects(prepare(restored.code, true), (e: unknown) => {
-      const err = e as { status: number; body: { needsAskMode?: boolean; message: string } };
-      return err.status === 409 && /worktree/.test(err.body.message);
-    });
-    assert.deepEqual(await mem.getSetting(key), original);
-    await mem.db.query('delete from settings where key=$1', [treeKey(parent)]);
-    await prepare(restored.code, true);
-    assert.deepEqual(await mem.getSetting(key), { profile, mode: 'ask' });
     const ready = read();
-    assert.equal(ready.chats?.needsProject, undefined);
-    assert.equal(ready.chats?.project, '~/Uuli/Projects/orchard-labels');
-    assert.notEqual(ready.code, restored.code);
+    assert.ok(ready?.chats?.envelope);
+    const choice = { selected: [0, 1], envelope: ready.chats.envelope };
+    assert.equal(await answerHandoff(ready.id, card.code, true, choice), false);
     assert.equal(
-      (await mem.db.query('select id from workflow_runs where parent_chat_id=$1', [parent])).rows
-        .length,
-      0
+      await answerHandoff(ready.id, ready.code, true, { ...choice, selected: [1] }),
+      false
     );
-    const chains = ready.chats!.tasks.map((task) => task.chain!);
-    assert.deepEqual(chains[0], chain);
-    assert.equal(chains[1].length, 2);
-    for (const step of chains[1]) {
-      assert.match(step.agentId, /^inline-/);
-      assert.deepEqual(ready.chats?.specialists?.find((a) => a.id === step.agentId)?.spec, {
-        provider: 'codex',
-        model: 'gpt-5.4',
-        reasoning: 'xhigh',
-        mode: step.mode
-      });
-    }
-    const choice = {
-      selected: [0, 1],
-      chains,
-      worktrees: true,
-      commands: false,
-      autoSave: false
-    };
-    assert.equal(await answerHandoff(ready.id, restored.code, true, choice), false);
-    assert.ok(await answerHandoff(ready.id, ready.code, true, choice));
+    assert.equal(
+      await answerHandoff(ready.id, ready.code, true, {
+        ...choice,
+        envelope: { ...choice.envelope, posture: 'auto_worktree' }
+      }),
+      'stale'
+    );
+    assert.equal(await answerHandoff(ready.id, ready.code, true, choice), 'started');
+    assert.equal(await answerHandoff(ready.id, ready.code, true, choice), false);
     const readTasks = async (chat = parent) =>
       (
         await mem.db.query<{
@@ -327,66 +294,64 @@ test(
           child: string;
           run: string;
           agent: string;
-          files?: string[];
+          workspace: { snapshot?: { branch: string } };
         }>(
           `select t.status,t.receipt,t.child_chat_id as child,t.run_id as run,
-             t.agent_id as agent,e.payload->'deltaFiles' as files
+             t.agent_id as agent,t.workspace
            from workflow_tasks t join workflow_runs r on t.run_id=r.id
-           left join workflow_events e on e.task_id=t.id and e.kind='build_delta'
            where r.parent_chat_id=$1 order by t.run_id,t.stage_id`,
           [chat]
         )
       ).rows;
     let tasks = await readTasks();
-    for (let i = 0; i < 1800 && tasks.some((t) => ['running', 'queued'].includes(t.status)); i++) {
+    for (let i = 0; i < 400 && tasks.some((t) => ['running', 'queued'].includes(t.status)); i++) {
       await delay(50);
       tasks = await readTasks();
     }
     assert.deepEqual(
       tasks.map((t) => t.status),
-      Array(4).fill('completed'),
+      Array(2).fill('completed'),
       JSON.stringify(tasks)
     );
     const children = tasks.map((t) => t.child);
     const folders = new Set<string>();
     const project = join(home, 'Uuli', 'Projects', 'orchard-labels');
     assert.equal(existsSync(join(project, 'tree labels.txt')), false);
-    assert.equal(calls.size, 4);
-    for (const i of [0, 2]) {
-      const [first, second] = tasks.slice(i, i + 2);
-      assert.equal(first.run, second.run);
-      assert.deepEqual(second.files, ['tree labels.txt']);
-      const folder = calls.get(first.child)!.folder;
-      assert.equal(calls.get(second.child)!.folder, folder);
-      folders.add(folder);
-      for (const row of [first, second]) {
-        const selected = await mem.getSetting<{ profile: string; mode: string }>(
-          chatChoiceKey(row.child)
-        );
-        assert.equal(selected?.profile, profile);
-        assert.equal(selected.mode, row === first ? 'plan' : 'ask');
-        const call = calls.get(row.child)!;
-        assert.equal(call.provider, 'codex');
-        if (row.agent.startsWith('inline-')) {
-          assert.equal(call.model, 'gpt-5.4');
-          assert.equal(call.effort, 'xhigh');
-        }
+    assert.equal(calls.size, 2);
+
+    assert.equal(tasks[0].run, tasks[1].run);
+    assert.equal(tasks.filter((t) => t.agent.startsWith('inline-')).length, 1);
+    assert.ok(tasks.some((t) => t.agent === 'builtin-builder'));
+    for (const row of tasks) {
+      const selected = await mem.getSetting<{ profile: string; mode: string }>(
+        chatChoiceKey(row.child)
+      );
+      assert.equal(selected?.profile, profile);
+      assert.equal(selected.mode, 'ask');
+      const call = calls.get(row.child)!;
+      assert.equal(call.provider, 'codex');
+      assert.ok(row.workspace.snapshot?.branch, JSON.stringify(row.workspace));
+      assert.ok(existsSync(join(call.folder, 'tree labels.txt')));
+      folders.add(call.folder);
+      if (row.agent.startsWith('inline-')) {
+        assert.equal(call.model, spec.model);
+        assert.equal(call.effort, spec.reasoning);
       }
     }
-    assert.deepEqual(
-      tasks.map((t) => t.agent).sort(),
-      chains
-        .flat()
-        .map((s) => s.agentId)
-        .sort()
-    );
     assert.equal(folders.size, 2);
+    turn = parentTurn(parent, line);
+    const finish = await orchestration(turn, 'control_workers', {
+      runId: tasks[0].run,
+      action: 'finish_run',
+      summary: 'Both versions are ready.'
+    });
+    assert.ok(!finish.refused, JSON.stringify(finish));
     const reviews = await reviewChatTrees(children, () => false);
     assert.equal(reviews.length, 2);
     for (const review of reviews) {
       assert.ok('deleteToken' in review, JSON.stringify(review));
-      assert.equal(review.chats.length, 2);
-      assert.equal(review.dirty, true);
+      assert.equal(review.chats.length, 1);
+      assert.equal(review.dirty, false);
       assert.ok([...folders].some((folder) => basename(folder) === review.name));
       const file = join(worktrees, review.name, 'tree labels.txt');
       writeFileSync(file, 'Apple and pear');
@@ -401,311 +366,186 @@ test(
       assert.equal(existsSync(join(worktrees, review.name)), false);
     }
     assert.equal(existsSync(join(project, '.git', 'HEAD')), true);
+
+    for (const kind of ['empty', 'draft', 'existing'] as const) {
+      await t.test(
+        'one approval links a project and launches a real isolated copy · ' + kind,
+        async () => {
+          const { id: chat } = await createChat({ title: 'Garden notes' });
+          const source = crypto.randomUUID();
+          await mem.db.query(
+            "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build it')",
+            [source, chat]
+          );
+          let homeTurn = parentTurn(chat, source);
+          try {
+            const name = 'Garden ' + kind;
+            const result = await orchestration(homeTurn, 'spawn_worker', {
+              who: 'builtin-builder',
+              task: 'Build it',
+              projectName: name
+            });
+            closeTurn(homeTurn);
+            const pending = permitAsks().find((a) => a.chat === chat)!;
+            assert.ok(pending?.chats?.envelope, JSON.stringify(result));
+            assert.ok(pending.chats.offerProject);
+            assert.equal(pending.chats.projectName, name);
+            assert.equal(pending.chats.envelope.project, undefined);
+            assert.equal(await mem.getSetting(projectKey(chat)), null);
+            const { GET } = await import('../src/routes/api/projects/+server.ts');
+            const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+            let draft;
+            if (kind === 'draft') {
+              await mem.db.query(
+                "insert into chat_messages(id,chat_id,role,text) values($1,$2,'uuli',$3)",
+                [
+                  crypto.randomUUID(),
+                  chat,
+                  '```html\n<!doctype html><html><head><title>Garden</title></head><body>Garden</body></html>\n```'
+                ]
+              );
+              const { creations } = await import('#lib/server/creations.ts');
+              draft = (await creations(chat))[0].id;
+            }
+            const choice =
+              kind === 'existing'
+                ? {
+                    id,
+                    ...(await (
+                      await GET({ url: new URL('http://localhost/api/projects?review=' + id) })
+                    ).json())
+                  }
+                : { name, draft };
+            const path = kind === 'existing' ? projectPath('Orchard labels') : projectPath(name);
+            const envelope = {
+              ...pending.chats.envelope,
+              posture: 'ask',
+              project: { path, baseBranch: 'main' },
+              allowLocalPreviews: true
+            };
+            const selection = {
+              selected: [0],
+              worktrees: true,
+              commands: false,
+              autoSave: false,
+              envelope
+            };
+            assert.equal(await answerHandoff(pending.id, 'stale', true, selection, choice), false);
+            for (const patch of [
+              { project: { path: projectPath('Wrong folder'), baseBranch: 'main' } },
+              { project: { path, baseBranch: 'HEAD' } },
+              { posture: 'auto_worktree' },
+              { approvedProviders: [{ cli: 'codex', profileId: 'unreviewed' }] }
+            ]) {
+              await assert.rejects(
+                answerHandoff(
+                  pending.id,
+                  pending.code,
+                  true,
+                  { ...selection, envelope: { ...envelope, ...patch } },
+                  choice
+                ),
+                { status: 409 }
+              );
+              assert.equal(await mem.getSetting(projectKey(chat)), null);
+              if (kind !== 'existing') assert.equal(existsSync(join(home, path.slice(2))), false);
+            }
+            if (kind === 'existing')
+              await assert.rejects(
+                answerHandoff(pending.id, pending.code, true, selection, { id, base: 'head' }),
+                { status: 409 }
+              );
+            else
+              await assert.rejects(
+                answerHandoff(pending.id, pending.code, true, selection, {
+                  name,
+                  draft: '0'.repeat(64)
+                })
+              );
+            assert.equal(await mem.getSetting(projectKey(chat)), null);
+            assert.deepEqual(await readTasks(chat), []);
+            const response = await POST({
+              params: { id: pending.id },
+              request: new Request('http://localhost/api/permits/' + pending.id, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  allow: true,
+                  code: pending.code,
+                  selection,
+                  project: choice
+                })
+              })
+            } as Parameters<typeof POST>[0]);
+            assert.equal((await response.json()).outcome, 'started');
+            assert.equal(await mem.getSetting(projectKey(chat)), path);
+            let tasks = await readTasks(chat);
+            for (
+              let i = 0;
+              i < 400 && tasks.some((t) => ['running', 'queued'].includes(t.status));
+              i++
+            ) {
+              await delay(50);
+              tasks = await readTasks(chat);
+            }
+            assert.deepEqual(
+              tasks.map((t) => t.status),
+              ['completed'],
+              JSON.stringify(tasks)
+            );
+            assert.ok(tasks[0].workspace.snapshot?.branch);
+            const copy = calls.get(tasks[0].child)!.folder;
+            assert.ok(existsSync(join(copy, 'tree labels.txt')));
+            assert.equal(existsSync(join(home, path.slice(2), 'tree labels.txt')), false);
+            assert.equal(existsSync(join(copy, 'index.html')), kind === 'draft');
+            homeTurn = parentTurn(chat, source);
+            const done = await orchestration(homeTurn, 'control_workers', {
+              action: 'finish_run',
+              runId: tasks[0].run
+            });
+            assert.ok(!done.refused, JSON.stringify(done));
+          } finally {
+            cancelParentWakes([chat]);
+            closeTurn(homeTurn);
+          }
+        }
+      );
+    }
+
     await t.test(
-      'a requested build never falls back to a plain chat when file access or isolation is unavailable',
+      'unlinked work starts as Plan only and private mode prevents any proposal',
       async () => {
         const { id: chat } = await createChat({ title: 'Garden notes' });
-        const line = crypto.randomUUID();
+        const source = crypto.randomUUID();
         await mem.db.query(
-          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
-          [line, chat]
+          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Review labels')",
+          [source, chat]
         );
-        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
-        Object.assign(turn, { list: { chat, line }, canStartChats: true });
-        const task = { title: 'Labels', brief: 'Make labels' };
+        let research = parentTurn(chat, source);
+        const request = () =>
+          orchestration(research, 'spawn_worker', {
+            who: 'builtin-architect',
+            task: 'Review labels',
+            mode: 'plan',
+            worktree: 'none'
+          });
         try {
-          for (const overrides of [
-            { liveWrites: false },
-            { liveReads: false },
-            { aiReadsText: false },
-            { privateMode: true }
-          ]) {
-            await mem.setSetting('access', { ...access, ...overrides });
-            const result = await startChats(turn, [task], 'Labels');
-            assert.ok(result.refused);
-            assert.match(result.notes[0], /Settings|Private Mode/);
-          }
-          await mem.setSetting('access', access);
-          await mem.db.query('update chats set title_private=true where id=$1', [chat]);
-          assert.match(
-            (await startChats(turn, [task], undefined, { autoSave: true })).notes[0],
-            /private/
-          );
-          await mem.db.query('update chats set title_private=false where id=$1', [chat]);
-          mkdirSync(join(home, 'Sketches'));
-          await mem.setSetting(projectKey(chat), '~/Sketches');
-          for (const blocked of [
-            await startChats(turn, [task], 'Garden planner'),
-            await startChats(turn, [{ ...task, preview: true }]),
-            await startChats(turn, [task], undefined, { autoSave: true }),
-            await startChats(turn, [task], undefined, { commands: true }),
-            await startChats(turn, [task], undefined, { commandPrefixes: ['node --test'] })
-          ]) {
-            assert.ok(blocked.refused);
-            assert.match(blocked.notes[0], /Git project/);
-          }
+          await request();
+          closeTurn(research);
+          const proposal = permitAsks().find((a) => a.chat === chat)!;
+          assert.equal(proposal.chats?.envelope?.posture, 'plan');
+          assert.equal(proposal.chats.envelope.project, undefined);
+          assert.equal(proposal.chats.envelope.allowLocalPreviews, false);
+          assert.equal(await answerHandoff(proposal.id, proposal.code, false), 'declined');
+          await mem.setSetting('access', { ...access, privateMode: true });
+          research = parentTurn(chat, source);
+          assert.equal((await request()).refused, true);
           assert.ok(!permitAsks().some((a) => a.chat === chat));
           assert.equal((await readTasks(chat)).length, 0);
         } finally {
-          closeTurn(turn);
+          closeTurn(research);
           await mem.setSetting('access', access);
         }
-      }
-    );
-    await t.test(
-      'ordinary Git handoff review suggests a copy unless the person opted out',
-      async () => {
-        const { isolationKey } = await import('#lib/server/folder-defaults.ts');
-        for (const preference of [undefined, true, false]) {
-          const { id: chat } = await createChat({ title: 'Garden notes' });
-          const line = crypto.randomUUID();
-          await mem.db.query(
-            "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Review labels')",
-            [line, chat]
-          );
-          await mem.setSetting(projectKey(chat), '~/Uuli/Projects/orchard-labels');
-          if (preference !== undefined) await mem.setSetting(isolationKey(chat), preference);
-          const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
-          Object.assign(turn, { list: { chat, line }, canStartChats: true });
-          await startChats(turn, [{ title: 'Labels', brief: 'Review labels' }]);
-          closeTurn(turn);
-          const pending = permitAsks().find((a) => a.chat === chat)!;
-          assert.equal(pending.chats?.preferCopy, preference !== false);
-          assert.equal(pending.chats?.requiresCopy, undefined);
-          assert.equal(await answerHandoff(pending.id, pending.code, false), 'declined');
-        }
-      }
-    );
-    for (const scenario of [
-      'existing',
-      'seed',
-      'single',
-      'primary',
-      'primary-existing',
-      'optional'
-    ] as const) {
-      await t.test('one reviewed start from chat · ' + scenario, async () => {
-        const { id: chat } = await createChat({ title: 'Garden planner' });
-        const line = crypto.randomUUID();
-        await mem.db.query(
-          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
-          [line, chat]
-        );
-        const key = chatChoiceKey(chat);
-        await mem.setSetting(key, original);
-        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
-        Object.assign(turn, { list: { chat, line }, canStartChats: true });
-        const name = 'Garden ' + scenario;
-        const usingCurrent = scenario === 'primary' || scenario === 'primary-existing';
-        const single = scenario === 'single' || usingCurrent || scenario === 'optional';
-        const existing = scenario === 'existing' || scenario === 'primary-existing';
-        const task = { title: 'Labels', brief: single ? 'Build it' : 'Make labels' };
-        await startChats(
-          turn,
-          usingCurrent
-            ? [task]
-            : single
-              ? [{ ...task, agentId: 'builtin-builder' }]
-              : [{ ...task, chain: [chain[0], direct[1]] }],
-          scenario === 'optional' ? undefined : name,
-          usingCurrent ? { autoSave: true } : undefined
-        );
-        closeTurn(turn);
-        const pending = permitAsks().find((a) => a.chat === chat)!;
-        const batch = pending.chats!;
-        assert.equal(batch.sourceLine, line);
-        assert.equal(batch.providerSpec?.provider, 'codex');
-        assert.equal(batch.resetMode, undefined);
-        if (scenario === 'optional') {
-          assert.equal(batch.offerProject, true);
-          assert.equal(batch.requiresCopy, undefined);
-        } else {
-          assert.equal(batch.needsProject, true);
-          if (single) assert.equal(batch.requiresCopy, true);
-        }
-        const reviewed = {
-          selected: [0],
-          specialists: [batch.tasks[0].agentId ?? ''],
-          overrides: [''],
-          briefs: [task.brief],
-          gates: ['auto'],
-          modes: ['ask'],
-          developer: false,
-          worktrees: true,
-          commands: false,
-          autoSave: usingCurrent,
-          ...(single ? {} : { chains: [batch.tasks[0].chain] })
-        };
-        const { GET } = await import('../src/routes/api/projects/+server.ts');
-        const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
-        let draft;
-        if (scenario === 'seed') {
-          await mem.db.query(
-            "insert into chat_messages(id,chat_id,role,text) values($1,$2,'uuli',$3)",
-            [
-              crypto.randomUUID(),
-              chat,
-              '```html\n<!doctype html><html><head><title>Garden</title></head><body>Garden</body></html>\n```'
-            ]
-          );
-          const { creations } = await import('#lib/server/creations.ts');
-          draft = (await creations(chat))[0].id;
-        }
-        const choice = existing
-          ? {
-              id,
-              ...(await (
-                await GET({ url: new URL('http://localhost/api/projects?review=' + id) })
-              ).json())
-            }
-          : { name, draft };
-        const run = () => answerHandoff(pending.id, pending.code, true, reviewed, choice);
-        const click = async () => {
-          const response = await POST({
-            params: { id: pending.id },
-            request: new Request('http://localhost/api/permits/' + pending.id, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                allow: true,
-                code: pending.code,
-                selection: reviewed,
-                project: choice
-              })
-            })
-          } as Parameters<typeof POST>[0]);
-          return response.json();
-        };
-        assert.equal(await answerHandoff(pending.id, 'stale', true, reviewed, choice), false);
-        assert.equal(
-          await answerHandoff(
-            pending.id,
-            pending.code,
-            true,
-            { ...reviewed, worktrees: false },
-            choice
-          ),
-          false
-        );
-        if (existing) {
-          await assert.rejects(
-            answerHandoff(pending.id, pending.code, true, reviewed, {
-              id,
-              base: 'head',
-              switchToAsk: true
-            }),
-            { status: 409 }
-          );
-        } else {
-          await assert.rejects(
-            answerHandoff(pending.id, pending.code, true, reviewed, {
-              name,
-              draft: '0'.repeat(64),
-              switchToAsk: true
-            })
-          );
-        }
-        assert.deepEqual(await mem.getSetting(key), original);
-        assert.ok(!(await mem.getSetting(projectKey(chat))));
-        assert.equal((await readTasks(chat)).length, 0);
-        assert.equal(existsSync(join(home, 'Uuli', 'Projects', projectSlug(name))), false);
-        assert.deepEqual(await Promise.all([click(), click().catch((e) => e.status)]), [
-          { ok: true, outcome: 'started' },
-          404
-        ]);
-        assert.equal(await run(), false);
-        assert.deepEqual(await mem.getSetting(key), { profile, mode: 'auto' });
-        const slug = existing ? 'orchard-labels' : projectSlug(name);
-        assert.equal(await mem.getSetting(projectKey(chat)), '~/Uuli/Projects/' + slug);
-        let tasks = await readTasks(chat);
-        for (
-          let i = 0;
-          i < 600 && tasks.some((t) => ['running', 'queued'].includes(t.status));
-          i++
-        ) {
-          await delay(50);
-          tasks = await readTasks(chat);
-        }
-        assert.deepEqual(
-          tasks.map((t) => t.status),
-          Array(single ? 1 : 2).fill('completed'),
-          JSON.stringify(tasks)
-        );
-        assert.equal(new Set(tasks.map((t) => t.run)).size, 1);
-        const folder = calls.get(tasks.at(-1)!.child)!.folder;
-        assert.equal(existsSync(join(folder, 'tree labels.txt')), true);
-        assert.equal(existsSync(join(folder, 'index.html')), !!draft);
-        assert.equal(existsSync(join(home, 'Uuli', 'Projects', slug, 'tree labels.txt')), false);
-        if (usingCurrent) {
-          const [{ child, run }] = tasks;
-          assert.equal(calls.get(child)?.provider, 'codex');
-          assert.equal(
-            (await mem.getSetting<{ profile: string }>(chatChoiceKey(child)))?.profile,
-            profile
-          );
-          const {
-            rows: [state]
-          } = await mem.db.query<{ stage: import('#lib/server/workflows/engine.ts').Step }>(
-            'select stages->0 as stage from workflow_runs where id=$1',
-            [run]
-          );
-          assert.equal(state.stage.permissions?.autoSave, true);
-          assert.equal(state.stage.permissions?.commands, false);
-          assert.equal(state.stage.permissions?.parent, chat);
-          assert.equal(sessionOf(child)?.fileSaving, 'review');
-          assert.ok(!sessionOf(child)?.commandsFine);
-          assert.ok(!sessionOf(chat));
-        }
-      });
-    }
-    await t.test(
-      'linked solo work keeps its copy and cannot launch as an ordinary chat',
-      async () => {
-        const { id: chat } = await createChat({ title: 'Garden calendar' });
-        await changeProject({ action: 'link', chat, id });
-        const line = crypto.randomUUID();
-        await mem.db.query(
-          "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Build labels')",
-          [line, chat]
-        );
-        const turn = openTurn({ agent, chat, access, firstLine: 1, now: new Date() })!;
-        Object.assign(turn, { list: { chat, line }, canStartChats: true });
-        await startChats(turn, [{ title: 'Labels', brief: 'Build it' }], undefined, {
-          autoSave: true
-        });
-        closeTurn(turn);
-        const pending = permitAsks().find((a) => a.chat === chat)!;
-        assert.equal(pending.chats?.requiresCopy, true);
-        assert.equal(pending.chats?.base, 'local main');
-        assert.equal(pending.chats?.needsProject, undefined);
-        const reviewed = { selected: [0], worktrees: false, commands: false, autoSave: false };
-        assert.equal(await answerHandoff(pending.id, pending.code, true, reviewed), false);
-        assert.equal((await readTasks(chat)).length, 0);
-        assert.equal(
-          await answerHandoff(pending.id, pending.code, true, {
-            ...reviewed,
-            worktrees: true,
-            autoSave: true
-          }),
-          'started'
-        );
-        let tasks = await readTasks(chat);
-        for (
-          let i = 0;
-          i < 600 && tasks.some((t) => ['running', 'queued'].includes(t.status));
-          i++
-        ) {
-          await delay(50);
-          tasks = await readTasks(chat);
-        }
-        assert.deepEqual(
-          tasks.map((t) => t.status),
-          ['completed']
-        );
-        const call = calls.get(tasks[0].child)!;
-        assert.equal(call.provider, 'codex');
-        assert.equal(existsSync(join(call.folder, 'tree labels.txt')), true);
-        assert.equal(existsSync(join(project, 'tree labels.txt')), false);
       }
     );
   }

@@ -1,7 +1,9 @@
+import { useTeamGitFixture, recordPresets, scopeFor, projectFixture } from './preset-fixture.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('workflow-board', { scan: true, closeMemory: true });
+await useTeamGitFixture();
 const { memory } = await import('@uuli/memory');
 const { starterAgents } = await import('../src/lib/server/workflows/builtins.ts');
 const { launchBatch, compile, starters } = await import('../src/lib/server/workflows/library.ts');
@@ -72,7 +74,10 @@ test('five independent starts, folder notes, private titles and exact workflow u
     agentNotes: { 'builtin-builder': 'Use pears' }
   });
   const flow = starters()[0];
+  projectFixture('Orchard');
+  const starts = await recordPresets();
   const input = {
+    envelope: scopeFor('~/Orchard', 'model-a', 'model-b'),
     folder: 'orchard',
     workflowId: flow.id,
     project: '~/Orchard',
@@ -95,20 +100,38 @@ test('five independent starts, folder notes, private titles and exact workflow u
     )
   );
   await launchBatch(input, agents);
-  const cards = await board('folder=orchard');
-  assert.equal(cards.length, 5);
-  assert.equal(cards[0].folderName, undefined);
-  assert.equal((await board())[0].folderName, 'Orchard');
-  assert.equal(new Set(cards.map((c: { parent: string }) => c.parent)).size, 5);
-  assert.equal(cards.filter((c: { stage: string }) => c.stage === 'Build').length, 2);
-  assert.deepEqual(await board('folder=elsewhere'), []);
-  const task = (
-    await mem.db.query<{ brief: string; run_id: string; id: string }>(
-      "select * from workflow_tasks where stage_id='build'"
+  assert.equal(starts.length, 5);
+  assert.equal((await mem.db.query('select id from workflow_tasks')).rows.length, 0);
+  const presets = (
+    await mem.db.query<{
+      id: string;
+      parent: string;
+      step: import('#lib/server/workflows/store-types.ts').Step;
+      playbook: string;
+    }>(
+      "select r.id,r.parent_chat_id as parent,r.stages->0 as step,payload->>'playbook' as playbook from workflow_runs r join workflow_events e on e.run_id=r.id and e.kind='preset'"
     )
-  ).rows[0];
-  assert.match(task.brief, /Use pears/);
+  ).rows;
+  assert.equal(new Set(presets.map((p) => p.parent)).size, 5);
+  assert.equal(presets.filter((p) => p.step.name === 'Build').length, 2);
+  const preset = presets.find((p) => p.step.name === 'Build')!;
+  assert.match(preset.step.workers[0].instructions, /Use pears/);
   assert.doesNotMatch(compile(flow.stages, agents)[1].workers[0].instructions, /Use pears/);
+  assert.match(preset.playbook, /Tree [13]/);
+  // Supply the worker the parent would start so the board and usage reports
+  // can be checked independently of provider responses.
+  const task = { id: 'fruit-builder', run_id: preset.id };
+  await mem.db.query(
+    "insert into workflow_tasks(id,run_id,stage_id,agent_id,title,brief,workspace,target,status,started_at) values ($1,$2,'build','builtin-builder','Build','Use pears','{}','{}','running',now())",
+    [task.id, task.run_id]
+  );
+  const cards = await board('folder=orchard');
+  assert.equal(
+    cards.find((c: { parent: string }) => c.parent === preset.parent)?.folderName,
+    undefined
+  );
+  assert.equal((await board())[0].folderName, 'Orchard');
+  assert.deepEqual(await board('folder=elsewhere'), []);
   const counts = tokenCounts(
     { input_tokens: 12, cached_input_tokens: 6, output_tokens: 3 },
     'codex',
@@ -142,10 +165,19 @@ test('five independent starts, folder notes, private titles and exact workflow u
       rows.reduce((n, r) => n + r.tokens, 0),
       45
     );
-  await mem.db.query('update workflow_tasks set receipt=$1 where id=$2', [
-    JSON.stringify({ summary: 'Ready to review', changedFiles: [{ path: 'fruit.ts' }] }),
-    task.id
-  ]);
+  const child = crypto.randomUUID();
+  await mem.db.query(
+    "insert into chats(id,title,context,folder_id) values($1,'Build',$2,'orchard')",
+    [child, 'handoff:' + preset.parent]
+  );
+  await mem.db.query(
+    "update workflow_tasks set status='completed',child_chat_id=$3,receipt=$1 where id=$2",
+    [
+      JSON.stringify({ summary: 'Ready to review', changedFiles: [{ path: 'fruit.ts' }] }),
+      task.id,
+      child
+    ]
+  );
   const details = await board('details=' + task.id);
   assert.equal(details.steps[0].task, task.id);
   assert.equal(details.steps[0].summary, 'Ready to review');
@@ -159,167 +191,13 @@ test('five independent starts, folder notes, private titles and exact workflow u
     details.steps.reduce((n: number, s: { tokens: number }) => n + s.tokens, 0),
     45
   );
-  await mem.db.query('update chats set title_private=true where id=$1', [cards[0].parent]);
-  assert.equal((await board('parent=' + cards[0].parent))[0].title, 'Private chat');
-  await assert.rejects(board('details=' + cards[0].task));
-  await launchBatch({ ...input, items: [other] }, agents);
-  const override = await mem.db.query<{ agent_id: string; workspace: { targetRef: string } }>(
-    "select agent_id, workspace from workflow_tasks where title='Override'"
+  await mem.db.query('update chats set title_private=true where id=$1', [preset.parent]);
+  assert.equal((await board('parent=' + preset.parent))[0].title, 'Private chat');
+  await assert.rejects(board('details=' + task.id));
+  await assert.rejects(launchBatch({ ...input, items: [other] }, agents));
+  await launchBatch({ ...input, items: [{ ...other, base: undefined }] }, agents);
+  const override = await mem.db.query<{ agent: string }>(
+    "select stages->0->'workers'->0->>'id' as agent from workflow_runs where title='Override'"
   );
-  assert.equal(override.rows[0].agent_id, other.agentId);
-  assert.equal(override.rows[0].workspace.targetRef, other.base);
-  const { releaseQuota } = await import('../src/lib/server/workflows/runtime.ts');
-  await mem.db.exec(`update workflow_runs set status='paused_quota' where title='Override';
-  update workflow_tasks set status='paused_quota', escalation='{"reset":500}' where title='Override'`);
-  assert.equal(await releaseQuota(mem.db, 499), 500);
-  const status = async () =>
-    (
-      await mem.db.query<{ status: string }>(
-        "select status from workflow_tasks where title='Override'"
-      )
-    ).rows[0].status;
-  assert.equal(await status(), 'paused_quota');
-  await Promise.all([releaseQuota(mem.db, 500), releaseQuota(mem.db, 501)]);
-  assert.equal(await status(), 'queued');
-  assert.equal(
-    (await mem.db.query("select status from workflow_runs where title='Override'")).rows[0].status,
-    'running'
-  );
-  await mem.db.exec(
-    "update workflow_runs set status='needs_user' where title='Override';update workflow_tasks set status='waiting_user' where title='Override'"
-  );
-  await releaseQuota(mem.db, 1000);
-  assert.equal(await status(), 'waiting_user');
-});
-
-test('manual rework uses only the latest blockers and checks their exact IDs on the new build', async () => {
-  const { db } = await memory();
-  const { enqueue, locked, settle, handoffPreview, event } =
-    await import('#lib/server/workflows/engine.ts');
-  const { receipt } = await import('#lib/server/workflows/receipt.ts');
-  const { requestChanges } = await import('#lib/server/workflows/runtime.ts');
-  const [, build, review] = starters()[0].stages;
-  const stages = compile(
-    [
-      build,
-      {
-        ...review,
-        gate: 'pause',
-        loop: undefined,
-        agentIds: ['builtin-reviewer', 'builtin-architect'],
-        parallelism: 'fan_out'
-      }
-    ],
-    agents
-  );
-  await db.exec("insert into chats(id,title) values ('parent','Garden')");
-  await db.query(
-    "insert into workflow_runs(id,parent_chat_id,title,status,stages) values('manual','parent','Garden','draft',$1)",
-    [JSON.stringify(stages)]
-  );
-  const run = async () => (await locked(db, 'manual'))!;
-  const take = async () =>
-    (
-      await db.query<import('#lib/server/workflows/engine.ts').Task>(
-        "update workflow_tasks set status='running' where run_id='manual' and status='queued' returning *"
-      )
-    ).rows;
-  const checklist = async (task: string) =>
-    (
-      await db.query<{ payload: { required: string[] } }>(
-        "select payload from workflow_events where run_id='manual' and task_id=$1 and kind='rework_checklist'",
-        [task]
-      )
-    ).rows.map((row) => row.payload.required);
-  await db.transaction(async (tx) => enqueue(tx, (await locked(tx, 'manual'))!, 0));
-  await settle(db, (await take())[0], receipt('Built'), 'completed');
-  const blocker = {
-    id: 'A',
-    summary: 'Missing check',
-    severity: 'blocking' as const,
-    raisedBy: []
-  };
-  const single = { ...blocker, id: 'B', file: 'plants.ts', line: 42, summary: 'Missing label' };
-  const suggestion = {
-    ...blocker,
-    id: 'C',
-    severity: 'suggestion' as const,
-    summary: 'Optional copy'
-  };
-  const [one, two] = (await take()).sort((a, b) => (a.id < b.id ? -1 : 1));
-  await settle(db, one, receipt('Review', { findings: [blocker, suggestion] }), 'completed');
-  await settle(db, two, receipt('Review', { findings: [blocker, single] }), 'completed');
-  const paused = await run();
-  assert.equal(paused.status, 'needs_user');
-  await event(db, 'manual', 'review', { stage: 'another-review', single: [suggestion] });
-  assert.equal(await requestChanges('manual', paused.version - 1, 'Stale'), false);
-  assert.equal(await requestChanges('manual', paused.version, ''), true);
-  assert.equal(await requestChanges('manual', paused.version, ''), false);
-  const [retry] = await take();
-  const required = [one.agent_id + '/A', two.agent_id + '/B'];
-  assert.equal(retry.stage_id, 'build');
-  assert.equal(retry.agent_id, 'builtin-builder');
-  const { pass, ...workspace } = retry.workspace;
-  assert.deepEqual(
-    pass?.blockers.map((f) => f.id),
-    required
-  );
-  assert.deepEqual(workspace, { mode: 'shared_worktree', fromStageId: 'build' });
-  assert.match(retry.brief, /Missing check/);
-  assert.match(retry.brief, /Missing label/);
-  assert.match(retry.brief, /plants\.ts/);
-  assert.doesNotMatch(retry.brief, /Optional copy/);
-  for (const id of required) assert.ok(retry.brief.includes(id));
-  assert.deepEqual(await checklist(retry.id), [required]);
-  assert.match(
-    await handoffPreview(db, await run(), retry, receipt('Done')),
-    /Awaiting resolution/
-  );
-  const fixed = required.map((id) => ({
-    ...blocker,
-    id,
-    resolution: { status: 'fixed' as const }
-  }));
-  await settle(db, retry, receipt('Done', { findings: fixed }), 'completed');
-  const [next, peer] = await take();
-  await settle(
-    db,
-    next,
-    receipt('Review', { findings: [{ ...blocker, id: 'D', summary: 'Broken link' }] }),
-    'completed'
-  );
-  await settle(db, peer, receipt('Review'), 'completed');
-  assert.equal(await requestChanges('manual', (await run()).version, 'Check on mobile'), true);
-  const [last] = await take();
-  assert.match(last.brief, /Broken link/);
-  assert.match(last.brief, /Check on mobile/);
-  assert.doesNotMatch(last.brief, /Missing check|Missing label|Optional copy/);
-  assert.deepEqual(await checklist(last.id), [[next.agent_id + '/D']]);
-  await settle(db, last, receipt('Done'), 'completed');
-  assert.equal((await run()).status, 'needs_user');
-  assert.equal(await requestChanges('manual', (await run()).version, '  '), false);
-  assert.equal(await requestChanges('manual', (await run()).version, 'Try a smaller fix'), true);
-  const [manual] = await take();
-  assert.match(manual.brief, /Try a smaller fix/);
-  assert.doesNotMatch(manual.brief, /Broken link/);
-  assert.deepEqual(await checklist(manual.id), []);
-  await settle(db, manual, receipt('Done'), 'completed');
-  const clean = await take();
-  for (const reviewer of clean) await settle(db, reviewer, receipt('No blockers'), 'completed');
-  const gate = await run();
-  assert.equal(gate.status, 'waiting_gate');
-  assert.equal(await requestChanges('manual', gate.version, ''), false);
-  // A paused review from a previous version may have no attempt number.
-  const setReview = async (attempt?: number) =>
-    db.query(
-      `update workflow_events set payload=$1 where id=(
-         select id from workflow_events where run_id='manual' and kind='review'
-         order by created_at desc,id desc limit 1)`,
-      [JSON.stringify({ stage: review.id, attempt, single: [single] })]
-    );
-  await setReview(1);
-  assert.equal(await requestChanges('manual', gate.version, ''), false);
-  await setReview();
-  assert.equal(await requestChanges('manual', gate.version, ''), true);
-  assert.deepEqual(await checklist((await take())[0].id), [[single.id]]);
+  assert.equal(override.rows[0].agent, other.agentId);
 });

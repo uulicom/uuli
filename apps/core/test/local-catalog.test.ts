@@ -74,7 +74,7 @@ test('worktrees surface managed previews without adding tools to other chats', a
     }
     const coding = (await localCatalog(turn, true))!;
     const compact = coding.spec.tools;
-    for (const name of ['handoff_work', 'handoff_status']) {
+    for (const name of ['spawn_worker', 'message_worker', 'check_workers', 'control_workers']) {
       for (const list of [tools, compact])
         assert.equal(list.find((t) => t.name === name)?.deferLoading, false, name);
     }

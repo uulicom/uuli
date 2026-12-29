@@ -50,7 +50,11 @@ export function snippetOf(text: string, words: string[], max = SNIPPET_CHARS): s
  * The chats whose title and lines together hold every word of `q`, newest first, each with the
  * line that holds most of them.
  */
-export async function searchChats(q: string, project?: string): Promise<ChatFound[]> {
+export async function searchChats(
+  q: string,
+  project?: string,
+  messagesOnly = false
+): Promise<ChatFound[]> {
   const words = chatWords(q);
   if (!words.length) return [];
   const db = (await memory()).db;
@@ -63,13 +67,15 @@ export async function searchChats(q: string, project?: string): Promise<ChatFoun
     and ($2::text='all' or p.value->>'id'=$2)`;
   const args = project ? [any, project] : [any];
   const [titles, lines] = await Promise.all([
-    db.query<{ id: string; title: string | null }>(
-      `select id, title from chats where coalesce(title, '') ~* $1 ${project ? 'and id in (' + scope + ')' : ''}`,
-      args
-    ),
+    messagesOnly
+      ? { rows: [] }
+      : db.query<{ id: string; title: string | null }>(
+          `select id, title from chats where coalesce(title, '') ~* $1 ${project ? 'and id in (' + scope + ')' : ''}`,
+          args
+        ),
     db.query<{ chat_id: string; text: string; created_at: Date | string }>(
       `select chat_id, text, created_at from chat_messages
-        where text ~* $1 ${project ? 'and chat_id in (' + scope + ')' : ''} order by created_at desc limit $${args.length + 1}`,
+        where text ~* $1 ${project ? 'and chat_id in (' + scope + ')' : ''} ${messagesOnly ? "and coalesce(trail->>'internalPrompt','') in ('','false') and role in ('you','uuli')" : ''} order by created_at desc limit $${args.length + 1}`,
       [...args, LINES_READ]
     )
   ]);
@@ -81,6 +87,7 @@ export async function searchChats(q: string, project?: string): Promise<ChatFoun
   };
   for (const t of titles.rows) entry(t.id).title = t.title ?? '';
   for (const l of lines.rows) {
+    if (messagesOnly && !words.every((word) => starts(l.text, word))) continue;
     const e = entry(l.chat_id);
     e.lines.push(l.text);
     e.at = Math.max(e.at, new Date(l.created_at).getTime());

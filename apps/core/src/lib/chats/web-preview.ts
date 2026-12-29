@@ -78,7 +78,7 @@ export function preparePreviewScroll(view: HTMLElement) {
 }
 
 export function placePreview(
-  source: string,
+  source: string | { ticket: string },
   target: () => HTMLElement | undefined,
   pinned: () => boolean,
   streaming: () => boolean,
@@ -87,7 +87,7 @@ export function placePreview(
   sync?: (exchange: (packet: string) => Promise<string | undefined>) => Promise<void>
 ) {
   const shell = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
-  if (!shell || source.length > 2 * 1024 * 1024) {
+  if (!shell || (typeof source === 'string' && source.length > 2 * 1024 * 1024)) {
     onState('static');
     return;
   }
@@ -232,7 +232,7 @@ export function placePreview(
         id,
         bounds,
         capture,
-        ...(sent ? {} : { html: source })
+        ...(sent ? {} : typeof source === 'string' ? { html: source } : { ticket: source.ticket })
       });
       sent = true;
       const [result, still] = await task;
@@ -244,6 +244,7 @@ export function placePreview(
       }
       if (result < 0) throw Error();
       if (!result) {
+        if (typeof source !== 'string') throw Error();
         sent = false;
         last = '';
       }

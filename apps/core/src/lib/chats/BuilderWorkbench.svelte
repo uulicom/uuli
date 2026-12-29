@@ -1,18 +1,29 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import type { Snippet } from 'svelte';
   import { platform } from '../platform.svelte.ts';
   import Icon, { type IconName } from '../ui/Icon.svelte';
   import { palette } from '../shell/palette.svelte.ts';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
-  import { controlPreview, pulls, resources } from './pulls.svelte.ts';
+  import { serviceView } from './app-preview.ts';
+  import { pulls, resources } from './pulls.svelte.ts';
   import { logId, serviceLabel } from './resources.ts';
   import { pullLabels } from './pull-status.ts';
-  import { dimension, dockKey, readDock, splitHeight, type Tool } from './workbench.ts';
+  import {
+    dimension,
+    dockKey,
+    readDock,
+    splitHeight,
+    teamPane,
+    type Dock,
+    type Tool
+  } from './workbench.ts';
 
   let {
     chat,
     owners,
     project,
+    remember,
+    teamsAvailable,
     enabled,
     local,
     width,
@@ -27,6 +38,8 @@
     chat: string;
     owners?: Map<string, string>;
     project: string;
+    remember: boolean;
+    teamsAvailable: boolean | undefined;
     enabled: boolean;
     local: boolean;
     width: number;
@@ -50,51 +63,99 @@
     allTools.filter((t) => local || t.id === 'changes' || t.id === 'terminal')
   );
   const selected = $derived(previews.tool);
-  const storage = $derived(enabled && project ? 'uuli.workbench.' + project : '');
+  const teams = $derived(previews.teams);
+  const storage = $derived(remember && chat ? 'uuli.workbench.chat.' + chat : '');
   const dock = $derived(previews.dock);
-  let last = $state<Tool>('preview');
-  // Store layout only. Never persist filenames, commands or terminal content, or
-  // launch a shell merely because we reopened a project.
-  $effect.pre(() => {
-    const key = storage;
-    chat;
-    let raw: string | null = null;
+  let last = $state<Tool>();
+  let pending = $state.raw<Dock>();
+  let legacy = $state(false);
+
+  function stored(key: string) {
     try {
-      if (key) raw = localStorage.getItem(key);
+      return key ? localStorage.getItem(key) : null;
     } catch {
-      /* This window only. */
+      return null;
     }
-    const layout = readDock(raw);
-    if (!local && layout.open !== 'changes') layout.open = '';
+  }
+  function restore(layout: Dock) {
     previews.dock = layout;
-    last = layout.open || (local ? 'preview' : 'changes');
-    if (!enabled) {
-      untrack(() => {
-        if (!previews.current && !previews.reviewing) previews.active = '';
-      });
+    pending = layout.open ? layout : undefined;
+    last = layout.open && layout.open !== 'teams' ? layout.open : undefined;
+  }
+  $effect.pre(() => {
+    chat;
+    const saved = stored(storage);
+    legacy = !!storage && !saved;
+    restore(readDock(saved, 'chat'));
+  });
+
+  // The team list and project host arrive separately. Restore once, without
+  // overriding a pane the person opened while those requests were in flight.
+  $effect.pre(() => {
+    if (previews.active) {
+      pending = undefined;
+      legacy = false;
+      if (!enabled && !previews.current && !previews.reviewing && !teams) previews.active = '';
       return;
     }
-    untrack(() => {
-      if (!previews.active && layout.open && layout.open !== 'terminal')
-        previews.active = layout.open;
-    });
+    if (legacy && enabled && project) {
+      legacy = false;
+      restore(readDock(stored('uuli.workbench.' + project)));
+      return;
+    }
+    if (!pending) return;
+    if (pending.open === 'teams') {
+      if (teamsAvailable === undefined) return;
+      if (teamsAvailable) previews.active = 'teams';
+    } else {
+      if (!enabled) return;
+      // Remember terminal sizing without starting a shell on navigation.
+      if (local || pending.open === 'changes') {
+        expanded = !!pending.expanded;
+        previews.active = pending.open;
+      }
+    }
+    pending = undefined;
   });
   $effect(() => {
     if (selected) last = selected;
     else expanded = false;
-    if (!storage) return;
+    if (!storage || pending || legacy) return;
+    // Store only geometry and pane choices, never commands, filenames or preview URLs.
+    const layout: Dock = {
+      ...dock,
+      open: teams ? 'teams' : selected,
+      team: teams ? dock.team : undefined,
+      expanded: selected && expanded ? true : undefined
+    };
     try {
-      localStorage.setItem(storage, JSON.stringify({ ...dock, open: selected }));
+      localStorage.setItem(storage, JSON.stringify(layout));
     } catch {
       /* This window only. */
     }
   });
-  const right = $derived(dock.side === 'right' && width >= 700);
-  const full = $derived(!enabled || expanded || (!right && height < splitHeight));
+  const app = $derived(!!previews.current?.app);
   $effect.pre(() => {
-    covered = !!selected && full;
+    if (previews.current?.app) expanded = false;
   });
-  const size = $derived(dimension(right ? dock.width : dock.height, right ? width : height, right));
+  const panel = $derived(teamPane(width, dock.width));
+  const right = $derived(dock.side === 'right');
+  const full = $derived(
+    (right ? panel.full : height < splitHeight) || (!teams && (expanded || (!app && !enabled)))
+  );
+  $effect.pre(() => {
+    previews.canMoveDock = right ? height >= splitHeight : !panel.full;
+  });
+  $effect.pre(() => {
+    covered = (!!selected || teams) && full;
+  });
+  const size = $derived(
+    !right
+      ? dimension(dock.height, height, false)
+      : app
+        ? dimension(dock.appWidth ?? Math.max(484, Math.min(1000, width * 0.51)), width, true)
+        : panel.size
+  );
   const tabs = $derived(previews.tabs.filter((t) => (selected === 'checks' ? t.log : !t.log)));
   const includes = (s: { chat: string }) => s.chat === chat || !!owners?.has(s.chat);
   const services = $derived(resources.servers.filter(includes));
@@ -113,10 +174,11 @@
     return tools.filter((tool) => tool.id !== 'changes');
   }
   export function canSplit() {
-    return width >= 700 || height >= splitHeight;
+    return !panel.full || height >= splitHeight;
   }
   export function split() {
-    if (height < splitHeight) dock.side = 'right';
+    if (panel.full) dock.side = 'bottom';
+    else if (height < splitHeight) dock.side = 'right';
     expanded = false;
   }
   export function show(tool: Tool, fullTab = false) {
@@ -131,12 +193,15 @@
   }
   export function toggle(tool?: Tool) {
     if (selected && (!tool || tool === selected)) close();
-    else show(tool ?? last);
+    else
+      show(
+        tool ?? (last && tools.some((t) => t.id === last) ? last : local ? 'preview' : 'changes')
+      );
   }
   function resize(value: number) {
-    const next = dimension(value, right ? width : height, right);
-    if (right) dock.width = next;
-    else dock.height = next;
+    if (!right) dock.height = dimension(value, height, false);
+    else if (app) dock.appWidth = dimension(value, width, true);
+    else dock.width = teamPane(width, value).size;
   }
   let drag: { id: number; from: number; initial: number; rtl: boolean } | undefined;
   function begin(e: PointerEvent & { currentTarget: HTMLButtonElement }) {
@@ -180,15 +245,15 @@
   }}
 />
 
-{#if !enabled}
+{#if !enabled && !teams && !app}
   {@render children()}
 {:else}
   <section
     aria-label="Workbench"
     class:split-right={right}
     class="bg-surface-page min-w-0 min-h-0 flex-col shrink-0"
-    class:flex={!!selected}
-    class:hidden={!selected}
+    class:flex={!!selected || teams}
+    class:hidden={!selected && !teams}
     class:absolute={full}
     class:inset-0={full}
     class:z-20={full}
@@ -204,14 +269,19 @@
       <button
         class="handle"
         class:vertical={right}
-        aria-label="Resize workbench"
+        aria-label={teams ? 'Resize teams panel' : 'Resize workbench'}
         title="Drag or use arrow keys to resize. Double-click to reset."
         onpointerdown={begin}
         onpointermove={move}
         onlostpointercapture={() => (drag = undefined)}
         onkeydown={adjust}
-        ondblclick={() => resize(right ? readDock().width : readDock().height)}
+        ondblclick={() => {
+          if (app && right) delete dock.appWidth;
+          else resize(right ? readDock().width : readDock().height);
+        }}
       ></button>
+    {/if}
+    {#if enabled && !full && !teams}
       <nav
         aria-label="Workbench panels"
         class="@container flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto p-1.5 border-b border-border-subtle text-small bg-surface-card"
@@ -238,14 +308,14 @@
           </button>
         {/each}
         <div class="ms-auto"></div>
-        {#if width >= 700 && height >= splitHeight}
-          {@const position = right ? 'Dock at bottom' : 'Dock on right'}
+        {#if previews.canMoveDock}
+          {@const position = previews.dockAction}
           <button
             class={button}
             title={position}
             aria-label={position}
             onclick={() => {
-              dock.side = right ? 'bottom' : 'right';
+              previews.moveDock();
               expanded = false;
             }}
           >
@@ -272,7 +342,7 @@
         </button>
       </nav>
     {/if}
-    {#if selected === 'preview' || selected === 'checks'}
+    {#if enabled && (selected === 'preview' || selected === 'checks')}
       {#if tabs.length}
         <div
           class="flex min-w-0 shrink-0 gap-1 items-center overflow-x-auto border-b border-border-subtle text-caption p-1"
@@ -362,7 +432,7 @@
               <button
                 class="flex items-center gap-2 w-full min-h-9 px-2 rounded-8 hover:bg-surface-card-hover disabled:opacity-60"
                 disabled={!s.ready}
-                onclick={() => void controlPreview(s, 'openPreview')}
+                onclick={() => previews.openView(serviceView(chat, s))}
               >
                 <Icon name="globe" size={16} /><span class="truncate" title={name}>
                   {name}

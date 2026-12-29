@@ -460,6 +460,79 @@ test('a Plan reviewer can request, inspect and stop its own preview without comm
   }
 });
 
+test('team preview resolves a saved launch on the worker path and requests setup only for a fresh checkout', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('Mac dependency setup');
+  const { turn, chat, mem } = await setup('codex', '');
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, projectKey } = await import('../src/lib/server/folder-defaults.ts');
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { activateWorkerPermissions, envelopePermissions } =
+    await import('../src/lib/server/live/worker-grants.ts');
+  const { workerPreviewSession } = await import('../src/lib/server/live/preview-session.ts');
+  const { developmentFor, projectOptions } = await import('../src/lib/server/live/development.ts');
+  const source = join(realpathSync(root), 'home', 'Greenhouse');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  const folder = (await createFolder('Greenhouse'))!.id;
+  await saveDefaults(folder, {
+    project: '~/Greenhouse',
+    isolated: true,
+    development: {
+      command,
+      port: 4321,
+      install: 'npm install',
+      browser: 'Default',
+      credentials: [],
+      files: []
+    }
+  });
+  await moveChats([chat], folder);
+  await mem.setSetting(projectKey(chat), source);
+  session.worktree!.source = source;
+  session.folder = session.worktree!.folder = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
+  const controller = new AbortController();
+  workers.set(chat, {
+    turnSession: session.id,
+    controller
+  } as import('../src/lib/server/workflows/active.ts').Worker);
+  const grant = envelopePermissions('parent', [folder], {
+    version: 1,
+    project: { path: source, baseBranch: 'main' },
+    posture: 'auto_worktree',
+    allowLocalPreviews: true,
+    maxConcurrency: 2,
+    approvedProviders: [{ cli: 'codex', profileId: 'primary' }]
+  });
+  const release = activateWorkerPermissions(session, grant, controller.signal, 'auto');
+  turn.write!.session = workerPreviewSession(session);
+  try {
+    assert.ok(release);
+    writeFileSync(
+      join(session.folder, 'package.json'),
+      JSON.stringify({ scripts: { dev: 'app' } })
+    );
+    const scripts = (s?: Session) => projectOptions(folder, '~/Greenhouse', true, false, s);
+    assert.deepEqual((await scripts(session))?.scripts, ['npm run dev']);
+    assert.deepEqual((await scripts())?.scripts, []);
+    assert.deepEqual(
+      (await scripts({ ...session, worktree: { ...session.worktree!, source: root } }))?.scripts,
+      []
+    );
+    const configuration = (await developmentFor(session))!.launch.name;
+    const start = () => manageServer(turn, { action: 'start', configuration });
+    assert.match((await start()).notes.join(' '), /run_command for npm install/);
+    assert.equal(permitAsks().length, 0);
+    mkdirSync(join(session.folder, 'node_modules'));
+    // The preview can now reach its own review, never running setup itself.
+    await decline(start(), 'dev-server');
+  } finally {
+    controller.abort();
+    release?.();
+    workers.delete(chat);
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+});
+
 test('a reviewed Auto step leases one preview, reuses it across edits and cannot cycle ports after stop', async () => {
   const { turn, chat, decisions } = await setup('claude', '');
   const { workers } = await import('../src/lib/server/workflows/active.ts');
@@ -538,7 +611,11 @@ test('a reviewed Auto step leases one preview, reuses it across edits and cannot
     workers.set(chat, { ...worker });
     failStart = true;
     const automatic = { command: cmd, action: 'start' as const };
-    assert.match((await manageServer(turn, automatic)).notes[0], /dependency is missing/);
+    const failed = await manageServer(turn, automatic);
+    assert.match(failed.notes[0], /dependency is missing/);
+    assert.match(failed.notes[0], /One Auto correction/);
+    const unsupported = await manageServer(turn, { ...automatic, command: 'npm run something' });
+    assert.match(unsupported.notes[0], /outside the approved preview.*One Auto correction/);
     failStart = false;
     assert.equal((await manageServer(turn, automatic)).actionOutcome, 'changed');
     assert.equal(permitAsks().length, 0);
@@ -811,7 +888,12 @@ test('private folder setup needs review in Auto and launches only the approved s
   session.folder = session.worktree!.folder = mkdtempSync(join(realpathSync(tmpdir()), 'pv-'));
   session.worktree!.initial = 'b'.repeat(40);
   turn.write!.credentialSignal = turn.signal;
-  assert.ok(await developmentFor(session));
+  const saved = await developmentFor(session);
+  assert.ok(saved);
+  // Workers select the absolute path even when the folder saves ~/Garden.
+  await mem.setSetting(projectKey(chat), source);
+  assert.equal((await developmentFor(session, saved.launch.name))?.stamp, saved.stamp);
+  assert.equal(await developmentFor(session, 'different app'), undefined);
   assert.equal(await developmentFor({ ...session, worktree: undefined }), undefined);
   assert.equal(
     await developmentFor({ ...session, worktree: { ...session.worktree!, source: root } }),
@@ -821,6 +903,7 @@ test('private folder setup needs review in Auto and launches only the approved s
     (await manageServer(turn, { action: 'status' })).notes.join(' '),
     /configured on port 4321/
   );
+  await mem.setSetting(projectKey(chat), project);
   await decline(manageServer(turn, { action: 'start' }), 'dev-server');
   assert.deepEqual(calls, []);
   turn.write!.previewIntent = previewIntent('Start the server and open the preview');
@@ -1715,5 +1798,150 @@ test('preview MCP images follow the read gate and share reply slots only on requ
     usePreviewInspectRunner();
     closeTurn(turn);
     await stopPreview(session.id);
+  }
+});
+
+test('a result reuses the live parent app across worktrees without adopting its controls', async () => {
+  const { turn, chat, mem } = await setup('codex', '');
+  const { db } = mem;
+  const { checkoutIdentity } = await import('../src/lib/server/live/checkout-identity.ts');
+  const { treeKey } = await import('../src/lib/server/folder-defaults.ts');
+  const { startSession, stopSession, sessionOf } =
+    await import('../src/lib/server/live/session.ts');
+  const { controlPreview } = await import('../src/lib/server/live/result-preview.ts');
+  const { workflowResults } = await import('../src/lib/server/workflows/results.ts');
+  const home = realpathSync(process.env.UULI_SCAN_HOME!);
+  const source = join(home, 'Orchard preview');
+  const common = join(source, '.git');
+  const entry = '<script type="module" src="./main.js"></script>';
+  function checkout(name: string) {
+    const folder = join(home, 'Uuli Worktrees', name);
+    const registration = join(common, 'worktrees', name);
+    const branch = 'uuli/' + name;
+    mkdirSync(registration, { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, '.git'), 'gitdir: ' + registration + '\n');
+    writeFileSync(join(registration, 'gitdir'), join(folder, '.git') + '\n');
+    writeFileSync(join(registration, 'commondir'), '../..\n');
+    writeFileSync(join(registration, 'HEAD'), 'ref: refs/heads/' + branch + '\n');
+    writeFileSync(join(folder, 'index.html'), entry);
+    writeFileSync(join(folder, 'main.js'), 'export const title="Orchard";');
+    writeFileSync(
+      join(folder, 'style.css'),
+      'body {color:' + (name === 'live' ? 'green' : 'red') + '}'
+    );
+    return {
+      folder,
+      branch,
+      common,
+      source,
+      identity: { folder: checkoutIdentity(folder), common: checkoutIdentity(common) }
+    };
+  }
+  const parent = checkout('live'),
+    result = checkout('combined');
+  const created = startSession(chat, parent.folder, { folders: [] }, Date.now(), parent);
+  assert.ok(created.ok);
+  session = { ...created.session, commandsFine: true };
+  turn.write!.session = session;
+  assert.equal(sessionOf(chat)?.id, session.id);
+  const child = (await createChat({ context: 'handoff:' + chat })).id;
+  await mem.setSetting(treeKey(child), result);
+  const run = 'orchard-run',
+    line = 'orchard-summary',
+    task = 'orchard-merge';
+  await db.query(
+    "insert into workflow_runs(id,parent_chat_id,status,title,stages) values($1,$2,'running','Orchard',$3)",
+    [run, chat, JSON.stringify([{ id: task, project: source, integrate: true }])]
+  );
+  const snapshot = {
+    worktreePath: result.folder,
+    branch: result.branch,
+    commit: revision,
+    diffStats: { files: ['index.html', 'main.js', 'style.css'] }
+  };
+  await db.query(
+    "insert into workflow_tasks(id,run_id,stage_id,child_chat_id,status,title,brief,target,workspace,receipt,finished_at) values($1,$2,$1,$3,'completed','Combine','Combine','{}',$4,'{}',now())",
+    [task, run, child, JSON.stringify({ checkout: result.folder, snapshot, integrated: true })]
+  );
+  const card = async (verify = false) => (await workflowResults(chat, line, verify))[0]?.copy;
+  const attempt = () => controlPreview(chat, line, task, 'preview');
+  const req = { action: 'start' as const, port: 4321, command: 'npm run dev' };
+  const launch = manageServer(turn, req);
+  try {
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const first = permitAsks()[0];
+    assert.equal(first?.local?.preview, 'dev-server');
+    await db.query("update workflow_runs set status='completed',updated_at=now() where id=$1", [
+      run
+    ]);
+    await db.query(
+      "insert into workflow_events(id,run_id,kind,payload) values($1,$2,'parent_summary',$3)",
+      [line, run, JSON.stringify({ state: 'posted' })]
+    );
+    await db.query(
+      "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','Done',$3)",
+      [line, chat, JSON.stringify({ runs: [{ id: run }] })]
+    );
+    assert.equal((await card())?.starting, true);
+    assert.equal(await attempt(), 'busy');
+    assert.equal(permitAsks().length, 1);
+    assert.ok(answerPermit(first.id, first.code, true));
+    assert.equal((await launch).actionOutcome, 'changed');
+    const live = await card(true);
+    assert.equal(live?.preview, 'http://127.0.0.1:4321/');
+    assert.equal(live.parentPreview, true);
+    const { POST } = await import('../src/routes/api/chats/[id]/preview/+server.ts');
+    const openView = (url: string, owner = chat) =>
+      POST({
+        params: { id: owner },
+        request: new Request('http://127.0.0.1/api/chats/' + owner + '/preview', {
+          method: 'POST',
+          body: JSON.stringify({ target: { line, task, url }, check: false })
+        })
+      } as Parameters<typeof POST>[0]);
+    const response = await openView(live.preview);
+    assert.equal((await response.json()).url, live.preview);
+    await assert.rejects(openView('http://127.0.0.1:4322/'), { status: 409 });
+    await assert.rejects(openView(live.preview, child), { status: 409 });
+    assert.equal(live.control, undefined);
+    assert.equal(live.staticPreview, undefined);
+    assert.equal(await attempt(), 'ready');
+    assert.equal(await controlPreview(chat, line, task, 'stop', session.id), 'unavailable');
+    assert.equal(await controlPreview(chat, line, task, 'restart', session.id), 'unavailable');
+    assert.equal(running, true);
+    assert.equal(permitAsks().length, 0);
+    session.commandsFine = false;
+    assert.equal((await card())?.preview, undefined);
+    session.commandsFine = true;
+    running = false; // The process can disappear after the first successful HTTP probe.
+    assert.equal((await card(true))?.preview, undefined);
+    running = true;
+    writeFileSync(join(parent.folder, 'main.js'), 'export const title="Other project";');
+    assert.equal((await card())?.preview, undefined);
+    writeFileSync(join(parent.folder, 'main.js'), 'export const title="Orchard";');
+    writeFileSync(join(parent.folder, 'index.html'), 'Another app');
+    assert.equal((await card())?.preview, undefined);
+    writeFileSync(join(parent.folder, 'index.html'), entry);
+    clean = false;
+    assert.equal((await card())?.preview, undefined);
+    clean = true;
+    assert.ok((await card())?.preview);
+    await db.query(
+      "insert into workflow_runs(id,parent_chat_id,status,title,stages) values('later',$1,'running','Another team','[]')",
+      [chat]
+    );
+    assert.equal((await card())?.preview, undefined);
+    await db.query("delete from workflow_runs where id='later'");
+    stopSession(chat);
+    assert.equal((await card())?.preview, undefined);
+  } finally {
+    clean = true;
+    for (const pending of permitAsks())
+      if (pending.chat === chat) answerPermit(pending.id, pending.code, false);
+    await launch;
+    await stopPreview(session.id);
+    stopSession(chat);
   }
 });

@@ -1,8 +1,6 @@
 import { standInSchema } from './stand-in.ts';
-import { policySchema } from './policy.ts';
-import { chainStages } from '../../chats/handoff-plan.ts';
-import { pathProblem } from '../../chats/workflow-paths.ts';
 import { z } from 'zod';
+import { offered } from '../../permits/run-access.ts';
 import { workerCommand } from '../live/worker-commands.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import type { ChatBatch, ChatSelection } from '../../permits/types.ts';
@@ -69,7 +67,7 @@ const stage = z.strictObject({
   workspace: z.enum(['new_worktree', 'shared_worktree']).optional(),
   gate: z.enum(['pause', 'auto']).optional()
 });
-export const proposedChain = z.array(stage).min(1).max(20);
+// Historical launch cards still refer to these shapes for display.
 const reviewed = stage
   .omit({ provider: true, model: true, reasoning: true, specialist: true })
   .required()
@@ -85,220 +83,79 @@ export type ResolvedStage = Pick<
   agentId: string;
 };
 
-// The approval can change who does the work, but cannot introduce a new
-// provider, an unreviewed step, a checkout path or a permission grant.
-export function reviewedChains(batch: ChatBatch, value: unknown, developer: boolean) {
-  const parsed = z.array(z.array(reviewed).max(20)).length(batch.tasks.length).safeParse(value);
-  if (!parsed.success) return;
-  for (const [i, steps] of parsed.data.entries()) {
-    if (steps.length !== (batch.tasks[i].chain?.length ?? 0)) return;
-    if (steps.some((s, j) => !!s.path !== !!batch.tasks[i].chain?.[j].path)) return;
-    if (steps.some((s) => s.path) && pathProblem(chainStages(steps, (id) => id))) return;
-    for (const [j, s] of steps.entries()) {
-      if (
-        s.path &&
-        (hasToken(s.path.name ?? '') ||
-          (s.path.integrate && s.mode === 'plan') ||
-          s.workspace !== (s.path.filesFrom ? 'shared_worktree' : 'new_worktree'))
-      )
-        return;
-      const agent = batch.specialists?.find((a) => a.id === s.agentId);
-      if (
-        !agent ||
-        (agent.profile && !agent.spec) ||
-        hasToken(s.goal) ||
-        hasToken(agent.instructions) ||
-        (!j && s.workspace !== 'new_worktree')
-      )
-        return;
-      if (
-        !['plan', 'ask'].includes(s.mode) &&
-        (!developer || batch.developer !== 'isolated' || !agent.preferred || agent.managedOnly)
-      )
-        return;
-    }
-  }
-  return parsed.data;
-}
+const workerPickSchema = z
+  .strictObject({
+    cli: workerFields.provider.unwrap(),
+    profileId: z.string().min(1),
+    model: z.string(),
+    effort: z.string()
+  })
+  .nullable()
+  .array();
 
 export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelection | undefined {
   if (!selection || typeof selection !== 'object') return;
-  const {
-    chains,
-    selected,
-    worktrees,
-    commands,
-    autoEdits,
-    autoCommands,
-    autoPreviews,
-    starterPackage,
-    commandPrefixes,
-    autoSave,
-    developer,
-    briefs,
-    specialists,
-    overrides,
-    gates,
-    modes
-  } = selection as Partial<ChatSelection>;
-  const n = batch.tasks.length;
-  if (
-    !Array.isArray(selected) ||
-    !selected.length ||
-    selected.length > n ||
-    new Set(selected).size !== selected.length ||
-    selected.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= n) ||
-    typeof worktrees !== 'boolean' ||
-    typeof commands !== 'boolean' ||
-    typeof autoSave !== 'boolean' ||
-    (developer !== undefined && typeof developer !== 'boolean') ||
-    (developer && (!batch.developer || worktrees)) ||
-    (worktrees && !batch.base) ||
-    (batch.requiresCopy && !worktrees && !developer) ||
-    (batch.requiresCopy &&
-      developer &&
-      batch.developer === 'direct' &&
-      batch.tasks.some((t) => t.preview)) ||
-    (!worktrees && !(developer && batch.developer === 'isolated') && (commands || autoSave)) ||
-    (commandPrefixes !== undefined && (!commands || !prefixes.safeParse(commandPrefixes).success))
-  )
-    return;
-  if (
-    briefs !== undefined &&
-    (!Array.isArray(briefs) ||
-      briefs.length !== n ||
-      briefs.some((v) => typeof v !== 'string' || !v.trim() || v.length > 16000))
-  )
-    return;
-  if (
-    specialists !== undefined &&
-    (!Array.isArray(specialists) ||
-      specialists.length !== n ||
-      specialists.some(
-        (id) =>
-          typeof id !== 'string' ||
-          (id && !batch.specialists?.some((a) => a.id === id && !a.specialty))
-      ))
-  )
-    return;
-  if (
-    overrides !== undefined &&
-    (!Array.isArray(overrides) ||
-      overrides.length !== n ||
-      overrides.some(
-        (id, i) =>
-          typeof id !== 'string' ||
-          (id &&
-            (!batch.specialists?.some(
-              (a: { id: string; profile?: boolean }) => a.profile && a.id === id
-            ) ||
-              !batch.specialists?.some(
-                (a: { id: string; profile?: boolean }) => !a.profile && a.id === specialists?.[i]
-              )))
-      ))
-  )
-    return;
-  if (
-    gates !== undefined &&
-    (!Array.isArray(gates) ||
-      gates.length !== n ||
-      gates.some((g) => g !== 'pause' && g !== 'auto'))
-  )
-    return;
-  if (
-    modes !== undefined &&
-    (!Array.isArray(modes) ||
-      modes.length !== n ||
-      modes.some(
-        (m, i) =>
-          !['plan', 'ask', 'auto', 'edits', 'approve'].includes(m) ||
-          (!developer && !['ask', 'plan'].includes(m)) ||
-          (!specialists?.[i] && m !== 'ask') ||
-          (!['ask', 'plan'].includes(m) &&
-            batch.specialists?.some(
-              (a) => a.id === (overrides?.[i] || specialists?.[i]) && a.managedOnly
-            ))
-      ))
-  )
-    return;
-
-  const hasChains = batch.tasks.some((t) => t.chain);
-  const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
-  // Only a reviewed launch can extend Auto beyond the planner's proposed checks.
-  if (
-    (autoCommands !== undefined ||
-      autoPreviews !== undefined ||
-      autoEdits !== undefined ||
-      starterPackage !== undefined) &&
-    ((autoEdits !== undefined && typeof autoEdits !== 'boolean') ||
-      (autoCommands !== undefined && typeof autoCommands !== 'boolean') ||
-      (autoPreviews !== undefined &&
-        (typeof autoPreviews !== 'boolean' ||
-          !autoCommands ||
-          selected.some((i) => batch.tasks[i].preview))) ||
-      (starterPackage !== undefined &&
-        (starterPackage !== true ||
-          !(autoSave || autoEdits) ||
-          !selected.some((i) => steps?.[i].some((s) => s.mode === 'auto')))) ||
-      !developer ||
-      batch.developer !== 'isolated' ||
-      batch.resultsOnly ||
-      !selected.some((i) =>
-        batch.tasks[i].chain ? steps?.[i].some((s) => s.mode === 'auto') : modes?.[i] === 'auto'
-      ))
-  )
-    return;
-  const combine = steps?.some((chain) => chain.some((s) => s.path?.integrate));
-  if (
-    batch.resultsOnly &&
-    (worktrees ||
-      developer ||
-      !steps?.length ||
-      steps.some((chain) =>
-        chain.some(
-          (s) =>
-            s.mode !== 'plan' ||
-            !s.path ||
-            s.path.filesFrom ||
-            s.path.integrate ||
-            s.role === 'build'
-        )
-      ))
-  )
-    return;
-  if (combine && (selection as ChatSelection).combine !== true) return;
-  if (
-    hasChains &&
-    (!steps ||
-      (!batch.resultsOnly && !worktrees && !developer) ||
-      (developer && batch.developer !== 'isolated'))
-  )
-    return;
-  if (!hasChains && chains !== undefined) return;
-  const policy = policySchema.optional().safeParse((selection as ChatSelection).autonomy);
-  if (!policy.success || (policy.data && !steps)) return;
-  return {
-    ...(policy.data && { autonomy: policy.data }),
-    ...(steps ? { chains: steps } : {}),
-    ...(combine && { combine }),
-    ...((selection as ChatSelection).coordinate === true &&
-      steps?.some((c) => c.some((s) => s.path)) && { coordinate: true }),
-    ...(modes ? { modes: [...modes] } : {}),
-    ...(gates ? { gates: [...gates] } : {}),
-    ...(briefs ? { briefs: [...briefs] } : {}),
-    ...(specialists ? { specialists: [...specialists] } : {}),
-    ...(overrides ? { overrides: [...overrides] } : {}),
-    selected: [...selected],
-    ...(autoEdits !== undefined && { autoEdits }),
-    ...(autoCommands !== undefined && { autoCommands }),
-    ...(autoPreviews !== undefined && { autoPreviews }),
-    ...(starterPackage && { starterPackage }),
-    worktrees,
-    commands,
-    ...(commandPrefixes && {
-      commandPrefixes: [...new Set(commandPrefixes.map((s) => workerCommand(s)!))]
-    }),
-    autoSave,
-    ...(developer ? { developer } : {})
-  };
+  if (batch.envelope) {
+    const value = selection as Partial<ChatSelection>;
+    if (
+      !value.envelope ||
+      !Array.isArray(value.selected) ||
+      value.selected.length !== batch.tasks.length ||
+      value.selected.some((id, i) => id !== i)
+    )
+      return;
+    const files = value.shareFiles;
+    if (
+      batch.references?.length
+        ? !Array.isArray(files) ||
+          files.length > batch.references.length ||
+          files.some((i) => !Number.isSafeInteger(i) || i < 0 || i >= batch.references!.length) ||
+          new Set(files).size !== files.length
+        : files !== undefined
+    )
+      return;
+    const ids = value.taskProfiles;
+    let targets: ChatSelection['taskTargets'];
+    if (value.taskTargets !== undefined) {
+      const picks = workerPickSchema.safeParse(value.taskTargets);
+      if (
+        ids !== undefined ||
+        !picks.success ||
+        !batch.workerProfiles ||
+        picks.data.length !== batch.tasks.length
+      )
+        return;
+      targets = picks.data;
+      for (const [i, task] of batch.tasks.entries()) {
+        const pick = targets[i];
+        if (task.workerChoice ? !pick || !offered(batch.workerProfiles, pick) : pick !== null)
+          return;
+      }
+    }
+    if (!targets && ids === undefined && batch.tasks.some((t) => t.profileChoices?.length)) return;
+    if (
+      ids !== undefined &&
+      (!Array.isArray(ids) ||
+        ids.length !== batch.tasks.length ||
+        batch.tasks.some(
+          (task, i) =>
+            typeof ids[i] !== 'string' ||
+            !ids[i] ||
+            (ids[i] !== task.profileId && !task.profileChoices?.some((p) => p.profileId === ids[i]))
+        ))
+    )
+      return;
+    return {
+      ...(ids && { taskProfiles: ids }),
+      ...(targets && { taskTargets: targets }),
+      ...(files && { shareFiles: files }),
+      selected: value.selected,
+      envelope: value.envelope,
+      worktrees: true,
+      autoSave: false,
+      commands: false
+    };
+  }
+  // Historical cards can be dismissed, but cannot mint new grants.
+  return;
 }

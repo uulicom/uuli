@@ -2640,6 +2640,84 @@ test(
   }
 );
 
+test(
+  'a live Team chat post reaches the same Codex turn once, without a Send now restart',
+  { timeout: 12000 },
+  async (t) => {
+    const { useEmbedder, useReactor } = await import('@uuli/models');
+    const { ownAxes } = await import('./fake-embed.ts');
+    const { createChat, say, getChat, teamDeliveries, parentState, waiting, sendNow } =
+      await import('../src/lib/server/chats.ts');
+    const mem = await enable(true);
+    await mem.setSetting('access', { ...settings, liveReads: true, liveWrites: true });
+    useEmbedder(ownAxes());
+    useReactor(async () => null);
+    const { id } = await createChat({});
+    const runId = crypto.randomUUID();
+    await mem.db.query(
+      "insert into workflow_runs(id,parent_chat_id,title,status,stages) values($1,$2,'Garden','running','[]')",
+      [runId, id]
+    );
+    const w = wire();
+    t.after(() => {
+      useEmbedder(null);
+      useReactor(null);
+      w.stdout.end();
+    });
+    let attempts = 0;
+    useCliRunner(async (run) => {
+      if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+      attempts++;
+      const events: string[] = [];
+      const result = run.driver({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: (e) => {
+          events.push(JSON.stringify(e));
+          run.onLine?.(JSON.stringify(e));
+        }
+      });
+      w.ready();
+      const ok = await result;
+      return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+    });
+    const team = () => ({ run: runId, nonce: crypto.randomUUID() });
+    const initial = say(id, 'Check the project.', { team: team() });
+    await waitForUpload(() => w.writes.find((f) => f.method === 'turn/start'));
+    assert.equal(parentState(id, runId), 'coordinating');
+    assert.equal(parentState(id, 'another'), 'busy');
+    const accepted = Promise.withResolvers<string>();
+    const correction = say(id, 'Use dark mode.', { team: team(), onAccepted: accepted.resolve });
+    const line = await accepted.promise;
+    assert.equal(sendNow(id), false);
+    assert.deepEqual(waiting(id).joinable, []);
+    const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+    assert.match(JSON.stringify(frame.params), /Use dark mode/);
+    assert.equal(teamDeliveries(id, runId).get(line), 'sending');
+    assert.equal(teamDeliveries(id, 'another').size, 0);
+    w.receive({ id: frame.id, result: { turnId: 'turn' } });
+    await waitForUpload(() => teamDeliveries(id, runId).get(line) === 'sent' || undefined);
+    w.done();
+    const [first, second] = await Promise.all([initial, correction]);
+    assert.ok(first?.reply);
+    assert.equal(first.reply.id, second?.reply.id);
+    assert.equal(attempts, 1);
+    const messages = (await getChat(id))!.messages;
+    assert.equal(messages[2].trail?.followUps?.[0].line, line);
+    assert.equal(
+      (
+        await mem.db.query(
+          "select trail->>'teamDelivery' as delivery from chat_messages where id=$1",
+          [line]
+        )
+      ).rows[0].delivery,
+      'sent'
+    );
+    assert.equal(parentState(id, runId), 'idle');
+  }
+);
 const exampleQuestion = {
   id: 'color',
   question: 'Choose a color?',
@@ -3138,8 +3216,24 @@ test('a Codex parent launched before its team gets a fresh tool list and full pr
   await mem.setSetting('access', access);
   const chat = crypto.randomUUID();
   await mem.db.query("insert into chats(id,title) values($1,'Orchard')", [chat]);
-  const list = async () => {
-    const turn = openTurn({ agent, access, chat, firstLine: 1, now: new Date() })!;
+  const list = async (parent = false) => {
+    const turn = openTurn({
+      agent,
+      access,
+      chat,
+      firstLine: 1,
+      now: new Date(),
+      ...(parent
+        ? {
+            list: {
+              chat,
+              line: crypto.randomUUID(),
+              own: { text: '', sentences: [], quoted: [] },
+              done: []
+            }
+          }
+        : {})
+    })!;
     t.after(() => closeTurn(turn));
     turn.canStartChats = true;
     return (await localCatalog(turn))!;
@@ -3158,7 +3252,7 @@ test('a Codex parent launched before its team gets a fresh tool list and full pr
     );
   const before = await list();
   const names = before.spec.tools.map((tool) => tool.name);
-  assert.ok(!names.includes('workflow_plan'));
+  assert.ok(!names.includes('check_workers'));
   const thread = await open();
   const prior = crypto.randomUUID();
   thread.bindCodexTools!(names);
@@ -3174,9 +3268,9 @@ test('a Codex parent launched before its team gets a fresh tool list and full pr
     "insert into workflow_runs(id,parent_chat_id,title,status,stages) values ($1,$2,'Orchard','running','[]')",
     [crypto.randomUUID(), chat]
   );
-  const catalog = await list();
+  const catalog = await list(true);
   assert.equal(
-    catalog.spec.tools.find((tool) => tool.name === 'workflow_plan')?.deferLoading,
+    catalog.spec.tools.find((tool) => tool.name === 'check_workers')?.deferLoading,
     false
   );
   const w = wire();
@@ -3214,7 +3308,7 @@ test('a Codex parent launched before its team gets a fresh tool list and full pr
   assert.equal(await run, true);
   assert.ok(!w.writes.some((f) => f.method === 'thread/resume' || f.method === 'thread/unarchive'));
   const start = w.writes.find((f) => f.method === 'thread/start');
-  assert.match(JSON.stringify(start?.params), /workflow_plan/);
+  assert.match(JSON.stringify(start?.params), /check_workers/);
   assert.match(
     JSON.stringify(w.writes.find((f) => f.method === 'turn/start')),
     /Full history and latest message/
@@ -4234,6 +4328,34 @@ test('Codex missing image response times out without losing the text reply', asy
   assert.equal(await run, true);
   assert.match(events.join(''), /TEST-1/);
   assert.ok(events.some((e) => e.includes('image_generation') && e.includes('failed')));
+});
+
+test('Codex yields to a saved team review instead of sleeping for its own approval card', async () => {
+  for (const item of [{ type: 'sleep' }, { type: 'Extension', kind: 'clock.sleep' }]) {
+    const w = wire();
+    let checks = 0;
+    const run = codexApp({ ...base, stopForHandoff: () => ++checks === 2 })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.ready(false);
+    const wait = { ...item, id: 'normal' };
+    w.send('item/started', { ...ids, item: wait });
+    w.send('item/completed', { ...ids, item: wait });
+    w.send('item/started', { ...ids, turnId: 'previous', item: wait });
+    w.send('item/started', { ...ids, item: { ...item, id: 'approval' } });
+    // A natural completion would be too late. Only interrupt the current turn.
+    w.done();
+    assert.equal(await run, false);
+    assert.equal(checks, 2);
+    assert.deepEqual(
+      w.writes.filter((w) => w.method === 'turn/interrupt').map((w) => w.params),
+      [ids]
+    );
+  }
 });
 
 test('Codex progress describes image views, waits, plans and helper agents without exposing inputs', async () => {

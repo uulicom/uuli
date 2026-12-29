@@ -318,7 +318,7 @@ export async function startChat(
   const moveDraft = files.length > 0;
   const made = await runSave(async () => {
     return await createChat(
-      moveDraft ? '' : text,
+      '',
       context,
       choice,
       typeof from === 'object' ? from.folder : undefined

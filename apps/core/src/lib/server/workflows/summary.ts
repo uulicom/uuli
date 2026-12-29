@@ -1,3 +1,4 @@
+import { WorkflowError } from './errors.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isHttpError } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
@@ -13,11 +14,18 @@ import { openGate } from '../gate/index.ts';
 import { chatScope, othersEntered } from '../live/taint.ts';
 import { agentBrief } from './agent-chat.ts';
 import { teamRequest } from './observe.ts';
+import { orphanedReceipt } from './store-types.ts';
 import { batchRuns, ready, type SummaryRun } from './posted.ts';
 import { workerRead, workerJson, measured, type WorkerRead } from './telemetry.ts';
 
 type Notice = { id: string; parent: string; run: string; workflow: string | null; state: string };
-type Result = SummaryRun & { finalStep?: string; receipts: WorkerRead[]; version: number };
+type Result = SummaryRun & {
+  coordinated?: boolean;
+  summary?: string;
+  finalStep?: string;
+  receipts: WorkerRead[];
+  version: number;
+};
 
 function compact(row: WorkerRead) {
   const r = row.receipt;
@@ -86,7 +94,7 @@ export async function visibleSummary(tx: Tx, notice: Pick<Notice, 'run' | 'paren
   const { rows } = await tx.query<TitledChat & { context: string | null; hidden: boolean }>(
     `
     select distinct c.id,c.title,c.created_at,c.title_private,c.context,
-      (t.child_chat_id is null and t.receipt is not null) or
+      ${orphanedReceipt} or
       c.archived_at is not null or c.folder_id is distinct from r.folder_id
         or (c.id<>$2 and c.context is distinct from 'handoff:'||$2) as hidden
     ${batchRuns} left join workflow_tasks t on t.run_id=r.id
@@ -164,7 +172,7 @@ async function writeSummary(notice: Notice, runs: Result[], context: string | nu
           })
       );
       if (!result.ok || typeof result.value !== 'string' || !result.value.trim())
-        throw Error('Missing summary');
+        throw new WorkflowError('provider_failed', 'The team summary was empty.');
       return {
         text: gate.standIns.final(result.value.trim(), { to: 'own' }),
         ms: Date.now() - started,
@@ -181,6 +189,8 @@ async function deliver(db: Db, notice: Notice) {
   const { rows: runs } = await db.query<Result>(
     `
     select r.id,r.title,r.status,r.version,r.current_stage_index=jsonb_array_length(r.stages)-1 as final,
+    r.stages->0 ? 'envelope' as coordinated,
+    (select payload->>'summary' from workflow_events where run_id=r.id and kind='team_finished' order by created_at desc limit 1) as summary,
     case when r.stages->0 ? 'dependsOn' then r.stages->-1->>'name' end as "finalStep",
     coalesce((select jsonb_agg(to_jsonb(w) order by stage.ordinality,t.id)
       from jsonb_array_elements(r.stages) with ordinality stage
@@ -202,7 +212,13 @@ async function deliver(db: Db, notice: Notice) {
     run?.finalStep && run.final && ['completed', 'waiting_gate'].includes(run.status)
       ? run.receipts.at(-1)?.receipt?.summary
       : undefined;
-  const review = final ? run!.finalStep + '\n\n' + final : undefined;
+  // The parent already wrote the answer. Keep the result link and its
+  // deliverables but do not call a second model or quote the last worker.
+  const review = run?.coordinated
+    ? run.summary || localSummary(runs)
+    : final
+      ? run!.finalStep + '\n\n' + final
+      : undefined;
   if (!review && notice.state === 'pending') {
     const claimed = await db.query(
       `update workflow_events set payload=payload||'{"state":"writing"}'::jsonb

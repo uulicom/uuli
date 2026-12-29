@@ -45,15 +45,21 @@ const builders = { ...core.BUILDERS };
 test('handoff tools seal file passages and record only the gated result', async () => {
   await sayRule('garden fence');
   for (const name of [
-    'handoff_work',
+    'spawn_worker',
+    'message_worker',
+    'check_workers',
+    'control_workers',
     'handoff_status',
+    // Retained exit policies also apply to historical handoff records.
+    'handoff_work',
+    'start_chats',
     'workflow_plan',
     'team_message',
-    'report_handoff',
-    'report_blocker',
     'propose_stage_complete',
     'reply_to_worker',
     'manage_handoffs',
+    'report_handoff',
+    'report_blocker',
     'escalate_to_user'
   ] as const) {
     const exit = ('live:' + name) as Exit;
@@ -64,9 +70,9 @@ test('handoff tools seal file passages and record only the gated result', async 
     assert.ok(!JSON.stringify(row).includes(FINE));
   }
 });
-test('local handoff endpoint scopes proposals and reports to the active child', async () => {
+test('local handoff endpoint scopes questions and reports to the active child', async () => {
   const { workers } = await import('../src/lib/server/workflows/active.ts');
-  const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+  const { track, trackedWorker } = await import('./workflow-fixture.ts');
   const parent = crypto.randomUUID(),
     child = crypto.randomUUID();
   await mem.db.query("insert into chats(id,title) values($1,'Parent'),($2,'Worker')", [
@@ -86,7 +92,6 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
     mem.db,
     ids
   );
-  worker.run.stages[0].interaction = 'collaborate';
   workers.set(child, worker);
   const agent = { cli: 'claude' as const };
   const turn = openTurn({
@@ -122,15 +127,14 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       turn.native = mode === 'native' ? ({ trusted: true } as typeof turn.native) : undefined;
       const catalog = await localCatalog(turn, mode === 'compact');
       const tools = catalog!.spec.tools;
-      for (const name of [
-        'report_handoff',
-        'report_blocker',
-        'escalate_to_user',
-        'propose_stage_complete'
-      ]) {
+      for (const name of ['report_handoff', 'report_blocker', 'escalate_to_user']) {
         assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, mode + ' ' + name);
       }
-      assert.ok(!tools.some((t) => t.name === 'handoff_work'));
+      assert.ok(
+        !tools.some((t) =>
+          ['spawn_worker', 'message_worker', 'check_workers', 'control_workers'].includes(t.name)
+        )
+      );
     }
     const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
     const pending = invoke('report_blocker', {
@@ -158,38 +162,15 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
     assert.match(await pending, /Three rows/);
     assert.ok(!permitAsks().some((a) => a.id === card.id));
     assert.match(
-      await invoke('propose_stage_complete', {
-        summary: 'First draft',
-        artifactTitle: 'Spec',
-        criteriaMet: ['Fit'],
-        artifactContent: 'A small design',
-        builds: [
-          { id: 'spec', title: 'Contract', brief: 'Share the types', wave: 1 },
-          {
-            id: 'ui',
-            title: 'Layout',
-            brief: 'Use the types',
-            wave: 2,
-            scopePaths: ['src/ui'],
-            acceptanceCriteria: ['Render the board']
-          }
-        ]
-      }),
-      /Only the user/
-    );
-    assert.match(
       await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked' }),
       /exact question/
     );
     const guidance = 'Should I add a sample entry?';
     assert.match(
       await invoke('report_handoff', { summary: 'Missing example', outcome: 'blocked', guidance }),
-      /pause for user input/
+      /Result received/
     );
     assert.equal(worker.report?.guidance, guidance);
-    assert.equal(worker.proposal?.artifactContent, 'A small design');
-    assert.equal(worker.proposal?.builds?.[1].wave, 2);
-    assert.deepEqual(worker.proposal?.builds?.[1].scopePaths, ['src/ui']);
     assert.deepEqual(worker.run.artifacts, {});
     const { withHistory } = await import('../src/lib/server/diagnostics.ts');
     const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
@@ -198,7 +179,7 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       const delivered = await withHistory(history, () =>
         invoke('report_handoff', { summary: 'Done', outcome: 'completed' })
       );
-      assert.match(delivered, /Result received.*user alignment/);
+      assert.match(delivered, /Result received/);
       const { result } = JSON.parse(delivered);
       assert.ok(!result.isError);
       assert.equal(result._meta['uuli/outcome'], 'changed');
@@ -219,7 +200,7 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
     }
     assert.equal(worker.report?.summary, 'Done');
     const { receipt } = await import('../src/lib/server/workflows/receipt.ts');
-    const { collectReceipt } = await import('../src/lib/server/workflows/runtime.ts');
+    const { collectReceipt } = await import('../src/lib/server/workflows/observed.ts');
     const report = {
       summary: 'Done',
       outcome: 'completed',
@@ -229,7 +210,7 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       ]
     };
     worker.checks = [];
-    assert.match(await invoke('report_handoff', report), /user alignment/);
+    assert.match(await invoke('report_handoff', report), /Result received/);
     const native = receipt('Done', worker.report);
     await collectReceipt(child, null, native);
     assert.deepEqual(
@@ -237,7 +218,7 @@ test('local handoff endpoint scopes proposals and reports to the active child', 
       report.checks.map((c) => ({ ...c, source: 'reported' }))
     );
     worker.checks = [{ name: ' TYPE   check ', passed: false }];
-    assert.match(await invoke('report_handoff', report), /pause for user input/);
+    assert.match(await invoke('report_handoff', report), /Result received/);
     const mixed = receipt('Done', worker.report);
     await collectReceipt(child, null, mixed);
     assert.deepEqual(mixed.checks, [

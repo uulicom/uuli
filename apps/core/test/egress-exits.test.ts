@@ -421,6 +421,8 @@ describe('what may start a process or fetch', () => {
       'Apple Git inside sandbox-exec, with fixed local worktree and verification arguments on a start click',
     'apps/core/src/lib/server/live/dev-server.ts#supervise':
       'A managed preview runs a checked command in its worktree sandbox or a specifically approved native launch with the user’s Mac permissions',
+    'apps/core/src/lib/server/live/box.ts#refreshPreviewSource':
+      'The Mac worker preview sandbox runs system rsync with fixed local arguments from its read-only checkout to its disposable project',
     'apps/core/src/lib/server/live/box.ts#runBoxed':
       "a work session's check or shell command, inside sandbox-exec with a profile made for its folder",
     'apps/core/src/lib/server/screen/look.ts#startEditor':

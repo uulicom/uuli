@@ -20,7 +20,7 @@
 <div role="group" aria-label="Workflow paths">
   {#each groups as group (group[0].id)}
     {@const branch = group.length > 1}
-    <div class="layer relative" class:branch>
+    <div class="layer relative" class:timed={group[0].observedLevel !== undefined} class:branch>
       {#if branch}
         <div
           class="flex items-center gap-1.5 py-1.5 ps-1 text-caption font-medium text-content-secondary"
@@ -45,7 +45,9 @@
                 ? 'border-border-subtle bg-surface-card'
                 : 'border-transparent'}"
         >
-          <div class="flex items-center gap-0.5">
+          <div
+            class="flex items-center gap-0.5 rounded-10 hover:bg-accent-surface focus-within:bg-accent-surface transition-colors motion-reduce:transition-none"
+          >
             {#snippet identity()}
               <span class="relative shrink-0 flex rounded-full bg-surface-window">
                 {#if row.spec}<WorkerIdentity spec={row.spec} size={31} iconOnly />{:else}<AgentFace
@@ -88,7 +90,7 @@
             {/snippet}
             {#if row.href}
               <a
-                class="pressable group flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:bg-surface-card-hover hover:text-content-link"
+                class="pressable group flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:text-content-link focus-visible:text-content-link"
                 href={row.href}
                 aria-label={'Open chat · ' + row.number + ' ' + row.title + ' · ' + row.name}
                 title={'Open chat · ' + row.name + ' (' + row.number + ')'}
@@ -106,7 +108,7 @@
               aria-label={row.href ? 'Step details · ' + row.number + ' ' + row.title : undefined}
               title={open ? 'Hide step details' : 'Show step details'}
               aria-expanded={open}
-              class="pressable flex items-center gap-2 rounded-8 text-start hover:bg-surface-card-hover {row.href
+              class="pressable group flex items-center gap-2 rounded-8 text-start hover:text-content-link focus-visible:text-content-link {row.href
                 ? 'shrink-0 justify-center me-1 size-8 relative before:absolute before:start-0 before:h-4 before:border-s before:border-border-control'
                 : 'min-w-0 flex-1 px-2 py-2'}"
               onclick={async (event) => {
@@ -121,7 +123,8 @@
               <Icon
                 name="chevron-right"
                 size={15}
-                class={'shrink-0 text-content-secondary ' + (open ? 'rotate-90' : '')}
+                class={'shrink-0 text-content-secondary group-hover:text-content-link group-focus-visible:text-content-link ' +
+                  (open ? 'rotate-90' : '')}
               />
             </button>
           </div>
@@ -131,7 +134,11 @@
               {#if inputs.length}
                 <div>
                   <p class="text-caption font-medium">
-                    {row.stage.integrate ? 'Combines files from' : 'After'}
+                    {row.stage.integrate
+                      ? 'Combines files from'
+                      : row.observedLevel !== undefined
+                        ? 'Uses inputs from'
+                        : 'After'}
                   </p>
                   {#each inputs as input}
                     {#if input.href}
@@ -173,7 +180,7 @@
 </div>
 
 <style>
-  .layer:not(:last-child)::after {
+  .layer:not(.timed, :last-child)::after {
     position: absolute;
     content: '';
     inset-inline-start: 1.5rem;

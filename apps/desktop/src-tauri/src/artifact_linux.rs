@@ -29,19 +29,44 @@ for (const key of ['copy','paste','cut','dragstart','drop'])
   addEventListener(key,e=>{e.preventDefault();e.stopImmediatePropagation()},true);
 "#;
 
+// The ticket names the initial document. Native request URLs can also
+// contain query strings, fragments and escaped asset names.
+fn at_origin(origin: &str, uri: &str) -> bool {
+    uri.strip_prefix(origin)
+        .is_some_and(|path| path.starts_with('/'))
+}
+
+enum Source {
+    Document(String),
+    App(String),
+}
+
 // The Rust bindings omit the filter store. WebKit needs a writable directory
 // for the compiled rules only. No page content enters this directory.
-mod offline {
+mod filtered {
     use super::*;
     use glib::translate::ToGlibPtr;
     use std::{ffi::CString, os::unix::fs::DirBuilderExt, path::PathBuf, ptr};
 
     const RULES: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}]"#;
 
+    pub(super) fn filters(origin: Option<&str>) -> Option<glib::Bytes> {
+        let Some(origin) = origin else {
+            return Some(glib::Bytes::from_static(RULES));
+        };
+        // Keep the port boundary in the rule. A prefix like :4100 must not allow :41001.
+        let mut rules: Vec<serde_json::Value> = serde_json::from_slice(RULES).ok()?;
+        rules.push(serde_json::json!({
+            "trigger":{"url-filter":format!("^{}/",origin.replace('.',r"\."))},
+            "action":{"type":"ignore-previous-rules"}
+        }));
+        Some(glib::Bytes::from_owned(serde_json::to_vec(&rules).ok()?))
+    }
+
     struct Pending {
         page: glib::WeakRef<WebView>,
         directory: PathBuf,
-        document: String,
+        source: Source,
         state: Rc<Cell<i32>>,
     }
 
@@ -67,13 +92,22 @@ mod offline {
                 unsafe {
                     ffi::webkit_user_content_manager_add_filter(manager.to_glib_none().0, filter)
                 };
-                page.load_html(&pending.document, None);
+                match &pending.source {
+                    Source::App(url) => page.load_uri(url),
+                    Source::Document(html) => page.load_html(&document(html), None),
+                }
             }
         }
         unsafe { ffi::webkit_user_content_filter_unref(filter) };
     }
 
-    pub fn load(page: &WebView, html: &str, state: Rc<Cell<i32>>) -> Option<()> {
+    pub fn load(
+        page: &WebView,
+        source: Source,
+        origin: Option<&str>,
+        state: Rc<Cell<i32>>,
+    ) -> Option<()> {
+        let rules = filters(origin)?;
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).ok()?;
         let directory =
@@ -86,10 +120,9 @@ mod offline {
         let pending = Box::new(Pending {
             page: page.downgrade(),
             directory,
-            document: document(html),
+            source,
             state,
         });
-        let rules = glib::Bytes::from_static(RULES);
         // SAFETY: the asynchronous operation retains the store and input
         // bytes until installed runs, even if the UI releases its view.
         unsafe {
@@ -112,11 +145,20 @@ mod offline {
     }
 }
 
-fn isolated_page(html: &str, state: Rc<Cell<i32>>) -> Option<WebView> {
+fn isolated_page(source: Source, state: Rc<Cell<i32>>) -> Option<WebView> {
+    let origin = match &source {
+        Source::App(url) => Some(crate::app_preview::origin(url)?),
+        Source::Document(_) => None,
+    };
     let context = WebContext::new_ephemeral();
     // Respect the system's process sandbox policy. Forcing bubblewrap
     // aborts the entire app on Ubuntu with restricted user namespaces.
-    // The opaque iframe and network filters are required on every host.
+    // A local app never needs a system proxy or saved credentials.
+    if origin.is_some() {
+        let data = context.website_data_manager()?;
+        data.set_network_proxy_settings(NetworkProxyMode::NoProxy, None);
+        data.set_persistent_credential_storage_enabled(false);
+    }
     context.connect_download_started(|_, download| download.cancel());
     let manager = UserContentManager::new();
     manager.add_script(&UserScript::new(
@@ -153,19 +195,36 @@ fn isolated_page(html: &str, state: Rc<Cell<i32>>) -> Option<WebView> {
         request.cancel();
         true
     });
-    page.connect_decide_policy(|_, decision, kind| {
+    let allowed = origin.clone();
+    if allowed.is_some() {
+        page.connect_authenticate(|_, request| {
+            request.cancel();
+            true
+        });
+    }
+    page.connect_decide_policy(move |_, decision, kind| {
         let uri = match kind {
             PolicyDecisionType::NavigationAction => decision
                 .downcast_ref::<NavigationPolicyDecision>()
                 .and_then(|d| d.navigation_action())
-                .and_then(|action| action.request()),
+                .and_then(|mut action| {
+                    if allowed.is_some() && action.is_redirect() {
+                        None
+                    } else {
+                        action.request()
+                    }
+                }),
             PolicyDecisionType::Response => decision
                 .downcast_ref::<ResponsePolicyDecision>()
                 .and_then(|d| d.request()),
             _ => None,
         }
         .and_then(|request| request.uri());
-        if matches!(uri.as_deref(), Some("about:blank" | "about:srcdoc")) {
+        let accept = match allowed.as_deref() {
+            None => matches!(uri.as_deref(), Some("about:blank" | "about:srcdoc")),
+            Some(origin) => uri.as_deref().is_some_and(|url| at_origin(origin, url)),
+        };
+        if accept {
             decision.use_();
         } else {
             decision.ignore();
@@ -185,11 +244,12 @@ fn isolated_page(html: &str, state: Rc<Cell<i32>>) -> Option<WebView> {
     });
     let terminated = state.clone();
     page.connect_web_process_terminated(move |_, _| terminated.set(-1));
-    offline::load(&page, html, state)?;
+    filtered::load(&page, source, origin.as_deref(), state)?;
     Some(page)
 }
 
 struct Preview {
+    app: bool,
     clip: gtk::Layout,
     page: WebView,
     state: Rc<Cell<i32>>,
@@ -210,9 +270,10 @@ impl Drop for Preview {
 }
 
 impl Preview {
-    fn new(host: &WebView, html: &str) -> Option<Self> {
+    fn new(host: &WebView, source: Source) -> Option<Self> {
+        let app = matches!(source, Source::App(_));
         let state = Rc::new(Cell::new(1));
-        let page = isolated_page(html, state.clone())?;
+        let page = isolated_page(source, state.clone())?;
         let parent = host.parent()?;
         let overlay = if let Some(existing) = parent.downcast_ref::<gtk::Overlay>() {
             existing.clone()
@@ -234,6 +295,7 @@ impl Preview {
         overlay.add_overlay(&clip);
         page.show();
         Some(Self {
+            app,
             clip,
             page,
             state,
@@ -277,7 +339,7 @@ impl Preview {
         } else {
             0
         };
-        if (width, height) != self.viewport {
+        if !self.app && (width, height) != self.viewport {
             self.viewport = (width, height);
             self.page.evaluate_javascript(
                 &format!("fit({width},{height})"),
@@ -336,7 +398,7 @@ thread_local! {
 fn place(
     host: &WebView,
     id: String,
-    html: Option<String>,
+    source: Option<Source>,
     capture: bool,
     bounds: Option<[f64; 12]>,
 ) -> (i32, Option<String>) {
@@ -345,11 +407,13 @@ fn place(
             views.remove(&id);
             return (0, None);
         };
-        if let Some(html) = html {
-            if views.len() >= 6 {
+        if let Some(source) = source {
+            if views.len() >= 6
+                || (views.contains_key(&id) && (matches!(source, Source::App(_)) || views[&id].app))
+            {
                 return (-1, None);
             }
-            let Some(view) = Preview::new(host, &html) else {
+            let Some(view) = Preview::new(host, source) else {
                 return (-1, None);
             };
             if !WATCHING.with(|timer| timer.replace(true)) {
@@ -393,7 +457,7 @@ fn place(
         }
         v.last_seen = Instant::now();
         v.position(host, b);
-        if capture {
+        if capture && !v.app {
             v.capture()
         }
         (status, v.still.take())
@@ -405,6 +469,7 @@ pub async fn artifact(
     window: WebviewWindow,
     id: String,
     html: Option<String>,
+    ticket: Option<String>,
     packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
@@ -420,6 +485,18 @@ pub async fn artifact(
     {
         return Err(());
     }
+    let source = match ticket {
+        Some(_)
+            if html.is_some()
+                || packet.is_some()
+                || capture.unwrap_or(false)
+                || bounds.is_none() =>
+        {
+            return Err(())
+        }
+        Some(ticket) => Some(Source::App(crate::app_preview::redeem(&window, ticket)?)),
+        None => html.map(Source::Document),
+    };
     let script = packet
         .as_deref()
         .map(super::artifact_store::exchange)
@@ -430,7 +507,7 @@ pub async fn artifact(
             if let Some(script) = script {
                 use javascriptcore::ValueExt;
                 VIEWS.with_borrow(|views| {
-                    if let Some(view) = views.get(&id) {
+                    if let Some(view) = views.get(&id).filter(|view| !view.app) {
                         view.page.evaluate_javascript(
                             &script,
                             None,
@@ -447,7 +524,7 @@ pub async fn artifact(
             let _ = tx.try_send(place(
                 &host.inner(),
                 id,
-                html,
+                source,
                 capture.unwrap_or(false),
                 bounds,
             ));
@@ -459,6 +536,40 @@ pub async fn artifact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_requests_keep_the_verified_http_origin() {
+        let app = "http://127.0.0.1:3100";
+        assert!(at_origin(app, "http://127.0.0.1:3100/src/a%20b.js?v=1"));
+        for uri in [
+            "http://127.0.0.1:31001/module.js",
+            "http://127.0.0.1:3100@example.org/",
+            "http://localhost:3100/",
+            "https://127.0.0.1:3100/",
+            "http://127.0.0.1:4610/",
+            "file:///tmp/page.html",
+            "data:text/html,foo",
+            "javascript:alert(1)",
+        ] {
+            assert!(!at_origin(app, uri), "{uri}");
+        }
+    }
+
+    #[test]
+    fn only_live_filters_add_one_literal_origin() {
+        let rules = |origin| -> Vec<serde_json::Value> {
+            serde_json::from_slice(&filtered::filters(origin).unwrap()).unwrap()
+        };
+        let base = rules(None);
+        let mut app = rules(Some("http://127.0.0.1:3100"));
+        let allow = app.pop().unwrap();
+        assert_eq!(app, base);
+        assert_eq!(
+            allow["trigger"]["url-filter"],
+            r"^http://127\.0\.0\.1:3100/"
+        );
+        assert_eq!(allow["action"]["type"], "ignore-previous-rules");
+    }
 
     #[test]
     fn source_cannot_close_sandbox() {
@@ -504,7 +615,7 @@ mod tests {
         );
         let bounds = [600., 25., 20., 500., 250., 25., 20., 500., 250., 0., 0., 0.];
         let send = |source, capture| place(&host, "card".into(), source, capture, Some(bounds));
-        assert_eq!(send(Some(html), false).0, 1);
+        assert_eq!(send(Some(Source::Document(html)), false).0, 1);
         let start = Instant::now();
         while send(None, false).0 == 1 && start.elapsed().as_secs() < 10 {
             pump()

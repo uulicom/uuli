@@ -1,5 +1,5 @@
 import { stepNumber } from '../../chats/workflow-paths.ts';
-import type { Run, Step } from './engine.ts';
+import type { Run, Step } from './store-types.ts';
 
 export const PLAN_ASSIGNMENTS =
   'Divide the work according to the user’s request. Match each responsibility to the work assigned, even when one agent fills several roles. In each goal state what that worker owns, what inputs it uses, what it hands off and where it stops. Describe the overall objective as background in the shared brief. Avoid assigning the whole project to every step. Separate parallel responsibilities and reserve combined work for its owner.';

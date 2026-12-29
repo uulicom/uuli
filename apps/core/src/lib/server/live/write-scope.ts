@@ -227,8 +227,21 @@ export function checkWrite(
     const info = lstatOrNull(p);
     if (info?.isSymbolicLink()) return { ok: false, why: 'link' };
   }
+  // Existing and dangling links inside a checkout cannot redirect a later
+  // write. Components above the checkout may be platform aliases (/var).
+  if (root.session) {
+    const lexical = inside(root.path, written) ? written : path;
+    let dir = root.path;
+    for (const part of relative(root.path, lexical).split(sep).slice(0, -1)) {
+      dir = join(dir, part);
+      const parent = lstatOrNull(dir);
+      if (parent && !parent.isDirectory()) return { ok: false, why: 'link' };
+    }
+  }
   const info = lstatOrNull(path);
   if (info?.isDirectory()) return { ok: false, why: 'folder' };
+  if (root.session && info && (!info.isFile() || info.nlink !== 1))
+    return { ok: false, why: 'link' };
   if (info && any !== 'move' && info.size > (any ? ANY_MAX_BYTES : WRITE_MAX_BYTES))
     return { ok: false, why: 'big' };
   if (!any && notText(path)) return { ok: false, why: 'notText' };

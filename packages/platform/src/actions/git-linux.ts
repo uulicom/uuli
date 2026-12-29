@@ -71,7 +71,8 @@ def grant(path, access, make=False, fresh=False):
     os.close(fd)
 
 mode, src, common, dest, scratch, namespace, registration = sys.argv[1:8]
-if namespace not in ("uuli","feat"): sys.exit(1)
+import re
+if namespace not in ("uuli","feat") and not re.fullmatch("uuli/[a-z0-9_-]{1,32}", namespace): sys.exit(1)
 git = "/usr/bin/git"
 grant(git, execute | read)
 for folder in ("/usr/lib", "/usr/lib64", "/usr/share/git-core"):
@@ -89,6 +90,13 @@ if mode == "create":
         grant(join(parent, "refs", "heads", namespace), ro | files, make=True)
     if os.path.lexists(join(common, "worktrees", registration)): sys.exit(1)
     grant(dest, ro | rw | link | refer, fresh=True)
+elif mode == "worker":
+    if not namespace.startswith("uuli/"): sys.exit(1)
+    grant(join(common,"worktrees",registration),ro|rw)
+    grant(join(common,"objects"),ro|rw|refer)
+    for parent in (common,join(common,"logs")):
+        grant(join(parent,"refs","heads",namespace),ro|files)
+    grant(dest,ro|rw|refer)
 elif mode in ("remove", "unregister"):
     parent = join(common, "worktrees")
     grant(join(parent, registration), ro | rw)
@@ -104,7 +112,9 @@ else:
     elif mode != "inspect": sys.exit(1)
 check(lib.syscall(446, rules, 0))
 os.close(rules)
-os.environ.update(GIT_EXEC_PATH="/usr/bin", GIT_COMMITTER_NAME="Uuli", GIT_COMMITTER_EMAIL="uuli@localhost")
+os.environ.update(GIT_EXEC_PATH="/usr/bin")
+os.environ.setdefault("GIT_COMMITTER_NAME","Uuli")
+os.environ.setdefault("GIT_COMMITTER_EMAIL","uuli@localhost")
 os.execv(git, [git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *sys.argv[8:]])
 `;
 
@@ -113,7 +123,7 @@ type Target = { source: string; folder: string; common: string; branch: string }
 export function linuxWorktreeCommand(
   tree: Target,
   args: string[],
-  mode: 'inspect' | 'snapshot' | 'create' | 'remove' | 'unregister',
+  mode: 'worker' | 'inspect' | 'snapshot' | 'create' | 'remove' | 'unregister',
   scratch?: string
 ) {
   if (!linuxWorktreeAvailable() || basename(tree.common) !== '.git') return null;
@@ -122,16 +132,71 @@ export function linuxWorktreeCommand(
   if (mode === 'create' && (args[0] === 'rev-parse' || args[0] === 'status')) mode = 'inspect';
   const same = (...expected: string[]) =>
     args.length === expected.length && expected.every((word, i) => word === args[i]);
-  if (mode === 'create' || mode === 'remove' || mode === 'unregister') {
+  const worker = /^uuli\/[a-z0-9_-]{1,32}\/[a-z0-9_-]{1,32}$/.test(branch);
+  if (mode === 'create' || mode === 'remove' || mode === 'unregister' || mode === 'worker') {
     const name = checkoutSlug(basename(folder), 'linux');
     if (
       basename(dirname(folder)) !== 'Uuli Worktrees' ||
       !name ||
-      (branch !== 'uuli/' + name && !/^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch)) ||
+      (!worker && branch !== 'uuli/' + name && !/^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch)) ||
       folder === source
     )
       return null;
-    if (mode === 'create') {
+    if (mode === 'worker') {
+      const prefix = [
+        '--git-dir=.git',
+        '--work-tree=.',
+        '--literal-pathspecs',
+        '--no-replace-objects',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'gc.auto=0',
+        '-c',
+        'maintenance.auto=false',
+        '-c',
+        'merge.autoStash=false',
+        '-c',
+        'rerere.enabled=false',
+        '-c',
+        'merge.verifySignatures=false'
+      ];
+      if (!worker || !prefix.every((word, i) => args[i] === word)) return null;
+      const files = args.slice(prefix.length + 3);
+      const sha = args.at(-1) ?? '';
+      const stage =
+        files.length &&
+        same(...prefix, 'add', '-A', '--', ...files) &&
+        files.every((path) =>
+          path.split('/').every((p) => !!p && p !== '.' && p !== '..' && p.toLowerCase() !== '.git')
+        );
+      const commit = same(
+        ...prefix,
+        'commit',
+        '--quiet',
+        '--no-verify',
+        '--no-gpg-sign',
+        '-m',
+        'Save isolated worker changes'
+      );
+      const merge =
+        branch.endsWith('/integrated') &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) &&
+        same(
+          ...prefix,
+          'merge',
+          '--no-ff',
+          '--no-edit',
+          '--no-gpg-sign',
+          '--no-verify',
+          '--no-overwrite-ignore',
+          '-m',
+          'Combine worker changes',
+          '--',
+          sha
+        );
+      if (!stage && !commit && !merge) return null;
+    } else if (mode === 'create') {
       const sha = args[8] ?? '';
       if (
         !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ||
@@ -181,7 +246,7 @@ export function linuxWorktreeCommand(
     common,
     folder,
     scratch ?? '',
-    branch.startsWith('feat/') ? 'feat' : 'uuli',
+    worker ? branch.split('/').slice(0, 2).join('/') : branch.startsWith('feat/') ? 'feat' : 'uuli',
     registrationName(basename(folder), 'linux')
   ];
 }

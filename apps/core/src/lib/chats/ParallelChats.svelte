@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { AI_NAME } from './progress.ts';
+  import { supportsAuto } from './models.ts';
   import { goto } from '$app/navigation';
   import { tick, untrack } from 'svelte';
   import { get, send } from '#lib/api.ts';
@@ -10,8 +13,15 @@
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { agentInstructions } from './agent-personality.ts';
   import { loadChats } from './store.svelte.ts';
-  import { reviewedMode } from './workflow-ui.ts';
-  import { supportsAuto, modes, faster } from './models.ts';
+  import {
+    reviewedScope,
+    reviewIssue,
+    sameProfile,
+    initialAccess,
+    teamProfiles,
+    teamMode
+  } from '../permits/run-access.ts';
+  import RunAccess from '../permits/RunAccess.svelte';
   import { type TeamLibrary, roleLabel } from './team.ts';
 
   let { folder, library, close }: { folder: string; library: TeamLibrary; close: () => void } =
@@ -21,14 +31,11 @@
     selection: { proof: string; sha: string; number: number; kind: 'pulls' };
   };
   type Branch = { ref: string; sha: string };
-  const options = [
-    { value: 'new_worktree', label: 'New worktree' },
-    { value: 'shared_worktree', label: 'Same worktree' },
-    { value: 'attach_pr_or_branch', label: 'Existing PR / branch' }
-  ];
+  const profiles = $derived(teamProfiles(library.profiles));
+  let ref = $state('');
   const agents = $derived(
     library.agents.filter((a) =>
-      library.profiles.some((p) => p.id === a.target.profileId && p.cli === a.target.cli)
+      profiles.some((p) => p.profileId === a.target.profileId && p.cli === a.target.cli)
     )
   );
   const agentOptions = $derived(
@@ -38,16 +45,10 @@
   function assignment(id?: string) {
     const agent =
       agents.find((a) => a.id === id) ?? agents.find((a) => a.role === 'build') ?? agents[0];
-    return {
-      agentId: agent?.id ?? '',
-      mode: reviewedMode(
-        [agent?.target.mode],
-        !!library.canElevate && supportsAuto(agent?.target.cli)
-      )
-    };
+    return { agentId: agent?.id ?? '' };
   }
   function newTask(id?: string) {
-    return { id: ++serial, ...assignment(id), goal: '', workspace: 'new_worktree', ref: '' };
+    return { id: ++serial, ...assignment(id), goal: '' };
   }
   let tasks = $state(untrack(() => [newTask(), newTask()]));
   let branches = $state<Branch[]>();
@@ -57,7 +58,7 @@
   let problem = $state('');
   let fields = $state<HTMLTextAreaElement[]>([]);
   const refs = $derived([
-    { value: '', label: 'Choose a branch or PR' },
+    { value: '', label: 'Current checkout' },
     ...(pulls ?? []).map((p) => ({
       value: p.selection.proof,
       label: p.title.split('\n')[0] + ' · ' + p.selection.sha.slice(0, 8)
@@ -67,7 +68,46 @@
       label: b.ref + ' · ' + b.sha.slice(0, 8)
     }))
   ]);
-  const shared = $derived(tasks.filter((t) => t.workspace === 'shared_worktree').length);
+  let access = $state(
+    untrack(() =>
+      initialAccess(
+        library,
+        tasks.map((t) => agents.find((a) => a.id === t.agentId)?.target.mode)
+      )
+    )
+  );
+  const required = $derived(
+    profiles.filter((p) =>
+      tasks.some((t) => {
+        const target = agents.find((a) => a.id === t.agentId)?.target;
+        return !!target && sameProfile(p, { cli: target.cli, profileId: target.profileId ?? '' });
+      })
+    )
+  );
+  const pull = $derived(pulls?.find((p) => p.selection.proof === ref));
+  const branch = $derived(ref && !pull ? ref : undefined);
+  const envelope = $derived(
+    reviewedScope(
+      {
+        ...access,
+        project: access.project
+          ? { ...access.project, baseBranch: branch || pull?.selection.sha || 'HEAD' }
+          : undefined
+      },
+      required,
+      platform.macDesktop
+    )
+  );
+  const autoAvailable = $derived(
+    !!library.canElevate &&
+      tasks.every((t) => supportsAuto(agents.find((a) => a.id === t.agentId)?.target.cli))
+  );
+  const accessIssue = $derived(
+    (library.project && platform.teamProjectIssue) ||
+      (!autoAvailable && access.posture === 'auto_worktree'
+        ? 'Choose Ask or Plan for these providers.'
+        : reviewIssue(envelope, tasks.length))
+  );
   const limited = $derived(
     tasks
       .map(
@@ -81,8 +121,8 @@
   const blocked = $derived(
     !agents.length ||
       !!limited ||
-      shared === 1 ||
-      tasks.some((t) => !t.goal.trim() || (t.workspace === 'attach_pr_or_branch' && !t.ref))
+      !!accessIssue ||
+      tasks.some((t) => !t.goal.trim() || !agents.some((a) => a.id === t.agentId))
   );
   async function add() {
     const row = newTask(tasks.at(-1)?.agentId);
@@ -130,10 +170,10 @@
         folder,
         project: library.project,
         revision: library.teamRevision,
-        tasks: tasks.map(({ agentId, mode, workspace, goal, ref }) => {
-          const pull = pulls?.find((p) => p.selection.proof === ref);
-          return { agentId, mode, workspace, goal, pull, branch: ref && !pull ? ref : undefined };
-        })
+        envelope,
+        branch,
+        pull,
+        tasks: tasks.map(({ agentId, goal }) => ({ agentId, goal, mode: teamMode(envelope) }))
       });
       void refreshRuns();
       close();
@@ -148,10 +188,9 @@
 </script>
 
 <WorkflowDialog title="Start parallel chats" {close} locked={busy}>
-  <fieldset disabled={busy} class="grid min-w-0 gap-4 px-6 py-4 text-small">
+  <fieldset disabled={busy} class="grid min-w-0 gap-3 px-6 py-4 text-small">
     <div class="text-content-secondary">
-      <p>Assign one task per chat. Up to {library.maxWorkers} can run at once.</p>
-      <p class="mt-1 truncate text-caption" title={library.project}>{library.project}</p>
+      <p>Give each teammate a task. Uuli coordinates the work from a new parent chat.</p>
     </div>
     {#if !agents.length}
       <p role="status">Connect an AI profile for these agents first.</p>
@@ -171,13 +210,6 @@
                 value={task.agentId}
                 onchange={(id) => Object.assign(task, assignment(id))}
               />
-              {#if supportsAuto(target.cli)}
-                <Dropdown
-                  label={'Mode for task ' + (i + 1)}
-                  options={modes.filter((m) => library.canElevate || !faster(m.value))}
-                  bind:value={task.mode}
-                />
-              {/if}
               {#if tasks.length > 1}
                 <button
                   type="button"
@@ -198,43 +230,17 @@
               placeholder={'What should ' + agent.name + ' work on?'}
               bind:value={task.goal}></textarea>
             <div class="flex flex-wrap items-center gap-2">
-              <Dropdown
-                size="sm"
-                label={'Workspace for task ' + (i + 1)}
-                {options}
-                value={task.workspace}
-                onchange={(v) => {
-                  task.workspace = v;
-                  task.ref = '';
-                  if (v === 'attach_pr_or_branch') void readBranches();
-                }}
-              />
               <details class="min-w-0 grow basis-40 text-content-secondary">
                 <summary class="cursor-pointer truncate">
-                  {[profile?.label, target.model, target.effort].filter(Boolean).join(' · ')}
+                  {[AI_NAME[target.cli], profile?.label, target.model, target.effort]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </summary>
                 <p class="mt-2 whitespace-pre-wrap wrap-anywhere">
                   {agentInstructions(agent, library.notes?.[agent.id])}
                 </p>
               </details>
             </div>
-            {#if task.workspace === 'attach_pr_or_branch'}
-              <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <Dropdown
-                  label={'Branch or PR for task ' + (i + 1)}
-                  class="flex-1"
-                  options={refs}
-                  bind:value={task.ref}
-                />
-                {#if !pulls}
-                  <Button size="sm" variant="secondary" busy={loading} onclick={readPulls}>
-                    Load PRs
-                  </Button>
-                {:else if !pulls.length}
-                  <span>No eligible PRs</span>
-                {/if}
-              </div>
-            {/if}
           </div>
         {/if}
       {/each}
@@ -243,19 +249,39 @@
           <Icon name="plus" size={14} /> Add task
         </Button>
       </div>
-      {#if shared}
-        <p role="status">
-          {shared === 1
-            ? 'Choose Same worktree on another task to share an isolated checkout.'
-            : 'Tasks set to Same worktree share one isolated checkout. Their edits may overlap.'}
-        </p>
+      {#if library.project}
+        <details
+          class="text-small"
+          ontoggle={(e) => {
+            if (e.currentTarget.open) void readBranches();
+          }}
+        >
+          <summary class="cursor-pointer font-medium text-accent-label">
+            Choose a different branch or PR
+          </summary>
+          <div class="flex min-w-0 flex-wrap items-center gap-2 mt-2">
+            <Dropdown
+              label="Starting branch or PR"
+              class="flex-1"
+              options={refs}
+              bind:value={ref}
+            />
+            {#if !pulls}
+              <Button size="sm" variant="secondary" busy={loading} onclick={readPulls}>
+                Load PRs
+              </Button>
+            {:else if !pulls.length}<span>No eligible PRs</span>{/if}
+          </div>
+        </details>
       {/if}
-      {#if tasks.some((t) => faster(t.mode))}
-        <p role="status">
-          Developer Mode applies to the tasks you selected. Auto lets agents run commands and change
-          files without asking.
-        </p>
-      {/if}
+      <RunAccess
+        bind:value={access}
+        {required}
+        providers={profiles}
+        auto={autoAvailable || access.posture === 'auto_worktree'}
+        baseBranch={envelope.project?.baseBranch}
+      />
+      {#if accessIssue}<p role="alert" class="text-status-danger-label">{accessIssue}</p>{/if}
     {/if}
     {#if limited}<p role="status" class="text-small text-content-secondary">
         Parallel work needs full text for every assigned profile.
@@ -268,13 +294,12 @@
       </p>{/if}
     {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
   </fieldset>
-  <div
-    class="sticky bottom-0 flex justify-end gap-2 border-t border-border-subtle bg-surface-card px-6 py-4"
-  >
-    <Button variant="quiet" disabled={busy} onclick={close}>Cancel</Button>
-    <Button {busy} disabled={blocked} onclick={launch}>
-      Launch {tasks.length}
-      {tasks.length === 1 ? 'chat' : 'chats'}
-    </Button>
-  </div>
+  {#snippet footer()}
+    <div
+      class="flex shrink-0 justify-end gap-2 border-t border-border-subtle bg-surface-card px-6 py-4"
+    >
+      <Button variant="quiet" disabled={busy} onclick={close}>Cancel</Button>
+      <Button {busy} disabled={blocked} onclick={launch}>Approve & start</Button>
+    </div>
+  {/snippet}
 </WorkflowDialog>

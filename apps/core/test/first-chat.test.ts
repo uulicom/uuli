@@ -96,6 +96,43 @@ test('creating a project and enabling Auto are separate decisions for this chat 
   assert.equal(await firstChatSetup(child, (await createChat({ folder: child })).id), null);
 });
 
+test('choosing Auto before the first send keeps setup available without authorizing a new project', async () => {
+  const { saveChatChoice } = await import('#lib/server/chat-model-change.ts');
+  const { modeScope, startAuto } = await import('#lib/server/live/mode.ts');
+  const { folder, chat, review, create } = await first('Orchard draft');
+  const choice = { profile: idOf(agent), mode: 'auto' };
+  assert.deepEqual(await review(), { canEnable: true });
+  await saveChatChoice({ chat, choice, reviewed: await modeScope(chat) });
+  assert.deepEqual(await review(), { canEnable: true });
+  await create();
+  const project = '~/Uuli/Projects/orchard-draft';
+  assert.deepEqual(await folderDefaults(folder), { project, isolated: true });
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), choice);
+  const path = join(home, 'Uuli/Projects/orchard-draft');
+  assert.equal(
+    await startAuto(chat, path, agent, project, new AbortController().signal, true),
+    undefined
+  );
+  const offer = await review();
+  assert.ok(offer && 'project' in offer && offer.project === project);
+  await setupFirstChat(folder, { ...offer, setupChat: chat, action: 'enable' });
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), { ...choice, autoProject: project });
+  assert.equal((await folderDefaults(folder)).developer?.scope, 'folder');
+});
+
+test('a different profile or an existing project approval still closes quick setup', async () => {
+  const { chat, review, create } = await first('Unrelated choices');
+  for (const choice of [
+    { profile: 'other', mode: 'auto' },
+    { profile: idOf(agent), mode: 'auto', autoProject: '~/Uuli/Projects/elsewhere' }
+  ]) {
+    await mem.setSetting(chatChoiceKey(chat), choice);
+    assert.equal(await review(), null);
+    await assert.rejects(create());
+    assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), choice);
+  }
+});
+
 test('a new project never adopts an existing directory or overwrites a chat choice', async () => {
   const { folder, chat, create, review } = await first('Existing');
   const dir = join(home, 'Uuli/Projects/existing');
@@ -257,4 +294,21 @@ test('phone folder creation, draft preview and first-chat project setup use desk
   const next = await createChat({ folder: folderId });
   assert.equal((await mem.getSetting<{ mode: string }>(chatChoiceKey(next.id)))?.mode, 'auto');
   assert.equal(await review(), undefined);
+});
+
+test('first project setup stores a team login only for that folder, without granting Auto', async () => {
+  const { folder, chat } = await first('Garden tools');
+  const request = { setupChat: chat, action: 'create', name: 'Garden tools' };
+  await assert.rejects(
+    setupFirstChat(folder, { ...request, teamLogins: { claude: idOf(agent) } }),
+    { status: 400 }
+  );
+  assert.equal(existsSync(join(home, 'Uuli/Projects/garden-tools')), false);
+  const teamLogins = { codex: idOf(agent) };
+  await setupFirstChat(folder, { ...request, teamLogins });
+  const saved = await folderDefaults(folder);
+  assert.deepEqual(saved.teamLogins, teamLogins);
+  assert.equal(saved.developer, undefined);
+  assert.equal(saved.choice, undefined);
+  assert.equal((await folderDefaults((await first('Garden shed')).folder)).teamLogins, undefined);
 });

@@ -58,6 +58,7 @@ export interface Line {
   id: string;
   role: 'you' | 'uuli';
   text: string;
+  attachedImages?: import('./progress.ts').GeneratedImage[];
   sources?: string[] | null;
   /**
    * What an answer rested on, for "That's wrong". Empty when it names none; null where there is no answer to
@@ -70,6 +71,7 @@ export interface Line {
   rules?: { id: string; phrase: string }[] | null;
   /** Sent while Uuli was answering: it waits for the next turn. */
   queued?: boolean;
+  joinable?: boolean;
   /** The emoji Uuli put on one of your lines, picked on this computer. */
   reaction?: string | null;
   /** What Uuli kept from one of your lines: each shows as "Noted" with Undo. */
@@ -376,10 +378,20 @@ function settleFiles(id: string, lines: Line[]) {
  * The server's lines in place of the page's, each keeping its key so nothing plays in again. A
  * line on its way stays at the end; a refused line the server lacks keeps its place.
  */
-function merge(id: string, prev: Line[], next: Line[], queued: Set<string>): Line[] {
+function merge(
+  id: string,
+  prev: Line[],
+  next: Line[],
+  queued: Set<string>,
+  joinable: Set<string>
+): Line[] {
   const locals = prev.filter((l) => l.id.startsWith('local-'));
   const out = next.map((m): Line => {
-    const line: Line = { ...m, queued: queued.has(m.id) };
+    const line: Line = {
+      ...m,
+      queued: queued.has(m.id),
+      ...(joinable.has(m.id) && { joinable: true })
+    };
     const had = prev.find((p) => p.id === m.id);
     if (had) {
       return { ...line, key: keyOf(had), ...(had.failed ? { failed: had.failed } : {}) };
@@ -428,9 +440,16 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
       liveSets?: Line['sets'];
       thinking?: boolean;
       queued?: string[];
+      joinable?: string[];
     };
     if (reading.get(id) !== read) return true;
-    state.lines[id] = merge(id, state.lines[id] ?? [], j.messages, new Set(j.queued ?? []));
+    state.lines[id] = merge(
+      id,
+      state.lines[id] ?? [],
+      j.messages,
+      new Set(j.queued ?? []),
+      new Set(j.joinable ?? [])
+    );
     if (state.liveSets) {
       if (j.thinking && j.liveSets?.length) state.liveSets[id] = j.liveSets;
       // Linking removes the live proposal just before its answer is inserted.

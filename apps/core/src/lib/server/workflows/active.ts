@@ -1,5 +1,5 @@
 import type { HandoffReceipt } from '@uuli/contract';
-import type { Task, Run } from './engine.ts';
+import type { Task, Run } from './store-types.ts';
 export interface Worker {
   teamUpdate?: boolean;
   steer?: import('../ai/steering.ts').Steer;

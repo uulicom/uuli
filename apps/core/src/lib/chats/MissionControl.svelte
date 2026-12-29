@@ -5,6 +5,7 @@
   import Drawer from '#lib/ui/Drawer.svelte';
   import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
   import RunUsage from './RunUsage.svelte';
+  import RenewTeamAccess from './RenewTeamAccess.svelte';
   import RunOverview from './RunOverview.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
@@ -60,6 +61,7 @@
     hudParents,
     hudSource,
     workerRun,
+    docked = false,
     openChat,
     library,
     startTask,
@@ -70,6 +72,7 @@
     hudParents?: { id: string }[];
     hudSource?: import('svelte').Snippet<[string]>;
     workerRun?: string;
+    docked?: boolean;
     openChat?: (id: string, target: string) => void;
     library?: TeamLibrary;
     startTask?: () => void;
@@ -303,7 +306,13 @@
       if (token === request) patch = 'No tracked diff available. Check the worker chat.';
     }
   }
-  async function decide(decision: string, note = changes) {
+  async function decide(decision: string, note = changes, renewAccess = false) {
+    if (decision === 'resume' && renewAccess !== !!details?.renewal) return;
+    if (
+      renewAccess &&
+      (decision !== 'resume' || panel !== 'overview' || !details?.stages[0]?.envelope)
+    )
+      return;
     if (staleReview || !selected || busy) return;
     busy = true;
     try {
@@ -312,6 +321,7 @@
         id: selected.id,
         version: selected.version,
         decision,
+        ...(renewAccess ? { renewAccess: true } : {}),
         builds: decision === 'align' ? builds : [],
         buildRevision: details?.buildPlan?.revision,
         content:
@@ -329,7 +339,9 @@
       void drawer?.close();
       void refreshRuns();
     } catch {
-      issue = 'This run may have changed. Close and reopen it before continuing.';
+      issue = renewAccess
+        ? 'Couldn’t renew access. Check your project and folder permissions, then reopen this review.'
+        : 'This run may have changed. Close and reopen it before continuing.';
     } finally {
       busy = false;
     }
@@ -416,12 +428,13 @@
   $effect(() => {
     if (!loading && !fault) onWaiting?.(waiting);
   });
-  const runId = $derived(parent ? '' : page.url.searchParams.get('run'));
+  const runId = $derived(docked ? onlyRun : parent ? '' : page.url.searchParams.get('run'));
   const current = $derived(runs.find((t) => t.id === runId));
   const activity = $derived(agentsLink(folder, 'activity'));
   const consumeRequest = hudRequest();
   $effect(() => {
     const ticket = current;
+    if (docked) return;
     const url = consumeRequest(page.url, ticket);
     if (!url || !ticket) return;
     untrack(() => {
@@ -728,6 +741,7 @@
     {#key current.id}
       <TeamRun
         ticket={current}
+        {docked}
         peers={tickets.filter((t) => t.id === current.id)}
         {pending}
         {activity}
@@ -740,7 +754,7 @@
     {/key}
   {:else}
     <div class="p-6">
-      <a class="text-content-link" href={activity}>Back to Activity</a>
+      {#if !docked}<a class="text-content-link" href={activity}>Back to Activity</a>{/if}
       <p class="mt-4 text-content-secondary">
         {loading
           ? 'Loading task…'
@@ -924,6 +938,13 @@
             </li>
           {/each}
         </ul>
+      {:else if details.renewal && details.stages[0]?.envelope}
+        <RenewTeamAccess
+          scope={details.stages[0].envelope}
+          renewal={details.renewal}
+          ticket={selected}
+          steps={details.steps}
+        />
       {:else if s === 'interrupted' && details.integration?.recovery}
         <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
       {:else}
@@ -1144,7 +1165,18 @@
                 </Button>
               {/if}
             {:else}
-              {#if s === 'waiting_alignment'}
+              {#if details.renewal && details.stages[0]?.envelope}
+                <Button {busy} onclick={() => decide('resume', '', true)}>
+                  {s === 'needs_user'
+                    ? 'Renew access'
+                    : s === 'paused_quota'
+                      ? 'Renew & retry'
+                      : 'Renew & resume'}
+                </Button>
+                <Button disabled={busy} variant="secondary" onclick={() => drawer?.close()}>
+                  Keep paused
+                </Button>
+              {:else if s === 'waiting_alignment'}
                 {#if refining}
                   <Button
                     {busy}
@@ -1220,12 +1252,14 @@
                 </Button>
               {/if}
 
-              <a
-                class="text-content-link text-small self-center"
-                href={'/chats/' + (details?.integration?.recovery?.sourceChat ?? selected.child)}
-              >
-                Open chat
-              </a>
+              {#if !details.renewal}
+                <a
+                  class="text-content-link text-small self-center"
+                  href={'/chats/' + (details?.integration?.recovery?.sourceChat ?? selected.child)}
+                >
+                  Open chat
+                </a>
+              {/if}
             {/if}
           </div>
         {/if}

@@ -403,7 +403,7 @@ test('a joined builder sees project evidence and can only propose work for revie
       };
       const names = (await rpc()).result.tools.map((t: { name: string }) => t.name).sort();
       const reads = ['handoff_status', 'list_folder', 'read_file', 'repo_history', 'search_files'];
-      assert.deepEqual(names, calls === 1 ? [...reads, 'handoff_work'].sort() : reads);
+      assert.deepEqual(names, calls === 1 ? [...reads, 'spawn_worker'].sort() : reads);
       assert.equal((await rpc(undefined, {}, 'lookups')).result?.tools?.length ?? 0, 0);
       assert.match(run.input, /Missing frame/);
       assert.doesNotMatch(run.input, /private worker brief/);
@@ -412,8 +412,9 @@ test('a joined builder sees project evidence and can only propose work for revie
       const denied = await rpc('run_command', { command: 'echo unexpected' });
       assert.ok(denied.error || denied.result?.isError, JSON.stringify(denied));
       if (calls === 1) {
-        const proposal = rpc('handoff_work', {
-          tasks: [{ title: 'Frame', brief: 'Add the frame.' }]
+        const proposal = rpc('spawn_worker', {
+          label: 'Frame',
+          task: 'Add the frame.'
         });
         for (let i = 0; i < 150 && !permitAsks().length; i++)
           await new Promise((resolve) => setTimeout(resolve, 10));

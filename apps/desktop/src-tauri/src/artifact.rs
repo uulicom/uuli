@@ -25,10 +25,11 @@ extern "C" {
     );
     fn artifact_frame(id: *const c_char, capture: i32) -> *mut c_char;
     fn artifact_frame_free(frame: *mut c_char);
-    fn artifact_place(
+    fn artifact_place_source(
         parent: *mut c_void,
         id: *const c_char,
         html: *const c_char,
+        live: *const c_char,
         bounds: *const f64,
     ) -> i32;
 }
@@ -38,6 +39,7 @@ pub async fn artifact(
     window: WebviewWindow,
     id: String,
     html: Option<String>,
+    ticket: Option<String>,
     packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
@@ -51,6 +53,18 @@ pub async fn artifact(
     {
         return Err(());
     }
+    let live = match ticket {
+        Some(ticket)
+            if html.is_none()
+                && packet.is_none()
+                && !capture.unwrap_or(false)
+                && bounds.is_some() =>
+        {
+            Some(CString::new(crate::app_preview::redeem(&window, ticket)?).map_err(|_| ())?)
+        }
+        Some(_) => return Err(()),
+        None => None,
+    };
     let key = CString::new(id).map_err(|_| ())?;
     let source = html.map(CString::new).transpose().map_err(|_| ())?;
     let script = packet
@@ -76,10 +90,11 @@ pub async fn artifact(
             }
             // SAFETY: all pointers live for the duration of this main-thread call.
             let status = unsafe {
-                artifact_place(
+                artifact_place_source(
                     host.inner().cast(),
                     key.as_ptr(),
                     source.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                    live.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     bounds.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
                 )
             };

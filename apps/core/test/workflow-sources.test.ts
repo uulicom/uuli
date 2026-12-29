@@ -1,8 +1,10 @@
+import { useTeamGitFixture, recordPresets, scopeFor } from './preset-fixture.ts';
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('workflow-sources', { scan: true, tmp: true });
+await useTeamGitFixture();
 const repo = 'orchard/fruit',
   sha = 'a'.repeat(40);
 const pull = {
@@ -27,11 +29,18 @@ const tree = {
   initial: 'b'.repeat(40)
 };
 let origin = repo;
-let reads = 0;
+let reads = 0,
+  fetches = 0;
 const github = await import('../src/lib/server/live/github.ts');
 mock.module('../src/lib/server/live/github.ts', {
   exports: {
     ...github,
+    verifiedPull: async (r: string, n: number, h: string) => r === repo && n === 7 && h === sha,
+    fetchPull: async (common: string, r: string, n: number) => {
+      assert.deepEqual([common, r, n], [tree.common, repo, 7]);
+      fetches++;
+      return sha;
+    },
     origin: async () => origin,
     account: async () => 'orchard-user',
     fetchMerge: async (common: string, r: string, commit: string) => {
@@ -57,7 +66,11 @@ mock.module('../src/lib/server/live/github.ts', {
 });
 const work = await import('../src/lib/server/live/worktree.ts');
 mock.module('../src/lib/server/live/worktree.ts', {
-  exports: { ...work, commonDir: () => tree.common }
+  exports: {
+    ...work,
+    inspectProjectGit: async () => (fetches ? sha : null),
+    commonDir: () => tree.common
+  }
 });
 const write = await import('../src/lib/server/live/write-scope.ts');
 mock.module('../src/lib/server/live/write-scope.ts', {
@@ -116,7 +129,9 @@ test('folder picker separates issues from trusted pulls and binds approval to pr
     ],
     '2026-01-01'
   );
+  const starts = await recordPresets();
   const launch = {
+    envelope: scopeFor(request.project),
     ...request,
     workflowId: 'builtin-pr-review',
     agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId })),
@@ -126,10 +141,13 @@ test('folder picker separates issues from trusted pulls and binds approval to pr
     launchBatch({ ...launch, items: [{ title, selection, start: 0, base: 'main' }] }, agents)
   );
   await launchBatch(launch, agents);
-  const tasks = await mem.db.query(
-    "select r.source_ref->>'kind' as kind,t.workspace->>'targetRef' as target,r.stages->1->'pull'->>'sha' as synthesis from workflow_tasks t join workflow_runs r on r.id=t.run_id"
+  assert.equal(fetches, 1);
+  assert.equal(starts.length, 1);
+  const runs = await mem.db.query(
+    "select source_ref->>'kind' as kind,stages->0->'envelope'->'project'->>'baseBranch' as target from workflow_runs"
   );
-  assert.deepEqual(tasks.rows, Array(2).fill({ kind: 'github_pr', target: sha, synthesis: sha }));
+  assert.deepEqual(runs.rows, [{ kind: 'github_pr', target: sha }]);
+  assert.equal((await mem.db.query('select * from workflow_tasks')).rows.length, 0);
   origin = 'orchard/other';
   await assert.rejects(reviewedTicket(request, title, selection));
   origin = repo;

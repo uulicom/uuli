@@ -4,7 +4,7 @@ import { os } from '../os.ts';
 import { available } from '../capabilities.ts';
 
 export type WindowsTree = { source: string; folder: string; common: string; branch: string };
-export type GitMode = 'inspect' | 'snapshot' | 'create' | 'remove' | 'unregister';
+export type GitMode = 'worker' | 'inspect' | 'snapshot' | 'create' | 'remove' | 'unregister';
 
 export function windowsWorktreeAvailable() {
   return os === 'win32' && available('git-worktrees');
@@ -18,7 +18,7 @@ export async function windowsWorktreeGit(
   scratch?: string,
   prefix?: number
 ): Promise<string | null> {
-  if (!windowsWorktreeAvailable()) return null;
+  if (mode === 'worker' || !windowsWorktreeAvailable()) return null;
   try {
     const { localGit } = await import('./git-windows-local.ts');
     return await localGit(tree, cwd, args, mode, scratch, prefix);

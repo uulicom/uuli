@@ -4,7 +4,7 @@ import { restartChats } from './chats.ts';
 import { restartDecisions } from './ai/permits.ts';
 import { restartPreviews } from './live/dev-server.ts';
 import { workers } from './workflows/active.ts';
-import { cancelRun, queueIdle } from './workflows/runtime.ts';
+import { cancelRun, queueIdle } from './workflows/runner.ts';
 import { sendsPending } from './ready/index.ts';
 import { updateGate } from './updates.ts';
 import { RestartReview, type Job } from './restart-review.ts';

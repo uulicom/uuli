@@ -211,6 +211,7 @@ interface Turn {
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
+  stopForHandoff?: () => boolean;
   cwd: string;
   system: string;
   prompt: string;
@@ -1214,6 +1215,25 @@ export function codexApp(turn: Turn): ChatDriver {
           if (activity) {
             let id = name(item.id);
             if (!id || id.length > 256) continue;
+            // The review card is published on closeTurn. Sleeping for that card
+            // deadlocks the parent. Leave real tool calls and other waits alone.
+            if (
+              activity === 'sleep' &&
+              method === 'item/started' &&
+              !pending.size &&
+              !running.size &&
+              !patches.size &&
+              !output.size &&
+              !answers.length &&
+              turn.stopForHandoff?.()
+            ) {
+              write({
+                id: nextId++,
+                method: 'turn/interrupt',
+                params: { threadId: thread, turnId: active }
+              });
+              return false;
+            }
             let type = method.replace('/', '.');
             // Each helper update can be a separate, completed item. Track the helper until it stops.
             const helper = item.type === 'subAgentActivity' && name(item.agentThreadId);

@@ -1,4 +1,4 @@
-import { desktopBoxAvailable, runDesktopBox } from './desktop-box.ts';
+import { desktopBoxAvailable, runDesktopBox, snapshotProject } from './desktop-box.ts';
 import { previewProcess } from './preview-process.ts';
 import { captureSize } from '../credential-output.ts';
 // The box a work session's checks and commands run in: macOS's sandbox-exec with a profile made
@@ -20,9 +20,17 @@ import { commandStatus, filteredOutput } from './cli-output.ts';
 import { previewAdvice, previewEvidence } from './preview-issues.ts';
 import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  watch
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, relative } from 'node:path';
 import { uuliHome } from '@uuli/memory';
 import type { PreviewPortClaim } from './preview-ports.ts';
 import { logsDir, runGrouped, unavailable } from '@uuli/platform';
@@ -278,6 +286,81 @@ export function identityQuery(args: string[]) {
   );
 }
 
+// After launch the temporary tree is untrusted. Apply edits inside the same sandbox
+// as the preview so a replaced link can never redirect a host write.
+function followWorkerEdits(folder: string, dest: string, sandbox: string[], signal: AbortSignal) {
+  const stop = new AbortController();
+  const done = AbortSignal.any([signal, stop.signal]);
+  let pending: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let dirty = false;
+  async function refreshPreviewSource() {
+    while (dirty && !done.aborted) {
+      dirty = false;
+      const result = await runGrouped(
+        SANDBOX_EXEC,
+        [
+          ...sandbox,
+          '/usr/bin/rsync',
+          '-rc',
+          '--delete',
+          '--exclude=.*',
+          '--exclude=node_modules',
+          '--exclude=id_*',
+          '--exclude=*.key',
+          '--exclude=*.pem',
+          '--exclude=*.p12',
+          '--exclude=*.pfx',
+          '--exclude=*.kdbx',
+          '--exclude=*.jks',
+          '--exclude=*.keystore',
+          '--exclude=*.keychain*',
+          '--exclude=*.gpg',
+          '--exclude=*.asc',
+          folder + '/',
+          dest + '/'
+        ],
+        { cwd: folder, env: { PATH: '/usr/bin:/bin' }, ms: 15000, signal: done, keep: 0 }
+      );
+      if (result.code !== 0 && !done.aborted) stop.abort();
+    }
+  }
+  const watcher = watch(folder, { recursive: true, signal: done }, (_, file) => {
+    if (file?.split('/').some((n) => n.startsWith('.') || n === 'node_modules')) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      dirty = true;
+      pending ??= refreshPreviewSource()
+        .catch(() => stop.abort())
+        .finally(() => {
+          pending = undefined;
+        });
+    }, 60);
+  });
+  watcher.on('error', () => stop.abort());
+  return {
+    signal: done,
+    close: async () => {
+      clearTimeout(timer);
+      stop.abort();
+      await pending;
+    }
+  };
+}
+
+// Keep simple inspections in the real tree. A throwaway build copy has no Git
+// metadata. This only selects a working directory, both use the same sandbox.
+function inspectCheckout(argv: string[]) {
+  const line = argv[0] === '/bin/bash' && argv[1] === '-c' ? argv[2] : argv.join(' ');
+  return (
+    !!line &&
+    !/[;&|\n`$<>]/.test(line) &&
+    /^\s*(?:\/usr\/bin\/|\/bin\/)?(?:git|pwd|ls|cat|head|tail|rg|grep|wc|stat|which)(?:\s|$)/.test(
+      line
+    )
+  );
+}
+
 // Add local packages last, after built-in tools. Do not extend the sandbox's allowed paths.
 function commandPath(path: string, folder: string, cwd: string) {
   const dirs = new Set<string>();
@@ -314,6 +397,7 @@ export interface ProfileOptions {
   previewFiles?: number;
   internet?: boolean;
   delegated?: boolean;
+  workerSetup?: boolean;
   workerPreview?: boolean;
   identity?: boolean;
   checkout?: boolean;
@@ -416,7 +500,11 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
           o.workerPreview && !o.delegated
             ? '(allow network-bind network-inbound (local ip "localhost:*"))'
             : '',
-          '(deny file-write* (subpath (param "FOLDER")))',
+          // Only the approved package manager writes here. Keep
+          // every local service except the registry proxy unreachable.
+          o.workerSetup && o.delegated && o.net === 'packages' && o.proxy
+            ? `(allow network-outbound ${local(o.proxy)})`
+            : '(deny file-write* (subpath (param "FOLDER")))',
           '(deny file-read* (regex (param "LOGIN_KEYS")))'
         ].join('\n')
       : '',
@@ -610,6 +698,7 @@ export function fetchEnv(port: number): NodeJS.ProcessEnv {
  */
 export async function runBoxed(opts: {
   delegated?: boolean;
+  workerSetup?: boolean;
   folder: string;
   argv: string[];
   cwd?: string;
@@ -656,6 +745,11 @@ export async function runBoxed(opts: {
   if (missing) return none(missing);
   if (process.platform !== 'darwin') return runDesktopBox(opts);
   const net = opts.net || null;
+  if (
+    opts.workerSetup &&
+    (!opts.delegated || net?.kind !== 'packages' || opts.preview || opts.cwd !== opts.folder)
+  )
+    return none('Invalid team setup.');
   if (net && !net.argv.length) return none('The download had no command, so nothing ran.');
   // A download cannot inherit the preview's wider access. Limit online services to
   // the worktree, approved files and developer tools under the user's home.
@@ -717,6 +811,24 @@ export async function runBoxed(opts: {
         return none('Uuli could not open the way to the registry, so nothing ran.');
       }
     }
+    let cwd = opts.cwd ? real(opts.cwd) : folder;
+    const scratchRoot = join(tmp, 'project');
+    const packageRun =
+      (opts.delegated || opts.preview?.workerPreview) &&
+      (opts.preview || !inspectCheckout(opts.argv)) &&
+      !net &&
+      !internet &&
+      !opts.preview?.files?.length &&
+      (cwd === folder || cwd.startsWith(folder + '/')) &&
+      (existsSync(join(folder, 'package.json')) || existsSync(join(cwd, 'package.json')));
+    if (packageRun) {
+      try {
+        await snapshotProject(folder, scratchRoot, opts.signal, true);
+        cwd = join(scratchRoot, relative(folder, cwd));
+      } catch {
+        return none('Could not prepare temporary storage for the team check.');
+      }
+    }
     const shut = isolated ? null : await closedPorts(folder);
     const proxy = door?.port;
     const closed = shut && proxy ? shut.filter((p) => p !== proxy) : shut;
@@ -758,13 +870,14 @@ export async function runBoxed(opts: {
     };
     const managed =
       opts.preview && !net
-        ? previewProcess(folder, opts.argv, opts.preview.onGroup, opts.signal)
+        ? previewProcess(cwd, opts.argv, opts.preview.onGroup, opts.signal)
         : undefined;
-    const args = [
+    const sandbox = [
       '-p',
       profile(scratch || internet || !!opts.delegated || !!opts.preview?.workerPreview, {
         workerPreview: opts.preview?.workerPreview,
         delegated: opts.delegated,
+        workerSetup: opts.workerSetup,
         internet,
         identity: !!isolated,
         checkout: !!opts.connected,
@@ -777,9 +890,9 @@ export async function runBoxed(opts: {
         previewFiles: opts.preview?.files?.length,
         git: !!git
       }),
-      ...Object.entries(params).flatMap(([k, v]) => ['-D', `${k}=${v}`]),
-      ...(net ? net.argv : (managed?.argv ?? opts.argv))
+      ...Object.entries(params).flatMap(([k, v]) => ['-D', `${k}=${v}`])
     ];
+    const args = [...sandbox, ...(net ? net.argv : (managed?.argv ?? opts.argv))];
     const preview = opts.preview;
     const ms = preview ? preview.remaining() : (opts.ms ?? null);
     if (opts.signal?.aborted || (ms !== null && (!Number.isFinite(ms) || ms <= 0)))
@@ -811,8 +924,12 @@ export async function runBoxed(opts: {
     const live = opts.connected?.output && boundOutput(connectedValues, opts.connected.output);
     if (preview?.portClaim && !preview.portClaim.handoff(preview.port))
       return none('The preview reservation changed. Nothing ran.');
+    const follow =
+      managed && packageRun
+        ? followWorkerEdits(folder, scratchRoot, sandbox, managed.signal)
+        : undefined;
     const r = await runGrouped(SANDBOX_EXEC, args, {
-      cwd: opts.connected ? params.CHECKOUT : isolated ? home : opts.cwd ? real(opts.cwd) : folder,
+      cwd: opts.connected ? params.CHECKOUT : isolated ? home : cwd,
       env,
       ms,
       keep: captureSize(HOLD_BYTES, connectedValues),
@@ -820,8 +937,10 @@ export async function runBoxed(opts: {
       onOutput: live?.push,
       onGroup: managed?.onGroup,
       renewFor: preview?.remaining,
-      signal: managed?.signal ?? opts.signal ?? new AbortController().signal
-    }).finally(managed?.finish);
+      signal: follow?.signal ?? managed?.signal ?? opts.signal ?? new AbortController().signal
+    })
+      .finally(follow?.close)
+      .finally(managed?.finish);
     live?.finish();
     if (!r.started) return none("This Mac's sandbox could not start, so nothing ran.");
     const refused = door?.refused ?? [];

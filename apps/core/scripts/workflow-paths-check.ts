@@ -10,6 +10,7 @@ import { starterAgents } from '#lib/server/workflows/builtins.ts';
 import { starters, compile, definition } from '#lib/server/workflows/library.ts';
 
 import { reviewSelection } from '#lib/server/workflows/chain-schema.ts';
+import { envelopeSchema } from '#lib/server/workflows/envelope.ts';
 import type { ChatBatch } from '#lib/permits/types.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const agents = starterAgents([{ cli: 'codex', profileId: 'fixture', mode: 'plan' }], '2026-01-01');
@@ -33,8 +34,28 @@ const bundle = await build({
       resolveId(id) {
         if (id === root + 'router.js') return id;
         if (id === '/fixture.js') return root + 'fixture.js';
+        if (id === './results-fixture.svelte') return root + 'results-fixture.svelte';
       },
       load(id) {
+        if (id === root + 'results-fixture.svelte')
+          return `
+            <script>
+              import Results from './src/lib/chats/WorkResults.svelte';
+              import { PreviewTabs, setPreviewTabs } from './src/lib/chats/preview-tabs.svelte.ts';
+              let props = $props();
+              const tabs = new PreviewTabs();
+              setPreviewTabs(tabs);
+              const openApp = tabs.openApp.bind(tabs);
+              tabs.openApp = (value) => {
+                openApp(value);
+                document.body.dataset.preview = JSON.stringify(value);
+                document.body.dataset.opened = String(Number(document.body.dataset.opened || 0) + 1);
+                document.body.dataset.tabs = String(tabs.tabs.length);
+              };
+            </script>
+            <svelte:window onswitchtool={() => tabs.active = 'changes'} />
+            <Results {...props} />
+          `;
         if (id === root + 'router.js')
           return `let before;
           export const page={url:new URL(location.href)},goto=async(href)=>{document.title=href},invalidateAll=async()=>{},beforeNavigate=(fn)=>{before=fn},afterNavigate=()=>{};
@@ -49,17 +70,22 @@ const bundle = await build({
       export {mount,unmount} from 'svelte';
       export {navigate} from '$app/navigation';
       export {chats} from './src/lib/chats/store.svelte.ts';
-      export {default as Results} from './src/lib/chats/WorkResults.svelte';
+      export {default as Results} from './results-fixture.svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
       export {withCards} from './src/lib/chats/timeline.ts';
       export {default as WorkerNav} from './src/lib/chats/StageStrip.svelte';
       export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
       export {default as Activity} from './src/lib/chats/MissionControl.svelte';
+      export {default as TeamPanel} from './src/lib/chats/TeamPanel.svelte';
       export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
       export {default as FirstChatSetup} from './src/lib/chats/FirstChatSetup.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
       export {platform} from './src/lib/platform.svelte.ts';
       export {default as Card} from './src/lib/permits/HandoffCard.svelte';
+      export {default as Parallel} from './src/lib/chats/ParallelChats.svelte';
+      export {default as AgentPlan} from './src/lib/chats/AgentPlan.svelte';
+      export {default as Question} from './src/lib/permits/QuestionCard.svelte';
+      export {default as Usage} from './src/lib/chats/WorkflowUsage.svelte';
       export {default as Launch} from './src/lib/chats/BatchLauncher.svelte';
       export {default as Editor} from './src/lib/chats/WorkflowEditor.svelte';
       export {default as Paths} from './src/lib/chats/WorkflowPaths.svelte';
@@ -91,57 +117,72 @@ try {
   page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
   const batch: ChatBatch = {
     folder: 'fixture',
-    base: 'main',
-    proposedPermissions: { autoSave: true, commands: true, commandPrefixes: ['node --test'] },
+    title: 'Build a web calculator',
+    developer: 'isolated',
     provider: 'Codex',
     project: '~/Code/fixture',
-    specialists: agents.map((a) => ({
-      id: a.id,
-      role: a.role,
-      label: a.name,
-      preferred: a.target.mode,
-      instructions: a.instructions,
-      icon: a.icon
-    })),
+    envelope: {
+      version: 1,
+      project: { path: '~/Code/fixture', baseBranch: 'main' },
+      posture: 'auto_worktree',
+      approvedProviders: [
+        { cli: 'codex', profileId: 'fixture' },
+        { cli: 'claude', profileId: 'review' }
+      ],
+      allowLocalPreviews: true,
+      maxConcurrency: 3
+    },
+    providers: [
+      { cli: 'codex', profileId: 'fixture', label: 'Default' },
+      { cli: 'claude', profileId: 'review', label: 'Work' },
+      { cli: 'claude', profileId: 'studio', label: 'Studio' },
+      { cli: 'codex', profileId: 'secondary', label: 'Personal' }
+    ],
+    specialists: [
+      ...agents.map((a) => ({
+        id: a.id,
+        role: a.role,
+        label: a.name,
+        instructions: a.instructions,
+        icon: a.icon
+      })),
+      {
+        id: 'inline-review',
+        label: 'Claude',
+        instructions: '',
+        spec: { provider: 'claude', model: 'Opus', mode: 'plan' }
+      }
+    ],
     tasks: [
       {
-        title: 'Build web calculator v1',
-        brief: 'Build a keyboard-friendly calculator with a visible history.',
-        chain: [
-          {
-            agentId: 'builtin-pm',
-            goal: 'Plan',
-            path: { after: [], name: 'Plan features' },
-            gate: 'pause'
-          },
-          {
-            agentId: 'builtin-architect',
-            goal: 'Define independent changes and acceptance criteria.',
-            path: { after: [1], name: 'Split workstreams' }
-          },
-          {
-            agentId: 'builtin-builder',
-            goal: 'Implement your assigned part of the calculator. Check keyboard navigation and cover the new behavior with a regression test.',
-            path: { after: [2], name: 'Build workstream', forEach: { max: 6, concurrency: 2 } }
-          },
-          {
-            agentId: 'builtin-architect',
-            goal: 'Combine',
-            mode: 'ask',
-            path: { after: [3], name: 'Combine work', integrate: true }
-          },
-          {
-            agentId: 'builtin-reviewer',
-            goal: 'Review',
-            mode: 'plan',
-            path: { after: [4], name: 'Review', filesFrom: 4, revisions: 2 }
-          }
-        ]
+        title: 'Define keyboard behavior',
+        brief: 'Cover focus and keyboard shortcuts.',
+        agentId: 'builtin-pm',
+        cli: 'codex',
+        profileId: 'fixture'
+      },
+      {
+        title: 'Build the calculator',
+        brief: 'Add a keyboard-friendly calculator with visible history.',
+        agentId: 'builtin-builder',
+        cli: 'codex',
+        profileId: 'fixture'
+      },
+      {
+        title: 'Review accessibility',
+        brief: 'Test keyboard navigation and small screens.',
+        agentId: 'inline-review',
+        profileChoices: [
+          { profileId: 'review', model: 'Opus' },
+          { profileId: 'studio', model: 'Opus' }
+        ],
+        cli: 'claude',
+        profileId: 'review'
       }
     ]
   };
-  let approved = false;
   let saved: ReturnType<typeof definition.parse> | undefined;
+  let handoffAnswers = 0;
   await page.route('**/*', async (route) => {
     const request = route.request(),
       url = request.url();
@@ -150,27 +191,29 @@ try {
         contentType: 'text/html',
         body: '<!doctype html><html><body></body></html>'
       });
+    if (url === origin + 'api/chats/demo/media/upload-demo-0')
+      return route.fulfill({
+        body: await readFile(root + 'static/favicon.svg'),
+        contentType: 'image/svg+xml'
+      });
     if (url === origin + 'api/permits/handoff-demo') {
-      const choice = reviewSelection(batch, request.postDataJSON().selection);
-      approved =
-        !!choice?.combine &&
-        !!choice.coordinate &&
-        !!choice.commands &&
-        !choice.commandPrefixes &&
-        choice.chains?.[0][2].path?.forEach?.concurrency === 3 &&
-        choice.chains[0].every((s) => s.mode === 'auto') &&
-        choice.chains[0][0].gate === 'pause' &&
-        !!choice.autoCommands &&
-        !!choice.starterPackage;
-      return route.fulfill({ json: { outcome: 'started' } });
+      handoffAnswers++;
+      return route.fulfill({ json: { ok: true, outcome: 'started' } });
     }
     if (url.startsWith(origin + 'api/agents?sidebar'))
       return route.fulfill({ json: { runs: [], waiting: [], summaries: [] } });
     if (url === origin + 'api/agents') {
+      if (['launch', 'parallel', 'handoff', 'set_mode'].includes(request.postDataJSON().action))
+        return route.fulfill({ json: { ok: true, parent: 'demo' } });
       saved = definition.parse(request.postDataJSON());
       compile(saved.stages, agents);
       return route.fulfill({ json: { ok: true } });
     }
+    if (url === origin + 'claude-mark.svg' || url === origin + 'codex-mark.svg')
+      return route.fulfill({
+        body: await readFile(root + 'static/' + url.slice(origin.length)),
+        contentType: 'image/svg+xml'
+      });
     if (url === origin + 'stand-ins.png')
       return route.fulfill({
         body: await readFile(root + 'static/stand-ins.png'),
@@ -246,17 +289,34 @@ try {
   assert.equal(await map.getByText('Complete', { exact: true }).count(), 2);
   assert.equal(await map.getByText('Running', { exact: true }).count(), 1);
   assert.equal(await map.getByText('Waiting for inputs').count(), 1);
-  async function mountReview(chat: boolean) {
+  async function mountReview(
+    chat: boolean,
+    variant: 'saved' | 'parallel' | 'handoff' = 'saved',
+    windows = false
+  ) {
     await page.goto(origin);
     const css = output.find((c) => c.fileName.endsWith('.css'));
     assert(css?.type === 'asset');
     await page.addStyleTag({ content: String(css.source) });
     await page.evaluate(
-      async ({ template, agents, batch, chat }) => {
+      async ({ template, agents, batch, chat, variant, windows }) => {
         const url = '/fixture.js';
-        const { mount, Card, Launch, platform } = await import(url);
+        const { mount, Card, Launch, Parallel, AgentPlan, platform } = await import(url);
         await platform.load(async () =>
-          Response.json({ os: 'darwin', features: {}, macDesktop: true })
+          Response.json(
+            windows
+              ? {
+                  os: 'win32',
+                  worktreeDesktop: true,
+                  features: {
+                    'team-git': {
+                      available: false,
+                      reason: 'Team projects are unavailable on Windows.'
+                    }
+                  }
+                }
+              : { os: 'darwin', features: {}, macDesktop: true }
+          )
         );
         const props = chat
           ? { ask: { id: 'handoff-demo', code: 'fixture', chat: 'demo' }, batch }
@@ -265,17 +325,32 @@ try {
               library: {
                 project: '~/Code/fixture',
                 canElevate: true,
+                maxWorkers: 3,
                 workflows: [template],
                 profiles: [{ id: 'fixture', cli: 'codex', label: 'Default' }],
                 agents
               },
               close: () => {},
               started: () => {},
+              selected: agents.slice(0, 2),
+              brief: 'Build a keyboard-friendly calculator.',
+              parent: 'demo',
+              done: () => {},
               edit: () => {}
             };
-        mount(chat ? Card : Launch, { target: document.body, props });
+        if (chat) document.body.style.cssText = 'max-inline-size:720px;margin:0 auto;padding:16px';
+        mount(
+          chat
+            ? Card
+            : variant === 'parallel'
+              ? Parallel
+              : variant === 'handoff'
+                ? AgentPlan
+                : Launch,
+          { target: document.body, props }
+        );
       },
-      { template, agents, batch, chat }
+      { template, agents, batch, chat, variant, windows }
     );
   }
   await mountReview(false);
@@ -288,130 +363,472 @@ try {
     '3. Review the fix'
   ])
     assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
-  await page.getByRole('button', { name: 'Own the outcome' }).click();
-  assert(await page.getByText(/Let the team add specialists/).isVisible());
-  const allAuto = page.getByRole('button', { name: 'Set all to Auto' });
-  const undoAuto = page.getByRole('button', { name: 'Undo Auto' });
-  await allAuto.click();
-  assert.equal(await page.locator('summary strong').filter({ hasText: 'Auto' }).count(), 4);
-  await undoAuto.click();
-  await mountReview(true);
-  assert(await allAuto.isDisabled());
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  const launch = page.getByRole('button', { name: /Run team/ });
-  assert(await launch.isEnabled());
-  const editPlan = page.getByRole('button', { name: 'Edit plan' });
-  await editPlan.click();
-  const permission = page.getByRole('combobox', { name: 'Permission mode' });
-  assert.match(await permission.innerText(), /Ask me/);
-  await page.keyboard.press('Escape');
-  batch.developer = 'isolated';
-  await mountReview(true);
-  await allAuto.click();
-  await page.getByText('All steps use Auto.', { exact: false }).waitFor();
-  await undoAuto.click();
-  await page.getByText(/Mira · Plan/).waitFor();
-  await page.getByRole('button', { name: 'Adapt the plan' }).click();
-  await page.getByRole('button', { name: /Automatic plan changes.*4 changes/ }).click();
-  await page.getByRole('spinbutton', { name: 'Changes' }).fill('6');
-  await page.getByRole('spinbutton', { name: 'Changes' }).blur();
-  await page.getByRole('button', { name: /Automatic plan changes.*6 changes/ }).waitFor();
-  await page.getByText(/Uuli asks before the next plan change/).waitFor();
-  await page.getByText(/including cached tokens/).waitFor();
-  if (process.env.UULI_ADAPTIVE_CARD)
-    await page.screenshot({ path: process.env.UULI_ADAPTIVE_CARD, fullPage: true });
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await editPlan.click();
-  const modal = page.getByRole('dialog', { name: 'Edit plan' });
-  const parallel = modal.getByRole('spinbutton', { name: 'At once' });
-  assert.match(await permission.innerText(), /Auto.*Agent default/);
-  await permission.click();
-  await page.getByRole('option', { name: 'Ask me' }).click();
-  assert.match(await permission.innerText(), /Ask me/);
-  await parallel.fill('3');
-  await page.setViewportSize({ width: 390, height: 780 });
-  assert(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await modal.getByRole('combobox', { name: 'Select step' }).click();
-  await page.getByRole('option', { name: /Combine work/ }).click();
-  assert.equal(
-    await modal.getByRole('button', { name: 'Combine files' }).getAttribute('aria-pressed'),
-    'true'
+  const launch = page.getByRole('button', { name: 'Approve & start' });
+  const auto = page.getByRole('radio', { name: 'Auto in worktree' });
+  const plan = page.getByRole('radio', { name: 'Plan' });
+  const previews = page.getByRole('switch', { name: 'Local previews' });
+  await auto.click();
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-saved.png'
+    });
+  const presetRequest = page.waitForRequest(
+    (r) => r.url() === origin + 'api/agents' && r.method() === 'POST'
   );
-  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await launch.click();
+  const preset = (await presetRequest).postDataJSON();
+  assert.equal(preset.action, 'launch');
+  assert.equal(envelopeSchema.parse(preset.envelope).posture, 'auto_worktree');
+  assert.deepEqual(preset.envelope.approvedProviders, [{ cli: 'codex', profileId: 'fixture' }]);
+  assert.equal(preset.envelope.project.baseBranch, 'HEAD');
+  for (const variant of ['parallel', 'handoff'] as const) {
+    await mountReview(false, variant);
+    if (variant === 'parallel') {
+      await page.getByLabel('Task 1', { exact: true }).fill('Add keyboard controls.');
+      await page.getByLabel('Task 2', { exact: true }).fill('Test small screens.');
+    }
+    await auto.click();
+    if (process.env.UULI_TEAM_PREVIEW)
+      await page.screenshot({
+        animations: 'disabled',
+        path: process.env.UULI_TEAM_PREVIEW + '-' + variant + '.png'
+      });
+    const request = page.waitForRequest(
+      (r) => r.url() === origin + 'api/agents' && r.method() === 'POST'
+    );
+    await launch.click();
+    const data = (await request).postDataJSON();
+    assert.equal(data.action, variant);
+    assert.equal(data.tasks.length, 2);
+    assert.deepEqual(
+      data.tasks.map((t: { mode: string }) => t.mode),
+      ['auto', 'auto']
+    );
+    assert.equal(envelopeSchema.parse(data.envelope).posture, 'auto_worktree');
+    assert.deepEqual(data.envelope.approvedProviders, [{ cli: 'codex', profileId: 'fixture' }]);
+  }
+  batch.tasks[2].reviewedProfile = 'review';
+  for (const variant of ['saved', 'parallel', 'handoff', 'chat'] as const) {
+    await mountReview(variant === 'chat', variant === 'chat' ? 'saved' : variant, true);
+    await page.getByText('Team projects are unavailable on Windows.').waitFor();
+    assert(
+      await (
+        variant === 'saved' ? page.getByRole('button', { name: 'Review and start' }) : launch
+      ).isDisabled()
+    );
+  }
+  delete batch.tasks[2].reviewedProfile;
+  batch.references = [
+    { marker: '[#Image 1]', sent: '2026-01-02T08:00:00Z', current: true, image: 'upload-demo-0' },
+    { marker: '[#File 2]', sent: '2026-01-01T08:00:00Z', current: false }
+  ];
+  await mountReview(true);
+  const fast = page.getByRole('switch', { name: 'Auto for all', exact: true });
+  assert(!(await fast.isChecked()));
+  assert(await launch.isDisabled());
+  const picture = page.getByRole('checkbox', { name: /Image 1/ });
+  const priorFile = page.getByRole('checkbox', { name: /File 2/ });
+  assert(await picture.isChecked());
+  assert(await page.getByText('1 of 2 selected').isVisible());
+  assert(!(await priorFile.isChecked()));
+  await picture.uncheck();
+  assert(await page.getByText('0 of 2 selected').isVisible());
+  await picture.check();
+  await priorFile.check();
+  assert(await auto.isChecked());
+  assert(await previews.isChecked());
+  assert(await page.getByText(/Unnamed worker/).isVisible());
+  assert.equal(await page.getByLabel(/^Profile for /).count(), 1);
+  const profile = page.getByRole('combobox', { name: 'Profile for Review accessibility' });
+  await profile.click();
+  await page.getByRole('option', { name: 'Claude · Studio' }).click();
+  await profile.getByText('Claude · Studio').waitFor();
+  const card = page.locator('[data-approval="review"]');
+  if (process.env.UULI_PROPOSAL_PREVIEW)
+    await card.screenshot({ animations: 'disabled', path: process.env.UULI_PROPOSAL_PREVIEW });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  if (process.env.UULI_ADAPTIVE_CARD)
+    await card.screenshot({ animations: 'disabled', path: process.env.UULI_ADAPTIVE_CARD });
+  await page.getByText('Build the calculator', { exact: true }).click();
+  assert(await page.getByText(/keyboard-friendly/).isVisible());
+  await page.getByText('Build the calculator', { exact: true }).click();
+  await page.getByText('Providers & limits', { exact: true }).click();
+  const concurrency = page.getByRole('spinbutton', { name: 'At once' });
+  await concurrency.fill('17');
+  assert(await launch.isDisabled());
+  assert(await page.getByRole('alert').isVisible());
+  await concurrency.fill('4');
+  await page.getByRole('spinbutton', { name: 'Minutes' }).fill('90');
+  await page.getByRole('spinbutton', { name: 'Total workers' }).fill('2');
+  assert(await launch.isDisabled());
+  assert(await page.getByText('Allow at least 3 workers for this team.').isVisible());
+  await page.getByRole('spinbutton', { name: 'Total workers' }).fill('12');
+  const optional = page.getByRole('switch', { name: /Allow Codex.*Personal/ });
+  assert(!(await optional.isChecked()));
+  await optional.click();
+  assert(await launch.isEnabled());
+  if (process.env.UULI_TEAM_PREVIEW)
+    await card.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-limits.png'
+    });
+  await page.setViewportSize({ width: 360, height: 1050 });
+  assert(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_TEAM_PREVIEW)
+    await card.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-narrow.png'
+    });
   await page.setViewportSize({ width: 1024, height: 890 });
-  await editPlan.click();
-  assert.equal(await parallel.inputValue(), '2');
-  assert.match(await permission.innerText(), /Auto/);
-  await parallel.fill('3');
-  await modal.getByLabel('Maximum items').fill('2');
-  assert(await modal.getByRole('button', { name: 'Apply changes' }).isDisabled());
-  await modal.getByLabel('Maximum items').fill('6');
-  await modal.getByRole('button', { name: /Review.*Scout/ }).click();
-  assert.equal(await modal.getByLabel('Revision rounds').inputValue(), '2');
-  await modal.getByLabel('Save as workflow').check();
-  await modal.getByLabel('Workflow name').fill('Calculator team');
-  await modal.getByRole('button', { name: 'Save and apply' }).click();
-  await modal.waitFor({ state: 'hidden' });
-  assert.equal(saved?.stages[2].forEach?.concurrency, 3);
-  await allAuto.click();
-  assert.equal(await page.getByRole('switch', { name: /coordinate/ }).count(), 0);
-  if (process.env.UULI_PROPOSAL_PREVIEW) {
-    await page.setViewportSize({ width: 700, height: 850 });
-    await page.screenshot({ fullPage: true, path: process.env.UULI_PROPOSAL_PREVIEW });
-    await page.setViewportSize({ width: 1024, height: 890 });
-  }
-  await page.getByText('Access and files', { exact: true }).click();
-  const coordinate = page.getByRole('switch', { name: /Let parallel agents coordinate/ });
-  const combine = page.getByRole('switch', { name: /Combine eligible text edits/ });
-  const checks = page.getByRole('switch', { name: 'Allow all supported sandboxed checks' });
-  for (const toggle of [coordinate, combine, checks]) {
-    assert(await toggle.isChecked());
-    await toggle.click();
-    assert(!(await toggle.isChecked()));
-    if (toggle === combine) assert(await launch.isDisabled());
-    await toggle.click();
-  }
-  const limitedChecks = page.getByRole('checkbox', { name: 'Limit Auto to these checks' });
-  assert(await limitedChecks.isChecked());
-  await limitedChecks.uncheck();
-  const starterPackage = page.getByRole('checkbox', { name: /Allow Auto to create/ });
-  assert(await starterPackage.isChecked());
-  const sent = page.waitForResponse((r) => r.url().endsWith('permits/handoff-demo'));
+  const sent = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
-  await sent;
-  assert(approved);
-
-  // An explicit opt-out survives changing edit permissions in the same proposal.
+  const selection = (await sent).postDataJSON().selection;
+  assert.ok(reviewSelection(batch, selection));
+  assert.deepEqual(selection.shareFiles, [0, 1]);
+  assert.deepEqual(selection.taskProfiles, ['fixture', 'fixture', 'studio']);
+  const scope = envelopeSchema.parse(selection.envelope);
+  assert.deepEqual(scope.softBudget, { maxWorkers: 12, maxMinutes: 90 });
+  assert.equal(scope.maxConcurrency, 4);
+  assert.deepEqual(scope.approvedProviders, [
+    { cli: 'codex', profileId: 'fixture' },
+    { cli: 'claude', profileId: 'studio' },
+    { cli: 'codex', profileId: 'secondary' }
+  ]);
+  assert.equal(scope.allowLocalPreviews, true);
+  assert.deepEqual(selection.selected, [0, 1, 2]);
+  assert.equal(selection.chains, undefined);
+  assert.equal(scope.autoForAll, undefined);
+  batch.tasks[2].reviewedProfile = 'studio';
+  batch.providers!.push(
+    { cli: 'agy', profileId: 'lab', label: 'Lab' },
+    { cli: 'agy', profileId: 'design', label: 'Design' }
+  );
   await mountReview(true);
-  await page.getByText('Access and files', { exact: true }).click();
-  assert(await starterPackage.isChecked());
-  await starterPackage.uncheck();
-  const autoSave = page.getByRole('switch', { name: 'Auto-save edits' });
-  await autoSave.click();
-  assert.equal(await starterPackage.count(), 0);
-  await autoSave.click();
-  assert(!(await starterPackage.isChecked()));
-  const optedOut = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  assert(await launch.isEnabled());
+  const beforeAuto = handoffAnswers;
+  await plan.click();
+  await fast.click();
+  assert(await auto.isChecked());
+  assert(await fast.isChecked());
+  assert(await launch.isDisabled());
+  await fast.click();
+  assert(await plan.isChecked());
+  assert(await launch.isEnabled());
+  await fast.focus();
+  await fast.press('Space');
+  assert(await fast.isChecked());
+  assert(await auto.isChecked());
+  await page.getByRole('combobox', { name: 'Codex login for Auto for all' }).click();
+  await page.getByRole('option', { name: 'Default', exact: true }).click();
+  assert(await launch.isDisabled());
+  await page.getByRole('combobox', { name: /Antigravity login for Auto for all/ }).click();
+  await page.getByRole('option', { name: 'Lab', exact: true }).click();
+  assert(await launch.isEnabled());
+  assert(await picture.isChecked());
+  assert.equal(handoffAnswers, beforeAuto);
+  const fastRequest = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
-  const selection = (await optedOut).postDataJSON().selection;
-  assert(reviewSelection(batch, selection));
-  assert.equal(selection.starterPackage, undefined);
-
-  // A solo proposal can switch the current profile to Auto and back.
-  const originalTasks = batch.tasks;
-  batch.defaultWorker = batch.specialists![0].id;
-  batch.tasks = [{ title: 'Build the garden', brief: 'Add herbs' }];
+  const go = (await fastRequest).postDataJSON().selection;
+  assert.deepEqual(go.shareFiles, [0]);
+  assert.deepEqual(go.taskProfiles, ['fixture', 'fixture', 'studio']);
+  assert.equal(go.envelope.autoForAll, true);
+  assert.equal(go.envelope.allowDependencySetup, true);
+  assert.deepEqual(go.envelope.workerLogins, { codex: 'fixture', agy: 'lab' });
+  assert.equal(go.envelope.posture, 'auto_worktree');
+  assert.deepEqual(
+    go.envelope.approvedProviders.map((p: { profileId: string }) => p.profileId),
+    ['fixture', 'studio', 'lab']
+  );
+  assert.equal(handoffAnswers, beforeAuto + 1);
+  batch.providers!.splice(-2);
+  const workerModels = [
+    { id: 'small', label: 'Small', efforts: ['low', 'high'], defaultEffort: 'low' },
+    { id: 'large', label: 'Large', efforts: ['medium', 'high'], defaultEffort: 'medium' },
+    { id: 'fixed', label: 'Fixed', efforts: [], defaultEffort: '' }
+  ];
+  const editable = batch.tasks[2];
+  editable.workerChoice = { model: 'small', effort: 'low' };
+  editable.profileChoices = ['review', 'studio'].map((profileId) => ({
+    profileId,
+    model: 'small',
+    effort: 'low'
+  }));
+  batch.workerProfiles = batch.providers!.map((p) => ({
+    ...p,
+    cli: p.cli === 'claude' ? 'claude' : 'codex',
+    model: 'small',
+    effort: 'low',
+    models: workerModels
+  }));
+  batch.teamLogins = { codex: 'secondary' };
+  batch.specialists!.push({
+    id: 'guest-keyboard',
+    label: 'Keyboard tester',
+    specialty: 'Accessibility',
+    instructions: '',
+    icon: 'portrait:guest-4'
+  });
+  batch.tasks.push({ ...editable, title: 'Test keyboard navigation', agentId: 'guest-keyboard' });
   await mountReview(true);
-  await allAuto.click();
-  assert(await allAuto.isDisabled());
-  await undoAuto.click();
-  assert(await allAuto.isEnabled());
-  batch.tasks = originalTasks;
-  delete batch.defaultWorker;
+  const control = (name: string) =>
+    card.getByRole('combobox', { name: name + ' for Review accessibility', exact: true });
+  const pickWorker = async (name: string, option: string) => {
+    await control(name).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  assert.equal(await card.getByLabel(/^Provider for /).count(), 2);
+  const brief = card.locator('summary').filter({ hasText: 'Test keyboard navigation' });
+  const guestModel = card.getByRole('combobox', { name: 'Model for Test keyboard navigation' });
+  const controlsBeforeHover = await guestModel.boundingBox();
+  await brief.hover();
+  assert.deepEqual(await guestModel.boundingBox(), controlsBeforeHover);
+  await brief.press('Enter');
+  assert(await brief.evaluate((el) => el.parentElement?.hasAttribute('open')));
+  await brief.press('Enter');
+  await pickWorker('Login', 'Work');
+  await pickWorker('Model', 'Large');
+  await pickWorker('Reasoning', 'High');
+  await card
+    .getByRole('combobox', { name: 'Login for Test keyboard navigation' })
+    .getByText('Studio')
+    .waitFor();
+  await card
+    .getByRole('combobox', { name: 'Model for Test keyboard navigation' })
+    .getByText('Small')
+    .waitFor();
+  await pickWorker('Provider', 'Codex');
+  await control('Login').getByText('Personal').waitFor();
+  await pickWorker('Login', 'Default');
+  await pickWorker('Model', 'Fixed');
+  assert(await control('Reasoning').isDisabled());
+  await control('Reasoning').getByText('Default', { exact: true }).waitFor();
+  await pickWorker('Model', 'Large');
+  await control('Reasoning').getByText('Medium').waitFor();
+  await pickWorker('Reasoning', 'High');
+  await card
+    .getByRole('combobox', { name: 'Login for Test keyboard navigation' })
+    .getByText('Studio')
+    .waitFor();
+  await page.setViewportSize({ width: 360, height: 1050 });
+  assert(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_TEAM_PREVIEW) {
+    await page.setViewportSize({ width: 360, height: 1700 });
+    await card.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-choices-narrow.png'
+    });
+    await page.setViewportSize({ width: 632, height: 1400 });
+    await brief.hover();
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(
+        (dark) => document.documentElement.classList.toggle('dark', dark),
+        theme === 'dark'
+      );
+      await card.screenshot({
+        animations: 'disabled',
+        path:
+          process.env.UULI_TEAM_PREVIEW + (theme === 'dark' ? '-choices-dark.png' : '-choices.png')
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1024, height: 890 });
+  assert(await picture.isChecked());
+  await picture.uncheck();
+  await fast.click();
+  assert(!(await picture.isChecked()));
+  assert.equal(handoffAnswers, beforeAuto + 1);
+  const changed = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  const result = (await changed).postDataJSON().selection;
+  assert.deepEqual(result.shareFiles, []);
+  assert.ok(reviewSelection(batch, result));
+  assert.deepEqual(result.taskTargets, [
+    null,
+    null,
+    { cli: 'codex', profileId: 'fixture', model: 'large', effort: 'high' },
+    { cli: 'claude', profileId: 'studio', model: 'small', effort: 'low' }
+  ]);
+  assert.deepEqual(result.envelope.approvedProviders, [
+    { cli: 'codex', profileId: 'fixture' },
+    { cli: 'claude', profileId: 'studio' }
+  ]);
+  assert.equal(result.envelope.autoForAll, true);
+  delete batch.references;
+  batch.specialists!.pop();
+  batch.tasks.pop();
+  delete editable.workerChoice;
+  delete batch.workerProfiles;
+  delete batch.teamLogins;
+  batch.tasks[2].reviewedProfile = 'review';
 
+  await mountReview(true);
+  await previews.click();
+  await plan.click();
+  assert.equal(await previews.count(), 0);
+  await auto.click();
+  assert(!(await previews.isChecked()));
+  await previews.click();
+  await fast.click();
+  assert(await fast.isChecked());
+  await plan.click();
+  assert(!(await fast.isChecked()));
+  const planning = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  const readOnly = (await planning).postDataJSON().selection.envelope;
+  assert.equal(readOnly.posture, 'plan');
+  assert.equal(readOnly.autoForAll, undefined);
+  assert.equal(readOnly.allowDependencySetup, undefined);
+  assert.equal(readOnly.allowLocalPreviews, false);
+  assert.equal(readOnly.softBudget, undefined);
+
+  batch.previousEnvelope = {
+    ...batch.envelope!,
+    posture: 'plan',
+    approvedProviders: [{ cli: 'claude', profileId: 'review' }],
+    allowLocalPreviews: false
+  };
+  await mountReview(true);
+  assert.equal(await card.getByText('Needs profile approval', { exact: true }).count(), 2);
+  assert.equal(await card.getByText(/Profile already approved/).count(), 1);
+  assert(await page.getByText(/New · Auto in worktree/).isVisible());
+  if (process.env.UULI_TEAM_PREVIEW)
+    await card.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-expand.png'
+    });
+  await page.getByText('Compare with current access').click();
+  assert(await page.getByText(/Local previews off/).isVisible());
+  assert(await page.getByRole('button', { name: 'Approve changes' }).isEnabled());
+  const cancel = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await page.getByRole('button', { name: 'Not now' }).click();
+  assert.equal((await cancel).postDataJSON().allow, false);
+  // An update may replace a disconnected profile. It must not remain required.
+  const originalBatch = { ...batch };
+  batch.previousEnvelope = {
+    ...batch.envelope!,
+    approvedProviders: [{ cli: 'claude', profileId: 'review' }]
+  };
+  batch.envelope = {
+    ...batch.envelope!,
+    approvedProviders: [{ cli: 'codex', profileId: 'fixture' }]
+  };
+  batch.providers = batch.providers!.filter((p) => p.cli !== 'claude');
+  batch.tasks = [];
+  batch.title = 'Switch the team to a connected profile';
+  await mountReview(true);
+  assert.match(
+    (await card.innerText()).replace(/\s+/g, ' '),
+    /The previous Claude profile is unavailable/
+  );
+  await page.getByText('Providers & limits', { exact: true }).click();
+  assert.equal(await page.getByText('Required', { exact: true }).count(), 1);
+  assert.match(
+    await page.getByText('Required', { exact: true }).locator('..').innerText(),
+    /Codex/
+  );
+  assert.equal(await page.getByRole('switch', { name: /Claude/ }).count(), 0);
+  if (process.env.UULI_TEAM_PREVIEW) {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(
+        (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+        theme
+      );
+      await card.screenshot({
+        animations: 'disabled',
+        path: process.env.UULI_TEAM_PREVIEW + '-provider-card-' + theme + '.png'
+      });
+    }
+  }
+  const update = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await page.getByRole('button', { name: 'Approve changes' }).click();
+  assert.deepEqual((await update).postDataJSON().selection.envelope.approvedProviders, [
+    { cli: 'codex', profileId: 'fixture' }
+  ]);
+  Object.assign(batch, originalBatch);
+  delete batch.previousEnvelope;
+  batch.envelope = {
+    ...batch.envelope!,
+    posture: 'plan',
+    project: undefined,
+    allowLocalPreviews: false
+  };
+  await mountReview(true);
+  assert(await page.getByText('Plan only').isVisible());
+  assert.equal(await auto.count(), 0);
+  assert.equal(await previews.count(), 0);
+  batch.offerProject = true;
+  batch.projectName = 'Web calculator';
+  batch.sourceLine = 'source';
+  batch.project = undefined;
+  batch.developer = undefined;
+  await mountReview(true, 'saved', true);
+  assert(await page.getByText(/You can still plan without files/).isVisible());
+  assert(await launch.isEnabled());
+  await page.route(origin + 'api/projects', (r) =>
+    r.fulfill({
+      json: {
+        chats: [],
+        defaults: {},
+        projects: [{ id: 'apple', name: 'Orchard', code: true, path: '~/Garden/orchard' }]
+      }
+    })
+  );
+  await page.route(origin + 'api/projects?review=apple', (r) =>
+    r.fulfill({ json: { base: 'main' } })
+  );
+  await page.route(origin + 'api/chats/demo/creations', (r) =>
+    r.fulfill({
+      json: {
+        versions: [{ id: 'initial', name: 'Web calculator.html', version: 1, current: true }]
+      }
+    })
+  );
+  await mountReview(true);
+  const draft = page.getByRole('combobox', { name: 'Start with' });
+  await draft.waitFor();
+  assert.match(await draft.innerText(), /Web calculator/);
+  assert.equal(await auto.count(), 0);
+  if (process.env.UULI_TEAM_PREVIEW)
+    await card.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-create.png'
+    });
+  const create = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  const fresh = (await create).postDataJSON();
+  assert.deepEqual(fresh.project, { name: 'Web calculator', draft: 'initial' });
+  assert.deepEqual(fresh.selection.envelope.project, {
+    path: '~/Uuli/Projects/web-calculator',
+    baseBranch: 'main'
+  });
+  assert.equal(fresh.selection.envelope.posture, 'ask');
+  await mountReview(true);
+  const projectName = page.getByRole('textbox', { name: 'Project name' });
+  await projectName.fill('   ');
+  assert(await launch.isDisabled());
+  await page.getByRole('button', { name: 'Plan without files' }).click();
+  assert(await page.getByText('Plan only').isVisible());
+  assert(await launch.isEnabled());
+  await page.getByRole('button', { name: 'Use existing project' }).click();
+  await page.getByRole('button', { name: /Orchard/ }).click();
+  await page.getByText('origin/main', { exact: true }).waitFor();
+  assert.equal(await draft.count(), 0);
+  const reuse = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
+  await launch.click();
+  const linked = (await reuse).postDataJSON();
+  assert.deepEqual(linked.project, { id: 'apple', base: 'main' });
+  assert.deepEqual(linked.selection.envelope.project, {
+    path: '~/Garden/orchard',
+    baseBranch: 'origin/main'
+  });
+  await page.unroute(origin + 'api/projects');
+  await page.unroute(origin + 'api/projects?review=apple');
+  await page.unroute(origin + 'api/chats/demo/creations');
   await page.goto(origin);
   let previewTask = '';
-  let previewActive = false;
+  let previewState: 'idle' | 'starting' | 'ready' | 'linked' = 'idle';
+  let failLaunch = false;
   const previewActions: string[] = [];
   await page.route('**/api/chats/demo/results*', async (route) => {
     if (route.request().method() === 'POST') {
@@ -419,19 +836,19 @@ try {
       if (data.action === 'preview') previewTask = data.task;
       if (['stop', 'restart'].includes(data.action)) assert.equal(data.control, 'lease');
       previewActions.push(data.action);
-      previewActive = previewActions.length <= 2;
-      return route.fulfill({
-        json: {
-          status:
-            data.action === 'help'
-              ? 'waiting'
-              : data.action === 'stop'
-                ? 'stopped'
-                : previewActive
-                  ? 'ready'
-                  : 'failed'
-        }
-      });
+      let status = 'ready';
+      if (data.action === 'help') status = 'waiting';
+      else if (data.action === 'stop') {
+        previewState = 'idle';
+        status = 'stopped';
+      } else if (data.action === 'restart') {
+        previewState = 'ready';
+      } else if (failLaunch) status = 'failed';
+      else {
+        previewState = 'starting';
+        status = 'busy';
+      }
+      return route.fulfill({ json: { status } });
     }
     return route.fulfill({
       json: [
@@ -454,7 +871,13 @@ try {
           blockers: 0,
           copy: {
             app: true,
-            ...(previewActive ? { control: 'lease', preview: 'http://127.0.0.1:4444/' } : {}),
+            ...(previewState === 'starting' ? { starting: true } : {}),
+            ...(previewState === 'ready'
+              ? { control: 'lease', preview: 'http://127.0.0.1:4444/' }
+              : {}),
+            ...(previewState === 'linked'
+              ? { parentPreview: true, preview: 'http://127.0.0.1:5555/' }
+              : {}),
             changes: [{ path: 'index.html' }, { path: 'main.js' }]
           }
         }
@@ -475,12 +898,134 @@ try {
       }
     });
   });
-  await page.getByRole('button', { name: 'Preview app' }).click();
-  const openPreview = page.getByRole('link', { name: /Open preview/ });
-  assert.equal(await openPreview.getAttribute('href'), 'http://127.0.0.1:4444/');
+  if (process.env.UULI_TEAM_PREVIEW) {
+    await page.setViewportSize({ width: 1024, height: 1110 });
+    const cardsCss = output.find((c) => c.fileName.endsWith('.css'));
+    assert(cardsCss?.type === 'asset');
+    await page.addStyleTag({ content: String(cardsCss.source) });
+    await page.evaluate(async () => {
+      const url = '/fixture.js';
+      const { mount, Question, Usage } = await import(url);
+      document.body.style.cssText =
+        'max-width:760px;margin:auto;padding:20px;display:grid;gap:16px';
+      const worker = { name: 'Byte', id: 'builtin-builder', icon: 'portrait:builder' };
+      mount(Question, {
+        target: document.body,
+        props: {
+          ask: {
+            id: 'demo-q',
+            local: { workflowInput: { worker, workerName: 'Byte', stageName: 'Keyboard controls' } }
+          },
+          questions: [
+            {
+              id: 'input',
+              question: 'Should Escape clear the full expression?',
+              detail: 'This changes how keyboard shortcuts work.',
+              choices: [
+                {
+                  label: 'Clear the expression',
+                  description: 'Start over from zero.',
+                  recommended: true
+                },
+                { label: 'Clear the last entry', description: 'Keep the earlier numbers.' }
+              ]
+            }
+          ]
+        }
+      });
+      mount(Usage, {
+        target: document.body,
+        props: {
+          usage: {
+            'By Workflow': [
+              {
+                key: 'garden',
+                name: 'Build a web calculator',
+                tokens: 180000,
+                input: 170000,
+                output: 10000,
+                cacheRead: 96000,
+                cacheWrite: 5000,
+                duration: 780000,
+                rework: 27000,
+                reworkMs: 86000,
+                runs: 1,
+                tasks: 4,
+                taskTokens: 180000,
+                models: ['Opus', 'Codex'],
+                top: 'Build'
+              }
+            ]
+          }
+        }
+      });
+    });
+    await page.getByText('Build a web calculator', { exact: true }).click();
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.screenshot({
+        path: process.env.UULI_TEAM_PREVIEW + '-cards-' + (dark ? 'dark' : 'light') + '.png',
+        fullPage: true,
+        animations: 'disabled'
+      });
+    }
+    await page.setViewportSize({ width: 1024, height: 890 });
+  }
+  const previewButton = page.getByRole('button', { name: 'Preview app', exact: true });
+  const browserLink = page.getByRole('link', { name: 'Open in browser' });
+  const previewCount = () => page.locator('body').getAttribute('data-opened');
+  const resultCard = page.getByRole('region', { name: 'Garden', exact: true });
+  const resultsReview = resultCard.locator('details').first();
+  await resultsReview.locator('summary').click();
+  const nextResult = () =>
+    page.waitForResponse(
+      (r) => r.request().method() === 'GET' && r.url().includes('/demo/results')
+    );
+  const waiting = nextResult();
+  await previewButton.click();
+  await waiting;
+  await page.getByText('Starting preview…').waitFor();
+  assert.equal(await resultCard.getByRole('button', { name: 'Cancel' }).count(), 0);
+  previewState = 'ready';
+  assert.equal(await browserLink.getAttribute('href'), 'http://127.0.0.1:4444/');
+  assert.equal(await browserLink.getAttribute('target'), '_blank');
+  assert(await browserLink.evaluate((el) => el.hasAttribute('data-uuli-browser')));
+  assert.equal(await previewCount(), '1');
+  assert.deepEqual(JSON.parse((await page.locator('body').getAttribute('data-preview'))!), {
+    name: 'Garden',
+    url: 'http://127.0.0.1:4444/',
+    parent: 'demo',
+    line: 'summary',
+    task: 'integrated'
+  });
+  assert(await resultsReview.evaluate((el) => el.hasAttribute('open')));
+  await resultsReview.locator('summary').click();
+  if (process.env.UULI_TEAM_PREVIEW) {
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await resultCard.screenshot({
+        animations: 'disabled',
+        path: process.env.UULI_TEAM_PREVIEW + '-running-' + (dark ? 'dark' : 'light') + '.png'
+      });
+    }
+    await page.setViewportSize({ width: 380, height: 890 });
+    await resultCard.screenshot({
+      animations: 'disabled',
+      path: process.env.UULI_TEAM_PREVIEW + '-running-narrow.png'
+    });
+    assert(await resultCard.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.setViewportSize({ width: 1024, height: 890 });
+  }
+  await previewButton.click();
+  assert.equal(await previewCount(), '2');
+  assert.equal(await page.locator('body').getAttribute('data-tabs'), '1');
+  assert.deepEqual(previewActions, ['preview']);
   await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await browserLink.waitFor();
+  assert.equal(await previewCount(), '3');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await page.getByRole('button', { name: 'Preview app' }).click();
+  failLaunch = true;
+  await previewButton.click();
   await page.getByRole('button', { name: 'Ask Uuli for help' }).click();
   await page.getByText(/Review “Troubleshoot app preview”/).waitFor();
   assert.deepEqual(previewActions, ['preview', 'restart', 'stop', 'preview', 'help']);
@@ -490,6 +1035,26 @@ try {
     await page.getByRole('button', { name: /Source files/ }).getAttribute('aria-expanded'),
     'false'
   );
+
+  // A ready parent server has no local controls, but still refreshes on exit.
+  previewState = 'linked';
+  await resultCard.getByRole('button', { name: 'Refresh files' }).click();
+  await resultCard.getByText('Live preview from this chat').waitFor();
+  assert.equal(await browserLink.getAttribute('href'), 'http://127.0.0.1:5555/');
+  assert.equal(await resultCard.getByRole('button', { name: 'Restart' }).count(), 0);
+  assert.equal(await previewCount(), '3');
+  previewState = 'idle';
+  await browserLink.waitFor({ state: 'hidden', timeout: 10000 });
+  // A delayed start must not take focus back from a different workbench tool.
+  failLaunch = false;
+  const pendingPreview = nextResult();
+  await previewButton.click();
+  await pendingPreview;
+  await page.evaluate(() => window.dispatchEvent(new Event('switchtool')));
+  previewState = 'ready';
+  await browserLink.waitFor();
+  assert.equal(await previewCount(), '3');
+  assert.deepEqual(previewActions, ['preview', 'restart', 'stop', 'preview', 'help', 'preview']);
 
   // Long prompts keep their references in a single row and leave the controls usable.
   await page.goto(origin);
@@ -568,8 +1133,13 @@ try {
 
   // Set up a project, grant Developer Mode, then adjust worker limits in the same form.
   const grant = { scope: 'folder', identity: 'a'.repeat(64), connections: [] };
-  const writes: Array<{ developer?: unknown; maxConcurrentWorkers?: number; project?: string }> =
-    [];
+  const writes: Array<{
+    teamLogins?: Record<string, string>;
+    teamModels?: Record<string, { model: string; effort: string }>;
+    developer?: unknown;
+    maxConcurrentWorkers?: number;
+    project?: string;
+  }> = [];
   let ready = false;
   await page.route(origin + 'api/**', async (route) => {
     const req = route.request();
@@ -592,7 +1162,16 @@ try {
       case '/api/projects':
         return route.fulfill({ json: { projects: [], chats: [], defaults: {} } });
       case '/api/chat-models':
-        return route.fulfill({ json: { profiles: [profile], primary: profile.id } });
+        return route.fulfill({
+          json: {
+            profiles: [
+              profile,
+              { ...profile, cli: 'claude', id: 'studio', label: 'Studio', models: workerModels },
+              { ...profile, cli: 'claude', id: 'office', label: 'Office' }
+            ],
+            primary: profile.id
+          }
+        });
       case '/api/chats/folders/fixture': {
         const body = req.postDataJSON();
         if (body?.startProject) {
@@ -640,6 +1219,12 @@ try {
   assert.equal(writes[1].developer, true);
   assert.equal(await page.title(), '');
   assert(await button('Save settings').isDisabled());
+  await page.getByRole('combobox', { name: 'Claude team login' }).click();
+  await page.getByRole('option', { name: 'Studio', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Claude team model' }).click();
+  await page.getByRole('option', { name: 'Large', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Claude team reasoning' }).click();
+  await page.getByRole('option', { name: 'High', exact: true }).click();
   await page.getByText('Workflow and agent notes for this folder').click();
   await page.getByLabel('Concurrent workers').fill('2');
   await button('Save settings').click();
@@ -647,26 +1232,35 @@ try {
   assert.equal(writes.length, 3);
   assert.deepEqual(writes[2].developer, grant);
   assert.equal(writes[2].maxConcurrentWorkers, 2);
+  assert.deepEqual(writes[2].teamLogins, { claude: 'studio' });
+  assert.deepEqual(writes[2].teamModels, { claude: { model: 'large', effort: 'high' } });
   // Starting with Developer Mode still requires two distinct confirmations.
   const actions: string[] = [];
+  let staleSetup = false;
   const project = '~/Uuli/Projects/team-demo';
   await page.route(origin + 'api/chats/folders/first*', async (route) => {
     const req = route.request();
     if (req.method() === 'GET')
       return route.fulfill({
-        json: actions.length
-          ? {
-              canEnable: true,
-              project,
-              profile: 'fixture',
-              identity: grant.identity,
-              connectionsOff: false
-            }
-          : { canEnable: true }
+        json: staleSetup
+          ? null
+          : actions.length
+            ? {
+                canEnable: true,
+                project,
+                profile: 'fixture',
+                identity: grant.identity,
+                connectionsOff: false
+              }
+            : { canEnable: true }
       });
     const data = req.postDataJSON();
     assert.equal(data.setupChat, 'empty');
     if (data.action === 'create') {
+      if (data.name === 'Changed') {
+        staleSetup = true;
+        return route.fulfill({ status: 409, json: {} });
+      }
       if (data.name === 'Taken') return route.fulfill({ status: 422, json: {} });
       assert.equal(data.name, 'Team Demo');
       assert.equal(data.identity, undefined);
@@ -709,6 +1303,15 @@ try {
   const enable = page.getByRole('button', { name: /^Enable Developer Mode/ });
   await enable.click();
   const review = page.getByRole('alertdialog', { name: 'Create a new project?' });
+  await review.getByLabel('Project name').fill('Changed');
+  await review.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('alert').filter({ hasText: 'Folder settings' }).waitFor();
+  await button('Just chat').click();
+  await page.waitForFunction(() => document.title === 'Done');
+  assert.deepEqual(actions, []);
+  staleSetup = false;
+  await quick();
+  await enable.click();
   await review.getByLabel('Project name').fill('Taken');
   await review.getByRole('button', { name: 'Create project' }).click();
   await review.getByRole('alert').waitFor();
@@ -976,6 +1579,7 @@ try {
   const preferences: (string | undefined)[] = [];
   let coordinating = false;
   const planChangedAt = new Date().toISOString();
+  const teamHistory: { id: string; task: string; text: string; at: string }[] = [];
   await page.route(origin + 'api/chats/demo', async (route) => {
     const request = route.request();
     if (request.method() !== 'POST') return route.abort();
@@ -1020,60 +1624,78 @@ try {
       ]
     })
   );
+  let outage = 0;
+  let skew = false;
   await page.route(origin + 'api/agents?details=task', (r) =>
-    r.fulfill({
-      json: {
-        version,
-        stages: liveStages(),
-        teamPosts,
-        coordinating,
-        steps,
-        profiles: [],
-        changes: [
-          ...(version === 2
-            ? [
-                {
-                  id: 'designer-added',
-                  who: 'Uuli',
-                  summary: 'Art joined the team as a designer.',
-                  reason: 'Check the final app on narrow screens.',
-                  outcome: 'applied',
-                  at: planChangedAt
+    outage
+      ? r.fulfill({ status: outage })
+      : r.fulfill({
+          json: {
+            version: skew ? version + 1 : version,
+            stages: liveStages().map((s, i) =>
+              i
+                ? s
+                : {
+                    ...s,
+                    envelope: {
+                      posture: version === 1 ? 'auto_worktree' : 'plan',
+                      allowLocalPreviews: true,
+                      project: true,
+                      canElevate: true,
+                      maxConcurrency: 3
+                    }
+                  }
+            ),
+            teamPosts,
+            teamHistory,
+            coordinating,
+            steps,
+            profiles: [],
+            changes: [
+              ...(version === 2
+                ? [
+                    {
+                      id: 'designer-added',
+                      who: 'Uuli',
+                      summary: 'Art joined the team as a designer.',
+                      reason: 'Check the final app on narrow screens.',
+                      outcome: 'applied',
+                      at: planChangedAt
+                    }
+                  ]
+                : []),
+              {
+                id: 'plan-a',
+                who: 'Leo',
+                summary: 'Added a keyboard check',
+                reason: 'Check keyboard input before integration.',
+                outcome: 'applied',
+                at: new Date(Date.now() - 170000).toISOString()
+              }
+            ],
+            events: [
+              {
+                kind: 'team_update',
+                id: 'progress',
+                at: new Date(Date.now() - 50000).toISOString(),
+                payload: {
+                  from: '3',
+                  message: 'I’m checking the keyboard shortcuts against the engine now.'
                 }
-              ]
-            : []),
-          {
-            id: 'plan-a',
-            who: 'Leo',
-            summary: 'Added a keyboard check',
-            reason: 'Check keyboard input before integration.',
-            outcome: 'applied',
-            at: new Date(Date.now() - 170000).toISOString()
+              },
+              {
+                kind: 'team_message',
+                id: 'engine-note',
+                at: new Date(Date.now() - 55000).toISOString(),
+                payload: {
+                  from: '2',
+                  to: '3',
+                  text: '**@Byte** Import **calculate** from `engine.mjs`'
+                }
+              }
+            ]
           }
-        ],
-        events: [
-          {
-            kind: 'team_update',
-            id: 'progress',
-            at: new Date(Date.now() - 50000).toISOString(),
-            payload: {
-              from: '3',
-              message: 'I’m checking the keyboard shortcuts against the engine now.'
-            }
-          },
-          {
-            kind: 'team_message',
-            id: 'engine-note',
-            at: new Date(Date.now() - 55000).toISOString(),
-            payload: {
-              from: '2',
-              to: '3',
-              text: '**@Byte** Import **calculate** from `engine.mjs`'
-            }
-          }
-        ]
-      }
-    })
+        })
   );
   await page.evaluate(async (agents) => {
     const url = '/fixture.js';
@@ -1131,6 +1753,18 @@ try {
   const paths = page.getByRole('group', { name: 'Workflow paths' });
   const note = team.getByRole('article').filter({ hasText: 'Import calculate from engine.mjs' });
   await note.waitFor();
+  await page.getByRole('combobox', { name: /Team access.*Auto/ }).click();
+  const change = page.waitForRequest(
+    (r) => r.url() === origin + 'api/agents' && r.method() === 'POST'
+  );
+  await page.getByRole('option', { name: 'Plan', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Change access' }).count(), 0);
+  const accessChange = (await change).postDataJSON();
+  assert.equal(accessChange.action, 'set_mode');
+  assert.equal(accessChange.runId, 'b&c');
+  assert.equal(accessChange.version, version);
+  assert.equal(accessChange.mode, 'plan');
+
   assert.match(await note.innerText(), /3a · Calculator engine/);
   assert.match(await note.innerText(), /3b · Acceptance test suite/);
   assert.equal(await note.locator('strong').last().innerText(), 'calculate');
@@ -1188,18 +1822,35 @@ try {
   await workerStatus.scrollIntoViewIfNeeded();
   if (process.env.UULI_TEAM_PREVIEW)
     await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-live.png' });
+  teamHistory.push({
+    id: 'worker-post',
+    task: 'task',
+    text: 'Thinking it over',
+    at: new Date().toISOString()
+  });
   await simulate('Running checks', 'Thinking it over');
   const posted = team.getByRole('article').filter({ hasText: 'Thinking it over' });
   await posted.getByText('Thinking it over', { exact: true }).waitFor();
-  await posted
-    .getByRole('status')
-    .getByText(/Running checks/)
-    .waitFor();
-  assert.equal(await workerStatus.count(), 0);
+  assert.equal(await posted.getByRole('status').count(), 0);
+  await activity.getByText('Running checks').waitFor();
+  assert.equal(await workerStatus.count(), 1);
   assert.equal(await team.getByText('Not posted').count(), 0);
   await simulate('Thinking it over');
   await workerStatus.waitFor();
+  assert.equal(await posted.count(), 1);
   await paths.getByRole('button', { name: /Step details · 3b/ }).click();
+  const chatLink = paths.getByRole('link', { name: /Open chat · 3b/ });
+  await chatLink.hover();
+  await page.waitForFunction(() => {
+    const link = document.querySelector('a[aria-label^="Open chat · 3b"]');
+    return (
+      link &&
+      getComputedStyle(link).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(link.parentElement!).backgroundColor !== 'rgba(0, 0, 0, 0)'
+    );
+  });
+  if (process.env.UULI_TEAM_PREVIEW)
+    await paths.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-hover.png' });
   await paths.getByRole('button', { name: 'Show in team chat' }).click();
   assert(await workerStatus.evaluate((el) => el === document.activeElement));
   await progress.scrollIntoViewIfNeeded();
@@ -1295,9 +1946,35 @@ try {
   await page.keyboard.press('Escape');
   await overview.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1100, height: 930 });
+  // A details poll can beat the list, race a server update or lose the connection.
+  // Check node identity so even a brief unmount between polls fails the test.
+  const originalPost = await note.elementHandle();
+  const detailsRead = () =>
+    page.waitForResponse((r) => r.url() === origin + 'api/agents?details=task');
+  skew = true;
+  await detailsRead();
+  outage = 409;
+  await detailsRead();
+  outage = 503;
+  await team.getByText('Reconnecting…').waitFor();
+  assert.ok(await originalPost.evaluate((el) => el.isConnected));
+  assert.equal(await team.getByText(/Couldn.t load this team/).count(), 0);
+  outage = 0;
+  skew = false;
   version = 2;
   await paths.getByRole('button', { name: /Check accessibility.*Art/ }).waitFor({ timeout: 12000 });
   await team.getByText(/Art joined/).waitFor();
+  assert.ok(await originalPost.evaluate((el) => el.isConnected));
+  assert.equal(await team.getByText('Reconnecting…').count(), 0);
+  await page.getByRole('combobox', { name: /Team access.*Plan/ }).click();
+  await page.getByRole('option', { name: 'Auto in worktree', exact: true }).click();
+  const accessRequest = page.waitForRequest(
+    (r) => r.url() === origin + 'api/agents' && r.method() === 'POST'
+  );
+  await page.getByRole('button', { name: 'Change access' }).click();
+  const upgraded = (await accessRequest).postDataJSON();
+  assert.equal(upgraded.mode, 'auto');
+  assert.equal(upgraded.version, version);
   assert.equal(
     await team.getByRole('textbox').inputValue(),
     'Could you double-check the keyboard shortcut?'
@@ -1341,7 +2018,9 @@ try {
   assert.equal(await composer.inputValue(), message);
   assert.equal(await team.getByRole('heading', { name: 'You', exact: true }).count(), 0);
   await submit.click();
-  await team.getByText('Uuli is coordinating…').waitFor();
+  await team.getByText('Coordinating', { exact: true }).waitFor();
+  const parentLink = page.getByRole('link', { name: /Open parent chat · Uuli ·/ });
+  await parentLink.locator('.activity-spinner').waitFor();
   assert.equal(await composer.inputValue(), '');
   assert.equal(messages.length, 2);
   const nonce = messages[0].team.nonce;
@@ -1359,7 +2038,11 @@ try {
     });
   // The queue can empty before the next message count change.
   coordinating = false;
-  await team.getByText('Uuli is coordinating…').waitFor({ state: 'hidden', timeout: 12000 });
+  await team
+    .getByText('Coordinating', { exact: true })
+    .waitFor({ state: 'hidden', timeout: 12000 });
+  assert.equal(await parentLink.locator('.activity-spinner').count(), 0);
+  assert.equal(await parentLink.evaluate((el) => el.getAnimations().length), 0);
   const reply =
     'Correct. **2 + 3 × 4 = 14.**\n\nI asked @Byte (3b) to verify the shortcut and cover it in the acceptance suite. Use `@Byte (3b)` in chat.';
   teamPosts.push({ id: 'parent-answer', role: 'uuli', text: reply, at: new Date().toISOString() });
@@ -1369,7 +2052,7 @@ try {
   assert.equal(await answer.locator('code').innerText(), '@Byte (3b)');
   assert.equal(await answer.locator('code a').count(), 0);
   assert.equal(await sentPost.count(), 1);
-  assert.equal(await team.getByText('Uuli is coordinating…').count(), 0);
+  assert.equal(await team.getByText('Coordinating', { exact: true }).count(), 0);
   assert.equal(
     await answer.getByRole('link', { name: '@Byte (3b)' }).getAttribute('href'),
     '/chats/worker3'
@@ -1389,6 +2072,12 @@ try {
       path: process.env.UULI_TEAM_PREVIEW + '-reply-narrow.png',
       animations: 'disabled'
     });
+  outage = 403;
+  await originalPost.waitForElementState('hidden');
+  await team
+    .getByRole('alert')
+    .filter({ hasText: /Couldn.t load this team/ })
+    .waitFor();
   // Seven workers share one changed starting copy. Review and approve it once.
   const recoveryTasks = Array.from({ length: 7 }, (_, i) => 'start-' + i);
   const shared = [
@@ -1427,7 +2116,13 @@ try {
     cli: 'codex',
     child: 'worker-0'
   };
-  const decisions: { decision: string; integration?: unknown }[] = [];
+  const decisions: {
+    decision: string;
+    integration?: unknown;
+    renewAccess?: boolean;
+    content?: string;
+    switchTo?: unknown;
+  }[] = [];
   let recoveryProblem = '';
   let rejectReview = false;
   await page.route(origin + 'api/agents?folder=*', (r) => r.fulfill({ json: [paused] }));
@@ -1583,7 +2278,200 @@ try {
   await recovery.getByRole('button', { name: 'Confirm stop' }).click();
   await stopped;
   assert.equal(decisions.at(-1)?.decision, 'cancel');
+  // A restart expires permission, not the saved mode or the worker's question.
+  // No other decision, or merely opening and dismissing the drawer, can renew access.
+  assert(decisions.every((d) => d.renewAccess === undefined));
+  await page.route(origin + 'api/agents?details=start-0', (r) =>
+    r.fulfill({
+      json: {
+        version: 3,
+        stages: shared.map((s, i) =>
+          i
+            ? s
+            : {
+                ...s,
+                envelope: {
+                  posture: 'auto_worktree',
+                  project: true,
+                  allowLocalPreviews: true,
+                  maxConcurrency: 3,
+                  softBudget: { maxWorkers: 12, maxMinutes: 90 }
+                }
+              }
+        ),
+        profiles: [],
+        events: [],
+        renewal: {
+          project: 'Team Demo',
+          base: 'main@ee591cffbc',
+          profiles: ['Claude · Work', 'Codex · Default']
+        },
+        steps: recoveryTasks.map((task, i) => ({
+          stage: task,
+          task,
+          child: 'worker-' + i,
+          agent: 'builtin-builder',
+          status: paused.status,
+          attempt: 1
+        }))
+      }
+    })
+  );
+  for (const state of ['interrupted', 'paused_quota', 'needs_user']) {
+    paused.runstate = state;
+    paused.status = state === 'needs_user' ? 'waiting_user' : state;
+    await showTeam();
+    const reviewAccess = team.getByRole('button', { name: 'Review team access' });
+    const before: number = decisions.length;
+    await reviewAccess.click();
+    await resumeDialog.getByRole('heading', { name: 'Renew team access' }).waitFor();
+    await resumeDialog.getByText('Auto in worktree').waitFor();
+    await resumeDialog.getByText('Team Demo', { exact: true }).waitFor();
+    await resumeDialog.getByText('3 at once · 12 total · 90 min').waitFor();
+    await resumeDialog.getByText('Codex · Default').waitFor();
+    await resumeDialog.getByText('On · Only on this computer').waitFor();
+    if (state === 'interrupted') {
+      await resumeDialog.getByText(/All 7 interrupted steps/).waitFor();
+      if (process.env.UULI_TEAM_PREVIEW) {
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate(
+            (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+            theme
+          );
+          await resumeDialog.screenshot({
+            path: process.env.UULI_TEAM_PREVIEW + '-renewal-' + theme + '.png',
+            animations: 'disabled'
+          });
+        }
+      }
+    } else if (state === 'needs_user') {
+      await resumeDialog.getByText(/answer the waiting question separately/).waitFor();
+    }
+    await resumeDialog.getByRole('button', { name: 'Keep paused' }).click();
+    await resumeDialog.waitFor({ state: 'detached' });
+    assert.equal(decisions.length, before);
+    await reviewAccess.click();
+    const approved = page.waitForResponse(origin + 'api/agents');
+    await resumeDialog
+      .getByRole('button', {
+        name:
+          state === 'needs_user'
+            ? 'Renew access'
+            : state === 'paused_quota'
+              ? 'Renew & retry'
+              : 'Renew & resume'
+      })
+      .click();
+    await approved;
+    await resumeDialog.waitFor({ state: 'detached' });
+    assert.equal(decisions.length, before + 1);
+    const decision = decisions.at(-1)!;
+    assert.equal(decision.decision, 'resume');
+    assert.equal(decision.renewAccess, true);
+    assert.equal(decision.content, '');
+    assert.equal(decision.switchTo, undefined);
+  }
+  // A sign-in problem belongs to a step. The parent and the team chat stay available.
+  await page.setViewportSize({ width: 1250, height: 800 });
+  const failedWorker = {
+    ...paused,
+    title: 'Plan a web calculator',
+    stage: 'Define the first release',
+    status: 'failed',
+    runstate: 'running',
+    idx: 0,
+    chain: ['Define the first release'],
+    child: 'worker-pm',
+    agent: 'builtin-pm',
+    cli: 'claude',
+    task: 'worker-pm'
+  };
+  const failedAttempt = {
+    task: failedWorker.task,
+    agent: failedWorker.agent,
+    child: failedWorker.child,
+    stage: 'pm',
+    status: 'failed',
+    attempt: 1,
+    errorCode: 'provider_unavailable',
+    summary:
+      'Claude couldn’t sign in. Reconnect it in Settings under AI providers, or use another AI for this work.',
+    finished: new Date().toISOString()
+  };
+  const failedDetails = {
+    version: failedWorker.version,
+    stages: [
+      {
+        id: 'pm',
+        agentId: failedWorker.agent,
+        name: failedWorker.stage,
+        goal: 'Define the first release and acceptance examples.',
+        dependsOn: [],
+        envelope: { posture: 'plan', maxConcurrency: 3, allowLocalPreviews: false }
+      }
+    ],
+    profiles: [],
+    events: [],
+    steps: [failedAttempt]
+  };
+  await page.route(origin + 'api/agents?folder=*', (r) => r.fulfill({ json: [failedWorker] }));
+  await page.route(origin + 'api/agents?details=worker-pm', (r) =>
+    r.fulfill({ json: failedDetails })
+  );
+  const retryDraft = team.getByRole('button', { name: 'Draft a retry with another AI' });
+  const retryField = team.getByRole('textbox', { name: 'Message the team' });
+  const initialMessages = messages.length;
+  const initialDecisions = decisions.length;
+  await showTeam();
+  await team.getByText('Step failed', { exact: true }).waitFor();
+  await page.locator('header').getByText('Needs attention', { exact: true }).waitFor();
+  assert.equal(
+    await team.getByRole('link', { name: 'Check sign-in' }).getAttribute('href'),
+    '/settings#primary'
+  );
+  if (process.env.UULI_TEAM_PREVIEW) {
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate(
+        (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+        theme
+      );
+      await page.screenshot({
+        path: process.env.UULI_TEAM_PREVIEW + '-provider-' + theme + '.png',
+        animations: 'disabled'
+      });
+    }
+  }
+  await page.setViewportSize({ width: 360, height: 730 });
+  assert(await team.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-provider-narrow.png',
+      animations: 'disabled'
+    });
+  await retryField.fill('Keep the brief.');
+  await retryDraft.click();
+  const edited = await retryField.inputValue();
+  assert.match(edited, /^Keep the brief\.\s+Please retry step 1 with another connected AI profile/);
+  assert(await retryField.evaluate((el) => document.activeElement === el));
+  await retryDraft.click();
+  assert.equal(await retryField.inputValue(), edited);
+  assert.equal(messages.length, initialMessages);
+  assert.equal(decisions.length, initialDecisions);
+  await page.setViewportSize({ width: 1250, height: 800 });
+  failedWorker.runstate = 'failed';
+  await showTeam();
+  await team.getByText('Step failed', { exact: true }).waitFor();
+  await page.locator('header').getByText('Failed', { exact: true }).waitFor();
+  assert.equal(await retryDraft.count(), 0);
+  failedWorker.runstate = 'running';
+  failedAttempt.errorCode = 'provider_failed';
+  await showTeam();
+  await team.getByText('Step failed', { exact: true }).waitFor();
+  assert.equal(await retryDraft.count(), 0);
+  assert.equal(await team.getByRole('link', { name: 'Check sign-in' }).count(), 0);
+
   // A large expansion should reveal the active worker in either layout.
+  await page.setViewportSize({ width: 356, height: 720 });
   await page.goto(origin);
   await page.addStyleTag({ content: String(styles.source) });
   await page.evaluate(async () => {
@@ -1739,7 +2627,7 @@ try {
   }
   const collapse = page.getByRole('button', { name: /Collapse parallel steps/ });
   const expand = page.getByRole('button', { name: /Expand parallel steps/ });
-  const nodes = workMap.locator('button[aria-pressed]');
+  const nodes = workMap.locator('button[data-node][aria-pressed]');
   const edges = workMap.locator('svg [data-edge]');
   await page.setViewportSize({ width: 1440, height: 920 });
   await checkoutMap(4);
@@ -1803,6 +2691,50 @@ try {
   await page.waitForURL(origin + 'chats/chat-build-1');
   await page.setViewportSize({ width: 1130, height: 800 });
   await checkoutMap(40);
+  assert.equal(await nodes.count(), 45);
+  const fit = workMap.getByRole('button', { name: 'Fit map to window' });
+  const canvas = workMap.locator('.canvas');
+  const center = await canvas.boundingBox();
+  assert(center);
+  const offset = () => canvas.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  const startOffset = await offset();
+  const mx = center.x + center.width / 2,
+    my = center.y + center.height / 2;
+  await page.mouse.move(mx, my);
+  await page.mouse.down();
+  await page.mouse.move(mx + 70, my - 55, { steps: 8 });
+  await page.mouse.up();
+  const shifted = await offset();
+  assert(
+    shifted[0] < startOffset[0] - 55 && shifted[1] > startOffset[1] + 45,
+    JSON.stringify({ startOffset, shifted })
+  );
+  assert.equal(await fit.getAttribute('aria-pressed'), 'false');
+  await page.mouse.wheel(0, 60);
+  await page.waitForFunction((y) => document.querySelector('.canvas')!.scrollTop > y, shifted[1]);
+  await fit.click();
+  assert.deepEqual(await offset(), startOffset);
+  await workMap.getByRole('button', { name: 'Zoom in' }).click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'false');
+  await workMap.getByRole('button', { name: 'Zoom out' }).click();
+  await fit.click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'true');
+  assert(
+    await nodes.evaluateAll((items) =>
+      items.every((el) => {
+        const bounds = el.closest('[aria-label="Team work map"]')!.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return (
+          r.left >= bounds.left &&
+          r.right <= bounds.right &&
+          r.top >= bounds.top &&
+          r.bottom <= bounds.bottom
+        );
+      })
+    )
+  );
+  await mapShot('fit');
+  await workMap.getByRole('button', { name: 'Browse' }).click();
   const lateWorker = workMap.getByRole('button', { name: /3an.*Byte/ });
   const nextSteps = workMap.getByRole('button', { name: /Next steps/ });
   const prevSteps = workMap.getByRole('button', { name: /Previous steps/ });
@@ -1820,9 +2752,433 @@ try {
   await switchMap.click();
   await composer.waitFor();
   await mapShot('off');
+
+  // Two sequential assignments can be done while a named parent is still working.
+  const lead = { id: 'builtin-architect', name: 'Leo', icon: 'portrait:architect' };
+  const handoffStages = [
+    {
+      id: 'plan',
+      agentId: 'builtin-pm',
+      name: 'Define the release',
+      dependsOn: [],
+      envelope: { posture: 'plan', maxConcurrency: 3 }
+    },
+    {
+      id: 'design',
+      agentId: 'guest-design',
+      name: 'Design the theme picker',
+      dependsOn: [],
+      standIn: { ...added.standIn, icon: 'portrait:guest-24' }
+    }
+  ];
+  const stamp = (n: number) => new Date(Date.now() - n * 60000).toISOString();
+  await page.route(origin + 'api/agents?folder=*', (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: 'b&c',
+          version: 3,
+          task: 'design-step',
+          parent: 'demo',
+          parentState: 'coordinating',
+          parentAgent: lead,
+          managed: true,
+          paths: true,
+          title: 'Build the theme picker',
+          stage: handoffStages[1].name,
+          status: 'completed',
+          runstate: 'running',
+          child: 'designer',
+          started: stamp(6),
+          agent: 'guest-design',
+          chain: handoffStages.map((s) => s.name),
+          idx: 1,
+          tokens: '4500',
+          cli: 'codex'
+        }
+      ]
+    })
+  );
+  await page.route(origin + 'api/agents?details=design-step', (r) =>
+    r.fulfill({
+      json: {
+        version: 3,
+        parentState: 'coordinating',
+        stages: handoffStages,
+        profiles: [],
+        events: [],
+        steps: handoffStages.map((s, i) => ({
+          stage: s.id,
+          task: s.id + '-step',
+          child: s.id,
+          agent: s.agentId,
+          attempt: 1,
+          status: 'completed',
+          started: stamp(6 - 2 * i),
+          finished: stamp(5 - 2 * i),
+          summary: i ? 'The picker is ready for implementation.' : 'The release brief is ready.'
+        })),
+        teamPosts: [
+          {
+            role: 'you',
+            id: 'chime',
+            text: 'Keep the picker keyboard accessible.',
+            at: stamp(2),
+            delivery: 'sent'
+          },
+          {
+            role: 'uuli',
+            id: 'reply',
+            at: stamp(1),
+            text: 'I’ll include keyboard navigation in the brief for Byte.'
+          }
+        ]
+      }
+    })
+  );
+  await page.setViewportSize({ width: 1250, height: 820 });
+  await showTeam();
+  await team.getByText('Coordinating next steps', { exact: true }).waitFor();
+  await team.getByText('Sent to Leo mid-turn').waitFor();
+  await team
+    .getByRole('article')
+    .filter({ hasText: 'keyboard navigation' })
+    .getByRole('heading', { name: 'Leo' })
+    .waitFor();
+  assert.equal(await page.getByText('2 of 2 complete').count(), 0);
+  assert.equal(await page.getByText('2 parallel steps').count(), 0);
+  // Sample live styles. A still screenshot cannot catch a missing spin keyframe.
+  await page.mouse.move(0, 0);
+  const leadLink = page.getByRole('link', {
+    name: /Open parent chat · Leo · Coordinating next steps/
+  });
+  const rings = page.locator('.activity-spinner:visible');
+  assert.equal(await rings.count(), 3);
+  const motion = await rings.evaluateAll(async (elements) => {
+    const read = () => elements.map((el) => getComputedStyle(el).transform);
+    const before = read();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return read().every(
+      (after, i) =>
+        after !== 'none' &&
+        after !== before[i] &&
+        getComputedStyle(elements[i]).borderInlineEndColor === 'rgba(0, 0, 0, 0)'
+    );
+  });
+  assert.ok(motion, 'the header, coordinator card and team feed should visibly rotate');
+  assert.ok(
+    await leadLink.evaluate((el) => {
+      const pulse = el.getAnimations()[0];
+      if (!pulse?.effect || pulse.playState !== 'running') return false;
+      pulse.pause();
+      pulse.currentTime = 0;
+      const base = getComputedStyle(el).backgroundColor;
+      const ink = getComputedStyle(el).color;
+      pulse.currentTime = Number(pulse.effect.getTiming().duration);
+      const changed =
+        base !== getComputedStyle(el).backgroundColor && ink === getComputedStyle(el).color;
+      pulse.play();
+      return changed;
+    })
+  );
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await leadLink.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+  assert.ok(await rings.evaluateAll((items) => items.every((el) => !el.getAnimations().length)));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mapShot('coordinating');
+  await switchMap.click();
+  await workMap.getByRole('link', { name: /Leo.*Coordinating next steps/ }).waitFor();
+  await workMap.getByRole('button', { name: /2 .*Art/ }).waitFor();
+  await mapShot('lead');
+
+  // The design runs independently. Four builders each get both the initial
+  // brief and its breakdown. The map should stay centred on a large display.
+  const sharedStages = [
+    ...handoffStages,
+    { id: 'scope', agentId: lead.id, name: 'Split the implementation', dependsOn: ['plan'] },
+    ...['Theme picker', 'Keyboard shortcuts', 'Colour settings', 'Local preview'].map(
+      (name, i) => ({
+        id: 'task' + i,
+        agentId: 'builtin-builder',
+        name,
+        dependsOn: ['plan', 'scope']
+      })
+    )
+  ];
+  await page.route(origin + 'api/agents?folder=*', (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: 'b&c',
+          version: 4,
+          task: 'task0-step',
+          parent: 'demo',
+          parentState: 'coordinating',
+          managed: true,
+          paths: true,
+          title: 'Build the theme picker',
+          stage: sharedStages[3].name,
+          status: 'running',
+          runstate: 'running',
+          child: 'task0',
+          started: stamp(8),
+          agent: 'builtin-builder',
+          chain: sharedStages.map((s) => s.name),
+          idx: 3,
+          tokens: '8700',
+          cli: 'codex'
+        }
+      ]
+    })
+  );
+  await page.route(origin + 'api/agents?details=task0-step', (r) =>
+    r.fulfill({
+      json: {
+        version: 4,
+        parentState: 'coordinating',
+        stages: sharedStages,
+        profiles: [],
+        events: [],
+        steps: sharedStages.map((s, i) => ({
+          stage: s.id,
+          task: s.id + '-step',
+          child: s.id,
+          agent: s.agentId,
+          attempt: 1,
+          status: i < 3 ? 'completed' : 'running',
+          started: stamp(i < 2 ? 8 : i === 2 ? 5 : 2),
+          finished: i < 2 ? stamp(6) : i === 2 ? stamp(3) : undefined,
+          summary: [
+            'The feature brief is ready.',
+            'The picker design is ready.',
+            'The work is split into four assignments.'
+          ][i]
+        }))
+      }
+    })
+  );
+  await page.setViewportSize({ width: 2400, height: 1600 });
+  await showTeam();
+  await switchMap.click();
+  await workMap.waitFor();
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  const firstBuilder = workMap.getByRole('button', { name: /3a .*Byte/ });
+  await firstBuilder.click();
+  assert.equal(await nodes.count(), 7);
+  assert.equal(await edges.count(), 5);
+  const inputs = selectedStep.getByRole('button', { name: /Select input/ });
+  assert.equal(await inputs.count(), 2);
+  const bounds = await nodes.evaluateAll((items) => {
+    const container = items[0].closest('[aria-label="Team work map"]')!.getBoundingClientRect();
+    const rects = items.map((el) => el.getBoundingClientRect());
+    const centre = (r: DOMRect) => r.left + r.width / 2;
+    return {
+      offset: Math.abs((centre(rects[0]) + centre(rects[1])) / 2 - centre(container)),
+      pitch: centre(rects[4]) - centre(rects[3]),
+      top: rects[0].top - container.top,
+      bottom: container.bottom - rects[6].bottom
+    };
+  });
+  assert.ok(bounds.offset < 2 && bounds.pitch > 130 && bounds.pitch < 300);
+  assert.ok(Math.abs(bounds.top - bounds.bottom) < 180);
+  await mapShot('wide');
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await mapShot('shared');
+  await inputs.first().click();
+  assert.equal(await openSelected.getAttribute('href'), '/chats/plan');
+  await firstBuilder.click();
+  await inputs.last().click();
+  assert.equal(await openSelected.getAttribute('href'), '/chats/scope');
+
+  {
+    // The workbench opens the same team view, scoped to just this parent.
+    const builds = sharedStages.slice(3).map((s) => s.id);
+    const later = [
+      ...sharedStages,
+      { id: 'combine', name: 'Combine work', agentId: lead.id, dependsOn: builds },
+      {
+        id: 'check',
+        name: 'Review changes',
+        agentId: 'builtin-reviewer',
+        dependsOn: [...builds, 'combine', 'scope', 'plan']
+      },
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: 'skin' + i,
+        name: 'Theme ' + (i + 1),
+        agentId: 'builtin-builder',
+        dependsOn: ['design', 'check']
+      }))
+    ];
+    const initialComment = 'I’m checking the contrast of each theme before the next handoff.';
+    let update = initialComment;
+    await page.route(origin + 'api/agents?library*', (r) =>
+      r.fulfill({ json: { agents, profiles: [], workflows: [] } })
+    );
+    await page.route(origin + 'api/agents?folder=my+folder&parent=demo&workerRun=b%26c', (r) =>
+      r.fulfill({
+        json: [
+          {
+            id: 'b&c',
+            parent: 'demo',
+            parentAgent: lead,
+            parentState: 'coordinating',
+            version: 5,
+            task: 'skin0-step',
+            idx: 9,
+            title: 'Build the theme picker',
+            chain: later.map((s) => s.name),
+            stage: later[9].name,
+            agent: 'builtin-builder',
+            cli: 'codex',
+            status: 'running',
+            runstate: 'running',
+            started: stamp(12),
+            tokens: '9500',
+            managed: true,
+            paths: true,
+            child: 'skin0'
+          }
+        ]
+      })
+    );
+    await page.route(origin + 'api/agents?details=skin0-step', (r) =>
+      r.fulfill({
+        json: {
+          version: 5,
+          parentState: 'coordinating',
+          parentActivity: {
+            started: Date.now() - 8000,
+            at: Date.now() - 5000,
+            status: 'Checking the local preview',
+            updates: [
+              { id: 'activity-comment', role: 'uuli', at: stamp(1), text: initialComment },
+              ...(update === initialComment
+                ? []
+                : [{ id: 'next-comment', role: 'uuli', at: stamp(0), text: update }])
+            ]
+          },
+          teamHistory: [
+            { id: 'post-a', task: 'skin0-step', text: 'I started the first theme.', at: stamp(3) },
+            ...(update === initialComment
+              ? []
+              : [
+                  {
+                    id: 'post-b',
+                    task: 'skin0-step',
+                    text: 'The contrast fix is in.',
+                    at: stamp(1)
+                  }
+                ])
+          ],
+          stages: later,
+          profiles: [],
+          events: [],
+          steps: later.map((s, i) => {
+            const start = i < 2 ? 12 : i === 2 ? 10 : i < 7 ? 8 : i === 7 ? 6 : i === 8 ? 4 : 2;
+            return {
+              stage: s.id,
+              task: s.id + '-step',
+              child: s.id,
+              agent: s.agentId,
+              attempt: 1,
+              started: i < 14 ? stamp(start) : undefined,
+              finished: i < 9 ? stamp(start - 1) : undefined,
+              status: i < 9 ? 'completed' : i < 14 ? 'running' : 'queued',
+              summary: i < 9 ? s.name + ' is ready.' : undefined
+            };
+          })
+        }
+      })
+    );
+    async function openTeams(active: number) {
+      await page.goto(destination);
+      await page.addStyleTag({ content: reviewStyles });
+      await page.evaluate(async (active) => {
+        const url = '/fixture.js';
+        const { mount, TeamPanel } = await import(url);
+        const runs = ['Build the theme picker', 'Review the launch'].map((title, i) => ({
+          id: i ? 'other' : 'b&c',
+          parent: 'demo',
+          folder: 'my folder',
+          title,
+          runstate: i < active ? 'running' : 'completed',
+          status: i < active ? 'running' : 'completed',
+          stages: [{ name: 'Work', agent: 'Byte', attempts: [], children: [] }],
+          idx: 0
+        }));
+        runs.push({ ...runs[0], parent: 'elsewhere', id: 'hidden', title: 'Unrelated team' });
+        mount(TeamPanel, {
+          target: document.body,
+          props: {
+            parent: 'demo',
+            runs,
+            close: () => {
+              document.title = 'Closed';
+            }
+          }
+        });
+      }, active);
+    }
+    await page.setViewportSize({ width: 458, height: 880 });
+    await openTeams(1);
+    await team.getByText(update).waitFor();
+    await team.getByText('Checking the local preview').waitFor();
+    await team
+      .getByRole('article')
+      .filter({ hasText: update })
+      .getByRole('heading', { name: 'Leo' })
+      .waitFor();
+    await composer.fill('Draft in the team panel');
+    await team.getByText('I started the first theme.').waitFor();
+    update = 'All seven themes passed the contrast check.';
+    await team.getByText(update).waitFor();
+    await team.getByText('The contrast fix is in.').waitFor();
+    assert.equal(await team.getByText(initialComment).count(), 1);
+    assert.equal(await team.getByText('I started the first theme.').count(), 1);
+    assert.equal(await composer.inputValue(), 'Draft in the team panel');
+    const liveButton = team.getByRole('button', { name: /5 steps running/ });
+    assert.equal(await liveButton.getAttribute('aria-expanded'), 'false');
+    await liveButton.click();
+    assert.equal(await team.getByRole('group', { name: /Worker activity/ }).count(), 5);
+    await liveButton.click();
+    assert.equal(await team.getByRole('group', { name: /Worker activity/ }).count(), 0);
+    await mapShot('docked');
+    await page.getByRole('button', { name: 'Team progress', exact: true }).click();
+    await page
+      .locator('aside.expanded')
+      .getByRole('link', { name: /Open parent chat/ })
+      .waitFor();
+    assert(await composer.isVisible());
+    assert.equal(await team.getByRole('button', { name: 'Jump to latest' }).count(), 0);
+    await mapShot('progress');
+    await switchMap.click();
+    await workMap.waitFor();
+    await page.setViewportSize({ width: 1800, height: 1450 });
+    await workMap.getByRole('button', { name: /6a .*Byte/ }).click();
+    await mapShot('later');
+    await page.setViewportSize({ width: 364, height: 800 });
+    await page.getByRole('button', { name: 'Back to Team chat', exact: true }).first().click();
+    await composer.waitFor();
+    assert.equal(await composer.inputValue(), 'Draft in the team panel');
+    await page.getByRole('button', { name: 'Back to team activity' }).click();
+    await page.getByRole('heading', { name: 'Team activity' }).waitFor();
+    assert.equal(await page.getByText('Unrelated team').count(), 0);
+    await mapShot('teams');
+    await page.getByRole('button', { name: /Open team chat · Build the theme picker/ }).click();
+    assert.equal(await composer.inputValue(), 'Draft in the team panel');
+    await page.getByRole('button', { name: 'Close teams' }).click();
+    assert.equal(await page.title(), 'Closed');
+    for (const active of [0, 2]) {
+      await openTeams(active);
+      await page.getByRole('heading', { name: 'Team activity' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: /Open team chat/ }).count(), 2);
+    }
+    await page.getByRole('button', { name: /Open team chat · Build the theme picker/ }).click();
+    await team.getByText(update).waitFor();
+  }
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, folding and navigating the work map, shared starting copies, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, folding and navigating the work map, shared starting copies, scoped team access, profile selection and launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
   );
 } finally {
   await browser.close();

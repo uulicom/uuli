@@ -13,6 +13,7 @@ import { decideText } from '@uuli/funnel';
 import {
   activityName,
   APPROVAL_RECEIPT,
+  HANDOFF_RECEIPT,
   FILE_RECEIPT,
   MAC_CONTROL,
   WEB_LIMIT,
@@ -25,6 +26,8 @@ import {
   type Step,
   type Trail
 } from '../chats/progress.ts';
+import type { ParentActivity } from '../chats/workflow-activity.ts';
+import { historyItems, parentStatus, teamComment } from './workflows/parent-activity.ts';
 import { LIVE_SERVER, LOOKUP_SERVER } from './agent-tools.ts';
 import type { ChangeSet } from './live/changes.ts';
 import type { Recalled } from './recall/index.ts';
@@ -81,6 +84,37 @@ export class AnswerProgress {
   private anchor?: string;
   steer?: import('./ai/steering.ts').Steer;
   workTurn = false;
+  // A parent turn may start outside Team chat. Only bind it to a single observed run.
+  leadRun?: string | null;
+  workerRole?: { run: string; task: string; attempt: number };
+  private actions: NonNullable<Trail['teamActions']> = [];
+  private linked = new WeakMap<Step, { run: string; task?: string; attempt?: number }>();
+  teamHistory(run: string, task?: string) {
+    return historyItems(run, task, this.actions, this.updates);
+  }
+  onTeamReady?: () => void;
+  lead(run: string) {
+    if (this.leadRun !== undefined && this.leadRun !== run) this.leadRun = null;
+    else this.leadRun = run;
+    this.onTeamReady?.();
+  }
+  // The regular view contains drafts, native output and permission details.
+  // Give Team chat a separate, narrowly projected view of the same turn.
+  teamActivity(run: string): ParentActivity | undefined {
+    if (this.leadRun !== run) return;
+    const step = this.steps.findLast((s) => s.end === undefined);
+    const tool = step && [...this.calls.values()].find((c) => c.step === step)?.teamStatus;
+    const activity = this.activity();
+    return {
+      started: activity.started,
+      at: activity.started + (step?.at ?? this.lastActivity),
+      status:
+        activity.review || activity.blocked
+          ? 'Waiting for your input'
+          : (tool ?? parentStatus(step?.kind)),
+      updates: this.updates.flatMap((update) => teamComment(update, run))
+    };
+  }
   developer = false;
   // MCP and the provider use separate call IDs. Avoid guessing on concurrent duplicates.
   connectedOutput(command: string, tail: string) {
@@ -201,7 +235,8 @@ export class AnswerProgress {
       this.updates.length + (this.pendingUpdates?.length ?? 0) >= 24
     )
       return false;
-    const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
+    const own = this.swap ? this.swap(raw) : raw;
+    const text = shownDraft(own).trim();
     if (!text || /^[{[]/.test(text) || text.length > 4000) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
     if (
@@ -216,6 +251,15 @@ export class AnswerProgress {
       text,
       at: this.now(),
       sentAt: Date.now(),
+      // Bind public updates at publication. Never backfill earlier commentary
+      // or carry private details restored for the parent reader into Team chat.
+      ...(this.leadRun && own === raw && { commentaryRun: this.leadRun }),
+      ...(this.workerRole &&
+        own === raw && {
+          commentaryRun: this.workerRole.run,
+          commentaryTask: this.workerRole.task,
+          commentaryAttempt: this.workerRole.attempt
+        }),
       seq: ++this.seq,
       ...(this.acpName ? { acpName: this.acpName } : {}),
       provider: this.provider
@@ -256,7 +300,7 @@ export class AnswerProgress {
   /** Tool calls by their id, with the arguments still arriving. */
   private calls = new Map<
     string,
-    { step: Step; name: string; json: string; verb: Verb; connected?: boolean }
+    { step: Step; name: string; json: string; verb: Verb; connected?: boolean; teamStatus?: string }
   >();
   /** Which tool call each of Claude's content blocks is. */
   private blocks = new Map<number, string>();
@@ -395,6 +439,10 @@ export class AnswerProgress {
   again(question: string, setup = false): void {
     this.safely(() => {
       this.blocked = false;
+      if (!setup) {
+        this.leadRun = undefined;
+        this.workerRole = undefined;
+      }
       this.developer = false;
       this.contextReport = undefined;
       this.question = question;
@@ -533,6 +581,7 @@ export class AnswerProgress {
       ms,
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       ...(this.blocked ? { blocked: true } : {}),
+      ...(this.actions.length ? { teamActions: [...this.actions] } : {}),
       summary: this.summary()
     };
   }
@@ -705,7 +754,13 @@ export class AnswerProgress {
     const said = toolWords(name, input, this.quote);
     const step = this.begin(said.kind, said.text, false);
     step.done = said.done;
-    this.calls.set(id, { step, name, json: '', verb: said.verb });
+    this.calls.set(id, {
+      step,
+      name,
+      json: '',
+      verb: said.verb,
+      teamStatus: parentStatus(step.kind, name, input.action)
+    });
     if (this.developer) {
       const detail = nativeInput(name, input);
       if (detail) this.nativeStep(id, detail);
@@ -730,17 +785,32 @@ export class AnswerProgress {
   }
 
   /** The tool call's words once its arguments are known. */
-  private label(call: { step: Step; name: string; verb: Verb }, input: Record<string, unknown>) {
+  private label(
+    call: { step: Step; name: string; verb: Verb; teamStatus?: string },
+    input: Record<string, unknown>
+  ) {
     const said = toolWords(call.name, input, this.quote);
     call.step.text = said.text;
     call.step.done = said.done;
     call.verb = said.verb;
+    call.teamStatus = parentStatus(call.step.kind, call.name, input.action);
     this.notify();
   }
 
   private toolEnd(id: string, content: unknown, failed: boolean, meta?: unknown): void {
     const call = this.calls.get(id);
     if (!call || call.step.end !== undefined) return;
+    const binding = this.linked.get(call.step);
+    if (binding && this.actions.length < 100) {
+      const label = call.teamStatus ?? parentStatus(call.step.kind);
+      const last = this.actions.at(-1);
+      // A burst of similar commands is one activity, not dozens of posts.
+      if (
+        label !== 'Using a tool' &&
+        (!last || last.label !== label || last.run !== binding.run || last.task !== binding.task)
+      )
+        this.actions.push({ ...binding, id: crypto.randomUUID(), at: Date.now(), label });
+    }
     // Claude can flatten MCP content to text; Codex also gives the tool result's metadata.
     const prefix = `mcp__${LIVE_SERVER}__`;
     const name = call.name.startsWith(prefix) ? call.name.slice(prefix.length) : '';
@@ -772,7 +842,10 @@ export class AnswerProgress {
               : undefined;
     const unconfirmed =
       FILE_CHANGES.has(name) && outcome !== 'applied' && !hasReceipt(FILE_RECEIPT);
-    if (waiting) {
+    if ((name === 'spawn_worker' || name === 'message_worker') && hasReceipt(HANDOFF_RECEIPT)) {
+      call.step.text = 'Prepared team proposal';
+      call.step.done = 'prepared team proposal';
+    } else if (waiting) {
       call.step.text = FILE_CHANGES.has(name)
         ? 'Asked for your approval'
         : 'Waiting for your approval';
@@ -809,6 +882,8 @@ export class AnswerProgress {
       for (const s of this.steps)
         if (s.end === undefined && ['ask', 'think', 'write'].includes(s.kind)) s.end = at;
     const step: Step = { kind, text, at };
+    const binding = this.workerRole ?? (this.leadRun && { run: this.leadRun });
+    if (binding && !endsOthers) this.linked.set(step, binding);
     this.steps.push(step);
     this.notify();
     return step;

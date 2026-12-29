@@ -22,12 +22,12 @@ static void checkScroll(void) {
     views = [@{@"first":first,@"next":next} mutableCopy];
     double yield[12] = { [0]=640, [11]=2 };
     window.testPoint = NSMakePoint(90,230);
-    if (artifact_place(NULL,"first",NULL,yield)!=3 || first.alphaValue!=1) exit(5);
+    if (artifact_place_source(NULL,"first",NULL,NULL,yield)!=3 || first.alphaValue!=1) exit(5);
     window.testPoint = NSMakePoint(400,400);
     window.testFocus = control;
-    if (artifact_place(NULL,"first",NULL,yield)!=3 || artifact_place(NULL,"next",NULL,yield)!=3) exit(6);
+    if (artifact_place_source(NULL,"first",NULL,NULL,yield)!=3 || artifact_place_source(NULL,"next",NULL,NULL,yield)!=3) exit(6);
     window.testFocus = nil;
-    if (artifact_place(NULL,"first",NULL,yield)!=4 || first.alphaValue!=0) exit(7);
+    if (artifact_place_source(NULL,"first",NULL,NULL,yield)!=4 || first.alphaValue!=0) exit(7);
     views = nil;
 }
 
@@ -53,7 +53,7 @@ static void check(void){
                 if (phase == 3) {
                     views = [@{@"probe":view} mutableCopy];
                     double yield[12] = { [0]=1094, [11]=2 };
-                    if (artifact_place(NULL,"probe",NULL,yield)!=4 || view.alphaValue!=0) exit(8);
+                    if (artifact_place_source(NULL,"probe",NULL,NULL,yield)!=4 || view.alphaValue!=0) exit(8);
                     artifact_frame("probe",1);
                     phase++;
                     return;
@@ -68,7 +68,7 @@ static void check(void){
                     NSView *main = [[NSView alloc] initWithFrame:NSMakeRect(0,0,1094,800)];
                     double rect[] = {1094,0,30,1094,620,0,30,1094,620,820,-1,0};
                     WKWebView *page = view.page;
-                    if (artifact_place((__bridge void *)main,"probe",NULL,rect)!=2 ||
+                    if (artifact_place_source((__bridge void *)main,"probe",NULL,NULL,rect)!=2 ||
                         page!=view.page || view.alphaValue!=1 || view.hidden) exit(9);
                     phase++;
                     return;

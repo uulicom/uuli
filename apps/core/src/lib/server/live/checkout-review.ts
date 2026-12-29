@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { isUtf8 } from 'node:buffer';
 import type { AccessChoice } from '@uuli/contract';
 import type { CheckoutReview, CheckoutSelection } from '../../chats/checkout.ts';
+import { credentialPattern } from '../credential-output.ts';
 import { checkoutIdentity } from './checkout-identity.ts';
 import { keepImage, newId, recordStart, recordDone } from './journal.ts';
 import { titlesOnlyAt } from './scope.ts';
@@ -33,8 +34,6 @@ const maxFiles = 120;
 const maxBytes = 8 * WRITE_MAX_BYTES;
 const unsafeName =
   /[\\\p{Cc}\p{Cf}\ufffd]|(?:^|\/)(?:\.|credentials?\b|secrets?\b|id_rsa|id_ed25519)/iu;
-const secret =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-|AKIA|AIza)[\w-]{12,}|(?:password|passwd|secret|token|api[-_]?key|authorization)["']?\s*[:=]\s*["']?[^\s"']{3,}|\bBearer\s+[\w.-]+|[a-z][a-z+.-]{0,15}:\/\/[^\s/:@]+:[^\s/@]+@/i;
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint: true });
 
 export function isSelection(value: unknown): value is CheckoutSelection {
@@ -118,7 +117,7 @@ function readEdit(root: string, file: string, access: AccessChoice) {
       fstatSync(fd, { bigint: true }).ctimeNs !== info.ctimeNs ||
       !isUtf8(data) ||
       data.includes(0) ||
-      secret.test(data.toString('utf8'))
+      credentialPattern.test(data.toString('utf8'))
     )
       throw Error();
     return data;

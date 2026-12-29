@@ -661,9 +661,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     if (!workerTurn.run.stages[workerTurn.run.current_stage_index].handoff)
       segments.push(WORKER_SCOPE);
     segments.push(
-      'You are a workflow worker. Use workflow_plan update to post one short, natural first-person note to Team chat when you have a useful discovery, dependency or handoff. Keep technical detail in the brief and report. No private data, internal reasoning or filler. When a new dependency, missing specialist or fix is necessary for the agreed goal, inspect workflow_plan then request a focused change with the current version. Never delegate your own assignment, widen scope, repeat refused requests or wait on future steps. Report your final result with report_handoff (this is Uuli’s delivery channel and is always allowed even when a brief says read-only or no tools) and questions with report_blocker. Lead with one short, plain-language question that makes sense on its own. In report_blocker or escalate_to_user use summary for the question and detail for context and your recommendation. For a pause via report_handoff use guidance for the question and summary for the explanation. Include any proposed action and its scope in the question. Report fixable code, test, lint, type or documentation defects as blocking findings for rework. Only for a human product, editorial or design choice, use escalate_to_user with kind decision. Whenever you ask the user for input or pause with report_blocker, escalate_to_user or report_handoff, give 2 to 4 concrete clickable options whenever possible. Put your recommended choice first with recommended set to true. Describe each consequence briefly. Never publish, push, commit, merge or fetch.' +
+      'You are a team worker. Deliver a clear answer in normal prose with the result, checks, and any limitations. Optional report_handoff records structured findings. Ask a human only for a genuine decision using ask_user or report_blocker with directly relevant choices. Fix local setup and test failures within your assignment using the available tools. Return unresolved issues to the parent with the checks you ran. Never delegate, publish, push, commit, merge, fetch, or repeat refused requests.' +
         (live?.workflowPreview
-          ? ' For an assigned visual check, use dev_server status and reuse one preview across all edits, paths, viewports and checks. If needed, start the project script (e.g. npm run dev) without port to reserve one automatically via PORT. For a required port flag, call dev_server lease first and use that number in both command and port. Use dev_server inspect repeatedly on the same server. Keep it running between checks. Use dev_server stop by port only at final handoff or on request. Never cycle ports or ask again for a stopped preview. On failure check logs, report any unverified checks to the parent and continue other work. Temporary Auto previews end with the step. Respect refusals. Never start a shell server or open a browser.'
+          ? ' For an assigned visual check, use dev_server status and reuse one preview across all edits, paths, viewports and checks. If needed, start the project script (e.g. npm run dev) without port to reserve one automatically via PORT. For a required port flag, call dev_server lease first and use that number in both command and port. Use dev_server inspect repeatedly on the same server. Keep it running between checks. Use dev_server stop by port only at final handoff or on request. Never cycle ports or ask again for a stopped preview. If startup fails, read the logs and use the correction offered by dev_server with start, not restart. Report any unverified checks and continue other work. Temporary Auto previews end with the step. Respect refusals. Never start a shell server or open a browser.'
           : activity?.previewWorker(workerTurn)
             ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Use dev_server stop by port for requested teardown. Never launch a shell server.'
             : ' Never launch servers. Inspect existing previews only.') +
@@ -811,13 +811,15 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const session =
       live?.write?.session ?? (live?.native && live.chat ? sessionOf(live.chat) : undefined);
     const bindInput: BindInput | undefined =
-      session && asked.bindInput
+      (session || live?.teamRun) && asked.bindInput
         ? (forward) => {
             if (!forward) return asked.bindInput?.();
             const valid = () =>
-              !asked.signal?.aborted && !live?.closed && sessionOf(session.chat)?.id === session.id;
+              !asked.signal?.aborted &&
+              !live?.closed &&
+              (!session || sessionOf(session.chat)?.id === session.id);
             asked.bindInput?.(async (text, files = []) => {
-              if (!valid()) return 'queue';
+              if (!valid() || (!session && files.length)) return 'queue';
               steered = true;
               const gate = await openGate('chat');
               if (!gate.fullText) return 'queue';
@@ -852,14 +854,14 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
                   const now = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
                   if (
                     !now?.liveReads ||
-                    !now.liveWrites ||
+                    (session && !now.liveWrites) ||
                     now.privateMode ||
                     !sameProfile(now.agent, asked.agent) ||
                     !(await fullTextAllowed(now, asked.agent)) ||
                     !valid()
                   )
                     return { ok: false, tokens: null, delivery: 'queue' as const };
-                  if (files.length) othersEntered(chatScope(session.chat));
+                  if (session && files.length) othersEntered(chatScope(session.chat));
                   const delivery = await forward(
                     [request.system.text, request.prompt.text].filter(Boolean).join('\n\n'),
                     files
@@ -2065,6 +2067,7 @@ async function send<T>(
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
     let generatedImage = false;
+    let stoppedForHandoff = false;
     let portrait: Buffer | undefined;
     // Stream a Reveal in its own ephemeral, read-only thread. Chat leases remain chat-only.
     const app =
@@ -2169,6 +2172,11 @@ async function send<T>(
       driver: app
         ? codexApp({
             providerTools,
+            stopForHandoff: () => {
+              if (!req.live?.handoffProposal || req.live.guest) return false;
+              stoppedForHandoff = true;
+              return true;
+            },
             plan: observePlan(req.agent),
             lease: catalog ? lease : undefined,
             catalog,
@@ -2238,6 +2246,9 @@ async function send<T>(
     const used = codexToolsUsed(out.stdout);
     const toolsUsed = tools || used !== null ? { toolsUsed: used } : {};
     // A text answer is the whole turn's, as for Claude; its `-o` file only when no turn was printed.
+    // The normal turn cleanup publishes the frozen proposal. ask.ts uses
+    // its receipt, never the interrupted provider text or a reusable thread.
+    if (stoppedForHandoff) return { ok: false, why: 'canceled', tokens: null, ...toolsUsed };
     const events = jsonEvents(out.stdout);
     const turn =
       app && (schema || native?.trusted)

@@ -157,6 +157,12 @@ export function byWorkflow(rows: UsageRow[]) {
   const relevant = rows
     .filter((r) => r.run)
     .map((row) => {
+      // Inline IDs are positional within one roster. Across runs a different
+      // provider can occupy the same slot.
+      if (row.agent_id?.startsWith('inline-')) {
+        const agent = row.agent_id === 'inline-integration' ? 'Uuli' : providers[row.provider];
+        return { ...row, agent, agent_id: 'inline-' + agent };
+      }
       const starter = row.agent_id && !row.face && faces.get(row.agent_id);
       return starter ? { ...row, face: starter, agent: starter.name } : row;
     });
@@ -241,11 +247,16 @@ export async function tokenReport(period: Period, now = new Date()) {
     `select at, purpose, to_ai as provider, model, ok, tokens, input_tokens as input, output_tokens as output
        ,r.folder_id,f.name as folder,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
         e.cache_read_tokens as cached,e.cache_write_tokens as written,
-        case when a.id is not null then jsonb_build_object('id',a.id,'name',a.name,'icon',a.icon,'role',coalesce(nullif(a.summary,''),a.role),'removed',a.deleted_at is not null) end as face,
-        coalesce(w.name,e.workflow_id) as workflow,coalesce(a.name,case e.agent_id when 'builtin-pm' then 'Product Manager' when 'builtin-architect' then 'Architect' when 'builtin-builder' then 'Builder' when 'builtin-reviewer' then 'Reviewer' else e.agent_id end) as agent,
-        coalesce((select s->>'name' from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1),e.stage_id) as stage
+        case when a.id is not null then jsonb_build_object('id',a.id,'name',a.name,'icon',a.icon,'role',coalesce(nullif(a.summary,''),a.role),'removed',a.deleted_at is not null)
+          when step.guest is not null then jsonb_build_object('id',e.agent_id,'name',step.guest->>'name','icon',step.guest->>'icon','role','Temporary agent','removed',false) end as face,
+        coalesce(w.name,e.workflow_id) as workflow,coalesce(a.name,step.guest->>'name',case e.agent_id when 'builtin-pm' then 'Product Manager' when 'builtin-architect' then 'Architect' when 'builtin-builder' then 'Builder' when 'builtin-reviewer' then 'Reviewer' else e.agent_id end) as agent,
+        coalesce(step.name,e.stage_id) as stage
        from egress e left join agents a on a.id=e.agent_id left join workflows w on w.id=e.workflow_id
        left join workflow_runs r on r.id=e.run_id left join chat_folders f on f.id=r.folder_id
+       left join lateral (select s->>'name' as name,
+         case when s->'workers'->0->>'id'=e.agent_id and e.agent_id like 'standin-%'
+           then s->'workers'->0->'standIn' end as guest
+         from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1) step on true
       where at >= $1 and at <= $2 and ok is not null
         and to_ai = any($3::text[]) and purpose = any($4::text[])
       order by at desc, seq desc`,

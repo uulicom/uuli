@@ -36,8 +36,8 @@ function check(map: ReturnType<typeof teamMap>) {
     assert.ok(depth.get(from)! < depth.get(to)!);
     if (depth.get(to)! - depth.get(from)! > 1) {
       assert.ok(via !== undefined && via >= 0 && via <= 1);
-      for (const node of map.layers.flat())
-        assert.ok(Math.abs(node.x - via) >= 1 / map.columns - 1e-10);
+      for (const node of map.layers.slice(depth.get(from)! + 1, depth.get(to)!).flat())
+        assert.ok(Math.abs(node.x - via) >= 0.65 / map.columns - 1e-10);
     } else assert.equal(via, undefined);
   }
 }
@@ -103,17 +103,63 @@ test('serial plans keep their identities across edits, including IDs that resemb
   assert.deepEqual(teamMap([], true), { layers: [], edges: [], columns: 1, foldable: false });
 });
 
-test('route skip links through outside gutters on both sides of a wide row', () => {
-  const map = teamMap(
-    [...tree.slice(0, 7), step('left', 'leo', 'a', 'c'), step('right', 'art', 'b', 'd')],
-    false
-  );
+test('a shared brief follows the breakdown without enclosing it in duplicate links', () => {
+  const steps = [
+    step('brief'),
+    step('design'),
+    step('breakdown', 'brief'),
+    ...['a', 'b', 'c', 'd'].map((id) => step(id, 'brief', 'breakdown'))
+  ];
+  const map = teamMap(steps, false);
   check(map);
-  assert.equal(map.columns, 6);
+  assert.equal(map.columns, 4);
   assert.deepEqual(
-    map.edges.flatMap((e) => (e.via === undefined ? [] : [e.via])),
-    [0.5 / 6, 1 - 0.5 / 6]
+    map.layers[0].map((n) => n.x),
+    [0.375, 0.625]
   );
+  assert.equal(map.edges.length, 5);
+  assert.ok(map.edges.every((e) => e.via === undefined));
+  assert.equal(map.edges.filter((e) => e.from === 'step:breakdown').length, 4);
+  assert.deepEqual(steps[3].dependsOn, ['brief', 'breakdown']);
+  assert.equal(teamMap(steps, true).edges.length, 2);
+});
+
+test('independent inputs skirt only the intervening row, even above a much wider split', () => {
+  const steps = [
+    step('left'),
+    step('brief'),
+    step('right'),
+    step('plan', 'brief'),
+    step('a', 'left', 'plan'),
+    step('b', 'right', 'plan'),
+    ...Array.from({ length: 10 }, (_, i) => step('w' + i, 'a', 'b'))
+  ];
+  const map = teamMap(steps, false);
+  check(map);
+  const routes = map.edges.flatMap((e) => (e.via === undefined ? [] : [e.via]));
+  assert.equal(routes.length, 2);
+  assert.ok(routes[0] > 0.4 && routes[0] < 0.5);
+  assert.ok(routes[1] > 0.5 && routes[1] < 0.6);
+});
+
+test('later groups using the same earlier design share one side of the map', () => {
+  const rows = [
+    step('brief'),
+    step('design'),
+    step('scope', 'brief'),
+    ...['a', 'b', 'c', 'd'].map((id) => step(id, 'scope')),
+    step('review', 'a', 'b', 'c', 'd'),
+    ...Array.from({ length: 7 }, (_, i) => ({
+      ...step('item' + i, 'design', 'review'),
+      observedLevel: i < 5 ? 4 : 5
+    }))
+  ];
+  const map = teamMap(rows, false);
+  check(map);
+  const distant = map.edges.filter((e) => e.via !== undefined);
+  assert.equal(distant.length, 9);
+  assert.equal(new Set(distant.map((e) => e.via)).size, 1);
+  assert.ok(distant[0].via! > 0.5);
 });
 
 test('incomplete, repeated and cyclic dependencies never hide or duplicate a portrait', () => {

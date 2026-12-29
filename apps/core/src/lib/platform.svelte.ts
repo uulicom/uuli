@@ -43,6 +43,14 @@ export const platform = {
       ? table.worktreeDesktop === true && !reasonOff(table, 'git-worktrees')
       : !reasonOff(table, 'live-commands');
   },
+  get teamProjectIssue(): string | undefined {
+    return (
+      this.why('team-git') ??
+      (this.worktreeHandoffs
+        ? undefined
+        : 'Team projects need isolated Git worktrees on this computer.')
+    );
+  },
   get projectDesktop() {
     return table?.macDesktop === true || table?.worktreeDesktop === true;
   },

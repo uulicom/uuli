@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   activateWorkerPermissions,
-  approvedStarter,
+  envelopePermissions,
+  updateWorkerMode,
+  workerMode,
+  workerPermissionsCurrent,
   activeWorkerGrant,
   reviewWorkerPermissions,
   revokeWorkerPermissions,
   workerCommandSignal,
-  workerPreviewSignal
+  workerPreviewSignal,
+  workerPreviewsAllowed
 } from '#lib/server/live/worker-grants.ts';
 import type { Session } from '#lib/server/live/session.ts';
 const session: Session = {
@@ -84,47 +88,82 @@ test('temporary previews require an explicit grant and end with the linked Auto 
   }
 });
 
-test('only reviewed Auto workers get offline commands and approved starter scripts during the turn', () => {
-  const stop = new AbortController();
-  const grant = {
-    ...approved(),
-    autoSave: false,
-    autoEdits: true,
-    autoCommands: true,
-    starterPackage: true
-  };
-  const text = JSON.stringify({
-    name: 'demo',
-    version: '1.0.0',
-    private: true,
-    type: 'module',
-    scripts: { dev: 'node scripts/dev.mjs', test: 'node --test' }
+const managed = { ...session, worktree: { ...session.worktree!, branch: 'uuli/run/worker' } };
+const scope = (posture: 'plan' | 'ask' | 'auto_worktree' = 'auto_worktree', previews = true) =>
+  envelopePermissions('parent', ['ancestor'], {
+    version: 1,
+    project: { path: session.worktree!.source, baseBranch: 'main' },
+    posture,
+    allowLocalPreviews: previews,
+    maxConcurrency: 4,
+    approvedProviders: [{ cli: 'claude', profileId: 'primary' }]
   });
-  const check = (contents: string, name = 'package.json', before: string | null = null) =>
-    approvedStarter(grant, session.chat, name, before, contents);
-  assert.ok(check(text));
-  assert.ok(!check(text, 'nested/package.json'));
-  assert.ok(!check(text, 'package.json', '{}'));
-  for (const invalid of [
-    text.replace('node --test', 'node --test && echo unexpected'),
-    text.replace('"dev":', '"install":"node post.js","dev":'),
-    text.replace('true', 'false'),
-    text.replace('"scripts":', '"dependencies":{},"scripts":'),
-    text.replace('"scripts":', '"scripts":{"install":"echo duplicate"},"scripts":'),
-    'invalid'
-  ])
-    assert.ok(!check(invalid));
-  const other = activateWorkerPermissions(session, grant, stop.signal)!;
-  assert.ok(!activeWorkerGrant(session)?.permissions.autoSave);
-  assert.ok(!workerCommandSignal(session, 'node --version'));
-  other();
-  const release = activateWorkerPermissions(session, grant, stop.signal, true)!;
-  assert.ok(activeWorkerGrant(session)?.permissions.autoSave);
-  const command = workerCommandSignal(session, 'node --version');
-  assert.ok(command && !command.aborted);
-  revokeWorkerPermissions(['parent']);
-  assert.ok(command.aborted && !check(text));
+
+test('a reviewed envelope only activates on the isolated checkout of its project and within its mode ceiling', () => {
+  const stop = new AbortController();
+  for (const checkout of [
+    session,
+    { ...managed, worktree: { ...managed.worktree, source: '/elsewhere' } },
+    {
+      ...managed,
+      folder: managed.worktree.source,
+      worktree: { ...managed.worktree, folder: managed.worktree.source }
+    }
+  ]) {
+    assert.equal(activateWorkerPermissions(checkout, scope(), stop.signal, 'auto'), undefined);
+  }
+  assert.equal(activateWorkerPermissions(managed, scope('ask'), stop.signal, 'auto'), undefined);
+  assert.equal(activateWorkerPermissions(managed, scope('plan'), stop.signal, 'ask'), undefined);
+  const release = activateWorkerPermissions(managed, scope('plan'), stop.signal, 'plan')!;
+  assert.equal(workerMode(managed), 'plan');
+  assert.equal(updateWorkerMode(managed.chat, 'auto'), false);
+  assert.equal(updateWorkerMode(managed.chat, 'ask'), false);
+  assert.equal(updateWorkerMode(managed.chat, 'ask', scope('ask')), true);
+  assert.equal(updateWorkerMode(managed.chat, 'auto', scope('auto_worktree', false)), true);
+  assert.ok(!workerPreviewSignal(managed));
+  assert.ok(!workerPreviewsAllowed(managed));
   release();
+  assert.ok(!activeWorkerGrant(managed));
+});
+
+test('changing posture cancels delegated work, keeps the same turn lifetime and cannot restore a revoked approval', () => {
+  const stop = new AbortController();
+  const grant = { ...scope(), autoCommands: true, autoPreviews: true };
+  const release = activateWorkerPermissions(managed, grant, stop.signal, 'auto')!;
+  assert.equal(workerMode(managed), 'auto');
+  assert.ok(activeWorkerGrant(managed)?.permissions.autoSave);
+  for (const blocked of [
+    'git push',
+    'git -C . push origin main',
+    'node --version && git commit -am demo',
+    'gh pr create'
+  ])
+    assert.ok(!workerCommandSignal(managed, blocked));
+  assert.ok(workerPreviewsAllowed(managed));
+  const command = workerCommandSignal(managed, 'node --version');
+  const preview = workerPreviewSignal(managed);
+  assert.ok(command && preview && !command.aborted && !preview.aborted);
+  assert.ok(updateWorkerMode(managed.chat, 'ask'));
+  assert.ok(command.aborted && preview.aborted);
+  assert.ok(!workerCommandSignal(managed, 'node --version'));
+  assert.ok(!activeWorkerGrant(managed)?.permissions.autoSave);
+  assert.ok(updateWorkerMode(managed.chat, 'plan'));
+  assert.ok(!workerPreviewSignal(managed));
+  assert.ok(updateWorkerMode(managed.chat, 'auto'));
+  const next = workerCommandSignal(managed, 'npm run check:site');
+  assert.ok(next && !next.aborted);
+  revokeWorkerPermissions(['ancestor']);
+  assert.ok(next.aborted);
+  assert.equal(workerMode(managed), 'plan');
+  assert.ok(!updateWorkerMode(managed.chat, 'auto'));
+  assert.ok(!workerPermissionsCurrent(grant, managed.chat));
+  release();
+  assert.ok(!workerMode(managed));
+  assert.ok(!activateWorkerPermissions(managed, grant, stop.signal, 'auto'));
+  assert.ok(activateWorkerPermissions(managed, scope(), stop.signal, 'auto'));
+  assert.ok(updateWorkerMode(managed.chat, 'ask'));
+  stop.abort();
+  assert.ok(!activeWorkerGrant(managed));
 });
 
 test('grants bind a linked checkout to the worker session and last only for its active turn', () => {

@@ -1,81 +1,117 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { join } from 'node:path';
 import { useThrowawayHome } from './home.ts';
-import type { StepState } from '#lib/server/live/journal.ts';
-
-const folder = useThrowawayHome('review-starting-files');
-const { hashOf } = await import('#lib/server/live/journal.ts');
-const { reviewedEdits } = await import('#lib/server/workflows/recovery.ts');
-
-const tree = { folder, initial: 'base' };
-const script = '{"scripts":{"test":"node --test"}}';
-const current = new Map([
-  ['body.txt', 'last'],
-  ['package.json', script],
-  ['tail.txt', 'unchanged']
-]);
-const expected = hashOf(
-  JSON.stringify([
-    'base',
-    [
-      ['body.txt', 'first'],
-      ['tail.txt', 'unchanged']
-    ]
-  ])
-);
-const images = new Map(['first', 'middle'].map((text) => [hashOf(text), Buffer.from(text)]));
-function change(name: string, before: string | null, after: string) {
-  return {
-    chat: 'worker',
-    kind: before === null ? 'create' : 'edit',
-    path: join(folder, name),
-    before: before === null ? null : hashOf(before),
-    after: hashOf(after),
-    done: true,
-    ok: true,
-    undone: false
-  } as StepState;
-}
-const writes = [
-  change('body.txt', 'first', 'middle'),
-  change('package.json', null, script),
-  change('body.txt', 'middle', 'last')
-];
-function review(rows: StepState[], read = (id: string): Buffer | null => images.get(id) ?? null) {
-  return reviewedEdits(tree, current, expected, new Set(['worker']), rows, read);
-}
-test('a review reconstructs earlier text, creations and repeated edits without changing files', () => {
-  const files = review(writes);
+useThrowawayHome('workflow-recovery', { scan: true });
+const { team, access, mem, db, provider, plan } = await import('./worker-fixture.ts');
+const { recover, settle, resume, cancelRun } = await import('#lib/server/workflows/runner.ts');
+const { receipt } = await import('#lib/server/workflows/receipt.ts');
+const { revokeWorkerPermissions } = await import('#lib/server/live/worker-grants.ts');
+await mem.setSetting('access', access);
+await mem.setSetting('maxConcurrentWorkers', 0);
+test('restart interrupts only orphaned work, preserves completed results and never dispatches automatically', async (t) => {
+  const orphan = await team(t, ['completed', 'running', 'queued']);
+  const live = await team(t, ['running']);
+  const child = live.rows[0].child_chat_id!;
+  const branch = { checkout: '/isolated/work', messages: ['Still wanted'] };
+  await db.query('update workflow_tasks set workspace=$2 where id=$1', [
+    orphan.rows[1].id,
+    JSON.stringify(branch)
+  ]);
+  await recover(db, [child]);
+  await recover(db, [child]);
+  assert.equal((await live.current()).status, 'running');
+  assert.equal((await live.tasks())[0].status, 'running');
   assert.deepEqual(
-    files?.map(({ name, before, text }) => [name, before, text]),
-    [
-      ['body.txt', 'first', 'last'],
-      ['package.json', null, script]
-    ]
+    (await orphan.tasks()).map((task) => task.status),
+    ['completed', 'interrupted', 'interrupted']
   );
-  assert.match(files![1].why!, /scripts/);
-  assert.equal(current.get('body.txt'), 'last');
-  assert.equal(current.size, 3);
+  const interrupted = await orphan.current();
+  assert.equal(interrupted.status, 'interrupted');
+  assert.equal(interrupted.current_stage_index, 1);
+  assert.equal(interrupted.version, orphan.run.version + 1);
+  assert.deepEqual((await orphan.tasks())[1].workspace, branch);
+  await settle(db, orphan.rows[1], receipt('Late'), 'completed');
+  assert.equal((await orphan.tasks())[1].receipt, null);
+  assert.equal(await resume(orphan.id, orphan.run.version, 'Stale'), false);
+  revokeWorkerPermissions([orphan.parent]);
+  assert.equal(await resume(orphan.id, interrupted.version, 'Stale grant'), false);
+  assert.equal((await orphan.current()).status, 'interrupted');
+  assert.equal(await resume(orphan.id, interrupted.version, '', undefined, undefined, true), true);
+  assert.deepEqual(
+    (await orphan.tasks()).map((t) => t.status),
+    ['completed', 'queued', 'queued']
+  );
+  assert.equal(await resume(orphan.id, interrupted.version, '', undefined, undefined, true), false);
 });
-test('unverified, unrelated and missing history cannot supply a review', () => {
-  for (const different of [
-    { chat: 'another' },
-    { done: false },
-    { ok: false },
-    { undone: true },
-    { path: join(folder, 'elsewhere.txt') },
-    { after: hashOf('not on disk') }
-  ]) {
-    assert.equal(review([...writes.slice(0, 2), { ...writes[2], ...different }]), undefined);
+
+test('a competing resume claim wins once and old attempts cannot replace a new receipt', async (t) => {
+  const a = await team(t, ['running']);
+  await recover(db, []);
+  const { version } = await a.current();
+  const result = await Promise.all([
+    resume(a.id, version, 'First'),
+    resume(a.id, version, 'Second')
+  ]);
+  assert.equal(result.filter(Boolean).length, 1);
+  const [retry] = await a.tasks();
+  assert.equal(retry.stage_attempt, a.rows[0].stage_attempt + 1);
+  assert.equal(retry.child_chat_id, a.rows[0].child_chat_id);
+  await db.query("update workflow_tasks set status='running' where id=$1", [retry.id]);
+  await settle(db, a.rows[0], receipt('Stale'), 'completed');
+  assert.equal((await a.tasks())[0].receipt, null);
+  await settle(db, retry, receipt('Fresh'), 'completed');
+  assert.equal((await a.tasks())[0].receipt?.summary, 'Fresh');
+});
+
+test('only an approved replacement profile may resume an exhausted worker', async (t) => {
+  const replacement = { cli: 'codex', profileId: 'alternate' };
+  const a = await team(t, ['paused_quota'], undefined, {
+    ...plan,
+    approvedProviders: [provider, replacement]
+  });
+  await db.query("update workflow_runs set status='paused_quota' where id=$1", [a.id]);
+  const task = a.rows[0].id;
+  const retry = (profile: string) => resume(a.id, a.run.version, 'Try again', { task, profile });
+  assert.equal(await retry('other'), false);
+  assert.equal(await retry(replacement.profileId), true);
+  const [row] = await a.tasks();
+  assert.equal(row.status, 'queued');
+  assert.deepEqual(row.target, { ...replacement, mode: 'plan' });
+  assert.equal(row.child_chat_id, a.rows[0].child_chat_id);
+  assert.deepEqual((await a.current()).stages[0].workers[0].target, row.target);
+});
+
+test('cancellation checks parent and version and refuses a late result after stop', async (t) => {
+  const a = await team(t, ['running', 'queued']);
+  const { version } = a.run;
+  assert.equal(await cancelRun(a.id, version, undefined, 'unrelated'), false);
+  assert.equal(await cancelRun(a.id, version + 1), false);
+  assert.equal(await cancelRun(a.id, version, undefined, a.parent), true);
+  await settle(db, a.rows[0], receipt('Late'), 'completed');
+  assert.deepEqual(
+    (await a.tasks()).map((task) => task.status),
+    ['cancelled', 'cancelled']
+  );
+  assert.equal((await a.current()).status, 'cancelled');
+});
+
+test('a single resume restarts all interrupted assignments and leaves finished work alone', async (t) => {
+  const a = await team(t, ['completed', 'running', 'queued', 'running']);
+  await recover(db, []);
+  const paused = await a.current();
+  assert.equal(paused.current_stage_index, 1);
+  assert.ok(await resume(a.id, paused.version, 'Review again'));
+  const rows = await a.tasks();
+  assert.deepEqual(
+    rows.map((r) => r.status),
+    ['completed', 'queued', 'queued', 'queued']
+  );
+  assert.deepEqual(
+    rows.map((r) => r.stage_attempt),
+    [1, 2, 2, 2]
+  );
+  for (const row of rows.slice(1)) {
+    assert.match(row.brief, /Review the rough draft/);
+    assert.match(row.brief, /Review again/);
   }
-  assert.equal(
-    review(writes, () => null),
-    undefined
-  );
-  assert.equal(
-    review(writes, () => Buffer.from('wrong contents')),
-    undefined
-  );
-  assert.equal(review(writes.slice(1)), undefined);
 });

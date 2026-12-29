@@ -7,5 +7,9 @@ import { quickFind } from '#lib/server/quick-find.ts';
  * nothing leaves the Mac. ?q=words
  */
 export async function GET({ url }) {
-  return json(await quickFind((url.searchParams.get('q') ?? '').slice(0, 200)));
+  const q = (url.searchParams.get('q') ?? '').slice(0, 200);
+  const filter = url.searchParams.get('filter');
+  return json(
+    await quickFind(q, { filter: filter === 'tasks' || filter === 'messages' ? filter : undefined })
+  );
 }

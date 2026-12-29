@@ -168,30 +168,41 @@ function nodeHit(n: NodeFound & { corrected?: true }): FindHit {
  */
 export async function quickFind(
   q: string,
-  opts: { vector?: (q: string) => Promise<number[]> } = {}
+  opts: { filter?: 'messages' | 'tasks'; vector?: (q: string) => Promise<number[]> } = {}
 ): Promise<FindAnswer> {
   const started = performance.now();
   const words = searchWords(q);
   const empty: FindAnswer = { q, groups: [], ms: 0 };
   if (!words.length) return empty;
+  if (opts.filter === 'tasks') {
+    let list = await listFound(words, { most: false, limit: READ_MAX });
+    if (!list.length && words.length >= 3)
+      list = await listFound(words, { most: true, limit: READ_MAX });
+    return {
+      q,
+      groups: list.length ? [{ kind: 'item', hits: list.map((f) => itemHit(f.item)) }] : [],
+      ms: Math.round(performance.now() - started)
+    };
+  }
+  const messages = opts.filter === 'messages';
   const mem = await memory();
   const meaning = q.replace(/\s+/g, '').length >= MEANING_FROM;
   const embedQ = opts.vector ?? ((s: string) => embedOne(s, { query: true }));
   const vectorP = meaning ? embedQ(q.trim()).catch(() => null) : Promise.resolve(null);
   const [found, chats, v, drafts] = await Promise.all([
-    keptByWords(mem, words),
-    searchChats(q).catch((e: unknown) => {
+    keptByWords(mem, words, messages),
+    searchChats(q, undefined, messages).catch((e: unknown) => {
       console.error('uuli: chats could not be searched', e);
       return [];
     }),
     vectorP,
-    savedDrafts()
+    messages ? [] : savedDrafts()
   ]);
   const { passages: byWords, nodes, list } = found;
   const [byMeaning, memNear] = v
     ? await Promise.all([
         passagesByMeaning(mem, v, { listed: true, limit: READ_MAX * 2, min: FIND_MEANING }),
-        nodesByMeaning(mem, v, { limit: READ_MAX, min: FIND_MEANING })
+        messages ? [] : nodesByMeaning(mem, v, { limit: READ_MAX, min: FIND_MEANING })
       ])
     : [[], []];
 
@@ -200,6 +211,7 @@ export async function quickFind(
   const seen = new Set<string>();
   const passages = merged(byWords, byMeaning).filter((p) => {
     const g = groupOf(p);
+    if (messages && g !== 'message') return false;
     const key = g === 'file' ? `file:${p.item}` : p.id;
     if (!g || seen.has(key)) return false;
     seen.add(key);
@@ -268,7 +280,9 @@ export async function quickFind(
   });
 
   const groups = FIND_KINDS.flatMap((kind) => {
-    const hits = shown.filter((h) => h.kind === kind).slice(0, FIND_PER_GROUP);
+    const hits = shown
+      .filter((h) => h.kind === kind)
+      .slice(0, messages ? READ_MAX : FIND_PER_GROUP);
     return hits.length ? [{ kind, hits }] : [];
   });
   return {
@@ -283,12 +297,12 @@ export async function quickFind(
  * What the box finds by words: every word typed, as prefixes; with three words or more and nothing
  * holding them all, most of them, as a chat's search does.
  */
-async function keptByWords(mem: Memory, words: string[]) {
+async function keptByWords(mem: Memory, words: string[], messages: boolean) {
   const read = (most: boolean) =>
     Promise.all([
       passagesByWords(mem, words, { listed: true, perGroup: READ_MAX * 2, most }),
-      nodesByWords(mem, words, { limit: READ_MAX, most }),
-      listFound(words, { most, limit: READ_MAX })
+      messages ? [] : nodesByWords(mem, words, { limit: READ_MAX, most }),
+      messages ? [] : listFound(words, { most, limit: READ_MAX })
     ]).then(([passages, nodes, list]) => ({ passages, nodes, list }));
   const all = await read(false);
   if (words.length < 3 || all.passages.length + all.nodes.length + all.list.length) return all;

@@ -8,6 +8,8 @@ import { run } from '@uuli/platform';
 import { z } from 'zod';
 import {
   projectSlug,
+  projectPath,
+  projectBaseBranch,
   type Project,
   type ProjectChat,
   type ReturningChat
@@ -350,11 +352,22 @@ export async function reviewProjectBase(project: string) {
   return preferredBase(root.path, access);
 }
 
-// Called only after the handoff code, project scope and selection have been checked.
-export async function resolveLaunchProject(chat: string, raw: unknown) {
+// Validate the reviewed path and base before creating a directory or linking the chat.
+export async function resolveLaunchProject(
+  chat: string,
+  raw: unknown,
+  reviewed: { path: string; baseBranch: string }
+) {
   const parsed = launchProject.safeParse(raw);
   if (!parsed.success) error(400, 'Check the project name or choose an existing project.');
   const choice = parsed.data;
+  const base = 'base' in choice ? choice.base : 'local';
+  if (
+    choice.switchToAsk ||
+    projectBaseBranch(base) !== reviewed.baseBranch ||
+    ('name' in choice && projectPath(choice.name) !== reviewed.path)
+  )
+    error(409, 'Review the project and starting branch again.');
   let project: string;
   if ('id' in choice) project = choice.id;
   else {
@@ -367,10 +380,11 @@ export async function resolveLaunchProject(chat: string, raw: unknown) {
     project = created.id;
   }
   const { p } = await buildProject(project);
+  if (p.path !== reviewed.path) error(409, 'The project changed. Choose it again.');
   return {
     path: p.path,
-    base: 'base' in choice ? choice.base : 'local',
-    attach: (tx: Tx) => attach(tx, chat, p, choice.switchToAsk)
+    base,
+    attach: (tx: Tx) => attach(tx, chat, p)
   };
 }
 import { selectionKey, switching } from './hosts/selection.ts';

@@ -121,7 +121,11 @@ async function resolveScope(
   if (action) {
     if (original || !access.aiReadsText || titlesOnlyAt(worktreePath, access)) return null;
     const selected = await mem.getSetting<string>(projectKey(chat));
-    if ((selected && selected !== source.shown) || (tree && !tree.identity)) return null;
+    if (
+      (selected && selected !== source.shown && selected !== source.path) ||
+      (tree && !tree.identity)
+    )
+      return null;
     const { registeredProject } = await import('../projects.ts');
     if (!(await registeredProject(source.shown))) return null;
     const review = await reviewRepository(source.shown, 'inspect');

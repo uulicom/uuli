@@ -3,25 +3,78 @@ import { error } from '@sveltejs/kit';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { memory, type Tx } from '@uuli/memory';
+import { available } from '@uuli/platform';
 import { handoffCard, showHandoff, removeHandoff } from '../ai/permits.ts';
 import { permitAudit } from '../approval-history.ts';
 import { record } from '../diagnostics.ts';
 import type { Proposal } from '../live/start-chats.ts';
+import { projectBaseBranch } from '../../chats/projects.ts';
+import { reviewEnvelope, type RunEnvelope } from './envelope.ts';
 import { reviewSelection } from './chain-schema.ts';
 
 export const waiting =
-  'Handoff proposal saved and waiting for the user to start work on the card. Stop here and wait. Do not claim runs started or completed, or extrapolate results.';
+  'Handoff saved for review. No new work has started. Do not sleep, poll, ask for separate approval or claim results. End this turn after proposing any remaining assignments.';
 
-export async function saveProposal(source: string, proposal: Proposal) {
+// Only the originating parent turn can extend a draft. Persist every assignment
+// for crash recovery, but issue no review code until the last write settles and
+// the turn closes. Reconnecting permit streams must respect the same boundary.
+type Draft = { owner: AbortSignal; writing: boolean; publish?: () => void };
+const drafts = new Map<string, Draft>();
+
+function present(id: string, draft: Draft) {
+  if (draft.writing || !draft.owner.aborted || !drafts.delete(id)) return;
+  draft.publish?.();
+}
+
+export async function saveProposal(source: string, proposal: Proposal, owner?: AbortSignal) {
   const id = 'handoff-' + randomUUID();
   const { db } = await memory();
-  const { rows } = await db.query<{ created_at: Date }>(
-    "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3) returning created_at",
-    [id, source, JSON.stringify(proposal)]
-  );
-  showHandoff(id, proposal.parent, proposal.batch, rows[0].created_at.getTime());
-  record('chat.handoff', { outcome: 'waiting' });
-  return id;
+  const draft: Draft | undefined = owner && { owner, writing: true };
+  if (draft) drafts.set(id, draft);
+  try {
+    const { rows } = await db.query<{ created_at: Date }>(
+      "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3) returning created_at",
+      [id, source, JSON.stringify(proposal)]
+    );
+    const created = rows[0].created_at.getTime();
+    const publish = () => showHandoff(id, proposal.parent, proposal.batch, created);
+    if (draft) {
+      draft.publish = publish;
+      draft.owner.addEventListener('abort', () => present(id, draft), { once: true });
+    } else publish();
+    record('chat.handoff', { outcome: 'waiting' });
+    return id;
+  } finally {
+    if (draft) {
+      draft.writing = false;
+      if (!draft.publish) drafts.delete(id);
+      else present(id, draft);
+    }
+  }
+}
+
+export async function appendProposal(
+  saved: { id: string; proposal: Proposal; created_at: Date },
+  proposal: Proposal,
+  owner: AbortSignal
+) {
+  const { db } = await memory();
+  const draft = drafts.get(saved.id);
+  if (!draft || draft.owner !== owner || owner.aborted || draft.writing) return false;
+  draft.writing = true;
+  try {
+    const updated = await db.query(
+      "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal=$3::jsonb returning id",
+      [saved.id, JSON.stringify(proposal), JSON.stringify(saved.proposal)]
+    );
+    if (!updated.rows.length) return false;
+    draft.publish = () =>
+      showHandoff(saved.id, proposal.parent, proposal.batch, saved.created_at.getTime());
+    return true;
+  } finally {
+    draft.writing = false;
+    present(saved.id, draft);
+  }
 }
 
 // Boot never replays a turn or starts work. The stream restores only a review card.
@@ -37,7 +90,9 @@ export async function restoreHandoffs() {
     from workflow_proposals p join chat_messages m on m.id=p.source
     join chats c on c.id=m.chat_id where p.status='waiting' and c.archived_at is null order by p.created_at`
   );
-  for (const row of rows) showHandoff(row.id, row.chat, row.batch, row.created_at.getTime());
+  for (const row of rows) {
+    if (!drafts.has(row.id)) showHandoff(row.id, row.chat, row.batch, row.created_at.getTime());
+  }
 }
 
 const statusNotes: Record<string, string> = {
@@ -106,18 +161,48 @@ export async function answerHandoff(
     const view = handoffCard(id, code);
     if (!allow || !view?.chat || (!view.chats?.needsProject && !view.chats?.offerProject))
       return false;
-    const choice = reviewSelection({ ...view.chats, base: 'pending' }, selection);
-    if (!choice?.worktrees || choice.developer) return false;
+    const choice = reviewSelection(view.chats, selection);
+    if (!choice?.envelope?.project) return false;
+    const selected = choice.envelope;
     const chat = view.chat;
     const batch = await prepare(id, code, chat, async (proposal) => {
-      const { validWorkers } = await import('../live/start-chats.ts');
-      if (!(await validWorkers(proposal, choice)))
-        error(
-          409,
-          'Review the briefs and check that the selected AI profiles are still connected.'
+      // Avoid creating even an empty project when the card has expired, a provider
+      // is unavailable or a forged selection asks for more than the user saw.
+      const { envelope, providers } = proposal.batch;
+      if (!envelope || envelope.project || !providers || !proposal.additions || !proposal.runId)
+        error(409, 'Review this team again.');
+      const { availableAgents } = await import('../live/start-chats.ts');
+      const { profiles } = await availableAgents(proposal.where.folder);
+      const connected = providers.filter((p) =>
+        profiles.some((q) => q.id === p.profileId && p.cli === q.cli && !q.limited && !q.textLimit)
+      );
+      let scope: RunEnvelope;
+      try {
+        scope = reviewEnvelope(
+          selected,
+          { ...envelope, project: selected.project },
+          connected,
+          false
         );
+      } catch {
+        error(409, 'Check the team’s access and connected profiles.');
+      }
+      const { reviewedTargets } = await import('./tools.ts');
+      if (
+        !scope.project ||
+        !reviewedTargets(
+          proposal.batch,
+          choice,
+          profiles,
+          structuredClone(proposal.additions),
+          scope
+        ) ||
+        (scope.softBudget?.maxWorkers && scope.softBudget.maxWorkers < proposal.additions.length) ||
+        handoffCard(id, code) !== view
+      )
+        error(409, 'Review the team and its limits again.');
       const { resolveLaunchProject } = await import('../projects.ts');
-      return resolveLaunchProject(chat, project);
+      return resolveLaunchProject(chat, project, scope.project);
     });
     try {
       return await claimLaunch(id, code, true, selection, batch);
@@ -148,6 +233,7 @@ async function claimLaunch(
   const choice = allow ? reviewSelection(batch, selection) : undefined;
   if (allow && !choice) return false;
   const { db } = await memory();
+  let reviewed: string | null = null;
   let launch: (() => Promise<'started' | 'failed' | 'partial'>) | undefined;
   if (choice) {
     const { rows } = await db.query<{ proposal: Proposal; source: string }>(
@@ -160,14 +246,15 @@ async function claimLaunch(
     )
       return false;
     const { prepareLaunch } = await import('../live/start-chats.ts');
+    reviewed = JSON.stringify(rows[0].proposal);
     launch = await prepareLaunch(rows[0].source, rows[0].proposal, choice).catch(() => undefined);
     if (!launch) return 'stale';
   }
   if (handoffCard(id, code) !== view) return false;
   // Claim exactly once, even if two windows approved the same review concurrently.
   const claim = await db.query<{ source: string }>(
-    "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' returning source",
-    [id, allow ? 'launching' : 'declined']
+    "update workflow_proposals set status=$2,proposal=null where id=$1 and status='waiting' and ($3::jsonb is null or proposal=$3::jsonb) returning source",
+    [id, allow ? 'launching' : 'declined', reviewed]
   );
   if (!claim.rows.length) return false;
   removeHandoff(id);
@@ -218,6 +305,8 @@ async function prepare(
     attach: (tx: Tx) => Promise<boolean | void>;
   }>
 ) {
+  if (!available('team-git'))
+    error(409, 'This computer supports Plan teams without project changes.');
   const view = handoffCard(id, code);
   if ((!view?.chats?.needsProject && !view?.chats?.offerProject) || view.chat !== parent)
     error(409, 'Reopen the pending handoff.');
@@ -238,7 +327,13 @@ async function prepare(
   const current = await destination(parent, row.source);
   if (!current || !isDeepStrictEqual(JSON.parse(JSON.stringify(current)), row.proposal.where))
     error(409, 'The chat changed. Ask for a fresh handoff.');
-  if (current.hidden || current.developer || handoffCard(id, code) !== view)
+  if (
+    current.hidden ||
+    current.developer ||
+    current.project ||
+    !row.proposal.batch.envelope ||
+    handoffCard(id, code) !== view
+  )
     error(409, 'Review this handoff again.');
   const { path, base, attach } = await resolve(row.proposal);
   const where = await destination(parent, row.source, undefined, path);
@@ -262,14 +357,17 @@ async function prepare(
     error(409, 'The chat changed. Ask for a fresh handoff.');
   const batch = {
     ...row.proposal.batch,
-    // Persist the reviewed workspace requirement, even when a text-only task was
-    // upgraded to a build. A restored review must never dispatch it as plain chat.
-    ...(!row.proposal.batch.tasks.some((t) => t.chain) && { requiresCopy: true }),
+    requiresCopy: true,
     needsProject: undefined,
     offerProject: undefined,
     sourceLine: undefined,
     resetMode: undefined,
     project: path,
+    envelope: {
+      ...row.proposal.batch.envelope,
+      posture: 'ask' as const,
+      project: { path, baseBranch: projectBaseBranch(where.base) }
+    },
     developer: undefined,
     base: { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };

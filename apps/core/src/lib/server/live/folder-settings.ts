@@ -12,7 +12,7 @@ import { sameProfile } from '../chat-context.ts';
 import { catalog, idOf, chatTarget } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import type { Chat } from '../chats.ts';
-import { sessionAllowsTools } from './session.ts';
+import { sessionAllowsTools, sessionOf } from './session.ts';
 import { checkDefaults, connectorKey, folderDefaults, saveDefaults } from '../folder-defaults.ts';
 import { appLaunch } from './preview-intent.ts';
 import { previewAllowed } from './preview-approval.ts';
@@ -409,9 +409,16 @@ export async function folderSettings(
   if (!dest)
     return said('Check the folder name. Use a unique full folder path or choose a new name.');
   const old: FolderDefaults = dest.id ? await folderDefaults(dest.id) : {};
-  const project = input.project ?? old.project;
+  const activeSession =
+    input.action === 'inspect' && dest.id === chat.folder_id && turn.write?.session
+      ? sessionOf(chat.id)
+      : undefined;
+  const checkout =
+    activeSession && activeSession.id === turn.write?.session?.id ? activeSession : undefined;
+  const project =
+    checkout?.worktree && input.project === '.' ? old.project : (input.project ?? old.project);
   const options = project
-    ? await projectOptions(dest.id ?? 'new', project, true, turn.native?.trusted)
+    ? await projectOptions(dest.id ?? 'new', project, true, turn.native?.trusted, checkout)
     : null;
   if ((input.project || old.development) && !options) return blocked();
   const variables = new Map(options?.credentials.map((c) => [c.id, c.variable]));

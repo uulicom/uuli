@@ -5,7 +5,7 @@ import { callAi } from '../ai/call.ts';
 import { workflowUsage } from '../ai/ledger.ts';
 import { chatTarget, idOf } from '../chat-models.ts';
 import { withChatTarget } from '../chat-context.ts';
-import { event } from './engine.ts';
+import { event } from './store-types.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 
 // The model can select an approved passage. It cannot supply permissions or write new instructions.

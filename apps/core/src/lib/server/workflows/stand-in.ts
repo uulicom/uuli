@@ -1,8 +1,9 @@
+import { WorkflowError } from './errors.ts';
 import { randomUUID } from 'node:crypto';
 import type { AgentDefinition, SpecialistTarget } from '@uuli/contract';
 import { z } from 'zod';
 import { hasToken } from '../gate/stand-ins.ts';
-import type { Step } from './engine.ts';
+import type { Step } from './store-types.ts';
 import { gallery } from '../../chats/portraits.ts';
 
 const text = (max: number) =>
@@ -30,7 +31,10 @@ export function standInWorker(
 ): Step['workers'][number] {
   const { name, specialty, responsibilities, guardrails, portrait } = standInSchema.parse(input);
   if (used.some((a) => sameName(a.name, name)) || !target.profileId)
-    throw Error('Choose a unique specialist name and an available profile.');
+    throw new WorkflowError(
+      'provider_unavailable',
+      'Choose a unique specialist name and an available profile.'
+    );
   const taken = new Set(used.map((a) => a.icon));
   const start = portrait ? portrait - 1 : Math.floor(Math.random() * gallery.length);
   const icon =

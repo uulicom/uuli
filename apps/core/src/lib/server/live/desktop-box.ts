@@ -45,7 +45,12 @@ export function reviewedCommand(argv: string[]) {
     : undefined;
 }
 
-export async function snapshotProject(folder: string, dest: string, signal?: AbortSignal) {
+export async function snapshotProject(
+  folder: string,
+  dest: string,
+  signal?: AbortSignal,
+  linkPackages = false
+) {
   const home = await realpath(homedir());
   let remaining = 512 * 1024 * 1024;
   let count = 50000;
@@ -77,6 +82,19 @@ export async function snapshotProject(folder: string, dest: string, signal?: Abo
         continue;
       }
       if (st.isDirectory()) {
+        if (linkPackages && process.platform === 'darwin' && name === 'node_modules') {
+          // Mac workers can read the original dependency tree in their sandbox.
+          // Keep just its top level writable for fresh bundler and test caches.
+          if ((await realpath(from)) !== from) throw Error('directory');
+          await mkdir(target, { mode: 0o700 });
+          for (const pkg of await readdir(from)) {
+            signal?.throwIfAborted();
+            if (--count < 0) throw Error('limit');
+            if (!pkg.startsWith('.') || pkg === '.bin')
+              await symlink(join(from, pkg), join(target, pkg));
+          }
+          continue;
+        }
         await copy(from, target, depth + 1);
         continue;
       }

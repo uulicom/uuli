@@ -1,133 +1,167 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ChatBatch, ChatSelection } from '#lib/permits/types.ts';
+import type { ChatBatch } from '#lib/permits/types.ts';
 import { reviewSelection, workerPermissionProposal } from '#lib/server/workflows/chain-schema.ts';
 import { matchesWorkerCommand } from '#lib/server/live/worker-commands.ts';
 
-const tasks = [{ title: 'Survey', brief: 'Check the form' }];
+import {
+  baseLabel,
+  initialAccess,
+  profileName,
+  reviewIssue,
+  reviewedScope,
+  teamMode,
+  teamProfiles
+} from '#lib/permits/run-access.ts';
+import { reviewEnvelope, requireScope } from '#lib/server/workflows/envelope.ts';
+
+const project = '~/Uuli/Projects/garden';
+const primary = { cli: 'codex' as const, profileId: 'garden' };
+const other = { cli: 'codex', profileId: 'work' };
+const envelope = reviewedScope(
+  initialAccess({ project, canElevate: true }, ['ask', 'auto'], 'main'),
+  [primary]
+);
+const batch: ChatBatch = {
+  provider: 'Codex',
+  tasks: [
+    { title: 'Survey', brief: 'Check the form' },
+    { title: 'Polish', brief: 'Make labels' }
+  ],
+  envelope,
+  developer: 'isolated'
+};
+
+test('review labels abbreviate exact branch pins and never fall back to hidden identifiers', () => {
+  const sha = '1234567890abcdef'.repeat(4);
+  const baseBranch = 'feature/design@v2@' + sha;
+  assert.equal(baseLabel('HEAD'), 'Current checkout');
+  assert.equal(baseLabel('feature/design@v2'), 'feature/design@v2');
+  assert.equal(baseLabel(baseBranch), 'feature/design@v2@1234567890');
+  assert.equal(baseLabel(sha), '1234567890');
+  assert.equal(
+    reviewedScope(initialAccess({ project }, ['ask'], baseBranch), [primary]).project?.baseBranch,
+    baseBranch
+  );
+  assert.equal(profileName(primary, [{ ...primary, label: 'Garden' }]), 'Codex · Garden');
+  assert.equal(profileName(primary, []), 'Codex · Unavailable profile');
+});
+
+test('review is bound to the complete roster, and retired permission fields never grant access', () => {
+  const choice = { selected: [0, 1], envelope };
+  const old = {
+    developer: true,
+    autoCommands: true,
+    commands: true,
+    autoSave: true,
+    worktrees: false,
+    commandPrefixes: ['npm test']
+  };
+  assert.deepEqual(reviewSelection(batch, { ...choice, ...old }), {
+    ...choice,
+    worktrees: true,
+    commands: false,
+    autoSave: false
+  });
+  for (const selected of [[], [1], [1, 0], [0, 0], [0, 1, 2], null]) {
+    assert.equal(reviewSelection(batch, { selected, envelope }), undefined);
+  }
+  assert.equal(reviewSelection(batch, old), undefined);
+  assert.equal(reviewSelection({ ...batch, envelope: undefined }, choice), undefined);
+  assert.equal(reviewSelection(batch, undefined), undefined);
+});
+
+test('a team can only approve its project, base, version, access level and listed profiles', () => {
+  const review = (patch: Partial<typeof envelope>, auto = true) =>
+    reviewEnvelope({ ...envelope, ...patch }, envelope, [primary, other], auto);
+  assert.equal(teamMode(review({})), 'auto');
+  assert.throws(() => review({}, false));
+  assert.equal(teamMode(review({ posture: 'ask' }, false)), 'ask');
+  for (const patch of [
+    { version: 2 },
+    { project: undefined },
+    { project: { path: 'other', baseBranch: 'main' } },
+    { project: { path: project, baseBranch: 'other' } },
+    { posture: 'ask', allowDependencySetup: true },
+    { posture: 'plan', allowDependencySetup: true },
+    { approvedProviders: [] },
+    { approvedProviders: [{ ...primary, profileId: 'unlisted' }] },
+    { approvedProviders: [{ ...primary, cli: 'claude' }] }
+  ] satisfies Partial<typeof envelope>[]) {
+    assert.throws(() => review(patch));
+  }
+  assert.throws(() => requireScope(envelope, { ...other, mode: 'plan' }, 1, 0));
+  assert.doesNotThrow(() =>
+    requireScope(review({ approvedProviders: [primary, other] }), { ...other, mode: 'ask' }, 1, 0)
+  );
+});
+
+test('Plan cannot start a preview. Auto requires an isolated project and explicit preference', () => {
+  for (const scope of [
+    initialAccess({}, ['auto']),
+    initialAccess({ project, canElevate: true }, ['plan'])
+  ]) {
+    const plan = reviewedScope(scope, [primary]);
+    assert.equal(teamMode(plan), 'plan');
+    assert.equal(plan.allowLocalPreviews, false);
+    assert.throws(() => requireScope(plan, { ...primary, mode: 'ask' }, 1, 0));
+  }
+  assert.equal(initialAccess({ project }, ['auto']).posture, 'ask');
+  const research = reviewedScope(initialAccess({}, ['plan']), [primary]);
+  assert.throws(() => reviewEnvelope({ ...research, posture: 'ask' }, research, [primary], true));
+  const model = { model: '', effort: '' };
+  const profile = {
+    cli: primary.cli,
+    id: primary.profileId,
+    label: 'Garden',
+    models: [],
+    inherited: model,
+    saved: model
+  };
+  const profiles = teamProfiles([
+    profile,
+    { ...profile, limited: true },
+    { ...profile, chatOnly: true },
+    { ...profile, signInId: 'pending' }
+  ]);
+  assert.deepEqual(profiles, [{ ...primary, label: 'Garden' }]);
+  assert.deepEqual(
+    reviewedScope({ ...envelope, approvedProviders: [other] }, [primary, primary])
+      .approvedProviders,
+    [primary, other]
+  );
+});
+
+test('the launch card and the server agree on concurrency and optional budget bounds', () => {
+  for (const patch of [
+    { maxConcurrency: 0 },
+    { maxConcurrency: 17 },
+    { maxConcurrency: 1.5 },
+    { softBudget: { maxWorkers: 0 } },
+    { softBudget: { maxWorkers: 101 } },
+    { softBudget: { maxMinutes: 0 } },
+    { softBudget: { maxMinutes: 1441 } }
+  ]) {
+    const invalid = { ...envelope, ...patch };
+    assert.ok(reviewIssue(invalid));
+    assert.throws(() => reviewEnvelope(invalid, envelope, [primary], true));
+  }
+  assert.ok(reviewIssue({ ...envelope, softBudget: { maxWorkers: 1 } }, 2));
+  const valid = {
+    ...envelope,
+    maxConcurrency: 16,
+    softBudget: { maxWorkers: 100, maxMinutes: 1440 }
+  };
+  assert.equal(reviewIssue(valid, 2), '');
+  assert.deepEqual(reviewEnvelope(valid, envelope, [primary], true), valid);
+});
+
 const proposedPermissions = {
   commands: true,
   autoSave: true,
   commandPrefixes: ['npm test', 'node --test']
 };
-const batch: ChatBatch = {
-  provider: 'Codex',
-  tasks,
-  base: 'main',
-  developer: 'isolated',
-  proposedPermissions
-};
-const selection: ChatSelection = {
-  selected: [0],
-  worktrees: true,
-  commands: true,
-  autoSave: true,
-  commandPrefixes: ['  node  --test ', 'npm run check-types']
-};
-
-test('only the reviewed choices can grant permissions, in isolated flat and ordered work', () => {
-  const chain = [
-    {
-      agentId: 'builder',
-      role: 'build',
-      goal: 'Build',
-      gate: 'auto',
-      workspace: 'new_worktree',
-      mode: 'ask'
-    },
-    {
-      agentId: 'builder',
-      role: 'verify',
-      goal: 'Test',
-      gate: 'auto',
-      workspace: 'shared_worktree',
-      mode: 'ask'
-    }
-  ] as const;
-  for (const ordered of [true, false]) {
-    const card: ChatBatch = ordered
-      ? {
-          ...batch,
-          tasks: [{ ...tasks[0], chain: [...chain] }],
-          specialists: [{ id: 'builder', label: 'Builder', instructions: '' }]
-        }
-      : batch;
-    const reviewed = { ...selection, ...(ordered && { chains: [chain] }) };
-    const developer = { ...reviewed, worktrees: false, developer: true };
-    for (const choice of [reviewed, developer]) {
-      const result = reviewSelection(card, choice);
-      assert.ok(result?.autoSave && result.commands);
-      assert.deepEqual(result.commandPrefixes, ['node --test', 'npm run check-types']);
-      const declined = reviewSelection(card, {
-        ...choice,
-        commands: false,
-        autoSave: false,
-        commandPrefixes: undefined
-      });
-      assert.ok(declined && !declined.autoSave && !declined.commands && !declined.commandPrefixes);
-    }
-    assert.equal(reviewSelection(card, undefined), undefined);
-    assert.equal(reviewSelection(card, { ...reviewed, worktrees: false }), undefined);
-    assert.equal(reviewSelection({ ...card, developer: 'direct' }, developer), undefined);
-    assert.equal(reviewSelection(card, { ...reviewed, commands: false }), undefined);
-  }
-});
-
-test('Auto shortcuts require a selected Auto worker and isolated Developer Mode', () => {
-  const card = {
-    ...batch,
-    specialists: [{ id: 'worker', label: 'Builder', preferred: 'auto' as const, instructions: '' }]
-  };
-  const choice = {
-    ...selection,
-    specialists: ['worker'],
-    modes: ['auto'],
-    developer: true,
-    worktrees: false,
-    autoCommands: true,
-    autoEdits: true
-  };
-  assert.ok(reviewSelection(card, choice)?.autoCommands);
-  const limited = reviewSelection(card, { ...choice, autoCommands: false, autoEdits: false });
-  assert.equal(limited?.autoCommands, false);
-  assert.equal(limited?.autoEdits, false);
-  assert.equal(reviewSelection(card, { ...choice, modes: ['ask'] }), undefined);
-  assert.equal(reviewSelection(card, { ...choice, autoCommands: 'true' }), undefined);
-  assert.equal(reviewSelection(card, { ...choice, developer: false, worktrees: true }), undefined);
-  assert.equal(reviewSelection({ ...card, developer: 'direct' }, choice), undefined);
-  assert.equal(reviewSelection(card, { ...choice, starterPackage: true }), undefined);
-  assert.equal(workerPermissionProposal.safeParse({ autoCommands: true }).success, false);
-  assert.equal(workerPermissionProposal.safeParse({ autoPreviews: true }).success, false);
-  assert.equal(reviewSelection(card, choice)?.autoPreviews, undefined);
-  const preview = { ...choice, autoPreviews: true };
-  assert.equal(reviewSelection(card, preview)?.autoPreviews, true);
-  assert.equal(reviewSelection(card, { ...preview, autoPreviews: false })?.autoPreviews, false);
-  assert.equal(reviewSelection(card, { ...preview, autoPreviews: 'true' }), undefined);
-  assert.equal(reviewSelection(card, { ...preview, autoCommands: false }), undefined);
-  assert.equal(reviewSelection(card, { ...preview, modes: ['plan'] }), undefined);
-  assert.equal(reviewSelection({ ...card, developer: 'direct' }, preview), undefined);
-  assert.equal(
-    reviewSelection({ ...card, tasks: [{ ...tasks[0], preview: true }] }, preview),
-    undefined
-  );
-
-  const step = {
-    agentId: 'worker',
-    role: 'build',
-    goal: 'Build',
-    gate: 'auto',
-    workspace: 'new_worktree',
-    mode: 'auto'
-  } as const;
-  const ordered = { ...card, tasks: [{ ...tasks[0], chain: [step] }] };
-  assert.equal(reviewSelection(ordered, { ...preview, chains: [[step]] })?.autoPreviews, true);
-  assert.equal(
-    reviewSelection(ordered, { ...preview, chains: [[{ ...step, mode: 'plan' }]] }),
-    undefined
-  );
-});
-
-test('proposals and final review reject dangerous commands and ambiguous prefixes', () => {
+test('command proposals reject dangerous commands and ambiguous prefixes', () => {
   for (const value of [
     'sudo',
     'git push',
@@ -159,11 +193,6 @@ test('proposals and final review reject dangerous commands and ambiguous prefixe
       false,
       value
     );
-    assert.equal(
-      reviewSelection(batch, { ...selection, commandPrefixes: [value] }),
-      undefined,
-      value
-    );
     assert.equal(matchesWorkerCommand(value), false, value);
   }
   assert.equal(
@@ -181,7 +210,12 @@ test('proposals and final review reject dangerous commands and ambiguous prefixe
     [null],
     ['node --test ' + 'a'.repeat(118) + '.js']
   ])
-    assert.equal(reviewSelection(batch, { ...selection, commandPrefixes }), undefined);
+    assert.equal(
+      workerPermissionProposal.safeParse({ commands: true, commandPrefixes }).success,
+      false
+    );
+  assert.equal(workerPermissionProposal.safeParse({ autoCommands: true }).success, false);
+  assert.equal(workerPermissionProposal.safeParse({ autoPreviews: true }).success, false);
 });
 
 test('prefixes match whole tokens and revalidate all arguments', () => {
@@ -196,30 +230,4 @@ test('prefixes match whole tokens and revalidate all arguments', () => {
     'node --test a.js\nrm a.js'
   ])
     assert.ok(!matchesWorkerCommand(cmd, ['node --test']), cmd);
-});
-
-test('a managed ACP worker may plan or ask, never inherit automatic modes from the folder', () => {
-  const specialist = {
-    id: 'reviewer',
-    label: 'Reviewer',
-    instructions: '',
-    managedOnly: true,
-    preferred: 'plan' as const
-  };
-  const card = { ...batch, specialists: [specialist] };
-  const chosen = { ...selection, developer: true, worktrees: false, specialists: ['reviewer'] };
-  for (const mode of ['ask', 'plan', 'approve', 'edits', 'auto'] as const) {
-    const allowed = ['ask', 'plan'].includes(mode);
-    assert.equal(!!reviewSelection(card, { ...chosen, modes: [mode] }), allowed);
-    const step = {
-      agentId: 'reviewer',
-      role: 'verify',
-      goal: 'Review',
-      gate: 'pause',
-      workspace: 'new_worktree',
-      mode
-    } as const;
-    const ordered = { ...card, tasks: [{ ...tasks[0], chain: [step] }] };
-    assert.equal(!!reviewSelection(ordered, { ...chosen, chains: [[step]] }), allowed);
-  }
 });

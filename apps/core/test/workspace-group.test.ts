@@ -292,6 +292,18 @@ test(
       assert.equal(JSON.stringify(changed).includes('npm run other'), false);
       put(tree.folder, 'uuli.json', content);
       assert.equal((await a.view('actions')).actions[0].command, action.command);
+      // Older team workers stored the absolute source while Projects displays ~/.
+      await mem.setSetting(projectKey(a.chat), tree.source);
+      const worker = await a.view('actions');
+      assert.equal(worker.path, a.path);
+      assert.equal(worker.actions[0].command, action.command);
+      assert.ok(
+        await terminalScope(a.chat, sessionOf(a.chat)!.id, undefined, {
+          id: action.id,
+          revision: review.revision!,
+          confirmed: true
+        })
+      );
       await mem.setSetting(projectKey(a.chat), other.path);
       const mismatch = await a.api('actions');
       assert.ok(!mismatch.ok && mismatch.message.includes('different projects'));

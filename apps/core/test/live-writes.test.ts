@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -2448,6 +2449,350 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       git('update-ref', '-d', ref);
     }
     assert.notEqual(await preferredBase(realRepo(), ACCESS), 'main');
+  });
+
+  test('Auto Node project inspections keep the real Git working tree', async () => {
+    const folder = join(realpathSync(home), 'Planter');
+    execFileSync('git', ['init', '-q', folder]);
+    writeFileSync(join(folder, 'package.json'), '{}');
+    const r = await runBoxed({
+      folder,
+      delegated: true,
+      argv: ['/bin/bash', '-c', 'git status --short'],
+      ms: 10000
+    });
+    assert.equal(r.code, 0, r.out || r.why);
+    assert.match(r.out, /\?\? package\.json/);
+  });
+
+  test('Auto Node checks can build with local packages while the real checkout stays protected', async () => {
+    const folder = join(realpathSync(home), 'Greenhouse');
+    const pkg = join(folder, 'node_modules', 'herbs');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'index.js'), 'module.exports = 42');
+    writeFileSync(join(folder, 'package.json'), '{}');
+    writeFileSync(join(folder, 'garden.txt'), 'basil');
+    const script = `
+      const fs = require('node:fs');
+      if (require('herbs') !== 42) process.exit(1);
+      fs.mkdirSync('node_modules/.vite-temp');
+      fs.writeFileSync('node_modules/.vite-temp/config.mjs','test');
+      fs.mkdirSync('dist');
+      fs.writeFileSync('dist/index.html','test');
+      fs.writeFileSync('garden.txt','temporary');
+      for(const target of ['node_modules/herbs/index.js', process.argv[1]]) {
+        try { fs.writeFileSync(target,'no'); process.exit(2); } catch {}
+      }
+      console.log(process.cwd());
+    `;
+    const r = await runBoxed({
+      folder,
+      delegated: true,
+      argv: ['node', '-e', script, join(folder, 'garden.txt')],
+      ms: 10000
+    });
+    assert.equal(r.code, 0, r.out || r.why);
+    assert.ok(r.out.includes('uuli-box/'));
+    assert.ok(!existsSync(r.out.trim()));
+    assert.equal(readFileSync(join(folder, 'garden.txt'), 'utf8'), 'basil');
+    assert.equal(readFileSync(join(pkg, 'index.js'), 'utf8'), 'module.exports = 42');
+    for (const path of ['node_modules/.vite-temp', 'dist'])
+      assert.ok(!existsSync(join(folder, path)));
+  });
+
+  test('Auto preview refreshes the same temporary project after a source edit', async () => {
+    const folder = join(realpathSync(home), 'Plant stand');
+    mkdirSync(join(folder, 'src'), { recursive: true });
+    writeFileSync(join(folder, 'package.json'), '{}');
+    const source = join(folder, 'src', 'garden.txt');
+    writeFileSync(source, 'basil');
+    const script = `
+      const fs = require('node:fs');
+      fs.mkdirSync('.vite');
+      if (fs.readFileSync('src/garden.txt','utf8') !== 'basil') process.exit(2);
+      console.log('watching');
+      setInterval(() => {
+        if (fs.readFileSync('src/garden.txt','utf8') === 'mint') process.exit(0);
+      },50);
+    `;
+    const { previewEvidence } = await import('#lib/server/live/preview-issues.ts');
+    const evidence = previewEvidence();
+    const result = await runBoxed({
+      folder,
+      argv: ['node', '-e', script],
+      preview: {
+        workerPreview: true,
+        port: 4321,
+        remaining: () => 7000,
+        onGroup: () => {},
+        evidence: {
+          ...evidence,
+          observe(chunk) {
+            if (chunk.includes('watching')) writeFileSync(source, 'mint');
+          }
+        }
+      }
+    });
+    assert.equal(result.code, 0, result.why || result.previewIssue);
+    assert.equal(readFileSync(source, 'utf8'), 'mint');
+    assert.ok(!existsSync(join(folder, '.vite')));
+  });
+
+  test('Auto worker setup honors explicit one-time approval and never enables session downloads', async () => {
+    const { beginWork } = await import('#lib/server/live/worktree.ts');
+    const { createChat } = await import('#lib/server/chats.ts');
+    const { envelopePermissions, activateWorkerPermissions, updateWorkerMode } =
+      await import('#lib/server/live/worker-grants.ts');
+    const { restrictWorkerSession } = await import('#lib/server/live/session.ts');
+    const { permitAsks, answerPermit } = await import('#lib/server/ai/permits.ts');
+    const { runCommand } = await import('#lib/server/live/writes.ts');
+    const { id: chat } = await createChat({});
+    const access = { ...ACCESS, liveInstalls: false };
+    const mem = await memory();
+    await mem.setSetting('access', access);
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const s = made.session;
+    assert.ok(restrictWorkerSession(chat, s.id));
+    const grant = envelopePermissions('parent', [], {
+      version: 1,
+      project: { path: s.worktree!.source, baseBranch: 'main' },
+      posture: 'auto_worktree',
+      approvedProviders: [{ cli: 'claude', profileId: 'primary' }],
+      allowLocalPreviews: true,
+      maxConcurrency: 4
+    });
+    const stop = new AbortController();
+    const release = activateWorkerPermissions(s, grant, stop.signal, 'auto');
+    const turn = openTurn({
+      agent: ACCESS.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      chat,
+      question: 'Verify the app.'
+    })!;
+    turn.write!.requestDownloads = async () => assert.fail('No standing download approval');
+    const install = (command = 'npm install') => runCommand(turn, command, undefined, 30);
+    const card = async () => {
+      for (let i = 0; i < 150 && !permitAsks().length; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const ask = permitAsks()[0];
+      assert.ok(ask?.local?.workerSetup && ask.local.downloads);
+      assert.equal(ask.chat, chat);
+      assert.equal(ask.fields[0].value, 'npm install');
+      return ask;
+    };
+    try {
+      assert.ok(release);
+      // No external dependency. A lifecycle script would fail the command.
+      writeFileSync(
+        join(s.folder, 'package.json'),
+        JSON.stringify({ name: 'garden', scripts: { postinstall: 'exit 1' } })
+      );
+      assert.match((await install('git fetch')).notes.join(' '), /No download/);
+      assert.match((await install('npm install another')).notes.join(' '), /No download/);
+      assert.equal(permitAsks().length, 0);
+      const cancelled = install();
+      const first = await card();
+      assert.ok(updateWorkerMode(chat, 'plan'));
+      assert.ok(!(await cancelled).commandSucceeded);
+      assert.ok(!answerPermit(first.id, first.code, true));
+      assert.ok(updateWorkerMode(chat, 'auto'));
+      const denied = install();
+      const second = await card();
+      assert.ok(answerPermit(second.id, second.code, false));
+      assert.ok(!(await denied).commandSucceeded);
+      assert.match((await install()).notes.join(' '), /already requested/);
+      assert.equal((await mem.getSetting<typeof access>('access'))?.liveInstalls, false);
+      assert.ok(!existsSync(join(s.folder, 'package-lock.json')));
+      assert.ok(updateWorkerMode(chat, 'ask'));
+      const reviewed = {
+        ...grant,
+        envelope: { ...grant.envelope!, allowDependencySetup: true as const }
+      };
+      assert.ok(updateWorkerMode(chat, 'auto', reviewed));
+      // Even a newly approved team must ask before turning on install requests.
+      const accepted = install();
+      const last = await card();
+      assert.ok(last.local?.enable);
+      assert.ok(answerPermit(last.id, last.code, true));
+      const result = await accepted;
+      assert.ok(result.commandSucceeded, result.notes.join(' '));
+      assert.ok(existsSync(join(s.folder, 'package-lock.json')));
+      assert.equal(sessionOf(chat)?.commandsFine, false);
+      assert.ok(!sessionOf(chat)?.fetchesFine);
+      assert.match((await install()).notes.join(' '), /already requested/);
+      assert.equal(permitAsks().length, 0);
+
+      // On a fresh Auto grant, enabled install requests need no second click.
+      assert.ok(updateWorkerMode(chat, 'ask'));
+      assert.ok(updateWorkerMode(chat, 'auto', reviewed));
+      assert.match((await install('npm install another')).notes.join(' '), /No download/);
+      assert.match((await install('git fetch')).notes.join(' '), /No download/);
+      let asked = false;
+      const monitor = setInterval(() => {
+        for (const ask of permitAsks()) {
+          asked = true;
+          answerPermit(ask.id, ask.code, false);
+        }
+      }, 10);
+      try {
+        const setup = await install('npm ci');
+        assert.equal(asked, false);
+        assert.ok(setup.commandSucceeded, setup.notes.join(' '));
+        assert.ok(!sessionOf(chat)?.fetchesFine);
+        assert.match((await install()).notes.join(' '), /already requested/);
+      } finally {
+        clearInterval(monitor);
+      }
+    } finally {
+      stop.abort();
+      release?.();
+      closeTurn(turn);
+      stopSession(chat);
+      git('worktree', 'remove', '--force', s.folder);
+      await mem.setSetting('access', ACCESS);
+    }
+  });
+
+  test('Auto workers change regular project files without a template or a standing grant', async () => {
+    const { beginWork } = await import('#lib/server/live/worktree.ts');
+    const { createChat } = await import('#lib/server/chats.ts');
+    const {
+      envelopePermissions,
+      activateWorkerPermissions,
+      updateWorkerMode,
+      revokeWorkerPermissions
+    } = await import('#lib/server/live/worker-grants.ts');
+    const { restrictWorkerSession } = await import('#lib/server/live/session.ts');
+    const { writeFile } = await import('#lib/server/live/writes.ts');
+    const { id: chat } = await createChat({});
+    const access = { ...ACCESS, autoEditFiles: false, autoCreateFiles: false };
+    await (await memory()).setSetting('access', access);
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const s = made.session;
+    assert.ok(restrictWorkerSession(chat, s.id));
+    const grant = envelopePermissions('parent', [], {
+      version: 1,
+      project: { path: s.worktree!.source, baseBranch: 'main' },
+      posture: 'auto_worktree',
+      approvedProviders: [{ cli: 'claude', profileId: 'primary' }],
+      allowLocalPreviews: false,
+      maxConcurrency: 4
+    });
+    const stop = new AbortController();
+    const release = activateWorkerPermissions(s, grant, stop.signal, 'auto');
+    const turn = openTurn({
+      agent: ACCESS.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      chat,
+      question: 'Test the form.'
+    })!;
+    const path = (file: string) => join(s.folder, file);
+    let prompts = 0;
+    turn.write!.requestCommands = async () => {
+      prompts++;
+      return false;
+    };
+    try {
+      assert.ok(release);
+      assert.equal(sessionOf(chat)?.fileSaving, 'review');
+      assert.equal(sessionOf(chat)?.commandsFine, false);
+      const scripts = JSON.stringify({
+        scripts: { test: 'node --test tide.test.js', lint: 'node --version' }
+      });
+      assert.match(
+        await call(turn.token, 'write_file', { path: 'package.json', text: scripts }),
+        /Applied in the work session/
+      );
+      assert.equal(readFileSync(path('package.json'), 'utf8'), scripts);
+      assert.match(
+        await call(turn.token, 'write_file', { path: 'package-lock.json', text: '{}' }),
+        /Applied in the work session/
+      );
+      assert.match(await call(turn.token, 'run_check', { name: 'npm run test' }), /exit code 0/);
+      assert.equal(prompts, 0);
+      assert.match(
+        await call(turn.token, 'run_command', { command: 'git push' }),
+        /permission_denied/
+      );
+      assert.match(
+        await call(turn.token, 'write_file', { path: '~/Notes/unsafe.js', text: 'unsafe' }),
+        /permission_denied/
+      );
+      assert.equal(prompts, 0);
+      const bytes = Buffer.from([0, 4, 255, 19, 0, 200]);
+      assert.ok(
+        (
+          await writeFile(turn, path('assets/art.png'), bytes.toString('base64'), {
+            encoding: 'base64'
+          })
+        ).appliedFile
+      );
+      assert.deepEqual(readFileSync(path('assets/art.png')), bytes);
+      assert.match(
+        await call(turn.token, 'move_file', { from: 'assets/art.png', to: 'assets/final.png' }),
+        /Applied in the work session/
+      );
+      assert.deepEqual(readFileSync(path('assets/final.png')), bytes);
+      assert.ok(!existsSync(path('assets/art.png')));
+      assert.match(
+        await call(turn.token, 'delete_file', { path: 'assets/final.png' }),
+        /Applied in the work session/
+      );
+      assert.ok(!existsSync(path('assets/final.png')));
+      assert.ok(
+        turn.write?.set?.items.every(
+          (i) => i.state === 'applied' && (i.kind === 'check' || i.steps?.length)
+        )
+      );
+      const original = readFileSync(join(repo, 'README.md'), 'utf8');
+      symlinkSync(repo, path('jump'));
+      symlinkSync(path('src'), path('alias'));
+      linkSync(join(repo, 'README.md'), path('binding'));
+      for (const file of [
+        'jump/README.md',
+        'alias/unsafe.js',
+        'binding',
+        '.env',
+        '.git/config',
+        '~/Notes/unsafe.js'
+      ]) {
+        assert.doesNotMatch(
+          await call(turn.token, 'write_file', { path: file, text: 'unsafe' }),
+          /Applied in the work session/
+        );
+      }
+      assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), original);
+      assert.ok(
+        !existsSync(path('src/unsafe.js')) &&
+          !existsSync(path('.env')) &&
+          !existsSync(join(notes, 'unsafe.js'))
+      );
+      assert.ok(updateWorkerMode(chat, 'ask'));
+      await call(turn.token, 'write_file', { path: 'src/held.ts', text: 'export {}' });
+      assert.ok(!existsSync(path('src/held.ts')));
+      assert.ok(updateWorkerMode(chat, 'plan'));
+      await call(turn.token, 'delete_file', { path: 'package.json' });
+      assert.ok(existsSync(path('package.json')));
+      const set = turn.write!.set!;
+      assert.equal(applySet(set, codeFor(set), access).applied, 0);
+      assert.ok(updateWorkerMode(chat, 'auto'));
+      revokeWorkerPermissions(['parent']);
+      await call(turn.token, 'write_file', { path: 'src/revoked.ts', text: 'export {}' });
+      assert.ok(!existsSync(path('src/revoked.ts')));
+      assert.equal(sessionOf(chat)?.fileSaving, 'review');
+    } finally {
+      release?.();
+      closeTurn(turn);
+      stopSession(chat);
+      git('worktree', 'remove', '--force', s.folder);
+      await (await memory()).setSetting('access', ACCESS);
+    }
   });
 
   test('delegated edits and checks are scoped to the worker checkout and active turn', async () => {

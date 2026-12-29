@@ -289,6 +289,26 @@ test('lines of a stream Uuli cannot read are skipped: the answer stands, with Uu
   );
 });
 
+test('a team draft is not presented as waiting on the user', async () => {
+  const { HANDOFF_RECEIPT } = await import('../src/lib/chats/progress.ts');
+  const p = new AnswerProgress('Review the orchard', rulesFor('say', []));
+  p.line({
+    type: 'item.completed',
+    item: {
+      id: 'draft',
+      type: 'mcp_tool_call',
+      server: 'uuli-local',
+      tool: 'spawn_worker',
+      status: 'completed',
+      result: {
+        content: [{ type: 'text', text: HANDOFF_RECEIPT }],
+        _meta: { 'uuli/outcome': 'waiting' }
+      }
+    }
+  });
+  assert.equal(p.finish().steps.find((s) => s.kind === 'tool')?.text, 'Prepared team proposal');
+});
+
 test('a pending approval in either CLI has its own trail, even when the requested change returned an error', async () => {
   const { APPROVAL_RECEIPT } = await import('../src/lib/chats/progress.ts');
   for (const cli of ['claude', 'codex']) {
@@ -811,4 +831,72 @@ test('ACP status follows the reviewed agent through live updates and saved turns
   assert.equal(activityName('acp'), 'ACP');
   assert.equal(activityName('codex', 'Kiro'), 'Codex');
   next.finish();
+});
+
+test('team activity binds at publication, exposes only public updates, and does not follow a switch', () => {
+  const p = new AnswerProgress('An unrelated private question', []);
+  p.developer = true;
+  p.asking('codex', true);
+  p.update('An earlier, unrelated reply.');
+  assert.equal(p.teamActivity('one'), undefined);
+  p.lead('one');
+  p.line({ type: 'item.updated', item: { type: 'reasoning', text: 'private thinking' } });
+  assert.equal(p.teamActivity('one')?.status, 'Thinking it over');
+  p.update('I’ll combine the changes.');
+  p.update('The call was mcp__uuli-local__internal.');
+  p.swapping((t) => t.replace('P1-ABCD', 'private client'));
+  p.update('I’m checking P1-ABCD.');
+  assert.equal(p.view().updates?.at(-1)?.text, 'I’m checking private client.');
+  p.line({
+    type: 'item.started',
+    item: {
+      id: 'merge',
+      type: 'mcp_tool_call',
+      server: 'uuli-local',
+      tool: 'control_workers',
+      arguments: { action: 'merge_branches', summary: 'private input' }
+    }
+  });
+  p.nativeStep('merge', { command: 'private command', output: 'private output' });
+  const first = p.teamActivity('one');
+  assert.equal(first?.status, 'Combining changes');
+  assert.deepEqual(
+    first.updates.map((p) => p.text),
+    ['I’ll combine the changes.']
+  );
+  assert.doesNotMatch(JSON.stringify(first), /private|unrelated|internal/);
+  assert.equal(p.teamActivity('two'), undefined);
+  p.lead('two');
+  assert.equal(p.teamActivity('one'), undefined);
+  assert.equal(p.teamActivity('two'), undefined);
+  p.again('Another question');
+  p.asking('claude', true);
+  assert.equal(p.teamActivity('one'), undefined);
+  p.lead('two');
+  assert.deepEqual(p.teamActivity('two')?.updates, []);
+  p.line({
+    type: 'stream_event',
+    event: {
+      type: 'content_block_start',
+      index: 1,
+      content_block: {
+        type: 'tool_use',
+        id: 'preview',
+        name: 'mcp__uuli-local__dev_server',
+        input: {}
+      }
+    }
+  });
+  p.line({
+    type: 'stream_event',
+    event: {
+      type: 'content_block_delta',
+      index: 1,
+      delta: { type: 'input_json_delta', partial_json: '{"action":"inspect","url":"private URL"}' }
+    }
+  });
+  p.line({ type: 'stream_event', event: { type: 'content_block_stop', index: 1 } });
+  assert.equal(p.teamActivity('two')?.status, 'Inspecting the preview');
+  assert.doesNotMatch(JSON.stringify(p.teamActivity('two')), /private/);
+  p.finish();
 });

@@ -111,7 +111,7 @@ async function replyTo(
             ? 'Check the attached run summaries and handoff_status for worker results. Inspect relevant project files and Git changes with the available read tools before making claims. Distinguish the project checkout from worker branches. Give a concise, specific answer grounded in evidence.'
             : 'Only give advice. You cannot access files, run actions or delegate.',
           canPropose
-            ? 'If the user directly requests hands-on work, call handoff_work with a self-contained task for their approval. Omit agentId to propose yourself. For a requested preview set preview=true. Use sourceTask from handoff_status only to continue one existing worktree. Include the relevant branch, constraints and checks. Never claim work started without confirmation.'
+            ? 'For requested hands-on work, call spawn_worker with your proposed task for their approval. Include the relevant constraints and checks. Never claim work started without confirmation.'
             : 'Do not delegate or propose a launch.',
           excerpts === undefined
             ? 'Answer directly if possible. Only if important information is missing, return only @search-chat followed by up to six keywords to search this chat once. Use @search-chat recent for an implicit reference to the last messages.'

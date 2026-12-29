@@ -1699,7 +1699,8 @@ test('Home starters reach an ordinary chat as a draft or a reviewable proposal w
     const prompt = fake.runs.map((run) => JSON.stringify([systemOf(run), run.input])).join(' ');
     assert.ok(prompt.includes('self-contained fenced html'), 'eligible in-chat draft guidance');
     assert.ok(prompt.includes('projectName'), 'one reviewed build without folder setup');
-    assert.equal(prompt.includes('For ordered delegation'), team);
+    assert.ok(prompt.includes('spawn_worker'), 'the parent can propose a team');
+    if (team) assert.match(prompt, /check_workers.*message_worker.*control_workers/);
     assert.equal(await mem.getSetting(projectKey(id)), null);
   }
 });

@@ -36,6 +36,7 @@ import {
 } from './journal.ts';
 import { readHome } from '../homes.ts';
 import { refusalOf, shown } from './scope.ts';
+import { workerMode } from './worker-grants.ts';
 import { sessionOf, setSessionSaving, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
 import { videoPath } from './video.ts';
@@ -571,6 +572,13 @@ export function applySet(
   delete set.code;
   given.delete(set.id);
   const current = sessionOf(set.chat);
+  if (current && workerMode(current) === 'plan')
+    return {
+      ok: false,
+      message: 'This worker is in Plan mode. No files changed.',
+      applied: 0,
+      skipped: 0
+    };
   if (set.sessionId && current?.id !== set.sessionId)
     return {
       ok: false,

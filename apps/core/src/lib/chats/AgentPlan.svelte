@@ -1,7 +1,14 @@
 <script lang="ts">
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
-  import { reviewedMode, reworkNotes } from './workflow-ui.ts';
-  import { modes, supportsAuto, faster } from './models.ts';
+  import {
+    reviewedScope,
+    reviewIssue,
+    sameProfile,
+    initialAccess,
+    teamProfiles,
+    teamMode
+  } from '../permits/run-access.ts';
+  import RunAccess from '../permits/RunAccess.svelte';
   import { agentInstructions } from './agent-personality.ts';
   import { goto } from '$app/navigation';
   import { untrack } from 'svelte';
@@ -37,7 +44,6 @@
   const find = (id: string) => library.agents.find((a) => a.id === id)!;
   const assignment = (a: AgentDefinition) => ({
     agentId: a.id,
-    mode: reviewedMode([a.target.mode], !!library.canElevate && supportsAuto(a.target.cli)),
     goal:
       (
         {
@@ -55,10 +61,27 @@
   let saved = $state(false);
   let busy = $state(false);
   let issue = $state('');
-  const project = $derived(
-    (platform.os === 'win32' || platform.os === 'linux') && !platform.worktreeHandoffs
-      ? undefined
-      : library.project
+  const project = $derived(library.project);
+  let access = $state(
+    untrack(() =>
+      initialAccess(
+        library,
+        selected.map((a) => a.target.mode)
+      )
+    )
+  );
+  const profiles = $derived(teamProfiles(library.profiles));
+  const required = $derived(
+    profiles.filter((p) =>
+      tasks.some((t) => {
+        const target = find(t.agentId).target;
+        return sameProfile(p, { cli: target.cli, profileId: target.profileId ?? '' });
+      })
+    )
+  );
+  const envelope = $derived(reviewedScope(access, required, platform.macDesktop));
+  const accessIssue = $derived(
+    project ? platform.teamProjectIssue || reviewIssue(envelope, tasks.length) : ''
   );
   const limited = $derived(
     tasks
@@ -95,7 +118,15 @@
     }
   }
   async function launch() {
-    if (busy || !valid || (project && limited) || !title.trim() || title.length > 3000) return;
+    if (
+      busy ||
+      !valid ||
+      accessIssue ||
+      (project && limited) ||
+      !title.trim() ||
+      title.length > 3000
+    )
+      return;
     busy = true;
     issue = '';
     try {
@@ -119,7 +150,8 @@
           parent,
           project,
           title,
-          tasks
+          envelope,
+          tasks: tasks.map((t) => ({ ...t, mode: teamMode(envelope) }))
         });
         void refreshRuns();
       }
@@ -134,10 +166,10 @@
 </script>
 
 <WorkflowDialog title="Hand off the plan" {close} locked={busy}>
-  <div class="space-y-4 p-5">
+  <div class="space-y-3 p-5">
     <label class="block font-medium">
       Plan to share<textarea
-        rows="4"
+        rows="3"
         class="field mt-2 w-full resize-y px-3 py-2 font-normal"
         bind:value={title}
         disabled={busy}
@@ -159,16 +191,6 @@
                   ?.label || 'Unavailable'}{#if !project}
                   · {a.target.mode === 'plan' ? 'Plan' : 'Ask me'}{/if}
               </span>
-              {#if project && supportsAuto(a.target.cli)}
-                <Dropdown
-                  label={'Mode for ' + a.name}
-                  options={modes.filter((m) => library.canElevate || !faster(m.value))}
-                  bind:value={t.mode}
-                  disabled={busy}
-                />
-              {:else if project}
-                <span class="text-small text-content-secondary">Provider defaults</span>
-              {/if}
             </div>
             <textarea
               class="field mt-1.5 w-full resize-y px-3 py-2 text-small"
@@ -190,17 +212,6 @@
         </li>
       {/each}
     </ol>
-    {#if project}
-      {#each reworkNotes(handoffStages(tasks, library.agents)) as note}
-        <p class="text-small text-content-secondary">{note}</p>
-      {/each}
-      {#if tasks.some((t) => faster(t.mode))}
-        <p class="text-small text-content-secondary">
-          These steps use Developer Mode. Auto can let your provider edit files and run commands
-          without asking.
-        </p>
-      {/if}
-    {/if}
     {#if project && tasks.length < 20 && !saved && !busy}
       <Dropdown
         label="Next agent"
@@ -218,10 +229,8 @@
       <summary class="cursor-pointer font-medium">What gets shared?</summary>
       <p class="mt-2">
         Each agent receives this plan, their assignment and their instructions. {project
-          ? 'They work in order on one new worktree for ' +
-            project +
-            '. Later steps can see earlier results. The last step stops for review.'
-          : platform.worktreeHandoffs
+          ? 'Uuli coordinates the team from this chat. Later teammates can use earlier results.'
+          : !platform.teamProjectIssue
             ? 'This starts a separate chat with the agent. Choose a folder with a project to run multiple steps.'
             : 'This starts a separate chat with the agent.'}
       </p>
@@ -232,6 +241,19 @@
           )}
         </p>{/each}
     </details>
+    {#if project && !saving}
+      <fieldset disabled={busy} class="min-w-0">
+        <RunAccess
+          bind:value={access}
+          {required}
+          providers={profiles}
+          auto={!!library.canElevate}
+        />
+      </fieldset>
+      {#if accessIssue}<p role="alert" class="text-small text-status-danger-label">
+          {accessIssue}
+        </p>{/if}
+    {/if}
     {#if !valid}<p class="text-small text-status-danger-label">
         Choose available profiles and fill in every assignment.
       </p>{/if}
@@ -260,32 +282,42 @@
       <p class="text-small text-content-secondary">
         Only the agents and assignments are saved. The plan stays in this chat.
       </p>
-      <div class="flex justify-end gap-2">
-        <Button variant="quiet" disabled={busy} onclick={() => (saving = false)}>
-          Cancel
-        </Button><Button disabled={!name.trim()} {busy} onclick={save}>Save workflow</Button>
-      </div>
-    {:else}
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        {#if saved}<span role="status">Workflow saved</span>{:else}<Button
-            variant="quiet"
-            size="sm"
-            disabled={!valid || busy}
-            onclick={() => (saving = true)}
-          >
-            <Icon name="flow" />Save as workflow
-          </Button>{/if}
-        <Button
-          class="max-w-full"
-          disabled={!valid || !!(project && limited) || !title.trim() || title.length > 3000}
-          {busy}
-          onclick={launch}
-        >
-          <span class="truncate">Start with {find(tasks[0].agentId).name}</span><Icon
-            name="arrow-right"
-          />
-        </Button>
-      </div>
     {/if}
   </div>
+  {#snippet footer()}
+    <div class="shrink-0 border-t border-border-subtle bg-surface-card px-5 py-4">
+      {#if saving}
+        <div class="flex justify-end gap-2">
+          <Button variant="quiet" disabled={busy} onclick={() => (saving = false)}>
+            Cancel
+          </Button><Button disabled={!name.trim()} {busy} onclick={save}>Save workflow</Button>
+        </div>
+      {:else}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          {#if saved}<span role="status">Workflow saved</span>{:else}<Button
+              variant="quiet"
+              size="sm"
+              disabled={!valid || busy}
+              onclick={() => (saving = true)}
+            >
+              <Icon name="flow" />Save as workflow
+            </Button>{/if}
+          <Button
+            class="max-w-full"
+            disabled={!valid ||
+              !!accessIssue ||
+              !!(project && limited) ||
+              !title.trim() ||
+              title.length > 3000}
+            {busy}
+            onclick={launch}
+          >
+            <span class="truncate">
+              {project ? 'Approve & start' : 'Start with ' + find(tasks[0].agentId).name}
+            </span><Icon name="arrow-right" />
+          </Button>
+        </div>
+      {/if}
+    </div>
+  {/snippet}
 </WorkflowDialog>

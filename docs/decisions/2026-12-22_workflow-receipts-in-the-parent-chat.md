@@ -1,7 +1,5 @@
-Decision (2026-12-22, owner): A workflow launch includes one completion summary in its parent chat. A batch shares one summary when the last run settles.
+Decision (2026-12-28, owner): Show a single completion summary with the team’s results in the parent chat. Use the parent’s closing summary or a local account of the outcome. Link the verified integration copy or the single finished worker’s copy for preview. Keep hidden and archived work out of the summary.
 
-The parent’s selected AI can summarize the run titles, states and final receipts through the chat gate with tools off. Record usage against the parent and run. Keep child conversation text out. Skip hidden or archived work and respect the AI reading switches. If a summary request fails or was interrupted, show a local status instead of retrying the provider on restart.
+This gives the person one place to find the finished work without an extra AI request. Pending notices for older workflows keep the existing fenced summary path.
 
-This gives the person one place to see outcomes and review each run without opening every worker chat.
-
-Code in `apps/core/src/lib/server/workflows/posted.ts` and `summary.ts`.
+Code in `apps/core/src/lib/server/workflows/{posted,summary,results}.ts`.

@@ -54,7 +54,7 @@ import {
   watchInbox
 } from './inbox.ts';
 import { mobileAlerts, replySeen, type AlertTransport } from './alerts.ts';
-import { reviewCard, answerReview } from './reviews.ts';
+import { reviewCard, answerReview, phonePlan } from './reviews.ts';
 
 // Leave room for the signed envelope and base64url encoding. Never cut a permission card.
 const MAX_REPLY = 112 * 1024;
@@ -180,44 +180,12 @@ async function visible(ids: string[]) {
   return new Set(rows.map((row) => row.id).filter((id) => !hidden.has(id)));
 }
 
-// A single task can use the normal handoff review with no extra grants.
-// Changes to project, mode, scope or permissions stay in the desktop review.
+// The original client can only display a single assignment.
 function handoff(ask: PermitAsk) {
-  const batch = ask.chats;
-  if (
-    !batch ||
-    batch.needsProject ||
-    batch.requiresCopy ||
-    batch.tasks.length !== 1 ||
-    !ask.id.startsWith('handoff-')
-  )
-    return;
-  const [task] = batch.tasks;
-  if (task.preview || task.chain || task.sharedBranch || task.sourceTask) return;
-  const agent = batch.specialists?.find((entry) => entry.id === task.agentId);
-  if ((task.agentId && !agent) || agent?.provider === 'ACP') return;
-  const detail = [
-    agent?.label || batch.provider,
-    batch.project,
-    'Ask before changes. No new worktree or command access.',
-    task.title,
-    task.goal,
-    agent?.instructions,
-    task.brief
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-  return {
-    detail,
-    selection: {
-      selected: [0],
-      worktrees: false,
-      commands: false,
-      autoSave: false,
-      modes: ['ask'],
-      gates: ['pause']
-    }
-  };
+  const plan = phonePlan(ask);
+  if (plan?.fields.length !== 1) return;
+  const [task] = plan.fields;
+  return { detail: [plan.detail, task.name, task.value].join('\n\n'), selection: plan.selection };
 }
 
 function card(ask: PermitAsk): Permit | undefined {

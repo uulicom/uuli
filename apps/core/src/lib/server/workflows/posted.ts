@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Db, Tx } from '@uuli/memory';
-import type { Run } from './engine.ts';
+import type { Run } from './store-types.ts';
 import type { RunStatus } from '@uuli/contract';
 
 export const batchRuns = `from workflow_runs seed join workflow_runs r on
