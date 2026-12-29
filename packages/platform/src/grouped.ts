@@ -60,6 +60,7 @@ export function runGrouped(
       return;
     }
     const child = spawn(file, args, {
+      shell: false,
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
