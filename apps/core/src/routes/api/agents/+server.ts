@@ -1,7 +1,7 @@
 import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
-import { planState, changePolicy } from '#lib/server/workflows/autonomy.ts';
+import { planState, changePolicy, visibleRun } from '#lib/server/workflows/autonomy.ts';
 import { setRunMode } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
@@ -333,6 +333,22 @@ export async function GET({ url }) {
       where run_id=$1 and task_id is null having count(*)>0`,
       [row.run_id]
     );
+    const { coordinating } = await import('#lib/server/chats.ts');
+    const showPosts = await visibleRun(db, {
+      id: row.run_id,
+      parent_chat_id: row.parent_chat_id,
+      folder_id: source.folder_id
+    });
+    const teamPosts = showPosts
+      ? (
+          await db.query(
+            `select id,created_at as at,role,text,failed from chat_messages
+       where chat_id=$1 and trail->>'teamRun'=$2 and role in ('you','uuli')
+       order by created_at,id`,
+            [row.parent_chat_id, row.run_id]
+          )
+        ).rows
+      : [];
     const events = await db.query(
       `select id,created_at as at,kind,payload from workflow_events where run_id=$1 and
       (kind in ('review','orchestrator_answer','path_template','team_message','team_update') or
@@ -375,6 +391,8 @@ export async function GET({ url }) {
         slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
+        teamPosts,
+        coordinating: showPosts && coordinating(row.parent_chat_id, row.run_id),
         ...(await planState(db, row.run_id)),
         template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
@@ -444,7 +462,8 @@ export async function GET({ url }) {
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
       (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
       r.stages->0 ? 'dependsOn' as paths,
-      (select count(*)::int from workflow_events where run_id=r.id and kind in ('team_message','team_update','plan_change')) as "teamMessages",
+      (select count(*)::int from workflow_events where run_id=r.id and kind in ('team_message','team_update','plan_change'))
+        + (select count(*)::int from chat_messages m where m.chat_id=r.parent_chat_id and m.trail->>'teamRun'=r.id) as "teamMessages",
       case when r.stages->0 ? 'dependsOn' then array(select
         (select w.status from workflow_tasks w where w.run_id=r.id and w.stage_id=step->>'id' limit 1)
         from jsonb_array_elements(r.stages) step) end as "pathStates",

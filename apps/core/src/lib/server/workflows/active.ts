@@ -43,10 +43,11 @@ export function previewWorker(worker: Worker) {
   return worker.run.stages[worker.run.current_stage_index]?.handoff?.preview === true;
 }
 
-export function replyToWorker(parent: string, task: string, quote: string) {
+export function replyToWorker(parent: string, task: string, quote: string, run?: string) {
   for (const worker of workers.values()) {
     if (
       worker.run.parent_chat_id !== parent ||
+      (run !== undefined && worker.run.id !== run) ||
       worker.task.id !== task ||
       worker.controller?.signal.aborted
     )

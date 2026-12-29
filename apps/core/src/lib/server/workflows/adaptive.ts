@@ -7,10 +7,12 @@ import { hasToken } from '../gate/stand-ins.ts';
 import { actionResult, said, type LiveRead } from '../live/lines.ts';
 import { withPausedIdle, type LiveTurn } from '../live/turn.ts';
 import { workers, type Worker } from './active.ts';
+import { askWorker, questionsRead, recipient } from './teammates.ts';
 import { amend, continuation, previewAmend, changeSchema, type Change } from './amend.ts';
 import { planState, visibleRun, withinBudget } from './autonomy.ts';
 import { face } from './cards.ts';
 import { roster } from './store.ts';
+import { stepNumber } from '../../chats/workflow-paths.ts';
 import { agentInstructions } from '../../chats/agent-personality.ts';
 import { resolvedFolder } from '../folder-defaults.ts';
 import { event, locked, type Run, type Step, type Task } from './engine.ts';
@@ -23,7 +25,13 @@ const text = z
   .max(360)
   .refine((s) => !hasToken(s) && !/[\p{Cc}\p{Cf}]/u.test(s));
 export const planInput = {
-  action: z.enum(['inspect', 'change', 'update']),
+  action: z.enum(['inspect', 'change', 'update', 'ask']),
+  stepId: z
+    .string()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe('For ask in Team chat, one active step ID with canAsk from inspect.'),
   runId: z.string().min(1).max(160).optional(),
   version: z.number().int().positive().optional(),
   change: changeSchema.optional(),
@@ -33,7 +41,7 @@ export const planInput = {
   reason: text.optional().describe('How this change serves the existing objective.'),
   message: text
     .optional()
-    .describe('Worker update to Team chat, one useful sentence. No secrets or internal reasoning.')
+    .describe('One short Team chat question or worker update. No secrets or internal reasoning.')
 };
 const schema = z.strictObject(planInput);
 type Input = z.infer<typeof schema>;
@@ -112,15 +120,20 @@ function result(data: unknown): LiveRead {
     ]
   };
 }
-async function inspect(tx: Tx, run: Run, worker?: Worker) {
+async function targets(tx: Tx, run: Run) {
+  return (
+    await tx.query<Task>(
+      'select id,stage_id,agent_id,status,child_chat_id,workspace from workflow_tasks where run_id=$1 order by created_at',
+      [run.id]
+    )
+  ).rows;
+}
+async function inspect(tx: Tx, run: Run, worker?: Worker, teamChat = false) {
   const people = await agents(tx, run);
   if (!worker)
     for (const a of await availablePeople(tx, run))
       if (!people.has(a.id)) people.set(a.id, { id: a.id, name: a.name, icon: a.icon });
-  const tasks = await tx.query<{ stage_id: string; status: string }>(
-    'select stage_id,status from workflow_tasks where run_id=$1 order by created_at',
-    [run.id]
-  );
+  const tasks = await targets(tx, run);
   const { autonomy, changes } = await planState(tx, run.id);
   const team = continuation(run.stages);
   return result({
@@ -147,6 +160,7 @@ async function inspect(tx: Tx, run: Run, worker?: Worker) {
     agents: Array.from(people.values(), (a) => ({ id: a.id, name: a.name })),
     steps: run.stages.map((s, i) => ({
       id: s.id,
+      number: stepNumber(run.stages, i),
       name: s.name,
       role: s.role,
       agents: s.workers.map((w) => w.id),
@@ -154,7 +168,8 @@ async function inspect(tx: Tx, run: Run, worker?: Worker) {
       filesFrom: s.workspace.fromStageId,
       forEach: s.forEach,
       integrate: s.integrate,
-      status: tasks.rows.findLast((t) => t.stage_id === s.id)?.status ?? 'upcoming'
+      ...(teamChat && { canAsk: !!recipient(run, s, tasks) }),
+      status: tasks.findLast((t) => t.stage_id === s.id)?.status ?? 'upcoming'
     })),
     history: worker
       ? undefined
@@ -166,7 +181,7 @@ async function post(tx: Tx, run: Run, worker: Worker, message: string) {
     "select payload->>'message' as text from workflow_events where run_id=$1 and kind='team_update' and task_id=$2",
     [run.id, worker.task.id]
   );
-  if (sent.rows.some((s) => s.text === message) || sent.rows.length >= 3)
+  if (sent.rows.some((s) => s.text === message) || sent.rows.length >= 3 + questionsRead(worker))
     return said('Skip further updates and include details in the handoff.');
   await event(tx, run.id, 'team_update', { from: worker.task.stage_id, message }, worker.task.id);
   record('team.adaptive', { outcome: 'posted' });
@@ -365,6 +380,24 @@ export async function workflowPlan(
   const input = schema.safeParse(raw);
   if (!input.success) return said('Use a valid plan operation.');
   const i = input.data;
+  if (!worker && turn.teamRun !== undefined) {
+    if (i.runId && i.runId !== turn.teamRun) return said(ended);
+    if (i.action === 'inspect') i.runId = turn.teamRun;
+  }
+  if (i.action === 'ask') {
+    if (
+      worker ||
+      !i.runId ||
+      i.runId !== turn.teamRun ||
+      !i.stepId ||
+      !i.message ||
+      i.change ||
+      i.specialist ||
+      i.reason ||
+      i.version !== undefined
+    )
+      return said('Ask one active worker from Team chat using runId, stepId and a short question.');
+  } else if (i.stepId) return said('Only ask takes a top-level stepId.');
   const db = (await memory()).db;
   try {
     if (
@@ -388,7 +421,14 @@ export async function workflowPlan(
     const pending = await db.transaction(async (tx): Promise<Prepared | LiveRead> => {
       const run = await accessRun(tx, id, turn, worker);
       if (!run) return said(ended);
-      if (i.action === 'inspect') return inspect(tx, run, worker);
+      if (i.action === 'inspect') return inspect(tx, run, worker, !worker && turn.teamRun === id);
+      if (i.action === 'ask') {
+        const step = run.stages.find((s) => s.id === i.stepId);
+        const target = step && recipient(run, step, await targets(tx, run));
+        return target
+          ? askWorker(turn, target, i.message!)
+          : said('That worker is unavailable or coordination is off. Check the current plan.');
+      }
       if (i.action === 'update')
         return worker && i.message && !i.change && !i.specialist
           ? post(tx, run, worker, i.message)

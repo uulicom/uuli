@@ -67,7 +67,16 @@ export type BuildPlan = {
   limit: number;
   revision: string;
 };
+export type TeamPost = {
+  id: string;
+  at: string;
+  role: 'you' | 'uuli';
+  text: string;
+  failed?: boolean;
+};
 export type Details = {
+  teamPosts?: TeamPost[];
+  coordinating?: boolean;
   autonomy?: import('./autonomy.ts').Autonomy;
   changes?: import('./autonomy.ts').PlanChange[];
   integration?: {

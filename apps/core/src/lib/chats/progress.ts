@@ -194,6 +194,9 @@ export interface GeneratedImage {
 }
 
 export interface Trail {
+  /** Parent messages sent from Team chat. The nonce deduplicates the user's send. */
+  teamRun?: string;
+  teamNonce?: string;
   images?: GeneratedImage[];
   handoff?: HandoffCardMeta;
   internalPrompt?: boolean;

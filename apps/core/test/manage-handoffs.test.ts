@@ -156,6 +156,26 @@ test('only a real parent can manage runs, with no cross-parent control', async (
   assert.equal((await read(a.id)).status, 'running');
   closeTurn(turn);
 });
+test('a Team chat request can only stop its own run even in a shared parent', async () => {
+  const { parent, id, add } = await fixture('running', { dependsOn: [] });
+  const sibling = await add();
+  const turn = start(parent, 'Stop the team chat');
+  turn.teamRun = id;
+  const stop = { action: 'stop', because: 'Stop the team chat' };
+  try {
+    const wrong = await manageHandoffs(turn, { ...stop, scope: 'runs', runIds: [sibling] });
+    assert.equal(wrong.actionOutcome, undefined);
+    assert.equal((await read(id)).status, 'running');
+    assert.equal(
+      (await manageHandoffs(turn, { ...stop, scope: 'current' })).actionOutcome,
+      'changed'
+    );
+    assert.equal((await read(id)).status, 'cancelled');
+    assert.equal((await read(sibling)).status, 'running');
+  } finally {
+    closeTurn(turn);
+  }
+});
 test('Stop the team chat targets only the single active run in this parent', async () => {
   const { parent, id, add } = await fixture('running', { dependsOn: [] });
   const other = await fixture();

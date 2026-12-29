@@ -24,7 +24,7 @@ export async function planState(tx: Tx, id: string) {
   return { autonomy: policy.success ? policy.data : defaultPolicy(), changes };
 }
 
-export async function visibleRun(tx: Tx, run: Run) {
+export async function visibleRun(tx: Tx, run: Pick<Run, 'parent_chat_id' | 'folder_id' | 'id'>) {
   const { rows } = await tx.query<TitledChat & { valid: boolean }>(
     `
     select id,title,created_at,title_private, (archived_at is null and folder_id is not distinct from $2

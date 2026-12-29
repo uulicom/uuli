@@ -1,5 +1,11 @@
 <script module lang="ts">
-  type Destination = { value: string; name: string; label: string };
+  type Draft = {
+    text: string;
+    sending: boolean;
+    failure: string;
+    attempt?: { text: string; nonce: string };
+    accepted?: string;
+  };
   // Keep a single round trip in this window. Never put a draft in the URL or storage.
   let visit:
     | {
@@ -11,8 +17,7 @@
         shown: string[];
         more: string[];
         selected: string;
-        note: string;
-        recipient?: Destination;
+        draft: Draft;
       }
     | undefined;
 </script>
@@ -20,7 +25,7 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import TeamGraph from './TeamGraph.svelte';
-  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import { teamRows, teamFeed, splitUpdate, teamMentions, type TeamRow } from './team-feed.ts';
   import PlanHistory from './PlanHistory.svelte';
   import { stepNumber, pathLayers } from './workflow-paths.ts';
@@ -29,9 +34,8 @@
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
   import { tick, untrack } from 'svelte';
-  import { beforeNavigate, goto } from '$app/navigation';
-  import { get } from '#lib/api.ts';
-  import { offerChatDraft } from '#lib/unfinished.svelte.ts';
+  import { beforeNavigate } from '$app/navigation';
+  import { get, send, Refused } from '#lib/api.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { formatCompactTokens, formatDuration, exactTokens } from '#lib/ui/format.ts';
@@ -81,6 +85,8 @@
     visit?.run === ticket.id && !peers.some((peer) => peer.private) ? visit : undefined
   );
   visit = undefined;
+  const draft = $state<Draft>(previous?.draft ?? { text: '', sending: false, failure: '' });
+  let composer = $state<HTMLTextAreaElement>();
   let data = $state<Details>();
   let problem = $state(false);
   let expanded = $state(false);
@@ -102,7 +108,7 @@
   const headline = $derived(
     inChat ? 'Needs your input' : ticket.waitReason ? 'Waiting' : ticketLabel(ticket)
   );
-  // Fetch receipts on a transition, not on every clock tick or token update.
+  // Refresh on team changes. Clock ticks and token counts do not affect the feed.
   const revision = $derived(
     JSON.stringify([
       ticket.version,
@@ -148,17 +154,21 @@
   $effect(() => {
     void revision;
     void retry;
+    void draft.accepted;
     problem = false;
     if (hidden) {
       data = undefined;
       return;
     }
     let stale = false;
+    let refresh: ReturnType<typeof setTimeout> | undefined;
     get<Details>('/api/agents?details=' + encodeURIComponent(task))
       .then((v) => {
         if (!stale) {
           data = v;
           problem = v.version !== ticket.version;
+          // An interrupted turn can leave the queue without posting another line.
+          if (v.coordinating) refresh = setTimeout(() => retry++, 3000);
         }
       })
       .catch(() => {
@@ -169,6 +179,7 @@
       });
     return () => {
       stale = true;
+      clearTimeout(refresh);
     };
   });
   function chat(id: string) {
@@ -209,8 +220,7 @@
       shown: [...shown],
       more: [...more],
       selected,
-      note,
-      recipient
+      draft
     };
   });
   async function jump(id: string) {
@@ -232,44 +242,37 @@
         if (feed && follow) feed.scrollTop = feed.scrollHeight;
       });
   });
-  // Keep a partially typed note addressed to the original worker across handoffs.
-  let note = $state(previous?.note ?? '');
-  let recipient = $state<Destination | undefined>(previous?.recipient);
-  let conflict = $state(false);
-  const destinations = $derived.by(() => {
-    const choices: Destination[] = [
-      { value: ticket.parent, name: 'the team', label: 'Parent chat' }
-    ];
-    for (const step of steps.toReversed()) {
-      const row = byId.get(step.stage);
-      if (!row || !step.child || choices.some((c) => c.value === step.child)) continue;
-      const name =
-        row.stage.standIn?.name ??
-        (step.spec
-          ? AI_NAME[step.spec.provider]
-          : workerFace(agents, step.agent, step.specialist).name);
-      choices.push({
-        value: step.child,
-        name,
-        label: row.number + ' · ' + name + ' · ' + row.title
-      });
-    }
-    if (recipient && !choices.some((c) => c.value === recipient?.value)) choices.push(recipient);
-    return choices;
-  });
-  const target = $derived(
-    recipient ??
-      (ticket.paths || running > 1
-        ? destinations[0]
-        : (destinations.find((c) => c.value === active) ?? destinations[0]))
+  const maxText = 16_000;
+  const ready = $derived(
+    !!details && !problem && !draft.sending && draft.text.length <= maxText && !!draft.text.trim()
   );
-  function draft() {
-    if (note.trim() && !offerChatDraft(target.value, note.trim())) {
-      conflict = true;
-      return;
+  async function postMessage() {
+    if (!ready) return;
+    const text = draft.text.trim();
+    draft.failure = '';
+    draft.sending = true;
+    try {
+      // A lost response can mean the message was already saved.
+      if (draft.attempt?.text !== text) draft.attempt = { text, nonce: crypto.randomUUID() };
+      const { accepted } = await send<{ accepted: string }>(
+        '/api/chats/' + encodeURIComponent(ticket.parent),
+        'POST',
+        { text, team: { run: ticket.id, nonce: draft.attempt.nonce } },
+        { Prefer: 'respond-async' }
+      );
+      if (!accepted) throw Error();
+      draft.accepted = accepted;
+      draft.attempt = undefined;
+      draft.text = '';
+      follow = true;
+    } catch (error) {
+      draft.failure =
+        error instanceof Refused && [404, 409].includes(error.status)
+          ? 'Check that this team is still available in the parent chat.'
+          : 'Couldn’t confirm delivery. Try sending again.';
+    } finally {
+      draft.sending = false;
     }
-    if (note.trim()) note = '';
-    void goto(chat(target.value));
   }
 </script>
 
@@ -426,7 +429,37 @@
             {/each}
           {/if}
           {#each entries as entry (entry.id)}
-            {#if entry.kind === 'change'}
+            {#if entry.kind === 'post'}
+              {@const mine = entry.post.role === 'you'}
+              <article
+                class="post flex items-start gap-3 py-3 ps-2 rounded-10"
+                class:justify-end={mine}
+                data-post={entry.id}
+              >
+                {#if !mine}<MarkCircle size={36} label="" />{/if}
+                <div class="min-w-0 {mine ? 'max-w-[90%]' : 'flex-1'}">
+                  <div class="flex items-baseline gap-2" class:justify-end={mine}>
+                    <h3 class="font-semibold text-body">{mine ? 'You' : 'Uuli'}</h3>
+                    {@render stamp(entry.at)}
+                  </div>
+                  <div
+                    class="mt-1 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere {mine
+                      ? 'bg-accent-surface rounded-14 px-3.5 py-2.5'
+                      : ''}"
+                  >
+                    {@render words(entry.id, entry.post.text)}
+                  </div>
+                  {#if entry.post.failed}
+                    <p class="mt-1 text-small text-status-caution-label">
+                      Couldn’t complete this request.
+                      <a class="text-content-link hover:underline" href={chat(ticket.parent)}>
+                        Open parent chat
+                      </a>
+                    </p>
+                  {/if}
+                </div>
+              </article>
+            {:else if entry.kind === 'change'}
               <div
                 data-post={entry.id}
                 class="flex items-start gap-3 my-4 px-2 py-2 text-small text-content-secondary rounded-10 bg-surface-inset"
@@ -455,150 +488,208 @@
                 stream && stream === step?.child && step.taskId === task
                   ? chats.progress[stream]
                   : undefined}
-              {@const update = live?.updates?.at(-1)?.text || live?.steps.at(-1)?.text}
+              <!-- Only published updates and receipts belong in the message body. -->
+              {@const liveStep = live?.steps.at(-1)}
               {@const status =
                 step?.child && pending.has(step.child)
                   ? 'waiting_user'
                   : (peer?.status ?? step?.status)}
               {@const brief = row?.stage.item?.brief || row?.stage.goal || peer?.goal}
-              {@const text = entry.kind === 'note' ? entry.text : step?.summary || update}
+              {@const text =
+                entry.kind === 'note' ? entry.text : step?.summary || live?.updates?.at(-1)?.text}
               {@const blocked =
                 status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
               {@const busyNow = status === 'running' || status === 'aligning'}
               {@const href = step ? attemptLink(step, steps) : row?.href}
               {@const name = spec ? AI_NAME[spec.provider] : agent.name}
-              <article
-                class="post grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-3 px-2 -mx-2 rounded-10"
-                tabindex="-1"
-                data-post={entry.id}
-              >
-                {#snippet face()}
-                  {#if spec}<WorkerIdentity {spec} size={36} iconOnly />{:else}<AgentFace
-                      {agent}
-                      size={36}
-                    />{/if}
-                {/snippet}
-                {#if href}
-                  <a
-                    class="rounded-full hover:ring-2 hover:ring-accent-line"
-                    {href}
-                    aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
-                    title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
+              {@const activityText =
+                liveStep && liveStep.end === undefined ? liveStep.text : statusLabel(status ?? '')}
+              {#snippet tools()}
+                {#if step}
+                  <div
+                    class="flex items-center flex-wrap gap-x-4 gap-y-1 text-small text-content-secondary"
                   >
-                    {@render face()}
-                  </a>
-                {:else}
-                  {@render face()}
-                {/if}
-                <div class="min-w-0">
-                  <div class="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
-                    <h3 class="font-semibold text-body">
-                      {#if href}
-                        <a
-                          {href}
-                          class="hover:text-content-link hover:underline"
-                          title={'Open chat · ' + (row?.title ?? name)}
+                    {#if busyNow && text}
+                      <span
+                        role="status"
+                        class="inline-flex min-w-0 gap-1.5 items-center text-content-secondary wrap-anywhere"
+                      >
+                        <Icon name="activity" size={15} class="text-accent-label shrink-0" /><span
+                          class="sr-only"
                         >
-                          {name}
-                        </a>
-                      {:else}{name}{/if}
-                    </h3>
+                          Live activity
+                        </span>{activityText}
+                      </span>
+                    {:else if !busyNow && (!text || (status && status !== 'completed'))}
+                      <span
+                        class="inline-flex gap-1.5 items-center {blocked
+                          ? 'text-status-caution-label'
+                          : status === 'failed'
+                            ? 'text-status-danger-label'
+                            : ''}"
+                      >
+                        <Icon
+                          name={blocked ? 'pause' : status === 'completed' ? 'check' : 'clock'}
+                          size={14}
+                        />{statusLabel(status ?? '')}
+                      </span>
+                    {/if}
+                    {#if brief}
+                      <button
+                        class="inline-flex items-center gap-1.5 hover:text-content-link"
+                        type="button"
+                        aria-expanded={shown.includes(entry.id)}
+                        onclick={() => toggle(entry.id)}
+                      >
+                        <Icon name="file" size={14} />Brief<Icon
+                          name="chevron-down"
+                          size={12}
+                          class={shown.includes(entry.id) ? 'rotate-180' : ''}
+                        />
+                      </button>
+                    {/if}
+                    {#if step.child}
+                      <a
+                        class="inline-flex items-center gap-1.5 hover:text-content-link"
+                        class:text-content-link={blocked}
+                        href={attemptLink(step, steps)}
+                      >
+                        <Icon name={step.files ? 'code' : 'chat'} size={14} />
+                        {pending.has(step.child)
+                          ? 'Review in chat'
+                          : step.files
+                            ? fileCount(step.files)
+                            : 'Open chat'}
+                        <Icon name="arrow-right" size={13} />
+                      </a>
+                    {/if}
+                    {#if step.checks?.length}<WorkflowChecks
+                        checks={step.checks}
+                        agent={agent.name}
+                      />{/if}
+                  </div>
+                  {#if shown.includes(entry.id) && brief}
+                    <div
+                      class="basis-full border-s-2 border-accent-line ps-3 mt-2 text-small text-content-secondary"
+                    >
+                      <p class="copyable whitespace-pre-wrap">{brief}</p>
+                      {#if step.child}<a
+                          class="inline-block mt-2 text-content-link hover:underline"
+                          href={attemptLink(step, steps)}
+                        >
+                          Inspect handoff in chat
+                        </a>{/if}
+                    </div>
+                  {/if}
+                {/if}
+              {/snippet}
+              {#if !text}
+                {@const identity = name + (row ? ' (' + row.number + ')' : '')}
+                <div
+                  class="post flex flex-wrap items-center gap-x-3 gap-y-1.5 my-2 px-3 py-2 rounded-10 bg-surface-inset text-small text-content-secondary"
+                  tabindex="-1"
+                  data-post={entry.id}
+                  role="group"
+                  aria-label={'Worker activity · ' + identity}
+                >
+                  {#if busyNow}
+                    <span
+                      class="inline-flex items-center gap-1.5 text-caption font-medium text-accent-label"
+                    >
+                      <Icon name="activity" size={16} />Live
+                    </span>
+                  {/if}
+                  <div class="min-w-0 flex-1 basis-48 wrap-anywhere">
+                    {#if href}
+                      <a
+                        class="font-medium hover:text-content-link hover:underline"
+                        {href}
+                        title={row?.title}
+                      >
+                        {identity}
+                      </a>
+                    {:else}
+                      <span class="font-medium">{identity}</span>
+                    {/if}
                     {#if step && library?.removed?.some((a) => a.id === step.agent)}
                       <span class="text-caption text-content-muted">Removed</span>
                     {/if}
-                    {#if row}
-                      <span class="text-caption text-content-secondary">
-                        {row.number} · {row.title}{step && step.attempt > 1
-                          ? ' · Pass ' + step.attempt
-                          : ''}
-                      </span>
-                    {/if}
-                    {#if to}<span
-                        class="inline-flex items-center gap-1.5 text-caption text-content-secondary"
-                      >
-                        <Icon name="arrow-right" size={13} />{to.number} · {to.title}
-                      </span>{/if}
-                    {@render stamp(entry.at)}
+                    {#if step && step.attempt > 1}
+                      · Pass {step.attempt}{/if}
+                    <span aria-hidden="true"> · </span>
+                    {#if busyNow}<span class="copyable" role="status">
+                        {activityText}
+                      </span>{:else}{row?.title ?? step?.stage}{/if}
                   </div>
-                  {#if text}
+                  {@render tools()}
+                </div>
+              {:else}
+                <article
+                  class="post grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-3 px-2 -mx-2 rounded-10"
+                  tabindex="-1"
+                  data-post={entry.id}
+                >
+                  {#snippet face()}
+                    {#if spec}<WorkerIdentity {spec} size={36} iconOnly />{:else}<AgentFace
+                        {agent}
+                        size={36}
+                      />{/if}
+                  {/snippet}
+                  {#if href}
+                    <a
+                      class="rounded-full hover:ring-2 hover:ring-accent-line"
+                      {href}
+                      aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
+                      title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
+                    >
+                      {@render face()}
+                    </a>
+                  {:else}
+                    {@render face()}
+                  {/if}
+                  <div class="min-w-0">
+                    <div class="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
+                      <h3 class="font-semibold text-body">
+                        {#if href}
+                          <a
+                            {href}
+                            class="hover:text-content-link hover:underline"
+                            title={'Open chat · ' + (row?.title ?? name)}
+                          >
+                            {name}
+                          </a>
+                        {:else}{name}{/if}
+                      </h3>
+                      {#if step && library?.removed?.some((a) => a.id === step.agent)}
+                        <span class="text-caption text-content-muted">Removed</span>
+                      {/if}
+                      {#if row}
+                        <span class="text-caption text-content-secondary">
+                          {row.number} · {row.title}{step && step.attempt > 1
+                            ? ' · Pass ' + step.attempt
+                            : ''}
+                        </span>
+                      {/if}
+                      {#if to}<span
+                          class="inline-flex items-center gap-1.5 text-caption text-content-secondary"
+                        >
+                          <Icon name="arrow-right" size={13} />{to.number} · {to.title}
+                        </span>{/if}
+                      {@render stamp(entry.at)}
+                    </div>
                     <div
                       class="mt-1 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere"
                     >
                       {@render words(entry.id, text, to)}
                     </div>
-                  {/if}
-                  {#if step}
-                    <div
-                      class="flex items-center flex-wrap gap-x-4 gap-y-1 text-small mt-1.5 text-content-secondary"
-                    >
-                      {#if busyNow}
-                        <span class="inline-flex gap-1.5 items-center text-accent-label">
-                          <Icon name="activity" size={15} />{statusLabel(status ?? '')}
-                        </span>
-                      {:else if blocked || !text || (status && status !== 'completed')}
-                        <span
-                          class="inline-flex gap-1.5 items-center {blocked
-                            ? 'text-status-caution-label'
-                            : status === 'failed'
-                              ? 'text-status-danger-label'
-                              : ''}"
-                        >
-                          <Icon
-                            name={blocked ? 'pause' : status === 'completed' ? 'check' : 'clock'}
-                            size={14}
-                          />{statusLabel(status ?? '')}
-                        </span>
-                      {/if}
-                      {#if brief}
-                        <button
-                          class="inline-flex items-center gap-1.5 hover:text-content-link"
-                          type="button"
-                          aria-expanded={shown.includes(entry.id)}
-                          onclick={() => toggle(entry.id)}
-                        >
-                          <Icon name="file" size={14} />Brief<Icon
-                            name="chevron-down"
-                            size={12}
-                            class={shown.includes(entry.id) ? 'rotate-180' : ''}
-                          />
-                        </button>
-                      {/if}
-                      {#if step.child}
-                        <a
-                          class="inline-flex items-center gap-1.5 hover:text-content-link"
-                          class:text-content-link={blocked}
-                          href={attemptLink(step, steps)}
-                        >
-                          <Icon name={step.files ? 'code' : 'chat'} size={14} />
-                          {pending.has(step.child)
-                            ? 'Review in chat'
-                            : step.files
-                              ? fileCount(step.files)
-                              : 'Open chat'}
-                          <Icon name="arrow-right" size={13} />
-                        </a>
-                      {/if}
-                      {#if step.checks?.length}<WorkflowChecks
-                          checks={step.checks}
-                          agent={agent.name}
-                        />{/if}
-                    </div>
-                    {#if shown.includes(entry.id) && brief}
-                      <div
-                        class="border-s-2 border-accent-line ps-3 mt-3 text-small text-content-secondary"
-                      >
-                        <p class="copyable whitespace-pre-wrap">{brief}</p>
-                        {#if step.child}<a
-                            class="inline-block mt-2 text-content-link hover:underline"
-                            href={attemptLink(step, steps)}
-                          >
-                            Inspect handoff in chat
-                          </a>{/if}
+                    {#if step}
+                      <div class="mt-1.5">
+                        {@render tools()}
                       </div>
                     {/if}
-                  {/if}
-                </div>
-              </article>
+                  </div>
+                </article>
+              {/if}
             {/if}
           {:else}
             <p role="status" class="text-small text-content-secondary">
@@ -697,42 +788,74 @@
           </button>
         </div>
       {/if}
-      {#if (details && !finished) || note}
+      {#if !hidden && (details || draft.text)}
         <div class="inset pt-3 pb-5">
-          <div
+          <form
             class="rounded-14 border border-border-control p-3 shadow-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-surface"
+            onsubmit={(e) => {
+              e.preventDefault();
+              composer?.focus();
+              void postMessage();
+            }}
           >
             <textarea
+              bind:this={composer}
               rows="2"
-              class="block w-full text-reading resize-none bg-transparent focus:outline-none"
-              placeholder={'Message ' + target.name + '…'}
-              aria-label={'Message ' + target.name}
-              value={note}
+              class="block w-full text-reading resize-none bg-transparent focus:outline-none max-h-40 [field-sizing:content] min-h-12"
+              placeholder="Message the team…"
+              aria-label="Message the team"
+              readonly={draft.sending}
+              value={draft.text}
               oninput={(e) => {
-                note = e.currentTarget.value;
-                if (note) recipient = target;
-                conflict = false;
+                draft.text = e.currentTarget.value;
+                draft.failure = '';
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+                  e.preventDefault();
+                  if (!e.repeat) void postMessage();
+                }
               }}></textarea>
-            <div class="composer-tools flex items-center justify-between gap-2 mt-1 min-w-0">
-              <Dropdown
-                label="Message recipient"
-                options={destinations}
-                size="sm"
-                value={target.value}
-                onchange={(value) => {
-                  recipient = destinations.find((c) => c.value === value);
-                  conflict = false;
-                }}
-                class="max-w-full"
-              />
-              <Button size="sm" variant="secondary" onclick={draft}>
-                Continue in chat <Icon name="arrow-right" size={15} />
+            <div class="flex items-center justify-between gap-3 mt-1">
+              <div
+                role="status"
+                class="flex items-center min-w-0 gap-2 text-caption text-content-secondary"
+              >
+                {#if details?.coordinating && pending.has(ticket.parent)}
+                  <a
+                    class="inline-flex items-center gap-1.5 text-content-link hover:underline"
+                    href={chat(ticket.parent)}
+                  >
+                    Review in parent chat <Icon name="arrow-right" size={14} />
+                  </a>
+                {:else if details?.coordinating}
+                  <span
+                    class="rounded-full size-3 shrink-0 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
+                  ></span>
+                  Uuli is coordinating…
+                {:else}
+                  <MarkCircle size={20} label="" />
+                  Uuli coordinates with the team
+                {/if}
+              </div>
+              <Button
+                type="submit"
+                variant={label && !finished ? 'secondary' : 'primary'}
+                disabled={!ready}
+                busy={draft.sending}
+                title="Send with Enter. Shift + Enter adds a line."
+              >
+                Send <Icon name="send" size={15} />
               </Button>
             </div>
-            {#if conflict}<p role="alert" class="text-small mt-1">
-                Your chat draft is unchanged. Copy this note before opening the chat.
-              </p>{/if}
-          </div>
+            {#if draft.text.length > maxText}
+              <p role="alert" class="mt-2 text-small text-status-caution-label">
+                Shorten your message to 16,000 characters.
+              </p>
+            {:else if draft.failure}
+              <p role="alert" class="mt-2 text-small text-status-caution-label">{draft.failure}</p>
+            {/if}
+          </form>
         </div>
       {/if}
     </section>
@@ -888,15 +1011,6 @@
     inline-size: 100%;
     max-inline-size: calc(54rem + clamp(3rem, 8cqi, 5rem));
     margin-inline: auto;
-  }
-  @container (max-width: 27rem) {
-    .composer-tools {
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
-    .composer-tools :global([role='combobox']) {
-      inline-size: 100%;
-    }
   }
   @container (max-width:49rem) {
     .status {

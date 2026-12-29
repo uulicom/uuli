@@ -339,7 +339,7 @@ async function review(tx: Tx, turn: LiveTurn, i: Input) {
     and r.status<>all($3::text[]) order by r.id for update of r`,
     [
       turn.chat,
-      i.runIds ?? null,
+      i.runIds ?? (turn.teamRun ? [turn.teamRun] : null),
       i.action === 'retry' || i.action === 'swap_worker'
         ? ['draft', 'cancelled', 'completed']
         : ['draft', 'cancelled', 'completed', 'failed']
@@ -629,6 +629,8 @@ export async function manageHandoffs(turn: LiveTurn, input: unknown): Promise<Li
   if (!parsed.success || !turn.chat)
     return said('Check the action, scope, IDs and permissions. Use only safe command prefixes.');
   const i = parsed.data;
+  if (turn.teamRun && i.runIds?.some((id) => id !== turn.teamRun))
+    return said('You can only manage the current run from Team chat.');
   if (i.permissions?.commands && !available('live-commands') && !desktopBoxAvailable())
     return said(
       'Shell commands are unavailable on this computer. Request only the file permissions needed.'
@@ -645,7 +647,9 @@ export async function manageHandoffs(turn: LiveTurn, input: unknown): Promise<Li
     const { entries, access } = await db.transaction((tx) => review(tx, turn, i));
     if (i.scope === 'current' && entries.length !== 1)
       return said(
-        'There is no single active team. Check handoff_status. If several are active, ask which team to stop. Nothing stopped.'
+        turn.teamRun
+          ? 'This team has no active run. Nothing stopped.'
+          : 'There is no single active team. Check handoff_status. If several are active, ask which team to stop. Nothing stopped.'
       );
     const eligible = entries.filter((e) => !e.card.skip);
     if (!eligible.length) return result(entries, changed);

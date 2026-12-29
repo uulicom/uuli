@@ -322,7 +322,47 @@ test(
             if (active === 2) together.resolve();
             await Promise.race([together.promise, wait(10000, undefined, { ref: false })]);
             if (order === 0) {
+              // Two live copies share one agent ID. Ask the selected step only.
+              const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
+              const { workflowPlan } = await import('#lib/server/workflows/adaptive.ts');
+              const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
+              const turn = openTurn({
+                agent,
+                access: access!,
+                chat: parent.id,
+                firstLine: 1,
+                now: new Date()
+              })!;
+              try {
+                turn.handoffParent = true;
+                turn.teamRun = worker.run.id;
+                const plan = await workflowPlan(turn, { action: 'inspect' });
+                const { steps } = JSON.parse(plan.lines[0].passage!.passage);
+                assert.equal(steps[worker.run.current_stage_index].number, sequence[0]);
+                assert.equal(steps[3].number, '2c');
+                const answer = await workflowPlan(turn, {
+                  action: 'ask',
+                  stepId: stage.id,
+                  runId: worker.run.id,
+                  message: 'Which section are you building?'
+                });
+                assert.equal(answer.actionOutcome, 'changed');
+              } finally {
+                closeTurn(turn);
+              }
+              assert.match(
+                await toolThrough(run, 'workflow_plan', { action: 'inspect' }),
+                /Read team_message/
+              );
               const roster = await toolThrough(run, 'team_message', {});
+              assert.match(roster, /Which section are you building/);
+              assert.match(
+                await toolThrough(run, 'workflow_plan', {
+                  action: 'update',
+                  message: 'Working on ' + label
+                }),
+                /Posted in Team chat/
+              );
               assert.match(roster, /assignment/);
               assert.match(roster, /their_words_/);
               assert.match(
@@ -338,7 +378,9 @@ test(
               assert.match(reply, /price.mjs/);
             } else if (order === 1) {
               await Promise.race([asked.promise, wait(7000, undefined, { ref: false })]);
-              assert.match(await toolThrough(run, 'team_message', {}), /Where is the price export/);
+              const incoming = await toolThrough(run, 'team_message', {});
+              assert.match(incoming, /Where is the price export/);
+              assert.doesNotMatch(incoming, /Which section are you building/);
               for (const to of [
                 sequence[0],
                 ...['2a', '2b', '2c'].filter((n) => !sequence.includes(n))
@@ -555,6 +597,10 @@ test(
       assert.equal(
         displayed.events.filter((e: { kind: string }) => e.kind === 'team_message').length,
         3
+      );
+      assert.equal(
+        displayed.events.filter((e: { kind: string }) => e.kind === 'team_update').length,
+        1
       );
       assert.equal(displayed.integration.digest, review.digest);
       assert.equal(displayed.integration.files[0].name, 'tools/package.json');

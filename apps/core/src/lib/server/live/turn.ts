@@ -148,6 +148,7 @@ export interface LiveTurn {
   canStartChats?: boolean;
   handoffProposal?: string;
   handoffParent?: boolean;
+  teamRun?: string;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;

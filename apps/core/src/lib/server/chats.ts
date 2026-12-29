@@ -3,6 +3,7 @@ import { chatUpdated } from './watch/list-events.ts';
 import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
+import { workflowUsage } from './ai/ledger.ts';
 import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
@@ -19,7 +20,7 @@ import { record, framesOf, scope, resume } from './diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import type { Withheld } from '@uuli/contract';
 import { rulesFor } from '@uuli/funnel';
-import { memory } from '@uuli/memory';
+import { memory, type Tx } from '@uuli/memory';
 import type { ProgressView, Trail } from '../chats/progress.ts';
 import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
@@ -436,6 +437,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  teamRun?: string;
   retryOf?: string;
   /** A grant is anchored to an existing answer. Keep it and its request in history. */
   continuation?: true;
@@ -531,6 +533,12 @@ export function activeChats() {
   );
 }
 
+export function coordinating(parent: string, run: string): boolean {
+  const turn = live.get(parent);
+  const matches = (w: Waiting) => w.teamRun === run;
+  return !!turn && (turn.asking.some(matches) || turn.queued.some(matches));
+}
+
 /** Which lines are being answered and which wait their turn, for a chat opened meanwhile. */
 export function waiting(id: string): { thinking: boolean; queued: string[] } {
   const l = live.get(id);
@@ -575,16 +583,27 @@ function tell(l: Live, view: ProgressView | null): void {
 const inserts = new Map<string, Promise<void>>();
 
 // Serialize guest questions with normal turns. A second click cannot reuse a stale approval.
-export async function withIdleChat(id: string, work: () => Promise<void>) {
+export async function withIdleChat<T>(id: string, work: () => Promise<T>) {
   if (live.has(id) || inserts.has(id)) error(409);
   const turn = Promise.withResolvers<void>();
   inserts.set(id, turn.promise);
   try {
-    await work();
+    return await work();
   } finally {
     turn.resolve();
     if (inserts.get(id) === turn.promise) inserts.delete(id);
   }
+}
+
+async function checkTeam(tx: Tx, parent: string, id: string) {
+  const { visibleRun } = await import('./workflows/autonomy.ts');
+  const { rows } = await tx.query<import('./workflows/engine.ts').Run>(
+    'select * from workflow_runs where id=$1 and parent_chat_id=$2',
+    [id, parent]
+  );
+  if (!rows[0] || !(await visibleRun(tx, rows[0])))
+    error(409, 'Check that this team is still available in the parent chat.');
+  return { chatId: parent, runId: id, workflowId: rows[0].workflow_id ?? undefined };
 }
 
 /**
@@ -598,6 +617,7 @@ export async function say(
   opts: {
     target?: ChatTarget;
     onAccepted?: (line: string) => void;
+    team?: { run: string; nonce: string };
     internalPrompt?: boolean;
     handoff?: import('../chats/progress.ts').HandoffCardMeta;
     now?: boolean;
@@ -623,19 +643,21 @@ export async function say(
     if ((opts.reviewContext || opts.internalPrompt || opts.previousQuestions) && busy) return null;
     const { chat, messages } = found;
     const line = randomUUID();
-    const insert = (tx: import('@uuli/memory').Tx) =>
+    const team = opts.team;
+    const insert = (tx: Tx) =>
       tx.query(
         `insert into chat_messages (id, chat_id, role, text,trail) values ($1, $2, 'you', $3,$4::jsonb)`,
         [
           line,
           id,
           text,
-          busy || opts.attachments?.length || opts.internalPrompt
+          busy || opts.attachments?.length || opts.internalPrompt || team
             ? JSON.stringify({
                 steps: [],
                 ms: 0,
                 summary: '',
                 sentAt,
+                ...(team && { teamRun: team.run, teamNonce: team.nonce }),
                 ...(opts.internalPrompt && { internalPrompt: true, handoff: opts.handoff }),
                 ...(opts.attachments?.length ? { hasFiles: true } : {})
               })
@@ -643,7 +665,30 @@ export async function say(
         ]
       );
     const files = opts.attachments;
-    if (files?.length) {
+    if (team) {
+      const accepted = await db.transaction(async (tx) => {
+        // Serialize nonce checks even across two route instances.
+        await tx.query('select id from chats where id=$1 for update', [id]);
+        await checkTeam(tx, id, team.run);
+        const prior = (
+          await tx.query<{ id: string; run: string; text: string }>(
+            `select id,trail->>'teamRun' as run,text from chat_messages
+           where chat_id=$1 and role='you' and trail->>'teamNonce'=$2`,
+            [id, team.nonce]
+          )
+        ).rows[0];
+        if (prior) {
+          if (prior.run !== team.run || prior.text !== text)
+            error(409, 'This message has already been used. Check Team chat before sending again.');
+          return prior.id;
+        }
+        await insert(tx);
+      });
+      if (accepted) {
+        opts.onAccepted?.(accepted);
+        return null;
+      }
+    } else if (files?.length) {
       await db.transaction(async (tx) => {
         await insert(tx);
         await saveFiles(tx, line, files);
@@ -676,6 +721,7 @@ export async function say(
         text,
         done,
         target,
+        teamRun: team?.run,
         attachments: opts.attachments,
         spoken: opts.spoken,
         signal: opts.signal,
@@ -707,12 +753,15 @@ export async function say(
 export function sendNow(id: string): boolean {
   const l = live.get(id);
   if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
+  if (l.asking[0].teamRun || l.queued[0].teamRun) return false;
   joinNow(l);
   return true;
 }
 
 // Keep requests for a different profile, model or effort queued in send order.
 function sameTarget(a: Waiting, b: Waiting) {
+  // Each Team chat question can choose a different responder.
+  if (a.teamRun || b.teamRun) return a === b;
   if (a.reviewContext || b.reviewContext || a.previousQuestions || b.previousQuestions)
     return a === b;
   return JSON.stringify(a.target) === JSON.stringify(b.target);
@@ -824,7 +873,13 @@ export function wentWrong(noted: readonly string[], did: readonly string[]): str
  * while the chat is answering.
  */
 export async function tryAgain(id: string, answer: string): Promise<Said | null | 'busy'> {
-  if (live.has(id)) return 'busy';
+  if (live.has(id) || inserts.has(id)) return 'busy';
+  // Reserve the retry until it owns the queue. Later sends may wait behind it.
+  const attempt = await withIdleChat(id, () => claimRetry(id, answer));
+  return attempt?.reply ?? null;
+}
+
+async function claimRetry(id: string, answer: string) {
   const found = await getChat(id);
   if (!found) return null;
   const { chat, messages } = found;
@@ -834,10 +889,12 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
   if (!last.failed || last.trail?.attachments || last.trail?.reviewed || last.trail?.guest)
     return null;
   // The lines it answered: the user's, back to the answer before it.
+  const teamRun = last.trail?.teamRun;
   const lines: ChatMessage[] = [];
   for (const m of messages.slice(0, -1).reverse()) {
-    if (m.role !== 'you') break;
+    if (m.role !== 'you' || m.trail?.teamRun !== teamRun) break;
     lines.unshift(m);
+    if (teamRun) break;
   }
   if (!lines.length) return null;
   const target = await chatTarget(id);
@@ -846,6 +903,7 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
     // On retry the failed answer goes away. Move its checkpoint to the
     // request atomically so that even another retry cannot restore old history.
     const removed = await db.transaction(async (tx) => {
+      if (teamRun) await checkTeam(tx, id, teamRun);
       const result = await tx.query<{ trail: StoredTrail | null }>(
         `delete from chat_messages where chat_id=$1 and id=$2 and role='uuli' and failed returning trail`,
         [id, answer]
@@ -862,9 +920,10 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
     if (removed.trail?.images) await removeImages(id, removed.trail.images).catch(() => {});
   }
   const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
-  return new Promise((done) => {
+  const reply = new Promise<Said | null>((done) => {
     const asking: Waiting[] = lines.map((m, i) => ({
       retryOf: answer,
+      teamRun,
       diagnosticScope: scope(),
       target,
       line: m.id,
@@ -882,6 +941,7 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
     });
     void answerTurns(id, chat.context);
   });
+  return { reply };
 }
 
 // Claim the latest answer under the same insert lock used by say(). A new
@@ -909,6 +969,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
       asking: [
         {
           continuation: true,
+          teamRun: last.trail?.teamRun,
           target,
           line: answer,
           text: continuationPrompt(update),
@@ -1079,7 +1140,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const stop = new AbortController();
         l.stop = stop;
         const asking = new Set(l.asking.filter((w) => !w.continuation).map((w) => w.line));
-        const waitingLines = new Set(l.queued.map((w) => w.line));
+        const teamRun = l.asking[0].teamRun;
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const summaries = new Map<string, Compaction>();
         const [found, refs] = await Promise.all([
@@ -1095,6 +1156,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               context.slice(6)
             ])
           ).rows.length;
+        // More messages can queue while history loads.
+        const waitingLines = new Set(l.queued.map((w) => w.line));
         // History leaves out this turn, what waits, and failed lines.
         const previous = found.messages.filter(
           (m) =>
@@ -1176,9 +1239,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         if (signal?.aborted) cancel();
         else signal?.addEventListener('abort', cancel, { once: true });
         try {
-          if (!stop.signal.aborted)
-            a = await withChatTarget(l.asking[0].target, () =>
+          const team = teamRun
+            ? await db.transaction((tx) => checkTeam(tx, id, teamRun))
+            : undefined;
+          if (!stop.signal.aborted) {
+            const ask = () =>
               answerQuestion({
+                teamRun,
                 answerId,
                 onGeneratedImage: (bytes, alt) => {
                   if (stop.signal.aborted || l.deleted || generated.length >= MAX_IMAGES)
@@ -1221,8 +1288,11 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 chat: id,
                 // A list tool's change shows under the turn's last line, with Undo.
                 line: l.asking[l.asking.length - 1].line
-              })
+              });
+            a = await withChatTarget(l.asking[0].target, () =>
+              team ? workflowUsage.run(team, ask) : ask()
             );
+          }
         } catch (e) {
           // Kept below as a failed line, unless Send now stopped it.
           if (!stop.signal.aborted)
@@ -1250,6 +1320,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
         else record('chat.answered', { ms: Math.round(finished.ms) });
         const trail: Trail = {
+          ...(teamRun && { teamRun }),
           ...(profileReply ? { profileReply: true as const } : {}),
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
@@ -1334,6 +1405,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               JSON.stringify(a?.cites ?? null),
               !a || a.failed === true,
               JSON.stringify(a?.held ?? null),
+              trail.teamRun ||
               trail.images?.length ||
               trail.profileReply ||
               trail.invitation ||

@@ -48,6 +48,7 @@ const bundle = await build({
           return `
       export {mount,unmount} from 'svelte';
       export {navigate} from '$app/navigation';
+      export {chats} from './src/lib/chats/store.svelte.ts';
       export {default as Results} from './src/lib/chats/WorkResults.svelte';
       export {default as Invite} from './src/lib/chats/AgentInvite.svelte';
       export {withCards} from './src/lib/chats/timeline.ts';
@@ -892,6 +893,28 @@ try {
     tokens: 320,
     status: i === 3 ? 'running' : i === 6 ? 'waiting_user' : 'completed'
   }));
+  const teamPosts: { id: string; role: 'you' | 'uuli'; at: string; text: string }[] = [];
+  const messages: { text: string; team: { run: string; nonce: string } }[] = [];
+  const preferences: (string | undefined)[] = [];
+  let coordinating = false;
+  const planChangedAt = new Date().toISOString();
+  await page.route(origin + 'api/chats/demo', async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.abort();
+    const message = request.postDataJSON();
+    messages.push(message);
+    preferences.push(request.headers()['prefer']);
+    if (messages.length === 1) return route.abort();
+    coordinating = true;
+    if (!teamPosts.length)
+      teamPosts.push({
+        id: 'parent-line',
+        role: 'you',
+        text: message.text,
+        at: new Date().toISOString()
+      });
+    return route.fulfill({ status: 202, json: { accepted: 'parent-line' } });
+  });
   await page.route(origin + 'api/agents?folder=*', (r) =>
     r.fulfill({
       json: [
@@ -908,6 +931,7 @@ try {
           runstate: 'running',
           task: 'task',
           version,
+          teamMessages: teamPosts.length,
           chain: liveStages().map((s) => s.name),
           idx: 3,
           started: new Date().toISOString(),
@@ -923,6 +947,8 @@ try {
       json: {
         version,
         stages: liveStages(),
+        teamPosts,
+        coordinating,
         steps,
         profiles: [],
         changes: [
@@ -934,7 +960,7 @@ try {
                   summary: 'Art joined the team as a designer.',
                   reason: 'Check the final app on narrow screens.',
                   outcome: 'applied',
-                  at: new Date().toISOString()
+                  at: planChangedAt
                 }
               ]
             : []),
@@ -1033,18 +1059,77 @@ try {
   );
   const progress = team.getByText(/I’m checking the keyboard shortcuts/);
   await progress.waitFor();
+  const workerStatus = team.getByRole('group', { name: 'Worker activity · Byte (3b)' });
+  const activity = workerStatus.getByRole('status');
+  await activity.getByText('Running').waitFor();
+  await team
+    .getByRole('article')
+    .filter({ hasText: 'I’m checking the keyboard shortcuts' })
+    .waitFor();
+  const simulate = async (text: string, post?: string) =>
+    page.evaluate(
+      async ({ text, post }) => {
+        const url = '/fixture.js';
+        const { chats } = await import(url);
+        // Supply the active worker's stream directly, without a real chat backend.
+        Object.defineProperty(window, 'EventSource', { value: undefined, configurable: true });
+        chats.thinking.worker3 = true;
+        chats.progress.worker3 = {
+          steps: [{ kind: 'tool', text, at: 0 }],
+          updates: post ? [{ text: post, at: 0, provider: 'codex' }] : [],
+          draft: 'Not posted'
+        };
+      },
+      { text, post }
+    );
+  await simulate('Thinking it over');
+  await activity.getByText('Thinking it over').waitFor();
+  await workerStatus.getByRole('button', { name: 'Brief' }).click();
+  await workerStatus.getByText('Verify all operations and keyboard shortcuts.').waitFor();
+  await simulate('Using tools');
+  await activity.getByText('Using tools').waitFor();
+  assert.equal(await workerStatus.locator('time').count(), 0);
+  assert.equal(
+    await team
+      .getByRole('article')
+      .filter({ hasText: /Thinking it over|Using tools/ })
+      .count(),
+    0
+  );
+  assert.equal(
+    await workerStatus.getByRole('link', { name: 'Open chat' }).getAttribute('href'),
+    '/chats/worker3'
+  );
+  await workerStatus.getByRole('button', { name: 'Brief' }).click();
+  await workerStatus.scrollIntoViewIfNeeded();
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-live.png' });
+  await simulate('Running checks', 'Thinking it over');
+  const posted = team.getByRole('article').filter({ hasText: 'Thinking it over' });
+  await posted.getByText('Thinking it over', { exact: true }).waitFor();
+  await posted
+    .getByRole('status')
+    .getByText(/Running checks/)
+    .waitFor();
+  assert.equal(await workerStatus.count(), 0);
+  assert.equal(await team.getByText('Not posted').count(), 0);
+  await simulate('Thinking it over');
+  await workerStatus.waitFor();
+  await paths.getByRole('button', { name: /Step details · 3b/ }).click();
+  await paths.getByRole('button', { name: 'Show in team chat' }).click();
+  assert(await workerStatus.evaluate((el) => el === document.activeElement));
+  await progress.scrollIntoViewIfNeeded();
   const timeline = await team.innerText();
   assert(timeline.indexOf('Import calculate') < timeline.indexOf('I’m checking'));
   assert.match(timeline, /updated the plan/);
   assert(!timeline.includes('Long details'));
   if (process.env.UULI_TEAM_PREVIEW)
     await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-dark.png' });
-  const recipient = team.getByRole('combobox', { name: 'Message recipient' });
-  assert.match(await recipient.innerText(), /Parent chat/);
-  await recipient.click();
-  await page.getByRole('option', { name: /3a · Byte · Calculator engine/ }).click();
-  assert.match(await recipient.innerText(), /3a/);
-  await team.getByRole('textbox').fill('Could you double-check the keyboard shortcut?');
+  const composer = team.getByRole('textbox', { name: 'Message the team' });
+  const submit = team.getByRole('button', { name: 'Send', exact: true });
+  assert.equal(await team.getByRole('combobox', { name: 'Message recipient' }).count(), 0);
+  assert(await submit.isDisabled());
+  await composer.fill('Could you double-check the keyboard shortcut?');
   assert.equal(
     await paths
       .getByRole('link', { name: /Open chat · 3a.*Calculator engine/ })
@@ -1070,11 +1155,14 @@ try {
     await team.getByRole('textbox').inputValue(),
     'Could you double-check the keyboard shortcut?'
   );
-  assert.match(await recipient.innerText(), /3a/);
   assert(Math.abs((await team.locator('.feed').evaluate((el) => el.scrollTop)) - position) < 4);
   await page.setViewportSize({ width: 366, height: 760 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await workerStatus.scrollIntoViewIfNeeded();
+  assert(await workerStatus.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-narrow-live.png' });
   await mention.scrollIntoViewIfNeeded();
   if (process.env.UULI_TEAM_PREVIEW)
     await page.screenshot({
@@ -1130,7 +1218,6 @@ try {
     await team.getByRole('textbox').inputValue(),
     'Could you double-check the keyboard shortcut?'
   );
-  assert.match(await recipient.innerText(), /3a/);
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
   const latest = team.getByRole('button', { name: 'Jump to latest' });
   if (await latest.isVisible()) await latest.click();
@@ -1141,9 +1228,72 @@ try {
     await page.screenshot({ path: process.env.UULI_TEAM_PREVIEW + '-changed.png' });
   await paths.getByText('Temporary teammate').click();
   await paths.getByRole('button', { name: 'Keep in My agents' }).waitFor();
+  await paths.getByRole('button', { name: /Check accessibility.*Art/ }).click();
+  await team
+    .locator('..')
+    .locator('aside')
+    .evaluate((el) => (el.scrollTop = 0));
+  await composer.press('End');
+  await composer.press('Shift+Enter');
+  await composer.pressSequentially('Include a regression test.');
+  assert.equal(messages.length, 0);
+  const message = 'Could you double-check the keyboard shortcut?\nInclude a regression test.';
+  assert.equal(await composer.inputValue(), message);
+  await composer.press('Enter');
+  await team
+    .getByRole('alert')
+    .filter({ hasText: /confirm delivery/ })
+    .waitFor();
+  assert.equal(await composer.inputValue(), message);
+  assert.equal(await team.getByRole('heading', { name: 'You', exact: true }).count(), 0);
+  await submit.click();
+  await team.getByText('Uuli is coordinating…').waitFor();
+  assert.equal(await composer.inputValue(), '');
+  assert.equal(messages.length, 2);
+  const nonce = messages[0].team.nonce;
+  assert.match(nonce, /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+  assert.deepEqual(messages[1], { text: message, team: { run: 'b&c', nonce } });
+  assert.deepEqual(messages[1], messages[0]);
+  assert.deepEqual(preferences, ['respond-async', 'respond-async']);
+  const sentPost = team.getByRole('article').filter({ hasText: 'Include a regression test.' });
+  await sentPost.getByRole('heading', { name: 'You' }).waitFor();
+  assert.equal(page.url(), destination);
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-sent.png',
+      animations: 'disabled'
+    });
+  // The queue can empty before the next message count change.
+  coordinating = false;
+  await team.getByText('Uuli is coordinating…').waitFor({ state: 'hidden', timeout: 12000 });
+  const reply = 'I asked @Byte (3b) to verify the shortcut and cover it in the acceptance suite.';
+  teamPosts.push({ id: 'parent-answer', role: 'uuli', text: reply, at: new Date().toISOString() });
+  const answer = team.getByRole('article').filter({ hasText: 'cover it in the acceptance suite.' });
+  await answer.getByRole('heading', { name: 'Uuli' }).waitFor({ timeout: 12000 });
+  assert.equal(await sentPost.count(), 1);
+  assert.equal(await team.getByText('Uuli is coordinating…').count(), 0);
+  assert.equal(
+    await answer.getByRole('link', { name: '@Byte (3b)' }).getAttribute('href'),
+    '/chats/worker3'
+  );
+  assert.equal(page.url(), destination);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-reply.png',
+      animations: 'disabled'
+    });
+  await page.setViewportSize({ width: 366, height: 760 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await answer.scrollIntoViewIfNeeded();
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-reply-narrow.png',
+      animations: 'disabled'
+    });
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, return to team chat and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
   );
 } finally {
   await browser.close();

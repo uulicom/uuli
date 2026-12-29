@@ -239,3 +239,146 @@ test('only active senders post updates and proposals, with parent approval and a
     closeTurn(childTurn);
   }
 });
+
+test('Team chat asks a single live worker, fences the question and waits for an actual update', async () => {
+  const { id, current, turn, task, child } = await fixture();
+  const run = await current();
+  const worker: import('#lib/server/workflows/active.ts').Worker = {
+    task,
+    run,
+    controller: new AbortController(),
+    pendingInput: () => false
+  };
+  const notifications: string[] = [];
+  worker.steer = async (text) => {
+    notifications.push(text);
+    return 'sent';
+  };
+  const childTurn = openTurn({ agent, access, chat: child, firstLine: 1, now: new Date() })!;
+  workers.set(child, worker);
+  const question = {
+    action: 'ask',
+    runId: id,
+    stepId: task.stage_id,
+    message: 'How is the planting going?'
+  };
+  const send = () => workflowPlan(turn, question);
+  const update = (message: string) =>
+    workflowPlan(childTurn, { action: 'update', message }, worker);
+  try {
+    assert.equal((await send()).actionOutcome, undefined);
+    turn.teamRun = id;
+    assert.equal((await send()).actionOutcome, undefined);
+    run.stages[0].coordinate = true;
+    await db.query('update workflow_runs set stages=$2 where id=$1', [
+      id,
+      JSON.stringify(run.stages)
+    ]);
+    const inspected = await workflowPlan(turn, { action: 'inspect' });
+    assert.match(inspected.lines[0].passage!.passage, /"canAsk":true/);
+    assert.equal(
+      (await workflowPlan(turn, { action: 'inspect', runId: randomUUID() })).actionOutcome,
+      undefined
+    );
+    assert.equal((await workflowPlan(childTurn, question, worker)).actionOutcome, undefined);
+    assert.equal(
+      (await workflowPlan(turn, { ...question, change: append })).actionOutcome,
+      undefined
+    );
+    for (const message of ['One.', 'Two.', 'Three.'])
+      assert.equal((await update(message)).actionOutcome, 'changed');
+    assert.equal((await update('Too many.')).actionOutcome, undefined);
+    const sent = await Promise.all([send(), send()]);
+    assert.equal(sent.filter((r) => r.actionOutcome === 'changed').length, 1);
+    assert.equal(worker.teamUpdate, true);
+    assert.equal(notifications.length, 1);
+    assert.match(notifications[0], /team_message/);
+    assert.doesNotMatch(notifications[0], /planting/);
+    const events = async () =>
+      (
+        await db.query(
+          "select payload from workflow_events where run_id=$1 and kind='team_update'",
+          [id]
+        )
+      ).rows;
+    assert.equal((await events()).length, 3);
+    const { localCatalog } = await import('#lib/server/ai/local-catalog.ts');
+    const catalog = await localCatalog(childTurn);
+    const reply = JSON.stringify(await catalog!.call('team_message', {}, childTurn.signal));
+    assert.match(reply, /their_words_/);
+    assert.match(reply, /planting/);
+    assert.doesNotMatch(
+      JSON.stringify(await catalog!.call('team_message', {}, childTurn.signal)),
+      /planting/
+    );
+    assert.equal((await update('Seeds are in.')).actionOutcome, 'changed');
+    assert.equal((await update('Extra.')).actionOutcome, undefined);
+    assert.equal((await events()).length, 4);
+    assert.equal((await current()).version, 1);
+    assert.equal(
+      (await db.query('select id from workflow_tasks where run_id=$1', [id])).rows.length,
+      1
+    );
+  } finally {
+    workers.delete(child);
+    closeTurn(turn);
+    closeTurn(childTurn);
+  }
+});
+
+test('Team chat refuses private, paused, stale and completed recipients and never replays on retry', async () => {
+  const { id, current, turn, task, child } = await fixture();
+  const { teamMessage } = await import('#lib/server/workflows/teammates.ts');
+  const run = await current();
+  run.stages[0].coordinate = true;
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    id,
+    JSON.stringify(run.stages)
+  ]);
+  turn.teamRun = id;
+  const worker: import('#lib/server/workflows/active.ts').Worker = {
+    task,
+    run,
+    controller: new AbortController(),
+    pendingInput: () => false
+  };
+  const send = () =>
+    workflowPlan(turn, {
+      action: 'ask',
+      runId: id,
+      stepId: task.stage_id,
+      message: 'How is the planting going?'
+    });
+  try {
+    assert.equal((await send()).actionOutcome, undefined);
+    workers.set(child, worker);
+    await db.query('update chats set title_private=true where id=$1', [child]);
+    assert.equal((await send()).actionOutcome, undefined);
+    await db.query('update chats set title_private=false where id=$1', [child]);
+    await db.query("update workflow_tasks set status='completed' where id=$1", [task.id]);
+    assert.equal((await send()).actionOutcome, undefined);
+    await db.query("update workflow_tasks set status='running', workspace='{}' where id=$1", [
+      task.id
+    ]);
+    assert.equal((await send()).actionOutcome, undefined);
+    await db.query('update workflow_tasks set workspace=$2 where id=$1', [
+      task.id,
+      JSON.stringify(task.workspace)
+    ]);
+    worker.pendingInput = () => true;
+    assert.equal((await send()).actionOutcome, undefined);
+    worker.pendingInput = () => false;
+    assert.equal((await send()).actionOutcome, 'changed');
+    assert.ok(worker.teamUpdate);
+    await mem.setSetting('access', { ...access, privateMode: true });
+    assert.equal((await teamMessage(worker, () => true)).actionOutcome, undefined);
+    await mem.setSetting('access', access);
+    const retry = { ...worker };
+    workers.set(child, retry);
+    assert.doesNotMatch(JSON.stringify(await teamMessage(retry, () => true)), /planting/);
+  } finally {
+    await mem.setSetting('access', access);
+    workers.delete(child);
+    closeTurn(turn);
+  }
+});
