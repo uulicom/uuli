@@ -33,7 +33,7 @@ export const OWN_WORDS_RULE =
  * switch: with it on, mail in Apple Mail is read, so only other mail and the phone are unseen.
  */
 export const cannotSeeRule = (w: Words, mail: MailState = { on: false }): string =>
-  `When answering needs evidence from ${mail.on && w.computer === 'Mac' ? 'mail outside Apple Mail' : 'their email'}, or the contents of calls or voicemail on their phone, say so in these words: "${cannotSee(w, mail)}"`;
+  `Local scans only. Check available connected tools separately. If no permitted source can supply evidence from ${mail.on && w.computer === 'Mac' ? 'mail outside Apple Mail' : 'their email'}, or the contents of calls or voicemail on their phone, say so in these words: "${cannotSee(w, mail)}"`;
 
 /** Which of Uuli's read tools a chat has this turn (`live/turn.ts` `TurnTools`). */
 export interface LiveReach {
@@ -135,7 +135,7 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
     `When the lines you are given do not answer, or they name a file, a folder${live.files ? ', a repo' : ''} or a day they do not cover, look before you answer if the task depends on that information.`,
     live.files
       ? 'Never say you cannot open, see or read a file or folder. When access is refused, explain the limit.'
-      : 'Uuli reads no home folder here, so it cannot open files: when they ask for one, say so.',
+      : 'Home folder access is unavailable. Check offered tools for attachments and connected files.',
     ...(live.pages ? PAGE_WORDS : []),
     ...(live.history ? [HISTORY_WORDS] : []),
     ...(live.writes ? writesWords(w) : []),
@@ -234,8 +234,8 @@ export function sourcesRule(
     w.computer === 'Mac' &&
     (!deep?.calendar || access.liveCalendar === false)
       ? inline
-        ? 'For an event change, offer liveCalendar in permissions. Report a change only from a calendar receipt.'
-        : `To change an event, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
+        ? 'Only for changes needing the local calendar, offer liveCalendar in permissions. Report a change only from a calendar receipt.'
+        : `To change an event through the local calendar, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.

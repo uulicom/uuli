@@ -91,6 +91,31 @@ async function approve(turn: LiveTurn, a: Scope, tool: string, args: Record<stri
   }
 }
 
+async function confirmGoogle(
+  turn: LiveTurn,
+  account: Scope,
+  tool: string,
+  confirmation: { title: string; message: string }
+) {
+  const chat = turn.chat!;
+  const permit = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+  try {
+    return await withPausedIdle(turn, () =>
+      askLocal(
+        permit,
+        {
+          title: 'Google Workspace · ' + account.label + ' · ' + tool,
+          detail: 'Google requires a separate decision for this request. Allow once or decline.'
+        },
+        { Preview: confirmation.message, Question: confirmation.title },
+        turn.signal
+      )
+    );
+  } finally {
+    closePermitCall(permit);
+  }
+}
+
 export async function dispatch(
   turn: LiveTurn,
   input: { connection: string; query?: string; tool?: string; arguments?: Record<string, unknown> }
@@ -131,7 +156,7 @@ export async function dispatch(
       const start = Date.now();
       let ok = false;
       try {
-        const result = await run(a.id, {
+        const request = {
           name: tool.name,
           arguments: args,
           signal: turn.signal,
@@ -145,7 +170,19 @@ export async function dispatch(
               (await fullTextAllowed(turn.access, turn.agent))
             );
           }
-        });
+        };
+        let result = await run(a.id, request);
+        if (result.confirmation) {
+          // Release the account queue while waiting. Recheck access and log the continuation.
+          const allow = await confirmGoogle(turn, a, tool.name, result.confirmation);
+          if (allow == null || turn.closed || turn.signal.aborted || !(await request.allowed()))
+            return refuse('Google confirmation cancelled or access changed.');
+          result = await run(a.id, {
+            ...request,
+            answer: { requestState: result.requestState, allow }
+          });
+          if (!allow) return refuse('Google confirmation declined. Do not repeat the request.');
+        }
         ok = result.ok;
         changed = change && ok;
         failed = !ok;

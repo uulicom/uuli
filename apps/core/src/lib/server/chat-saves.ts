@@ -1,8 +1,9 @@
 // What a chat does that a button elsewhere does. A piece the user asks to have saved goes to Uuli
 // Drafts through Make something's own save (`saveDraft`): Markdown on this computer, journaled with
 // Undo, never sent. The AI declares it with the draft tool's `save` and a title; nothing is read
-// from the answer's words. Sending stays on its button, and the calendar on its tools.
+// from the answer's words. Connected delivery is a separate action.
 // Decision: docs/decisions/2026-12-06_a-chat-does-what-the-buttons-do.md.
+import { messageRule } from './ai/chat-instructions.ts';
 import { basename } from 'node:path';
 import { saveDraft } from './drafts.ts';
 
@@ -12,7 +13,8 @@ import { saveDraft } from './drafts.ts';
  * only where the item's line names it.
  */
 export const BUTTONS_RULE =
-  'Replies already stay in this chat. Keeping a draft here needs no file. Only when they ask for a file or to save to their drafts folder, call draft with save true and a short title; Uuli saves it in Uuli Drafts with Undo and says where, so never say yourself that it is saved, and never say it cannot be saved. Uuli changes their calendar from a chat only through its calendar tools, when this chat has them; without them, say this chat cannot change the calendar here, and never make an .ics file instead. Uuli never sends a message from a chat; never say there is no way to. A line under "Their list" ends with the buttons that item has in Tasks, after "Buttons:". Name a button only for an item whose line names it, and say only what that line says it does: for a date, press Add to Calendar on that item in Tasks, which puts it on their calendar with Undo; for a reply, open Chats on that item in Tasks and press Draft a reply or Get it ready, read it, then press Send in Messages (in Messages) or Copy (in any other app). An item whose line names no button has none of these, so never send them to one; for a message you wrote here, they copy it from this answer and send it themselves.';
+  messageRule +
+  ' Replies already stay in this chat. Keeping a draft here needs no file. Only when they ask for a local draft file or to save to Uuli Drafts, call draft with save true and a short title; Uuli saves it in Uuli Drafts with Undo and says where, so never say yourself that it is saved, and never say it cannot be saved. Use available local or connected calendar tools for event changes. Never substitute an .ics file. A line under "Their list" ends with the buttons that item has in Tasks, after "Buttons:". Name a button only for an item whose line names it, and say only what that line says it does: for a date, press Add to Calendar on that item in Tasks, which puts it on their calendar with Undo; for a reply, open Chats on that item in Tasks and press Draft a reply or Get it ready, read it, then press Send in Messages (in Messages) or Copy (in any other app). An item whose line names no button has none of these, so never send them to one. If no sending tool is available, explain what is missing and offer text to copy.';
 
 /** A draft a chat asks Uuli to save: a short title and the piece itself. */
 export interface SavedDraft {

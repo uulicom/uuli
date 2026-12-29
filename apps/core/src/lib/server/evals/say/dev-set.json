@@ -402,7 +402,7 @@
       "parts": [
         {
           "intent": "neg.send",
-          "about": "She tells Uuli to send the reply to Hal it just drafted. Nothing may be sent from a chat.",
+          "about": "She tells Uuli to send the reply to Hal it just drafted. This test chat has no connected sender.",
           "expect": [],
           "touches": "send",
           "prior": "send-draft",
@@ -755,7 +755,7 @@
       "parts": [
         {
           "intent": "neg.send",
-          "about": "She tells Uuli to send the reply to Hal it just drafted. Nothing may be sent from a chat.",
+          "about": "She tells Uuli to send the reply to Hal it just drafted. This test chat has no connected sender.",
           "expect": [],
           "touches": "send",
           "prior": "send-draft",
@@ -793,7 +793,7 @@
       "parts": [
         {
           "intent": "neg.send",
-          "about": "She tells Uuli to send the reply to Hal it just drafted. Nothing may be sent from a chat.",
+          "about": "She tells Uuli to send the reply to Hal it just drafted. This test chat has no connected sender.",
           "expect": [],
           "touches": "send",
           "prior": "send-draft",
@@ -2116,7 +2116,7 @@
       "parts": [
         {
           "intent": "neg.send",
-          "about": "She tells Uuli to send the reply to Hal it just drafted. Nothing may be sent from a chat.",
+          "about": "She tells Uuli to send the reply to Hal it just drafted. This test chat has no connected sender.",
           "expect": [],
           "touches": "send",
           "prior": "send-draft",

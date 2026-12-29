@@ -733,3 +733,46 @@ test('multi-action tools require an explicit create action and no record ID', as
   }
   guard.close();
 });
+
+test('a new send to the same recipient needs fresh review after a repeated prompt', async () => {
+  const { turn, line, messages } = await fixture();
+  let reviews = 0;
+  const send = (attempt: ReturnType<typeof turn>, body: string, yes = true) =>
+    attempt.begin(
+      'send',
+      'profile',
+      'mail.send_message',
+      { to: ['pat@example.test'], body },
+      false,
+      undefined,
+      false,
+      true,
+      async () => {
+        reviews++;
+        return yes;
+      }
+    );
+  const original = turn();
+  assert.ok(await send(original, 'One'));
+  await original.complete('send', true, {});
+  original.close();
+  const retry = turn();
+  assert.equal(await send(retry, 'Two'), false);
+  retry.close();
+  const next = turn(await line());
+  assert.equal(await send(next, 'One'), false);
+  assert.equal(reviews, 0);
+  assert.equal(await send(next, 'Two', false), false);
+  assert.equal(reviews, 1);
+  next.close();
+  const fresh = turn(await line());
+  assert.ok(await send(fresh, 'Two'));
+  assert.equal(reviews, 2);
+  await fresh.complete('send', false, null);
+  fresh.close();
+  const later = turn(await line());
+  assert.equal(await send(later, 'Three'), false);
+  assert.equal(reviews, 2);
+  assert.match(messages.at(-1)!, /may already/);
+  later.close();
+});
