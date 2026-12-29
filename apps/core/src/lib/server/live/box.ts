@@ -297,6 +297,12 @@ function followWorkerEdits(folder: string, dest: string, sandbox: string[], sign
   async function refreshPreviewSource() {
     while (dirty && !done.aborted) {
       dirty = false;
+      // Never refresh a replaced directory. The sandbox still enforces the
+      // write boundary if the preview changes it between this check and rsync.
+      if (!isAbsolute(dest) || realpathSync(dest) !== dest) {
+        stop.abort();
+        return;
+      }
       const result = await runGrouped(
         SANDBOX_EXEC,
         [
@@ -319,7 +325,7 @@ function followWorkerEdits(folder: string, dest: string, sandbox: string[], sign
           '--exclude=*.asc',
           '--',
           './',
-          dest + '/'
+          dest
         ],
         { cwd: folder, env: { PATH: '/usr/bin:/bin' }, ms: 15000, signal: done, keep: 0 }
       );

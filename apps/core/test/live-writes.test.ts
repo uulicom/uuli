@@ -2488,7 +2488,10 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       fs.mkdirSync('dist');
       fs.writeFileSync('dist/index.html','test');
       fs.writeFileSync('garden.txt','temporary');
-      for(const target of ['node_modules/herbs/index.js', process.argv[1]]) {
+      // Resolve the source through the linked dependency, just as a build script can.
+      const source = require('node:path').resolve(require.resolve('herbs'), '../../../garden.txt');
+      if (fs.readFileSync(source,'utf8') !== 'basil') process.exit(3);
+      for(const target of ['node_modules/herbs/index.js', source]) {
         try { fs.writeFileSync(target,'no'); process.exit(2); } catch {}
       }
       console.log(process.cwd());
@@ -2496,7 +2499,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     const r = await runBoxed({
       folder,
       delegated: true,
-      argv: ['node', '-e', script, join(folder, 'garden.txt')],
+      argv: ['node', '-e', script],
       ms: 10000
     });
     assert.equal(r.code, 0, r.out || r.why);
