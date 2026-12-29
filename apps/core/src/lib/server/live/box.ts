@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { uuliHome } from '@uuli/memory';
+import type { PreviewPortClaim } from './preview-ports.ts';
 import { logsDir, runGrouped, unavailable } from '@uuli/platform';
 import { isScratchCopy } from '../homes.ts';
 import { boxRunning } from './guard.ts';
@@ -618,6 +619,7 @@ export async function runBoxed(opts: {
   preview?: {
     developer?: boolean;
     workerPreview?: boolean;
+    portClaim?: PreviewPortClaim;
     evidence?: ReturnType<typeof previewEvidence>;
     internet?: boolean;
     variables?: Record<string, string>;
@@ -807,6 +809,8 @@ export async function runBoxed(opts: {
     }
     const evidence = preview ? (preview.evidence ?? previewEvidence()) : undefined;
     const live = opts.connected?.output && boundOutput(connectedValues, opts.connected.output);
+    if (preview?.portClaim && !preview.portClaim.handoff(preview.port))
+      return none('The preview reservation changed. Nothing ran.');
     const r = await runGrouped(SANDBOX_EXEC, args, {
       cwd: opts.connected ? params.CHECKOUT : isolated ? home : opts.cwd ? real(opts.cwd) : folder,
       env,

@@ -93,12 +93,14 @@ mock.module('../src/lib/server/live/box.ts', {
       preview: {
         internet?: boolean;
         port: number;
+        portClaim?: import('../src/lib/server/live/preview-ports.ts').PreviewPortClaim;
         variables?: Record<string, string>;
         evidence?: { observe: (chunk: string) => void };
         onGroup: (pid: number) => void;
       };
       signal: AbortSignal;
     }) => {
+      if (preview.portClaim) assert.ok(preview.portClaim.handoff(preview.port));
       seen = preview.variables;
       preview.evidence?.observe('SyntaxError: unexpected token at line 42');
       if (preview.variables?.STORE_API_KEY)
@@ -391,7 +393,10 @@ test('a Plan reviewer can request, inspect and stop its own preview without comm
           params: action
             ? {
                 name: 'dev_server',
-                arguments: { action, port: 4321, ...(action === 'start' && { command }) }
+                arguments:
+                  action === 'lease'
+                    ? { action }
+                    : { action, port: 4321, ...(action === 'start' && { command }) }
               }
             : {}
         })
@@ -402,6 +407,9 @@ test('a Plan reviewer can request, inspect and stop its own preview without comm
   try {
     const tools = (await rpc()).tools.map((tool: { name: string }) => tool.name);
     assert.ok(tools.includes('dev_server'));
+    const reserved = await rpc('lease');
+    assert.match(JSON.stringify(reserved), /Reserved 127/);
+    assert.equal(permitAsks().length, 0);
     assert.ok(!tools.includes('run_command') && !tools.includes('write_file'));
     const start = rpc('start');
     for (let i = 0; i < 150 && !permitAsks().length; i++)
@@ -436,6 +444,10 @@ test('a Plan reviewer can request, inspect and stop its own preview without comm
     await rpc('stop');
     assert.equal(running, false);
     assert.ok(!workerPreviewPort(session.id, row.port, row.token));
+    assert.match(JSON.stringify(await rpc('start')), /already used/);
+    assert.equal(permitAsks().length, 0);
+    // A new worker attempt can request its own review, never inherit a decision.
+    workers.set(chat, { ...worker });
     await decline(rpc('start'), 'dev-server');
     assert.equal(running, false);
     assert.match(JSON.stringify(await rpc('start')), /declined/);
@@ -445,6 +457,102 @@ test('a Plan reviewer can request, inspect and stop its own preview without comm
     controller.abort();
     closeTurn(turn);
     await stopPreview(session.id);
+  }
+});
+
+test('a reviewed Auto step leases one preview, reuses it across edits and cannot cycle ports after stop', async () => {
+  const { turn, chat, decisions } = await setup('claude', '');
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { activateWorkerPermissions, reviewWorkerPermissions } =
+    await import('../src/lib/server/live/worker-grants.ts');
+  const { workerPreviewSession } = await import('../src/lib/server/live/preview-session.ts');
+  const { previewRows } = await import('../src/lib/server/live/dev-server.ts');
+  const { portReserved } = await import('../src/lib/server/live/preview-ports.ts');
+  const controller = new AbortController();
+  const worker = {
+    turnSession: session.id,
+    controller
+  } as import('../src/lib/server/workflows/active.ts').Worker;
+  workers.set(chat, worker);
+  const grant = reviewWorkerPermissions('parent', [], {
+    selected: [0],
+    commands: true,
+    autoCommands: true,
+    autoPreviews: true,
+    developer: true,
+    worktrees: false,
+    autoSave: false
+  })!;
+  const release = activateWorkerPermissions(session, grant, controller.signal, true)!;
+  turn.write!.session = workerPreviewSession(session);
+  multiple = true;
+  calls.length = 0;
+  try {
+    const lease = await manageServer(turn, { action: 'lease' });
+    const port = Number(lease.notes[0].match(/127[.]0[.]0[.]1:(\d+)/)?.[1]);
+    assert.ok(portReserved(port));
+    const cmd = 'npm run dev';
+    assert.match(
+      (await manageServer(turn, { action: 'start', command: cmd, port: 4321 })).notes[0],
+      /lease/
+    );
+    assert.equal(permitAsks().length, 0);
+    const start = { action: 'start' as const, command: cmd, port };
+    const results = await Promise.all([manageServer(turn, start), manageServer(turn, start)]);
+    assert.equal(
+      results.filter((r) => r.actionOutcome === 'changed').length,
+      1,
+      JSON.stringify(results)
+    );
+    assert.ok(!portReserved(port));
+    assert.equal(permitAsks().length, 0);
+    assert.ok(previewRows().some((r) => r.ready && r.port === port));
+    assert.match(
+      (
+        await manageServer(turn, {
+          action: 'start',
+          command: 'npm run dev -- --port 4186',
+          port: 4186
+        })
+      ).notes[0],
+      /Reuse/
+    );
+    assert.match((await manageServer(turn, { action: 'lease' })).notes[0], /Reuse/);
+    assert.equal(calls.length, 1);
+    assert.equal(decisions.length, 1);
+    assert.match(decisions[0], /temporary/);
+    // A retry in the very same chat and session cannot tear down its predecessor.
+    workers.set(chat, { ...worker });
+    assert.match((await manageServer(turn, { action: 'stop', port })).notes[0], /this step/);
+    assert.equal(running, true);
+    workers.set(chat, worker);
+    await manageServer(turn, { action: 'stop', port });
+    for (const p of [port, 4191, 4192, 4193]) {
+      assert.match(
+        (await manageServer(turn, { action: 'start', port: p, command: cmd })).notes[0],
+        /already used/
+      );
+    }
+    assert.equal(permitAsks().length, 0);
+    assert.equal(calls.length, 1);
+    workers.set(chat, { ...worker });
+    failStart = true;
+    const automatic = { command: cmd, action: 'start' as const };
+    assert.match((await manageServer(turn, automatic)).notes[0], /dependency is missing/);
+    failStart = false;
+    assert.equal((await manageServer(turn, automatic)).actionOutcome, 'changed');
+    assert.equal(permitAsks().length, 0);
+    assert.equal(running, true);
+    release();
+    assert.equal(running, false);
+    assert.ok(!previewRows().some((r) => r.session === session.id));
+  } finally {
+    failStart = false;
+    release();
+    controller.abort();
+    workers.delete(chat);
+    await stopPreview(session.id);
+    multiple = false;
   }
 });
 

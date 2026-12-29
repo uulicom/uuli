@@ -6,6 +6,7 @@ import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
 import { previewSession, workerPreview } from './preview-session.ts';
+import { workerPreviewSignal } from './worker-grants.ts';
 import { workers } from '../workflows/active.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
@@ -18,6 +19,7 @@ type Action =
   | { kind: 'checkout-pr'; number: number; repo: string; member?: string }
   | {
       kind: 'dev-server';
+      workerGrant?: AbortSignal;
       command: string;
       port: number;
       restart: boolean;
@@ -172,6 +174,34 @@ export async function approvePreview(
   }
   const intent = w.previewIntent;
   if (intent?.declined) return false;
+  if (action.kind === 'dev-server' && action.workerGrant) {
+    const valid = () =>
+      !action.workerGrant!.aborted &&
+      !cancel?.aborted &&
+      workerPreviewSignal(w.session!) === action.workerGrant;
+    if (
+      !workerPreview(w.session) ||
+      turn.mode !== 'auto' ||
+      !valid() ||
+      action.configuration ||
+      action.restart ||
+      action.internet ||
+      action.privateSettings ||
+      action.trusted ||
+      action.setup ||
+      !previewCommand(action.command, action.port) ||
+      !(await logApproval(w.chat, preview, 'allowed', 'request', turn.agent)) ||
+      !valid()
+    )
+      return false;
+    record('chat.preview', { step: preview, outcome: 'automatic', reason: 'grant' });
+    w.macCommand.decision(
+      'Auto approved a temporary, read-only local preview on port ' +
+        action.port +
+        ' for this step.'
+    );
+    return true;
+  }
   if (intent && (await previewAllowed(turn, preview)) && requested(turn, action)) {
     if (cancel?.aborted) return false;
     // Reserve before awaiting the audit write so parallel calls cannot reuse this request.

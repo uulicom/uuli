@@ -2273,9 +2273,11 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         release: () => new Promise<void>((resolve) => socket.close(() => resolve()))
       };
     }
-    const [firstPort, secondPort] = await Promise.all([reserve(), reserve()]);
+    const { reservePreviewPort, claimPreviewPort } =
+      await import('../src/lib/server/live/preview-ports.ts');
+    const firstPort = await reserve();
     const { port } = firstPort;
-    await Promise.all([firstPort.release(), secondPort.release()]);
+    await firstPort.release();
     const started = startSession('server-check', realRepo(), ACCESS);
     assert.ok(started.ok);
     const session = started.session;
@@ -2288,13 +2290,19 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const server = supervise(session, spec, async () => valid);
       assert.throws(() => supervise(session, spec));
       const { workerPreviewSession } = await import('../src/lib/server/live/preview-session.ts');
+      const grant = new AbortController();
+      const secondPort = await reservePreviewPort(session.id, grant.signal, (p) => p === port);
+      assert.ok(secondPort);
+      const portClaim = claimPreviewPort(session.id, grant.signal, secondPort);
+      assert.ok(portClaim);
       const second = supervise(
         workerPreviewSession(session),
         {
           command: '(echo changed > preview-write.txt) && exit 31; ' + spec.command,
-          port: secondPort.port
+          port: secondPort
         },
-        async () => true
+        async () => true,
+        { variables: {}, workerBindings: false, grant: grant.signal, portClaim }
       );
       async function checkReady(s: typeof server) {
         let url;
@@ -2310,20 +2318,51 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         previewRows()
           .filter((s) => s.session === session.id && s.ready)
           .map((s) => s.port);
-      assert.deepEqual(ports(), [port, secondPort.port]);
+      assert.deepEqual(ports(), [port, secondPort]);
       assert.equal(await readyUrl('different', port), undefined);
-      assert.ok(previewToken(session.id, secondPort.port));
-      assert.equal(previewToken('other', secondPort.port), undefined);
+      assert.ok(previewToken(session.id, secondPort));
+      assert.equal(previewToken('other', secondPort), undefined);
       await stopPreview('other', port);
       assert.ok(previewToken(session.id, port));
-      await stopPreview(session.id, secondPort.port);
+      grant.abort();
       await second.done;
       assert.deepEqual(ports(), [port]);
       assert.equal(await readyUrl(session.id, port), 'http://127.0.0.1:' + port + '/');
+      // Another app takes the port. Late launch and cleanup must leave it alone.
+      const { createServer: httpServer } = await import('node:http');
+      let requests = 0;
+      const unrelated = httpServer((_req, res) => {
+        requests++;
+        res.end('unrelated');
+      });
+      await new Promise<void>((resolve, reject) => {
+        unrelated.once('error', reject);
+        unrelated.listen(secondPort, '127.0.0.1', resolve);
+      });
+      try {
+        const stale = supervise(
+          workerPreviewSession(session),
+          { ...spec, port: secondPort },
+          async () => true,
+          { variables: {}, workerBindings: false, portClaim }
+        );
+        await stale.done;
+        assert.equal(stale.group, undefined);
+        assert.equal(await readyUrl(session.id, secondPort), undefined);
+        portClaim.release();
+        await stopPreview(session.id, secondPort);
+        assert.equal(requests, 0);
+        const response = await fetch('http://127.0.0.1:' + secondPort, {
+          signal: AbortSignal.timeout(2000)
+        });
+        assert.equal(await response.text(), 'unrelated');
+      } finally {
+        await new Promise<void>((resolve) => unrelated.close(() => resolve()));
+      }
       const api = supervise(
         session,
         {
-          port: secondPort.port,
+          port: secondPort,
           command: spec.command.replace("res.end('ok')", 'res.writeHead(404).end()')
         },
         async () => true

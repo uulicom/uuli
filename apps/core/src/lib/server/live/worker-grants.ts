@@ -11,7 +11,13 @@ import { matchesWorkerCommand } from './worker-commands.ts';
 // in sessions.json. Process restart also leaves interrupted workers asking.
 export type WorkerPermissions = Pick<
   ChatSelection,
-  'autoSave' | 'commands' | 'commandPrefixes' | 'autoCommands' | 'autoEdits' | 'starterPackage'
+  | 'autoSave'
+  | 'commands'
+  | 'commandPrefixes'
+  | 'autoCommands'
+  | 'autoPreviews'
+  | 'autoEdits'
+  | 'starterPackage'
 > & {
   generation: string;
   revision: number;
@@ -52,6 +58,7 @@ export function reviewWorkerPermissions(
     commands,
     commandPrefixes,
     autoCommands,
+    autoPreviews,
     autoEdits,
     developer,
     starterPackage
@@ -76,6 +83,7 @@ export function reviewWorkerPermissions(
     commandPrefixes,
     ...(developer && autoEdits && { autoEdits: true }),
     ...(developer && autoCommands && { autoCommands: true }),
+    ...(developer && autoCommands && autoPreviews === true && { autoPreviews: true }),
     ...(developer && (autoSave || autoEdits) && starterPackage && { starterPackage: true })
   };
 }
@@ -154,6 +162,12 @@ export function activeWorkerGrant(session: Session) {
     session.worktree.source === slot.session.worktree?.source
   )
     return slot;
+}
+
+export function workerPreviewSignal(session: Session) {
+  const slot = activeWorkerGrant(session);
+  if (slot?.auto && slot.permissions.autoCommands && slot.permissions.autoPreviews === true)
+    return slot.signal;
 }
 
 export function workerCommandSignal(session: Session, command: string) {

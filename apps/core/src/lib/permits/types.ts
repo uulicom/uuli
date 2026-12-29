@@ -27,6 +27,7 @@ export interface ChatSelection {
   autonomy?: import('../chats/autonomy.ts').Autonomy;
   autoEdits?: boolean;
   autoCommands?: boolean;
+  autoPreviews?: boolean;
   starterPackage?: boolean;
   coordinate?: boolean;
   combine?: boolean;

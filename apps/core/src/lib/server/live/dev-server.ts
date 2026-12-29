@@ -1,10 +1,19 @@
 import { desktopPreviewOwned, desktopBoxAvailable } from './desktop-box.ts';
+import {
+  type PreviewPortClaim,
+  reservePreviewPort,
+  claimPreviewPort,
+  portReserved,
+  releasePreviewPort
+} from './preview-ports.ts';
+import { workerPreviewSignal } from './worker-grants.ts';
+import { workers, type Worker } from '../workflows/active.ts';
 import { request as httpRequest } from 'node:http';
 import { captureSize, credentialOutput } from '../credential-output.ts';
 import { onSessionChange } from './session-events.ts';
 import { logPassage, plainOutput, previewLog, withLogs } from './preview-log.ts';
 import { followsLocal } from './preview-access.ts';
-import { appLaunch, appCommand } from './preview-intent.ts';
+import { appLaunch, appCommand, previewCommand } from './preview-intent.ts';
 import { saveDefaults } from '../folder-defaults.ts';
 import { previewAdvice, type Issue } from './preview-issues.ts';
 import type { PreviewNotice } from '../../chats/resources.ts';
@@ -75,7 +84,7 @@ type Server = Spec & {
   failure?: Issue;
 };
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
-  action: 'start' | 'restart' | 'status' | 'stop' | 'logs';
+  action: 'start' | 'restart' | 'status' | 'stop' | 'logs' | 'lease';
 };
 type LaunchJob = {
   chat: string;
@@ -538,6 +547,7 @@ async function endLaunch(s: Server) {
 
 export async function stopPreview(id: string, port?: number, configuration?: string) {
   if (!port && !configuration) {
+    releasePreviewPort(id);
     forgetSession(id);
     for (const [token, log] of logs) if (log.session === id) logs.delete(token);
     for (const [key, n] of notices) if (n.session === id) notices.delete(key);
@@ -672,6 +682,8 @@ export function supervise(
     internet?: boolean;
     files?: string[];
     release?: () => void;
+    portClaim?: PreviewPortClaim;
+    grant?: AbortSignal;
   }
 ) {
   if (
@@ -683,6 +695,9 @@ export function supervise(
   )
     throw new Error('Unavailable preview');
   const controller = new AbortController();
+  const revoke = () => controller.abort();
+  if (settings?.grant?.aborted) throw new Error('Preview grant expired');
+  settings?.grant?.addEventListener('abort', revoke, { once: true });
   const values = Object.values(settings?.variables ?? {});
   const s: Server = {
     ...spec,
@@ -727,7 +742,7 @@ export function supervise(
     if (!active(s)) return;
     try {
       if (process.platform !== 'darwin') return;
-      await discoverEndpoints(s, settings?.internet === true);
+      await discoverEndpoints(s, settings?.internet === true || !!settings?.grant);
     } catch {
       controller.abort();
     }
@@ -775,7 +790,9 @@ export function supervise(
       s.exit = 'The server could not start.';
     })
     .finally(() => {
+      settings?.grant?.removeEventListener('abort', revoke);
       settings?.release?.();
+      settings?.portClaim?.release();
       if (
         s.configuration &&
         !processes(s.session).some((row) => row !== s && row.configuration === s.configuration)
@@ -804,7 +821,7 @@ export function supervise(
           if (servers.get(s.port) === s) servers.delete(s.port);
         }, 60_000).unref();
     });
-  if (spec.dynamic || settings?.internet) {
+  if (spec.dynamic || settings?.internet || settings?.grant) {
     probe = setTimeout(refresh, 400);
     probe.unref();
   }
@@ -959,6 +976,13 @@ async function launchFields(
   return fields;
 }
 
+// A temporary preview belongs to one worker attempt. Changing the command or
+// port after Stop must not turn an inspection loop into a queue of approvals.
+type PreviewAttempt = { starts: number; finished: boolean; launches: WeakSet<AbortController> };
+const previewAttempts = new WeakMap<Worker, PreviewAttempt>();
+const finishedNote =
+  'This step already used its temporary preview. Do not start another or ask for approval again. Finish other checks and report any unverified work to the parent.';
+
 export async function manageServer(turn: LiveTurn, input: Input, retry?: PreviewNotice) {
   const session = turn.write?.session;
   if (!session?.worktree || turn.chat !== session.chat)
@@ -1006,6 +1030,43 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     (!input.port || job.ports.includes(input.port) || input.action !== 'status')
   )
     return actionResult(pendingStatus(job), 'read');
+  const worker = workerPreview(session) ? workers.get(session.chat) : undefined;
+  if (input.action === 'lease' || (worker && starting)) {
+    if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
+    if (intent?.declined) return said('The request was declined. Do not retry.');
+    const waiting = jobs.get(id);
+    if (waiting) return actionResult(pendingStatus(waiting), 'read');
+    if (worker && processes(id).some((s) => s.workerPreview)) {
+      const rows = previewRows().filter((row) => row.session === id);
+      return actionResult(
+        'Reuse this step’s managed preview. Inspect again after edits. ' +
+          (rows.length ? describeAll(rows) : 'Waiting for a local address.'),
+        'read'
+      );
+    }
+    if (worker && previewAttempts.get(worker)?.finished) return said(finishedNote);
+    if (input.action === 'lease' || (input.command && !input.port && !named)) {
+      if (input.action === 'lease' && (input.port || input.command || named))
+        return said('Use lease alone. It reserves a port without starting a process.');
+      if (intent?.port) return said('Use the requested port.');
+      const reserved = await reservePreviewPort(
+        id,
+        turn.signal,
+        (p) => servers.has(p) || [...jobs.values()].some((j) => j.ports.includes(p))
+      );
+      if (!reserved) return precondition('No port reserved. Check status before continuing.');
+      if (input.action === 'lease')
+        return actionResult(
+          'Reserved 127.0.0.1:' +
+            reserved +
+            ' for this turn. Start within 90 seconds with port ' +
+            reserved +
+            '. Uuli sets PORT and HOST. Use the same number for any required port flag.',
+          'read'
+        );
+      input = { ...input, port: reserved };
+    }
+  }
   let profile = input.action === 'stop' ? undefined : await developmentFor(session, named, draft);
   if (app && intent) {
     if (
@@ -1072,13 +1133,22 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const matching = processes(id).filter(
       (s) => !named || s.configuration?.toLowerCase() === named.toLowerCase()
     );
-    if (
-      workerPreview(session) &&
-      (port ? !old?.workerPreview : !matching.length || matching.some((s) => !s.workerPreview))
-    )
-      return said(
-        'Only stop workflow previews from this session. Other services can be stopped in the parent chat.'
-      );
+    if (workerPreview(session)) {
+      const owned = worker && previewAttempts.get(worker)?.launches;
+      const mine = (s: Server) => s.workerPreview && owned?.has(s.controller);
+      if (
+        !worker ||
+        worker.turnSession !== id ||
+        worker.controller?.signal.aborted ||
+        turn.closed ||
+        turn.signal.aborted ||
+        turn.write?.macCommand?.signal.aborted ||
+        (port ? !old || !mine(old) : !matching.length || !matching.every(mine))
+      )
+        return said(
+          'Only stop previews started by this step. Manage other services in the parent chat.'
+        );
+    }
     const name = named
       ? (matching[0]?.configuration ??
         (job?.name?.toLowerCase() === named.toLowerCase() ? job.name : undefined))
@@ -1087,8 +1157,11 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const changed = port
       ? !!old && active(old) && (!name || name === old.configuration)
       : !!matching.length;
-    const pending = job && (!name || job.name === name) && (!port || job.ports.includes(port));
-    await stopPreview(id, port, name);
+    const pending =
+      !worker && job && (!name || job.name === name) && (!port || job.ports.includes(port));
+    // A worker can end its own process, never cancel another pending start on the same port.
+    if (worker) await stopRunning(id, port, name);
+    else await stopPreview(id, port, name);
     return actionResult(
       pending
         ? 'Cancelled the pending start.'
@@ -1231,6 +1304,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     cancel,
     waiting: true
   };
+  const portClaim = !env && !restart && port ? claimPreviewPort(id, turn.signal, port) : undefined;
   jobs.set(id, currentJob);
   const started: Server[] = [];
   let keep = false;
@@ -1247,7 +1321,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       if (existing && active(existing)) {
         if (!previous.some((s) => s.controller === existing.controller))
           return precondition(conflictMessage(p, profile));
-      } else if (process.platform === 'darwin' && (await listeners(p)).stdout.trim())
+      } else if (
+        !portClaim &&
+        (portReserved(p) || (process.platform === 'darwin' && (await listeners(p)).stdout.trim()))
+      )
         return precondition(conflictMessage(p, profile));
     }
     if (
@@ -1330,10 +1407,39 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const startKey =
       trust?.reusable && !restart ? JSON.stringify([id, trust.stamp, trust.reusable]) : undefined;
     const firstAttempt = !intent?.used?.has('dev-server');
+    // The Auto grant is separate from command access. Only a single recognized
+    // offline project command on a leased port can use it, never a saved service.
+    const grant =
+      worker &&
+      turn.mode === 'auto' &&
+      !env &&
+      !restart &&
+      first.port &&
+      previewCommand(first.command, first.port)
+        ? workerPreviewSignal(session)
+        : undefined;
+    if (grant && !portClaim)
+      return precondition(
+        'Use dev_server lease, then start with its port. For a project that reads PORT, omit port to reserve one automatically.'
+      );
+    const attempt =
+      worker &&
+      (previewAttempts.get(worker) ?? {
+        starts: 0,
+        finished: false,
+        launches: new WeakSet<AbortController>()
+      });
+    if (worker && attempt) {
+      if (attempt.finished || (attempt.starts && !grant)) return said(finishedNote);
+      attempt.starts++;
+      attempt.finished = !grant || attempt.starts >= 2;
+      previewAttempts.set(worker, attempt);
+    }
     const approved = await approvePreview(
       turn,
       {
         kind: 'dev-server',
+        workerGrant: grant,
         port: first.port ?? 0,
         command: first.command,
         configuration: name,
@@ -1397,6 +1503,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     }
     const allowed = async () =>
       !cancelled() &&
+      (!grant || (!grant.aborted && workerPreviewSignal(session) === grant)) &&
       (await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)) &&
       (!app ||
         !intent?.checkoutHead ||
@@ -1523,7 +1630,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       const existing = servers.get(p);
       if (
         (existing && active(existing)) ||
-        (process.platform === 'darwin' && (await listeners(p)).stdout.trim())
+        (!portClaim &&
+          (portReserved(p) ||
+            (process.platform === 'darwin' && (await listeners(p)).stdout.trim())))
       )
         return said(conflictMessage(p, profile));
       if (existing && servers.get(p) === existing) servers.delete(p);
@@ -1577,9 +1686,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                   return false;
                 }
               : () => authorized(session, developer),
-            environment ? { ...settings[index], ...lease } : undefined
+            environment
+              ? { ...settings[index], ...lease }
+              : portClaim
+                ? { variables: {}, workerBindings: false, portClaim, grant }
+                : undefined
           )
         );
+        attempt?.launches.add(started[index].controller);
       } catch (error) {
         lease?.release();
         throw error;
@@ -1591,11 +1705,19 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (r) =>
           r.session === id && started.some((s) => s.controller === servers.get(r.port)?.controller)
       );
+    const deadline = worker ? Date.now() + 45000 : Infinity;
     const wake = new AbortController();
     for (const s of started) void s.done.then(() => wake.abort());
     const waiting = AbortSignal.any([wake.signal, cancel.signal, turn.signal]);
     while (true) {
       if (cancelled()) return said('Startup cancelled.');
+      if (Date.now() >= deadline) {
+        record('chat.environment', { phase: 'launch', outcome: 'failed', issue: 'timeout' });
+        for (const s of started) s.failure ??= 'timeout';
+        return said(
+          'The preview did not serve HTTP on the expected loopback port within 45 seconds. Check logs and whether the script reads PORT or needs an explicit port flag. Do not guess another port.'
+        );
+      }
       const failed = started.find((s) => s.exit || !active(s));
       if (failed) {
         // The attempt never became ready. Only the identical trusted start can retry.
@@ -1651,7 +1773,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (approved === 'auto' || protectedLaunch || setup)
       )
         turn.write.previewIntent.startedToken = primary.token;
-      if (env)
+      if (env || worker)
         record('chat.environment', {
           phase: 'launch',
           outcome: (primary ? primary.ready : rows.some((r) => r.ready)) ? 'ready' : 'failed',
@@ -1664,6 +1786,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         rememberPreview(id, name, env.ctx.path[0].id);
       if (name) notices.delete(noticeKey(id, name));
       keep = true;
+      if (attempt) attempt.finished = true;
       return actionResult(
         (primary?.ready
           ? 'Server ready at ' + localPreviewUrl(primary.port, primary.launchUrl) + '. '
@@ -1697,6 +1820,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
           return s.done;
         })
       );
+    portClaim?.release();
     jobs.delete(id);
   }
 }

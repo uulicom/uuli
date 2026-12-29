@@ -6,7 +6,8 @@ import {
   activeWorkerGrant,
   reviewWorkerPermissions,
   revokeWorkerPermissions,
-  workerCommandSignal
+  workerCommandSignal,
+  workerPreviewSignal
 } from '#lib/server/live/worker-grants.ts';
 import type { Session } from '#lib/server/live/session.ts';
 const session: Session = {
@@ -41,6 +42,46 @@ test('declining both Auto shortcuts keeps a restricted grant instead of restorin
   });
   assert.ok(limited);
   assert.ok(!limited.autoSave && !limited.commands && !limited.autoCommands && !limited.autoEdits);
+});
+
+test('temporary previews require an explicit grant and end with the linked Auto step', () => {
+  const choice = {
+    selected: [0],
+    worktrees: false,
+    developer: true,
+    commands: false,
+    autoSave: false,
+    autoCommands: true
+  };
+  const review = (overrides: Partial<typeof choice> & { autoPreviews?: boolean }) =>
+    reviewWorkerPermissions('parent', ['folder'], { ...choice, ...overrides });
+  assert.ok(!review({})?.autoPreviews);
+  assert.ok(!review({ autoPreviews: false })?.autoPreviews);
+  assert.ok(!review({ autoPreviews: true, developer: false })?.autoPreviews);
+  assert.ok(!review({ autoPreviews: true, autoCommands: false })?.autoPreviews);
+  const grant = review({ autoPreviews: true })!;
+  assert.equal(grant.autoPreviews, grant.autoCommands);
+  const permissions = { ...grant, autoCommands: true, autoPreviews: true };
+  const stop = new AbortController();
+  for (const [scope, auto] of [
+    [permissions, false],
+    [{ ...permissions, autoPreviews: undefined }, true],
+    [{ ...permissions, autoCommands: false }, true]
+  ] as const) {
+    const release = activateWorkerPermissions(session, scope, stop.signal, auto)!;
+    assert.equal(workerPreviewSignal(session), undefined);
+    release();
+  }
+  for (const end of ['release', 'revoke']) {
+    const release = activateWorkerPermissions(session, permissions, stop.signal, true)!;
+    assert.equal(workerPreviewSignal({ ...session, chat: 'other' }), undefined);
+    const preview = workerPreviewSignal(session);
+    assert.ok(preview && !preview.aborted);
+    if (end === 'revoke') revokeWorkerPermissions(['folder']);
+    else release();
+    assert.ok(preview.aborted);
+    assert.equal(workerPreviewSignal(session), undefined);
+  }
 });
 
 test('only reviewed Auto workers get offline commands and approved starter scripts during the turn', () => {

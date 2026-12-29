@@ -1,21 +1,25 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
-  import { serviceLabel, type PreviewActivity } from './resources.ts';
+  import type { Snippet } from 'svelte';
+  import type { PreviewActivity } from './resources.ts';
   import { readLog } from './server-output.ts';
 
   let {
     task,
+    name,
+    children,
     disabled,
     dismiss,
     inspect
   }: {
     task: PreviewActivity;
+    name: string;
+    children: Snippet;
     disabled: boolean;
     dismiss: () => void;
     inspect: () => void;
   } = $props();
   const id = $props.id();
-  const name = $derived(serviceLabel(task) || 'Server');
   const exit = $derived(task.exit ?? '');
   const code = $derived(exit.match(/^Server exited(?: with code -?\d+)?\./)?.[0]);
   const advice = $derived(exit.slice(code?.length ?? 0).trim());
@@ -27,15 +31,16 @@
   const tail = $derived(expanded ? readLog({ chat, session, token }, 'tail') : undefined);
 </script>
 
-<div
-  data-development-row
-  class="mt-1 rounded-10 border border-border-subtle bg-surface-card px-3 text-body text-content-secondary"
->
-  <div class="flex min-h-11 items-center gap-2 py-1.5">
-    <Icon name="info" size={20} class="rotate-180 text-status-danger-label" />
-    <div role="status" class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 break-words">
-      <strong class="min-w-0 font-semibold text-content-primary">{name} couldn’t start</strong>
-      {#if reason}<span class="min-w-0">{reason}</span>{/if}
+<div data-development-row class="px-2 py-2.5 text-caption text-content-secondary">
+  <div class="flex items-center gap-2">
+    <span
+      class="grid size-6 shrink-0 place-items-center rounded-full text-status-danger-label bg-status-danger-surface"
+    >
+      <Icon name="alert" size={15} />
+    </span>
+    <div class="min-w-0 flex-1">
+      <p class="font-semibold text-small text-content-primary wrap-anywhere">{name}</p>
+      {@render children()}
     </div>
     <button
       type="button"
@@ -56,7 +61,10 @@
       <Icon name="x" size={16} />
     </button>
   </div>
-  <div {id} hidden={!expanded} class="pb-3 text-small">
+  <p role="status" class="ps-8 pt-1 wrap-anywhere text-status-danger-label">
+    Couldn’t start{reason ? '. ' + reason : '.'}
+  </p>
+  <div {id} hidden={!expanded} class="pt-2 text-small">
     {#if expanded}
       <div
         class="copyable max-h-[min(24dvh,14rem)] overflow-auto rounded-6 bg-surface-inset px-3.5 py-2.5"

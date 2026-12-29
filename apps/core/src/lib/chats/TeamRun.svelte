@@ -24,6 +24,7 @@
 
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
+  import { renderMarkdown } from '#lib/ui/markdown.ts';
   import TeamGraph from './TeamGraph.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import { teamRows, teamFeed, splitUpdate, teamMentions, type TeamRow } from './team-feed.ts';
@@ -134,6 +135,46 @@
   const running = $derived(stages.filter((r) => r.live).length);
   const needs = $derived(stages.find((r) => r.needs && r.step));
   const mentions = $derived(teamMentions(stages));
+
+  // Resolve names only in prose. Keep source code, link labels and URLs literal.
+  function renderWords(node: HTMLElement, text: string, to?: TeamRow) {
+    node.innerHTML = renderMarkdown(text);
+    if (!to && !text.includes('@')) return;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    let leading: Text | undefined;
+    while (walker.nextNode()) {
+      const child = walker.currentNode as Text;
+      leading ??= child;
+      if (!child.parentElement?.closest('a, code, pre, .link-address')) nodes.push(child);
+    }
+    function pieces(source: string, address: boolean) {
+      return mentions(source, to, address).map((part) => {
+        if (!part.title) return part.text;
+        const tag = document.createElement(part.href ? 'a' : 'span');
+        tag.className = 'font-medium text-accent-label';
+        if (part.href) {
+          tag.setAttribute('href', part.href);
+          tag.className += ' rounded-4 bg-accent-surface px-1 py-0.5 no-underline hover:underline';
+        }
+        tag.title = part.href ? 'Open chat · ' + part.title : part.title;
+        tag.textContent = part.text;
+        return tag;
+      });
+    }
+    const first = nodes[0];
+    const inline =
+      first &&
+      node.firstElementChild?.tagName === 'P' &&
+      first === leading &&
+      node.firstElementChild.contains(first);
+    if (to && !inline) node.prepend(...pieces('', true));
+    for (const child of nodes) {
+      const address = !!inline && first === child;
+      if ((address && to) || child.data.includes('@'))
+        child.replaceWith(...pieces(child.data, address));
+    }
+  }
   let shown = $state<string[]>(previous?.shown ?? []);
   let more = $state<string[]>(previous?.more ?? []);
   let selected = $state(previous?.selected ?? '');
@@ -289,15 +330,10 @@
 {#snippet words(id: string, text: string, to?: TeamRow)}
   {@const split = splitUpdate(text)}
   {@const expandedNote = more.includes(id)}
-  {#each mentions(expandedNote ? text : split.preview, to) as part}{#if part.href}<a
-        class="inline-block max-w-full text-content-link font-medium hover:underline rounded-4 bg-accent-surface px-1 py-0.5"
-        href={part.href}
-        title={'Open chat · ' + part.title}
-      >
-        {part.text}
-      </a>{:else if part.title}<span class="font-medium text-accent-label" title={part.title}>
-        {part.text}
-      </span>{:else}{part.text}{/if}{/each}
+  <div
+    class="markdown"
+    {@attach (node) => renderWords(node, expandedNote ? text : split.preview, to)}
+  ></div>
   {#if split.more}
     <button
       type="button"
@@ -443,7 +479,7 @@
                     {@render stamp(entry.at)}
                   </div>
                   <div
-                    class="mt-1 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere {mine
+                    class="mt-1 text-reading leading-relaxed copyable wrap-anywhere {mine
                       ? 'bg-accent-surface rounded-14 px-3.5 py-2.5'
                       : ''}"
                   >
@@ -677,9 +713,7 @@
                         </span>{/if}
                       {@render stamp(entry.at)}
                     </div>
-                    <div
-                      class="mt-1 text-reading leading-relaxed copyable whitespace-pre-wrap wrap-anywhere"
-                    >
+                    <div class="mt-1 text-reading leading-relaxed copyable wrap-anywhere">
                       {@render words(entry.id, text, to)}
                     </div>
                     {#if step}

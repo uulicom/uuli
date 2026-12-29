@@ -155,6 +155,7 @@
   import { defaultPolicy } from '../chats/autonomy.ts';
   let autonomy = $state(defaultPolicy());
   let starterPackage = $state(true);
+  let allowPreviews = $state(true);
   const autoChain = $derived(selected.some((i) => chains[i].some((s) => s.mode === 'auto')));
   const autoWorkers = $derived(
     developer &&
@@ -214,6 +215,7 @@
               modes: stageModes,
               developer,
               ...(scopedAuto && { autoEdits, autoCommands }),
+              ...(previewOption && { autoPreviews: allowPreviews }),
               ...(packageOption && starterPackage && { starterPackage: true }),
               worktrees: !batch.resultsOnly && (ordered ? !developer : worktrees),
               commands: platform.projectCommands && isolated && commands,
@@ -398,6 +400,7 @@
       : (linking && selection ? chosen?.path : batch.project) || ''
   );
   const preview = $derived(selected.some((i) => batch.tasks[i].preview));
+  const previewOption = $derived(autoCommands && !preview);
   const previewOnly = $derived(
     batch.tasks.length === 1 &&
       !!batch.tasks[0].preview &&
@@ -561,7 +564,11 @@
               ? 'All supported sandboxed checks'
               : 'Checks starting with ' + prefixes.join(', ')} allowed.
           {/if}
-          {#if autoCommands}Auto can also run offline commands with read-only files.{/if}
+          {#if autoCommands}
+            {previewOption && allowPreviews
+              ? 'Auto can run offline commands and temporary localhost previews with read-only files.'
+              : 'Auto can also run offline commands with read-only files.'}
+          {/if}
           {#if preview}Review the local server before it starts.{/if}
         {:else if developer}Agents can edit and run commands in the shared folder.{/if}
         {#if roster.some((m) => m.gate === 'pause')}Pauses for review at selected steps.{/if}
@@ -1066,6 +1073,23 @@
                     />
                   </div>
                 </div>
+              {/if}
+              {#if previewOption}
+                <label class="flex items-start gap-2 text-small">
+                  <input
+                    type="checkbox"
+                    class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
+                    disabled={busy}
+                    bind:checked={allowPreviews}
+                  />
+                  <span>
+                    Allow Auto to preview this project
+                    <span class="block text-caption text-content-secondary">
+                      Localhost only, with read-only files. No installs or private variables. Stops
+                      when the step ends.
+                    </span>
+                  </span>
+                </label>
               {/if}
               <p class="text-content-secondary">
                 Only in these copies. Commits, pushes, deletes, secrets and external tools still

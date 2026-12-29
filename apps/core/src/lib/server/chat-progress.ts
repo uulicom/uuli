@@ -1252,6 +1252,13 @@ function liveWords(
         done: 'checked a connected service'
       };
     case 'dev_server':
+      if (input.action === 'lease')
+        return {
+          kind,
+          verb: 'use',
+          text: 'Reserving a local preview port',
+          done: 'reserved a local preview port'
+        };
       if (input.action === 'inspect')
         return {
           kind,

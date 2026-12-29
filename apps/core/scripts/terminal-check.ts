@@ -7,6 +7,7 @@ import tailwind from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import type { ChatResources } from '#lib/chats/resources.ts';
 import { terminalShares, desktopActions } from '#lib/server/remote/workbench-terminal.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -397,12 +398,202 @@ try {
   const manage = page.getByRole('link', { name: /Reviewer.*Check the page.*Manage/ });
   assert.equal(await manage.getAttribute('href'), '/chats/other?runningTerminals=1');
   await page.keyboard.press('Escape');
-  const services = page.getByRole('button', { name: '1 service, 1 ready' });
+  const services = page.getByRole('button', { name: 'Previews · 1 ready' });
   await services.click();
   await page.getByRole('link', { name: 'Reviewer · Check the page' }).waitFor();
+  await page.getByRole('button', { name: 'Open Check the page on port 5100' }).waitFor();
+  await page.getByRole('button', { name: 'Details for Check the page on port 5100' }).click();
   await page.getByRole('button', { name: 'Stop server on port 5100' }).click();
   await services.waitFor({ state: 'detached' });
   assert.deepEqual(actions, [{ session: 'review', port: 5100, token: 'site0', stopPreview: true }]);
+  await page.setViewportSize({ width: 1040, height: 1000 });
+  const server = { chat: 'other', session: 'review' };
+  const mixed: ChatResources = {
+    links: {},
+    servers: [
+      {
+        ...server,
+        token: 'web',
+        port: 5100,
+        configuration: 'Garden',
+        service: 'Website',
+        ready: true
+      },
+      {
+        ...server,
+        chat: 'garden',
+        session: 'parent',
+        token: 'api',
+        port: 5200,
+        service: 'Search',
+        ready: false
+      }
+    ],
+    notices: [
+      {
+        ...server,
+        configuration: 'Dashboard',
+        token: 'restore',
+        reason: 'restore',
+        folder: 'garden beds',
+        message: 'Restart your dashboard in this worktree?'
+      }
+    ],
+    activity: [
+      { ...server, token: 'old', configuration: 'Earlier preview', port: 4100, exit: 'Stopped' },
+      {
+        ...server,
+        token: 'recent',
+        configuration: 'Recent preview',
+        port: 4200,
+        exit: 'Server exited with code 0.'
+      },
+      {
+        ...server,
+        token: 'failed',
+        configuration: 'Reports',
+        port: 4300,
+        exit: 'Server exited with code 1. Port 4300 is already in use.'
+      },
+      { ...server, token: 'starting', configuration: 'Catalog', port: 4400 },
+      { ...server, chat: 'hidden', token: 'hidden', configuration: 'Hidden task', exit: 'Stopped' }
+    ]
+  };
+  await page.route('**/api/chats?pulls&resources', (r) =>
+    r.fulfill({ json: { ...mixed, rows: {} } })
+  );
+  await page.route('**/api/chats/other/work', (route) => {
+    const body = route.request().postDataJSON();
+    actions.push(body);
+    if (body.action === 'tail')
+      return route.fulfill({ json: { text: 'Failed to bind port 4300' } });
+    if (body.action === 'dismiss' || body.action === 'stop')
+      mixed.activity = mixed.activity?.filter((task) => task.token !== body.previewOutput);
+    if (body.previewNotice) mixed.notices = [];
+    return route.fulfill({ json: { ok: true } });
+  });
+  const display = async () =>
+    page.evaluate(async (rows) => {
+      const file = '/fixture.js';
+      const { resources } = await import(file);
+      Object.assign(resources, rows);
+    }, mixed);
+  await display();
+  const trigger = page.getByRole('button', {
+    name: 'Previews · 1 ready, 2 not ready, 1 issue, 1 available to restart, 2 stopped'
+  });
+  await trigger.waitFor();
+  assert.equal(await trigger.innerText(), 'Previews');
+  assert.equal(await page.locator('[data-development-row]').count(), 0);
+  assert.equal(await page.getByText('Earlier preview').count(), 0);
+  await trigger.click();
+  const previews = page.getByRole('dialog', { name: /Previews ·/ });
+  await previews.getByText('Local previews').waitFor();
+  const open = previews.getByRole('button', { name: 'Open Garden · Website on port 5100' });
+  await open.waitFor();
+  assert.equal(await previews.getByText('Dashboard', { exact: true }).isVisible(), false);
+  assert.equal(await previews.getByText('127.0.0.1:5100').count(), 0);
+  const visible = await previews.innerText();
+  assert(visible.indexOf('Garden') < visible.indexOf('Reports'));
+  assert.equal(await previews.getByText('Starting…', { exact: true }).count(), 2);
+  assert.match(visible, /Port 4300 is already in use/);
+  assert.equal(await previews.getByRole('button', { name: 'Stop all servers' }).count(), 0);
+  assert.equal(await previews.getByText('Hidden task').count(), 0);
+  assert.equal(await previews.getByText('Earlier preview').isVisible(), false);
+  const ownerLinks = previews.getByRole('link', { name: 'Reviewer · Check the page' });
+  assert.equal(await ownerLinks.count(), 3);
+  for (const link of await ownerLinks.all())
+    assert.equal(await link.getAttribute('href'), '/chats/other');
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (dark) => document.documentElement.classList.toggle('dark', dark),
+      theme === 'dark'
+    );
+    if (process.env.TERMINAL_SCREENS)
+      await previews.screenshot({
+        path: process.env.TERMINAL_SCREENS + '/preview-' + theme + '.png',
+        animations: 'disabled'
+      });
+  }
+  await open.click();
+  assert.deepEqual(actions.at(-1), {
+    session: 'review',
+    port: 5100,
+    token: 'web',
+    openPreview: true
+  });
+  const details = previews.getByRole('button', {
+    name: 'Details for Garden · Website on port 5100'
+  });
+  await details.click();
+  await previews.getByText('127.0.0.1:5100').waitFor();
+  await details.click();
+  await previews.getByText('Stopped previews (3)').click();
+  assert.equal(
+    await previews.getByRole('link', { name: 'Open Folder Settings' }).getAttribute('href'),
+    '/folders/garden%20beds?tab=development'
+  );
+  const list = await previews.innerText();
+  assert(
+    list.includes('Recent preview') &&
+      list.indexOf('Recent preview') < list.indexOf('Earlier preview')
+  );
+  await previews.locator('[data-development-row]').getByRole('button', { name: 'Logs' }).click();
+  await previews.getByText('Failed to bind port 4300').waitFor();
+  await previews.getByRole('button', { name: 'Open full log' }).waitFor();
+  assert.deepEqual(actions.at(-1), { session: 'review', previewOutput: 'failed', action: 'tail' });
+  await page.setViewportSize({ width: 340, height: 620 });
+  assert(await previews.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.TERMINAL_SCREENS)
+    await page.screenshot({
+      path: process.env.TERMINAL_SCREENS + '/preview-small.png',
+      animations: 'disabled'
+    });
+  await page.getByRole('button', { name: 'Dismiss startup error for Reports' }).click();
+  await page.getByRole('button', { name: /2 not ready, 1 available to restart/ }).waitFor();
+  assert.deepEqual(actions.at(-1), {
+    session: 'review',
+    previewOutput: 'failed',
+    action: 'dismiss'
+  });
+  await page.getByRole('button', { name: 'Dismiss notice for Dashboard' }).click();
+  await page
+    .getByRole('button', { name: 'Previews · 1 ready, 2 not ready, 2 stopped', exact: true })
+    .waitFor();
+  assert.deepEqual(actions.at(-1), { session: 'review', previewNotice: 'restore', dismiss: true });
+  await previews.getByRole('button', { name: 'Details for Catalog on port 4400' }).click();
+  await page.getByTitle('Stop Catalog').click();
+  await page.getByRole('button', { name: /Previews · 1 ready, 1 not ready/ }).waitFor();
+  assert.deepEqual(actions.at(-1), {
+    session: 'review',
+    previewOutput: 'starting',
+    action: 'stop'
+  });
+  mixed.servers = [];
+  await display();
+  const past = page.getByRole('dialog', { name: 'Previews · 2 stopped' });
+  await past.getByText('Recent preview').waitFor();
+  assert.equal(
+    await page.getByRole('button', { name: 'Previews · 2 stopped' }).innerText(),
+    'Previews'
+  );
+  if (process.env.TERMINAL_SCREENS)
+    await past.screenshot({
+      path: process.env.TERMINAL_SCREENS + '/preview-history.png',
+      animations: 'disabled'
+    });
+  await past.getByRole('button', { name: /Details for Recent preview/ }).click();
+  await past.getByTitle('Dismiss Recent preview').click();
+  await page.getByRole('button', { name: 'Previews · 1 stopped' }).waitFor();
+  assert.deepEqual(actions.at(-1), {
+    session: 'review',
+    previewOutput: 'recent',
+    action: 'dismiss'
+  });
+  await page.getByRole('button', { name: /Details for Earlier preview/ }).click();
+  await page.getByTitle('Dismiss Earlier preview').click();
+  await page.getByRole('button', { name: 'Previews · 1 stopped' }).waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1040, height: 780 });
   await page.evaluate(() => (window as unknown as Fixture).unwatch());
   await checkStarts(page);
   console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');
