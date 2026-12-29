@@ -12,6 +12,16 @@ import {
 import { suggestedPreference } from '../src/lib/settings/preferences.ts';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('settings-search', { closeMemory: true });
+test('installed agent names open the ACP section directly on desktop', () => {
+  for (const os of ['darwin', 'linux', 'win32']) {
+    for (const query of ['Muse', 'Meta Muse Code', 'Kiro', 'OpenCode', 'ACP']) {
+      assert.equal(findSettings(query, true, os, true)[0]?.id, 'acp', query);
+    }
+    assert.equal(findSettings('Connect Grok Build', true, os, true)[0]?.id, 'profiles');
+  }
+  assert.equal(availableSetting('acp', true, 'darwin', false), false);
+});
+
 test('Linux search matches in-chat dictation, signed updates and the available sources', () => {
   const first = (query: string) => findSettings(query, false, 'linux')[0];
   assert.equal(first('dictation').id, 'speech');

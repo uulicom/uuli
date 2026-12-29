@@ -1635,7 +1635,7 @@ test('a call that leaves user settings out gives back only their sign-in part', 
   assert.ok(calls(off)[0].args.includes('--settings'));
 });
 
-test('Grok streams a chat and returns a structured reveal in fresh, private runs', async () => {
+test('Unified and legacy Grok stream chat and return structured results in fresh, private runs', async () => {
   const profileDir = join(home, '.grok');
   mkdirSync(profileDir, { recursive: true });
   writeFileSync(
@@ -1655,7 +1655,12 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   const loginFolders: string[] = [];
   useCliRunner(async (run) => {
     const ok = (stdout: string) => ({ stdout, code: 0, stderr: '', timedOut: false });
-    if (run.args[0] === '--version') return ok('grok 1.0.77 (build)');
+    if (run.args[0] === '--version')
+      return ok(
+        folders.length
+          ? 'grok 1.0.77 (50ca579fa996) [stable]'
+          : 'grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]'
+      );
     assert.equal(run.cli, 'grok');
     assert.equal((await rows()).at(-1)?.ok, null);
     assert.equal(run.input, '');
@@ -1666,6 +1671,14 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
     assert.ok(holds(run.args, ['--tools', 'todo_write']));
     assert.ok(holds(run.args, ['--permission-mode', 'dontAsk']));
     assert.ok(holds(run.args, ['--sandbox', 'uuli']));
+    assert.ok(holds(run.args, ['--output-format', 'streaming-messages-json']));
+    for (const flag of [
+      '--no-auto-update',
+      '--no-subagents',
+      '--disable-web-search',
+      '--include-partial-messages'
+    ])
+      assert.ok(run.args.includes(flag));
     assert.equal(run.args.join(' ').includes('Sort this.'), false);
     const dir = run.env!.GROK_HOME;
     const policy = readFileSync(join(dir, 'sandbox.toml'), 'utf8');

@@ -624,9 +624,17 @@ export function providerBox(
 }
 
 export function cliVersion(output: string) {
+  const banner = output.trim();
+  // Unified Grok adds the public release after its build hash. Keep only
+  // the executable version, never the hash, secondary release or channel.
+  const grok =
+    /^grok (\d{1,5}\.\d{1,5}\.\d{1,5}) \([0-9a-f]{12}(?:, public \d{1,5}\.\d{1,5}\.\d{1,5})?\)(?: \[(?:stable|unified)\])?$/i.exec(
+      banner
+    );
+  if (grok) return grok[1];
   return (
     /^(?:(?:codex-cli|grok) )?(\d{1,5}\.\d{1,5}\.\d{1,5})(?: \(Claude Code\)| \(build\))?$/i.exec(
-      output.trim()
+      banner
     )?.[1] ?? null
   );
 }

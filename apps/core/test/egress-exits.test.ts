@@ -376,7 +376,7 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
-    'apps/core/src/lib/server/ai/provider-install.ts#install':
+    'apps/core/src/lib/server/ai/provider-install.ts#launchVerifiedInstaller':
       'On an explicit Mac install request, sh or bash reads the verified provider installer from stdin',
     'packages/platform/src/path-list.ts#loginPath':
       'Outside the desktop and sandbox, the login shell prints PATH using a fixed command',

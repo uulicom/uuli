@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AgentCli } from '@uuli/contract';
 import { defaultProfileDir } from '@uuli/funnel';
 import { findTool, isSandboxed, os, pathDirs, run } from '@uuli/platform';
@@ -27,8 +27,8 @@ const vendors = {
   },
   grok: {
     label: 'Grok Build',
-    url: 'https://x.ai/cli/install.sh',
-    digest: '1ae5b99d9e0dd6e32d8ace4fc44508346974c281ad1a53e946b36bccee268619'
+    url: 'https://x.ai/cli/unified/install.sh',
+    digest: '5e50eb9741f8bc7de19e094d5c80267a73ded07796a8f676f1eddc838b85fc20'
   }
 } as const;
 
@@ -158,22 +158,26 @@ async function install(cli: InstallableCli, job: Job) {
         async (input) => {
           job.progress.message = 'Installing ' + vendor.label + ' on this Mac…';
           // Only the verified vendor script goes to stdin. Neither shell takes a command argument.
-          return new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
-            const child = execFile(
-              cli === 'codex' ? '/bin/sh' : '/bin/bash',
-              ['-s'],
-              {
-                ...options,
-                shell: false,
-                encoding: 'utf8',
-                maxBuffer: 64 * 1024 * 1024,
-                killSignal: 'SIGKILL'
-              },
-              (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr })
-            );
-            child.stdin?.on('error', () => resolve({ ok: false, stdout: '', stderr: '' }));
-            child.stdin?.end(input);
-          });
+          const launchVerifiedInstaller = (where: typeof options) =>
+            new Promise<InstallerResult>((resolve) => {
+              const child = execFile(
+                cli === 'codex' ? '/bin/sh' : '/bin/bash',
+                ['-s'],
+                {
+                  ...where,
+                  shell: false,
+                  encoding: 'utf8',
+                  maxBuffer: 64 * 1024 * 1024,
+                  killSignal: 'SIGKILL'
+                },
+                (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr })
+              );
+              child.stdin?.on('error', () => resolve({ ok: false, stdout: '', stderr: '' }));
+              child.stdin?.end(input);
+            });
+          return cli === 'grok'
+            ? stageGrokInstaller(home, launchVerifiedInstaller)
+            : launchVerifiedInstaller(options);
         },
         () => !!findTool(cli, dirs)
       );
@@ -184,6 +188,49 @@ async function install(cli: InstallableCli, job: Job) {
     result.ledgerId === null
       ? { ok: false, message: 'Uuli couldn’t record this install. Try again.' }
       : { ok: result.out.ok, message: result.out.message };
+}
+
+type InstallerResult = { ok: boolean; stdout: string; stderr: string };
+
+// The unified installer also creates agent and cursor-agent aliases and rewrites
+// update settings. Run its checksum and version checks in a throwaway home.
+// Keep just the executable on Uuli's search path, without replacing any files.
+export async function stageGrokInstaller(
+  home: string,
+  launch: (where: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<InstallerResult>
+) {
+  const stage = await realpath(await mkdtemp(join(home, '.uuli-install-')));
+  try {
+    const result = await launch({
+      cwd: stage,
+      env: { ...installerEnv(stage), TMPDIR: stage, GROK_HOME: join(stage, '.grok') }
+    });
+    if (!result.ok) return result;
+    const binary = await realpath(join(stage, '.grok', 'bin', 'grok'));
+    const info = await lstat(binary);
+    if (
+      dirname(binary) !== join(stage, '.grok', 'downloads') ||
+      !/^agent-host-\d+\.\d+\.\d+-macos-(?:aarch64|x86_64)$/.test(basename(binary)) ||
+      !info.isFile() ||
+      !(info.mode & 0o100) ||
+      info.mode & 0o022
+    )
+      return { ...result, ok: false };
+    const profile = join(home, '.grok');
+    const bin = join(profile, 'bin');
+    for (const dir of [profile, bin]) {
+      await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'EEXIST') throw e;
+      });
+      if (!(await lstat(dir)).isDirectory() || !ownProfileDir(dir, home))
+        return { ...result, ok: false };
+    }
+    // Both paths live on the same volume. link fails atomically on any collision.
+    await link(binary, join(bin, 'grok'));
+    return result;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }
 
 export function installerEnv(home: string): NodeJS.ProcessEnv {
@@ -201,7 +248,7 @@ export function installerEnv(home: string): NodeJS.ProcessEnv {
 export async function verifiedInstall(
   script: string | null,
   digest: string,
-  start: (script: string) => Promise<{ ok: boolean; stderr: string; stdout: string }>,
+  start: (script: string) => Promise<InstallerResult>,
   found: () => boolean
 ) {
   if (!script)

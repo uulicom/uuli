@@ -5,7 +5,14 @@ import { acpDriver } from './acp-driver.ts';
 import { windowsBridge, type WindowsBridge } from './windows.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
 import type { Fields } from '../../diagnostic-events.ts';
-import { acpCategory, registration, agentSignal, managedTools, verifyLaunch } from './registry.ts';
+import {
+  acpCategory,
+  registration,
+  agentSignal,
+  managedTools,
+  sessionFolder,
+  verifyLaunch
+} from './registry.ts';
 
 export async function registeredTurn(
   t: AgyTurn & { acpChatReply?: boolean },
@@ -40,7 +47,7 @@ export async function registeredTurn(
     ...t,
     acpChatReply: t.acpChatReply && !worker && !t.guest,
     signal,
-    cwd: session?.worktree ? session.folder : t.cwd,
+    cwd: sessionFolder(entry, t.cwd, session?.worktree ? session.folder : undefined),
     live: managedTools(entry.connection) ? t.live : undefined
   };
   const scratch = process.platform === 'win32' ? providerTemp() : undefined;
