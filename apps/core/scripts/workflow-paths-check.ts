@@ -1379,6 +1379,200 @@ try {
       path: process.env.UULI_TEAM_PREVIEW + '-reply-narrow.png',
       animations: 'disabled'
     });
+  // Seven workers share one changed starting copy. Review and approve it once.
+  const recoveryTasks = Array.from({ length: 7 }, (_, i) => 'start-' + i);
+  const shared = [
+    { id: 'source', name: 'Combine components', dependsOn: [], agentId: 'builtin-reviewer' },
+    ...recoveryTasks.map((id, i) => ({
+      id,
+      name: [
+        'Keyboard navigation',
+        'Edit controls',
+        'History',
+        'Formatting',
+        'Accessibility',
+        'Layout',
+        'Regression tests'
+      ][i],
+      agentId: 'builtin-builder',
+      dependsOn: ['source']
+    }))
+  ];
+  const paused = {
+    id: 'b&c',
+    parent: 'demo',
+    managed: true,
+    paths: true,
+    title: 'Add calculator history',
+    stage: shared[1].name,
+    status: 'interrupted',
+    runstate: 'interrupted',
+    task: recoveryTasks[0],
+    version: 3,
+    chain: shared.map((s) => s.name),
+    idx: 1,
+    started: new Date().toISOString(),
+    tokens: '0',
+    agent: 'builtin-builder',
+    cli: 'codex',
+    child: 'worker-0'
+  };
+  const decisions: { decision: string; integration?: unknown }[] = [];
+  let recoveryProblem = '';
+  let rejectReview = false;
+  await page.route(origin + 'api/agents?folder=*', (r) => r.fulfill({ json: [paused] }));
+  await page.route(origin + 'api/agents?details=start-0', (r) =>
+    r.fulfill({
+      json: {
+        version: 3,
+        stages: shared,
+        profiles: [],
+        events: [],
+        steps: [
+          {
+            stage: 'source',
+            task: 'earlier',
+            agent: 'builtin-reviewer',
+            status: 'completed',
+            summary:
+              'The core controls are ready. I combined the changes and checked the new layout.',
+            attempt: 1
+          },
+          ...recoveryTasks.map((task, i) => ({
+            stage: task,
+            task,
+            child: 'worker-' + i,
+            agent: 'builtin-builder',
+            status: 'interrupted',
+            summary: 'Repeated worker warning',
+            attempt: 1
+          }))
+        ],
+        integration: {
+          task: 'shared-task',
+          digest: 'reviewed-copy',
+          recovery: {
+            source: shared[0].name,
+            sourceChat: 'original-chat',
+            tasks: recoveryTasks,
+            count: 7,
+            problem: recoveryProblem || undefined
+          },
+          files: recoveryProblem
+            ? []
+            : [
+                {
+                  name: 'src/history.js',
+                  before: 'export const limit = 5;\n',
+                  text: 'export const limit = 20;\n',
+                  why: null
+                },
+                {
+                  name: 'src/controls.css',
+                  before: null,
+                  text: '.controls { display: grid; }',
+                  why: null
+                }
+              ]
+        }
+      }
+    })
+  );
+  await page.route(origin + 'api/agents', (r) => {
+    if (rejectReview)
+      return r.fulfill({ status: 409, json: { error: 'Starting files changed again' } });
+    decisions.push(r.request().postDataJSON());
+    return r.fulfill({ json: { ok: true } });
+  });
+  const reviewStyles = String(styles.source);
+  async function pausedTeam() {
+    await page.goto(destination);
+    await page.addStyleTag({ content: reviewStyles });
+    await page.evaluate(async (agents) => {
+      const url = '/fixture.js';
+      const { mount, Activity } = await import(url);
+      document.documentElement.classList.add('dark');
+      mount(Activity, {
+        target: document.body,
+        props: { folder: 'my folder', library: { agents } }
+      });
+    }, agents);
+  }
+  await page.setViewportSize({ width: 1250, height: 800 });
+  await pausedTeam();
+  const recovery = team.getByRole('region', { name: 'Shared starting copy' });
+  const openFiles = recovery.getByRole('button', { name: 'Review starting files' });
+  await recovery.getByRole('heading', { name: '7 steps paused before starting' }).waitFor();
+  assert.equal(await team.getByText('Repeated worker warning').count(), 0);
+  assert.equal(await openFiles.count(), 1);
+  await team.getByText(/The core controls are ready/).waitFor();
+  if (process.env.UULI_TEAM_PREVIEW)
+    await page.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-paused.png',
+      animations: 'disabled'
+    });
+  await openFiles.click();
+  const resumeDialog = page.getByRole('dialog', { name: paused.title });
+  const resumeSteps = resumeDialog.getByRole('button', { name: 'Resume 7 steps' });
+  assert(await resumeSteps.isDisabled());
+  assert.equal(await resumeDialog.locator('pre').count(), 0);
+  await resumeDialog.getByText('src/history.js').click();
+  await resumeDialog.getByText(/-export const limit = 5/).waitFor();
+  await resumeDialog.getByText(/\+export const limit = 20/).waitFor();
+  await resumeDialog.getByText('src/controls.css').click();
+  await resumeDialog.getByText(/display: grid/).waitFor();
+  const useFiles = resumeDialog.getByRole('checkbox', { name: /Use these exact files/ });
+  await useFiles.check();
+  if (process.env.UULI_TEAM_PREVIEW)
+    await resumeDialog.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-files.png',
+      animations: 'disabled'
+    });
+  await page.keyboard.press('Escape');
+  await resumeDialog.waitFor({ state: 'detached' });
+  assert.equal(decisions.length, 0);
+  await page.setViewportSize({ width: 356, height: 720 });
+  assert(await recovery.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await openFiles.click();
+  assert(await resumeSteps.isDisabled());
+  await useFiles.check();
+  assert(await resumeDialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.env.UULI_TEAM_PREVIEW)
+    await resumeDialog.screenshot({
+      path: process.env.UULI_TEAM_PREVIEW + '-files-narrow.png',
+      animations: 'disabled'
+    });
+  await resumeSteps.click();
+  await resumeDialog.waitFor({ state: 'detached' });
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].decision, 'resume');
+  assert.deepEqual(decisions[0].integration, { task: 'shared-task', digest: 'reviewed-copy' });
+  rejectReview = true;
+  await openFiles.click();
+  await useFiles.check();
+  await resumeSteps.click();
+  await resumeDialog.getByRole('alert').waitFor();
+  assert(await resumeSteps.isDisabled());
+  await page.keyboard.press('Escape');
+  await resumeDialog.waitFor({ state: 'detached' });
+  rejectReview = false;
+  recoveryProblem =
+    'A file is no longer available. Check the original steps before starting again.';
+  await openFiles.click();
+  await resumeDialog.getByText(recoveryProblem).waitFor();
+  assert(await resumeSteps.isDisabled());
+  await pausedTeam();
+  await recovery.getByText(/A file is no longer available/).waitFor();
+  assert.equal(await openFiles.count(), 0);
+  assert.equal(
+    await recovery.getByRole('link', { name: 'Open chat' }).getAttribute('href'),
+    '/chats/original-chat'
+  );
+  await recovery.getByText('Stop run').click();
+  const stopped = page.waitForResponse(origin + 'api/agents');
+  await recovery.getByRole('button', { name: 'Confirm stop' }).click();
+  await stopped;
+  assert.equal(decisions.at(-1)?.decision, 'cancel');
   // A large expansion should reveal the active worker in either layout.
   await page.goto(origin);
   await page.addStyleTag({ content: String(styles.source) });
@@ -1435,7 +1629,7 @@ try {
   await checkSelected();
   assert.deepEqual(errors, []);
   console.log(
-    'Verified editing, save, reopen, out-of-order progress, parallel numbering, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
+    'Verified editing, save, reopen, out-of-order progress, parallel numbering, shared starting copies, Auto and undo, launch approval, folder saves, first-chat setup, watch links, switching workers, numbered mentions, live activity separate from posts, return to team chat, direct send, retry, the parent reply and the run overview.'
   );
 } finally {
   await browser.close();

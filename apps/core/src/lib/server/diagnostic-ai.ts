@@ -348,6 +348,8 @@ export const aiEvents = {
       'expanded',
       'revising',
       'integrated',
+      'continued',
+      'recovered',
       'conflict',
       'refused'
     ])

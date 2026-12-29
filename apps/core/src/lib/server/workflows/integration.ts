@@ -1,4 +1,5 @@
 import { diffArrays } from 'diff';
+import type { Review, RecoveryGrant } from './recovery.ts';
 import { join } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import type { AccessChoice } from '@uuli/contract';
@@ -94,7 +95,7 @@ function file(tree: Worktree, name: string, access: AccessChoice) {
   return { path, home: c.home, text };
 }
 
-async function capture(tree: Worktree, access: AccessChoice) {
+export async function capture(tree: Worktree, access: AccessChoice) {
   const files = new Map<string, string>();
   let size = 0;
   for (const name of await integrationPaths(tree)) {
@@ -110,6 +111,24 @@ export async function sealInput(tree: Worktree, access: AccessChoice) {
 }
 
 export class IntegrationProblem extends Error {}
+class ChangedSeed extends IntegrationProblem {
+  input: Task;
+  tree: Worktree;
+  expected: string;
+  snapshot?: Awaited<ReturnType<typeof capture>>;
+  constructor(
+    input: Task,
+    tree: Worktree,
+    expected: string,
+    snapshot?: Awaited<ReturnType<typeof capture>>
+  ) {
+    super('Uuli couldn’t verify the starting files. Check the paused steps in Team chat.');
+    this.input = input;
+    this.tree = tree;
+    this.expected = expected;
+    this.snapshot = snapshot;
+  }
+}
 async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoice) {
   const stage = run.stages[run.current_stage_index];
   if (
@@ -160,8 +179,15 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
       src.folder !== input.workspace.checkout
     )
       throw Error();
-    const { files, seal } = await capture(src, access);
-    if (seal !== input.workspace.seal)
+    const expected = (id === seed && input.workspace.continuationSeal) || input.workspace.seal;
+    const startingCopy = id === seed && !stage.integrate;
+    const snapshot = await capture(src, access).catch((err) => {
+      if (startingCopy) throw new ChangedSeed(input, src, expected);
+      throw err;
+    });
+    const { files, seal } = snapshot;
+    if (startingCopy && seal !== expected) throw new ChangedSeed(input, src, expected, snapshot);
+    if (seal !== expected)
       throw new IntegrationProblem(
         'An input changed after its worker finished. Restore the reviewed changes in that worktree before combining.'
       );
@@ -244,6 +270,13 @@ async function prepare(run: Run, task: Task, tree: Worktree, access: AccessChoic
 // Reconstruct the preview for interrupted runs too, including older versions
 // which stopped at a generic error before writing the first file.
 export async function integrationReview(id: string, version: number) {
+  return (await reviewForResume(id, version))?.review;
+}
+
+export async function reviewForResume(
+  id: string,
+  version: number
+): Promise<{ review: Review; grant?: RecoveryGrant } | undefined> {
   const mem = await memory();
   const run = (
     await mem.db.query<Run>(
@@ -271,8 +304,16 @@ export async function integrationReview(id: string, version: number) {
     access.aiReadsText === false
   )
     return;
-  const { files, digest } = await prepare(run, task, tree, access);
-  if (files.length) return { files, digest, task: task.id };
+  const { visibleRun } = await import('./autonomy.ts');
+  if (!(await visibleRun(mem.db, run))) return;
+  try {
+    const { files, digest } = await prepare(run, task, tree, access);
+    if (files.length) return { review: { files, digest, task: task.id } };
+  } catch (err) {
+    if (!(err instanceof ChangedSeed)) throw err;
+    const { recoveryReview } = await import('./recovery.ts');
+    return recoveryReview(mem.db, run, task, err.input, err.tree, err.expected, err.snapshot);
+  }
 }
 
 export async function combineWorktrees(worker: Worker, session: Session, access: AccessChoice) {

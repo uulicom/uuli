@@ -906,6 +906,27 @@ async function execute(worker: Worker) {
     });
     const pendingFiles = () => fileInputPending(id, task.id, session?.id);
     worker.pendingInput = () => decisions > 0 || pendingFiles();
+    // Remember the verified integration before a later step works in its checkout.
+    const continuation =
+      writing &&
+      tree &&
+      session &&
+      stage.dependsOn &&
+      task.workspace.mode === 'shared_worktree' &&
+      choice.mode !== 'plan' &&
+      !hidden
+        ? await (
+            await import('./continuation.ts')
+          )
+            .startContinuation(
+              mem.db,
+              run,
+              task,
+              { chat: id, session: session.id, tree, signal: worker.controller.signal },
+              latest
+            )
+            .catch(() => undefined)
+        : undefined;
     const answer = await workflowUsage.run(usage, () =>
       say(id, trigger, {
         internalPrompt: true,
@@ -1031,7 +1052,15 @@ async function execute(worker: Worker) {
     if (state === 'paused_quota') await recordReset();
     if (state === 'completed' && stage.role === 'review' && stage.workers.length > 1)
       await signOff(worker, result);
-    else await settle(mem.db, task, result, state);
+    else {
+      const fresh =
+        continuation && state === 'completed' && !worker.controller.signal.aborted
+          ? await mem.getSetting<AccessChoice>('access')
+          : undefined;
+      const update =
+        fresh && continuation ? await continuation(fresh).catch(() => undefined) : undefined;
+      await settle(mem.db, task, result, state, [], update);
+    }
     const next = stage.dependsOn
       ? run.stages.find((s) => s.workspace.fromStageId === stage.id)?.workspace
       : run.stages[run.current_stage_index + 1]?.workspace;
@@ -1320,6 +1349,11 @@ export async function resume(
   integration?: { task: string; digest: string }
 ) {
   const db = (await memory()).db;
+  const pending =
+    !reply && !switchTo
+      ? await (await import('./integration.ts')).reviewForResume(id, version).catch(() => undefined)
+      : undefined;
+  if (pending?.review.recovery && (!integration || !pending.grant)) return false;
   if (integration) {
     if (
       reply ||
@@ -1328,8 +1362,7 @@ export async function resume(
       typeof integration.digest !== 'string'
     )
       return false;
-    const { integrationReview } = await import('./integration.ts');
-    const review = await integrationReview(id, version).catch(() => undefined);
+    const review = pending?.review;
     if (!review || review.task !== integration.task || review.digest !== integration.digest)
       return false;
   }
@@ -1346,6 +1379,19 @@ export async function resume(
     if (integration) {
       const stage = run.stages[run.current_stage_index];
       if (run.status !== 'interrupted' || !(stage.integrate || stage.seedFrom)) return false;
+      if (pending?.grant) {
+        const { acceptRecovery } = await import('./recovery.ts');
+        if (!(await acceptRecovery(tx, run, pending.grant))) return false;
+        await event(
+          tx,
+          run.id,
+          'starting_files_reviewed',
+          { count: pending.grant.tasks.length },
+          integration.task
+        );
+        await transition(tx, run, 'running');
+        return true;
+      }
       const grant = await tx.query(
         "update workflow_tasks set workspace=workspace||jsonb_build_object('integrationApproval',$1::text) where id=$2 and run_id=$3 and stage_id=$4 and status='interrupted' returning id",
         [integration.digest, integration.task, id, run.stages[run.current_stage_index].id]
@@ -1402,6 +1448,8 @@ export async function resume(
     await transition(tx, run, 'running');
     return true;
   });
+  if (ok && pending?.grant)
+    (await import('../diagnostics.ts')).record('team.paths', { outcome: 'recovered' });
   if (ok) await restoreWorkflowInputs(db, id);
   return ok;
 }
