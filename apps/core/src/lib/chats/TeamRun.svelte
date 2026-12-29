@@ -17,6 +17,9 @@
         shown: string[];
         more: string[];
         selected: string;
+        mapVisible: boolean;
+        mapStep: string;
+        collapsed: boolean;
         draft: Draft;
       }
     | undefined;
@@ -26,6 +29,7 @@
   import { AI_NAME } from './progress.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
   import TeamGraph from './TeamGraph.svelte';
+  import TeamMap from './TeamMap.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import { teamRows, teamFeed, splitUpdate, teamMentions, type TeamRow } from './team-feed.ts';
   import PlanHistory from './PlanHistory.svelte';
@@ -197,6 +201,10 @@
   let shown = $state<string[]>(previous?.shown ?? []);
   let more = $state<string[]>(previous?.more ?? []);
   let selected = $state(previous?.selected ?? '');
+  let mapVisible = $state(previous?.mapVisible ?? false);
+  let mapStep = $state(previous?.mapStep ?? '');
+  let collapsed = $state(previous?.collapsed ?? false);
+  const mapping = $derived(mapVisible && !hidden && !problem && stages.length > 0);
   function toggle(id: string) {
     shown = shown.includes(id) ? shown.filter((value) => value !== id) : [...shown, id];
   }
@@ -280,6 +288,9 @@
       shown: [...shown],
       more: [...more],
       selected,
+      mapVisible,
+      mapStep,
+      collapsed,
       draft
     };
   });
@@ -295,6 +306,7 @@
     row?.scrollIntoView({ block: 'center' });
   }
   $effect(() => {
+    void mapping;
     void entries.length;
     void entries.at(-1)?.id;
     void status;
@@ -381,6 +393,20 @@
       {ticket.title}
     </h1>
     {#if !hidden}
+      {#if stages.length}
+        <button
+          type="button"
+          aria-pressed={mapping}
+          title={mapping ? 'Back to Team chat' : 'Show work map'}
+          class="pressable inline-flex items-center gap-1.5 rounded-8 px-2.5 py-1.5 text-small font-medium hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
+          onclick={() => {
+            expanded = false;
+            mapVisible = !mapping;
+          }}
+        >
+          <Icon name="flow" size={16} />Work map
+        </button>
+      {/if}
       <span
         class="status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 {label &&
         !finished
@@ -439,7 +465,19 @@
     {#if !hidden && !finished}<RunAlerts {ticket} />{/if}
     <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
   </div>
-  <div class="body flex-1 grid min-h-0 min-w-0">
+  <div class="body flex-1 grid min-h-0 min-w-0" class:mapping>
+    {#if mapping}
+      <TeamMap
+        rows={stages}
+        bind:selected={mapStep}
+        bind:collapsed
+        current={ticket.idx}
+        onChat={(id) => {
+          mapVisible = false;
+          if (id) void jump(id);
+        }}
+      />
+    {/if}
     <section class="min-h-0 min-w-0 flex flex-col" aria-label="Team chat">
       <div class="feed-title inset flex items-center gap-3 pt-5 pb-3">
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
@@ -1139,7 +1177,34 @@
     max-inline-size: calc(54rem + clamp(3rem, 8cqi, 5rem));
     margin-inline: auto;
   }
+  .body.mapping {
+    grid-template-columns: minmax(0, 1fr) clamp(23rem, 36cqi, 34rem);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .mapping > aside,
+  .compact:has(+ .mapping) {
+    display: none;
+  }
+  .mapping > section {
+    grid-area: 2/2;
+  }
+  .mapping .inset {
+    padding-inline: 1.125rem;
+  }
+  .mapping .decision {
+    margin-inline-start: 0;
+  }
+  .mapping .feed-title {
+    flex-wrap: wrap;
+  }
   @container (max-width:49rem) {
+    .body.mapping {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .mapping > section {
+      display: none;
+    }
     .status {
       display: none;
     }
