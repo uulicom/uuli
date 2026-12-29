@@ -975,7 +975,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     };
     await setAccess(access);
     const profileDir = join(home, '.grok-guest');
-    mkdirSync(profileDir);
+    mkdirSync(profileDir, { mode: 0o700 });
     writeFileSync(
       join(profileDir, 'auth.json'),
       JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
@@ -1578,7 +1578,7 @@ describe('no AI picked', () => {
 test('a call that leaves user settings out gives back only their sign-in part', async () => {
   // An invented work login that signs in through a key command and a company gateway.
   const dir = join(home, '.claude-work');
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const settings = (body: unknown) =>
     writeFileSync(join(dir, 'settings.json'), JSON.stringify(body));
   settings({
@@ -1637,7 +1637,7 @@ test('a call that leaves user settings out gives back only their sign-in part', 
 
 test('Unified and legacy Grok stream chat and return structured results in fresh, private runs', async () => {
   const profileDir = join(home, '.grok');
-  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   writeFileSync(
     join(profileDir, 'auth.json'),
     JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
@@ -1747,7 +1747,7 @@ test('Unified and legacy Grok stream chat and return structured results in fresh
 test('Grok Auto alone runs in an approved checkout, resumes a thread and counts the last context', async () => {
   const profileDir = join(home, '.grok-project');
   const folder = join(home, 'Garden');
-  mkdirSync(profileDir);
+  mkdirSync(profileDir, { mode: 0o700 });
   mkdirSync(folder);
   writeFileSync(
     join(profileDir, 'auth.json'),
@@ -1919,7 +1919,7 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
 
 test('a missing Grok login asks for sign-in before sending the chat', async () => {
   const profileDir = join(home, '.grok-missing');
-  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   useCliRunner(async (run) => {
     assert.deepEqual(run.args, ['--version']);
     return { stdout: 'grok 1.0.77', stderr: '', code: 0, timedOut: false };
@@ -1930,7 +1930,7 @@ test('a missing Grok login asks for sign-in before sending the chat', async () =
 
 test('a Grok version without prompt files cannot receive the prompt', async () => {
   const profileDir = join(home, '.grok');
-  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   let runs = 0;
   useCliRunner(async (run) => {
     runs++;
