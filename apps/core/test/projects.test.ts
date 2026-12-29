@@ -142,7 +142,7 @@ test(
   }
 );
 test(
-  'one project approval can launch isolated named and inline workers',
+  'project approval respects platform support for isolated named and inline workers',
   { timeout: 180_000 },
   async (t) => {
     const { workflowUsage } = await import('#lib/server/ai/ledger.ts');
@@ -242,9 +242,24 @@ test(
     const spawn = (who: string | { provider: string; model: string; reasoning: string }) =>
       orchestration(turn, 'spawn_worker', { who, task: 'Build it', mode: 'ask' });
     const result = await spawn('builtin-builder');
+    const spec = { provider: 'codex', model: 'gpt-5.4', reasoning: 'xhigh' };
+    if (process.platform === 'win32') {
+      // Windows supports individual worktrees, but team Git is unavailable.
+      for (const denied of [result, await spawn(spec)]) {
+        assert.ok(denied.refused, JSON.stringify(denied));
+        assert.match(JSON.stringify(denied), /worktree_create_failed/);
+      }
+      closeTurn(turn);
+      assert.equal(read(), undefined);
+      assert.equal(calls.size, 0);
+      const runs = await mem.db.query('select id from workflow_runs where parent_chat_id=$1', [
+        parent
+      ]);
+      assert.equal(runs.rows.length, 0);
+      return;
+    }
     assert.ok(result.waiting, JSON.stringify(result));
     assert.equal(read(), undefined);
-    const spec = { provider: 'codex', model: 'gpt-5.4', reasoning: 'xhigh' };
     const next = await spawn(spec);
     assert.equal(read(), undefined);
     closeTurn(turn);

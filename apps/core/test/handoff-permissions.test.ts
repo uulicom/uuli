@@ -135,10 +135,12 @@ test('changing posture cancels delegated work, keeps the same turn lifetime and 
   for (const blocked of [
     'git push',
     'git -C . push origin main',
+    'git -c user.name=Builder -C . commit',
     'node --version && git commit -am demo',
     'gh pr create'
   ])
     assert.ok(!workerCommandSignal(managed, blocked));
+  assert.ok(workerCommandSignal(managed, 'git ' + '-c color.ui=no '.repeat(64) + 'status'));
   assert.ok(workerPreviewsAllowed(managed));
   const command = workerCommandSignal(managed, 'node --version');
   const preview = workerPreviewSignal(managed);

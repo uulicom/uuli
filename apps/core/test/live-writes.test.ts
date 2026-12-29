@@ -2299,11 +2299,19 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const second = supervise(
         workerPreviewSession(session),
         {
-          command: '(echo changed > preview-write.txt) && exit 31; ' + spec.command,
+          command:
+            '(echo changed > "$SOURCE_CHECKOUT/preview-write.txt") && exit 31; ' +
+            'echo generated > preview-write.txt || exit 32; ' +
+            spec.command,
           port: secondPort
         },
         async () => true,
-        { variables: {}, workerBindings: false, grant: grant.signal, portClaim }
+        {
+          variables: { SOURCE_CHECKOUT: session.folder },
+          workerBindings: false,
+          grant: grant.signal,
+          portClaim
+        }
       );
       async function checkReady(s: typeof server) {
         let url;

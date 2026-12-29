@@ -317,7 +317,8 @@ function followWorkerEdits(folder: string, dest: string, sandbox: string[], sign
           '--exclude=*.keychain*',
           '--exclude=*.gpg',
           '--exclude=*.asc',
-          folder + '/',
+          '--',
+          './',
           dest + '/'
         ],
         { cwd: folder, env: { PATH: '/usr/bin:/bin' }, ms: 15000, signal: done, keep: 0 }

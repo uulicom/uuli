@@ -421,7 +421,9 @@ test('a joined builder sees project evidence and can only propose work for revie
         const card = permitAsks()[0];
         assert.ok(card?.chats);
         assert.equal(card.chats.tasks[0].agentId, 'builtin-builder');
-        assert.match(JSON.stringify(await proposal), /waiting for the user/);
+        const { result } = await proposal;
+        assert.equal(result._meta['uuli/outcome'], 'waiting');
+        assert.match(result.content[0].text, /"status":"awaiting_approval"/);
         assert.equal(await answerHandoff(card.id, card.code, false), 'declined');
       } else {
         await mem.setSetting('access', access);

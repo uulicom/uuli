@@ -277,7 +277,7 @@ export function workerPreviewSignal(session: Session) {
 // Reject direct requests early with an actionable error. The sandbox, not
 // shell parsing, prevents checkout writes and network access by subprocesses.
 export function workerPublishCommand(command: string) {
-  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:(?:-C|-c)\s+\S+\s+|--\S+\s+)*(?:push|commit)|gh(?:\.exe)?\s+pr\s+(?:create|merge))(?=$|[\s;|&])/i.test(
+  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|gh(?:\.exe)?\s+pr\s+(?:create|merge))(?=$|[\s;|&])/i.test(
     command
   );
 }
