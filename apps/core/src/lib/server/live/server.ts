@@ -2037,7 +2037,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 
 const SESSION_ON = (turn: LiveTurn) =>
   turn.write?.session && workerMode(turn.write.session) === 'auto'
-    ? ' Work only inside the assigned isolated checkout. Local edits, binary files (write_file with encoding base64), moves, deletions and supported offline checks are approved. Never publish, install global tools or access secrets.'
+    ? ' Work only inside the assigned isolated checkout. Local edits, binary files (write_file with encoding base64), moves, deletions and sandboxed commands are approved. Never publish, install global tools or access secrets.'
     : (turn.write?.session
         ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${!available('live-commands') && !desktopBoxAvailable() ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
         : '') +
@@ -2051,7 +2051,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
       description: turn.workflowPreview
         ? 'Reuse the temporary preview across edits. If startup fails, use start again when offered. Check status. For a project dev script that reads PORT use start with command alone, e.g. npm run dev. Otherwise call lease, then start with that port and matching command flags. You can also request a saved offline configuration by name. Read logs, ' +
           (guest ? '' : 'inspect the page without opening a browser, ') +
-          'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. On Mac an Auto worker missing project dependencies can use run_command once at the checkout root for the matching package manager install, e.g. npm ci with a lockfile or npm install without one. Uuli checks whether the Auto approval includes setup and asks only if needed. If blocked, report it and stop. Never background a command or cycle through ports.'
+          'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. Auto permits up to six starts or restarts per worker turn. Use restart by port or saved configuration to reload edits. Use run_command to install missing dependencies if approved. Never background commands.'
         : guest
           ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, port discovery or inspection. Restart to see saved changes. Use Default to open.'
           : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
@@ -2063,7 +2063,8 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           'status',
           'logs',
           'stop',
-          ...(turn.workflowPreview ? [] : (['restart', 'open'] as const)),
+          'restart',
+          ...(turn.workflowPreview ? [] : (['open'] as const)),
           ...(guest ? [] : ['inspect' as const])
         ] as const),
         command: z.string().trim().min(1).max(500).optional(),
@@ -2076,7 +2077,10 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
       const target = turn.workflowPreview ? { ...turn, write: turn.workflowPreview } : turn;
       if (
         turn.workflowPreview &&
-        (!(await previewAllowed(target)) || input.action === 'open' || input.action === 'restart')
+        (!(await previewAllowed(target)) ||
+          input.action === 'open' ||
+          (input.action === 'restart' &&
+            (!target.write?.session || workerMode(target.write.session) !== 'auto')))
       )
         return answer(turn, 'dev_server', async () =>
           said('Use a current workflow session to start, inspect or stop a managed preview.')
@@ -2467,9 +2471,9 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     return;
   }
   const teammate = !!turn.chat && workflowWorkers.has(turn.chat);
-  const workerBox = teammate && !guest && workerMode(turn.write.session) === 'auto';
+  const workerBox = teammate && workerMode(turn.write.session) === 'auto';
   const box = workerBox
-    ? 'Run offline checks in the assigned checkout. Use relative paths. For Node projects, generated files and caches are temporary. Use file tools for persistent edits and dev_server for browser checks. If project dependencies are missing, run the matching standalone install once at the checkout root (npm ci with a lockfile, npm install without one). Uuli checks approval. Do not install global tools, use credentials, commit or publish.'
+    ? 'Run local shell commands in the writable isolated checkout. Use relative paths. Use dev_server for browser checks. Run project installs as separate commands when enabled. Package scripts run in the same sandbox. Do not install global tools, use credentials, commit or publish.'
     : guest
       ? 'Commands run offline in a temporary copy of the work session. Output is returned but changes are discarded. Use file tools to save edits. Named package scripts run directly without pre/post hooks. Downloads, credentials, and host commands are unavailable.'
       : `The sandbox finds project tools on PATH and has a fresh temporary HOME for each run. Shell commands never inherit Keychain values. Use folder_settings verify_cli to check a saved account. Use working-directory paths for project files. Writes stay in ${turn.write.session.shown} (never its .git) and temporary storage. Localhost only. Cannot open apps. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;

@@ -16,7 +16,8 @@ import { workflowUsage } from '../ai/ledger.ts';
 import { providerHealth } from '../ai/health.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { workerLimited } from '../ai/plan-usage.ts';
-import { watchPermits } from '../ai/permits.ts';
+import { stopRunPreviews } from '../live/dev-server.ts';
+import { watchPermits, removeHandoff, syncWorkflowInputs } from '../ai/permits.ts';
 import { watchDecisions } from '../decision-time.ts';
 import { record } from '../diagnostics.ts';
 import {
@@ -27,9 +28,9 @@ import {
   updateWorkerMode
 } from '../live/worker-grants.ts';
 import { canElevate } from './modes.ts';
+import { projectLink } from '../live/scope.ts';
 import { addable } from '../live/write-scope.ts';
-import { shown } from '../live/scope.ts';
-import { readHome } from '../homes.ts';
+
 import { envelopePermissions } from '../live/worker-grants.ts';
 import { sessionOf } from '../live/session.ts';
 import { visibleRun } from './autonomy.ts';
@@ -334,7 +335,7 @@ async function execute(worker: Worker) {
         [task.id, JSON.stringify({ checkout: session.folder })]
       );
       // Chat links use the library spelling. Keep absolute paths for Git and grants.
-      await mem.setSetting(projectKey(id), shown(session.worktree.source, readHome()));
+      await mem.setSetting(projectKey(id), projectLink(session.worktree.source));
       await mem.setSetting(isolationKey(id), true);
       return session;
     });
@@ -676,27 +677,44 @@ export async function drain() {
   }
 }
 
-export async function cancelRun(id: string, version: number, reply?: InputReply, parent?: string) {
+// A stop targets a stable run id. Only a submitted answer needs the
+// question's version. Do not hold the transaction open for process exit.
+export async function stopRun(
+  id: string,
+  parent?: string,
+  answer?: { version: number; reply: InputReply }
+) {
   const db = (await memory()).db;
   const ok = await db.transaction(async (tx) => {
     const run = await locked(tx, id);
-    if (
-      !run ||
-      run.version !== version ||
-      (parent && parent !== run.parent_chat_id) ||
-      ['completed', 'failed', 'cancelled'].includes(run.status)
-    )
+    if (!run || (parent && parent !== run.parent_chat_id)) return false;
+    if (answer && (answer.version !== run.version || !(await recordInput(tx, run, answer.reply))))
       return false;
-    if (reply && !(await recordInput(tx, run, reply))) return false;
+    const { stopCoordination } = await import('../chats.ts');
+    const line = stopCoordination(run.parent_chat_id, id);
+    cancelWake(id, true);
+    stopRunPreviews(id);
+    if (line) await tx.query('delete from chat_questions where source=$1', [line]);
+    const pending = await tx.query<{ id: string }>(
+      "update workflow_proposals set status='declined',proposal=null where status='waiting' and proposal->>'runId'=$1 returning id",
+      [id]
+    );
+    for (const p of pending.rows) removeHandoff(p.id);
     await cancelTasks(tx, [id]);
-    await transition(tx, run, 'cancelled');
+    if (!['completed', 'failed', 'cancelled'].includes(run.status))
+      await transition(tx, run, 'cancelled');
     return true;
   });
   if (ok) {
-    cancelWake(id);
-    await restoreWorkflowInputs(db, id);
+    syncWorkflowInputs([], id);
+    void restoreWorkflowInputs(db, id);
+    record('chat.workerReview', { outcome: 'cancelled' });
   }
   return ok;
+}
+
+export function cancelRun(id: string, version: number, reply?: InputReply, parent?: string) {
+  return stopRun(id, parent, reply && { version, reply });
 }
 
 export async function steer(tx: Tx, run: Run, task: Task, message: string, answer = false) {

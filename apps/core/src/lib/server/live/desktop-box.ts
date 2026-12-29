@@ -1,10 +1,11 @@
-// Guest checks run on disposable copies. The native launcher is the sole entry
+// Only Auto team commands receive their registered checkout. Other guest checks run on disposable copies. The native launcher is the sole entry
 // point. The host never interprets the project's shell text.
 import { startProjectBox } from '@uuli/platform';
 import { constants, existsSync } from 'node:fs';
 import {
   chmod,
   copyFile,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -23,6 +24,7 @@ import type { BoxResult, runBoxed } from './box.ts';
 import { worktreeDesktop } from '../homes.ts';
 import { boxRunning } from './guard.ts';
 import { inside, refusalOf } from './scope.ts';
+import { installSource, registryRelay } from './proxy.ts';
 import { relay, relaySource } from './desktop-relay.ts';
 export { desktopPreviewOwned } from './desktop-relay.ts';
 
@@ -150,7 +152,72 @@ export async function packageCommand(cwd: string, command: string) {
   return entry + (match[3] ? ' ' + match[3] : '');
 }
 
-async function environment(root: string, cwd: string, preview: Options['preview']) {
+// Never copy any executable or user config from the caller's PATH. Use
+// only the package tools installed alongside the desktop Node runtime.
+async function packageTools(tools: string, windows: boolean) {
+  const runtime = dirname(process.execPath);
+  const modules = windows
+    ? join(runtime, 'node_modules')
+    : join(runtime, '..', 'lib', 'node_modules');
+  for (const [pkg, bins] of Object.entries({
+    npm: { npm: 'npm-cli.js', npx: 'npx-cli.js' },
+    pnpm: { pnpm: 'pnpm.cjs' },
+    yarn: { yarn: 'yarn.js' }
+  })) {
+    const from = join(modules, pkg);
+    if (!existsSync(from)) continue;
+    const dest = join(tools, pkg + '-lib');
+    await cp(from, dest, { recursive: true, verbatimSymlinks: true });
+    for (const [name, entry] of Object.entries(bins)) {
+      const cli = pkg + '-lib/bin/' + entry;
+      await writeFile(
+        join(tools, name + (windows ? '.cmd' : '')),
+        windows
+          ? '@"%~dp0node.exe" "%~dp0' + cli + '" %*\r\n'
+          : '#!/bin/sh\nexec "$(dirname "$0")/node" "$(dirname "$0")/' + cli + '" "$@"\n',
+        { mode: 0o700, flag: 'wx' }
+      );
+    }
+  }
+}
+
+// Do not expose existing login material or allow an inherited ACL to
+// affect a file with another name outside the checkout.
+async function reviewCheckout(folder: string, signal?: AbortSignal) {
+  let left = 300000;
+  async function visit(path: string, depth: number) {
+    if (depth > 80 || --left < 0) throw Error('limit');
+    signal?.throwIfAborted();
+    const st = await lstat(path);
+    if (st.isSymbolicLink() && process.platform === 'linux') return; // Landlock checks the target.
+    if ((await realpath(path)) !== path || (!st.isDirectory() && (!st.isFile() || st.nlink !== 1)))
+      throw Error('link');
+    if (st.isDirectory()) {
+      const files = await readdir(path);
+      for (const name of files) {
+        if (
+          /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(rsa|dsa|ecdsa|ed25519)|.*\.(?:p8|pem|key|p12|pfx|kdbx|keystore|jks))$/i.test(
+            name
+          ) &&
+          !/^\.env\.(?:example|sample|template)$/i.test(name)
+        )
+          throw Error('private');
+      }
+      for (let i = 0; i < files.length; i += 16) {
+        await Promise.all(files.slice(i, i + 16).map((name) => visit(join(path, name), depth + 1)));
+      }
+    }
+  }
+  await visit(folder, 0);
+}
+
+async function environment(
+  root: string,
+  cwd: string,
+  preview: Options['preview'],
+  auto = false,
+  install = false
+) {
   const bin = join(cwd, 'node_modules', '.bin');
   const windows = process.platform === 'win32';
   const tools = join(root, 'tools');
@@ -190,6 +257,17 @@ async function environment(root: string, cwd: string, preview: Options['preview'
       PATH: [tools, bin, join(system, 'System32')].join(delimiter)
     });
   } else env.PATH = [tools, bin, '/usr/bin', '/bin'].join(delimiter);
+  if (auto) {
+    await packageTools(tools, windows);
+    env.npm_config_cache = join(home, 'npm');
+    env.npm_config_audit = 'false';
+    if (install) {
+      delete env.npm_config_offline;
+      const preload = join(tools, 'registry.cjs');
+      await writeFile(preload, installSource, { flag: 'wx', mode: 0o600 });
+      env.NODE_OPTIONS = (env.NODE_OPTIONS ?? '') + ' --require ' + JSON.stringify(preload);
+    }
+  }
   if (preview) {
     const preload = join(tools, 'listen.cjs');
     await writeFile(preload, relaySource, { flag: 'wx', mode: 0o600 });
@@ -215,7 +293,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
   const preview = opts.preview;
   if (
     !desktopBoxAvailable() ||
-    opts.net ||
+    (opts.net && (!opts.autoWorktree || opts.net.kind !== 'packages' || !!preview)) ||
     opts.identity ||
     opts.connected ||
     preview?.internet ||
@@ -235,10 +313,12 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
   const root = await mkdtemp(join(tmpdir(), 'uuli-check-'));
   const ended = boxRunning(preview ? folder : undefined, preview?.developer);
   try {
-    await snapshotProject(folder, join(root, 'project'), opts.signal);
-    const copied = join(root, 'project', relative(folder, cwd));
-    const script = await packageCommand(copied, command);
-    const env = await environment(root, copied, preview);
+    const checkout = opts.autoWorktree ? folder : undefined;
+    if (checkout) await reviewCheckout(checkout, opts.signal);
+    else await snapshotProject(folder, join(root, 'project'), opts.signal);
+    const copied = checkout ? cwd : join(root, 'project', relative(folder, cwd));
+    const script = checkout ? command : await packageCommand(copied, command);
+    const env = await environment(root, copied, preview, !!checkout, !!opts.net);
     if (process.platform === 'win32') await writeFile(join(root, 'active'), '1', { flag: 'wx' });
     const ms = preview ? preview.remaining() : (opts.ms ?? 3600000);
     if (!Number.isFinite(ms) || ms <= 0 || opts.signal?.aborted)
@@ -246,7 +326,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     const linux = process.platform === 'linux';
     if (preview?.portClaim && !preview.portClaim.handoff(preview.port))
       return failed('The preview reservation changed. Nothing ran.');
-    const child = startProjectBox(root, relative(folder, cwd) || '.', script, env);
+    const child = startProjectBox(root, relative(folder, cwd) || '.', script, env, checkout);
     return await new Promise<BoxResult>((resolve) => {
       let timedOut = false,
         finished = false,
@@ -261,7 +341,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
             void unlink(join(root, 'active')).catch(() => {});
             setTimeout(() => {
               if (!finished) child.kill('SIGKILL');
-            }, 5000).unref();
+            }, 1900).unref();
           }
         } catch {
           /*Already stopped.*/
@@ -286,12 +366,15 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
       child.stderr.setEncoding('utf8').on('data', log);
       const disconnect = preview
         ? relay(child, preview.port, preview.onGroup, log, stop)
-        : undefined;
-      if (!preview) {
+        : opts.net
+          ? registryRelay(child, opts.net.hosts, log, stop)
+          : undefined;
+      if (!preview && !opts.net) {
         child.stdin.on('error', () => {}).end();
         child.stdout.setEncoding('utf8').on('data', log);
       }
       opts.signal?.addEventListener('abort', stop, { once: true });
+      if (opts.signal?.aborted) stop();
       child.once('error', () => finish(null, null));
       child.once('exit', (code, signal) => {
         if (linux) stop();
@@ -321,7 +404,9 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     });
   } catch {
     return failed(
-      'Uuli could not prepare a private copy of this project. Check its size and access.'
+      opts.autoWorktree
+        ? 'Uuli could not isolate this worktree. Check for private files or unsafe links.'
+        : 'Uuli could not prepare a private copy of this project. Check its size and access.'
     );
   } finally {
     ended();

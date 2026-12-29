@@ -10,6 +10,7 @@ import {
 } from '#lib/server/workflows/parent-activity.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
 import { planState, changePolicy, visibleRun } from '#lib/server/workflows/autonomy.ts';
+import { runHasPreview } from '#lib/server/live/dev-server.ts';
 import { setRunMode, canElevate } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
@@ -46,6 +47,7 @@ import {
   canRenewRunning,
   resume,
   cancelRun,
+  stopRun,
   requestChanges
 } from '#lib/server/workflows/runner.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
@@ -86,7 +88,7 @@ function publicScope(scope: Step['envelope'], allowAuto: boolean) {
   return {
     posture,
     allowLocalPreviews,
-    ...(scope.allowDependencySetup && { allowDependencySetup: true as const }),
+    allowPackageInstalls: scope.allowPackageInstalls,
     maxConcurrency,
     softBudget,
     project: !!project,
@@ -566,6 +568,7 @@ export async function GET({ url }) {
             : undefined;
         return {
           ...r,
+          previewRunning: show && runHasPreview(r.id),
           parentState: show && r.runstate === 'running' ? parentState(r.parent, r.id) : undefined,
           parentAgent:
             show && coordinatorId && (coordinatorName || starterName(coordinatorId))
@@ -667,6 +670,12 @@ export async function POST({ request }) {
       void drain();
       return json({ ok: true });
     });
+  }
+  if (body?.action === 'stop_run') {
+    if (typeof body.id !== 'string' || !body.id) error(400);
+    if (!(await stopRun(body.id))) error(404);
+    void drain();
+    return json({ ok: true });
   }
   if (body?.action === 'decide') {
     const { id, version, decision, content } = body;

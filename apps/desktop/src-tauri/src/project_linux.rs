@@ -48,7 +48,7 @@ fn permit(rules: i32, path: &Path, access: u64) -> io::Result<()> {
     }
 }
 
-fn confine(root: &Path) -> io::Result<()> {
+fn confine(root: &Path, checkout: Option<&Path>) -> io::Result<()> {
     let policy = Policy {
         fs: ALL,
         network: 3,
@@ -68,6 +68,9 @@ fn confine(root: &Path) -> io::Result<()> {
         ))? as i32
     };
     permit(rules, root, WORK)?;
+    if let Some(path) = checkout {
+        permit(rules, path, WORK)?;
+    }
     for dir in [
         "/usr/bin",
         "/usr/lib",
@@ -212,7 +215,7 @@ fn filter() -> io::Result<()> {
     Ok(())
 }
 
-pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
+pub fn run(root: &Path, cwd: &Path, command: &str, checkout: Option<&Path>) -> io::Result<i32> {
     std::env::set_current_dir(cwd)?;
     // SAFETY: cap resources and stop the foreground leader if Core exits.
     unsafe {
@@ -231,7 +234,7 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
             ) as _)?;
         }
     }
-    confine(root)?;
+    confine(root, checkout)?;
     Err(Command::new("/bin/bash")
         .args(["--noprofile", "--norc", "-c", command])
         .exec())

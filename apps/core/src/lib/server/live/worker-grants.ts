@@ -19,6 +19,7 @@ export type WorkerPermissions = Pick<
     posture: RunEnvelope['posture'];
     project?: string;
     allowLocalPreviews: boolean;
+    allowPackageInstalls?: boolean;
     allowDependencySetup?: true;
   };
   generation: string;
@@ -110,6 +111,7 @@ export function envelopePermissions(
     envelope: {
       posture: envelope.posture,
       project,
+      ...(auto && { allowPackageInstalls: envelope.allowPackageInstalls }),
       ...(auto && envelope.allowDependencySetup && { allowDependencySetup: true as const }),
       allowLocalPreviews: envelope.allowLocalPreviews
     },
@@ -260,6 +262,15 @@ export function workerMode(session: Session): Mode | undefined {
   if (active.get(session.id)?.reviewed.envelope) return activeWorkerGrant(session)?.mode ?? 'plan';
 }
 
+export function autoWorktree(session: Session) {
+  const slot = activeWorkerGrant(session);
+  return slot?.auto &&
+    slot.permissions.autoCommands &&
+    slot.permissions.envelope?.posture === 'auto_worktree'
+    ? slot.permissions.envelope
+    : undefined;
+}
+
 export function workerPreviewsAllowed(session: Session) {
   const mode = workerMode(session);
   if (!mode) return true;
@@ -275,9 +286,9 @@ export function workerPreviewSignal(session: Session) {
 }
 
 // Reject direct requests early with an actionable error. The sandbox, not
-// shell parsing, prevents checkout writes and network access by subprocesses.
+// shell parsing, limits writes and network access by subprocesses.
 export function workerPublishCommand(command: string) {
-  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|gh(?:\.exe)?\s+pr\s+(?:create|merge))(?=$|[\s;|&])/i.test(
+  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|(?:gh|glab|az)(?:\.exe)?\s+(?:pr|mr|repos))(?=$|[\s;|&])/i.test(
     command
   );
 }
@@ -287,7 +298,7 @@ export function workerCommandSignal(session: Session, command: string) {
   if (!slot || slot.mode === 'plan' || (slot.reviewed.envelope && workerPublishCommand(command)))
     return;
   // The caller only passes local sandbox commands. The signal also enforces
-  // the delegated read-only checkout and cancels the command on revocation.
+  // the delegated checkout and cancels the command on revocation.
   if (slot.auto && slot.permissions.autoCommands) return slot.signal;
   if (slot.permissions.commands && matchesWorkerCommand(command, slot.permissions.commandPrefixes))
     return slot.signal;

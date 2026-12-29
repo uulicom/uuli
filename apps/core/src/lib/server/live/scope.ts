@@ -107,6 +107,16 @@ export function shown(path: string, home: string | null): string {
   return path;
 }
 
+// Project links are display identifiers. Permissions still recheck checkout identity.
+export function projectLink(value: string) {
+  const home = readHome();
+  if (!home || !value || (!isAbsolute(value) && !value.startsWith('~/'))) return value;
+  try {
+    return shown(real(expand(value, home)), home);
+  } catch {
+    return shown(expand(value, home), home);
+  }
+}
 export function ordinaryWindowsName(part: string) {
   return (
     !/[\\/:<>|?*"\x00-\x1f]|[ .]$/.test(part) &&

@@ -116,7 +116,23 @@ export async function replay(
     tip = await git.writeCommit({ ...objects.options, commit: { ...commit, tree, parent: [tip] } });
     last = after;
   }
-  const edits = changes(previous, next);
+
+  return prepareUpdate(repo, branch, head, previous, next, tip, allowed, current, 'rebase');
+}
+
+export async function prepareUpdate(
+  repo: Store,
+  branch: string,
+  head: string,
+  previous: Entries,
+  next: Entries,
+  tip: string,
+  allowed: (file: string) => boolean,
+  current: () => Promise<void>,
+  operation: 'snapshot' | 'merge' | 'rebase'
+) {
+  const { reg, cwd, common } = repo;
+  const edits = operation === 'snapshot' ? [] : changes(previous, next);
   requireSafe(edits.length <= 500);
   async function verify(file: string) {
     const path = join(cwd, file);
@@ -158,7 +174,8 @@ export async function replay(
         requireSafe(
           (await contents(index)).equals(original) && !changes(previous, await repo.index()).length
         );
-        await fresh(join(await directories(common, 'refs/uuli/before-rebase'), id), head + '\n');
+        if (operation === 'rebase')
+          await fresh(join(await directories(common, 'refs/uuli/before-rebase'), id), head + '\n');
         for (const file of edits) {
           await verify(file);
           const path = join(cwd, file);

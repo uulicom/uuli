@@ -25,6 +25,9 @@ mock.module('../src/lib/server/homes.ts', {
 });
 mock.module('../src/lib/server/live/desktop-box.ts', {
   exports: {
+    snapshotProject: () => {
+      throw Error('No snapshot in schema checks');
+    },
     desktopBoxAvailable: () => enabled,
     desktopPreviewOwned: () => false,
     runDesktopBox: () => {

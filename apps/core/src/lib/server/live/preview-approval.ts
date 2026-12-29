@@ -6,7 +6,12 @@ import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
 import { previewSession, workerPreview } from './preview-session.ts';
-import { workerMode, workerPreviewSignal, workerPreviewsAllowed } from './worker-grants.ts';
+import {
+  autoWorktree,
+  workerMode,
+  workerPreviewSignal,
+  workerPreviewsAllowed
+} from './worker-grants.ts';
 import { workers } from '../workflows/active.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
@@ -188,22 +193,19 @@ export async function approvePreview(
       !workerPreview(w.session) ||
       (workerMode(w.session) ?? turn.mode) !== 'auto' ||
       !valid() ||
-      action.configuration ||
-      action.restart ||
+      (!autoWorktree(w.session) &&
+        (action.configuration || action.restart || !previewCommand(action.command, action.port))) ||
       action.internet ||
       action.privateSettings ||
       action.trusted ||
       action.setup ||
-      !previewCommand(action.command, action.port) ||
       !(await logApproval(w.chat, preview, 'allowed', 'request', turn.agent)) ||
       !valid()
     )
       return false;
     record('chat.preview', { step: preview, outcome: 'automatic', reason: 'grant' });
     w.macCommand.decision(
-      'Auto approved a temporary, read-only local preview on port ' +
-        action.port +
-        ' for this step.'
+      'Auto approved a temporary local preview on port ' + action.port + ' for this step.'
     );
     return true;
   }

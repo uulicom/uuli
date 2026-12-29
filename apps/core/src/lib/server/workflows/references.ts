@@ -27,10 +27,7 @@ export async function offerReferences(turn: LiveTurn, run?: Run, reviewEarlierFi
   const recent =
     run && !reviewEarlierFiles && !current.length
       ? []
-      : (turn.snapshots ?? [])
-          .filter((f) => !f.team)
-          .slice(-12)
-          .reverse();
+      : (turn.snapshots ?? []).filter((f) => !f.team).reverse();
   const references = [...current, ...recent.filter((f) => !current.some((s) => same(f, s)))].filter(
     (f) => !shared.some((s) => same(f, s))
   );

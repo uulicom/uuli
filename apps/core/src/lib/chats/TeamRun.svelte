@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import StopRun from './StopRun.svelte';
   import type { TeamDraft as Draft } from './team-feed.ts';
   // Keep a single round trip in this window. Never put a draft in the URL or storage.
   let visit:
@@ -73,7 +74,6 @@
     pending,
     activity,
     busy: working,
-    stop,
     open,
     library,
     now
@@ -84,7 +84,6 @@
     pending: ReadonlySet<string>;
     activity: string;
     busy: boolean;
-    stop: (ticket: Ticket) => void;
     open: Review;
     library?: TeamLibrary;
     now: number;
@@ -644,6 +643,7 @@
           <Icon name="usage" size={14} />{duration} · {formatCompactTokens(tokens)} tokens
         </button>
       {/if}
+      {#if !hidden && ticket.managed}<StopRun run={ticket} />{/if}
       {#if !hidden && !finished}
         <RunAlerts {ticket} />
       {/if}
@@ -1256,20 +1256,6 @@
                     Review starting files <Icon name="chevron-right" size={15} />
                   </Button>
                 {/if}
-                <details class="text-small">
-                  <summary class="text-content-secondary cursor-pointer hover:text-content-primary">
-                    Stop run
-                  </summary>
-                  <Button
-                    class="mt-2"
-                    size="sm"
-                    variant="danger"
-                    disabled={busy}
-                    onclick={() => stop(ticket)}
-                  >
-                    Confirm stop
-                  </Button>
-                </details>
               </div>
             </section>
           {:else if label && !finished}
@@ -1506,20 +1492,6 @@
               class="ms-auto"
             />
           </button>
-        {/if}
-        {#if ticket.managed && !finished}
-          <details class="group mt-5">
-            <summary class="option cursor-pointer list-none">
-              <Icon name="stop" size={16} />Stop task<Icon
-                name="chevron-right"
-                size={14}
-                class="ms-auto group-open:rotate-90"
-              />
-            </summary>
-            <Button variant="danger" disabled={busy} onclick={() => stop(ticket)}>
-              Stop this task
-            </Button>
-          </details>
         {/if}
       </div>
     </aside>

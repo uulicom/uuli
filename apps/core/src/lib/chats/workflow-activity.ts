@@ -44,6 +44,7 @@ export type Ticket = {
   idx: number;
   managed: boolean;
   runstate: string;
+  previewRunning?: boolean;
   goal: string;
   summary?: string;
   alert: boolean;
@@ -81,7 +82,7 @@ export type TeamPost = {
 };
 export type TeamAccess = Pick<
   import('../server/workflows/envelope.ts').RunEnvelope,
-  'posture' | 'allowLocalPreviews' | 'allowDependencySetup' | 'maxConcurrency' | 'softBudget'
+  'posture' | 'allowLocalPreviews' | 'allowPackageInstalls' | 'maxConcurrency' | 'softBudget'
 > & { project?: boolean; canElevate?: boolean };
 export type ParentActivity = {
   /** Turn start and current step start in milliseconds since the epoch. */
@@ -203,7 +204,7 @@ export const statusLabel = (s: string) =>
       interrupted: 'Interrupted',
       queued: 'Waiting',
       running: 'Running',
-      cancelled: 'Cancelled',
+      cancelled: 'Stopped',
       failed: 'Failed',
       completed: 'Complete'
     }) as Record<string, string>

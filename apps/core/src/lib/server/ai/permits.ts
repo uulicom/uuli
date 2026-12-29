@@ -265,8 +265,9 @@ export function closePermitCall(call: PermitCall): void {
 }
 
 // A deleted chat cannot answer, including through an older HUD card.
-export function closeChatPermits(chat: string) {
+export function closeChatPermits(chat: string, run?: string) {
   for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
+  if (run) return;
   forgetPermits('chat:' + chat);
   removeRecoveredQuestions(chat);
   for (const ask of state.inputs.values())

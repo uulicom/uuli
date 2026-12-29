@@ -20,6 +20,7 @@ import {
 } from './git-windows-files.ts';
 import type { WindowsTree, GitMode } from './git-windows.ts';
 
+const teamBranch = /^uuli\/[a-z0-9_-]{1,32}\/[a-z0-9_-]{1,32}$/;
 async function absent(path: string) {
   try {
     await lstat(path);
@@ -38,8 +39,10 @@ async function create(tree: WindowsTree, source: Store, sha: string) {
   const files = await filesAt(source, sha);
   const parent = await directories(tree.common, 'worktrees');
   const reg = join(parent, name);
-  const refs = await directories(tree.common, 'refs/heads/' + tree.branch.split('/')[0]);
-  const ref = join(refs, tree.branch.split('/')[1]);
+  const parts = tree.branch.split('/');
+  const leaf = parts.pop()!;
+  const refs = await directories(tree.common, 'refs/heads/' + parts.join('/'));
+  const ref = join(refs, leaf);
   requireSafe((await absent(ref)) && (await absent(ref + '.lock')) && (await absent(reg)));
   requireSafe(!(await git.listBranches(source.options)).includes(tree.branch));
   await mkdir(tree.folder);
@@ -180,7 +183,8 @@ export async function localGit(
   args: string[],
   mode: GitMode,
   scratch?: string,
-  prefix?: number
+  prefix?: number,
+  signal?: AbortSignal
 ) {
   const { source, folder: dest, common, branch } = tree;
   requireSafe(cwd === source || cwd === dest);
@@ -204,6 +208,26 @@ export async function localGit(
     return snapshot(store(common, cwd, reg, scratch), words, scratch);
   }
   const repo = store(common, cwd, reg);
+  if (mode === 'worker') {
+    requireSafe(
+      cwd === dest &&
+        dest !== source &&
+        reg !== common &&
+        teamBranch.test(branch) &&
+        basename(await folder(dirname(dest))) === 'Uuli Worktrees'
+    );
+    const { updateTeam } = await import('./git-windows-team.ts');
+    return updateTeam(repo, tree, words, signal);
+  }
+  if (words[0] === 'diff' && mode === 'inspect' && teamBranch.test(branch)) {
+    if (words.includes('--diff-filter=U')) {
+      // Local merges return conflicts without leaving a partial index.
+      requireSafe(await absent(join(reg, 'MERGE_HEAD')));
+      return '';
+    }
+    const at = words.indexOf('HEAD');
+    if (at > 0 && at < words.indexOf('--')) words[at] = await revision(repo);
+  }
   if (mode === 'inspect' || (mode === 'create' && ['rev-parse', 'status'].includes(words[0]))) {
     const result =
       words[0] === 'diff' ? await diff(repo, words.slice(1), prefix) : await inspect(repo, words);
@@ -218,7 +242,9 @@ export async function localGit(
       dest !== source &&
       basename(await folder(dirname(dest))) === 'Uuli Worktrees' &&
       /^[a-zA-Z0-9_-]{1,48}-[a-f0-9]{12}$/.test(name) &&
-      (branch === 'uuli/' + name || /^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch))
+      (teamBranch.test(branch) ||
+        branch === 'uuli/' + name ||
+        /^feat\/[a-z0-9][a-z0-9-]{0,62}$/.test(branch))
   );
   const same = (...expected: string[]) =>
     expected.length === args.length && expected.every((word, i) => word === args[i]);

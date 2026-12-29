@@ -95,14 +95,14 @@
   const required = $derived(requiredProfiles(batch, taskProfiles, taskTargets));
   const fast = $derived(
     value?.project && !setup && batch.developer === 'isolated' && !platform.teamProjectIssue
-      ? autoForAll(value, required, batch, picks, taskTargets, platform.macDesktop)
+      ? autoForAll(value, required, batch, picks, taskTargets, platform.projectDesktop)
       : undefined
   );
   // Keep the draft intact while Auto for all is on. Only the footer submits this scope.
   let all = $state(false);
   const automatic = $derived(all ? fast : undefined);
   const scope = $derived(
-    value && (automatic?.scope ?? reviewedScope(value, required, platform.macDesktop))
+    value && (automatic?.scope ?? reviewedScope(value, required, platform.projectDesktop))
   );
   const missing = $derived(
     batch.tasks.some((t, i) =>
@@ -133,7 +133,7 @@
   // Default each reference when it arrives. Keep explicit choices through access and roster edits.
   let fileChoices = $state<Record<number, boolean>>({});
   const shareFiles = $derived(
-    batch.references?.flatMap((file, i) => ((fileChoices[i] ?? file.current) ? [i] : [])) ?? []
+    batch.references?.flatMap((_, i) => (fileChoices[i] !== false ? [i] : [])) ?? []
   );
   const visible = $derived(
     showAll || configurable || count <= 5 ? batch.tasks : batch.tasks.slice(0, 4)

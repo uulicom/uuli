@@ -11,6 +11,7 @@ const SHARED: FeatureId[] = [
   'tools',
   'git',
   'git-worktrees',
+  'team-git',
   'agents',
   'browser',
   'files',
@@ -43,7 +44,7 @@ const SHARED: FeatureId[] = [
   'word-documents',
   'uuli-voice'
 ];
-const ON_LINUX: FeatureId[] = [...SHARED, 'choose-folder', 'defender', 'team-git'];
+const ON_LINUX: FeatureId[] = [...SHARED, 'choose-folder', 'defender'];
 // Windows also has the readers that use its own stores (the registry, PowerShell) and the
 // actions built on its own APIs.
 const ON_WINDOWS: FeatureId[] = [

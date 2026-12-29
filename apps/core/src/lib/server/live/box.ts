@@ -393,10 +393,12 @@ export interface ProfileOptions {
   runs?: number;
   /** How many `READ_<n>` parameters name PATH folders under the login a run may read. */
   reads?: number;
+  parents?: number;
   /** Whether `GIT` names the repo's git folder, when it is not the folder's own .git. */
   git?: boolean;
   previewFiles?: number;
   internet?: boolean;
+  autoWorktree?: boolean;
   delegated?: boolean;
   workerSetup?: boolean;
   workerPreview?: boolean;
@@ -446,10 +448,10 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     '(deny file-write* (regex (param "FOLDER_SHUT")))',
     // A package.json (its scripts run later) changes only through edit_file, held for Apply, or
     // a download, which runs only its manager. Never one a package keeps in node_modules.
-    o.net
+    o.net || o.autoWorktree
       ? ''
       : '(deny file-write* (regex (param "FOLDER_PACKAGE")))\n(allow file-write* (regex #"/node_modules/(.*/)?package\\.json$"))',
-    o.net ? `(allow file-write* ${FETCH_CACHES.map(home).join(' ')})` : '',
+    o.net && !o.autoWorktree ? `(allow file-write* ${FETCH_CACHES.map(home).join(' ')})` : '',
     o.net === 'git' || o.net === 'clone'
       ? `(allow file-write* ${gitDirs.join(' ')})\n(deny file-write* ${gitShut('(param "FOLDER") "/.git"')}${o.git ? ' ' + gitShut('(param "GIT")') : ''})`
       : '',
@@ -466,6 +468,14 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
           '(deny file-write* (regex (param "FOLDER_SHUT")) (regex (param "FOLDER_PACKAGE")) (regex (param "LOGIN_KEYS")))'
         ].join('\n')
       : '',
+    // Team scripts can run arbitrary project code. Open system runtimes and
+    // the selected checkout, without exposing adjacent projects or other temp runs.
+    o.autoWorktree
+      ? [
+          '(deny file-read* (subpath "/"))\n(allow file-read-metadata (subpath "/"))',
+          '(allow file-read* (literal "/") (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt") (subpath "/Library/Developer") (subpath "/Library/Frameworks") (subpath "/private/etc") (subpath "/private/var/db/dyld") (subpath "/dev") (subpath "/Applications/Xcode.app/Contents/Developer"))'
+        ].join('\n')
+      : '',
     // Reads: a scratch copy reads nothing of the login's home; a real one nothing of its
     // Library, its dot-folders, another repo's .git or a key file. Then the tools reopen.
     // A path's metadata stays readable, so a tool can find its way through a shut folder.
@@ -474,7 +484,11 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
       : `(deny file-read* ${home('Library')} (regex (param "LOGIN_DOTS")) (regex (param "LOGIN_KEYS")))`,
     '(allow file-read-metadata (subpath (param "LOGIN")))',
     '(deny file-read* (regex #"/\\.git(/|$)"))',
-    `(allow file-read* ${[...TOOL_DIRS.map(home), ...nums(o.reads, 'READ')].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP"))${o.git ? ' (subpath (param "GIT"))' : ''})`,
+    `(allow file-read* ${[...TOOL_DIRS.filter((p) => !o.autoWorktree || !/^(?:\.git|\.config\/git|go$|Library\/Developer)/.test(p)).map(home), ...nums(o.reads, 'READ')].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP"))${o.git ? ' (subpath (param "GIT"))' : ''})`,
+    ...Array.from(
+      { length: o.parents ?? 0 },
+      (_, i) => '(allow file-read-data (literal (param "PARENT_' + i + '")))'
+    ),
     // Keys, logins and AI apps' data, and Uuli's own, whatever opened them above.
     o.checkout ? '(allow file-read* (subpath (param "CHECKOUT")))' : '',
     // Connected commands and identity checks both start with the home closed.
@@ -490,11 +504,10 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     // Each AI call's own folder, which holds the turn's token for Uuli's tools.
     '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
     '(deny file-read* file-write* (regex #"/\\.(env|dev\\.vars)(\\.[^/]+)*$"))',
-    o.identity
+    o.identity || o.autoWorktree
       ? ''
       : '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
-    // Even an approved test script is untrusted. Delegated checks may write
-    // scratch files, never change the checkout or contact a local service.
+    // Only a verified Auto assignment can persist command and preview output.
     o.delegated || o.workerPreview
       ? [
           '(deny network*)',
@@ -503,9 +516,14 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
             : '',
           // Only the approved package manager writes here. Keep
           // every local service except the registry proxy unreachable.
-          o.workerSetup && o.delegated && o.net === 'packages' && o.proxy
+          (o.workerSetup || o.autoWorktree) && o.delegated && o.net === 'packages' && o.proxy
             ? `(allow network-outbound ${local(o.proxy)})`
-            : '(deny file-write* (subpath (param "FOLDER")))',
+            : o.autoWorktree
+              ? ''
+              : '(deny file-write* (subpath (param "FOLDER")))',
+          o.autoWorktree
+            ? '(deny file-read* file-write* (regex #"/([^/]*\\.(pem|p8|p12|key|keychain-db|pfx|kdbx|keystore|jks|gpg|asc)|id_(rsa|dsa|ecdsa|ed25519)|\\.npmrc|\\.netrc|\\.pypirc)$"))'
+            : '',
           '(deny file-read* (regex (param "LOGIN_KEYS")))'
         ].join('\n')
       : '',
@@ -669,7 +687,7 @@ export function tailOf(text: string): string {
  * that keeps a package's scripts and builds from running (npm, pnpm and yarn scripts; pip and uv
  * builds from source). Set here, so a config file in the folder cannot turn them back on.
  */
-export function fetchEnv(port: number): NodeJS.ProcessEnv {
+export function fetchEnv(port: number, scripts = false): NodeJS.ProcessEnv {
   const proxy = `http://127.0.0.1:${port}`;
   return {
     HTTPS_PROXY: proxy,
@@ -680,15 +698,18 @@ export function fetchEnv(port: number): NodeJS.ProcessEnv {
     no_proxy: 'localhost,127.0.0.1,::1',
     npm_config_https_proxy: proxy,
     npm_config_proxy: proxy,
-    npm_config_ignore_scripts: 'true',
+
     YARN_HTTPS_PROXY: proxy,
     YARN_HTTP_PROXY: proxy,
-    YARN_ENABLE_SCRIPTS: 'false',
-    YARN_IGNORE_SCRIPTS: 'true',
     CARGO_HTTP_PROXY: proxy,
-    PIP_ONLY_BINARY: ':all:',
-    UV_NO_BUILD: '1',
-    UV_NO_INSTALL_PROJECT: '1'
+    ...(!scripts && {
+      npm_config_ignore_scripts: 'true',
+      YARN_ENABLE_SCRIPTS: 'false',
+      YARN_IGNORE_SCRIPTS: 'true',
+      PIP_ONLY_BINARY: ':all:',
+      UV_NO_BUILD: '1',
+      UV_NO_INSTALL_PROJECT: '1'
+    })
   };
 }
 
@@ -698,6 +719,7 @@ export function fetchEnv(port: number): NodeJS.ProcessEnv {
  * `signal` fires. Never throws.
  */
 export async function runBoxed(opts: {
+  autoWorktree?: boolean;
   delegated?: boolean;
   workerSetup?: boolean;
   folder: string;
@@ -744,6 +766,16 @@ export async function runBoxed(opts: {
     why
   });
   if (missing) return none(missing);
+  if (
+    opts.autoWorktree &&
+    ((!opts.delegated && !opts.preview?.workerPreview) ||
+      opts.connected ||
+      opts.identity ||
+      opts.preview?.internet ||
+      opts.preview?.files?.length ||
+      (opts.net && opts.net.kind !== 'packages'))
+  )
+    return none('Invalid team command.');
   if (process.platform !== 'darwin') return runDesktopBox(opts);
   const net = opts.net || null;
   if (
@@ -773,12 +805,30 @@ export async function runBoxed(opts: {
   const tmp = real(mkdtempSync(join(base, 'run-')));
   mkdirSync(join(tmp, 'npm'), { recursive: true });
   const scratch = isScratchCopy() || !!process.env.UULI_SCAN_HOME;
-  const git = isolated ? undefined : gitFolderOf(folder);
+  const git =
+    isolated || (opts.autoWorktree && !inspectCheckout(opts.argv))
+      ? undefined
+      : gitFolderOf(folder);
   const path = process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin';
   const places = pathPlaces(path, login);
+  if (opts.autoWorktree) {
+    places.reads = places.reads.filter((dir) =>
+      /\/\.(nvm|volta|asdf|fnm|bun|cargo|rustup)\//.test(dir)
+    );
+    const runtime = real(process.execPath);
+    if (/\/bin\/node$/.test(runtime))
+      places.reads.push(resolve(runtime, '..'), resolve(runtime, '../../lib/node_modules'));
+  }
+  const parents = new Set<string>();
+  if (opts.autoWorktree)
+    for (const dir of [folder, tmp, ...places.reads]) {
+      for (let parent = resolve(dir, '..'); parent !== '/'; parent = resolve(parent, '..'))
+        parents.add(parent);
+    }
   const writable = opts.connected?.developer ? real(opts.connected.checkout) : undefined;
   const params: Record<string, string> = {
     FOLDER: folder,
+    ...Object.fromEntries([...parents].map((p, i) => ['PARENT_' + i, p])),
     ...(opts.connected ? { CHECKOUT: real(opts.connected.checkout) } : {}),
     TMP: tmp,
     LOGIN: login,
@@ -815,6 +865,7 @@ export async function runBoxed(opts: {
     let cwd = opts.cwd ? real(opts.cwd) : folder;
     const scratchRoot = join(tmp, 'project');
     const packageRun =
+      !opts.autoWorktree &&
       (opts.delegated || opts.preview?.workerPreview) &&
       (opts.preview || !inspectCheckout(opts.argv)) &&
       !net &&
@@ -848,10 +899,12 @@ export async function runBoxed(opts: {
       // Offline builds need to find the toolchains and modules already installed
       // in these approved locations. Their read and download rules stay in profile().
       ...(existsSync(join(login, '.rustup')) ? { RUSTUP_HOME: join(login, '.rustup') } : {}),
-      ...(!writable && existsSync(join(login, '.cargo'))
+      ...(!opts.autoWorktree && !writable && existsSync(join(login, '.cargo'))
         ? { CARGO_HOME: join(login, '.cargo') }
         : {}),
-      ...(!writable && existsSync(join(login, 'go')) ? { GOPATH: join(login, 'go') } : {}),
+      ...(!opts.autoWorktree && !writable && existsSync(join(login, 'go'))
+        ? { GOPATH: join(login, 'go') }
+        : {}),
       TMPDIR: tmp + '/',
       USER: process.env.USER ?? '',
       LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
@@ -867,7 +920,7 @@ export async function runBoxed(opts: {
       npm_config_update_notifier: 'false',
       npm_config_fund: 'false',
       npm_config_audit: 'false',
-      ...(proxy ? fetchEnv(proxy) : {})
+      ...(proxy ? fetchEnv(proxy, opts.autoWorktree) : {})
     };
     const managed =
       opts.preview && !net
@@ -877,6 +930,7 @@ export async function runBoxed(opts: {
       '-p',
       profile(scratch || internet || !!opts.delegated || !!opts.preview?.workerPreview, {
         workerPreview: opts.preview?.workerPreview,
+        autoWorktree: opts.autoWorktree,
         delegated: opts.delegated,
         workerSetup: opts.workerSetup,
         internet,
@@ -888,6 +942,7 @@ export async function runBoxed(opts: {
         ...(proxy ? { proxy } : {}),
         runs: places.runs.length,
         reads: places.reads.length,
+        parents: parents.size,
         previewFiles: opts.preview?.files?.length,
         git: !!git
       }),

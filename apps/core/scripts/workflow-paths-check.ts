@@ -430,8 +430,9 @@ try {
   const picture = page.getByRole('checkbox', { name: /Image 1/ });
   const priorFile = page.getByRole('checkbox', { name: /File 2/ });
   assert(await picture.isChecked());
-  assert(await page.getByText('1 of 2 selected').isVisible());
-  assert(!(await priorFile.isChecked()));
+  assert(await page.getByText('2 of 2 selected').isVisible());
+  assert(await priorFile.isChecked());
+  await priorFile.uncheck();
   await picture.uncheck();
   assert(await page.getByText('0 of 2 selected').isVisible());
   await picture.check();
@@ -526,14 +527,19 @@ try {
   await page.getByRole('option', { name: 'Lab', exact: true }).click();
   assert(await launch.isEnabled());
   assert(await picture.isChecked());
+  const packages = page.getByRole('switch', { name: 'Package installs' });
+  assert(await packages.isChecked());
+  await packages.click();
+  assert(!(await packages.isChecked()));
+  await packages.click();
   assert.equal(handoffAnswers, beforeAuto);
   const fastRequest = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
   const go = (await fastRequest).postDataJSON().selection;
-  assert.deepEqual(go.shareFiles, [0]);
+  assert.deepEqual(go.shareFiles, [0, 1]);
   assert.deepEqual(go.taskProfiles, ['fixture', 'fixture', 'studio']);
   assert.equal(go.envelope.autoForAll, true);
-  assert.equal(go.envelope.allowDependencySetup, true);
+  assert.equal(go.envelope.allowPackageInstalls, true);
   assert.deepEqual(go.envelope.workerLogins, { codex: 'fixture', agy: 'lab' });
   assert.equal(go.envelope.posture, 'auto_worktree');
   assert.deepEqual(
@@ -635,6 +641,7 @@ try {
   await page.setViewportSize({ width: 1024, height: 890 });
   assert(await picture.isChecked());
   await picture.uncheck();
+  await priorFile.uncheck();
   await fast.click();
   assert(!(await picture.isChecked()));
   assert.equal(handoffAnswers, beforeAuto + 1);
@@ -678,7 +685,7 @@ try {
   const readOnly = (await planning).postDataJSON().selection.envelope;
   assert.equal(readOnly.posture, 'plan');
   assert.equal(readOnly.autoForAll, undefined);
-  assert.equal(readOnly.allowDependencySetup, undefined);
+  assert.equal(readOnly.allowPackageInstalls, undefined);
   assert.equal(readOnly.allowLocalPreviews, false);
   assert.equal(readOnly.softBudget, undefined);
 
@@ -2273,11 +2280,10 @@ try {
     await recovery.getByRole('link', { name: 'Open chat' }).getAttribute('href'),
     '/chats/original-chat'
   );
-  await recovery.getByText('Stop run').click();
   const stopped = page.waitForResponse(origin + 'api/agents');
-  await recovery.getByRole('button', { name: 'Confirm stop' }).click();
+  await team.getByRole('button', { name: 'Stop run', exact: true }).click();
   await stopped;
-  assert.equal(decisions.at(-1)?.decision, 'cancel');
+  assert.deepEqual(decisions.at(-1), { action: 'stop_run', id: 'start-0' });
   // A restart expires permission, not the saved mode or the worker's question.
   // No other decision, or merely opening and dismissing the drawer, can renew access.
   assert(decisions.every((d) => d.renewAccess === undefined));

@@ -75,3 +75,120 @@ export function openDoor(hosts: string[]): Promise<Door> {
     });
   });
 }
+
+// AppContainer and Landlock jobs cannot open a network socket. Keep TLS
+// inside the package client and relay its bytes over the job's pipes. The
+// host independently enforces destinations even if a package replaces this
+// preload or writes its own frames.
+export const installSource = String.raw`
+const tls=require('node:tls');
+const {Duplex}=require('node:stream');
+const {createInterface}=require('node:readline');
+const sockets=new Map();
+let lines;
+const send=(id,body)=>process.stdout.write('\n@registry:'+id+':'+body+'\n');
+const original=tls.connect;
+tls.connect=function(options,...rest){
+ if(typeof options!=='object'||options.socket)return original.call(this,options,...rest);
+ const id=require('node:crypto').randomBytes(8).toString('hex');
+ const host=options.host??options.servername;
+ const socket=new Duplex({
+   read(){},
+   write(data,_,done){
+     for(let i=0;i<data.length;i+=24576)send(id,data.subarray(i,i+24576).toString('base64'));
+     done();
+   }
+ });
+ socket.setTimeout=socket.setNoDelay=socket.setKeepAlive=()=>socket;
+ socket.on('error',()=>socket.destroy());
+ socket.on('finish',()=>socket.destroy());
+ socket.on('close',()=>{
+   sockets.delete(id);
+   send(id,'');
+   if(!sockets.size)process.stdin.unref?.();
+ });
+ if(!lines){
+   lines=createInterface({input:process.stdin});
+   lines.on('line',line=>{
+     const [key,data]=line.split(':');
+     const s=sockets.get(key);
+     if(s) s.push(data?Buffer.from(data,'base64'):null);
+   });
+   lines.on('close',()=>{for(const s of sockets.values())s.destroy()});
+ }
+ process.stdin.unref?.();
+ sockets.set(id,socket);
+ send(id,'open:'+host+':'+(options.port||443));
+ return original.call(this,{...options,socket,servername:options.servername||host},...rest);
+};
+`;
+
+export function registryRelay(
+  child: import('@uuli/platform').ProjectProcess,
+  hosts: string[],
+  log: (line: string) => void,
+  stop: () => void
+) {
+  const allowed = new Set(hosts);
+  const sockets = new Map<string, Socket>();
+  let pending = '',
+    closed = false;
+  const reply = (id: string, data?: Buffer) => {
+    if (closed || !child.stdin.writable) return;
+    if (child.stdin.writableLength > 8 * 1024 * 1024) {
+      stop();
+      return;
+    }
+    return child.stdin.write(id + ':' + (data?.toString('base64') ?? '') + '\n');
+  };
+  const frame = (line: string) => {
+    if (closed) return;
+    const match = /^@registry:([a-f0-9]{16}):(.*)$/.exec(line);
+    if (!match) {
+      if (line) log(line + '\n');
+      return;
+    }
+    const [, id, body] = match;
+    const active = sockets.get(id);
+    if (active) {
+      if (!body || active.writableLength > 1024 * 1024) active.destroy();
+      else active.write(Buffer.from(body, 'base64'));
+      return;
+    }
+    const target = body.startsWith('open:') && hostOf(body.slice(5));
+    if (!target || !allowed.has(target) || sockets.size >= 32) {
+      if (body) reply(id);
+      return;
+    }
+    const [host, port] = target.split(':');
+    const socket = connect(Number(port), host);
+    sockets.set(id, socket);
+    socket.setTimeout(60000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (data: Buffer) => {
+      if (reply(id, data) === false) {
+        socket.pause();
+        child.stdin.once('drain', () => socket.resume());
+      }
+    });
+    socket.on('close', () => {
+      sockets.delete(id);
+      reply(id);
+    });
+  };
+  child.stdin.on('error', stop);
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (pending + chunk).split(/\r?\n/);
+    pending = lines.pop() ?? '';
+    if (pending.length > 65536) {
+      log(pending);
+      pending = '';
+    }
+    for (const line of lines) frame(line);
+  });
+  return () => {
+    closed = true;
+    for (const socket of sockets.values()) socket.destroy();
+    if (pending) log(pending);
+  };
+}

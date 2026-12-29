@@ -6,7 +6,12 @@ import {
   portReserved,
   releasePreviewPort
 } from './preview-ports.ts';
-import { workerMode, workerPreviewSignal } from './worker-grants.ts';
+import {
+  autoWorktree,
+  workerPublishCommand,
+  workerMode,
+  workerPreviewSignal
+} from './worker-grants.ts';
 import { workers, type Worker } from '../workflows/active.ts';
 import { request as httpRequest } from 'node:http';
 import { captureSize, credentialOutput } from '../credential-output.ts';
@@ -583,6 +588,23 @@ async function endLaunch(s: Server) {
   removeEndpoints(s);
 }
 
+export function runHasPreview(run: string) {
+  return (
+    [...jobs.values()].some((j) => j.origin.run === run && !j.cancel.signal.aborted) ||
+    launches().some((s) => s.origin?.run === run && active(s))
+  );
+}
+
+// Abort immediately. Process groups and listener receipts settle asynchronously.
+export function stopRunPreviews(run: string) {
+  for (const [id, job] of jobs)
+    if (job.origin.run === run) {
+      job.cancel.abort();
+      releasePreviewPort(id);
+    }
+  for (const s of launches()) if (s.origin?.run === run && active(s)) void endLaunch(s);
+}
+
 export async function stopPreview(id: string, port?: number, configuration?: string) {
   if (!port && !configuration) {
     releasePreviewPort(id);
@@ -804,6 +826,7 @@ export function supervise(
   const run = s.trusted ? runTrustedPreview : runBoxed;
   s.done = run({
     folder: session.folder,
+    autoWorktree: !!settings?.grant && s.workerPreview && !!autoWorktree(session),
     argv: ['/bin/bash', '--noprofile', '--norc', '-c', spec.command],
     signal: controller.signal,
     preview: {
@@ -1071,12 +1094,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   )
     return actionResult(pendingStatus(job), 'read');
   const worker = workerPreview(session) ? workers.get(session.chat) : undefined;
+  const automatic = worker && autoWorktree(session) && workerPreviewSignal(session);
+  const restarting = automatic && input.action === 'restart';
   if (input.action === 'lease' || (worker && starting)) {
     if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
     if (intent?.declined) return said('The request was declined. Do not retry.');
     const waiting = jobs.get(id);
     if (waiting) return actionResult(pendingStatus(waiting), 'read');
-    if (worker && processes(id).some((s) => s.workerPreview)) {
+    if (worker && !restarting && processes(id).some((s) => s.workerPreview)) {
       const rows = previewRows().filter((row) => row.session === id);
       return actionResult(
         'Reuse this step’s managed preview. Inspect again after edits. ' +
@@ -1084,8 +1109,12 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         'read'
       );
     }
+    if (automatic && (previewAttempts.get(worker!)?.starts ?? 0) >= 6)
+      return said(
+        'This turn used all six preview starts. Finish other checks and report the result.'
+      );
     if (worker && previewAttempts.get(worker)?.finished) return said(finishedNote);
-    if (input.action === 'lease' || (input.command && !input.port && !named)) {
+    if (input.action === 'lease' || (!restarting && input.command && !input.port && !named)) {
       if (input.action === 'lease' && (input.port || input.command || named))
         return said('Use lease alone. It reserves a port without starting a process.');
       if (intent?.port) return said('Use the requested port.');
@@ -1260,8 +1289,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       return precondition('Review this configuration in a work session.');
     if (needsSetup(session.folder, env.launch))
       return precondition(
-        worker && workerMode(session) === 'auto' && process.platform === 'darwin'
-          ? 'This configuration needs dependencies. Request separate approval with run_command for ' +
+        worker && workerMode(session) === 'auto'
+          ? 'This configuration needs dependencies. Use run_command for ' +
               env.launch.install +
               ' at the checkout root. Start by name after success. If blocked, stop and report it. Do not retry or replace the configuration.'
           : 'This checkout needs dependency setup in a work session before it can preview.'
@@ -1270,9 +1299,21 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   if (app && profile && !env)
     return precondition('Start the matching configuration by name alone.');
   if (named && !env) return precondition('Check the configuration name.');
+  if (
+    restarting &&
+    processes(id).some((s) => !previewAttempts.get(worker!)?.launches.has(s.controller))
+  )
+    return precondition('Restart only a preview started by this step.');
   if (restart && !env && !old)
     return precondition('Choose a running server or configuration to restart.');
-  const command = restart ? old?.command : input.command;
+  let command = restart ? old?.command : input.command;
+  if (
+    automatic &&
+    command &&
+    port &&
+    /^(?:npx |pnpm exec |bunx )?vite(?: (?:preview|dev|serve))?$/.test(command.trim())
+  )
+    command += ' --host 127.0.0.1 --port ' + port + ' --strictPort';
   if (
     !env &&
     ((!port && !resultOnly(session) && !workerPreview(session)) ||
@@ -1287,7 +1328,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     process.platform !== 'darwin' &&
     (!desktopBoxAvailable() ||
       env?.launch.trusted ||
-      env?.launch.install ||
+      (!automatic && env?.launch.install) ||
       services.some(
         (s) => !s.port || s.internet || s.files.length || s.credentials.length || needsReview(s)
       ))
@@ -1344,7 +1385,11 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   }
   const cancel = new AbortController();
   const currentJob = {
-    origin: { branch: session.worktree.branch, run: turn.teamRun, at: Date.now() },
+    origin: {
+      branch: session.worktree.branch,
+      run: worker?.run?.id ?? turn.teamRun,
+      at: Date.now()
+    },
     chat: session.chat,
     folder: session.folder,
     commands,
@@ -1454,18 +1499,25 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const startKey =
       trust?.reusable && !restart ? JSON.stringify([id, trust.stamp, trust.reusable]) : undefined;
     const firstAttempt = !intent?.used?.has('dev-server');
-    // The Auto grant is separate from command access. Only a single recognized
-    // offline project command on a leased port can use it, never a saved service.
+    // Saved services and restarts keep their checked settings and port ownership.
+    if (automatic && commands.some(workerPublishCommand)) return said('Workers cannot publish.');
     const grant =
-      worker &&
-      (workerMode(session) ?? turn.mode) === 'auto' &&
+      automatic && !protectedLaunch && !setup
+        ? automatic
+        : worker &&
+            (workerMode(session) ?? turn.mode) === 'auto' &&
+            !env &&
+            !restart &&
+            first.port &&
+            previewCommand(first.command, first.port)
+          ? workerPreviewSignal(session)
+          : undefined;
+    if (
+      grant &&
+      !portClaim &&
       !env &&
-      !restart &&
-      first.port &&
-      previewCommand(first.command, first.port)
-        ? workerPreviewSignal(session)
-        : undefined;
-    if (grant && !portClaim)
+      !(restarting && old && previewAttempts.get(worker!)?.launches.has(old.controller))
+    )
       return precondition(
         'Use dev_server lease, then start with its port. For a project that reads PORT, omit port to reserve one automatically.'
       );
@@ -1485,7 +1537,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
             : 'The preview approval ended. Check team access.'
         );
       attempt.starts++;
-      attempt.finished = !grant || attempt.starts >= 2;
+      attempt.finished = !grant || (!automatic && attempt.starts >= 2);
       previewAttempts.set(worker, attempt);
     }
     const approved = await approvePreview(
@@ -1741,8 +1793,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                 }
               : () => authorized(session, developer),
             environment
-              ? { ...settings[index], ...lease }
-              : portClaim
+              ? { ...settings[index], ...lease, grant }
+              : portClaim || grant
                 ? { variables: {}, workerBindings: false, portClaim, grant }
                 : undefined
           )
@@ -1798,7 +1850,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
               ' stopped. ' +
               (failed.exit ?? 'Check the session permissions.') +
               (attempt && !attempt.finished && grant && !grant.aborted
-                ? ' ' + retryWorkerStart
+                ? automatic
+                  ? ' Fix the error and start again with a new lease.'
+                  : ' ' + retryWorkerStart
                 : '')
           ),
           [failed.evidence.read()]
@@ -1843,7 +1897,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         rememberPreview(id, name, env.ctx.path[0].id);
       if (name) notices.delete(noticeKey(id, name));
       keep = true;
-      if (attempt) attempt.finished = true;
+      if (attempt && !automatic) attempt.finished = true;
       return actionResult(
         (primary?.ready
           ? 'Server ready at ' + localPreviewUrl(primary.port, primary.launchUrl) + '. '
